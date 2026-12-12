@@ -16,6 +16,7 @@ import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
 import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 import { usage } from './commandRefusal';
+import { pollComposerStrings } from '../polls/strings';
 import type { CommandMenuItem, CommandSource } from './CommandAutocomplete';
 
 /**
@@ -206,12 +207,14 @@ export const buildDesktopCommandOverride = (
  * The slash commands for `room`, by name: each with its description in the person's language,
  * and for commands that act, `run` with the text typed after the name. Chat built-ins and bare
  * native Mac `/desktop` win over Chat plugins, then MindRoom commands sent as typed to the
- * room's agents. A Chat plugin's command runs in `threadId`, if any.
+ * room's agents. A Chat plugin's command runs in `threadId`, if any. `/poll` opens the editor in
+ * the current composer when `onCreatePoll` is provided.
  */
 export const useCommands = (
   room: Room,
   mindroomCommands: readonly AgentCommandItem[],
-  threadId?: string
+  threadId?: string,
+  onCreatePoll?: (initialQuestion: string) => void
 ): Record<string, SlashCommand> => {
   const client = useMatrixClient();
   const store = useStore();
@@ -241,6 +244,14 @@ export const useCommands = (
       }
     );
     const commands: Record<string, SlashCommand> = Object.fromEntries(entries);
+    if (onCreatePoll) {
+      commands.poll = {
+        name: 'poll',
+        source: 'app',
+        description: pollComposerStrings.commandDescription,
+        run: async (args) => onCreatePoll(args.trim()),
+      };
+    }
     pluginCommands.forEach(({ name, description, run }) => {
       if (!Object.hasOwn(commands, name)) {
         commands[name] = {
@@ -281,6 +292,7 @@ export const useCommands = (
     leaveRoom,
     mindroomCommands,
     navigateRoom,
+    onCreatePoll,
     pluginCommands,
     room,
     store,

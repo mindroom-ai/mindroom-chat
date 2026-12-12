@@ -9,19 +9,34 @@ import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { relayPairToMac, useRegisteredMacDevices, type RelayPairState } from './browserPairRelay';
 import { useDesktopT, type RoomMindroomAgent } from './desktopAccessHelpers';
+import type { MacDeviceEntry } from './desktopPairingProtocol';
+import { PairedComputersSection, type PairedComputersSectionProps } from './PairedComputersSection';
 import * as css from './desktopAccess.css';
 
 type BrowserPairSectionProps = {
   mx: MatrixClient;
   agent: RoomMindroomAgent;
+  requireShared?: true;
+  roster?: PairedComputersSectionProps;
+  rosterBusy?: boolean;
+  rosterError?: string | null;
+  onPaired?: () => void;
   onRelayTargetChange: (agent: RoomMindroomAgent | undefined) => void;
   onClose: () => void;
 };
+
+type BrowserPairState =
+  RelayPairState | { phase: 'paired'; deviceId: string; multiComputer: boolean };
 
 /** Browser-to-Mac pairing relay (with 6-digit SAS verification) or Mac app download prompt. */
 export function BrowserPairSection({
   mx,
   agent,
+  requireShared,
+  roster,
+  rosterBusy,
+  rosterError,
+  onPaired,
   onRelayTargetChange,
   onClose,
 }: BrowserPairSectionProps) {
@@ -30,7 +45,10 @@ export function BrowserPairSection({
   const downloadUrl = useMacAppDownloadUrl(macDevices.length === 0);
 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>();
-  const [relayState, setRelayState] = useState<RelayPairState | null>(null);
+  const [relayMac, setRelayMac] = useState<MacDeviceEntry>();
+  const [relayState, setRelayState] = useState<BrowserPairState | null>(null);
+  // The relay targets Chat devices, but the agent roster tracks separate helper devices.
+  const [pairedMacs, setPairedMacs] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>();
   const abortRef = useRef<AbortController | null>(null);
@@ -43,12 +61,25 @@ export function BrowserPairSection({
   );
 
   const selectedMac =
-    macDevices.find((device) => device.device_id === selectedDeviceId) ?? macDevices[0];
+    relayMac ?? macDevices.find((device) => device.device_id === selectedDeviceId) ?? macDevices[0];
 
   const handleCancel = () => {
     abortRef.current?.abort();
     abortRef.current = null;
     onClose();
+  };
+
+  const resetRelay = () => {
+    setRelayMac(undefined);
+    setRelayState(null);
+    onRelayTargetChange(undefined);
+  };
+
+  const nextMac = macDevices.find((mac) => !pairedMacs.has(mac.device_id));
+  const pairAnotherMac = () => {
+    if (!nextMac) return;
+    setSelectedDeviceId(nextMac.device_id);
+    resetRelay();
   };
 
   const handleSendToMac = async () => {
@@ -57,26 +88,60 @@ export function BrowserPairSection({
     const controller = new AbortController();
     abortRef.current = controller;
     onRelayTargetChange(agent);
+    setRelayMac(selectedMac);
     setError(null);
     setRelayState({ phase: 'requesting_offer' });
     try {
-      await relayPairToMac(
+      const { deviceId, multiComputer } = await relayPairToMac(
         mx,
         selectedMac,
         agent.userId,
         agent.agentName,
         setRelayState,
-        controller.signal
+        controller.signal,
+        requireShared
       );
+      if (controller.signal.aborted) return;
+      setPairedMacs((current) => new Map(current).set(selectedMac.device_id, deviceId));
+      setRelayState({ phase: 'paired', deviceId, multiComputer });
+      onPaired?.();
     } catch (cause) {
       if (controller.signal.aborted) return;
-      onRelayTargetChange(undefined);
-      setRelayState(null);
+      resetRelay();
       setError(errorMessage(cause));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
   };
+
+  const rosterView = roster && (
+    <PairedComputersSection
+      {...roster}
+      showEmpty={false}
+      disabled={roster.disabled || (relayState !== null && relayState.phase !== 'paired')}
+      onRemove={async (computer) => {
+        const removed = await roster.onRemove(computer);
+        if (!removed) return false;
+        const userId = mx.getUserId();
+        if (computer.device_user_id === userId) {
+          setPairedMacs(
+            (current) => new Map([...current].filter(([, id]) => id !== computer.device_id))
+          );
+          if (relayState?.phase === 'paired' && relayState.deviceId === computer.device_id)
+            resetRelay();
+        }
+        return true;
+      }}
+    />
+  );
+  const failures = [error, rosterError].map(
+    (message, index) =>
+      message && (
+        <Text key={index} size="T200" role="alert" style={{ color: color.Critical.Main }}>
+          {message}
+        </Text>
+      )
+  );
 
   if (!selectedMac) {
     return (
@@ -147,6 +212,8 @@ export function BrowserPairSection({
               </Text>
             </Box>
           </Box>
+          {rosterView}
+          {failures}
         </div>
 
         <div className={css.ModalFooter}>
@@ -272,25 +339,39 @@ export function BrowserPairSection({
           </div>
         )}
 
-        {error && (
-          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-            {error}
-          </Text>
-        )}
+        {rosterView}
+        {failures}
       </div>
 
       <div className={css.ModalFooter}>
         {relayState?.phase === 'paired' ? (
-          <Button
-            type="button"
-            size="400"
-            radii="300"
-            variant="Primary"
-            fill="Solid"
-            onClick={onClose}
-          >
-            <Text size="B400">{dt('featureUi.desktopAccess.actions.done', 'Done')}</Text>
-          </Button>
+          <>
+            {relayState.multiComputer && nextMac && (
+              <Button
+                type="button"
+                size="400"
+                radii="300"
+                variant="Secondary"
+                fill="Soft"
+                disabled={rosterBusy}
+                onClick={pairAnotherMac}
+              >
+                <Text size="B400">
+                  {dt('featureUi.desktopAccess.computers.pairAnother', 'Pair another Mac')}
+                </Text>
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="400"
+              radii="300"
+              variant="Primary"
+              fill="Solid"
+              onClick={onClose}
+            >
+              <Text size="B400">{dt('featureUi.desktopAccess.actions.done', 'Done')}</Text>
+            </Button>
+          </>
         ) : (
           <>
             <Button
@@ -310,6 +391,7 @@ export function BrowserPairSection({
                 radii="300"
                 variant="Primary"
                 fill="Solid"
+                disabled={rosterBusy}
                 onClick={() => void handleSendToMac()}
               >
                 <Text size="B400">

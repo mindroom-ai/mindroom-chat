@@ -165,6 +165,7 @@
       "next": "Diğer bağlantı önizlemeleri"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Sık kullanılanlar",
       "addCustomEmojiName": "Ad",
       "cancel": "İptal",
       "skinTone": "Ten rengi",
@@ -248,7 +249,21 @@
     "textViewer": {
       "close": "Kapat"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML belgesi"
+    },
+    "htmlViewer": {
+      "reload": "Yeniden yükle",
+      "escaped": "HTML önizlemesi korumalı alanından çıkmaya çalıştığı için durduruldu."
+    },
+    "attachmentViewer": {
+      "attachments": "Ekler",
+      "dock": "Yan panelde aç",
+      "popOut": "İletişim kutusunda aç",
+      "closeTab": "{{name}} dosyasını kapat",
+      "closeAll": "Tüm ekleri kapat",
+      "resize": "Ekler panelini yeniden boyutlandır",
+      "retryLoad": "Yeniden yükle",
       "viewMode": "Görünüm modu",
       "rendered": "Biçimlendirilmiş",
       "raw": "Ham",
@@ -517,6 +532,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profiller",
+      "manage": "Profiller…",
+      "close": "Kapat",
+      "description": "Her profil kendi uygulama simgesi (macOS’te Dock’ta) ve hesapları olan ayrı bir MindRoom örneği olarak çalışır. Bir profil içinde oturum değiştirmek için Hesaplar’ı kullanın.",
+      "current": "Bu profil",
+      "open": "Aç",
+      "edit": "Düzenle",
+      "name": "Profil adı",
+      "icon": "Uygulama simgesi",
+      "chooseImage": "Resim seç…",
+      "openOnLaunch": "Başlangıçta aç",
+      "delete": "Sil",
+      "cancel": "İptal",
+      "save": "Kaydet",
+      "create": "Yeni profil",
+      "confirmDelete": "{{name}} ve yerel hesapları ile verileri bu cihazdan silinsin mi?",
+      "running": "Silmeden önce bu profili kapatın.",
+      "invalidImage": "Her bir kenarı 64 ile 8192 piksel arasında, en fazla 10 MB boyutunda bir PNG veya JPEG seçin.",
+      "error": "Profil işlemi tamamlanamadı. Yeniden deneyin.",
+      "presets": {
+        "teal": "Camgöbeği",
+        "cobalt": "Kobalt",
+        "emerald": "Zümrüt",
+        "violet": "Mor",
+        "crimson": "Kızıl",
+        "graphite": "Grafit"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -1119,6 +1163,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Bu Mac, önceden eşleştirilmiş bilgisayarlara eklenir. Diğerlerinin bağlantısı kesilmez.",
+        "changedRetry": "Eşleştirme değişti. Eşleştirilmiş bilgisayarların listesini kontrol edip tekrar deneyin.",
+        "cleanupUnconfirmed": "Bu Mac’e erişim kaldırıldı, ancak aracı bu Mac’in eşleştirilmiş bilgisayarlar listesinden çıkarıldığını doğrulamadı.",
+        "empty": "Listede eşleştirilmiş bilgisayar yok.",
+        "forget": "Unut",
+        "forgetHint": "Bir bilgisayarı unutmak, o bilgisayarın ayarlarını değiştirmeden onu bu ajanın eşleştirme listesinden kaldırır.",
+        "invalidName": "Yalnızca yazdırılabilir karakterler kullanın (en fazla 128). Adlar “pair:” ile başlayamaz.",
+        "loadFailed": "Eşleştirilmiş bilgisayarlar yüklenemedi.",
+        "missingThisMac": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yeniden eşleştirmek veya bağlantıyı kesmek bu eski kaydı kaldırır, böylece tekrar bağlanabilirsiniz.",
+        "missingThisMacLastController": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yeniden eşleştirmek veya bağlantıyı kesmek bu eski kaydı kaldırır ve bu Mac’te kayıtlı yerel ayarları siler.",
+        "name": "Bilgisayar adı",
+        "noResponse": "Ajan, eşleştirilmiş bilgisayarlar hakkında yanıt vermedi.",
+        "pairAnother": "Başka bir Mac eşleştir",
+        "pairAgain": "Bu Mac’i yeniden eşleştir",
+        "rename": "Yeniden adlandır",
+        "thisMac": "Bu Mac",
+        "title": "Eşleştirilmiş bilgisayarlar"
+      },
       "actions": {
         "allowFullAccess": "Tam Erişime İzin Ver",
         "cancel": "İptal",
@@ -1220,6 +1283,7 @@
         "statusRuntimeMissing": "Çalışma zamanı eksik"
       },
       "consent": {
+        "sharedDisclosure": "Bu paylaşılan ajanı harici bir operatör çalıştırır. Yalnızca operatöre güveniyorsanız erişime izin verin.",
         "fullDisclosure": "{{agent}} ekranınızı görebilir, her uygulamayı kontrol edebilir ve yeniden başlatma sonrasında bile sormadan macOS kullanıcınız olarak kabuk komutları çalıştırabilir. İstediğiniz zaman menü çubuğundan durdurabilirsiniz.",
         "reconnectDescription": "Bu bağlantı MindRoom’un eski bir sürümüyle kuruldu. Kalıcı Tam Erişimi yeniden etkinleştirmek için {{agent}} ile bir kez yeniden bağlantı kurun.",
         "reconnectHeading": "Tam Erişim için yeniden bağlantı gerekli",

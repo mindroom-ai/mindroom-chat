@@ -1,0 +1,157 @@
+import {
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { useTranslation } from 'react-i18next';
+import { Text } from 'folds';
+import { AttachmentDownloadChip } from './AttachmentDownloadChip';
+import type { AttachmentSource } from '../content/attachmentDownload';
+import { TextViewer } from './TextViewer';
+import { AttachmentModeContext, type AttachmentMode as Mode } from './attachmentDock';
+import * as css from './TextAttachmentViewer.css';
+
+const MODES = ['rendered', 'raw'] as const;
+
+export type TextAttachmentSourceProps = {
+  name: string;
+  text: string;
+  source: AttachmentSource;
+  requestClose: () => void;
+  embedded?: boolean;
+  headerActions?: ReactNode;
+  mode?: Mode;
+  onModeChange?: (mode: Mode) => void;
+};
+
+type TextAttachmentViewerProps = TextAttachmentSourceProps & {
+  langName: string;
+  tooLargeToRender: boolean;
+  renderedBody: ReactElement;
+  renderedAction?: ReactNode;
+  renderedScrollable?: boolean;
+  renderedContentClassName?: string;
+};
+
+export function TextAttachmentViewer({
+  name,
+  text,
+  source,
+  requestClose,
+  embedded,
+  headerActions,
+  mode,
+  onModeChange,
+  langName,
+  tooLargeToRender,
+  renderedBody,
+  renderedAction,
+  renderedScrollable = true,
+  renderedContentClassName,
+}: TextAttachmentViewerProps) {
+  const { t } = useTranslation();
+  const idBase = useId();
+  const panelId = `${idBase}-panel`;
+  const tabId = (tab: Mode) => `${idBase}-tab-${tab}`;
+  const [localMode, setLocalMode] = useState<Mode>('rendered');
+  const activeMode = tooLargeToRender ? 'raw' : (mode ?? localMode);
+  const setMode = (next: Mode) => {
+    setLocalMode(next);
+    onModeChange?.(next);
+  };
+  const tabs = useRef<Partial<Record<Mode, HTMLButtonElement | null>>>({});
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, tab: Mode) => {
+    let next: Mode;
+    switch (event.key) {
+      case 'Home':
+        next = 'rendered';
+        break;
+      case 'End':
+        next = 'raw';
+        break;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        // With two tabs, moving in either direction selects the other one.
+        next = tab === 'rendered' ? 'raw' : 'rendered';
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    if (tooLargeToRender) next = 'raw';
+    setMode(next);
+    tabs.current[next]?.focus();
+  };
+
+  const toolbar = (
+    <div className={css.Toolbar}>
+      <div className={css.StripBar}>
+        <div
+          role="tablist"
+          className={css.Tabs}
+          aria-label={t('sharedUi.attachmentViewer.viewMode')}
+        >
+          {MODES.map((tab) => (
+            <button
+              key={tab}
+              ref={(button) => {
+                tabs.current[tab] = button;
+              }}
+              type="button"
+              role="tab"
+              id={tabId(tab)}
+              className={css.Tab}
+              aria-controls={panelId}
+              aria-selected={activeMode === tab}
+              tabIndex={activeMode === tab ? 0 : -1}
+              disabled={tooLargeToRender && tab === 'rendered'}
+              onClick={() => setMode(tab)}
+              onKeyDown={(event) => onTabKeyDown(event, tab)}
+            >
+              {t(
+                tab === 'rendered'
+                  ? 'sharedUi.attachmentViewer.rendered'
+                  : 'sharedUi.attachmentViewer.raw'
+              )}
+            </button>
+          ))}
+        </div>
+        <AttachmentDownloadChip source={source} name={name} />
+        {activeMode === 'rendered' && renderedAction}
+      </div>
+      {tooLargeToRender && (
+        <Text as="p" size="T300" className={css.LargeFileBanner}>
+          {t('sharedUi.attachmentViewer.tooLargeToRender')}
+        </Text>
+      )}
+    </div>
+  );
+
+  return (
+    <AttachmentModeContext value={activeMode}>
+      <TextViewer
+        name={name}
+        text={text}
+        langName={langName}
+        requestClose={requestClose}
+        embedded={embedded}
+        headerActions={headerActions}
+        subheader={toolbar}
+        viewportProps={{
+          id: panelId,
+          role: 'tabpanel',
+          'aria-labelledby': tabId(activeMode),
+          tabIndex: 0,
+        }}
+        scrollable={activeMode === 'raw' || renderedScrollable}
+        contentClassName={activeMode === 'rendered' ? renderedContentClassName : undefined}
+        viewportClassName={css.Panel}
+        body={activeMode === 'rendered' ? renderedBody : undefined}
+      />
+    </AttachmentModeContext>
+  );
+}

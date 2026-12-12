@@ -446,6 +446,7 @@ vi.mock('../useVirtualPaginator', async (importOriginal) => ({
           : [],
       scrollToItem: scrollToItemMock,
       scrollToElement: scrollToElementMock,
+      cancelScroll: vi.fn(),
       retryPagination: retryPaginationMock,
       observeBackAnchor: vi.fn(),
       observeFrontAnchor: vi.fn(),
@@ -724,6 +725,8 @@ vi.mock('../../matrix/matrix', () => ({
 
 vi.mock('../../matrix/room', async (importOriginal) => ({
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
+  getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
+    .getReadableContent,
   splitUserIdSuffix: (await importOriginal<typeof import('../../matrix/room')>()).splitUserIdSuffix,
   getStateEvent: () => undefined,
   canEditEvent: () => false,

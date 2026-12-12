@@ -160,6 +160,7 @@
       "next": "更多链接预览"
     },
     "emojiBoard": {
+      "frequentlyUsed": "常用表情",
       "addCustomEmojiName": "名称",
       "cancel": "取消",
       "skinTone": "肤色",
@@ -243,7 +244,21 @@
     "textViewer": {
       "close": "关闭"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 文档"
+    },
+    "htmlViewer": {
+      "reload": "重新加载",
+      "escaped": "HTML 预览尝试离开沙盒，已停止。"
+    },
+    "attachmentViewer": {
+      "attachments": "附件",
+      "dock": "在侧边面板中打开",
+      "popOut": "在对话框中打开",
+      "closeTab": "关闭 {{name}}",
+      "closeAll": "关闭所有附件",
+      "resize": "调整附件面板大小",
+      "retryLoad": "重试加载",
       "viewMode": "查看模式",
       "rendered": "格式化",
       "raw": "原文",
@@ -503,6 +518,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "配置档",
+      "manage": "配置档…",
+      "close": "关闭",
+      "description": "每个配置档作为独立的 MindRoom 应用实例运行，并拥有自己的图标（在 macOS 程序坞中显示）和账号。如需在同一配置档内切换登录，请使用“账号”。",
+      "current": "此配置档",
+      "open": "打开",
+      "edit": "编辑",
+      "name": "配置档名称",
+      "icon": "应用图标",
+      "chooseImage": "选择图片…",
+      "openOnLaunch": "启动时打开",
+      "delete": "删除",
+      "cancel": "取消",
+      "save": "保存",
+      "create": "新建配置档",
+      "confirmDelete": "要从此设备删除 {{name}} 及其本地账号和数据吗？",
+      "running": "请先关闭此配置档，再将其删除。",
+      "invalidImage": "请选择不超过 10 MB 的 PNG 或 JPEG，每边为 64 至 8192 像素。",
+      "error": "无法完成配置档操作。请重试。",
+      "presets": {
+        "teal": "蓝绿",
+        "cobalt": "钴蓝",
+        "emerald": "翠绿",
+        "violet": "紫色",
+        "crimson": "绯红",
+        "graphite": "石墨灰"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -1099,6 +1143,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "配对这台 Mac 会将它添加到现有配对列表中。其他电脑将保持连接。",
+        "changedRetry": "配对已更改。请查看已配对的电脑列表，然后重试。",
+        "cleanupUnconfirmed": "对此 Mac 的访问权限已撤销，但代理未确认将其从已配对列表中移除。",
+        "empty": "列表中没有已配对的电脑。",
+        "forget": "忘记",
+        "forgetHint": "忘记电脑会将它从此智能体的配对列表中移除，不会更改该电脑上的设置。",
+        "invalidName": "只能使用可打印字符（最多 128 个）。名称不能以“pair:”开头。",
+        "loadFailed": "无法加载已配对的计算机。",
+        "missingThisMac": "这台 Mac 已不再与此智能体配对。重新配对或断开连接会移除此过时条目，以便你重新连接。",
+        "missingThisMacLastController": "这台 Mac 已不再与此智能体配对。重新配对或断开连接会移除此过时条目，并清除这台 Mac 上保存的本地设置。",
+        "name": "电脑名称",
+        "noResponse": "代理未回复有关已配对计算机的请求。",
+        "pairAnother": "配对另一台 Mac",
+        "pairAgain": "重新配对这台 Mac",
+        "rename": "重命名",
+        "thisMac": "这台 Mac",
+        "title": "已配对的电脑"
+      },
       "actions": {
         "allowFullAccess": "允许完全访问",
         "cancel": "取消",
@@ -1198,6 +1261,7 @@
         "statusRuntimeMissing": "缺少运行时"
       },
       "consent": {
+        "sharedDisclosure": "此共享代理由外部运营方运行。只有在你信任该运营方时才允许访问。",
         "fullDisclosure": "{{agent}} 可以查看你的屏幕、控制所有应用，并无需询问即可作为你的 macOS 用户运行 Shell 命令（包括重启后）。可随时从菜单栏停止。",
         "reconnectDescription": "此连接是使用旧版 MindRoom 设置的。请重新连接 {{agent}} 一次，以恢复持续的完全访问。",
         "reconnectHeading": "需重新连接才能启用完全访问",

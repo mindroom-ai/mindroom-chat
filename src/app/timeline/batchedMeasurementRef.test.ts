@@ -97,26 +97,33 @@ describe('batched virtualizer measurement ref', () => {
     expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('measures a row attached during a live scroll before the browser paints', async () => {
-    const { virtualizer, mount, dispose } = setup();
-    const notify = vi.fn();
-    virtualizer.setOptions({ ...virtualizer.options, onChange: notify });
-    virtualizer.isScrolling = true;
+  it.each([false, true])(
+    'measures new scroll mounts before paint (drain now: %s)',
+    async (drainNow) => {
+      const { virtualizer, mount, dispose } = setup();
+      const notify = vi.fn();
+      virtualizer.setOptions({ ...virtualizer.options, onChange: notify });
+      virtualizer.isScrolling = true;
 
-    // virtual-core alone leaves the row at its estimate until ResizeObserver
-    // reports it, which re-renders after the browser has painted.
-    mount(0, virtualizer.measureElement);
-    await Promise.resolve();
-    expect(virtualizer.itemSizeCache.has(0)).toBe(false);
+      // virtual-core alone leaves the row at its estimate until ResizeObserver
+      // reports it, which re-renders after the browser has painted.
+      mount(0, virtualizer.measureElement);
+      await Promise.resolve();
+      expect(virtualizer.itemSizeCache.has(0)).toBe(false);
 
-    const ref = createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer));
-    mount(1, ref);
-    await Promise.resolve();
-    expect(virtualizer.itemSizeCache.get(1)).toBe(80);
-    expect(virtualizer.getVirtualItems()[2]?.start).toBe(50 + 80);
-    expect(notify).toHaveBeenCalled();
-    dispose();
-  });
+      const measurement = createScrollMountMeasurement(virtualizer);
+      mount(1, createBatchedMeasurementRef(measurement));
+      if (drainNow) {
+        measurement.flushAttached();
+        expect(virtualizer.getVirtualItems()[2]?.start).toBe(50 + 80);
+      }
+      await Promise.resolve();
+      expect(virtualizer.itemSizeCache.get(1)).toBe(80);
+      expect(virtualizer.getVirtualItems()[2]?.start).toBe(50 + 80);
+      expect(notify).toHaveBeenCalledTimes(1);
+      dispose();
+    }
+  );
 
   it('records an exact batched DOM height without notifying, but skips a boxless zero', async () => {
     const { virtualizer, mount, dispose } = setup((i) => (i === 1 ? 0 : 50));

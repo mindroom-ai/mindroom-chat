@@ -943,6 +943,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     pinThreadLeadingItem: showThreadLoadOlder,
+    minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
     startAligned: true,

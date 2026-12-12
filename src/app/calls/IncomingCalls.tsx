@@ -18,7 +18,12 @@ import { Surface } from '../ui/glass/GlassPrimitives';
 import { MINDROOM_FAVICON_SRC } from '../ui/branding/branding';
 import { activeMemberships } from './callMemberships';
 import { declineRing, watchRings, type IncomingRing } from './callRings';
-import { desktopBridge, isAppWindowFocused, isDesktopApp } from '../lib/nativeShell';
+import {
+  desktopBridge,
+  isAppWindowFocused,
+  isDesktopApp,
+  profileNotificationTag,
+} from '../lib/nativeShell';
 import { useNativeAndroidPushConfigured } from '../native/androidPushConfig';
 import { isNativeAndroid, isNativeIOS } from '../native/nativeSso';
 import { startRingtone } from './ringtone';
@@ -138,7 +143,9 @@ function RingAlerts({
     const note = new SystemNotification(latest.current.title, {
       body: latest.current.line,
       icon: MINDROOM_FAVICON_SRC,
-      tag: isDesktopApp() ? `call-ring-${ring.roomId}:${ring.eventId}` : `call-ring-${ring.roomId}`,
+      tag: isDesktopApp()
+        ? profileNotificationTag(`call-ring-${ring.roomId}:${ring.eventId}`)
+        : `call-ring-${ring.roomId}`,
       requireInteraction: true,
       // The ringtone is the sound; the system adds none of its own.
       silent: true,

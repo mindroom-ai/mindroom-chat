@@ -648,10 +648,12 @@ export function TimelineViewport(p: TimelineViewportProps) {
           </ThreadConversationCostProvider>
           {p.contentBottom}
         </Box>
-        {list.heldLayout.heldEndSpacer > 0 && (
+        {/* Keep the spacer mounted at 0px on release. Unmounting detaches it before WebKit
+            applies the new rows height, so an interleaved container-query layout can clamp scrollTop. */}
+        {!latestAtTop && (
           <div
             aria-hidden
-            data-held-end-spacer=""
+            data-held-end-spacer={list.heldLayout.heldEndSpacer > 0 ? '' : undefined}
             style={{ height: list.heldLayout.heldEndSpacer, flexShrink: 0 }}
           />
         )}

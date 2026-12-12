@@ -31,6 +31,9 @@ import {
 const SAFARI_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
+const CHROMIUM_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 const wheel = (el: HTMLElement) => el.dispatchEvent(new WheelEvent('wheel'));
 const scroll = (el: HTMLElement) => el.dispatchEvent(new Event('scroll'));
 
@@ -39,13 +42,15 @@ let unmount: (() => void) | undefined;
 const mountVirtualizer = (
   anchorTo: 'start' | 'end' = 'start',
   initialOffset = 200,
-  estimateSize = (_index: number) => 100
+  estimateSize = (_index: number) => 100,
+  activeOffsetSampling = false,
+  count = 20
 ) => {
   const el = document.createElement('div');
   Object.defineProperties(el, {
     clientWidth: { value: 300 },
-    clientHeight: { value: 300 },
-    scrollHeight: { value: 2000 },
+    clientHeight: { value: activeOffsetSampling ? 600 : 300 },
+    scrollHeight: { value: count * 100 },
   });
   const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
     const top = (typeof options === 'number' ? y : options?.top) ?? el.scrollTop;
@@ -54,11 +59,13 @@ const mountVirtualizer = (
   el.scrollTo = scrollTo;
   const onChange = vi.fn();
   const v = new Virtualizer<HTMLDivElement, HTMLElement>({
-    count: 20,
+    count,
     estimateSize,
     getScrollElement: () => el,
     anchorTo,
     initialOffset,
+    activeOffsetSampling,
+    holdExternalScrollFirstMeasurement: activeOffsetSampling,
     observeElementRect,
     observeElementOffset,
     scrollToFn: elementScroll,
@@ -125,7 +132,7 @@ afterEach(() => {
   _resetIOSDetectionForTests();
 });
 
-describe('TanStack virtual-core WebKit wheel hold', () => {
+describe('TanStack virtual-core wheel holds', () => {
   it('holds adjustments without an opt-in and flushes after 150 ms of rest', () => {
     const { el, v, scrollTo } = mountVirtualizer();
     wheel(el);
@@ -196,6 +203,121 @@ describe('TanStack virtual-core WebKit wheel hold', () => {
       expect(v.getVirtualItems()[0]?.start).toBe(0);
       expect(readVirtualizerHoldOffset(v)).toBe(0);
     });
+  });
+
+  it('releases a cold negative correction at the WebKit top edge while upward wheels continue', () => {
+    const { el, v, onChange } = mountVirtualizer('end', 1_000, (i) => (i === 0 ? 760 : 100), true);
+    const upwardWheel = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    scroll(el); // Initial write readback.
+    vi.advanceTimersByTime(150);
+    upwardWheel();
+    el.scrollTop = 800;
+    scroll(el);
+    v.resizeItem(0, 100);
+    expect(v).toHaveProperty('_holdOffset', -660);
+    expect(v).toHaveProperty('_externalScrollHold', false);
+
+    el.scrollTop = 0;
+    scroll(el);
+    upwardWheel();
+    onChange.mockClear();
+    vi.advanceTimersToNextFrame();
+    expect(canWriteScroll(v)).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    upwardWheel();
+    vi.advanceTimersToNextFrame();
+    expect(canWriteScroll(v)).toBe(true);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
+    expect(el.scrollTop).toBe(0);
+    expect(v).toHaveProperty('_holdOffset', -660); // The consumer can now clear or prepend into it.
+  });
+
+  it.each(['start', 'end'] as const)(
+    'caps a Chromium cold shrink at the top without writing scrollTop (anchor: %s)',
+    (anchorTo) => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM_UA);
+      const { el, v, onChange, scrollTo } = mountVirtualizer(anchorTo, 7_000, () => 100, true, 100);
+      scroll(el); // Initial write readback.
+      vi.advanceTimersByTime(150);
+      wheel(el);
+      el.scrollTop = 6_800;
+      scroll(el);
+      for (let i = 0; i < 60; i += 1) v.resizeItem(i, 89);
+      expect(v).toHaveProperty('_holdOffset', -660);
+      expect(v).toHaveProperty('_wheelTimer', null);
+
+      el.scrollTop = 400;
+      scroll(el);
+      expect(v).toHaveProperty('_holdOffset', -400);
+      vi.advanceTimersToNextFrame();
+      wheel(el);
+      vi.advanceTimersToNextFrame();
+      expect(v).toHaveProperty('_holdOffset', -400); // The native scroll still owns the offset.
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      onChange.mockClear();
+      el.scrollTop = 0;
+      scroll(el);
+      expect(v).toHaveProperty('_holdOffset', 0);
+      expect(v).toHaveProperty('_externalScrollHold', false);
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
+
+      // A header inset can put another cold row above the readable fold even at physical top.
+      v.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.index === 60;
+      v.resizeItem(60, 89);
+      expect(v.itemSizeCache.get(60)).toBe(89);
+      expect(v).toHaveProperty('_holdOffset', 0);
+      expect(canWriteScroll(v)).toBe(true);
+      expect(scrollTo).not.toHaveBeenCalled();
+    }
+  );
+
+  it('releases a positive Chromium hold after two top-edge frames while upward wheels continue', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM_UA);
+    const { el, v, onChange, scrollTo } = mountVirtualizer('end', 1_000, () => 100, true);
+    const upwardWheel = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    scroll(el); // Initial write readback.
+    vi.advanceTimersByTime(150);
+    upwardWheel();
+    el.scrollTop = 800;
+    scroll(el);
+    v.resizeItem(0, 300);
+    expect(v).toHaveProperty('_holdOffset', 200);
+    expect(v).toHaveProperty('_wheelTimer', null);
+
+    el.scrollTop = 0;
+    scroll(el);
+    upwardWheel();
+    onChange.mockClear();
+    vi.advanceTimersToNextFrame();
+    expect(canWriteScroll(v)).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    upwardWheel();
+    vi.advanceTimersToNextFrame();
+    expect(canWriteScroll(v)).toBe(true);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
+    expect(el.scrollTop).toBe(200);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(v).toHaveProperty('_holdOffset', 0);
+  });
+
+  it('hands an outstanding external adjustment to the WebKit wheel timer', () => {
+    const { el, v, scrollTo } = mountVirtualizer('end', 1_000, () => 100, true);
+    scroll(el);
+    vi.advanceTimersByTime(150);
+    el.scrollTop = 800;
+    scroll(el);
+    v.resizeItem(0, 160);
+    expect(v).toHaveProperty('_externalScrollHold', true);
+
+    vi.advanceTimersByTime(20);
+    wheel(el);
+    expect(v).toHaveProperty('_externalScrollHold', false);
+    expect(v).toHaveProperty('_holdOffset', 60);
+    vi.advanceTimersByTime(149);
+    expect(scrollTo).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(el.scrollTop).toBe(860);
   });
 
   it('flushes the wheel hold before writing an explicit scroll command', () => {
@@ -380,6 +502,36 @@ describe('virtualizerPort contract against real patched Virtualizer', () => {
     expect(v.scrollOffset).toBe(250);
     vi.advanceTimersByTime(200);
     expect(el.scrollTop).toBe(250);
+  });
+
+  it('clears an external scroll hold even when _holdOffset has canceled to zero', () => {
+    const { el, v, onChange, scrollTo } = mountVirtualizer('end', 1_000, () => 100, true);
+    scroll(el);
+    vi.advanceTimersByTime(150);
+
+    el.scrollTop = 800;
+    scroll(el);
+    v.resizeItem(0, 160);
+    expect(readVirtualizerHoldOffset(v)).toBe(60);
+    expect(canWriteScroll(v)).toBe(false);
+
+    v.resizeItem(1, 40);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(canWriteScroll(v)).toBe(false);
+    expect(v).toHaveProperty('_externalScrollHold', true);
+
+    onChange.mockClear();
+    scrollTo.mockClear();
+    clearVirtualizerHoldOffset(v);
+    expect(v).toHaveProperty('_externalScrollHold', false);
+    expect(canWriteScroll(v)).toBe(true);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(onChange).not.toHaveBeenCalled();
+
+    expect(applyVirtualizerScrollAdjustment(v, 50)).toBe(true);
+    expect(el.scrollTop).toBe(850);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
   });
 
   it('preserves reader visual position and visibility-first order on combined offscreen transitions', () => {

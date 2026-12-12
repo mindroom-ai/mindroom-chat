@@ -8,12 +8,14 @@ export function DesktopAccessModalHeader({
   agentUserId,
   deviceId,
   installName,
+  shared,
   onClose,
 }: {
   title: string;
   agentUserId?: string;
   deviceId?: string;
   installName?: string;
+  shared?: boolean;
   onClose: () => void;
 }) {
   const dt = useDesktopT();
@@ -46,6 +48,14 @@ export function DesktopAccessModalHeader({
             {dt('featureUi.desktopAccess.ownership.installation', 'Local MindRoom: {{name}}', {
               name: installName,
             })}
+          </Text>
+        )}
+        {shared && (
+          <Text size="T300">
+            {dt(
+              'featureUi.desktopAccess.consent.sharedDisclosure',
+              'An external operator runs this shared agent. Allow access only if you trust the operator.'
+            )}
           </Text>
         )}
       </Box>

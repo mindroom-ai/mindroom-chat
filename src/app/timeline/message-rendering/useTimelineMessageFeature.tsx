@@ -86,6 +86,10 @@ import { useTimelineBulkExpansionAnchor } from '../useTimelineBulkExpansionAncho
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
+import { isStopReactionCommand } from '../../matrix/protocol/stopReaction';
+import { questionOptionReactionKeys } from '../../matrix/protocol/interactiveQuestion';
+import { addRecentEmoji } from '../../emoji/recent-emoji-list';
+import { getEmojiData, loadEmojiData } from '../../emoji/emojiData';
 import { ApprovalHistory } from '../../approvals/ThreadApprovalControls';
 import { ThreadSummaryMarker } from '../../messages/thread-summary/ThreadSummaryMarker';
 import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
@@ -105,6 +109,7 @@ import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
 import { canPinRoomEvents } from '../../event-store/threads/threadPinning';
+import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { genuineReplyEventId } from '../timelineRowFold';
 import {
@@ -206,11 +211,12 @@ const useMessageDisplaySettings = () => ({
 });
 
 type ReactionToggle = (
-  targetEventId: string,
+  targetEvent: MatrixEvent,
   key: string,
   shortcode: string | undefined,
   relations?: Relations,
-  resend?: boolean
+  resend?: boolean,
+  recordUsage?: boolean
 ) => Promise<boolean>;
 
 /** How long the note that a reaction could not be changed stays under its message. */
@@ -234,7 +240,7 @@ function TimelineReactions({
   failed: boolean;
   /** Off for a row read-only here, whose chips (an agent question's answers too) do not react. */
   canSendReaction: boolean;
-  onReactionToggle: ReactionToggle;
+  onReactionToggle: ComponentProps<typeof Reactions>['onReactionToggle'];
 }) {
   const { t } = useTranslation();
   const eventId = event.getId();
@@ -273,7 +279,15 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
     return () => clearTimeout(timer);
   }, [failure]);
   const toggle = useCallback<ReactionToggle>(
-    (targetEventId, key, shortcode, relations, resend) => {
+    (targetEvent, key, shortcode, relations, resend, recordUsage = true) => {
+      const targetEventId = targetEvent.getId();
+      if (!targetEventId) return Promise.resolve(false);
+      // A successful Stop can end the stream before the send resolves.
+      const record =
+        recordUsage &&
+        !resend &&
+        !isStopReactionCommand(key, targetEvent) &&
+        !questionOptionReactionKeys(targetEvent, client.getUserId() ?? undefined).has(key);
       return sendReactionToggle(client, {
         room,
         threadId,
@@ -283,7 +297,23 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
         relations,
         resend,
       }).then(
-        () => true,
+        (result) => {
+          if (result === 'added' && record) {
+            // Chips can carry free text, so check Unicode keys against the emoji data.
+            const emojiData = getEmojiData();
+            if (key.startsWith('mxc://') || emojiData?.getEmojiByUnicode(key)) {
+              void addRecentEmoji(client, key);
+            } else if (!emojiData) {
+              void loadEmojiData().then(
+                (data) => {
+                  if (data.getEmojiByUnicode(key)) void addRecentEmoji(client, key);
+                },
+                () => undefined
+              );
+            }
+          }
+          return true;
+        },
         () => {
           setFailure({ eventId: targetEventId });
           return false;
@@ -762,7 +792,10 @@ export const useTimelineMessageFeature = ({
       inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
       const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
       const collapseMode =
-        inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
+        inlinePastes ||
+        UNFOLDED_MEDIA_MSGTYPES.has(msgType) ||
+        kind === 'sticker' ||
+        isPollStartEventType(event.getType())
           ? 'always-expanded'
           : getCollapsibleMessageMode(eventId, content, liveExpansionIds, isAgentReply);
       // A text drawer owns its fold; keep the message fold on its caption, not the whole file.
@@ -950,7 +983,9 @@ export const useTimelineMessageFeature = ({
                     relations={relations}
                     failed={reactionFailedEventId === eventId}
                     canSendReaction={canSendReaction}
-                    onReactionToggle={toggleReaction}
+                    onReactionToggle={(_eventId, key, shortcode, annotations, resend) =>
+                      toggleReaction(event, key, shortcode, annotations, resend)
+                    }
                   />
                   {forks && <ThreadForksChip room={room} forks={forks} />}
                   {threadBadge}
@@ -990,7 +1025,8 @@ export const useTimelineMessageFeature = ({
             onReactionToggle={
               readOnly
                 ? undefined
-                : (key, shortcode) => void toggleReaction(eventId, key, shortcode, relations)
+                : (key, shortcode, recordUsage) =>
+                    void toggleReaction(event, key, shortcode, relations, false, recordUsage)
             }
             hideReadReceipts={hideActivity}
             hour24Clock={hour24Clock}

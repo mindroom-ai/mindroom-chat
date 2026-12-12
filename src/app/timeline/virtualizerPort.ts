@@ -14,6 +14,7 @@ type VirtualizerInternals = {
   pendingMin?: number | null;
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
+  _externalScrollHold?: boolean;
   _canWriteScroll?: () => boolean;
   _liveClassificationOffset?: () => number | null;
   applyScrollAdjustment?: (delta: number) => boolean;
@@ -69,7 +70,9 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
   scrollOffset?: number | null;
 }): void => {
   const internal = readInternals(virtualizer);
-  if (!internal?._holdOffset) return;
+  if (!internal) return;
+  if (internal._externalScrollHold) internal._externalScrollHold = false;
+  if (!internal._holdOffset) return;
   internal._holdOffset = 0;
   if (virtualizer.scrollElement) virtualizer.scrollOffset = virtualizer.scrollElement.scrollTop;
   internal.notify?.(false);

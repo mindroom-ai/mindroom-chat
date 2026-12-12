@@ -117,6 +117,8 @@ type ScrollAnchorMemoryOptions = {
   contentRef: RefObject<HTMLElement | null>;
   /** False until the rows to restore against have rendered. */
   ready: boolean;
+  /** Opt in to saving on departure into a live passive layer, before Activity hides it. */
+  passive?: boolean;
   /** Optional handoff for a window that waits for the first write. */
   progress?: { placed?: boolean; left?: boolean; onWrite?: () => void };
   getRowId?: RowKey;
@@ -137,6 +139,7 @@ export function useScrollAnchorMemory({
   scrollRef,
   contentRef,
   ready,
+  passive,
   progress,
   getRowId = getAnchorKey,
 }: ScrollAnchorMemoryOptions): (place: ScrollAnchorSnapshot) => void {
@@ -144,6 +147,7 @@ export function useScrollAnchorMemory({
   const [restarts, setRestarts] = useState(0);
   const readyRef = useRef(ready);
   const progressRef = useRef(progress);
+  const savedOnDeparture = useRef(false);
   useLayoutEffect(() => {
     readyRef.current = ready;
     progressRef.current = progress;
@@ -151,7 +155,7 @@ export function useScrollAnchorMemory({
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
-    if (!view || !ready) return undefined;
+    if (!view || !ready || (passive && savedOnDeparture.current)) return undefined;
     if (restoreRef.current?.memoryKey !== memoryKey) {
       restoreRef.current = {
         memoryKey,
@@ -211,11 +215,10 @@ export function useScrollAnchorMemory({
       observer?.disconnect();
       view.removeEventListener('scroll', handleScroll);
     };
-  }, [contentRef, getRowId, memory, memoryKey, progress, ready, restarts, scrollRef]);
+  }, [contentRef, getRowId, memory, memoryKey, passive, progress, ready, restarts, scrollRef]);
 
-  useLayoutEffect(() => {
-    const view = scrollRef.current;
-    return () => {
+  const saveAndReset = useCallback(
+    (view: HTMLElement | null) => {
       // A list without its rows, before they render or after they all went,
       // keeps the position saved before it. Also skip a zero-height hidden
       // element (`<Activity mode="hidden">` sets `display: none`) while still
@@ -232,8 +235,29 @@ export function useScrollAnchorMemory({
         progressRef.current.placed = false;
         progressRef.current.left = false;
       }
+    },
+    [getRowId, memory, memoryKey]
+  );
+
+  useLayoutEffect(() => {
+    if (passive !== false) return undefined;
+    savedOnDeparture.current = false;
+    const view = scrollRef.current;
+    return () => {
+      saveAndReset(view);
+      savedOnDeparture.current = true;
     };
-  }, [getRowId, memory, memoryKey, scrollRef]);
+  }, [passive, saveAndReset, scrollRef]);
+
+  useLayoutEffect(() => {
+    const view = scrollRef.current;
+    return () => {
+      // Keep the departure snapshot when the slide settles. A passive Back peek that
+      // reconnects through Activity can restore normally, without a live departure.
+      if (!savedOnDeparture.current) saveAndReset(view);
+      savedOnDeparture.current = false;
+    };
+  }, [saveAndReset, scrollRef]);
 
   return useCallback(
     (place: ScrollAnchorSnapshot) => {

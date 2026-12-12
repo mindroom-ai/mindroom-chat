@@ -6,6 +6,7 @@ export { canvasFrameWindow } from '../../diagnostics/mediaMemory';
 
 export const CANVAS_SUBMIT_MESSAGE = 'mindroom.canvas.submit';
 export const CANVAS_ESCAPE_MESSAGE = 'mindroom.canvas.escaped';
+export const HTML_ATTACHMENT_CLOSE_MESSAGE = 'mindroom.htmlAttachment.close';
 export const CANVAS_ERROR_MESSAGE = 'mindroom.canvas.error';
 export const CANVAS_STATE_MESSAGE = 'mindroom.canvas.state';
 export const CANVAS_SIZE_MESSAGE = 'mindroom.canvas.size';
@@ -369,11 +370,18 @@ const mediaScript = `
   addEventListener('load', queueMedia);
 `;
 
+/** Run before untrusted scripts. CSP cannot block WebRTC's STUN traffic. */
+export const WEBRTC_LOCKDOWN_SCRIPT = `
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate'].forEach((name) => {
+    try { delete window[name]; } catch {}
+    try { Object.defineProperty(window, name, { value: undefined, configurable: false }); } catch {}
+  });
+`;
+
 // Runs before any agent script. Forms are captured here because the sandbox
 // cannot submit them anywhere; everything else calls window.mindroom.submit,
 // which only offers a snapshot to the host. The host decides whether to send it.
 // Errors, failed loads, and loads the policy blocks are reported so the user can pass them on.
-// Removing WebRTC constructors is defense in depth: CSP cannot block STUN traffic.
 const bridgeScript = (
   colorScheme: CanvasColorScheme,
   lineOffset: number,
@@ -383,11 +391,7 @@ const bridgeScript = (
 ): string => `(() => {
   // Whether the user has clicked or typed in this page, which no script can fake; undefined where unknown.
   const userActive = () => navigator.userActivation ? navigator.userActivation.hasBeenActive : undefined;
-  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate'].forEach((name) => {
-    try { delete window[name]; } catch (error) {}
-    try { Object.defineProperty(window, name, { value: undefined, configurable: false }); } catch (error) {}
-  });
-${inline ? sizeScript : ''}${mediaScript}  const post = (data, options) => {
+${WEBRTC_LOCKDOWN_SCRIPT}${inline ? sizeScript : ''}${mediaScript}  const post = (data, options) => {
     const label = options && typeof options.label === 'string' ? options.label : undefined;
     // Submissions go through the host-owned wrapper frame, which attests user activation.
     parent.postMessage({ type: '${CANVAS_SUBMIT_MESSAGE}', version: 1, data, label }, '*');
@@ -505,6 +509,11 @@ const pageStyle = (theme: CanvasTheme, inline: boolean): string =>
       : BASE_STYLE
   }</style>`;
 
+const canvasDocumentHead = (policy: string): string =>
+  '<!doctype html><html><head><meta charset="utf-8">' +
+  `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
+const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+
 /** Wrap agent HTML in a document whose policy and bridge are fixed before the agent's markup. */
 export const buildCanvasPage = (
   html: string,
@@ -517,14 +526,9 @@ export const buildCanvasPage = (
   const served = canvasLibraries(pinned);
   const head = (lineOffset: number) =>
     [
-      '<!doctype html><html><head><meta charset="utf-8">',
-      `<meta http-equiv="Content-Security-Policy" content="${canvasPolicy(
-        libraries,
-        remote,
-        served
-      )}">`,
+      canvasDocumentHead(canvasPolicy(libraries, remote, served)),
       raw ? '' : `<meta name="color-scheme" content="${colorScheme}">`,
-      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      VIEWPORT_META,
       raw ? '' : pageStyle(theme, inline),
       `<script>${bridgeScript(colorScheme, lineOffset, saved, inline, served.unknown)}</script>`,
       // After the bridge, so a library that fails to load is reported.
@@ -536,11 +540,71 @@ export const buildCanvasPage = (
   return `${head(lineOffset)}${html}</body></html>`;
 };
 
-/**
- * The document of the panel's frame: it creates the canvas frame itself, so the load listener is in
- * place before the canvas loads. The canvas's document is inline, so a second load means it navigated.
- * The canvas frame inherits this policy on top of its own, so it allows the same library sources.
- */
+// Relay submissions with the wrapper's own userActivation, which propagates up from clicks
+// inside the canvas frame, never down from Chat, and cannot be tampered with by agent scripts.
+const SUBMIT_RELAY = [
+  "window.addEventListener('message', (event) => {",
+  "  if (event.source !== frame.contentWindow || event.origin !== 'null') return;",
+  '  const data = event.data;',
+  `  if (!data || typeof data !== 'object' || data.type !== '${CANVAS_SUBMIT_MESSAGE}' || data.version !== 1) return;`,
+  `  parent.postMessage({ type: '${CANVAS_SUBMIT_MESSAGE}', version: 1, data: data.data, label: data.label, userGesture: Boolean(navigator.userActivation && navigator.userActivation.isActive) }, '*');`,
+  '});',
+].join('');
+
+// A key pressed inside the opaque preview does not bubble to the viewer's document.
+const ATTACHMENT_CLOSE_ON_ESCAPE = `
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !event.isTrusted) return;
+    event.preventDefault();
+    event.stopPropagation();
+    parent.postMessage({ type: '${HTML_ATTACHMENT_CLOSE_MESSAGE}' }, '*');
+  }, true);
+`;
+
+// Only the focused attachment frame can ask its own viewer to close.
+const ATTACHMENT_CLOSE_RELAY = `
+  window.addEventListener('message', (event) => {
+    if (event.source !== frame.contentWindow || event.origin !== 'null' || document.activeElement !== frame) return;
+    if (event.data?.type === '${HTML_ATTACHMENT_CLOSE_MESSAGE}') {
+      parent.postMessage({ type: '${HTML_ATTACHMENT_CLOSE_MESSAGE}' }, '*');
+    }
+  });
+`;
+
+/** The wrapper stops inner-frame navigation and reports any second load to the host. */
+const wrapCanvasPage = (
+  page: string,
+  title: string,
+  policy: string,
+  colorScheme: CanvasColorScheme | typeof RAW_COLOR_SCHEME,
+  { suppressScroll = false, relayScript = '' } = {}
+): string =>
+  [
+    canvasDocumentHead(policy),
+    `<meta name="color-scheme" content="${colorScheme}">`,
+    '<style>html,body{margin:0;height:100%;overflow:hidden}',
+    `iframe{display:block;border:0;width:100%;height:100%${
+      colorScheme === RAW_COLOR_SCHEME ? `;color-scheme:${RAW_COLOR_SCHEME}` : ''
+    }}</style>`,
+    '</head><body><script>(() => {',
+    "const frame = document.createElement('iframe');",
+    `frame.setAttribute('sandbox', '${CANVAS_SANDBOX}');`,
+    suppressScroll ? "frame.setAttribute('scrolling', 'no');" : '',
+    `frame.setAttribute('allow', ${scriptLiteral(CANVAS_PERMISSIONS)});`,
+    "frame.setAttribute('referrerpolicy', 'no-referrer');",
+    `frame.title = ${scriptLiteral(title)};`,
+    'let loads = 0;',
+    "frame.addEventListener('load', () => {",
+    '  loads += 1;',
+    `  if (loads > 1) parent.postMessage({ type: '${CANVAS_ESCAPE_MESSAGE}' }, '*');`,
+    '});',
+    relayScript,
+    `frame.srcdoc = ${scriptLiteral(page)};`,
+    'document.body.append(frame);',
+    '})();</script></body></html>',
+  ].join('');
+
+/** The document of the panel's frame, with the agent submission relay enabled. */
 export const buildCanvasDocument = (
   html: string,
   colorScheme: CanvasColorScheme,
@@ -550,50 +614,36 @@ export const buildCanvasDocument = (
   saved: CanvasSaved = {},
   display: CanvasDisplay = {}
 ): string =>
-  [
-    '<!doctype html><html><head><meta charset="utf-8">',
-    `<meta http-equiv="Content-Security-Policy" content="${canvasPolicy(
-      libraries,
-      display.remote,
-      canvasLibraries(display.pinned)
-    )}">`,
-    // A raw page's prefers-color-scheme follows its frame's color scheme, so its frames take the
-    // browser's preference instead of Chat's theme, as if the page were opened on its own.
-    `<meta name="color-scheme" content="${display.raw ? RAW_COLOR_SCHEME : colorScheme}">`,
-    '<style>html,body{margin:0;height:100%;overflow:hidden}',
-    `iframe{display:block;border:0;width:100%;height:100%${
-      display.raw ? `;color-scheme:${RAW_COLOR_SCHEME}` : ''
-    }}</style>`,
-    '</head><body><script>(() => {',
-    "const frame = document.createElement('iframe');",
-    `frame.setAttribute('sandbox', '${CANVAS_SANDBOX}');`,
-    // The Mac app's WebKit gives the whole wheel to a frame that can scroll even a pixel, so a fitted
-    // page whose size report comes up a few pixels short would stop the thread from scrolling.
-    display.inline && !display.raw && display.width === undefined
-      ? "frame.setAttribute('scrolling', 'no');"
-      : '',
-    `frame.setAttribute('allow', ${scriptLiteral(CANVAS_PERMISSIONS)});`,
-    "frame.setAttribute('referrerpolicy', 'no-referrer');",
-    `frame.title = ${scriptLiteral(title)};`,
-    'let loads = 0;',
-    "frame.addEventListener('load', () => {",
-    '  loads += 1;',
-    `  if (loads > 1) parent.postMessage({ type: '${CANVAS_ESCAPE_MESSAGE}' }, '*');`,
-    '});',
-    // Relay submissions with the wrapper's own userActivation, which propagates up from clicks
-    // inside the canvas frame, never down from Chat, and cannot be tampered with by agent scripts.
-    "window.addEventListener('message', (event) => {",
-    "  if (event.source !== frame.contentWindow || event.origin !== 'null') return;",
-    '  const data = event.data;',
-    `  if (!data || typeof data !== 'object' || data.type !== '${CANVAS_SUBMIT_MESSAGE}' || data.version !== 1) return;`,
-    `  parent.postMessage({ type: '${CANVAS_SUBMIT_MESSAGE}', version: 1, data: data.data, label: data.label, userGesture: Boolean(navigator.userActivation && navigator.userActivation.isActive) }, '*');`,
-    '});',
-    `frame.srcdoc = ${scriptLiteral(
-      buildCanvasPage(html, colorScheme, theme, libraries, saved, display)
-    )};`,
-    'document.body.append(frame);',
-    '})();</script></body></html>',
-  ].join('');
+  wrapCanvasPage(
+    buildCanvasPage(html, colorScheme, theme, libraries, saved, display),
+    title,
+    canvasPolicy(libraries, display.remote, canvasLibraries(display.pinned)),
+    // Raw pages follow the browser's preferred color scheme, not Chat's theme.
+    display.raw ? RAW_COLOR_SCHEME : colorScheme,
+    {
+      // A fitted page whose height is off by a pixel must not take the thread's wheel in WebKit.
+      suppressScroll: display.inline && !display.raw && display.width === undefined,
+      relayScript: SUBMIT_RELAY,
+    }
+  );
+
+/** Uploaded documents get the same isolation, but no agent bridge, theme, or saved state. */
+export const buildHtmlAttachmentDocument = (
+  html: string,
+  title: string,
+  { libraries = false, remote = false } = {}
+): string => {
+  const policy = canvasPolicy(libraries, remote);
+  // The browser parses even a full uploaded document in this body. Its styles and scripts work,
+  // but the trusted policy is processed before the first byte of the attachment.
+  const page =
+    `${canvasDocumentHead(policy)}${VIEWPORT_META}` +
+    `<script>${WEBRTC_LOCKDOWN_SCRIPT}${ATTACHMENT_CLOSE_ON_ESCAPE}</script>` +
+    `</head><body>${html}</body></html>`;
+  return wrapCanvasPage(page, title, policy, RAW_COLOR_SCHEME, {
+    relayScript: ATTACHMENT_CLOSE_RELAY,
+  });
+};
 
 /** Hash a document so a changed canvas remounts its frame and drops stale script state. */
 export const canvasDocumentKey = (doc: string): string => {

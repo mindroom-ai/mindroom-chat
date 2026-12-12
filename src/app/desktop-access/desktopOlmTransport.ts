@@ -9,34 +9,83 @@ import {
   toDeviceRateLimitDelay,
   toDeviceRetryBackoff,
 } from '../matrix/runtimeToDeviceTransport';
-import { isValidAgentNameForUserId, type AgentNameBinding } from './desktopAccessHelpers';
 import {
+  isValidAgentNameForUserId,
+  UNVERIFIED_AGENT_NAME,
+  type AgentNameBinding,
+} from './desktopAccessHelpers';
+import {
+  DESKTOP_COMPUTERS_REQUEST_EVENT,
+  DESKTOP_COMPUTERS_RESULT_EVENT,
+  DESKTOP_DEVICE_UPDATE_CONFIRMED_EVENT,
+  DESKTOP_DEVICE_UPDATE_REQUEST_EVENT,
   DESKTOP_DISCONNECT_CONFIRMED_EVENT,
+  DESKTOP_DISCONNECT_CONFIRMED_V2_EVENT,
   DESKTOP_DISCONNECT_REQUEST_EVENT,
+  DESKTOP_DISCONNECT_REQUEST_V2_EVENT,
   DESKTOP_PAIRING_CONFIRMED_EVENT,
   DESKTOP_PAIRING_CONFIRM_EVENT,
   DESKTOP_SETUP_OFFER_EVENT,
   DESKTOP_SETUP_REQUEST_EVENT,
   createPairingNonce,
+  desktopPairingMetadata,
+  matchesDesktopComputer,
+  normalizeDesktopComputerLabel,
+  parseDesktopComputersResult,
+  parseDesktopDeviceUpdateConfirmed,
   parseDesktopDisconnectConfirmed,
+  parseDesktopDisconnectConfirmedV2,
   parseDesktopPairingConfirmed,
   parseDesktopSetupOffer,
   type DesktopAgentStatus,
+  type DesktopComputerTarget,
+  type DesktopComputersResult,
+  type DesktopDeviceUpdateConfirmed,
+  type DesktopDisconnectConfirmedV2,
   type DesktopSetupOffer,
   type PinnedDevice,
 } from './desktopPairingProtocol';
 
 const REPLY_TIMEOUT_MS = 30_000;
+const DEFAULT_LABEL_ROSTER_TIMEOUT_MS = 3_000;
 
 /** A device to reach: its owner and ID, and its signing key when the caller pinned one. */
 export type OlmTarget = { userId: string; deviceId: string; ed25519?: string };
 export type AgentSetupOfferResult = { offer: DesktopSetupOffer; controller: PinnedDevice };
 export type ClaimedHelperDevice = {
+  agentName: string;
   token: string;
   verification: string;
   deviceId: string;
   deviceEd25519: string;
+  multiComputer?: boolean;
+  label?: string;
+  hostname?: string;
+  platform?: string;
 };
+
+type KnownComputerCapability = 'multi' | 'legacy';
+
+// Multi-computer evidence survives transient outages and replies from older agent devices.
+const computerCapabilities = new WeakMap<MatrixClient, Map<string, KnownComputerCapability>>();
+const rememberComputerCapability = (
+  mx: MatrixClient,
+  agentUserId: string,
+  capability: KnownComputerCapability
+): void => {
+  const agents = computerCapabilities.get(mx) ?? new Map<string, KnownComputerCapability>();
+  if (agents.get(agentUserId) === 'multi') return;
+  agents.set(agentUserId, capability);
+  computerCapabilities.set(mx, agents);
+};
+export const agentComputerCapability = (
+  mx: MatrixClient,
+  agentUserId: string
+): KnownComputerCapability | 'unknown' =>
+  computerCapabilities.get(mx)?.get(agentUserId) ?? 'unknown';
+
+export const agentSupportsMultipleComputers = (mx: MatrixClient, agentUserId: string): boolean =>
+  agentComputerCapability(mx, agentUserId) === 'multi';
 
 /**
  * The device that holds this Curve25519 key, if its owner cross-signed it. The key comes from the
@@ -231,6 +280,8 @@ export const requestAgentSetupOffer = async (
         timeoutMs,
       }
     );
+    if (isValidAgentNameForUserId(reply.agent_name, agentUserId, binding))
+      rememberComputerCapability(mx, agentUserId, reply.multi_computer ? 'multi' : 'legacy');
     return { offer: reply, controller: device };
   };
 
@@ -266,6 +317,27 @@ export const confirmAgentPairing = async (
     deviceId: controller.device_id,
     ed25519: controller.ed25519,
   };
+  const metadata = desktopPairingMetadata(claimed);
+  if (claimed.multiComputer && metadata.label !== undefined) {
+    // The backend prefers incoming labels. Supply a default only for a known new computer,
+    // so an existing custom label (including a cleared label) survives a new confirmation.
+    const roster = await listAgentPairedComputers(
+      mx,
+      controller.user_id,
+      claimed.agentName,
+      signal,
+      DEFAULT_LABEL_ROSTER_TIMEOUT_MS
+    ).catch(() => null);
+    signal?.throwIfAborted();
+    if (
+      !roster?.ok ||
+      roster.computers.some((computer) =>
+        matchesDesktopComputer(computer, mx.getUserId(), claimed.deviceId)
+      )
+    ) {
+      delete metadata.label;
+    }
+  }
   const content = {
     v: 1,
     nonce: createPairingNonce(),
@@ -273,6 +345,8 @@ export const confirmAgentPairing = async (
     verification: claimed.verification,
     device_id: claimed.deviceId,
     device_ed25519: claimed.deviceEd25519,
+    ...(claimed.multiComputer === true ? { multi_computer: true } : {}),
+    ...metadata,
   };
   const { reply } = await exchangeOverOlm(
     mx,
@@ -306,4 +380,116 @@ export const disconnectAgentPairing = async (
     timeoutMs,
   });
   return reply;
+};
+
+// Each management operation has its own versioned request and reply.
+const rosterEvents = {
+  list: [
+    DESKTOP_COMPUTERS_REQUEST_EVENT,
+    DESKTOP_COMPUTERS_RESULT_EVENT,
+    parseDesktopComputersResult,
+  ],
+  disconnect: [
+    DESKTOP_DISCONNECT_REQUEST_V2_EVENT,
+    DESKTOP_DISCONNECT_CONFIRMED_V2_EVENT,
+    parseDesktopDisconnectConfirmedV2,
+  ],
+  rename: [
+    DESKTOP_DEVICE_UPDATE_REQUEST_EVENT,
+    DESKTOP_DEVICE_UPDATE_CONFIRMED_EVENT,
+    parseDesktopDeviceUpdateConfirmed,
+  ],
+} as const;
+
+/** An authenticated roster reply proves support even if the requested operation failed. */
+const askRoster = async <T extends { nonce: string; agent_name: string; ok: boolean }>(
+  mx: MatrixClient,
+  agentUserId: string,
+  [requestType, replyType, parse]: readonly [string, string, OlmExchange<T>['parse']],
+  content: { v: 1 | 2; agent_name: string } & Record<string, unknown>,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+  allowNameHint = false
+): Promise<T> => {
+  const { reply } = await askAgent(
+    mx,
+    agentUserId,
+    requestType,
+    { ...content, nonce: createPairingNonce() },
+    {
+      replyType,
+      signal,
+      timeoutMs,
+      parse: (raw) => {
+        const parsed = parse(raw);
+        if (parsed?.agent_name === content.agent_name) return parsed;
+        // A namespaced local agent can return its real name when a listing uses its localpart.
+        return parsed &&
+          !parsed.ok &&
+          allowNameHint &&
+          isValidAgentNameForUserId(parsed.agent_name, agentUserId, UNVERIFIED_AGENT_NAME)
+          ? parsed
+          : null;
+      },
+    }
+  );
+  rememberComputerCapability(mx, agentUserId, 'multi');
+  return reply;
+};
+
+export const listAgentPairedComputers = async (
+  mx: MatrixClient,
+  agentUserId: string,
+  agentName: string,
+  signal?: AbortSignal,
+  timeoutMs?: number
+): Promise<DesktopComputersResult> => {
+  const ask = (name: string, allowNameHint = false) =>
+    askRoster(
+      mx,
+      agentUserId,
+      rosterEvents.list,
+      { v: 1, agent_name: name },
+      signal,
+      timeoutMs,
+      allowNameHint
+    );
+  const first = await ask(agentName, true);
+  return first.agent_name === agentName ? first : ask(first.agent_name);
+};
+
+export const disconnectAgentComputer = (
+  mx: MatrixClient,
+  agentUserId: string,
+  agentName: string,
+  { device_id, pairing_ref }: DesktopComputerTarget,
+  signal?: AbortSignal,
+  timeoutMs?: number
+): Promise<DesktopDisconnectConfirmedV2> =>
+  askRoster(
+    mx,
+    agentUserId,
+    rosterEvents.disconnect,
+    { v: 2, agent_name: agentName, device_id, pairing_ref },
+    signal,
+    timeoutMs
+  );
+
+export const renameAgentComputer = async (
+  mx: MatrixClient,
+  agentUserId: string,
+  agentName: string,
+  { device_id, pairing_ref }: DesktopComputerTarget,
+  label: string | null,
+  signal?: AbortSignal
+): Promise<DesktopDeviceUpdateConfirmed> => {
+  const normalized = normalizeDesktopComputerLabel(label);
+  if (normalized === undefined) throw new Error('Computer name must be short, printable text.');
+  return askRoster(
+    mx,
+    agentUserId,
+    rosterEvents.rename,
+    { v: 1, agent_name: agentName, device_id, pairing_ref, label: normalized },
+    signal
+  );
 };

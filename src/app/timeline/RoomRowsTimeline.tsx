@@ -20,7 +20,10 @@ import {
   hasThreadReplies,
   useTimelineMessageFeature,
 } from './message-rendering/useTimelineMessageFeature';
-import { useRoomFocusScrollController } from './roomFocusScrollController';
+import {
+  settleShortUnreadOpening,
+  useRoomFocusScrollController,
+} from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
@@ -126,6 +129,11 @@ export function RoomRowsTimeline({
   const viewKey = `${room.roomId}|`;
   const findScopeKey = `${viewKey}|${viewMode}`;
   const [unreadMarker, setUnreadMarker] = useState<HTMLDivElement | null>(null);
+  const unreadMarkerNodeRef = useRef<HTMLDivElement>(null);
+  const attachUnreadMarker = useCallback((node: HTMLDivElement | null) => {
+    unreadMarkerNodeRef.current = node;
+    setUnreadMarker(node);
+  }, []);
   const suppressFocusPaginationRef = useRef(false);
   const [decryptRevision, repaintDecrypted] = useReducer((v: number) => v + 1, 0);
   const [findSearching, setFindSearching] = useState(false);
@@ -476,6 +484,7 @@ export function RoomRowsTimeline({
     contentKey: `${loadedRange.start}:${loadedRange.end}:${loadedRoomRows.length}`,
     getScrollElement,
     isPaginating: () => state.roomPaginatingBackRef.current,
+    settleInitialGeometry,
   });
 
   // Read live SDK tokens directly so an empty back-page updates showRoomIntro on this render.
@@ -569,6 +578,7 @@ export function RoomRowsTimeline({
     threadId: undefined,
     pinThreadLeadingItem: false,
     anchorSkipLeading: roomLeadingOffset,
+    minSelectableIndex: roomLeadingOffset,
     canLoadOlder: !latestAtTop && showRoomBackSentinel,
     automaticFill: roomSurfaceShown ? { geometryReader: automaticFill.geometryReader } : undefined,
     startAligned: compactCards,
@@ -598,6 +608,12 @@ export function RoomRowsTimeline({
     roomRowsRef,
     activeTimelineRange,
     activeRangeRef,
+    getPinnedRange: () => {
+      const pinned = list.ledger.getPinnedSelectionRange();
+      if (!pinned) return undefined;
+      const offset = activeRangeRef.current.start - roomLeadingOffsetRef.current;
+      return { start: pinned.start + offset, end: pinned.end + offset };
+    },
     loadedRangeOfRef,
     firstRoomTimelineRef,
     lastRoomTimelineRef,
@@ -611,16 +627,19 @@ export function RoomRowsTimeline({
     readAhead: !latestAtTop,
   });
   useRetryAfterPageWithoutRows(settledRoomPage, roomRowsRef, paginator.retryPagination);
-  const { scrollToItem, scrollToElement } = useTimelineRowJumps({
-    paginatorScrollToItem: paginator.scrollToItem,
-    paginatorScrollToElement: paginator.scrollToElement,
+  const { scrollToItem, scrollToElement, cancelRowJump } = useTimelineRowJumps({
+    paginator,
     activeRangeRef,
     virtualizerRef,
     roomLeadingOffsetRef,
     rows: { getScrollElement, getRowElement: getRoomRowElement, roomRowsRef },
   });
 
-  useRoomFocusScrollController({
+  const unreadAnchorRowIndex =
+    isSameRoomViewSwitch || windowState.unreadScrollAnchorIndex === undefined
+      ? undefined
+      : rowIndexOfLoaded(roomProjection, windowState.unreadScrollAnchorIndex);
+  const endMarkerOpening = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     focusItem: state.focusItem,
     latestAtTopRef,
@@ -635,10 +654,7 @@ export function RoomRowsTimeline({
     foldedRows: roomProjection.foldedRows,
     timelineAtLiveEnd,
     unreadInfo: state.unreadInfo,
-    unreadScrollAnchorIndex:
-      isSameRoomViewSwitch || windowState.unreadScrollAnchorIndex === undefined
-        ? undefined
-        : rowIndexOfLoaded(roomProjection, windowState.unreadScrollAnchorIndex),
+    unreadScrollAnchorIndex: unreadAnchorRowIndex,
   });
 
   const {
@@ -686,6 +702,27 @@ export function RoomRowsTimeline({
         state.unreadInfo.inLiveTimeline &&
         windowState.unreadScrollAnchorIndex !== undefined
       ));
+  // Automatic fill calls this after the hidden rows are mounted and measured.
+  function settleInitialGeometry() {
+    if (
+      !showThreadRepliesInRoom ||
+      opensAtLatest ||
+      !timelineAtLiveEnd ||
+      eventId ||
+      threadReturnPlace ||
+      isSameRoomViewSwitch ||
+      state.focusItem?.scrollTo ||
+      readerScrolledRef.current.value
+    )
+      return false;
+    const root = getScrollElement();
+    if (!root) return false;
+    return settleShortUnreadOpening(root, unreadMarkerNodeRef.current, () => {
+      // Ending the opening stops future jumps; cancel the current alignment before scrolling.
+      endMarkerOpening();
+      cancelRowJump();
+    });
+  }
   // Publish live viewport operations to RoomSurface's persistent data controllers.
   state.atLiveEndRef.current = timelineAtLiveEnd;
   state.opensAtLatestRef.current = isSameRoomViewSwitch || opensAtLatest;
@@ -910,7 +947,7 @@ export function RoomRowsTimeline({
         messageData,
         rowDataRevision,
         membershipFolds,
-        unreadMarkerRef: setUnreadMarker,
+        unreadMarkerRef: attachUnreadMarker,
       }}
     />
   );

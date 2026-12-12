@@ -165,6 +165,7 @@
       "next": "Weitere Linkvorschauen"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Häufig verwendet",
       "addCustomEmojiName": "Name",
       "cancel": "Abbrechen",
       "skinTone": "Hautfarbe",
@@ -248,7 +249,21 @@
     "textViewer": {
       "close": "Schließen"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML-Dokument"
+    },
+    "htmlViewer": {
+      "reload": "Neu laden",
+      "escaped": "Die HTML-Vorschau hat versucht, ihre Sandbox zu verlassen, und wurde angehalten."
+    },
+    "attachmentViewer": {
+      "attachments": "Anhänge",
+      "dock": "In der Seitenleiste öffnen",
+      "popOut": "Als Dialog öffnen",
+      "closeTab": "{{name}} schließen",
+      "closeAll": "Alle Anhänge schließen",
+      "resize": "Größe der Anhangsleiste ändern",
+      "retryLoad": "Erneut laden",
       "viewMode": "Ansichtsmodus",
       "rendered": "Formatiert",
       "raw": "Quelltext",
@@ -517,6 +532,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profile",
+      "manage": "Profile…",
+      "close": "Schließen",
+      "description": "Jedes Profil läuft als eigene MindRoom-Instanz mit einem eigenen App-Symbol (im Dock unter macOS) und eigenen Konten. Unter Konten wechselst du zwischen Anmeldungen innerhalb eines Profils.",
+      "current": "Dieses Profil",
+      "open": "Öffnen",
+      "edit": "Bearbeiten",
+      "name": "Profilname",
+      "icon": "App-Symbol",
+      "chooseImage": "Bild auswählen…",
+      "openOnLaunch": "Beim Start öffnen",
+      "delete": "Löschen",
+      "cancel": "Abbrechen",
+      "save": "Speichern",
+      "create": "Neues Profil",
+      "confirmDelete": "{{name}} und die zugehörigen lokalen Konten und Daten von diesem Gerät löschen?",
+      "running": "Schließe dieses Profil, bevor du es löschst.",
+      "invalidImage": "Wähle eine PNG- oder JPEG-Datei bis 10 MB mit 64 bis 8192 Pixeln je Seite.",
+      "error": "Die Profilaktion ist fehlgeschlagen. Versuche es erneut.",
+      "presets": {
+        "teal": "Türkis",
+        "cobalt": "Kobaltblau",
+        "emerald": "Smaragdgrün",
+        "violet": "Violett",
+        "crimson": "Karminrot",
+        "graphite": "Graphit"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -1119,6 +1163,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Dieser Mac kommt zu den bereits gekoppelten Computern hinzu. Diese bleiben verbunden.",
+        "changedRetry": "Die Kopplung hat sich geändert. Prüfe die Liste der gekoppelten Computer und versuche es erneut.",
+        "cleanupUnconfirmed": "Der Zugriff auf diesen Mac wurde entzogen, aber der Agent hat nicht bestätigt, dass er ihn aus seiner Liste gekoppelter Computer entfernt hat.",
+        "empty": "Keine gekoppelten Computer in der Liste.",
+        "forget": "Entfernen",
+        "forgetHint": "Der Computer wird aus der Kopplungsliste dieses Agenten entfernt. Seine Einstellungen bleiben unverändert.",
+        "invalidName": "Verwende nur druckbare Zeichen (bis zu 128 Zeichen). Namen dürfen nicht mit „pair:“ beginnen.",
+        "loadFailed": "Gekoppelte Computer konnten nicht geladen werden.",
+        "missingThisMac": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Durch erneutes Koppeln oder Trennen wird der veraltete Eintrag entfernt, damit du die Verbindung erneut herstellen kannst.",
+        "missingThisMacLastController": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Durch erneutes Koppeln oder Trennen wird der veraltete Eintrag entfernt. Dabei werden die auf diesem Mac gespeicherten lokalen Einstellungen gelöscht.",
+        "name": "Computername",
+        "noResponse": "Der Agent hat zu den gekoppelten Computern nicht geantwortet.",
+        "pairAnother": "Weiteren Mac koppeln",
+        "pairAgain": "Diesen Mac erneut koppeln",
+        "rename": "Umbenennen",
+        "thisMac": "Dieser Mac",
+        "title": "Gekoppelte Computer"
+      },
       "actions": {
         "allowFullAccess": "Vollzugriff erlauben",
         "cancel": "Abbrechen",
@@ -1220,6 +1283,7 @@
         "statusRuntimeMissing": "Laufzeit fehlt"
       },
       "consent": {
+        "sharedDisclosure": "Dieser freigegebene Agent wird von einem externen Betreiber betrieben. Erlaube den Zugriff nur, wenn du dem Betreiber vertraust.",
         "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ohne Rückfrage ausführen, auch nach einem Neustart. Jederzeit über die Menüleiste stoppbar.",
         "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",
         "reconnectHeading": "Für Vollzugriff ist eine neue Verbindung nötig",

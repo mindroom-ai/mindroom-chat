@@ -170,6 +170,7 @@
       "next": "Más vistas previas de enlaces"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Usados con frecuencia",
       "addCustomEmojiName": "Nombre",
       "cancel": "Cancelar",
       "skinTone": "Tono de piel",
@@ -253,7 +254,21 @@
     "textViewer": {
       "close": "Cerrar"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Documento HTML"
+    },
+    "htmlViewer": {
+      "reload": "Recargar",
+      "escaped": "Se detuvo la vista previa de HTML porque intentó salir de su entorno aislado."
+    },
+    "attachmentViewer": {
+      "attachments": "Archivos adjuntos",
+      "dock": "Abrir en el panel lateral",
+      "popOut": "Abrir en un cuadro de diálogo",
+      "closeTab": "Cerrar {{name}}",
+      "closeAll": "Cerrar todos los archivos adjuntos",
+      "resize": "Cambiar el tamaño del panel de adjuntos",
+      "retryLoad": "Volver a cargar",
       "viewMode": "Modo de visualización",
       "rendered": "Con formato",
       "raw": "Sin formato",
@@ -531,6 +546,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Perfiles",
+      "manage": "Perfiles…",
+      "close": "Cerrar",
+      "description": "Cada perfil se ejecuta en una instancia independiente de MindRoom, con su propio icono (en el Dock de macOS) y sus propias cuentas. Usa Cuentas para cambiar de sesión dentro de un perfil.",
+      "current": "Este perfil",
+      "open": "Abrir",
+      "edit": "Editar",
+      "name": "Nombre del perfil",
+      "icon": "Icono de la aplicación",
+      "chooseImage": "Elegir imagen…",
+      "openOnLaunch": "Abrir al iniciar",
+      "delete": "Eliminar",
+      "cancel": "Cancelar",
+      "save": "Guardar",
+      "create": "Nuevo perfil",
+      "confirmDelete": "¿Eliminar {{name}} y sus cuentas y datos locales de este dispositivo?",
+      "running": "Cierra este perfil antes de eliminarlo.",
+      "invalidImage": "Elige un PNG o JPEG de hasta 10 MB y de entre 64 y 8192 píxeles por lado.",
+      "error": "No se pudo completar la acción del perfil. Inténtalo de nuevo.",
+      "presets": {
+        "teal": "Verde azulado",
+        "cobalt": "Azul cobalto",
+        "emerald": "Esmeralda",
+        "violet": "Violeta",
+        "crimson": "Carmesí",
+        "graphite": "Grafito"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -1139,6 +1183,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Al vincular este Mac, se añade a los ordenadores ya vinculados. Estos seguirán conectados.",
+        "changedRetry": "El emparejamiento ha cambiado. Revisa la lista de ordenadores emparejados e inténtalo de nuevo.",
+        "cleanupUnconfirmed": "Se ha revocado el acceso a este Mac, pero el agente no ha confirmado que lo haya eliminado de su lista de ordenadores vinculados.",
+        "empty": "No hay ordenadores vinculados en la lista.",
+        "forget": "Olvidar",
+        "forgetHint": "Al olvidar un ordenador, se elimina de la lista de este agente sin cambiar la configuración de ese ordenador.",
+        "invalidName": "Usa solo caracteres imprimibles (hasta 128). Los nombres no pueden empezar con «pair:».",
+        "loadFailed": "No se pudieron cargar los ordenadores emparejados.",
+        "missingThisMac": "Este Mac ya no está emparejado con este agente. Al volver a emparejarlo o desconectarlo, se elimina esta entrada obsoleta para que puedas volver a conectarlo.",
+        "missingThisMacLastController": "Este Mac ya no está emparejado con este agente. Al volver a emparejarlo o desconectarlo, se elimina esta entrada obsoleta y se borran los ajustes locales guardados en este Mac.",
+        "name": "Nombre del ordenador",
+        "noResponse": "El agente no ha respondido sobre los ordenadores emparejados.",
+        "pairAnother": "Vincular otro Mac",
+        "pairAgain": "Volver a emparejar este Mac",
+        "rename": "Cambiar nombre",
+        "thisMac": "Este Mac",
+        "title": "Ordenadores vinculados"
+      },
       "actions": {
         "allowFullAccess": "Permitir acceso completo",
         "cancel": "Cancelar",
@@ -1242,6 +1305,7 @@
         "statusRuntimeMissing": "Falta el entorno de ejecución"
       },
       "consent": {
+        "sharedDisclosure": "Un operador externo gestiona este agente compartido. Permite el acceso solo si confías en el operador.",
         "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS sin preguntar, incluso tras reiniciar. Puedes detenerlo en cualquier momento desde la barra de menús.",
         "reconnectDescription": "Esta conexión se configuró con una versión anterior de MindRoom. Vuelve a conectar con {{agent}} una vez para reactivar el acceso completo persistente.",
         "reconnectHeading": "Es necesario reconectar para activar el acceso completo",

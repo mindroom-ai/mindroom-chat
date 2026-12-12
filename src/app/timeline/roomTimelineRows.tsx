@@ -50,7 +50,11 @@ import {
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts, genuineReplyEventId, rowOwnsDate } from './timelineRowFold';
+import {
+  foldMountedTimelineRowContexts,
+  genuineReplyEventId,
+  rowOwnsDate,
+} from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
@@ -751,7 +755,7 @@ export const renderTimelineTiles = (p: {
       })
     );
   };
-  const rowContexts = foldTimelineRowContexts({
+  const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
       .map((item) => item.index - leadingOffset),

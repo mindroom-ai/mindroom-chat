@@ -94,9 +94,12 @@ const useOverlayInsets = (
   headerRef: RefObject<HTMLElement | null>,
   footerRef: RefObject<HTMLElement | null>,
   dockRef: RefObject<HTMLElement | null>,
-  parts: string
+  parts: string,
+  suspendMeasurement: boolean
 ) => {
   useLayoutEffect(() => {
+    // Leave the last insets on the area while its warm timeline is hidden.
+    if (suspendMeasurement) return undefined;
     const area = areaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
     let lastHeader: number | undefined;
@@ -120,7 +123,7 @@ const useOverlayInsets = (
       if (ref.current) observer.observe(ref.current);
     });
     return () => observer.disconnect();
-  }, [areaRef, dockRef, footerRef, headerRef, parts]);
+  }, [areaRef, dockRef, footerRef, headerRef, parts, suspendMeasurement]);
 };
 
 /**
@@ -296,7 +299,8 @@ export function ConversationLayout({
     headerRef,
     footerRef,
     dockRef,
-    `${threadId ?? ''}|${collapsed}|${!!shownHeader}`
+    `${threadId ?? ''}|${collapsed}|${!!shownHeader}`,
+    collapsed && keepTimelineMounted
   );
 
   const timelineWithDock = (

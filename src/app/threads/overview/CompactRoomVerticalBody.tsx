@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { Box } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -98,6 +99,7 @@ export function CompactRoomVerticalBody({
   const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const passivePeek = usePassivePeek();
 
   useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
@@ -146,11 +148,12 @@ export function CompactRoomVerticalBody({
     offWindow
   );
 
-  // Opening a card remounts this view, and threads that got replies meanwhile
-  // sort above the cards that were in view, so restore by those cards.
+  // Replies can sort above the saved rows even if Back interrupts the forward
+  // slide before Activity hides the overview.
   const placeList = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
+    passive: variant === 'room' ? passivePeek : undefined,
   });
 
   // A link followed to the mounted list (a pin's) places its card once the card shows, as a mount
