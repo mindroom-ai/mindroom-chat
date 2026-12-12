@@ -63,10 +63,11 @@ export function useHomeBrowsing({
   const client = useMatrixClient();
   const { key: routeKey, state: routeState } = useLocation();
   const [saved, setBrowsing] = useAtom(homeBrowsingAtom(client, client.getSafeUserId()));
+  const intent = getHomeRoomReveal(routeState);
   const { browsing, revealRoomId } = reconcileHomeBrowsing(
     saved,
     { routeKey, tab, roomId },
-    getHomeRoomReveal(routeState),
+    intent,
     matchesFilter
   );
   useLayoutEffect(() => {
@@ -77,6 +78,8 @@ export function useHomeBrowsing({
   return {
     ...browsing,
     revealRoomId,
+    // Across tabs, the newly mounted filter may not be included in scroll padding yet.
+    centerReveal: intent === 'reveal' && saved.tab !== browsing.tab,
     selectTab: (tab: HomeList) => setBrowsing((state) => ({ ...state, tab })),
     setFilter: (tab: HomePeopleList, value: string) =>
       setBrowsing((state) => ({ ...state, filters: { ...state.filters, [tab]: value } })),

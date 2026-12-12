@@ -117,6 +117,9 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   const groupDm = await createDm([liam.userId, sora.userId]);
   const selfDm = await createDm(undefined, 'Maya Patel');
   const devDm = await createDm([devAgent.userId]);
+  const fillerDms = await Promise.all(
+    Array.from({ length: 18 }, (_, index) => createDm(undefined, `Filler DM ${index}`))
+  );
 
   await Promise.all([
     ...agents.map((agent) => joinRoom(HOMESERVER, agent.accessToken, general)),
@@ -137,7 +140,7 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'm.direct', {
     [liam.userId]: [liamDm, groupDm],
     [sora.userId]: [groupDm],
-    [viewer.userId]: [selfDm],
+    [viewer.userId]: [selfDm, ...fillerDms],
     [devAgent.userId]: [devDm],
   });
 
@@ -323,4 +326,43 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await expect(agentFilter).toHaveValue('releasebot');
   await tab('DMs').click();
   await expect(dmFilter).toHaveValue('Liam');
+
+  await page.setViewportSize({ width: 1280, height: 440 });
+  await page.goto('/home/');
+  for (const [label, target, userId, name] of [
+    ['DMs', liamRow, liam.userId, 'Liam'],
+    ['Agents', devRow, devAgent.userId, 'DevAgent'],
+  ] as const) {
+    // eslint-disable-next-line no-await-in-loop
+    await test.step(`palette reveals ${label} below the sticky filter`, async () => {
+      await tab(label).click();
+      expect(
+        await target.evaluate((link) => {
+          const view = link.closest<HTMLElement>('[data-y-scrollbar-width]')!;
+          view.scrollTop = view.scrollHeight;
+          return (
+            link.getBoundingClientRect().bottom <=
+            view.firstElementChild!.getBoundingClientRect().bottom
+          );
+        })
+      ).toBe(true);
+      await tab('Rooms').click();
+      await nav.getByRole('button', { name: 'Find anything' }).click();
+      await palette.getByRole('combobox', { name: 'Command palette' }).fill(name);
+      await palette.locator(`[role="option"][data-item-id="user:${userId}"]`).click();
+      await expect(palette).toBeHidden();
+      await expect(target).toHaveAttribute('aria-current', 'page');
+      expect(
+        await target.evaluate((link) => {
+          const chrome = link.closest('[data-y-scrollbar-width]')!.firstElementChild!;
+          const bounds = link.getBoundingClientRect();
+          const hit = document.elementFromPoint(
+            bounds.x + bounds.width / 2,
+            bounds.y + bounds.height / 2
+          );
+          return bounds.top >= chrome.getBoundingClientRect().bottom - 1 && link.contains(hit);
+        })
+      ).toBe(true);
+    });
+  }
 });
