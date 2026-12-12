@@ -5,6 +5,7 @@ import {
   openCacheStore,
   revokeRoomCacheStoreWrites,
   revokeRoomCacheStoreWritesForEviction,
+  type CacheStoreWriteLease,
 } from './cacheStoreDb';
 import {
   beginEvictionProof,
@@ -48,7 +49,10 @@ export {
 } from './cacheEvictionProof';
 
 const lastCheckAtBySession = new Map<string, number>();
-const runningEvictions = new Map<string, Promise<EvictionResult>>();
+const runningEvictions = new Map<
+  string,
+  { lease: CacheStoreWriteLease; promise: Promise<EvictionResult> }
+>();
 export const __resetEvictionForTests = (): void => {
   lastCheckAtBySession.clear();
   runningEvictions.clear();
@@ -218,30 +222,29 @@ const emptyResult = (bytes = 0): EvictionResult => ({
   underPressure: false,
 });
 
-const evictUntilUnderBudget = async (sessionId: string) => {
-  const lease = captureCacheStoreWriteLease(sessionId);
+const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
+  const { sessionId } = lease;
+  const leaseCurrent = () => isCacheStoreWriteLeaseCurrent(lease);
   const db = await openCacheStore(sessionId);
-  if (!db || !isCacheStoreWriteLeaseCurrent(lease)) return { result: emptyResult(), dirty: false };
+  if (!db || !leaseCurrent()) return { result: emptyResult(), dirty: false };
   const proof = beginEvictionProof(sessionId, db);
   const budget = getCacheStoreByteBudget();
   const target = budget * EVICTION_TARGET_UTILIZATION;
   try {
     const bytesBefore = await readTotalCachedBytes(db);
+    if (!leaseCurrent()) return { result: emptyResult(), dirty: false };
     if (bytesBefore <= budget)
       return {
         result: emptyResult(bytesBefore),
-        dirty:
-          isCacheStoreWriteLeaseCurrent(lease) &&
-          (!proof.current() || budget !== getCacheStoreByteBudget()),
+        dirty: !proof.current() || budget !== getCacheStoreByteBudget(),
       };
     const plan = await planEviction(sessionId, db, proof.volatileOnlyRoomIds);
     const media =
-      plan.bytes > budget && isCacheStoreWriteLeaseCurrent(lease)
+      plan.bytes > budget && leaseCurrent()
         ? await reclaimOptionalMedia(sessionId, db, plan, target)
         : { bytesAfter: plan.bytes, evictedMxcUris: [], replan: false };
     let { bytesAfter } = media;
     const evictedRoomIds: string[] = [];
-    const leaseCurrent = () => isCacheStoreWriteLeaseCurrent(lease);
     // If protected bytes alone exceed the budget, clearing other rooms cannot end pressure.
     if (
       bytesAfter > budget &&
@@ -276,7 +279,7 @@ const evictUntilUnderBudget = async (sessionId: string) => {
     };
     const now = Date.now();
     const dirty =
-      isCacheStoreWriteLeaseCurrent(lease) &&
+      leaseCurrent() &&
       (!proof.current() ||
         (result.underPressure && (media.replan || plan.earliestExpiry <= now)) ||
         budget !== getCacheStoreByteBudget());
@@ -303,17 +306,18 @@ const evictUntilUnderBudget = async (sessionId: string) => {
   }
 };
 
-/** Reclaim optional media, then whole unprotected rooms. Concurrent checks share the same pass. */
+/** Reclaim optional media, then whole unprotected rooms. Share a pass within its write lease. */
 export const runCacheEvictionIfOverBudget = (sessionId: string): Promise<EvictionResult> => {
   const running = runningEvictions.get(sessionId);
-  if (running) return running;
+  if (running && isCacheStoreWriteLeaseCurrent(running.lease)) return running.promise;
   const proof = getEvictionProof(sessionId);
   if (proof) return Promise.resolve(proof);
-  const eviction = evictUntilUnderBudget(sessionId)
+  const lease = captureCacheStoreWriteLease(sessionId);
+  const eviction = evictUntilUnderBudget(lease)
     .then(async ({ result, dirty }) => {
-      if (!dirty) return result;
+      if (!dirty || !isCacheStoreWriteLeaseCurrent(lease)) return result;
       // Coalesce mid-pass eligibility changes into one follow-up, not one per caller or mutation.
-      const next = (await evictUntilUnderBudget(sessionId)).result;
+      const next = (await evictUntilUnderBudget(lease)).result;
       return {
         ...next,
         bytesBefore: result.bytesBefore,
@@ -322,9 +326,9 @@ export const runCacheEvictionIfOverBudget = (sessionId: string): Promise<Evictio
       };
     })
     .finally(() => {
-      if (runningEvictions.get(sessionId) === eviction) runningEvictions.delete(sessionId);
+      if (runningEvictions.get(sessionId)?.promise === eviction) runningEvictions.delete(sessionId);
     });
-  runningEvictions.set(sessionId, eviction);
+  runningEvictions.set(sessionId, { lease, promise: eviction });
   return eviction;
 };
 

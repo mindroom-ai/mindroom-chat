@@ -118,7 +118,7 @@ export const beginEvictionProof = (sessionId: string, db: IDBDatabase) => {
         session.proof = { ...data, db, revision, volatileOnlyRoomIds };
     },
     finish: () => {
-      delete session.planning;
+      if (session.planning === volatileOnlyRoomIds) delete session.planning;
     },
   };
 };

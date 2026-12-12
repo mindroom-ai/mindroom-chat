@@ -79,6 +79,29 @@ it('reuses one pressure proof through ten recent-room focus transitions alongsid
     .toHaveLength(1);
 });
 
+it.each([
+  ['session', () => store.revokeCacheStoreWrites(session)],
+  ['all sessions', store.revokeAllCacheStoreWrites],
+] as const)(
+  'checks pressure again immediately after revoking %s writes',
+  async (_scope, revoke) => {
+    const roomId = 'protected-room';
+    await store.putCachedAttachment(session, attachment(roomId), { roomId });
+    await store.noteRoomOpened(session, roomId);
+    store.__setCacheStoreByteBudgetForTests(999);
+
+    const revoked = store.runCacheEvictionIfOverBudget(session);
+    revoke();
+    const fresh = store.runCacheEvictionIfOverBudget(session);
+    await revoked;
+    const overlapping = store.runCacheEvictionIfOverBudget(session);
+    const [result] = await Promise.all([fresh, overlapping]);
+
+    expect(result).toMatchObject({ bytesBefore: 2000, bytesAfter: 2000, underPressure: true });
+    expect(overlapping).toBe(fresh);
+  }
+);
+
 const afterFirstMediaPage = (after: () => void) => {
   const original = IDBIndex.prototype.openKeyCursor;
   let attached = false;
@@ -99,6 +122,26 @@ const afterFirstMediaPage = (after: () => void) => {
     return original.apply(this, args);
   });
 };
+
+it('keeps tracking volatile protection when an older eviction finishes', async () => {
+  const roomId = 'volatile-room';
+  const blob = attachment(roomId);
+  await store.putCachedAttachment(session, blob, { roomId });
+  await store.runCacheEvictionIfOverBudget(session);
+  store.setEvictionProtectedRoomIds([roomId]);
+  store.__setCacheStoreByteBudgetForTests(999);
+
+  let fresh: ReturnType<typeof store.runCacheEvictionIfOverBudget> | undefined;
+  const page = afterFirstMediaPage(() => {
+    page.mockRestore();
+    store.revokeCacheStoreWrites(session);
+    fresh = store.runCacheEvictionIfOverBudget(session);
+    // Drop protection after the replacement plan classifies the blob, before it installs a proof.
+    afterFirstMediaPage(() => store.setEvictionProtectedRoomIds([]));
+  });
+  await store.runCacheEvictionIfOverBudget(session);
+  expect(await fresh).toMatchObject({ evictedMxcUris: [blob.mxcUri], underPressure: false });
+});
 
 it('pages legacy seeding and media planning across equal index keys, allowing thread IO and bounded deletes', async () => {
   const db = (await store.openCacheStore(session))!;
