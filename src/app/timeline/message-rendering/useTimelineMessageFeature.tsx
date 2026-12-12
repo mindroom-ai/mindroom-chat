@@ -198,7 +198,7 @@ const shouldShowReply = (
 const UNFOLDED_MEDIA_MSGTYPES: ReadonlySet<string> = new Set(['m.image', 'm.video']);
 
 /**
- * Whether a room row starts a thread with at least one reply, which earns it the thread chip.
+ * Whether a room row starts a thread with at least one native reply, for grouping boundaries.
  * The record's count is the loaded replies once all of them are, and before that the larger of
  * the loaded replies and the server's `m.thread` count.
  */
@@ -943,8 +943,12 @@ export const useTimelineMessageFeature = ({
       // Room rows show the thread they start under their reactions once it has a reply; a message
       // without one, resolved or not, shows none (Reply in Thread on its toolbar starts one). An
       // open thread shows none, and neither does the classic view, which shows the replies.
+      const threadRecord = data.threadRecordMap.get(eventId);
       const threadBadge =
-        threadId || showThreadRepliesInRoom || !hasThreadReplies(data.threadRecordMap.get(eventId))
+        threadId ||
+        showThreadRepliesInRoom ||
+        !threadRecord ||
+        displayThreadReplyCount(threadRecord) === 0
           ? null
           : renderThreadBadge({
               eventId,
@@ -968,6 +972,7 @@ export const useTimelineMessageFeature = ({
             edit={editable && editing ? true : undefined}
             editDraft={editable && editing ? editDraft : undefined}
             inlineCaption={attachmentContent?.caption}
+            midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}
             onEditId={editable ? setEditingEventId : undefined}
             canDelete={canDelete}
             canSendReaction={canSendReaction}

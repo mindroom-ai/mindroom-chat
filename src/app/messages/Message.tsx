@@ -562,6 +562,8 @@ type MessageAppearance = {
   embedded?: boolean;
   /** IDs of all group members, including the anchor. A group has no single-event controls. */
   groupedEventIds?: readonly string[];
+  /** Events whose live status belongs under this row without changing its action target. */
+  midTurnStatusEventIds?: readonly string[];
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
@@ -914,6 +916,7 @@ export function Message({
   collapse,
   embedded,
   groupedEventIds,
+  midTurnStatusEventIds,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
@@ -1119,7 +1122,7 @@ export function Message({
   const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
     !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
-      ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
+      ? (midTurnStatusEventIds ?? groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   // The sender edits their own confirmed text messages, long texts included.
   const canEdit = !!onEditId && confirmed && canEditEvent(client, textEvent);

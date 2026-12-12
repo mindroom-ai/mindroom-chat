@@ -225,14 +225,6 @@ export function RoomRowsTimeline({
     showThreadRepliesInRoom,
   ]);
   const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
-  const getImageSlides = useTimelineImageSlides({
-    mx,
-    room,
-    events: loadedRoomRows,
-    rowTimelineSet,
-    isHiddenByPlugin: isHiddenByThreadIgnore,
-    ignoredUsersSet,
-  });
   const approvalTimeline = useThreadApprovalTimeline(
     loadedRoomRows,
     ignoredUsersSet,
@@ -370,16 +362,23 @@ export function RoomRowsTimeline({
     state.loadedWindowRows,
     voiceTranscripts,
   ]);
-  const pastesFromRoomRows = useMemo(() => {
+  const roomRowsWithAttachmentMembers = useMemo(() => {
     if (showThreadRepliesInRoom || attachmentSends.byAnchor.size === 0) return loadedRoomRows;
-    // The paste planner also needs the children of a complete send drawn at its room root.
-    return [
-      ...loadedRoomRows,
-      ...[...attachmentSends.byAnchor.values()].flatMap(({ members }) => members.slice(1)),
-    ];
+    // Include each projected root's children where the room actually shows them.
+    return loadedRoomRows.flatMap(
+      (event) => attachmentSends.byAnchor.get(event.getId() ?? '')?.members ?? event
+    );
   }, [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]);
+  const getImageSlides = useTimelineImageSlides({
+    mx,
+    room,
+    events: roomRowsWithAttachmentMembers,
+    rowTimelineSet,
+    isHiddenByPlugin: isHiddenByThreadIgnore,
+    ignoredUsersSet,
+  });
   const { pasteAttachments, isHiddenBeforeFolding: isHiddenWithPastes } = usePasteAttachmentPlan({
-    events: pastesFromRoomRows,
+    events: roomRowsWithAttachmentMembers,
     // Unlike thread row content, this getter has no revision for in-place SDK changes.
     getContent: (event) => getRoomRowContent(event),
     isHidden: isHiddenWithoutPastes,

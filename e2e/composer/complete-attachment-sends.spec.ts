@@ -6,6 +6,7 @@ import {
   matrixFetch,
   redactEvent,
   seedRoomOverviewState,
+  sendRoomMessage,
 } from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -60,7 +61,12 @@ const findParts = async (page: Page, caption: RoomEvent, file: RoomEvent) => {
   await expect(bar).toHaveCount(0);
 };
 
-const setup = async (page: Page, label: string, view: 'compact' | 'classic', existing = false) => {
+const setup = async (
+  page: Page,
+  label: string,
+  view: 'compact' | 'classic' | 'threaded',
+  existing = false
+) => {
   const user = await registerDisposableUser(`attach_${label}_${run}`, password);
   const name = `Attachment sends: ${label}`;
   const fixture = existing
@@ -86,6 +92,22 @@ const send = async (footer: Locator, caption?: string) => {
   if (caption) await editorOf(footer).fill(caption);
   await footer.getByRole('button', { name: 'Send message', exact: true }).click();
 };
+
+const sendThreadReply = (
+  { roomId, accessToken }: { roomId: string; accessToken: string },
+  rootId: string,
+  body: string
+) =>
+  sendRoomMessage(HOMESERVER, accessToken, roomId, {
+    msgtype: 'm.text',
+    body,
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: rootId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: rootId },
+    },
+  });
 
 const sendFiles = async (
   page: Page,
@@ -220,6 +242,26 @@ test('media-only sends are one reply in an existing thread, with the member deep
   });
 });
 
+test('a grouped photo root in Threads pages through both images and counts only real replies', async ({
+  page,
+}) => {
+  const world = await setup(page, 'gallery', 'threaded');
+  await sendFiles(page, footerOf(page, 'room'), [imageFile('east.png'), imageFile('west.png')]);
+  const root = await eventByBody(world, 'east.png');
+
+  const row = rowOf(page, root.event_id);
+  const chip = row.locator(`[data-thread-root-id="${root.event_id}"]`);
+  await expect(row.getByRole('img', { name: 'west.png', exact: true })).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  await row.getByRole('img', { name: 'east.png', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Next image', exact: true }).click();
+  const next = page.getByRole('dialog', { name: 'west.png', exact: true });
+  await next.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await sendThreadReply(world, root.event_id, 'The photos are ready');
+  await expect(chip.getByText('1 reply', { exact: true })).toBeVisible();
+});
+
 test('the thread minimap scrubs to one stop for a complete attachment send', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 640 });
   const world = await setup(page, 'minimap', 'compact', true);
@@ -230,17 +272,21 @@ test('the thread minimap scrubs to one stop for a complete attachment send', asy
   const captionEvent = await eventByBody(world, caption);
   const anchor = rowOf(page, first.event_id);
   await expect(anchor.getByText(caption, { exact: true })).toBeVisible();
-  await send(thread, 'The survey is ready for discussion');
+  for (let i = 0; i < 6; i += 1) {
+    const body = `Follow-up ${i + 1}\n\n${'Survey details. '.repeat(40)}`;
+    await sendThreadReply(world, world.rootId, body);
+  }
 
   const rail = page.getByTestId('timeline-minimap').getByRole('slider');
-  // Root, existing reply, grouped send, later reply.
-  await expect(rail).toHaveAttribute('aria-valuemax', '3');
+  // Root, existing reply, grouped send, then six later replies that fill the viewport.
+  await expect(rail).toHaveAttribute('aria-valuemax', '8');
   const box = (await rail.boundingBox())!;
   const x = box.x + box.width / 2;
   await page.mouse.move(x, box.y + box.height - 1);
   await page.mouse.down();
   try {
-    await page.mouse.move(x, box.y + (2 / 3) * box.height);
+    await expect(anchor.getByText(caption, { exact: true })).not.toBeInViewport();
+    await page.mouse.move(x, box.y + (2 / 8) * box.height);
     await expect(rail).toHaveAttribute('aria-valuetext', caption);
     await expect(anchor.getByText(caption, { exact: true })).toBeInViewport();
     await expect(rowOf(page, captionEvent.event_id)).toHaveCount(0);
@@ -329,6 +375,8 @@ test('the grouped row copies the full long caption from its toolbar and menu', a
   await row.getByRole('button', { name: 'Copy Text', exact: true }).click();
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   await expect.poll(clipboard).toBe(caption);
+  await page.evaluate(() => navigator.clipboard.writeText('Menu copy sentinel'));
+  await expect.poll(clipboard).toBe('Menu copy sentinel');
   await row.getByRole('button', { name: 'More Options', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Copy Text', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Copy Text', exact: true })).toHaveCount(0);
