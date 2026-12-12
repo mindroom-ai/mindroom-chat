@@ -253,7 +253,14 @@
     "textViewer": {
       "close": "Cerrar"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Documento HTML"
+    },
+    "htmlViewer": {
+      "reload": "Recargar",
+      "escaped": "Se detuvo la vista previa de HTML porque intentó salir de su entorno aislado."
+    },
+    "attachmentViewer": {
       "viewMode": "Modo de visualización",
       "rendered": "Con formato",
       "raw": "Sin formato",

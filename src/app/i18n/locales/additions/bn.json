@@ -248,7 +248,14 @@
     "textViewer": {
       "close": "বন্ধ করুন"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML নথি"
+    },
+    "htmlViewer": {
+      "reload": "আবার লোড করুন",
+      "escaped": "HTML পূর্বরূপটি তার স্যান্ডবক্সের বাইরে যাওয়ার চেষ্টা করায় থামানো হয়েছে।"
+    },
+    "attachmentViewer": {
       "viewMode": "দেখার মোড",
       "rendered": "বিন্যাসসহ",
       "raw": "মূল লেখা",

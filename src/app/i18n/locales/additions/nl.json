@@ -248,7 +248,14 @@
     "textViewer": {
       "close": "Sluiten"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML-document"
+    },
+    "htmlViewer": {
+      "reload": "Opnieuw laden",
+      "escaped": "Het HTML-voorbeeld probeerde de sandbox te verlaten en is gestopt."
+    },
+    "attachmentViewer": {
       "viewMode": "Weergavemodus",
       "rendered": "Opgemaakt",
       "raw": "Brontekst",

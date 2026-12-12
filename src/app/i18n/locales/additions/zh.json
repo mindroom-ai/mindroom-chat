@@ -243,7 +243,14 @@
     "textViewer": {
       "close": "关闭"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 文档"
+    },
+    "htmlViewer": {
+      "reload": "重新加载",
+      "escaped": "HTML 预览尝试离开沙盒，已停止。"
+    },
+    "attachmentViewer": {
       "viewMode": "查看模式",
       "rendered": "格式化",
       "raw": "原文",

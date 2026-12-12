@@ -243,7 +243,14 @@
     "textViewer": {
       "close": "閉じる"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML ドキュメント"
+    },
+    "htmlViewer": {
+      "reload": "再読み込み",
+      "escaped": "HTML プレビューがサンドボックスの外に出ようとしたため、停止しました。"
+    },
+    "attachmentViewer": {
       "viewMode": "表示モード",
       "rendered": "整形済み",
       "raw": "ソース",

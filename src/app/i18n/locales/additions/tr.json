@@ -248,7 +248,14 @@
     "textViewer": {
       "close": "Kapat"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML belgesi"
+    },
+    "htmlViewer": {
+      "reload": "Yeniden yükle",
+      "escaped": "HTML önizlemesi korumalı alanından çıkmaya çalıştığı için durduruldu."
+    },
+    "attachmentViewer": {
       "viewMode": "Görünüm modu",
       "rendered": "Biçimlendirilmiş",
       "raw": "Ham",

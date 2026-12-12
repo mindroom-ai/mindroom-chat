@@ -253,7 +253,14 @@
     "textViewer": {
       "close": "Chiudi"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Documento HTML"
+    },
+    "htmlViewer": {
+      "reload": "Ricarica",
+      "escaped": "L’anteprima HTML ha tentato di uscire dalla sandbox ed è stata fermata."
+    },
+    "attachmentViewer": {
       "viewMode": "Modalità di visualizzazione",
       "rendered": "Formattato",
       "raw": "Sorgente",

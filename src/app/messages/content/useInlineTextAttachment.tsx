@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode, type RefObject } from 'react';
 import { Spinner } from 'folds';
 import { TextViewer } from '../viewers/TextViewer';
 import { ViewerOverlay } from './FileContent';
@@ -15,6 +15,7 @@ import {
 
 const MAX_FILE_PREVIEW_BYTES = 1024 * 1024;
 type ManualRequest = 'preview' | 'full';
+type AttachmentOpener = RefObject<HTMLButtonElement | null>;
 
 export const inlineTextAttachmentKey = (
   client: MatrixClient,
@@ -55,6 +56,7 @@ export function useInlineTextAttachment({
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
   const [showPreview, setShowPreview] = useState(false);
   const [viewerText, setViewerText] = useState<string>();
+  const [returnFocusTo, setReturnFocusTo] = useState<AttachmentOpener>();
   const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
   const eligible =
     autoPreview && size !== undefined && size > 0 && size <= MAX_TEXT_HIGHLIGHT_LENGTH;
@@ -106,16 +108,17 @@ export function useInlineTextAttachment({
   const text = typeof loaded === 'object' ? loaded.text : undefined;
   const canPreview = !tooLarge && typeof loaded !== 'string';
   const drawerOpen = showPreview || request === 'auto' || (request === 'preview' && canPreview);
-  const togglePreview = () => {
+  const open = (intent: ManualRequest, opener: AttachmentOpener) => {
+    setReturnFocusTo(opener);
+    if (intent === 'full' && text !== undefined) setViewerText(text);
+    else setRequested(intent);
+  };
+  const togglePreview = (opener: AttachmentOpener) => {
     if (drawerOpen) {
       setRequested(null);
       setShowPreview(false);
     } else if (text !== undefined) setShowPreview(true);
-    else setRequested('preview');
-  };
-  const open = (intent: ManualRequest) => {
-    if (intent === 'full' && text !== undefined) setViewerText(text);
-    else setRequested(intent);
+    else open('preview', opener);
   };
   const closeViewer = () => setViewerText(undefined);
   const renderViewer = (
@@ -124,7 +127,7 @@ export function useInlineTextAttachment({
     renderContent?: (args: { name: string; text: string; requestClose: () => void }) => ReactNode
   ) =>
     viewerText !== undefined && (
-      <ViewerOverlay label={name} onClose={closeViewer}>
+      <ViewerOverlay label={name} onClose={closeViewer} returnFocusTo={returnFocusTo}>
         {renderContent ? (
           renderContent({ name, text: viewerText, requestClose: closeViewer })
         ) : (

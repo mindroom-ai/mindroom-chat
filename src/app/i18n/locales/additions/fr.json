@@ -253,7 +253,14 @@
     "textViewer": {
       "close": "Fermer"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Document HTML"
+    },
+    "htmlViewer": {
+      "reload": "Recharger",
+      "escaped": "L’aperçu HTML a tenté de quitter son bac à sable et a été arrêté."
+    },
+    "attachmentViewer": {
       "viewMode": "Mode d’affichage",
       "rendered": "Mis en forme",
       "raw": "Brut",
