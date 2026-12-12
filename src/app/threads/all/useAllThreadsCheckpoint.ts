@@ -28,6 +28,7 @@ import {
   type AllThreadsFact,
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
+import type { SyncEngine } from '../../event-store/engine/types';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -89,19 +90,19 @@ type Projection = {
 };
 type RoomProjections = { membersLoaded: boolean; rows: WeakMap<AllThreadsFact, Projection> };
 
-const createCheckpointVisit = (sessionId: string | undefined) => ({
-  sessionId,
+const createCheckpointVisit = (engine: SyncEngine | undefined) => ({
+  engine,
   dirty: new Set<string>(),
   timer: undefined as ReturnType<typeof setTimeout> | undefined,
   captured: new WeakMap<AllThreadsFact, Observation>(),
   ...createCheckpointWindow(),
   placement: undefined as { priority: readonly string[]; coldPosition: boolean } | undefined,
-  locationLease: sessionId
-    ? captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM)
+  locationLease: engine
+    ? captureCacheStoreWriteLease(engine.sessionId, ALL_THREADS_LOCATION_ROOM)
     : undefined,
 });
 
-// One bounded catalogue per client, also used by genuine warm remounts.
+// Warm remounts reuse the catalogue only within the same engine lifetime.
 const checkpoints = new WeakMap<MatrixClient, ReturnType<typeof createCheckpointVisit>>();
 
 export function useAllThreadsCheckpoint({
@@ -129,13 +130,14 @@ export function useAllThreadsCheckpoint({
   memberVersion?: number;
   searchRoomIds?: ReadonlySet<string>;
 }) {
-  const engine = useOptionalSyncEngine();
-  const sessionId = global ? engine?.sessionId : undefined;
+  const providedEngine = useOptionalSyncEngine();
+  const engine = global ? providedEngine : undefined;
+  const sessionId = engine?.sessionId;
   const visit = useMemo(() => {
     const warm = checkpoints.get(mx);
-    if (sessionId && warm?.sessionId === sessionId) return warm;
-    return createCheckpointVisit(sessionId);
-  }, [mx, sessionId]);
+    if (engine && warm?.engine === engine) return warm;
+    return createCheckpointVisit(engine);
+  }, [mx, engine]);
   useLayoutEffect(() => {
     if (sessionId) checkpoints.set(mx, visit);
   }, [mx, sessionId, visit]);
@@ -161,12 +163,8 @@ export function useAllThreadsCheckpoint({
 
   // Cold placement and warm filter changes share one cancellable cache read.
   useEffect(() => {
-    if (
-      !sessionId ||
-      paused ||
-      !visit.locationLease ||
-      !isCacheStoreWriteLeaseCurrent(visit.locationLease)
-    )
+    const { locationLease } = visit;
+    if (!sessionId || paused || !locationLease || !isCacheStoreWriteLeaseCurrent(locationLease))
       return undefined;
     const reading = new Map(
       [...roomById].filter(([id, room]) => visit.rooms.get(id)?.room !== room)
@@ -206,8 +204,9 @@ export function useAllThreadsCheckpoint({
     // Optional storage and hydration can fail; always let the live list start.
     void restore()
       .catch(() => undefined)
-      .then((restored) => {
+      .then((result) => {
         if (signal.aborted) return;
+        const restored = isCacheStoreWriteLeaseCurrent(locationLease) ? result : undefined;
         for (const lease of leases) {
           const { roomId } = lease;
           visit.rooms.set(
@@ -363,20 +362,12 @@ export function useAllThreadsCheckpoint({
       if (roomById.get(id) !== room) visit.rooms.delete(id);
     });
     if (!sessionId || paused || !ready) return;
-    const reset = visit.locationLease && !isCacheStoreWriteLeaseCurrent(visit.locationLease);
-    if (reset) {
+    if (visit.locationLease && !isCacheStoreWriteLeaseCurrent(visit.locationLease)) {
+      // A same-engine clear leaves revoked room leases for the usual replacement below.
       visit.locationLease = captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM);
-      visit.rooms.clear();
       visit.dirty.clear();
       visit.viewport = undefined;
       visit.placement ??= { priority: NO_PRIORITY, coldPosition: false };
-      roomById.forEach((room, id) =>
-        visit.rooms.set(
-          id,
-          createAllThreadsRoomSnapshot(room, captureAllThreadsWriteLease(sessionId, id))
-        )
-      );
-      return;
     }
     if (!visit.placement) return;
     const drop = (roomId: string, id: string) => {
