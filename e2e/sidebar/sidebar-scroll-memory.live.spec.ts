@@ -304,12 +304,15 @@ test('a palette jump from Home reveals the selected room below a focused space h
   await expect.poll(() => scroller.evaluate((viewport) => viewport.scrollTop)).toBeGreaterThan(100);
   await expect(first).not.toBeInViewport();
   await home.click();
-  const palette = await openPaletteHistory(page, 'Rooms');
-  await palette.getByRole('combobox').fill(roomName(0));
-  await palette.getByRole('option', { name: new RegExp(roomName(0)) }).click();
-  await expect(page).toHaveURL(
-    new RegExp(`${encodeURIComponent(spaceId)}/${encodeURIComponent(roomIds[0]!)}`)
-  );
+  const revealFromPalette = async () => {
+    const palette = await openPaletteHistory(page, 'Rooms');
+    await palette.getByRole('combobox').fill(roomName(0));
+    await palette.getByRole('option', { name: new RegExp(roomName(0)) }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`${encodeURIComponent(spaceId)}/${encodeURIComponent(roomIds[0]!)}`)
+    );
+  };
+  await revealFromPalette();
   await expect(first).toHaveAttribute('aria-current', 'page');
   await expect(first).toBeInViewport();
   await expect
@@ -323,6 +326,38 @@ test('a palette jump from Home reveals the selected room below a focused space h
       })
     )
     .toBeGreaterThanOrEqual(-1);
+
+  await test.step('reopening the phone drawer does not repeat the palette reveal', async () => {
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.goto('/home/');
+    await revealFromPalette();
+    const drawer = page.locator('#phone-nav-drawer');
+    const openDrawer = async () => {
+      if ((await drawer.getAttribute('data-open')) === null) {
+        await page.locator('#phone-nav-menu-button').click();
+      }
+      await expect(drawer).toHaveAttribute('data-open', 'true');
+    };
+    await openDrawer();
+    await expect(first).toHaveAttribute('aria-current', 'page');
+    await expect(first).toBeInViewport();
+    const parked = await scroller.evaluate((viewport) => {
+      viewport.scrollTop = viewport.scrollHeight;
+      return viewport.scrollTop;
+    });
+    expect(parked).toBeGreaterThan(100);
+    await expect(first).not.toBeInViewport();
+    const route = page.url();
+    await page.keyboard.press('Escape');
+    await expect(nav).toHaveCount(0);
+    await openDrawer();
+    await expect(first).toHaveAttribute('aria-current', 'page');
+    expect(page.url()).toBe(route);
+    console.log(
+      `phone drawer scroll: parked=${parked}, reopened=${await scroller.evaluate((viewport) => viewport.scrollTop)}`
+    );
+    await expect.poll(() => scroller.evaluate((viewport) => viewport.scrollTop)).toBe(parked);
+  });
 });
 
 const RECENT_THREAD_COUNT = 10;

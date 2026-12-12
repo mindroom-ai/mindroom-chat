@@ -1,6 +1,8 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
   DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT,
+  getRecentlyOpenedPanelHeightStoreKey,
+  MIN_RECENTLY_OPENED_PANEL_HEIGHT,
   RECENTLY_OPENED_PANEL_RESERVED_HEIGHT,
 } from '../../src/app/preferences/recentlyOpenedPanelHeight';
 import { getRoomThreadFilterStorageKey } from '../../src/app/threads/overview/roomThreadFilterState';
@@ -374,6 +376,73 @@ test.describe('persistent thread navigation', () => {
       diagnostics,
       'issue133-recently-opened-row-grouping'
     );
+  });
+
+  test.describe('short landscape Space', () => {
+    test.use({ viewport: { width: 667, height: 320 }, hasTouch: true, isMobile: true });
+
+    test('keeps Live threads, outside work and rooms reachable', async ({ page }) => {
+      test.slow();
+      const { fixtures, homeserver, password, session, spaceId, username } =
+        await prepareThreadFixtures(3, 'landscape');
+      await addRoomToSpace(homeserver, session.accessToken, spaceId, fixtures[1]!.roomId);
+      await loginWithPassword(page, { homeserver, username, password });
+      const nav = page.getByRole('navigation', { name: SPACE_NAME, exact: true });
+      const live = getThreadButton(page, fixtures[0]!.rootBody);
+      const room = nav.getByRole('link', { name: /^ISSUE-073 1 / });
+      const outside = dock(page).getByRole('link', { name: '1 needs you elsewhere' });
+      const key = getRecentlyOpenedPanelHeightStoreKey(session.userId);
+      const sizes = [
+        { height: DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
+        { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
+        { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 150 },
+      ];
+      for (const size of sizes) {
+        await test.step(`${size.height}px dock preference at ${size.zoom}% zoom`, async () => {
+          await page.evaluate(
+            ({ height, zoom, storageKey }) => {
+              localStorage.setItem(storageKey, String(height));
+              const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+              localStorage.setItem('settings', JSON.stringify({ ...settings, pageZoom: zoom }));
+            },
+            { ...size, storageKey: key }
+          );
+          await page.goto(`/${encodeURIComponent(spaceId)}/`);
+          await expect
+            .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))
+            .toBe(size.zoom === 150 ? '24px' : '16px');
+          await expect(live).toBeAttached({ timeout: 30_000 });
+          await expect(outside).toBeAttached();
+          await expect(room).toBeAttached();
+          const measurements = await nav.evaluate((element) => {
+            const roomView = element.querySelector('[data-y-scrollbar-width]');
+            const liveView = element.querySelector('[data-testid="thread-nav-list"]');
+            const panel = element.querySelector('[data-testid="live-threads-dock"]');
+            const zoom = getComputedStyle(document.documentElement).fontSize;
+            const height = (node: Element | null | undefined) =>
+              node?.getBoundingClientRect().height;
+            return {
+              zoom,
+              nav: height(element),
+              rooms: height(roomView),
+              sticky: height(roomView?.firstElementChild),
+              dock: height(panel),
+              live: height(liveView),
+            };
+          });
+          console.log(`landscape ${size.height}px/${size.zoom}% ${JSON.stringify(measurements)}`);
+          await expect.soft(live).toBeInViewport({ timeout: 3000 });
+          await expect.soft(outside).toBeInViewport({ timeout: 3000 });
+          for (const target of [live, outside, room]) {
+            const reachable = await target.click({ trial: true, timeout: 3000 }).then(
+              () => true,
+              () => false
+            );
+            expect.soft(reachable, `Can activate ${await target.textContent()}`).toBe(true);
+          }
+        });
+      }
+    });
   });
 
   for (const viewport of VIEWPORTS) {
