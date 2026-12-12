@@ -3,6 +3,69 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
 import { ids, old1, reply, roomId, setup } from './test-utils/matrixSdkContextTimelineFixture';
 
+it('preserves the thread live timeline when limited sync repeats its latest replies', async () => {
+  const { mx, room, sync } = await setup();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const thread = room.createThread('$old1', room.findEventById('$old1'), [], false);
+  const live = thread.liveTimeline;
+  const replies = [reply('$reply1', 3), reply('$reply2', 4)];
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
+    chunk: replies.map((event) => event.event as IEvent).reverse(),
+    next_batch: 'older',
+  });
+  await mx.paginateEventTimeline(live, { backwards: true });
+  expect(ids(live)).toEqual(['$reply1', '$reply2']);
+  expect(room.getTimelineForEvent('$reply2')).toBe(live);
+  expect(room.getUnfilteredTimelineSet().getTimelineForEvent('$reply2')).toBeNull();
+
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({ start: 'back', end: 'end', chunk: [] });
+  const resetRoom = vi.spyOn(room, 'resetLiveTimeline');
+  const deferThreadReset = vi.spyOn(thread, 'deferLiveTimelineReset');
+  const resetThread = vi.spyOn(thread.timelineSet, 'resetLiveTimeline');
+  await sync(replies, { limited: true });
+
+  expect(resetRoom).not.toHaveBeenCalled();
+  expect(deferThreadReset).not.toHaveBeenCalled();
+  expect(resetThread).not.toHaveBeenCalled();
+  expect(thread.liveTimeline).toBe(live);
+  expect(ids(live)).toEqual(['$reply1', '$reply2']);
+});
+
+it('resets and promotes a reply on limited sync with only detached thread overlap', async () => {
+  const { mx, room, sync } = await setup();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({ start: 'back', end: 'end', chunk: [] });
+  const thread = room.createThread('$old1', room.findEventById('$old1'), [], false);
+  const set = thread.getUnfilteredTimelineSet();
+  const previousLive = thread.liveTimeline;
+  const ctx = set.addTimeline();
+  set.addEventsToTimeline([reply('$reply1', 3)], true, false, ctx, 'older');
+  expect(set.isDetachedContextTimeline(ctx)).toBe(true);
+  expect(room.getTimelineForEvent('$reply1')).toBe(ctx);
+
+  const resetRoom = vi.spyOn(room, 'resetLiveTimeline');
+  await sync([reply('$reply1', 3)], { limited: true });
+
+  expect(resetRoom).toHaveBeenCalledOnce();
+  expect(thread.liveTimeline).not.toBe(previousLive);
+  expect(set.getTimelineForEvent('$reply1')).toBe(thread.liveTimeline);
+  expect(ids(thread.liveTimeline)).toEqual(['$reply1']);
+  expect(set.getTimelines()).not.toContain(ctx);
+});
+
+it('recognizes limited sync overlap with a thread root only on the room live chain', async () => {
+  const { mx, room, set, sync } = await setup();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  room.createThread('$old1', room.findEventById('$old1'), [], false);
+  expect(room.getTimelineForEvent('$old1')).toBeNull();
+  expect(set.getTimelineForEvent('$old1')).toBe(room.getLiveTimeline());
+
+  const resetRoom = vi.spyOn(room, 'resetLiveTimeline');
+  await sync([old1()], { limited: true });
+
+  expect(resetRoom).not.toHaveBeenCalled();
+});
+
 it.each([false, true])(
   'promotes thread replies without double counting (ordered insertion: %s)',
   async (ordered) => {
