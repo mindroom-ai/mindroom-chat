@@ -1772,6 +1772,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       expect(saved()?.[oldKey]?.mode).toBe('full');
 
       const rotated = await pairAgent(access, 'ROTATED');
+      const beforeFinish = fake.calls.length;
       expect(scope()).toContain(oldKey);
       const config = {
         controllerKey: rotated,
@@ -1790,6 +1791,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
           allowed_app_ids: ['com.apple.Safari'],
           shell_enabled: false,
         });
+        expect(
+          fake.calls
+            .slice(beforeFinish)
+            .filter(
+              ({ action, parameters }) =>
+                action.startsWith('grant_') && parameters.controller_key === oldKey
+            )
+        ).toEqual([]);
       }
       expect(fake.currentStatus().authority.controllers[oldKey]).toBeUndefined();
       expect(fake.currentStatus().shell.controllers[oldKey]).toBeUndefined();
@@ -1994,6 +2003,89 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     await quit;
     expect(fake.currentStatus().config.controllers).toEqual([]);
     expect(loadConsent(userDataDir).accounts).toEqual({});
+  });
+
+  it('preserves the committed replacement across quit during controller retirement', async () => {
+    const {
+      access,
+      fake,
+      userDataDir,
+      storagePath,
+      makeAccess,
+      controllerKey: oldKey,
+    } = await grantFullAccess();
+    const controllerKey = await pairAgent(access, 'ROTATED');
+    const entered = deferred();
+    const release = deferred();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'remove_controller' && params?.controller_key === oldKey) {
+        entered.resolve();
+        await release.promise;
+      }
+      return original(action, params);
+    });
+    const finish = access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey);
+    await entered.promise;
+    const quit = access.stop();
+    release.resolve();
+    const result = await finish;
+    await quit;
+
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    fake.pushStatus({ bridge: { state: 'stopped', active_action: null, last_error: null } });
+    request.mockImplementation(original);
+    fake.calls.length = 0;
+    const restarted = makeAccess();
+    await restarted.start();
+    expect(fake.currentStatus().config.controllers.map((entry) => entry.controller_key)).toEqual([
+      controllerKey,
+    ]);
+    expect(loadConsent(userDataDir).accounts[testAccountKey]?.controllers).toEqual({
+      [controllerKey]: expect.objectContaining({ mode: 'full' }),
+    });
+    expect(
+      fake.calls
+        .filter(({ action }) => action.startsWith('grant_'))
+        .map(({ action, parameters }) => [action, parameters.controller_key])
+    ).toEqual([
+      ['grant_control', controllerKey],
+      ['grant_shell', controllerKey],
+    ]);
+    expect(result).toMatchObject({ ok: true });
+    await restarted.stop();
+  });
+
+  it('preserves the old controller and consent if saving replacement consent fails', async () => {
+    const { access, fake, userDataDir, controllerKey: oldKey } = await grantFullAccess();
+    const previous = loadConsent(userDataDir);
+    const controllerKey = await pairAgent(access, 'ROTATED');
+    const rename = fs.renameSync;
+    const write = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (
+        to === path.join(userDataDir, 'desktop-access-consent.json') &&
+        fs.readFileSync(from, 'utf8').includes(JSON.stringify(controllerKey))
+      ) {
+        throw new Error('Writing replacement consent failed.');
+      }
+      rename(from, to);
+    });
+    try {
+      expect(await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)).toEqual({
+        ok: false,
+        code: 'SETUP_ROLLED_BACK',
+        message: 'Writing replacement consent failed.',
+      });
+      expect(fake.currentStatus().config.controllers.map((entry) => entry.controller_key)).toEqual([
+        oldKey,
+      ]);
+      expect(loadConsent(userDataDir)).toEqual(previous);
+      expect(fake.currentStatus().authority.controllers[oldKey]?.control_available).toBe(true);
+    } finally {
+      write.mockRestore();
+      await access.stop();
+    }
   });
 
   it('clears consent and restores the login item only after replacement login succeeds', async () => {

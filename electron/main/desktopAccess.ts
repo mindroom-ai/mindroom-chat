@@ -1607,6 +1607,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (!matchesSetupAccount(accountKey) || (!staged && (matching || !clicked))) {
         return { ok: false, code: 'NO_USER_GESTURE' };
       }
+      let committed = false;
       const work = runAccountBridge(
         () => true,
         accountKey,
@@ -1630,6 +1631,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
             {
               ...ctx,
               // A replaced Full Access grant must not keep shared capabilities enabled in Restricted mode.
+              hasFullConsent: (status, key) =>
+                !superseded.has(key) && ctx.hasFullConsent(status, key),
               fullConsentKeys: (status) =>
                 ctx.fullConsentKeys(status).filter((key) => !superseded.has(key)),
             },
@@ -1642,10 +1645,21 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           );
           guardNotStopping();
           guardAccount(epoch, accountKey);
+          const latest = requireAccountStatus(accountKey);
+          if (staged) requireStagedController(latest.config.controllers, staged);
+          if (consentStatus) {
+            assertConsentBindingUnchanged(
+              requireConsentBinding(consentStatus, req.controllerKey),
+              latest,
+              req.controllerKey
+            );
+            ctx.saveFullConsent(req.controllerKey, latest, req.agentName);
+          }
+          // Retirement is irreversible. Quit and cleanup errors must not roll back this pairing.
+          if (staged && setupAuth === staged) setupAuth = undefined;
+          committed = true;
           if (superseded.size > 0 && staged) {
-            // Only retire the earlier device after confirmation and applying the new policy.
             const { controllers } = requireAccountStatus(accountKey).config;
-            requireStagedController(controllers, staged);
             const keys = controllers
               .filter(
                 (entry) =>
@@ -1655,33 +1669,22 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               .map((entry) => entry.controller_key);
             const stoppedAccount = await removeScopedControllers(scoped, client, accountKey, keys);
             if (stoppedAccount) throw stoppedAccount;
-            guardNotStopping();
             guardAccount(epoch, accountKey);
           }
-          if (consentStatus) {
-            const latest = requireAccountStatus(accountKey);
-            assertConsentBindingUnchanged(
-              requireConsentBinding(consentStatus, req.controllerKey),
-              latest,
-              req.controllerKey
-            );
-            ctx.saveFullConsent(req.controllerKey, latest, req.agentName);
-          }
-          const snapshot = syncUi();
-          if (staged && setupAuth === staged) setupAuth = undefined;
-          return snapshot;
+          return syncUi();
         }
       )
         .catch((error: unknown) => toError<DesktopAccessSnapshot>(error))
-        .then((result) =>
-          !result.ok && staged
+        .then((result) => {
+          if (!result.ok && committed) syncUi();
+          return !result.ok && staged && !committed
             ? rollbackSetup(
                 staged,
                 new DesktopHelperError(result.code, result.message ?? result.code),
                 true
               )
-            : result
-        );
+            : result;
+        });
       return trackSetupWork(work);
     },
 

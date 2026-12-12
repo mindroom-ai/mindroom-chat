@@ -166,7 +166,7 @@ export function PairedComputersSection({
                         editedLabel === undefined ? `${nameId} ${validationId}` : nameId
                       }
                       onKeyDown={(event) => {
-                        if (event.key !== 'Escape') return;
+                        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
                         event.preventDefault();
                         event.stopPropagation();
                         closeEditor(ref);

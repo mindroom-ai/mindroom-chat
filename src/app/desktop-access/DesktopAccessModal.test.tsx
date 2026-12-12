@@ -2538,6 +2538,10 @@ describe('paired computers in the Desktop Access modal', () => {
     const input = region.getByRole('textbox', { name: 'Computer name' });
     expect(document.activeElement).toBe(input);
     if (action === 'Escape') {
+      fireEvent.change(input, { target: { value: 'Rename draft' } });
+      expect(fireEvent.keyDown(input, { key: 'Escape', isComposing: true })).toBe(true);
+      expect(document.activeElement).toBe(input);
+      expect(input).toHaveProperty('value', 'Rename draft');
       const bubbledEscape = vi.fn();
       document.addEventListener('keydown', bubbledEscape, { once: true });
       try {
