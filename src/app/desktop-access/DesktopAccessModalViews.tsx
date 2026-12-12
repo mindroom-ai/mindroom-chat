@@ -285,6 +285,8 @@ const FullAccessDisclosure = ({
   );
 };
 
+export type DesktopAccessBusyAction = 'pair' | 'pair-again' | 'update' | 'disconnect' | 'roster';
+
 export function DesktopAccessManage({
   agent,
   controllerKey,
@@ -312,7 +314,7 @@ export function DesktopAccessManage({
   progressText: string | null;
   onRetry?: () => void;
   justPaired: boolean;
-  busyAction: 'pair' | 'update' | 'disconnect' | 'roster' | null;
+  busyAction: DesktopAccessBusyAction | null;
   error: string | null;
   roster?: ReactNode;
   onDisconnect?: () => void;
@@ -414,6 +416,7 @@ export function DesktopAccessManage({
         {canEdit && (
           <Action
             disabled={busy}
+            pending={busyAction === 'pair-again'}
             onClick={onEdit}
             label={
               pairingMissing

@@ -26,7 +26,11 @@ import type {
   DesktopPairedComputer,
   MacDeviceEntry,
 } from './desktopPairingProtocol';
-import type { listAgentPairedComputers } from './desktopOlmTransport';
+import type {
+  confirmAgentPairing,
+  listAgentPairedComputers,
+  requestAgentSetupOffer,
+} from './desktopOlmTransport';
 import type { relayPairToMac } from './browserPairRelay';
 import type { disconnectAgentFromThisMac } from './desktopComputerManagement';
 import type { IncomingPairInvite } from './macPairInvite';
@@ -37,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   mx: undefined as unknown as MatrixClient,
   pairAgentOnThisMac: vi.fn(),
   disconnectAgentFromThisMac: vi.fn<typeof disconnectAgentFromThisMac>(),
+  requestAgentSetupOffer: vi.fn<typeof requestAgentSetupOffer>(),
+  confirmAgentPairing: vi.fn<typeof confirmAgentPairing>(),
   listAgentPairedComputers: vi.fn<typeof listAgentPairedComputers>(),
   agentComputerCapability: vi.fn<() => 'legacy' | 'multi' | 'unknown'>(),
   disconnectAgentComputer: vi.fn(),
@@ -91,6 +97,8 @@ vi.mock('./desktopComputerManagement', async (importOriginal) => ({
 
 vi.mock('./desktopOlmTransport', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./desktopOlmTransport')>()),
+  requestAgentSetupOffer: mocks.requestAgentSetupOffer,
+  confirmAgentPairing: mocks.confirmAgentPairing,
   listAgentPairedComputers: mocks.listAgentPairedComputers,
   agentComputerCapability: mocks.agentComputerCapability,
   disconnectAgentComputer: mocks.disconnectAgentComputer,
@@ -352,6 +360,8 @@ beforeEach(() => {
   mocks.shellListeners.clear();
   mocks.pairAgentOnThisMac.mockReset();
   mocks.disconnectAgentFromThisMac.mockReset();
+  mocks.requestAgentSetupOffer.mockReset();
+  mocks.confirmAgentPairing.mockReset();
   // Most tests do not exercise roster reads. Leave them pending; error tests settle explicitly.
   mocks.listAgentPairedComputers.mockReset().mockReturnValue(new Promise(() => {}));
   mocks.agentComputerCapability.mockReset().mockReturnValue('unknown');
@@ -2281,10 +2291,14 @@ describe('paired computers in the Desktop Access modal', () => {
     multi_computer: true,
     computers,
   });
-  const open = () => {
+  const open = (resumeControllerKey?: string) => {
     mocks.mx = makeRoomClient([{ userId: agent.userId, name: agent.displayName }]);
     const store = createStore();
-    store.set(desktopAccessModalAtom, { agentUserId: agent.userId, agentName: agent.agentName });
+    store.set(desktopAccessModalAtom, {
+      agentUserId: agent.userId,
+      agentName: agent.agentName,
+      resumeControllerKey,
+    });
     renderWithStore(<DesktopAccessModalRenderer />, store);
     return store;
   };
@@ -2681,42 +2695,154 @@ describe('paired computers in the Desktop Access modal', () => {
   });
 
   it.each([
-    { name: 'empty', others: [] },
-    { name: 'another Mac paired', others: [travel] },
-  ])('offers to pair again when the roster lacks this Mac ($name)', async ({ others }) => {
-    const paired = makeSnapshot({
-      controllers: [controller],
-      accessibility: 'granted',
-      screenRecording: 'granted',
-    });
-    const access = makeDesktopAccessMock(paired);
-    mockPairAndPush(paired);
-    mocks.listAgentPairedComputers
-      .mockResolvedValueOnce(roster(...others))
-      .mockResolvedValueOnce(roster(...others, local));
-    open();
+    { mode: 'restricted', others: [], newController: controller, resume: true },
+    {
+      mode: 'full',
+      others: [travel],
+      newController: {
+        ...controller,
+        controller_key: 'ctrl:rotated',
+        device_id: 'ROTATED',
+        ed25519: 'NEW_KEY',
+      },
+      resume: false,
+    },
+  ] as const)(
+    'removes the stale controller on Pair this Mac again before fresh $mode consent',
+    async ({ mode, others, newController, resume }) => {
+      const stale = makeSnapshot({
+        controllers: [controller],
+        consent: { [controller.controller_key]: { mode: 'full', grantedAt: 1 } },
+      });
+      const unpaired = makeSnapshot();
+      const access = makeDesktopAccessMock(stale);
+      let finishRemoval!: () => void;
+      vi.mocked(access.removeController)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishRemoval = () => {
+                vi.mocked(access.status).mockResolvedValue({ ok: true, value: unpaired });
+                publishSnapshot(unpaired);
+                resolve({ ok: true, value: unpaired });
+              };
+            })
+        )
+        .mockImplementationOnce(async () => {
+          publishSnapshot(unpaired);
+          return { ok: true, value: unpaired };
+        });
+      const paired = makeSnapshot({ controllers: [newController] });
+      const { pairAgentOnThisMac } = await vi.importActual<
+        typeof import('./desktopAccessController')
+      >('./desktopAccessController');
+      mocks.pairAgentOnThisMac.mockImplementationOnce(pairAgentOnThisMac);
+      mocks.requestAgentSetupOffer.mockResolvedValueOnce({
+        offer: {
+          v: 1,
+          nonce: 'offer',
+          agent_name: 'code',
+          eligible: true,
+          homeserver: 'https://matrix.example.org',
+          user_id: '@alice:example.org',
+          code: 'pair-token',
+          cloudflare_access: false,
+          multi_computer: true,
+          error: null,
+        },
+        controller: newController,
+      });
+      mocks.confirmAgentPairing.mockResolvedValueOnce({
+        v: 1,
+        nonce: 'confirmed',
+        agent_name: 'code',
+        ok: true,
+        error: null,
+      });
+      vi.mocked(access.pair).mockResolvedValueOnce({
+        ok: true,
+        value: {
+          controllerKey: newController.controller_key,
+          deviceId: local.device_id,
+          deviceEd25519: 'helper-key',
+          verification: 'verification',
+          confirmationCommand: 'confirmation',
+          snapshot: paired,
+        },
+      });
+      vi.mocked(access.finishSetup).mockImplementationOnce(async () => {
+        publishSnapshot(paired);
+        return { ok: true, value: paired };
+      });
+      const { disconnectAgentFromThisMac } = await vi.importActual<
+        typeof import('./desktopComputerManagement')
+      >('./desktopComputerManagement');
+      mocks.disconnectAgentFromThisMac.mockImplementationOnce(disconnectAgentFromThisMac);
+      mocks.disconnectAgentComputer.mockResolvedValueOnce({ ok: true });
+      mocks.listAgentPairedComputers
+        .mockResolvedValueOnce(roster(...others))
+        .mockResolvedValueOnce(roster(...others, local))
+        .mockResolvedValueOnce(roster(...others));
+      open(resume ? controller.controller_key : undefined);
 
-    await screen.findByText(
-      'This Mac is no longer paired with this agent. Local settings are still saved.'
-    );
-    expect(screen.queryByText('Restricted access active on this Mac.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Pair this Mac again' }));
-    expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Pair this Mac again' }));
+      await screen.findByText(/This Mac is no longer paired with this agent/);
+      const pairAgain = screen.getByRole('button', { name: 'Pair this Mac again' });
+      const disconnect = screen.getByRole('button', { name: 'Disconnect' });
+      expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();
+      fireEvent.click(pairAgain);
+      expect(access.removeController).toHaveBeenCalledExactlyOnceWith(
+        controller.controller_key,
+        ACCOUNT_KEY
+      );
+      expect(pairAgain).toHaveProperty('disabled', true);
+      expect(pairAgain.querySelector('svg')).toBeTruthy();
+      expect(disconnect).toHaveProperty('disabled', true);
+      expect(disconnect.querySelector('svg')).toBeNull();
+      expect(access.beginSetup).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Allow Full Access' })).toBeNull();
 
-    expect(await screen.findByText('This Mac')).toBeTruthy();
-    expect(mocks.pairAgentOnThisMac).toHaveBeenCalledWith(
-      mocks.mx,
-      expect.objectContaining({ agentUserId: agent.userId, mode: 'restricted' }),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(AbortSignal)
-    );
-    expect(access.updateLimits).not.toHaveBeenCalled();
-    expect(mocks.disconnectAgentFromThisMac).not.toHaveBeenCalled();
-  });
+      act(() => finishRemoval());
+      const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
+      const limits = screen.getByRole('button', { name: 'Choose limits...' });
+      if (others.length) expect(within(await findRoster()).getByText('Travel Mac')).toBeTruthy();
+      expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
+      if (mode === 'full') {
+        fireEvent.click(allow);
+      } else {
+        fireEvent.click(limits);
+        fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
+      }
+
+      expect(await screen.findByText('This Mac')).toBeTruthy();
+      expect(access.pair).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          controller: {
+            userId: agent.userId,
+            deviceId: newController.device_id,
+            ed25519: newController.ed25519,
+          },
+        }),
+        ACCOUNT_KEY
+      );
+      expect(access.finishSetup).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ controllerKey: newController.controller_key, mode }),
+        ACCOUNT_KEY
+      );
+      expect(access.updateLimits).not.toHaveBeenCalled();
+      expect(mocks.disconnectAgentFromThisMac).not.toHaveBeenCalled();
+
+      fireEvent.click(within(await findRoster()).getByRole('button', { name: 'Disconnect' }));
+      await waitFor(() => expect(screen.queryByText('This Mac')).toBeNull());
+      expect(vi.mocked(access.removeController).mock.calls).toEqual([
+        [controller.controller_key, ACCOUNT_KEY],
+        [newController.controller_key, ACCOUNT_KEY],
+      ]);
+      expect(screen.getByRole('button', { name: 'Allow Full Access' })).toHaveProperty(
+        'disabled',
+        false
+      );
+    }
+  );
 
   it.each(['Forget', 'Rename'])(
     'refreshes after a stale pairing on %s without replaying it',

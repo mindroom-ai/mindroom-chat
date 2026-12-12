@@ -17,6 +17,7 @@ import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import {
   activeDesktopAccountKey,
   pairAgentOnThisMac,
+  requireDesktopAccess,
   updateDesktopAccessLimits,
   unwrapDesktopResult,
   useDesktopAccessSnapshot,
@@ -37,6 +38,7 @@ import {
   DesktopAccessBlocked,
   DesktopAccessConsent,
   DesktopAccessManage,
+  type DesktopAccessBusyAction,
 } from './DesktopAccessModalViews';
 import { PairedComputersSection } from './PairedComputersSection';
 import { usePairedComputersRoster } from './usePairedComputersRoster';
@@ -73,14 +75,13 @@ export function DesktopAccessModalContent({
   });
   const [selectedAgent, setSelectedAgent] = useState<RoomMindroomAgent>();
   const [relayTarget, setRelayTarget] = useState<RoomMindroomAgent>();
-  const [limitsMode, setLimitsMode] = useState<'edit' | 'resume' | 'pair-again' | null>(
+  const [resumeKey, setResumeKey] = useState(resumeControllerKey);
+  const [limitsMode, setLimitsMode] = useState<'edit' | 'resume' | null>(
     resumeControllerKey === undefined ? null : 'resume'
   );
   const [justPaired, setJustPaired] = useState(false);
   const [step, setStep] = useState<DesktopPairingStep | null>(null);
-  const [busyAction, setBusyAction] = useState<'pair' | 'update' | 'disconnect' | 'roster' | null>(
-    null
-  );
+  const [busyAction, setBusyAction] = useState<DesktopAccessBusyAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -110,7 +111,7 @@ export function DesktopAccessModalContent({
       : defaultAgent);
   const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
   const pairedController = activeAgent
-    ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeControllerKey)
+    ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeKey)
     : undefined;
   const busy = busyAction !== null;
   const {
@@ -134,7 +135,6 @@ export function DesktopAccessModalContent({
       setError(warning);
     },
   });
-  const pairingAgain = limitsMode === 'pair-again' || pairingMissing;
   const needsReconnectForFull =
     !!pairedController && controllerNeedsReconnectForFullAccess(pairedController);
   const unavailable =
@@ -152,7 +152,8 @@ export function DesktopAccessModalContent({
     activeAgent &&
     (ownedAgent || verifyingLimits) &&
     !unavailable &&
-    (!resumeControllerKey || pairedController)
+    !pairingMissing &&
+    (!resumeKey || pairedController)
   );
   useEffect(() => {
     onLimitsOpenChange?.(limitsOpen);
@@ -211,7 +212,7 @@ export function DesktopAccessModalContent({
   };
 
   async function runMutation(
-    kind: 'update' | 'disconnect' | 'roster',
+    kind: Exclude<DesktopAccessBusyAction, 'pair'>,
     action: () => Promise<void>,
     describeError = errorMessage
   ) {
@@ -252,7 +253,7 @@ export function DesktopAccessModalContent({
 
   const handleSaveLimits = (result: ChooseLimitsResult) => {
     if (!activeAgent || !ownedAgent || unavailable) return;
-    if (!pairedController || pairingAgain || (result.mode === 'full' && needsReconnectForFull)) {
+    if (!pairedController || (result.mode === 'full' && needsReconnectForFull)) {
       void runPair(result.mode, result.limits);
       return;
     }
@@ -274,8 +275,21 @@ export function DesktopAccessModalContent({
   const openLimits = () => {
     if (!activeAgent) return;
     setSelectedAgent(activeAgent);
-    setLimitsMode(pairingMissing ? 'pair-again' : 'edit');
+    setLimitsMode('edit');
     setError(null);
+  };
+  const removeStalePairing = () => {
+    if (busy || !pairingMissing || unavailable || !ownedAgent || !accountKey || !pairedController)
+      return;
+    setSelectedAgent(activeAgent);
+    void runMutation('pair-again', async () => {
+      unwrapDesktopResult(
+        await requireDesktopAccess().removeController(pairedController.controller_key, accountKey)
+      );
+      setJustPaired(false);
+      setLimitsMode(null);
+      setResumeKey(undefined);
+    });
   };
 
   const showBlockedAgent =
@@ -291,14 +305,14 @@ export function DesktopAccessModalContent({
             agent: activeAgent.displayName,
           })
         : limitsOpen
-          ? pairedController && !pairingAgain
+          ? pairedController
             ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits for {{agent}}', {
                 agent: activeAgent.displayName,
               })
             : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
                 agent: activeAgent.displayName,
               })
-          : pairedController || resumeControllerKey
+          : pairedController || resumeKey
             ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
                 agent: activeAgent.displayName,
               })
@@ -313,7 +327,7 @@ export function DesktopAccessModalContent({
   );
 
   const renderContent = () => {
-    if (resumeControllerKey && !pairedController) {
+    if (resumeKey && !pairedController) {
       return (
         <DesktopAccessBlocked
           message={
@@ -411,7 +425,7 @@ export function DesktopAccessModalContent({
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
           reviewingResume={limitsMode === 'resume'}
-          needsReconnectForFull={needsReconnectForFull && !pairingAgain}
+          needsReconnectForFull={needsReconnectForFull}
           progressText={progressText ?? (ownership.kind === 'loading' ? loadingLabel : null)}
           busy={busy}
           saveDisabled={!ownedAgent}
@@ -419,11 +433,9 @@ export function DesktopAccessModalContent({
           onOpenBrowserSettings={pairedController ? openBrowserSettings : undefined}
           onRetry={ownership.kind === 'error' ? ownership.retry : undefined}
           submitLabel={
-            pairingAgain
-              ? dt('featureUi.desktopAccess.computers.pairAgain', 'Pair this Mac again')
-              : pairedController
-                ? dt('featureUi.desktopAccess.limits.saveChanges', 'Save limits')
-                : dt('featureUi.desktopAccess.limits.save', 'Allow with limits')
+            pairedController
+              ? dt('featureUi.desktopAccess.limits.saveChanges', 'Save limits')
+              : dt('featureUi.desktopAccess.limits.save', 'Allow with limits')
           }
           onSave={handleSaveLimits}
           onCancel={() => {
@@ -458,7 +470,7 @@ export function DesktopAccessModalContent({
           busyAction={busyAction}
           error={error}
           onClose={handleClose}
-          onEdit={openLimits}
+          onEdit={pairingMissing ? removeStalePairing : openLimits}
           onUpgrade={() => {
             if (needsReconnectForFull) void runPair('full');
             else updateLimits('full');
