@@ -12,10 +12,7 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
-import {
-  makeClosedNavCategoriesAtom,
-  makeNavCategoryId,
-} from '../../ui/nav/closedNavCategories';
+import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import { getHomeRoomPath, getSpacePath, getSpaceRoomPath } from '../../routes/pathUtils';
 
@@ -407,6 +404,7 @@ vi.mock('../../matrix/hooks/useSpace', () => ({
 }));
 vi.mock('../../matrix/hooks/useRoomMeta', () => ({
   useRoomName: (room: { name?: string; roomId: string }) => room.name ?? room.roomId,
+  useRoomAvatar: () => undefined,
 }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => selected.roomId }));
 vi.mock('../../routes/useNavToActivePath', async () => {
@@ -492,14 +490,10 @@ describe('Space navigation', () => {
     );
 
   const sectionButtons = () =>
-    renderer!.root.findAll(
-      (node) => node.type === 'button' && 'data-section-button' in node.props
-    );
+    renderer!.root.findAll((node) => node.type === 'button' && 'data-section-button' in node.props);
 
   const spaceNameButtons = () =>
-    renderer!.root.findAll(
-      (node) => node.type === 'button' && 'data-space-focus' in node.props
-    );
+    renderer!.root.findAll((node) => node.type === 'button' && 'data-space-focus' in node.props);
   const spaceNameButton = (label: string) =>
     spaceNameButtons().find((node) => textOf(node).trim() === label)!;
 
@@ -686,9 +680,7 @@ describe('Space navigation', () => {
     act(() => {
       name.props.onClick({ defaultPrevented: false });
     });
-    expect(focusRoute.navigate).toHaveBeenLastCalledWith(
-      getSpaceRoomPath(design, designReview)
-    );
+    expect(focusRoute.navigate).toHaveBeenLastCalledWith(getSpaceRoomPath(design, designReview));
     expect(store.get(closedAtom).has(categoryId)).toBe(true);
 
     // On a phone the same action opens the new space's list rather than jumping into a room.
@@ -972,10 +964,7 @@ describe('Space navigation', () => {
 
     // Organizer is hidden, yet Research inherits Recent and showTimes from root space!
     expect(spaceNameButtons().map((node) => textOf(node).trim())).toEqual(['Research Group']);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      readingList,
-      interviews,
-    ]);
+    expect(rows().map((node) => node.props['data-row-room'])).toEqual([readingList, interviews]);
     expect(
       renderer!.root.findByProps({ 'data-sortable-list': research }).props['data-reorder-disabled']
     ).toBe('true');
@@ -1080,7 +1069,9 @@ describe('Space navigation', () => {
     const organizerButton = () =>
       sectionButtons().find((node) => node.props['data-category-id'] === organizerCategoryId)!;
     act(() => {
-      organizerButton().props.onClick({ currentTarget: { getAttribute: () => organizerCategoryId } });
+      organizerButton().props.onClick({
+        currentTarget: { getAttribute: () => organizerCategoryId },
+      });
     });
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),
@@ -1134,7 +1125,9 @@ describe('Space navigation', () => {
 
     // Expanding the parent restores nested Research Group and its sortable room row cleanly.
     act(() => {
-      organizerButton().props.onClick({ currentTarget: { getAttribute: () => organizerCategoryId } });
+      organizerButton().props.onClick({
+        currentTarget: { getAttribute: () => organizerCategoryId },
+      });
     });
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),
@@ -1155,7 +1148,9 @@ describe('Space navigation', () => {
     selected.roomId = undefined;
     rerender();
     act(() => {
-      organizerButton().props.onClick({ currentTarget: { getAttribute: () => organizerCategoryId } });
+      organizerButton().props.onClick({
+        currentTarget: { getAttribute: () => organizerCategoryId },
+      });
     });
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),

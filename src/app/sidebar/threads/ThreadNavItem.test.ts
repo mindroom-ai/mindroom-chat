@@ -165,6 +165,7 @@ vi.mock('../../threads/tags/useRoomThreadTags', () => ({
 vi.mock('./threadNav.css', () => ({
   EntryActions: 'EntryActions',
   Entry: 'Entry',
+  EntryContent: 'EntryContent',
   EntryPinButtonPinned: 'EntryPinButtonPinned',
   EntrySummary: 'EntrySummary',
   EntryTooltip: 'EntryTooltip',

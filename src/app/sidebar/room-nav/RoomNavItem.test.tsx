@@ -31,12 +31,14 @@ const testState = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
+  const folds = await importOriginal<typeof import('folds')>();
   const reactModule = await import('react');
   const Container = ({ children, ...props }: { children?: React.ReactNode }) =>
     reactModule.createElement('div', props, children);
 
   return {
+    ...folds,
     Avatar: Container,
     Badge: Container,
     Box: Container,
@@ -64,12 +66,8 @@ vi.mock('folds', async () => {
     Text: ({ children, ...props }: { children?: React.ReactNode }) =>
       reactModule.createElement('span', props, children),
     color: {
+      ...folds.color,
       SurfaceVariant: { Container: '#eee', OnContainer: '#111' },
-    },
-    config: {
-      fontWeight: { W400: 400 },
-      opacity: { P300: 0.3, P500: 0.5 },
-      space: { S100: '4px' },
     },
     toRem: (value: number) => `${value}rem`,
   };

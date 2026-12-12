@@ -131,6 +131,7 @@ vi.mock('folds', async () => {
     DefaultReset: 'reset',
     color: {
       Critical: { Main: '#f00' },
+      Other: { Shadow: '#0002' },
       Primary: { Main: '#00f' },
       Success: { Main: '#0f0' },
       Background: { Container: '#fff' },
