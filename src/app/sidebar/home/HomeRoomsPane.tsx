@@ -8,18 +8,15 @@ import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
 import { makeNavScrollMemoryKey, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
 import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import {
-  getRoomNotificationMode,
-  useRoomsNotificationPreferencesContext,
-} from '../../matrix/hooks/useRoomsNotificationPreferences';
+import { findSelectedDescendantSection } from '../../spaces/spaceSectionTree';
 import {
   useCreateSpaceModalState,
   useOpenCreateSpaceModal,
 } from '../../navigation/useCreateSpaceModal';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
 import { useOfferedRailButtons } from '../../settings/railButtons';
-import { RoomNavItem } from '../room-nav/RoomNavItem';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
+import { RetainedSpaceRoomRow } from '../space/RetainedSpaceRoomRow';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import {
@@ -58,7 +55,6 @@ export function HomeRoomsPane({
   const client = useMatrixClient();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const notificationPreferences = useRoomsNotificationPreferencesContext();
   const {
     roomsCategoryId,
     roomsClosed,
@@ -211,14 +207,10 @@ export function HomeRoomsPane({
                   onCategoryClick={onCategoryClick}
                 />
                 {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
-                  <RoomNavItem
+                  <RetainedSpaceRoomRow
                     room={selectedRoom}
-                    selected
-                    linkPath={homeRoomPath(selectedRoom.roomId)}
-                    notificationMode={getRoomNotificationMode(
-                      notificationPreferences,
-                      selectedRoom.roomId
-                    )}
+                    owner={findSelectedDescendantSection(nodes, selectedRoomId)}
+                    roomPath={getHomeRoomPath}
                   />
                 )}
                 {!closed &&

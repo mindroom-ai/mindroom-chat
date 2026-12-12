@@ -6,11 +6,7 @@ import { NavCategory } from '../../ui/nav/NavItem';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
 import { type RoomSortMode, useRoomOrders } from '../room-nav/roomOrder';
-import {
-  type ActivityTrackedSection,
-  getRoomActivityTimestamp,
-  useRoomActivityListener,
-} from '../room-nav/roomActivity';
+import { type ActivityTrackedSection, useRoomActivityListener } from '../room-nav/roomActivity';
 import {
   SortableRoomList,
   SortableRoomRow,
@@ -19,11 +15,6 @@ import {
 import { RoomNavItem } from '../room-nav/RoomNavItem';
 import { SubRoomRows } from '../room-nav/SubRoomRows';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import {
-  getRoomNotificationMode,
-  useRoomsNotificationPreferencesContext,
-} from '../../matrix/hooks/useRoomsNotificationPreferences';
-import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { useVisibleRooms } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -47,6 +38,7 @@ import {
   useSpaceEditPermissions,
   useSpaceRoomDragMove,
 } from './spaceSectionHelpers';
+import { RetainedSpaceRoomRow, useSpaceRoomRowProps } from './RetainedSpaceRoomRow';
 import { SpaceSectionHeader } from './SpaceSectionHeader';
 import * as css from './SpaceRoomSection.css';
 
@@ -280,7 +272,10 @@ export function SpaceRoomSection({
   pinMode,
 }: SpaceRoomSectionProps) {
   const client = useMatrixClient();
-  const notificationPreferences = useRoomsNotificationPreferencesContext();
+  const previewPath = roomPath ?? ((roomId: string) => getSpaceRoomPath(spaceIdOrAlias, roomId));
+  const rowProps = useSpaceRoomRowProps(previewPath, roomPath ? undefined : spaceId);
+  const spaceRoomProps = (room: Room) =>
+    rowProps(room, room.roomId === selectedRoomId, section.showTimes);
   const sectionDrop = useRoomSectionDrop(section.spaceId);
   const sectionSpace = client.getRoom(section.spaceId) ?? undefined;
   if (!sectionSpace) return null;
@@ -303,27 +298,17 @@ export function SpaceRoomSection({
   const visibleChildren = section.closed ? EMPTY_CHILD_NODES : childNodes;
   const unreadShownRoomIds = subtreeShownRoomIds ?? section.shownRoomIds;
 
-  const previewPath = roomPath ?? ((roomId: string) => getSpaceRoomPath(spaceIdOrAlias, roomId));
-
-  // A room's row, the same at top level and under the room it sits under, except that there it
-  // frames its hash.
-  const rowProps = (room: Room, showTimes = section.showTimes) => ({
-    room,
-    selected: room.roomId === selectedRoomId,
-    linkPath: previewPath(getCanonicalAliasOrRoomId(client, room.roomId)),
-    notificationMode: getRoomNotificationMode(notificationPreferences, room.roomId),
-    spaceId: roomPath ? undefined : spaceId,
-    activityTimestamp: showTimes ? getRoomActivityTimestamp(room) || undefined : undefined,
-  });
-  const renderSubRoom = (room: Room) => <RoomNavItem {...rowProps(room)} subRoom />;
+  const renderSubRoom = (room: Room) => <RoomNavItem {...spaceRoomProps(room)} subRoom />;
 
   // A retained active room from a collapsed descendant renders as a plain non-draggable row so
   // releasing a drag inside this collapsed parent cannot drop it onto the parent space.
   const roomRows =
     section.closed && selectedDescendantOwner && selectedDescendantRoom ? (
-      <RoomNavItem
-        {...rowProps(selectedDescendantRoom, selectedDescendantOwner.showTimes)}
-        removeFromSpaceId={selectedDescendantOwner.spaceId}
+      <RetainedSpaceRoomRow
+        room={selectedDescendantRoom}
+        owner={selectedDescendantOwner}
+        roomPath={previewPath}
+        spaceId={roomPath ? undefined : spaceId}
       />
     ) : (
       <SortableRoomList
@@ -337,7 +322,7 @@ export function SpaceRoomSection({
           if (!room) return null;
           return (
             <Fragment key={roomId}>
-              <SortableRoomRow {...rowProps(room)} removeFromSpaceId={section.spaceId} />
+              <SortableRoomRow {...spaceRoomProps(room)} removeFromSpaceId={section.spaceId} />
               {!section.closed && (
                 <SubRoomRows
                   parent={room}

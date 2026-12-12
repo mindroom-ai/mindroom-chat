@@ -355,18 +355,27 @@ vi.mock('../room-nav/RoomNavItem', () => ({
     direct,
     nameOverride,
     selected,
+    removeFromSpaceId,
+    activityTimestamp,
+    subRoom,
   }: {
     room: { roomId: string };
     linkPath: string;
     direct?: boolean;
     nameOverride?: string;
     selected?: boolean;
+    removeFromSpaceId?: string;
+    activityTimestamp?: number;
+    subRoom?: boolean;
   }) =>
     React.createElement('div', {
       'data-room-nav-item': room.roomId,
       'data-link-path': linkPath,
       'data-direct': direct ? 'true' : undefined,
       'data-name-override': nameOverride,
+      'data-remove-from-space': removeFromSpaceId,
+      'data-activity-ts': activityTimestamp,
+      'data-subroom': subRoom,
       'data-selected': selected ? 'true' : undefined,
     }),
 }));
@@ -588,7 +597,11 @@ vi.mock('../../matrix/matrix', async (importOriginal) => ({
 }));
 vi.mock('./MacAppMenuEntry', () => ({ MacAppMenuEntry: () => null }));
 
-const makeStore = (rooms: string[], parents: Record<string, string[]> = {}) => {
+const makeStore = (
+  rooms: string[],
+  parents: Record<string, string[]> = {},
+  chatRooms: string[] = []
+) => {
   const store = createStore();
   seedSidebarFolds(store, homeState.userId);
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms });
@@ -596,7 +609,7 @@ const makeStore = (rooms: string[], parents: Record<string, string[]> = {}) => {
   const roomToParents: RoomToParents = new Map(
     Object.entries(parents).map(([id, list]) => [id, new Set(list)])
   );
-  store.set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents, chatRooms: [] });
+  store.set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents, chatRooms });
   return store;
 };
 
@@ -1089,6 +1102,40 @@ describe('Home', () => {
 
     act(() => renderer.unmount());
   });
+
+  it.each([
+    ['!sketches:example.org', '!design:example.org', 1500, false],
+    ['!beta:example.org', undefined, 3000, true],
+  ] as const)(
+    'retains %s with its own row affordances when the outer Spaces group folds',
+    (selected, owner, ts, subRoom) => {
+      const rooms = [
+        '!work:example.org',
+        '!design:example.org',
+        '!sketches:example.org',
+        '!beta:example.org',
+      ];
+      const store = makeStore(
+        rooms,
+        {
+          '!design:example.org': ['!work:example.org'],
+          '!sketches:example.org': ['!design:example.org'],
+          '!beta:example.org': ['!sketches:example.org'],
+        },
+        ['!sketches:example.org']
+      );
+      homeState.selectedRoomId = selected;
+      sortState.showTimes = true;
+      const { renderer } = renderHome(rooms, {}, store);
+      act(() => store.set(closedState.atom!, { type: 'PUT', categoryId: 'home|spaces' }));
+      const row = renderer.root.findByProps({ 'data-room-nav-item': selected });
+      expect(row.props['data-remove-from-space']).toBe(owner);
+      expect(row.props['data-activity-ts']).toBe(ts);
+      expect(row.props['data-subroom']).toBe(subRoom);
+      expect(sectionDropIds).not.toContain('home|spaces');
+      act(() => renderer.unmount());
+    }
+  );
 
   it('passes both unspaced and spaced visible rooms to HomeHeader Mark as Read', () => {
     const { renderer } = renderHome(
