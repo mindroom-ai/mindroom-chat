@@ -1495,7 +1495,9 @@ it.each(['plain', 'in the shared index'])(
         room.currentState.setStateEvents([tag]);
         warm.mx.emit(RoomStateEvent.Events, tag, room.currentState, null);
       });
-      await waitFor(() => expect(warm.store.get(crossRoomThreadIndexAtom).entries.has(live.key)).toBe(true));
+      await waitFor(() =>
+        expect(warm.store.get(crossRoomThreadIndexAtom).entries.has(live.key)).toBe(true)
+      );
       live = warm.store.get(crossRoomThreadIndexAtom).entries.get(live.key)!;
       warm.index(live);
       unmount();
@@ -1507,7 +1509,9 @@ it.each(['plain', 'in the shared index'])(
     expect.soft((await savedRow())?.indexed).toBe(false);
     act(() => warm.reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] }));
     await waitFor(async () => {
-      expect(await loadCachedRoomEvent(SESSION, ORCHARD, '$bench')).toBeDefined();
+      expect(
+        (await loadCachedEventsAcrossRoomScopes(SESSION, ORCHARD, ['$bench'])).has('$bench')
+      ).toBe(true);
     });
     view.unmount();
 
@@ -1523,7 +1527,6 @@ it.each(['plain', 'in the shared index'])(
       await loadRoomThreads(coldRoom);
       expect(roomThreadListIsListed(coldRoom)).toBe(true);
       render(cold.page(false));
-      await screen.findByRole('status');
       await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('restoring'));
       expect.soft(screen.getByRole('status').textContent).toBe('Orchard bench');
       expect(coldRoom.getThread('$bench')).toBeFalsy();
@@ -1543,17 +1546,18 @@ it('uses a newer synced edit for a detached standalone card and search', async (
   const { mx, page, roomById, entry } = setup(false, 'Harvest the plums');
   const room = roomById.get(ORCHARD)!;
   const event = root();
-  const edit = (id: string, ts: number, body: string) => new MatrixEvent({
-    ...event.event,
-    event_id: id,
-    origin_server_ts: ts,
-    content: {
-      msgtype: 'm.text',
-      body: `* ${body}`,
-      'm.new_content': { msgtype: 'm.text', body },
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
-    },
-  });
+  const edit = (id: string, ts: number, body: string) =>
+    new MatrixEvent({
+      ...event.event,
+      event_id: id,
+      origin_server_ts: ts,
+      content: {
+        msgtype: 'm.text',
+        body: `* ${body}`,
+        'm.new_content': { msgtype: 'm.text', body },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      },
+    });
   const older = edit('$old-edit', 200, 'Move the lavender');
   event.setUnsigned({ 'm.relations': { 'm.replace': older.event } });
   await saveRoomEventsToCache(SESSION, ORCHARD, [event.event]);
