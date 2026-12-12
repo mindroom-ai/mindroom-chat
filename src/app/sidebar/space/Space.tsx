@@ -60,7 +60,6 @@ import { RoomSortMenu } from '../room-nav/RoomSortMenu';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
-import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { TopNavCategory } from '../home/HomeSections.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
@@ -287,8 +286,8 @@ export function Space() {
     !getSpaceThreadsSearchParams(searchParams).needsYouOutside;
   const listScrollRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
-  useNavScrollPosition(makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId), listScrollRef);
-  useRevealCurrentNavLink(
+  useNavScrollPosition(
+    makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId),
     listScrollRef,
     selectedRoomId && getHomeRoomReveal(routeState) === 'reveal' ? routeKey : undefined
   );

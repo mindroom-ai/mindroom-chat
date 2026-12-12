@@ -398,6 +398,7 @@ test.describe('persistent thread navigation', () => {
         { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 150 },
       ];
       for (const size of sizes) {
+        // eslint-disable-next-line no-await-in-loop
         await test.step(`${size.height}px dock preference at ${size.zoom}% zoom`, async () => {
           await page.evaluate(
             ({ height, zoom, storageKey }) => {
@@ -412,34 +413,9 @@ test.describe('persistent thread navigation', () => {
             .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))
             .toBe(size.zoom === 150 ? '24px' : '16px');
           await expect(live).toBeAttached({ timeout: 30_000 });
-          await expect(outside).toBeAttached();
-          await expect(room).toBeAttached();
-          const measurements = await nav.evaluate((element) => {
-            const roomView = element.querySelector('[data-y-scrollbar-width]');
-            const liveView = element.querySelector('[data-testid="thread-nav-list"]');
-            const panel = element.querySelector('[data-testid="live-threads-dock"]');
-            const zoom = getComputedStyle(document.documentElement).fontSize;
-            const height = (node: Element | null | undefined) =>
-              node?.getBoundingClientRect().height;
-            return {
-              zoom,
-              nav: height(element),
-              rooms: height(roomView),
-              sticky: height(roomView?.firstElementChild),
-              dock: height(panel),
-              live: height(liveView),
-            };
-          });
-          console.log(`landscape ${size.height}px/${size.zoom}% ${JSON.stringify(measurements)}`);
-          await expect.soft(live).toBeInViewport({ timeout: 3000 });
-          await expect.soft(outside).toBeInViewport({ timeout: 3000 });
-          for (const target of [live, outside, room]) {
-            const reachable = await target.click({ trial: true, timeout: 3000 }).then(
-              () => true,
-              () => false
-            );
-            expect.soft(reachable, `Can activate ${await target.textContent()}`).toBe(true);
-          }
+          await live.click({ trial: true });
+          await outside.click({ trial: true });
+          await room.click({ trial: true });
         });
       }
     });

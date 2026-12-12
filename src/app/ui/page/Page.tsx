@@ -137,6 +137,7 @@ export function PageNavContent({ scrollRef, header, className, children }: PageN
     <PageScroll
       header={header}
       scrollRef={scrollRef}
+      className={css.PageNavScroll}
       contentClassName={classNames(css.PageNavContent, className)}
       scrollbarClassName={css.PageNavTrack}
     >

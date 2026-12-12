@@ -4,6 +4,7 @@ import type { ScrollAnchorMemory } from '../scrollAnchorMemory';
 type NavScrollMemory = {
   scrollOffset: number;
   measurements: VirtualItem[];
+  revealKey?: string;
 };
 
 // Sign-out clears these positions without loading the navigation hooks or virtualizer.

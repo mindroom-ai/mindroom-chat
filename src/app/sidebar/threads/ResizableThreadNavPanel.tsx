@@ -23,24 +23,23 @@ import * as css from './threadNav.css';
 
 const KEYBOARD_RESIZE_STEP = 16;
 
+type PanelBounds = { minHeight: number; maxHeight: number };
+
 type DragState = {
   pointerId: number;
   startHeight: number;
   startY: number;
   lastHeight: number;
-  maxHeight: number;
+  bounds: PanelBounds;
   unblock: () => void;
 };
 
-const clampPanelHeight = (height: number, maxHeight: number): number =>
-  Math.min(
-    Math.max(MIN_RECENTLY_OPENED_PANEL_HEIGHT, Math.round(height)),
-    Math.max(MIN_RECENTLY_OPENED_PANEL_HEIGHT, Math.round(maxHeight))
-  );
+const clampPanelHeight = (height: number, { minHeight, maxHeight }: PanelBounds): number =>
+  Math.min(Math.max(minHeight, Math.round(height)), Math.max(minHeight, maxHeight));
 
 const MIN_NAV_LIST_HEIGHT = 64;
 
-const getPanelMaxHeight = (panel?: HTMLElement | null, chrome?: HTMLElement | null): number => {
+const getPanelBounds = (panel?: HTMLElement | null, chrome?: HTMLElement | null): PanelBounds => {
   const container = panel?.parentElement?.getBoundingClientRect();
   const containerHeight = container?.height;
   const fallbackHeight = typeof window === 'undefined' ? 0 : window.innerHeight;
@@ -52,13 +51,23 @@ const getPanelMaxHeight = (panel?: HTMLElement | null, chrome?: HTMLElement | nu
     chrome && container
       ? Math.max(
           RECENTLY_OPENED_PANEL_RESERVED_HEIGHT,
-          chrome.getBoundingClientRect().bottom - container.top + MIN_NAV_LIST_HEIGHT
+          chrome.getBoundingClientRect().height + MIN_NAV_LIST_HEIGHT
         )
       : RECENTLY_OPENED_PANEL_RESERVED_HEIGHT;
-  return Math.min(
+  // At high Page Zoom the dock's controls take more of its saved height. Leave space for both
+  // lists even when the room header must scroll away instead of keeping its full sticky inset.
+  const rootFontSize = chrome
+    ? parseFloat(getComputedStyle(document.documentElement).fontSize)
+    : 16;
+  const preferredMin = Math.round(MIN_RECENTLY_OPENED_PANEL_HEIGHT * ((rootFontSize || 16) / 16));
+  const minHeight = chrome
+    ? Math.max(0, Math.min(preferredMin, Math.floor(availableHeight - MIN_NAV_LIST_HEIGHT)))
+    : MIN_RECENTLY_OPENED_PANEL_HEIGHT;
+  const maxHeight = Math.min(
     MAX_RECENTLY_OPENED_PANEL_HEIGHT,
-    Math.max(0, Math.floor(availableHeight - reservedHeight))
+    Math.max(chrome ? minHeight : 0, Math.floor(availableHeight - reservedHeight))
   );
+  return { minHeight, maxHeight };
 };
 
 type ResizableThreadNavPanelProps = {
@@ -91,13 +100,13 @@ export function ResizableThreadNavPanel({
   const [previewPanelHeight, setPreviewPanelHeight] = useState<number>();
   const dragStateRef = useRef<DragState>(undefined);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [maxPanelHeight, setMaxPanelHeight] = useState(() => getPanelMaxHeight());
+  const [bounds, setBounds] = useState(() => getPanelBounds());
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const container = panel?.parentElement;
     if (!resizable || !container) return undefined;
     const chrome = chromeRef?.current;
-    const measure = () => setMaxPanelHeight(getPanelMaxHeight(panel, chrome));
+    const measure = () => setBounds(getPanelBounds(panel, chrome));
     measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);
@@ -115,8 +124,8 @@ export function ResizableThreadNavPanel({
     },
     [resizable]
   );
-  const commitPanelHeight = (height: number, maxHeight: number) => {
-    const nextHeight = clampPanelHeight(height, maxHeight);
+  const commitPanelHeight = (height: number, limits: PanelBounds) => {
+    const nextHeight = clampPanelHeight(height, limits);
     setPreviewPanelHeight(undefined);
     setPreferredPanelHeight(nextHeight);
   };
@@ -126,15 +135,15 @@ export function ResizableThreadNavPanel({
     if (!panel || dragStateRef.current || evt.button > 0) return;
 
     evt.preventDefault();
-    const maxHeight = getPanelMaxHeight(panel, chromeRef?.current);
-    const startHeight = clampPanelHeight(preferredPanelHeight, maxHeight);
+    const limits = getPanelBounds(panel, chromeRef?.current);
+    const startHeight = clampPanelHeight(preferredPanelHeight, limits);
     evt.currentTarget.setPointerCapture(evt.pointerId);
     dragStateRef.current = {
       pointerId: evt.pointerId,
       startHeight,
       startY: evt.clientY,
       lastHeight: startHeight,
-      maxHeight,
+      bounds: limits,
       unblock: blockSelection(() => {
         dragStateRef.current = undefined;
         setPreviewPanelHeight(undefined);
@@ -148,7 +157,7 @@ export function ResizableThreadNavPanel({
 
     const nextHeight = clampPanelHeight(
       dragState.startHeight - (evt.clientY - dragState.startY),
-      dragState.maxHeight
+      dragState.bounds
     );
     dragState.lastHeight = nextHeight;
     setPreviewPanelHeight(nextHeight);
@@ -164,7 +173,7 @@ export function ResizableThreadNavPanel({
       evt.currentTarget.releasePointerCapture(evt.pointerId);
     }
     if (commit) {
-      commitPanelHeight(dragState.lastHeight, dragState.maxHeight);
+      commitPanelHeight(dragState.lastHeight, dragState.bounds);
     } else {
       setPreviewPanelHeight(undefined);
     }
@@ -172,29 +181,29 @@ export function ResizableThreadNavPanel({
 
   const handleResizeKeyDown = (evt: KeyboardEvent<HTMLDivElement>) => {
     const panel = evt.currentTarget.parentElement;
-    const maxHeight = getPanelMaxHeight(panel, chromeRef?.current);
-    const currentHeight = clampPanelHeight(preferredPanelHeight, maxHeight);
+    const limits = getPanelBounds(panel, chromeRef?.current);
+    const currentHeight = clampPanelHeight(preferredPanelHeight, limits);
     let nextHeight: number | undefined;
 
     if (evt.key === 'ArrowUp') nextHeight = currentHeight + KEYBOARD_RESIZE_STEP;
     if (evt.key === 'ArrowDown') nextHeight = currentHeight - KEYBOARD_RESIZE_STEP;
-    if (evt.key === 'Home') nextHeight = MIN_RECENTLY_OPENED_PANEL_HEIGHT;
-    if (evt.key === 'End') nextHeight = maxHeight;
+    if (evt.key === 'Home') nextHeight = limits.minHeight;
+    if (evt.key === 'End') nextHeight = limits.maxHeight;
     if (evt.key === 'Enter') nextHeight = DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT;
     if (nextHeight === undefined) return;
 
     evt.preventDefault();
-    commitPanelHeight(nextHeight, maxHeight);
+    commitPanelHeight(nextHeight, limits);
   };
 
   const handleResizeDoubleClick = (evt: MouseEvent<HTMLDivElement>) => {
     commitPanelHeight(
       DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT,
-      getPanelMaxHeight(evt.currentTarget.parentElement, chromeRef?.current)
+      getPanelBounds(evt.currentTarget.parentElement, chromeRef?.current)
     );
   };
 
-  const renderedPanelHeight = Math.min(panelHeight, maxPanelHeight);
+  const renderedPanelHeight = Math.min(clampPanelHeight(panelHeight, bounds), bounds.maxHeight);
 
   return (
     <div
@@ -219,8 +228,8 @@ export function ResizableThreadNavPanel({
             aria-label={resizeLabel}
             aria-controls={listId}
             aria-orientation="horizontal"
-            aria-valuemax={maxPanelHeight}
-            aria-valuemin={Math.min(MIN_RECENTLY_OPENED_PANEL_HEIGHT, maxPanelHeight)}
+            aria-valuemax={bounds.maxHeight}
+            aria-valuemin={Math.min(bounds.minHeight, bounds.maxHeight)}
             aria-valuenow={renderedPanelHeight}
             className={css.RecentlyOpenedResizeHandle}
             data-testid={resizeTestId}

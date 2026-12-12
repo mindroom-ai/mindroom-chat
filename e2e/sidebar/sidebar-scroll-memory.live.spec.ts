@@ -353,9 +353,6 @@ test('a palette jump from Home reveals the selected room below a focused space h
     await openDrawer();
     await expect(first).toHaveAttribute('aria-current', 'page');
     expect(page.url()).toBe(route);
-    console.log(
-      `phone drawer scroll: parked=${parked}, reopened=${await scroller.evaluate((viewport) => viewport.scrollTop)}, route state=${JSON.stringify(await page.evaluate(() => history.state))}`
-    );
     await expect.poll(() => scroller.evaluate((viewport) => viewport.scrollTop)).toBe(parked);
   });
 });
