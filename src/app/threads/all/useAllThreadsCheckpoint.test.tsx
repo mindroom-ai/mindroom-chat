@@ -443,6 +443,43 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
+it('drops People and For Me after an older participation reply is redacted', async () => {
+  const older = new MatrixEvent({ ...reply('$older', 200, 'My reply').event, sender: ME });
+  const latestSender = '@gardener:example.org';
+  const row = fact('$root', 'Plant the lavender');
+  const senderId = root().getSender()!;
+  await saveRoomEventsToCache(SESSION, ORCHARD, [older.event]);
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [{
+    ...row, senderId, indexed: true, replyCount: 2, replyId: '$latest', replyTs: 300,
+    confirmedCount: { eventId: '$latest', ts: 300, viewerParticipated: true },
+    presentation: {
+      ...row.presentation, involved: false, latestSender, preview: 'Surviving reply',
+      people: [senderId, ME, latestSender], participants: [senderId, ME, latestSender],
+      replyParticipation: { eventId: '$older' },
+    },
+  }]);
+  const mount = async () => {
+    const client = setup();
+    const view = render(client.page(false));
+    await screen.findByText('Plant the lavender');
+    return { view, matches: () => viewerMatches(client.roomById.get(ORCHARD)!, client.entry(ORCHARD)!) };
+  };
+  const warm = await mount();
+  expect(warm.matches().slice(0, 2)).toEqual([true, true]);
+  await act(async () => {
+    await saveRoomEventsToCache(SESSION, ORCHARD, [{
+      room_id: ORCHARD, event_id: '$redaction', origin_server_ts: 400, sender: ME,
+      type: 'm.room.redaction', redacts: '$older', content: {},
+    }]);
+  });
+  expect.soft(warm.matches().slice(0, 2)).toEqual([false, false]);
+  warm.view.unmount();
+  expect.soft((await mount()).matches().slice(0, 2)).toEqual([false, false]);
+  const saved = (await savedRow())!;
+  expect.soft(saved.confirmedCount).toEqual({ eventId: '$latest', ts: 300 });
+  expect(saved.presentation?.people).toEqual([senderId, latestSender]);
+});
+
 it.each(['before', 'at', 'saved sync'] as const)(
   'subtracts a redacted sync reply against a retained count (%s)',
   async (position) => {
@@ -1623,15 +1660,16 @@ it.each(['plaintext', 'encrypted title'])(
 );
 
 it.each([
-  ['hydrated', true, false],
-  ['hydrated', false, false],
-  ['offscreen before restore', true, false],
-  ['offscreen after restore', true, false],
-  ['offscreen after restore', true, true],
-  ['hydrated', false, true],
+  ['hydrated', true, false, 'Harvest the plums'],
+  ['hydrated', false, false, 'Harvest the plums'],
+  ['offscreen before restore', true, false, 'Harvest the plums'],
+  ['offscreen after restore', true, false, 'Harvest the plums'],
+  ['offscreen after restore', true, true, 'Harvest the plums'],
+  ['hydrated', false, true, 'Harvest the plums'],
+  ['hydrated', false, false, '---'],
 ] as const)(
-  'retains a newer synced root edit (%s, mentions viewer: %s, indexed: %s)',
-  async (mode, mentions, indexed) => {
+  'retains a newer synced root edit (%s, mentions viewer: %s, indexed: %s, body: %s)',
+  async (mode, mentions, indexed, body) => {
     const { mx, page, roomById, entry, reportViewport } = setup(false, 'Harvest the plums');
     const room = roomById.get(ORCHARD)!;
     const rootId = '$detached-edit-root';
@@ -1677,7 +1715,9 @@ it.each([
       },
     ]);
     const stop = keepSyncedEdits(mx);
-    const newer = edit('$new-edit', 300, 'Harvest the plums', mentions);
+    const newer = edit('$new-edit', 300, body, mentions);
+    const expectedPreview = body === '---' ? undefined : body;
+    const expectedCount = expectedPreview ? '1' : '0';
     const syncEdit = async () => {
       await room.addLiveEvents([newer], { addToState: false });
       mx.emit(ClientEvent.Event, newer);
@@ -1704,8 +1744,8 @@ it.each([
         );
       if (hydrated) show(ORCHARD, rootId);
       if (!arrivedBeforeRestore) await act(syncEdit);
-      expect.soft(preview()).toBe('Harvest the plums');
-      expect.soft(status.dataset.count).toBe('1');
+      expect.soft(preview()).toBe(expectedPreview);
+      expect.soft(status.dataset.count).toBe(expectedCount);
       expect.soft(entry(ORCHARD)).toMatchObject({ isInvolved: mentions, isForUser: mentions });
       expect(room.findEventById(rootId)).toBeFalsy();
       expect(room.getThread(rootId)).toBeFalsy();
@@ -1714,14 +1754,14 @@ it.each([
         view.rerender(page(false, [], 1));
       }
       expect(status.dataset.localRoots).toBe('0');
-      expect.soft(preview()).toBe('Harvest the plums');
-      expect.soft(status.dataset.count).toBe('1');
+      expect.soft(preview()).toBe(expectedPreview);
+      expect.soft(status.dataset.count).toBe(expectedCount);
       await waitFor(async () =>
         expect(await savedRow()).toMatchObject({
           rootEdit: { eventId: '$new-edit', ts: 300 },
           ...(indexed && { indexed, replyCount: 1, replyId: '$held-reply' }),
           presentation: {
-            root: 'Harvest the plums',
+            root: expectedPreview,
             involved: mentions,
             ...(indexed && { preview: 'Kept reply' }),
           },
@@ -1734,8 +1774,9 @@ it.each([
       try {
         render(cold.page(false));
         await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('restoring'));
-        expect(screen.getByRole('status').dataset).toMatchObject({ count: '1', localRoots: '0' });
+        expect(screen.getByRole('status').dataset).toMatchObject({ count: expectedCount, localRoots: '0' });
         expect(cold.entry(ORCHARD)?.isForUser).toBe(mentions);
+        expect(cold.entry(ORCHARD)?.rootPreviewText).toBe(expectedPreview);
         if (hydrated) {
           const coldRoom = cold.roomById.get(ORCHARD)!;
           const sdkRoot = new MatrixEvent(event.event);
@@ -1753,10 +1794,13 @@ it.each([
               checkpointModel.checkpointFact(coldRoom, staleLive, indexed, retained, projection)
             )
             .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
-          sdkRoot.makeReplaced(edit('$sdk-edit', 400, 'Harvest the apples', !mentions));
+          sdkRoot.makeReplaced(edit('$sdk-edit', 400, body === '---' ? body : 'Harvest the apples', !mentions));
           const correctedLive = liveEntry(coldRoom, sdkRoot);
-          expect(read(retained, correctedLive, undefined).entry).toMatchObject({
-            rootPreviewText: 'Harvest the apples',
+          const prior = body === '---' ? {
+            ...retained, presentation: { ...retained.presentation!, root: 'Move the lavender' },
+          } : retained;
+          expect(read(prior, correctedLive, undefined).entry).toMatchObject({
+            rootPreviewText: body === '---' ? undefined : 'Harvest the apples',
             isForUser: !mentions,
           });
         }
