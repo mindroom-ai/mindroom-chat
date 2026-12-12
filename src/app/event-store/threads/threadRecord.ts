@@ -634,7 +634,7 @@ export const buildThreadRecord = ({
             !event.isRedaction?.() &&
             getThreadParticipantSenderId(event) === currentUserId
         )
-      : currentUserTookPart(resolvedThreadRootEvent));
+      : currentUserTookPart(resolvedThreadRootEvent, evidence?.preview?.threadBundle));
 
   return {
     roomId: room.roomId,

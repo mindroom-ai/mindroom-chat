@@ -3,6 +3,7 @@ import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../../lib/isRecord';
+import { currentUserTookPart } from './threadPeopleFilter';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -108,7 +109,8 @@ export const hasAgentPostForUser = ({
 
   const rootId = rootEvent?.getId() ?? thread?.id;
   const bundled = (bundledPreviews ?? (room && getBundledThreadPreviews(room, rootEvent)))?.reply;
-  return [getThreadSummaryReply(thread), bundled].some((event) => {
+  const source = bundledPreviews?.source;
+  return [source ? source.sdkReply : getThreadSummaryReply(thread), bundled].some((event) => {
     const id = event?.getId();
     return (
       !!event &&
@@ -162,8 +164,9 @@ export const resolveThreadInvolvement = ({
     isInvolved ||
     hasAgentPostForUser(input) ||
     (!!userId &&
-      thread?.hasCurrentUserParticipated === true &&
-      thread.client?.getUserId?.() === userId);
+      (bundledPreviews?.source
+        ? room.myUserId === userId && currentUserTookPart(rootEvent, bundledPreviews.source)
+        : thread?.hasCurrentUserParticipated === true && thread.client?.getUserId?.() === userId));
   return { isInvolved, isForUser, pendingOwnFirstReplyTs };
 };
 

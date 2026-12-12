@@ -81,7 +81,7 @@ export const getRetainedThreadSummaryReply = (
  * The thread's newest reply outside its timeline: the reply its summary names, or, in an unopened
  * thread whose summary moved on to a title notice, the reply it named before, on its newest edit.
  */
-export const getThreadSummaryReply = (
+export const getThreadSummaryReplyThrough = (
   thread: SummarizedThread | null | undefined,
   through?: number
 ): MatrixEvent | undefined => {
@@ -93,6 +93,10 @@ export const getThreadSummaryReply = (
   const retained = eligible(getRetainedThreadSummaryReply(thread));
   return isSummarizedReply(thread, retained) ? retained : summarized;
 };
+
+// Keep this getter unary: Compact also uses it directly as an Array.map callback.
+export const getThreadSummaryReply = (thread: SummarizedThread | null | undefined) =>
+  getThreadSummaryReplyThrough(thread);
 
 const isValidEdit = (target: MatrixEvent, edit: MatrixEvent): boolean => {
   const newContent = edit.getContent()['m.new_content'];

@@ -8,7 +8,7 @@ import {
   getThreadPreviewLocalization,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
-import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import { getBundledThreadPreviews, type ThreadBundleEvidence } from '../../event-store/threads/threadBundledPreviews';
 import {
   collectThreadReceiptEdits,
   getFinishingEdit,
@@ -241,7 +241,7 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
   };
 };
 
-export type LocalThreadSignalEvents = Pick<AllThreadsLocalEvents, 'root' | 'reply' | 'waiting'>;
+export type LocalThreadSignalEvents = Pick<AllThreadsLocalEvents, 'root' | 'reply' | 'waiting'> & { threadBundle?: ThreadBundleEvidence };
 
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
@@ -259,11 +259,12 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     );
   };
   const root = local?.root && newerLocal(local.root, liveRoot) ? local.root : liveRoot;
+  const selected = local?.threadBundle;
   const bundled =
     thread && hasLoadedFirstThreadPage(thread)
       ? undefined
-      : getBundledThreadPreviews(room, root).reply;
-  for (const reply of [thread?.replyToEvent, bundled]) {
+      : getBundledThreadPreviews(room, root, selected).reply;
+  for (const reply of [selected ? selected.sdkReply : thread?.replyToEvent, bundled]) {
     const id = reply?.getId();
     if (!reply || !id || all.some((event) => event.getId() === id)) continue;
     if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);

@@ -8,6 +8,7 @@ import {
   type RoomTrustContext,
 } from '../../matrix/protocol/agentTrustStore';
 import type { ThreadRecord } from './types';
+import { getRootThreadBundle, type ThreadBundleEvidence } from './threadBundledPreviews';
 
 /** The distinct senders of a thread: its root's sender first, then everyone who replied. */
 export const collectThreadPeopleIds = (
@@ -27,8 +28,8 @@ export const collectThreadPeopleIds = (
  * aggregation on the root carries `current_user_participated`, worked out for the requesting user.
  * The aggregation names no other writer but the newest reply's sender.
  */
-export const currentUserTookPart = (rootEvent: MatrixEvent | undefined): boolean => {
-  const thread = rootEvent?.getUnsigned()?.['m.relations']?.['m.thread'] as
+export const currentUserTookPart = (rootEvent: MatrixEvent | undefined, selected?: ThreadBundleEvidence): boolean => {
+  const thread = (selected ? selected.bundle : getRootThreadBundle(rootEvent)) as
     { current_user_participated?: unknown } | undefined;
   return thread?.current_user_participated === true;
 };

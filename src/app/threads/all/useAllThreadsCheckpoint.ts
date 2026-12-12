@@ -160,15 +160,20 @@ export function useAllThreadsCheckpoint({
   );
 
   useEffect(() => {
-    if (!sessionId || paused || !needsRead) return undefined;
+    if (!sessionId || paused || !visit.locationLease || !isCacheStoreWriteLeaseCurrent(visit.locationLease))
+      return undefined;
     const reading = new Map(
       [...roomById].filter(([id, room]) => visit.rooms.get(id)?.room !== room)
     );
+    if (!reading.size && !searchRoomIds?.size) return undefined;
     const leases = [...reading.keys()].map((id) => captureAllThreadsWriteLease(sessionId, id));
     const restoreWork = new AbortController();
     const signal = restoreWork.signal;
     const restore = async () => {
-      const { facts, location } = await loadAllThreadsCheckpoint(sessionId, [...reading.keys()]);
+      const savedCatalogue = reading.size
+        ? await loadAllThreadsCheckpoint(sessionId, [...reading.keys()])
+        : undefined;
+      const { facts, location } = savedCatalogue ?? {};
       if (signal.aborted) return;
       const saved = scrollMemory.get(scopeKey);
       const warmPosition = saved?.anchors.length && !location?.columns;
@@ -180,10 +185,12 @@ export function useAllThreadsCheckpoint({
       const events = await readCheckpointWindow(
         mx,
         sessionId,
-        reading,
+        searchRoomIds?.size ? roomById : reading,
         window?.anchors ?? [],
-        (id) => facts.get(id) ?? [],
-        { searchRoomIds: visit.placement ? undefined : searchRoomIds, signal }
+        (id) => reading.has(id) ? facts?.get(id) ?? [] : searchRoomIds?.has(id)
+          ? Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact)
+          : [],
+        { includeOffscreenSignals: reading.size > 0, searchRoomIds, signal }
       );
       return { facts, window, events, warmPosition };
     };
@@ -196,11 +203,11 @@ export function useAllThreadsCheckpoint({
           const { roomId } = lease;
           visit.rooms.set(
             roomId,
-            createAllThreadsRoomSnapshot(reading.get(roomId)!, lease, restored?.facts.get(roomId))
+            createAllThreadsRoomSnapshot(reading.get(roomId)!, lease, restored?.facts?.get(roomId))
           );
         }
         if (restored) storeWindow(visit, restored.events);
-        if (!visit.placement) {
+        if (!visit.placement && reading.size) {
           const window = restored?.window;
           const priority = window
             ? [...new Set(window.anchors.map(({ roomId }) => roomId))]
@@ -219,7 +226,7 @@ export function useAllThreadsCheckpoint({
         refreshWindow();
       });
     return () => restoreWork.abort();
-  }, [mx, needsRead, paused, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, visit]);
+  }, [mx, paused, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, visit]);
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
   const projections = useMemo(() => {

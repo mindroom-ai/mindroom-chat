@@ -51,7 +51,7 @@ export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
 export type ThreadReplyBoundary = { ts: number; eventId?: string };
 type ConfirmedReplies = { count: number; through?: ThreadReplyBoundary };
 export type ThreadReplyObservation = {
-  summary: ThreadSummary;
+  summary?: ThreadSummary;
   timeline: EventTimeline;
   count: number;
 };
@@ -101,19 +101,16 @@ export const reconcileThreadReplyCount = (
       ? { count: server.count, through: serverPoint }
       : undefined;
   const tail = base ? repliesAfter(sent, base) : [];
-  const observation =
-    thread && server && base
-      ? {
-          summary: server,
-          timeline: thread.getUnfilteredTimelineSet().getLiveTimeline(),
-          count: base.count + tail.length,
-        }
-      : undefined;
-  const fresh = observation && server !== previous?.summary;
+  const observation = thread && {
+    summary: server,
+    timeline: thread.getUnfilteredTimelineSet().getLiveTimeline(),
+    count: sent.length,
+  };
+  const fresh = base && server !== previous?.summary;
   const start = (fresh ? base : retained) ?? base;
   if (!start) return undefined;
   const newer = start === base ? tail : repliesAfter(sent, start);
-  // On the same SDK timeline, reconcile losses in its held suffix, not the last reply ID.
+  // Same SDK timeline: reconcile losses among held replies, even without a wire summary.
   // A limited sync can replace the timeline; absence from its shorter suffix proves nothing.
   const removed =
     start === retained && previous && observation?.timeline === previous.timeline
@@ -127,7 +124,7 @@ export const reconcileThreadReplyCount = (
         ? { ts: through.ts }
         : through,
     serverReply: serverPoint?.eventId ? serverPoint : undefined,
-    observation,
+    observation: observation || undefined,
   };
 };
 

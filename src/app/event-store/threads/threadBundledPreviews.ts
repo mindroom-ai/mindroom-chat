@@ -30,7 +30,11 @@ export const getRootThreadBundle = (root?: MatrixEvent) => {
 };
 
 /** Detached summaries must not outlive a lower, confirmed reply boundary. */
-export type ThreadBundleEvidence = { bundle: unknown; through?: number };
+export type ThreadBundleEvidence = {
+  bundle: unknown;
+  through?: number;
+  sdkReply?: MatrixEvent;
+};
 
 /** Detached presentation events: reading a bundle must not load a thread or advance receipts. */
 export const getBundledThreadPreviews = (
@@ -40,14 +44,15 @@ export const getBundledThreadPreviews = (
 ): {
   title?: MatrixEvent;
   reply?: MatrixEvent;
+  source?: ThreadBundleEvidence;
   /** The bundle's own latest thread event and its revision time: when the server sorted it. */
   latest?: { id: string; ts: number };
 } => {
   if (!root || root.getType?.() === 'm.room.encrypted' || room.hasEncryptionStateEvent?.())
-    return {};
+    return { source: evidence };
   const rootId = root.getId();
   const bundle = evidence ? evidence.bundle : getRootThreadBundle(root);
-  if (!rootId || !object(bundle)) return {};
+  if (!rootId || !object(bundle)) return { source: evidence };
 
   const read = (key: string, title: boolean): MatrixEvent | undefined => {
     const raw = bundle[key];
@@ -151,6 +156,7 @@ export const getBundledThreadPreviews = (
       ? Math.max(latest.origin_server_ts, typeof editTs === 'number' ? editTs : -Infinity)
       : undefined;
   return {
+    source: evidence,
     title: read('io.mindroom.title', true),
     reply: read('io.mindroom.latest_reply', false) ?? (evidence && read('latest_event', false)),
     ...(object(latest) && typeof latest.event_id === 'string' && latestTs !== undefined

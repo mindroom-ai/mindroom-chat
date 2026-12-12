@@ -25,7 +25,7 @@ import {
   type ThreadSignals,
 } from './threadSignals';
 
-type Cached = { key: string; signals: ThreadSignals };
+type Cached = { key: string; signals: ThreadSignals; bundle?: LocalThreadSignalEvents['threadBundle'] };
 
 export type ThreadSignalsReader = {
   /** The thread's signals, read again only when something they depend on changed. */
@@ -54,6 +54,7 @@ export const createThreadSignalsReader = (
   const cache = new Map<string, Cached>();
   return {
     read: (room, entry, userId, now, local) => {
+      const bundle = entry.threadBundle;
       const resolvedTs = entry.isResolved ? (entry.resolvedTs ?? Infinity) : undefined;
       const readSignals = () => {
         const read = readThreadSignals(
@@ -62,7 +63,7 @@ export const createThreadSignalsReader = (
           userId,
           now,
           resolvedTs,
-          local && { ...local, repliesRead: !entry.isUnread }
+          (local || bundle) && { ...local, threadBundle: bundle, repliesRead: !entry.isUnread }
         );
         // A question asks whoever the agent talks with, not a viewer outside the thread.
         const { pendingQuestion: _theirs, ...others } = read;
@@ -90,9 +91,10 @@ export const createThreadSignalsReader = (
       const previous = cache.get(entry.key);
       const waitsUntil = previous?.signals.waitsUntil;
       const lapsed = waitsUntil !== undefined && now >= waitsUntil;
-      if (previous && previous.key === key && !lapsed) return previous.signals;
+      if (previous && previous.key === key && previous.bundle === bundle && !lapsed)
+        return previous.signals;
       const signals = readSignals();
-      cache.set(entry.key, { key, signals });
+      cache.set(entry.key, { key, signals, bundle });
       return signals;
     },
     prune: (keep) => {

@@ -17,7 +17,7 @@ import {
   resolveThreadInvolvement,
   withDetachedReply,
 } from '../../event-store/threads/threadInvolvement';
-import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import { getBundledThreadPreviews, type ThreadBundleEvidence } from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
@@ -41,6 +41,8 @@ export type CrossRoomThreadIndexEntry = {
   /** When the root was sent, while it is loaded; unlike `lastActivityTs`, replies leave it. */
   rootTs?: number;
   lastActivityTs: number;
+  /** A global checkpoint projection's selected detached sources; absent on the live index. */
+  threadBundle?: ThreadBundleEvidence;
   isUnread: boolean;
   isResolved: boolean;
   /** Set whenever the snoozed tag parses, also after its time. */

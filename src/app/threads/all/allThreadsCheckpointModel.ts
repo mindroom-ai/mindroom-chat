@@ -16,7 +16,7 @@ import {
   getThreadSummaryEventInfo,
   pickLatestThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { getThreadSummaryReplyThrough } from '../../matrix/client/unopenedThreadEdits';
 import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
 import { scrubAllThreadsLocalEvents, type AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
 import { scrubAllThreadsFact, type AllThreadsFact } from '../../event-store/cache/eventRepository';
@@ -81,7 +81,7 @@ export const replyEvidence = (
   const exactCount = confirmed?.length ?? summary?.count;
   const through = confirmed ? latestThreadReplyPoint(confirmed) : summary?.through;
   const serverReply = summary?.serverReply;
-  const fallbackReply = serverReply ?? threadReplyPoint(getThreadSummaryReply(thread, through?.ts));
+  const fallbackReply = serverReply ?? threadReplyPoint(getThreadSummaryReplyThrough(thread, through?.ts));
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
     serverReply?.eventId ||
@@ -162,6 +162,7 @@ const threadBundleForCheckpoint = (
     bundle:
       exactCount === 0 ? undefined : (wire ?? (keepCached ? getRootThreadBundle(root) : undefined)),
     through: ts,
+    sdkReply: exactCount === 0 ? undefined : getThreadSummaryReplyThrough(thread, ts),
   };
 };
 
@@ -209,7 +210,8 @@ const plaintextParticipation = (
   evidence: ReplyEvidence,
   cached: AllThreadsFact | undefined,
   local: AllThreadsLocalEvents | undefined,
-  thread: Thread | null | undefined
+  thread: Thread | null | undefined,
+  selection?: ThreadBundleEvidence
 ) => {
   const heldRoot = preferCheckpointEvent(root, local?.root);
   const knownRoot = heldRoot && !isUnreadableYet(heldRoot);
@@ -228,8 +230,7 @@ const plaintextParticipation = (
     isUserInvolvedInThread({ thread: undefined, userId, visibleReplies: [event] })
   );
   if (!involvedReply && !evidence.complete) {
-    const selection = threadBundleForCheckpoint(heldRoot, thread, evidence);
-    const summary = getThreadSummaryReply(thread, selection?.through);
+    const summary = selection ? selection.sdkReply : getThreadSummaryReplyThrough(thread);
     const bundle = getBundledThreadPreviews(room, heldRoot, selection).reply;
     if (summary && isVisibleThreadReplyEvent(summary, room)) visible.push(summary);
     if (bundle) visible.push(bundle);
@@ -264,6 +265,7 @@ export function checkpointFact(
   const displayed = projection?.entry ?? entry;
   const { presentation: p, status } = displayed.threadRecord;
   const local = projection?.local;
+  const selected = projection?.entry?.threadBundle;
   const thread = room.getThread(id);
   const encrypted =
     room.hasEncryptionStateEvent() ||
@@ -315,7 +317,7 @@ export function checkpointFact(
       senderId === room.myUserId || exactCount === 0
         ? undefined
         : (getPreferredVisibleThreadReplyEvents(thread).findLast(ownReply)?.getId() ??
-          (!complete ? ownReply(getThreadSummaryReply(thread)) : undefined) ??
+          (!complete ? ownReply(selected ? selected.sdkReply : getThreadSummaryReplyThrough(thread)) : undefined) ??
           ownReply(local?.reply) ??
           (evidence.keepOwnReply ? cached?.ownReplyId : undefined));
     const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
@@ -345,7 +347,7 @@ export function checkpointFact(
     ...pointer,
     ...(hasReplies && reply),
     presentation: {
-      ...plaintextParticipation(room, root, evidence, cached, local, thread),
+      ...plaintextParticipation(room, root, evidence, cached, local, thread, selected),
       latestSender: p.lastSenderId,
       people: p.peopleIds ?? [],
       participants: p.participantIds,
@@ -415,9 +417,7 @@ export const createCheckpointRoomReader = (
     const current = live?.threadRecord.presentation;
     const cachedReply = !superseded ? permitted(restored?.reply) : undefined;
     const threadBundle = threadBundleForCheckpoint(root, thread, evidence);
-    const summaryReply = cachedReply
-      ? getThreadSummaryReply(thread, threadBundle?.through)
-      : undefined;
+    const summaryReply = threadBundle ? threadBundle.sdkReply : getThreadSummaryReplyThrough(thread);
     const liveReply =
       cachedReply &&
       (thread?.findEventById(cachedReply.getId()!) ??
@@ -433,6 +433,7 @@ export const createCheckpointRoomReader = (
       (event) =>
         permitted(event) &&
         exactCount !== 0 &&
+        (threadBundle?.through === undefined || event.getTs() <= threadBundle.through) &&
         (!superseded || event.getId() !== fact.replyId) &&
         (!complete || !!thread?.findEventById(event.getId()!))
     );
@@ -529,7 +530,7 @@ export const createCheckpointRoomReader = (
     })!;
     // Signals cache also serves live-only consumers; don't alias a live generation.
     return {
-      entry: { ...entry, generation: -(live?.generation ?? 0) - 1 },
+      entry: { ...entry, generation: -(live?.generation ?? 0) - 1, threadBundle },
       local,
       evidence,
     };

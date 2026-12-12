@@ -232,13 +232,13 @@ export const resolveThreadPresentationSnapshot = ({
     getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent, evidence?.threadBundle);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
-  const summaryReply = getThreadSummaryReply(thread, evidence?.threadBundle?.through);
+  const summaryReply = bundle.source ? bundle.source.sdkReply : getThreadSummaryReply(thread);
   const finishOf = (event: MatrixEvent) => getFinishingEdit(event, thread ?? undefined);
   const shownEdit = (event: MatrixEvent, finish?: MatrixEvent) =>
     finish && (getEditedEvent(event.getId()!, event, thread?.timelineSet) ?? finish);
   const knownReplies = [
     ...replyEvents,
-    ...(evidence?.threadBundle
+    ...(bundle.source
       ? [summaryReply]
       : [thread?.replyToEvent, getRetainedThreadSummaryReply(thread)]),
   ];
