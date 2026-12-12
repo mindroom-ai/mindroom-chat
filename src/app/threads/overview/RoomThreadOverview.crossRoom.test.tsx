@@ -175,3 +175,24 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
   expect(input).toHaveProperty('value', 'Garden Club');
   expect(document.activeElement).toBe(chips().getByRole('button', { name: 'Garden Club' }));
 });
+
+it('does not expose an empty count until global checkpoint restore finishes', () => {
+  const overview = (countPending: boolean) => (
+    <RoomThreadOverview
+      {...overviewProps}
+      countPending={countPending}
+      threadCount={0}
+      totalThreadCount={0}
+      state={createDefaultThreadFilterState()}
+      onSearchQueryChange={noop}
+    />
+  );
+  const { rerender } = render(overview(true));
+  const trigger = screen.getByRole('button', { name: 'Loading threads' });
+  expect(trigger.textContent).toBe('…');
+  fireEvent.click(trigger);
+  expect(screen.getByRole('dialog', { name: 'Loading threads' }).textContent).toBe('Loading threads');
+  expect(document.body.textContent).not.toContain('0 threads');
+  rerender(overview(false));
+  expect(screen.getByRole('button', { name: /0 threads/ }).textContent).toBe('0');
+});

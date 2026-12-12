@@ -34,8 +34,19 @@ type Frame = {
 // first usable list even if later responses rapidly hide an incomplete first paint.
 function recordFrames(selector: string) {
   const frames: Frame[] = [];
-  Object.assign(window, { reopenFrames: frames });
+  const counts: { text: string; label: string; width: number }[] = [];
+  Object.assign(window, { reopenFrames: frames, reopenCounts: counts });
   const sample = () => {
+    const count = document.querySelector<HTMLElement>(
+      '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-thread-count]'
+    );
+    if (count && !frames.length && count.getBoundingClientRect().width > 0) {
+      counts.push({
+        text: count.innerText.trim(),
+        label: count.getAttribute('aria-label') ?? '',
+        width: count.getBoundingClientRect().width,
+      });
+    }
     const list = document.querySelector(selector);
     if (
       list &&
@@ -221,6 +232,15 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
       .poll(async () => (await readFrames(cold)).length, { timeout: 15_000 })
       .toBeGreaterThan(0);
     const first = (await readFrames(cold))[0]!;
+    const counts = await cold.evaluate(
+      () => (window as unknown as { reopenCounts: { text: string; label: string; width: number }[] }).reopenCounts
+    );
+    expect(counts.at(-1)?.text).toBe(String(TOTAL));
+    for (const count of counts) {
+      expect(['…', String(TOTAL)]).toContain(count.text);
+      expect(count.label).not.toMatch(/\b0 threads/);
+      expect(count.width).toBe(counts.at(-1)?.width);
+    }
     await shot(cold, 'cold');
     await test.info().attach('first-frame', {
       body: JSON.stringify({ warm, first }, null, 2),

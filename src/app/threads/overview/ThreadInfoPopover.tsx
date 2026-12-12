@@ -5,6 +5,7 @@ import type {
   StatusCounts,
   ThreadFilterKey,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { THREAD_CATALOGUE_LIMIT } from '../../event-store/cache/eventRepository';
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
@@ -26,6 +27,7 @@ export function ThreadInfoPopover({
   tagCounts,
   threadCount,
   totalThreadCount,
+  countPending,
   staleCleanup,
 }: {
   statusCounts?: StatusCounts;
@@ -33,17 +35,23 @@ export function ThreadInfoPopover({
   tagCounts?: Record<string, number>;
   threadCount: number;
   totalThreadCount: number;
+  /** Global catalogue; keep its count slot the same width before and after restore. */
+  countPending?: boolean | undefined;
   staleCleanup?: StaleCleanupAction | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const digits = (count: number) => localDigits(String(count), i18n.language);
   const tagEntries = tagCounts ? Object.entries(tagCounts).sort((a, b) => b[1] - a[1]) : [];
   const isFiltered = threadCount !== totalThreadCount;
+  const loading = t('sharedUi.threadsView.loadingThreads');
+  const reserve = countPending === undefined
+    ? totalThreadCount
+    : Math.max(totalThreadCount, THREAD_CATALOGUE_LIMIT);
 
   return (
     <ToolbarPopover
       name="info"
-      label={`${t('thread.stats.aria')}: ${t('thread.stats.threadCount', { count: threadCount })}`}
+      label={countPending ? loading : `${t('thread.stats.aria')}: ${t('thread.stats.threadCount', { count: threadCount })}`}
       className={css.InfoPopover}
       buttonData={{ 'data-thread-count': 'true' }}
       trigger={
@@ -58,14 +66,14 @@ export function ThreadInfoPopover({
             as="span"
             size="T200"
             className={css.CompactCountValue}
-            data-reserve={digits(totalThreadCount)}
+            data-reserve={digits(reserve)}
           >
-            {digits(threadCount)}
+            {countPending ? '…' : digits(threadCount)}
           </Text>
         </>
       }
     >
-      {(close, getTrigger) => (
+      {(close, getTrigger) => countPending ? <Text size="T200">{loading}</Text> : (
         <>
           <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
             {isFiltered
