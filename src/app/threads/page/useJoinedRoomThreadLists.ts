@@ -85,7 +85,10 @@ export const useJoinedRoomThreadLists = (
       visit.signal.addEventListener('abort', leave, { once: true });
       try {
         await loadRoomThreads(
-          room, allPages ? undefined : leave, page.signal, breadthFirst ? { resume: true } : undefined
+          room,
+          allPages ? undefined : leave,
+          page.signal,
+          breadthFirst ? { resume: true } : undefined
         );
         if (!visit.signal.aborted && roomThreadListIsListed(room)) onListed?.();
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);

@@ -445,7 +445,9 @@ describe('loadRoomThreads', () => {
     expect(paginateEventTimeline).not.toHaveBeenCalled();
     await loadRoomThreads(room as never, undefined, undefined, { resume: true });
     expect(room.fetchRoomThreads).toHaveBeenCalledOnce();
-    expect(paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(liveTimeline, { backwards: true });
+    expect(paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(liveTimeline, {
+      backwards: true,
+    });
   });
 
   it('starts a fresh load before the previous success is observable to callers', async () => {

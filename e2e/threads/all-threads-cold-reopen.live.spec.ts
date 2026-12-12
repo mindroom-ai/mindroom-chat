@@ -196,12 +196,10 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   expect(warm.scrollTop).toBeGreaterThan(2000);
   await shot(page, 'warm');
   const savedPosition = await readCheckpointRow(page, '__allThreadsLocation|__allThreads');
-  await test
-    .info()
-    .attach('saved-position', {
-      body: JSON.stringify(savedPosition ?? null),
-      contentType: 'application/json',
-    });
+  await test.info().attach('saved-position', {
+    body: JSON.stringify(savedPosition ?? null),
+    contentType: 'application/json',
+  });
   await page.close();
 
   let release!: () => void;
@@ -224,12 +222,10 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
       .toBeGreaterThan(0);
     const first = (await readFrames(cold))[0]!;
     await shot(cold, 'cold');
-    await test
-      .info()
-      .attach('first-frame', {
-        body: JSON.stringify({ warm, first }, null, 2),
-        contentType: 'application/json',
-      });
+    await test.info().attach('first-frame', {
+      body: JSON.stringify({ warm, first }, null, 2),
+      contentType: 'application/json',
+    });
     expect(first.scrollTop, `saved offset near ${warm.scrollTop}`).toBeGreaterThan(2000);
     expect(first.count).toBe(warm.count);
     expect(first.keys).toEqual(warm.keys);
@@ -254,12 +250,10 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     );
     const beforeRefresh = await readFrames(cold);
     const returned = beforeRefresh.at(-1)!;
-    await test
-      .info()
-      .attach('offline-return', {
-        body: JSON.stringify(returned, null, 2),
-        contentType: 'application/json',
-      });
+    await test.info().attach('offline-return', {
+      body: JSON.stringify(returned, null, 2),
+      contentType: 'application/json',
+    });
     const replied = cold.waitForResponse(
       (response) => response.url().includes('/threads?') && response.ok()
     );
@@ -268,12 +262,10 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL));
     await cold.waitForTimeout(2_000);
     const frames = await readFrames(cold);
-    await test
-      .info()
-      .attach('frame-transitions', {
-        body: JSON.stringify({ warm, frames }, null, 2),
-        contentType: 'application/json',
-      });
+    await test.info().attach('frame-transitions', {
+      body: JSON.stringify({ warm, frames }, null, 2),
+      contentType: 'application/json',
+    });
     expect([...new Set(frames.map(({ count }) => count))]).toEqual([warm.count]);
     expect(frames.slice(beforeRefresh.length - 1).map(({ keys }) => keys)).toEqual(
       frames.slice(beforeRefresh.length - 1).map(() => returned.keys)
