@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { createClient, type Room } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ClientEvent, createClient, RoomEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { closeClient } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import type { UseProviderUsageResult } from '../usage/useProviderUsage';
 import { UsagePage } from '../usage/UsagePage';
@@ -21,9 +22,8 @@ vi.mock('../computer/useComputerApiUrl', () => ({
     unavailable: false,
   }),
 }));
-vi.mock('../computer/mindroomTransport', () => ({
-  isDirectOriginEligible: () => true,
-  directMindroomTransport: () => ({ key: 'https://audit.example.test', send: mocks.send }),
+vi.mock('../computer/clientSessions', () => ({
+  clientSessions: () => ({ send: mocks.send }),
 }));
 vi.mock('../ui/page/Page', () => ({
   Page: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -42,8 +42,10 @@ const runtime = {
 };
 const makeRoom = (id: string, name: string, membership = 'join', space = false) =>
   ({ roomId: id, name, getMyMembership: () => membership, isSpaceRoom: () => space }) as Room;
+const clients: ReturnType<typeof createClient>[] = [];
 const renderUsage = () => {
   const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
+  clients.push(mx);
   vi.spyOn(mx, 'getRooms').mockReturnValue([
     makeRoom(roomId, 'Workshop'),
     makeRoom('!annex:example.test', 'Annex'),
@@ -57,6 +59,7 @@ const renderUsage = () => {
       </QueryClientProvider>
     </MatrixClientProvider>
   );
+  return mx;
 };
 const switchTo = (name: string) =>
   fireEvent.click(
@@ -80,7 +83,10 @@ beforeEach(() => {
     refresh: vi.fn(),
   };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clients.splice(0).forEach(closeClient);
+});
 
 it.each([
   {
@@ -137,6 +143,35 @@ it('shows the older-server message for endpoint 404 without replacing provider u
   switchTo('Usage');
   expect(screen.getByText('Usage data unavailable')).toBeTruthy();
 });
+
+it.each(['leaves', 'is deleted'] as const)(
+  'clears the selected room from the picker and query when it %s',
+  async (change) => {
+    const mx = renderUsage();
+    switchTo('Agent Activity');
+    await screen.findByRole('button', { name: /Read the checklist/ });
+    const picker = screen.getByRole('combobox', { name: 'Room' });
+    const lastQuery = () =>
+      new URL(mocks.send.mock.lastCall?.[0] ?? '', 'https://audit.example.test').searchParams;
+    fireEvent.change(picker, { target: { value: roomId } });
+    await waitFor(() => expect(lastQuery().get('room_id')).toBe(roomId));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), {
+      target: { value: 'completed' },
+    });
+    await waitFor(() => expect(lastQuery().get('status')).toBe('completed'));
+    act(() => {
+      const left = makeRoom(roomId, 'Workshop', 'leave');
+      vi.mocked(mx.getRooms).mockReturnValue(change === 'leaves' ? [left] : []);
+      if (change === 'leaves') mx.emit(RoomEvent.MyMembership, left, 'leave', 'join');
+      else mx.emit(ClientEvent.DeleteRoom, roomId);
+    });
+    expect(picker).toHaveProperty('value', '');
+    expect(within(picker).queryByRole('option', { name: 'Workshop' })).toBeNull();
+    await waitFor(() => expect(lastQuery().has('room_id')).toBe(false));
+    expect(lastQuery().get('status')).toBe('completed');
+    expect(mocks.send).toHaveBeenCalledTimes(4);
+  }
+);
 
 it('blocks invalid date ranges and applies text filters on Enter', async () => {
   renderUsage();

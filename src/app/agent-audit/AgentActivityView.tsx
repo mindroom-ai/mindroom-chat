@@ -20,10 +20,12 @@ const useRoomOptions = () => {
   const [version, update] = useForceUpdate();
   useEffect(() => {
     mx.on(ClientEvent.Room, update);
+    mx.on(ClientEvent.DeleteRoom, update);
     mx.on(RoomEvent.MyMembership, update);
     mx.on(RoomEvent.Name, update);
     return () => {
       mx.removeListener(ClientEvent.Room, update);
+      mx.removeListener(ClientEvent.DeleteRoom, update);
       mx.removeListener(RoomEvent.MyMembership, update);
       mx.removeListener(RoomEvent.Name, update);
     };
@@ -84,7 +86,12 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
     [language]
   );
   const formatTime = (timestamp: string) => dateTime.format(new Date(timestamp));
-  const [draft, setDraft] = useState<AgentActionFilters>({});
+  const [filterDraft, setDraft] = useState<AgentActionFilters>({});
+  const draft =
+    filterDraft.room_id && !rooms.some(({ value }) => value === filterDraft.room_id)
+      ? { ...filterDraft, room_id: undefined }
+      : filterDraft;
+  if (draft !== filterDraft) setDraft(draft);
   const [text, setText] = useState<Pick<AgentActionFilters, 'agent_name' | 'q'>>({});
   const [selected, setSelected] = useState<{
     action: AgentAction;

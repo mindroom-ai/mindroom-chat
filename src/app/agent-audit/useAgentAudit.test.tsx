@@ -2,8 +2,14 @@
 import { type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { directMindroomTransport } from '../computer/mindroomTransport';
 import type { MindroomFetch } from '../lib/mindroomHttp';
+import { closeClient } from '../matrix/client/closeClient';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import * as openidAudience from '../matrix/openidAudience';
+import { fetchClientTriggers } from '../triggers/roomTriggersApi';
 import { action, page, userId } from './agentAudit.test.shared';
 import { useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
 
@@ -12,14 +18,23 @@ const originB = 'https://second.example.test';
 const second = { ...action, action_id: 'tool:2', summary: 'Read another checklist' };
 const mocks = vi.hoisted(() => ({
   urls: { urls: [] as string[], pending: false, unavailable: false },
-  userId: '@reader:example.test',
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => {
-  const client = { getUserId: () => mocks.userId };
-  return { useMatrixClient: () => client };
-});
 vi.mock('../computer/useComputerApiUrl', () => ({ useComputerApiUrls: () => mocks.urls }));
 
+const clients: MatrixClient[] = [];
+const makeClient = () => {
+  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
+  clients.push(mx);
+  return mx;
+};
+const wrapOrigin = (mx = makeClient(), client = new QueryClient()) =>
+  function Wrapper({ children }: { children: ReactNode }) {
+    return (
+      <MatrixClientProvider value={mx}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </MatrixClientProvider>
+    );
+  };
 const wrap = (client: QueryClient) =>
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -27,14 +42,19 @@ const wrap = (client: QueryClient) =>
 const cursorFrom = (path: string) => new URL(path, originA).searchParams.get('cursor');
 const keyedFetch = (send: MindroomFetch['send'], key = originA) => ({ key, send: vi.fn(send) });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clients.splice(0).forEach(closeClient);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('audit origin selection', () => {
   it('distinguishes discovery states and excludes non-direct origins', () => {
     mocks.urls = { urls: [], pending: true, unavailable: false };
     vi.stubGlobal('location', new URL('https://chat.example.test'));
     try {
-      const { result, rerender } = renderHook(useAgentAuditOrigin);
+      const { result, rerender } = renderHook(useAgentAuditOrigin, { wrapper: wrapOrigin() });
       expect(result.current).toMatchObject({ status: 'pending', transport: undefined });
       mocks.urls = { urls: [], pending: false, unavailable: true };
       rerender();
@@ -59,7 +79,7 @@ describe('audit origin selection', () => {
 
   it('changes transport on selection and resets selection when discovery changes', () => {
     mocks.urls = { urls: [originA, originB], pending: false, unavailable: false };
-    const { result, rerender } = renderHook(useAgentAuditOrigin);
+    const { result, rerender } = renderHook(useAgentAuditOrigin, { wrapper: wrapOrigin() });
     expect(result.current.origins).toEqual([originA, originB]);
     act(() => result.current.selectOrigin(originB));
     expect(result.current.transport?.key).toBe(originB);
@@ -69,6 +89,51 @@ describe('audit origin selection', () => {
     mocks.urls = { ...mocks.urls, urls: [originA, originB] };
     rerender();
     expect(result.current.selectedOrigin).toBe(originA);
+  });
+
+  it('keeps sibling direct reads working when the browser blocks audit CORS', async () => {
+    mocks.urls = { urls: [originA], pending: false, unavailable: false };
+    const mx = makeClient();
+    const signIn = vi.spyOn(openidAudience, 'requestAudienceOpenIdToken').mockResolvedValue({
+      access_token: 'fixture-openid',
+      token_type: 'Bearer',
+      matrix_server_name: 'matrix.example.test',
+      expires_in: 60,
+    });
+    const auditPath = '/api/audit/agent-actions';
+    const triggersPath = '/api/client/triggers';
+    const request = vi.fn<typeof fetch>(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/api/client-sessions')
+        return Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 });
+      if (path === triggersPath) return Response.json({ rooms: {} });
+      // A rejected preflight is a fetch TypeError, not a readable audit 404.
+      if (path === auditPath) throw new TypeError('Failed to fetch');
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', request);
+    const sibling = directMindroomTransport(mx, originA)!;
+    const readTriggers = () =>
+      fetchClientTriggers(sibling, new AbortController().signal, { skipDirectWhenDown: true });
+    await expect(readTriggers()).resolves.toEqual({});
+    const { result } = renderHook(
+      () => {
+        const { transport, userId: reader } = useAgentAuditOrigin();
+        return useAgentAuditFeed(transport, reader, {});
+      },
+      { wrapper: wrapOrigin(mx) }
+    );
+    await waitFor(() =>
+      expect(result.current.error).toMatchObject({ failure: { kind: 'network', status: 0 } })
+    );
+    await expect(readTriggers()).resolves.toEqual({});
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+      '/api/client-sessions',
+      triggersPath,
+      auditPath,
+      triggersPath,
+    ]);
   });
 });
 

@@ -1,7 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { clientSessions } from '../computer/clientSessions';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
-import { directMindroomTransport, isDirectOriginEligible } from '../computer/mindroomTransport';
+import {
+  directMindroomTransport,
+  isDirectOriginEligible,
+  MindroomTransport,
+} from '../computer/mindroomTransport';
+import { onClientClose } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import type { MindroomFetch } from '../lib/mindroomHttp';
 import {
@@ -32,10 +38,14 @@ export const useAgentAuditOrigin = () => {
       : unavailable
         ? 'unavailable'
         : 'no_direct';
-  const transport = useMemo(
-    () => (selectedOrigin ? directMindroomTransport(mx, selectedOrigin) : undefined),
-    [mx, selectedOrigin]
-  );
+  const transport = useMemo(() => {
+    const direct = directMindroomTransport(mx, selectedOrigin);
+    if (!direct?.hasDirect || !direct.directOrigin) return undefined;
+    const { key, directOrigin } = direct;
+    // Older servers can block audit CORS while allowing client routes. Share sign-in, not health.
+    return new MindroomTransport(key, directOrigin, clientSessions(mx, directOrigin));
+  }, [mx, selectedOrigin]);
+  useEffect(() => transport && onClientClose(mx, () => transport.dispose()), [mx, transport]);
   const selectOrigin = (origin: string) => {
     if (origins.includes(origin)) setSelection({ scope, mx, origin });
   };
