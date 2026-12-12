@@ -170,6 +170,82 @@ describe('deep diagnostic trace storage failure', () => {
     }
   });
 
+  it.each([false, true])(
+    'wipes the stored trace after Debug Mode is turned off during a blocked upgrade (reload: %s)',
+    async (reload) => {
+      const actual = await vi.importActual<typeof import('idb')>('idb');
+      const { DEBUG_MODE_KEY, getDebugModeEnabled, setDebugModeEnabled } =
+        await import('./debugMode');
+      vi.stubGlobal('indexedDB', new IDBFactory());
+      const oldTab = await actual.openDB(trace.DEEP_TRACE_DB_NAME, 1, {
+        upgrade(db) {
+          db.createObjectStore('events', { autoIncrement: true });
+          db.createObjectStore('meta');
+        },
+      });
+      const storage = window.localStorage;
+      storage.clear();
+      storage.setItem(DEBUG_MODE_KEY, '1');
+      const dispose = trace.initializeDeepTraceRecorder(storage);
+      try {
+        const event = {
+          schemaVersion: 1,
+          sessionId: 'old-session',
+          sequence: 1,
+          at: 10_000,
+          monotonicMs: 100,
+          name: 'test.before_debug_off',
+        };
+        const bytes = JSON.stringify(event).length;
+        await oldTab.add('events', { ...event, bytes });
+        await oldTab.put(
+          'meta',
+          {
+            eventCount: 1,
+            byteCount: bytes,
+            droppedEventCount: 0,
+            oldestAt: 10_000,
+            newestAt: 10_000,
+          },
+          'stats'
+        );
+        if (reload) {
+          mocks.openDB.mockImplementationOnce(async (...args: Parameters<typeof actual.openDB>) => {
+            const db = await actual.openDB(...args);
+            // The old page's open must not run its completion handler after reload.
+            db.close();
+            return new Promise<never>(() => {});
+          });
+        }
+        expect(await trace.setDeepTraceEnabled(true, storage)).toBe(true);
+        expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
+        await expect(setDebugModeEnabled(false)).rejects.toMatchObject({
+          name: 'InvalidStateError',
+        });
+        expect(getDebugModeEnabled()).toBe(false);
+        expect(trace.getDeepTraceEnabled()).toBe(false);
+
+        if (reload) {
+          dispose();
+          vi.resetModules();
+        }
+        oldTab.close();
+        const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+        const payload = await vi.waitFor(async () => {
+          const candidate = await buildDiagnosticsPayload(20_000);
+          expect(candidate.deepTrace.status).toBe('disabled');
+          return candidate;
+        });
+        expect(payload.deepTrace).toMatchObject({ events: [], stats: { eventCount: 0 } });
+        expect(payload.deepTraceAbnormal).toBeNull();
+      } finally {
+        oldTab.close();
+        dispose();
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
   it('ignores an old open failure after disable and re-enable', async () => {
     let rejectOpen: ((reason: Error) => void) | undefined;
     const delayedOpen = new Promise<never>((_resolve, reject) => {
