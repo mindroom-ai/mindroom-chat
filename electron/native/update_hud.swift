@@ -6,6 +6,8 @@ import Foundation
 final class UpdateHUD: NSObject {
     private let flags: [String: String]
     private let parentPID: pid_t
+    private var preexistingPIDs = Set<pid_t>()
+    private var bundleID: String { flags["--bundle-id"] ?? "chat.mindroom.app" }
     private var parentSource: DispatchSourceProcess?
     private var parentExitedAt: TimeInterval?
     private var shipItMissingSince: TimeInterval?
@@ -40,6 +42,9 @@ final class UpdateHUD: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { self.finish() }
         } else {
             guard parentPID > 0 else { exit(2) }
+            preexistingPIDs = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .map(\.processIdentifier))
+            preexistingPIDs.insert(parentPID)
             // Keep the observer for the lifetime of this process, including while waiting for quit.
             _ = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
@@ -84,9 +89,8 @@ final class UpdateHUD: NSObject {
     private func poll() {
         guard let parentExitedAt else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let bundleID = flags["--bundle-id"] ?? "chat.mindroom.app"
         if relaunch == nil, let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-            .first(where: { $0.processIdentifier != parentPID && !$0.isTerminated }) {
+            .first(where: { !preexistingPIDs.contains($0.processIdentifier) && !$0.isTerminated }) {
             relaunch = (app.processIdentifier, now)
         }
         if let relaunch {

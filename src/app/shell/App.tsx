@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useLayoutEffect, useState } from 'react';
+import { lazy, Suspense, ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
 import { RouterProvider } from 'react-router-dom';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -32,10 +32,11 @@ import { useReconcileNativeNotifications } from '../notifications/push/useReconc
 import { appJotaiStore, setImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { applyAppTheme } from '../theme/appliedTheme';
 import { NoticeLayout } from '../notifications/notices/NoticeBanners';
+import type { DesktopBridge, DesktopProfilesBridge } from '../lib/desktopBridge';
 import { NewVersionNotice } from './NewVersionNotice';
 import { AppErrorBoundary } from './AppErrorBoundary';
 import { installOverlayFocus } from '../lib/overlayFocus';
-import { hasCustomTitlebar, isDesktopApp } from '../lib/nativeShell';
+import { desktopBridge, hasCustomTitlebar, isDesktopApp } from '../lib/nativeShell';
 import { useErrorReporting } from '../bug-reports/error-reporting/errorReporting';
 import { ConfigConfigError, ConfigConfigLoading } from './ConfigConfig';
 import { createRouter } from './Router';
@@ -43,6 +44,34 @@ import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { PersistentParticleBackgroundProvider } from '../ui/particle-background/PersistentParticleBackground';
 import { deploymentBranding } from '../ui/branding/deploymentBranding';
 import '../ui/particle-background/particleCanvasReveal.css';
+
+const ProfilesHost = lazy(() => import('../desktop-profiles/ProfilesHost'));
+
+function DesktopProfilesGate({
+  bridge,
+  profiles,
+}: {
+  bridge: DesktopBridge;
+  profiles: DesktopProfilesBridge;
+}) {
+  // Subscribe before the desktop-only modal chunk loads. An early native menu action waits in the atom.
+  useLayoutEffect(
+    () =>
+      bridge.onShellEvent(({ type }) => {
+        if (type === 'open-profiles') {
+          void import('../desktop-profiles/desktopProfilesModal')
+            .then(({ openDesktopProfiles }) => openDesktopProfiles())
+            .catch(() => undefined);
+        }
+      }),
+    [bridge]
+  );
+  return (
+    <Suspense fallback={null}>
+      <ProfilesHost bridge={bridge} profiles={profiles} />
+    </Suspense>
+  );
+}
 
 const queryClient = new QueryClient();
 setImperativeJotaiStore(appJotaiStore);
@@ -107,6 +136,7 @@ function AppRouter({ clientConfig }: { clientConfig: ClientConfig }) {
 
 /** The app: client configuration, shared providers, and the router. */
 function App() {
+  const bridge = desktopBridge();
   useEffect(() => {
     // Android 12 can stall animation frames while the native launch splash is visible.
     if (isNativeApp()) void SplashScreen.hide().catch(() => undefined);
@@ -156,6 +186,11 @@ function App() {
     <JotaiProvider store={appJotaiStore}>
       {hasCustomTitlebar() && <div data-titlebar-drag="" aria-hidden="true" />}
       <AppTheme>
+        {bridge?.profiles && (
+          <ErrorBoundary fallback={null}>
+            <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />
+          </ErrorBoundary>
+        )}
         <QueryClientProvider client={queryClient}>
           {/* One particle renderer for the sign-in pages and every splash in turn: a new one per
               screen would start black each time and restart its animation. */}

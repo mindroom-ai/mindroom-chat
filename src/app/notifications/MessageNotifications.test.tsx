@@ -24,6 +24,7 @@ import { shownConversationViewsAtom } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { ignoredThreadsAccountAtom } from '../preferences/roamingIgnoredThreads';
 import { FINISHED_REPLY_HOLD_MS, MessageNotificationsFeature } from './MessageNotifications';
+import * as notifiedOnce from './notifiedOnce';
 import { playChime } from './playChime';
 import { defined } from '../../test/utils/defined';
 
@@ -670,6 +671,25 @@ describe('MessageNotificationsFeature', () => {
     } finally {
       Reflect.deleteProperty(window, 'mindroomDesktop');
     }
+  });
+
+  it('namespaces the same event separately in two desktop profiles', () => {
+    // Separate profiles each claim the event in their own Chromium storage.
+    vi.spyOn(notifiedOnce, 'raiseOnce').mockImplementation((_userId, ids, raise) => raise(ids));
+    const event = message({ msgtype: 'm.text', body: 'Same message in both profiles' });
+
+    for (const currentId of ['default', 'work']) {
+      vi.stubGlobal('mindroomDesktop', { profiles: { currentId }, isWindowFocused: () => false });
+      render('/home/');
+      arrive(event);
+      act(() => renderer?.unmount());
+      renderer = undefined;
+    }
+
+    expect(FakeNotification.shown.map((note) => note.options.tag)).toEqual([
+      `default:${ROOM}:${event.getId()}`,
+      `work:${ROOM}:${event.getId()}`,
+    ]);
   });
 
   it('uses per-event tags on desktop, closes the prior room notification, and keeps later clicks working', () => {

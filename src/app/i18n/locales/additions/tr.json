@@ -525,6 +525,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profiller",
+      "manage": "Profiller…",
+      "close": "Kapat",
+      "description": "Her profil kendi uygulama simgesi (macOS’te Dock’ta) ve hesapları olan ayrı bir MindRoom örneği olarak çalışır. Bir profil içinde oturum değiştirmek için Hesaplar’ı kullanın.",
+      "current": "Bu profil",
+      "open": "Aç",
+      "edit": "Düzenle",
+      "name": "Profil adı",
+      "icon": "Uygulama simgesi",
+      "chooseImage": "Resim seç…",
+      "openOnLaunch": "Başlangıçta aç",
+      "delete": "Sil",
+      "cancel": "İptal",
+      "save": "Kaydet",
+      "create": "Yeni profil",
+      "confirmDelete": "{{name}} ve yerel hesapları ile verileri bu cihazdan silinsin mi?",
+      "running": "Silmeden önce bu profili kapatın.",
+      "invalidImage": "Her bir kenarı 64 ile 8192 piksel arasında, en fazla 10 MB boyutunda bir PNG veya JPEG seçin.",
+      "error": "Profil işlemi tamamlanamadı. Yeniden deneyin.",
+      "presets": {
+        "teal": "Camgöbeği",
+        "cobalt": "Kobalt",
+        "emerald": "Zümrüt",
+        "violet": "Mor",
+        "crimson": "Kızıl",
+        "graphite": "Grafit"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {

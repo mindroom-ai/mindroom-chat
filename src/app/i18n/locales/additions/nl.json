@@ -525,6 +525,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profielen",
+      "manage": "Profielen…",
+      "close": "Sluiten",
+      "description": "Elk profiel draait als een apart MindRoom-exemplaar met een eigen app-pictogram (in het Dock op macOS) en eigen accounts. Gebruik Accounts om binnen één profiel van aanmelding te wisselen.",
+      "current": "Dit profiel",
+      "open": "Openen",
+      "edit": "Bewerken",
+      "name": "Profielnaam",
+      "icon": "App-pictogram",
+      "chooseImage": "Afbeelding kiezen…",
+      "openOnLaunch": "Openen bij opstarten",
+      "delete": "Verwijderen",
+      "cancel": "Annuleren",
+      "save": "Opslaan",
+      "create": "Nieuw profiel",
+      "confirmDelete": "{{name}} en de lokale accounts en gegevens ervan van dit apparaat verwijderen?",
+      "running": "Sluit dit profiel voordat je het verwijdert.",
+      "invalidImage": "Kies een PNG of JPEG van maximaal 10 MB en 64 tot 8192 pixels per zijde.",
+      "error": "De profielactie is mislukt. Probeer het opnieuw.",
+      "presets": {
+        "teal": "Blauwgroen",
+        "cobalt": "Kobaltblauw",
+        "emerald": "Smaragdgroen",
+        "violet": "Violet",
+        "crimson": "Karmozijn",
+        "graphite": "Grafiet"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {

@@ -11,9 +11,53 @@ export type DesktopShellEvent =
   | { type: 'swipe'; direction: 'left' | 'right' }
   | { type: 'desktop-access-status'; snapshot: DesktopAccessSnapshot }
   | { type: 'shell-approval-status'; pending: DesktopShellApprovalRequest | null }
-  | { type: 'open-desktop-access-settings' };
+  | { type: 'open-desktop-access-settings' }
+  | { type: 'profiles-changed' }
+  | { type: 'open-profiles' };
 export type DesktopResult<T> =
   { ok: true; value: T } | { ok: false; code: string; message?: string };
+export const DESKTOP_PROFILE_PRESETS = [
+  'teal',
+  'cobalt',
+  'emerald',
+  'violet',
+  'crimson',
+  'graphite',
+] as const;
+export type DesktopProfilePreset = (typeof DESKTOP_PROFILE_PRESETS)[number];
+export type DesktopProfileRecord = {
+  id: string;
+  name: string;
+  icon: { kind: 'preset'; preset: DesktopProfilePreset } | { kind: 'custom'; fileName: string };
+  openOnLaunch?: boolean;
+};
+export type DesktopProfilePreview = { stageToken: string; previewDataUrl: string };
+type DesktopProfileFields = {
+  name: string;
+  icon?: { preset: DesktopProfilePreset } | { stageToken: string };
+  openOnLaunch: boolean;
+};
+/** An edit supplies only changed fields. A create supplies the initial name and launch setting. */
+export type DesktopProfileSave =
+  ({ id?: undefined } & DesktopProfileFields) | ({ id: string } & Partial<DesktopProfileFields>);
+export type DesktopProfilesBridge = {
+  currentId: string;
+  list: () => Promise<
+    DesktopResult<{
+      profiles: (Omit<DesktopProfileRecord, 'icon'> & {
+        previewDataUrl: string;
+        running: boolean;
+        preset?: DesktopProfilePreset;
+      })[];
+      presets: Record<DesktopProfilePreset, string>;
+    }>
+  >;
+  open: (id: string) => Promise<DesktopResult<void>>;
+  chooseImage: () => Promise<DesktopResult<DesktopProfilePreview | null>>;
+  save: (input: DesktopProfileSave) => Promise<DesktopResult<string>>;
+  remove: (id: string) => Promise<DesktopResult<void>>;
+};
+
 export type DesktopSignInRequest = { homeserver: string; callback: string };
 export type DesktopUpdateCheckOutcome = 'none' | 'found' | 'error';
 export type DesktopUpdateCheckResult = { outcome: DesktopUpdateCheckOutcome; version?: string };
@@ -419,6 +463,7 @@ export type DesktopBridge = {
   ) => Promise<DesktopResult<DesktopProvisioningResponse>>;
   desktopAccess?: DesktopAccessBridge;
   shellApproval?: DesktopShellApprovalBridge;
+  profiles?: DesktopProfilesBridge;
 };
 
 declare global {

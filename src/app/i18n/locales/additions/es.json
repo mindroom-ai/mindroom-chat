@@ -539,6 +539,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Perfiles",
+      "manage": "Perfiles…",
+      "close": "Cerrar",
+      "description": "Cada perfil se ejecuta en una instancia independiente de MindRoom, con su propio icono (en el Dock de macOS) y sus propias cuentas. Usa Cuentas para cambiar de sesión dentro de un perfil.",
+      "current": "Este perfil",
+      "open": "Abrir",
+      "edit": "Editar",
+      "name": "Nombre del perfil",
+      "icon": "Icono de la aplicación",
+      "chooseImage": "Elegir imagen…",
+      "openOnLaunch": "Abrir al iniciar",
+      "delete": "Eliminar",
+      "cancel": "Cancelar",
+      "save": "Guardar",
+      "create": "Nuevo perfil",
+      "confirmDelete": "¿Eliminar {{name}} y sus cuentas y datos locales de este dispositivo?",
+      "running": "Cierra este perfil antes de eliminarlo.",
+      "invalidImage": "Elige un PNG o JPEG de hasta 10 MB y de entre 64 y 8192 píxeles por lado.",
+      "error": "No se pudo completar la acción del perfil. Inténtalo de nuevo.",
+      "presets": {
+        "teal": "Verde azulado",
+        "cobalt": "Azul cobalto",
+        "emerald": "Esmeralda",
+        "violet": "Violeta",
+        "crimson": "Carmesí",
+        "graphite": "Grafito"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {

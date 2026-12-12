@@ -525,6 +525,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profiles",
+      "manage": "Profiles…",
+      "close": "Close",
+      "description": "Profiles run as separate MindRoom app instances, each with its own app icon (in the Dock on macOS) and its own accounts. Use Accounts to switch sign-ins within one profile.",
+      "current": "This profile",
+      "open": "Open",
+      "edit": "Edit",
+      "name": "Profile name",
+      "icon": "App icon",
+      "chooseImage": "Choose image…",
+      "openOnLaunch": "Open on launch",
+      "delete": "Delete",
+      "cancel": "Cancel",
+      "save": "Save",
+      "create": "New profile",
+      "confirmDelete": "Delete {{name}} and its local accounts and data from this device?",
+      "running": "Close this profile before deleting it.",
+      "invalidImage": "Choose a PNG or JPEG up to 10 MB, between 64 and 8192 pixels per side.",
+      "error": "Could not complete the profile action. Try again.",
+      "presets": {
+        "teal": "Teal",
+        "cobalt": "Cobalt",
+        "emerald": "Emerald",
+        "violet": "Violet",
+        "crimson": "Crimson",
+        "graphite": "Graphite"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {

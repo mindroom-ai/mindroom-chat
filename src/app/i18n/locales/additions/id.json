@@ -511,6 +511,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profil",
+      "manage": "Profil…",
+      "close": "Tutup",
+      "description": "Setiap profil berjalan sebagai instans MindRoom terpisah dengan ikon aplikasi sendiri (di Dock pada macOS) dan akun tersendiri. Gunakan Akun untuk beralih sesi dalam satu profil.",
+      "current": "Profil ini",
+      "open": "Buka",
+      "edit": "Edit",
+      "name": "Nama profil",
+      "icon": "Ikon aplikasi",
+      "chooseImage": "Pilih gambar…",
+      "openOnLaunch": "Buka saat mulai",
+      "delete": "Hapus",
+      "cancel": "Batal",
+      "save": "Simpan",
+      "create": "Profil baru",
+      "confirmDelete": "Hapus {{name}} beserta akun dan data lokalnya dari perangkat ini?",
+      "running": "Tutup profil ini sebelum menghapusnya.",
+      "invalidImage": "Pilih PNG atau JPEG hingga 10 MB dan 64 sampai 8192 piksel per sisi.",
+      "error": "Tindakan profil tidak dapat diselesaikan. Coba lagi.",
+      "presets": {
+        "teal": "Hijau kebiruan",
+        "cobalt": "Kobalt",
+        "emerald": "Zamrud",
+        "violet": "Ungu",
+        "crimson": "Merah tua",
+        "graphite": "Grafit"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {

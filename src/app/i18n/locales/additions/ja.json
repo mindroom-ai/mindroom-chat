@@ -511,6 +511,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "プロファイル",
+      "manage": "プロファイル…",
+      "close": "閉じる",
+      "description": "各プロファイルは独立した MindRoom アプリとして動作し、固有のアイコン（macOS では Dock に表示）とアカウントを持ちます。同じプロファイルでのログインの切り替えには「アカウント」を使います。",
+      "current": "このプロファイル",
+      "open": "開く",
+      "edit": "編集",
+      "name": "プロファイル名",
+      "icon": "アプリアイコン",
+      "chooseImage": "画像を選択…",
+      "openOnLaunch": "起動時に開く",
+      "delete": "削除",
+      "cancel": "キャンセル",
+      "save": "保存",
+      "create": "新しいプロファイル",
+      "confirmDelete": "このデバイスから {{name}} とそのローカルアカウントおよびデータを削除しますか？",
+      "running": "削除する前にこのプロファイルを閉じてください。",
+      "invalidImage": "各辺が 64〜8192 ピクセルで、10 MB 以下の PNG または JPEG を選んでください。",
+      "error": "プロファイルの操作を完了できませんでした。もう一度お試しください。",
+      "presets": {
+        "teal": "青緑",
+        "cobalt": "コバルト",
+        "emerald": "エメラルド",
+        "violet": "紫",
+        "crimson": "深紅",
+        "graphite": "グラファイト"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {

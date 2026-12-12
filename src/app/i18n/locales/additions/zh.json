@@ -511,6 +511,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "配置档",
+      "manage": "配置档…",
+      "close": "关闭",
+      "description": "每个配置档作为独立的 MindRoom 应用实例运行，并拥有自己的图标（在 macOS 程序坞中显示）和账号。如需在同一配置档内切换登录，请使用“账号”。",
+      "current": "此配置档",
+      "open": "打开",
+      "edit": "编辑",
+      "name": "配置档名称",
+      "icon": "应用图标",
+      "chooseImage": "选择图片…",
+      "openOnLaunch": "启动时打开",
+      "delete": "删除",
+      "cancel": "取消",
+      "save": "保存",
+      "create": "新建配置档",
+      "confirmDelete": "要从此设备删除 {{name}} 及其本地账号和数据吗？",
+      "running": "请先关闭此配置档，再将其删除。",
+      "invalidImage": "请选择不超过 10 MB 的 PNG 或 JPEG，每边为 64 至 8192 像素。",
+      "error": "无法完成配置档操作。请重试。",
+      "presets": {
+        "teal": "蓝绿",
+        "cobalt": "钴蓝",
+        "emerald": "翠绿",
+        "violet": "紫色",
+        "crimson": "绯红",
+        "graphite": "石墨灰"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {

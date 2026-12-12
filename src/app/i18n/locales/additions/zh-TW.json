@@ -511,6 +511,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "設定檔",
+      "manage": "設定檔…",
+      "close": "關閉",
+      "description": "每個設定檔都是獨立的 MindRoom 應用程式執行個體，並有自己的圖示（顯示於 macOS 的 Dock）和帳號。若要在同一設定檔中切換登入，請使用「帳號」。",
+      "current": "此設定檔",
+      "open": "開啟",
+      "edit": "編輯",
+      "name": "設定檔名稱",
+      "icon": "應用程式圖示",
+      "chooseImage": "選擇圖片…",
+      "openOnLaunch": "啟動時開啟",
+      "delete": "刪除",
+      "cancel": "取消",
+      "save": "儲存",
+      "create": "新增設定檔",
+      "confirmDelete": "要從這部裝置刪除 {{name}} 及其本機帳號和資料嗎？",
+      "running": "請先關閉此設定檔再刪除。",
+      "invalidImage": "請選擇不超過 10 MB 且每邊為 64 至 8192 像素的 PNG 或 JPEG。",
+      "error": "無法完成設定檔操作，請再試一次。",
+      "presets": {
+        "teal": "藍綠",
+        "cobalt": "鈷藍",
+        "emerald": "祖母綠",
+        "violet": "紫色",
+        "crimson": "深紅",
+        "graphite": "石墨灰"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
