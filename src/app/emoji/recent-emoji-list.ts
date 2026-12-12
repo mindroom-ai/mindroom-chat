@@ -6,7 +6,8 @@ import type { IEmoji } from './emoji';
 import { emojiPresentationKey } from './emojiKey';
 import type { SkinTone } from './skinTone';
 
-type RecentEntry = [string, number];
+type ElementEntry = [string, number];
+type RecentEntry = { emoji: string; total: number; rank: number; order: number };
 
 /** A Unicode emoji before the emoji data has loaded: only its text, without a name. */
 export type UnnamedEmoji = Pick<IEmoji, 'unicode'>;
@@ -22,10 +23,12 @@ const MAX_RECENT_EMOJI = 100;
 
 const isCustomKey = (key: string): boolean => key.startsWith('mxc://');
 const entryKey = (key: string): string => (isCustomKey(key) ? key : emojiPresentationKey(key));
+const compareRecency = (a: RecentEntry, b: RecentEntry): number =>
+  a.rank - b.rank || a.order - b.order;
 
 const readRecentEmoji = (mx: MatrixClient): RecentEntry[] => {
   const merged = new Map<string, RecentEntry>();
-  const merge = (emoji: unknown, total: unknown) => {
+  const merge = (emoji: unknown, total: unknown, rank: number): boolean => {
     if (
       typeof emoji !== 'string' ||
       !emoji ||
@@ -33,25 +36,39 @@ const readRecentEmoji = (mx: MatrixClient): RecentEntry[] => {
       !Number.isFinite(total) ||
       total < 0
     )
-      return;
+      return false;
     const key = entryKey(emoji);
     const previous = merged.get(key);
-    // Keep the first spelling and position, but do not add counts shared by both formats.
-    merged.set(key, previous ? [previous[0], Math.max(previous[1], total)] : [emoji, total]);
+    // Keep the first spelling and order, taking the best rank and not double-counting uses.
+    if (previous) {
+      previous.total = Math.max(previous.total, total);
+      previous.rank = Math.min(previous.rank, rank);
+    } else {
+      merged.set(key, { emoji, total, rank, order: merged.size });
+    }
+    return true;
   };
   const read = (type: AccountDataEvent): unknown[] => {
     const entries: unknown = getAccountData(mx, type)?.getContent().recent_emoji;
     return Array.isArray(entries) ? entries : [];
   };
-  // Element's list carries the interleaved Unicode/custom MRU order. Append standard-only entries.
+  // Rank valid entries within each source so a full history cannot crowd out the other source.
+  let rank = 0;
   for (const entry of read(AccountDataEvent.ElementRecentEmoji)) {
-    if (Array.isArray(entry)) merge(entry[0], entry[1]);
+    if (Array.isArray(entry) && merge(entry[0], entry[1], rank)) rank += 1;
   }
+  rank = 0;
   for (const entry of read(AccountDataEvent.RecentEmoji)) {
-    if (entry && typeof entry === 'object' && 'emoji' in entry && 'total' in entry)
-      merge(entry.emoji, entry.total);
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      'emoji' in entry &&
+      'total' in entry &&
+      merge(entry.emoji, entry.total, rank)
+    )
+      rank += 1;
   }
-  return [...merged.values()];
+  return [...merged.values()].sort(compareRecency);
 };
 
 /** Frecency-ranked emoji. Unresolved entries are skipped before applying the limit. */
@@ -68,9 +85,12 @@ export const resolveRecentEmoji = <T>(
     })
   );
   const recent = readRecentEmoji(mx)
-    .map(([key, count], index) => ({ key, index, score: count / (count + 3) / (1 + index / 4) }))
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .flatMap(({ key }): Array<T | PackImageReader> => {
+    .map((entry) => ({
+      ...entry,
+      score: entry.total / (entry.total + 3) / (1 + entry.rank / 4),
+    }))
+    .sort((a, b) => b.score - a.score || compareRecency(a, b))
+    .flatMap(({ emoji: key }): Array<T | PackImageReader> => {
       const emoji = isCustomKey(key) ? customByUrl.get(key) : lookUp(key);
       return emoji ? [emoji] : [];
     });
@@ -106,12 +126,12 @@ export const addRecentEmoji = (mx: MatrixClient, emoji: string): Promise<void> =
     .then(async () => {
       const recent = readRecentEmoji(mx);
       const key = entryKey(emoji);
-      const count = recent.find(([other]) => entryKey(other) === key)?.[1] ?? 0;
-      const used: RecentEntry = [emoji, count + 1];
-      const next = [used, ...recent.filter(([other]) => entryKey(other) !== key)].slice(
-        0,
-        MAX_RECENT_EMOJI
-      );
+      const count = recent.find((entry) => entryKey(entry.emoji) === key)?.total ?? 0;
+      const used: ElementEntry = [emoji, count + 1];
+      const remaining = recent
+        .filter((entry) => entryKey(entry.emoji) !== key)
+        .map((entry): ElementEntry => [entry.emoji, entry.total]);
+      const next = [used, ...remaining].slice(0, MAX_RECENT_EMOJI);
       await mx.setAccountData(
         AccountDataEvent.ElementRecentEmoji as never,
         { recent_emoji: next } as never

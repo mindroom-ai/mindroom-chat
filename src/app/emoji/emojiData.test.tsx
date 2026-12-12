@@ -74,9 +74,9 @@ it('loads the data again after a failed load', async () => {
   expect(getEmojiData()?.emojis.length).toBeGreaterThan(1000);
 });
 
-it('follows both account data formats without changing a reaction key when it gets a name', async () => {
-  await import('./emoji');
+it('follows both account data formats and uses canonical Unicode once emoji data loads', async () => {
   const { useRecentEmoji } = await import('./useRecentEmoji');
+  const { getEmojiData } = await import('./emojiData');
   const events = new Map<string, MatrixEvent>();
   const on = vi.fn();
   const off = vi.fn();
@@ -102,11 +102,16 @@ it('follows both account data formats without changing a reaction key when it ge
     act(() => handle(event));
   };
   sync(AccountDataEvent.RecentEmoji, [{ emoji: '👍️', total: 5 }]);
-  expect(seen).toEqual([expect.objectContaining({ unicode: '👍️', label: 'thumbs up' })]);
-  sync(AccountDataEvent.ElementRecentEmoji, [['😂', 5]]);
+  expect(seen).toEqual([{ unicode: '👍️' }]);
+  sync(AccountDataEvent.ElementRecentEmoji, [['❤', 5]]);
+  expect(seen).toEqual([{ unicode: '❤' }, { unicode: '👍️' }]);
+
+  await act(async () => {
+    await vi.waitFor(() => expect(getEmojiData()).toBeDefined(), LOAD_WAIT);
+  });
   expect(seen).toEqual([
-    expect.objectContaining({ unicode: '😂' }),
-    expect.objectContaining({ unicode: '👍️' }),
+    expect.objectContaining({ unicode: '❤️', label: 'red heart' }),
+    expect.objectContaining({ unicode: '👍', label: 'thumbs up' }),
   ]);
   act(() => renderer!.unmount());
   renderer = undefined;

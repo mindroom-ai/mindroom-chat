@@ -11,7 +11,8 @@ export type { RecentEmoji } from './recent-emoji-list';
 
 /**
  * Follows both account-data histories, ranked by frecency. Custom emoji must be in `imagePacks`.
- * Unicode emoji show as text until the emoji data loads, then get names without changing keys.
+ * Unicode emoji show as stored text until the emoji data loads, then use its canonical spelling
+ * and name. Text the data does not recognize is omitted.
  */
 export const useRecentEmoji = (
   client: MatrixClient,
@@ -40,11 +41,8 @@ export const useRecentEmoji = (
 
   return useMemo(() => {
     void version;
-    const lookUp = (unicode: string): IEmoji | UnnamedEmoji | undefined => {
-      if (!emojiData) return { unicode };
-      const named = emojiData.getEmojiByUnicode(unicode);
-      return named && (named.unicode === unicode ? named : { ...named, unicode });
-    };
+    const lookUp = (unicode: string): IEmoji | UnnamedEmoji | undefined =>
+      emojiData ? emojiData.getEmojiByUnicode(unicode) : { unicode };
     return resolveRecentEmoji(client, lookUp, imagePacks, limit);
   }, [client, limit, imagePacks, version, emojiData]);
 };

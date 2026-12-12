@@ -19,6 +19,8 @@ const clientWithRecent = (element: unknown, standard?: unknown) => {
   return { mx: client as unknown as MatrixClient, setAccountData };
 };
 const recentClient = (entries: Array<[string, number]>) => clientWithRecent(entries).mx;
+const elementHistory = (length: number): Array<[string, number]> =>
+  emojis.slice(0, length).map(({ unicode }) => [unicode, 1]);
 
 const pack = new ImagePack(
   '@alice:example.org',
@@ -104,10 +106,10 @@ it('merges formats by maximum count, keeping exact keys and distinct tones', asy
       ['👍🏽', 3],
     ],
     [
+      { emoji: 'bad', total: -2 },
       { emoji: '👍', total: 5 },
       { emoji: '😂', total: 2 },
       { emoji: '👍🏻', total: 1 },
-      { emoji: 'bad', total: -2 },
     ]
   );
   const resolve = () => resolveRecentEmoji(mx, (key) => key, [pack]);
@@ -118,11 +120,29 @@ it('merges formats by maximum count, keeping exact keys and distinct tones', asy
     recent_emoji: [
       ['👍', 6],
       ['mxc://example.org/parrot', 1],
-      ['👍🏽', 3],
+      // The standard-only laugh has rank 1, ahead of Element's rank-2 thumbs-up.
       ['😂', 2],
+      ['👍🏽', 3],
       ['👍🏻', 1],
     ],
   });
+});
+
+it('ranks a fresh standard-only emoji first and keeps it when a full Element history is capped', async () => {
+  const { mx, setAccountData } = clientWithRecent(elementHistory(100), [
+    { emoji: '🇳🇱', total: 100_000 },
+  ]);
+  expect(resolveRecentEmoji(mx, (key) => key, [], 1)).toEqual(['🇳🇱']);
+
+  await addRecentEmoji(mx, '👍');
+  const saved = setAccountData.mock.calls[0]?.[1].recent_emoji;
+  expect(saved).toHaveLength(100);
+  expect(saved).toContainEqual(['🇳🇱', 100_000]);
+});
+
+it('uses the fresher standard rank for an emoji that is stale in Element', () => {
+  const { mx } = clientWithRecent([...elementHistory(50), ['❤', 1]], [{ emoji: '❤️', total: 2 }]);
+  expect(resolveRecentEmoji(mx, (key) => key, [], 1)).toEqual(['❤']);
 });
 
 it('queues increments behind the previous sync echo and continues after a failed write', async () => {
