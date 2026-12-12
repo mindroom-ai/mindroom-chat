@@ -1,5 +1,6 @@
 import { EventTimeline, type Room, type RoomState } from 'matrix-js-sdk';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import {
   aggregateThreadTagEvents,
   getDisplayTags,
@@ -70,6 +71,7 @@ export const buildThreadTagSnapshotMap = (
 type RoomTagSnapshotSlot = {
   events: MatrixEvent[];
   contents: unknown[];
+  trustVersion: number;
   snapshots: ReadonlyMap<string, ThreadTagSnapshot>;
 };
 const roomTagSnapshotSlots = new WeakMap<RoomState, RoomTagSnapshotSlot>();
@@ -93,13 +95,15 @@ export const getRoomThreadTagSnapshotMap = (room: Room): ReadonlyMap<string, Thr
     return EMPTY_TAG_SNAPSHOTS;
   }
 
+  const trustVersion = getAgentTrustVersion(room.roomId);
   const slot = roomTagSnapshotSlots.get(roomState);
-  if (slot && slotMatches(slot, stateEvents)) return slot.snapshots;
+  if (slot?.trustVersion === trustVersion && slotMatches(slot, stateEvents)) return slot.snapshots;
 
   const snapshots = buildThreadTagSnapshotMap(stateEvents);
   roomTagSnapshotSlots.set(roomState, {
     events: stateEvents,
     contents: stateEvents.map(getTagEventContentKey),
+    trustVersion,
     snapshots,
   });
   return snapshots;

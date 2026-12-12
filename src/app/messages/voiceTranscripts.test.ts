@@ -1,4 +1,5 @@
-import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, type Room } from 'matrix-js-sdk';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NO_VOICE_TRANSCRIPTS,
@@ -75,8 +76,8 @@ const plan = (
   {
     ignored = new Set<string>(),
     revealed = new Set<string>(),
-    trustedAccountIds = new Set([ROUTER]),
     expectsAnswer = (): boolean => false,
+    trustedAccountIds = new Set([ROUTER]),
     hasThreadReplies = (_event: MatrixEvent): boolean => false,
   } = {}
 ) =>
@@ -85,10 +86,10 @@ const plan = (
     // As the timeline reads a row: the latest replacement by the event's own sender.
     getContent: (event) =>
       getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)),
-    trustedAccountIds,
     ignored,
     revealed,
     viewerId: PERSON,
+    trustedAccountIds,
     expectsAnswer,
     hasThreadReplies,
   });
@@ -115,6 +116,36 @@ describe('planVoiceTranscripts', () => {
     const result = plan([source, echoEvent]);
     expect(result.byVoiceId.get('$voice')).toBe(echoEvent);
     expect([...result.hiddenEventIds]).toEqual(['$echo']);
+  });
+
+  it('folds a fork prefix only with the voice echo’s own room roster', () => {
+    const source = '!source:example.org';
+    const room = { roomId: '!fork:example.org' } as Room;
+    const message = voice();
+    const echoEvent = echo('$echo');
+    message.event.room_id = source;
+    echoEvent.event.room_id = source;
+    const read = (
+      trustedAccountIds: ReadonlySet<string>,
+      trustedAccountIdsForRoom?: (roomId: string) => ReadonlySet<string>
+    ) =>
+      planVoiceTranscripts({
+        events: [message, echoEvent],
+        room,
+        trustedAccountIds,
+        trustedAccountIdsForRoom,
+        getContent: (event) => event.getContent(),
+        ignored: new Set(),
+        revealed: new Set(),
+        viewerId: PERSON,
+        expectsAnswer: () => false,
+        hasThreadReplies: () => false,
+      });
+    expect(read(new Set([ROUTER]))).toBe(NO_VOICE_TRANSCRIPTS);
+    expect(read(new Set([ROUTER]), () => new Set())).toBe(NO_VOICE_TRANSCRIPTS);
+    const ownRoster = vi.fn((roomId: string) => new Set(roomId === source ? [ROUTER] : []));
+    expect(read(new Set(), ownRoster).byVoiceId.get('$voice')).toBe(echoEvent);
+    expect(ownRoster).toHaveBeenCalledExactlyOnceWith(source);
   });
 
   it('reads the name from the latest replacement', () => {
@@ -175,11 +206,27 @@ describe('planVoiceTranscripts', () => {
     ).toBe(echoEvent);
   });
 
+  it('does not fold a custom sender’s echo based on discovery trust alone', () => {
+    const custom = '@helper:example.org';
+    const mirrored = echo('$echo', undefined, { sender: custom });
+    setKnownMindroomAgents(PERSON, new Set([custom]));
+    try {
+      expect(plan([voice(), mirrored])).toBe(NO_VOICE_TRANSCRIPTS);
+      expect(
+        plan([voice(), mirrored], { trustedAccountIds: new Set([ROUTER, custom]) }).byVoiceId.get(
+          '$voice'
+        )
+      ).toBe(mirrored);
+    } finally {
+      setKnownMindroomAgents(PERSON, new Set());
+    }
+  });
+
   it('keeps every row while the room names no trusted router', () => {
     const result = planVoiceTranscripts({
       events: [voice(), echo('$echo')],
-      getContent: (event) => event.getContent(),
       trustedAccountIds: new Set(),
+      getContent: (event) => event.getContent(),
       ignored: new Set(),
       revealed: new Set(),
       viewerId: PERSON,
@@ -319,8 +366,8 @@ describe('pending voice transcription', () => {
   });
 
   it('ends on an unfolded agent echo', () => {
-    const untrusted = echo('$echo', undefined, { sender: AGENT });
-    expect(pending([voice(), untrusted])).toBe(NO_VOICE_TRANSCRIPTS);
+    const unfolded = echo('$echo', { [SOURCE_KEY]: '$unloaded' }, { sender: AGENT });
+    expect(pending([voice(), unfolded])).toBe(NO_VOICE_TRANSCRIPTS);
   });
 
   it('ends on the raw-audio fallback without folding it', () => {

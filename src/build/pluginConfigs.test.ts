@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,11 +14,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ESLint } from 'eslint';
 import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLIENT_PLUGIN_API_VERSION, SHARED_PACKAGES } from '../../scripts/client-plugins.mjs';
-import { TYPE_AWARE_RULES } from '../../scripts/eslint-shared.mjs';
+import { syntaxOnlyEslint } from '../test/syntaxOnlyEslint';
 
 // The configs a client plugin outside this repository uses (docs/development.md "A client plugin in
 // its own repository"), tried on made-up plugins that link the app in as `.mindroom-chat`.
@@ -128,14 +128,7 @@ describe('eslint.config.plugin.mjs', () => {
     'src/panel.tsx': '',
     'e2e/panel.spec.ts': '',
   });
-  const eslint = new ESLint({
-    cwd: dir,
-    overrideConfig: {
-      files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-      languageOptions: { parserOptions: { project: null } },
-      rules: Object.fromEntries(Object.keys(TYPE_AWARE_RULES).map((rule) => [rule, 'off'])),
-    },
-  });
+  const eslint = syntaxOnlyEslint(dir);
   beforeAll(async () => {
     await eslint.calculateConfigForFile(path.join(dir, 'src/panel.tsx'));
   }, 30_000);
@@ -243,7 +236,7 @@ describe('eslint.config.plugin.mjs', () => {
   });
 });
 
-describe("a listed plugin's unit tests", () => {
+describe('vitest.config.ts', () => {
   // A plugin whose test imports a package name its build module's resolveId maps to a file of its
   // own, and whose build-only transform would break the test if the unit tests ran it.
   const dir = pluginDir({
@@ -282,6 +275,9 @@ describe("a listed plugin's unit tests", () => {
         env: {
           ...childEnv(),
           MINDROOM_CLIENT_PLUGINS: dir,
+          // childEnv strips the job's cache settings. Disable caching with a fixture-local fallback.
+          VITEST_FS_MODULE_CACHE: '0',
+          VITEST_FS_MODULE_CACHE_PATH: path.join(dir, '.vitest-cache'),
           ...env,
         },
         maxBuffer: 64 * 1024 * 1024,
@@ -301,7 +297,14 @@ describe("a listed plugin's unit tests", () => {
   };
 
   it("runs only them with MINDROOM_CLIENT_PLUGIN_TESTS_ONLY=1, through the build module's resolveId", async () => {
-    expect(await ranTests({ MINDROOM_CLIENT_PLUGIN_TESTS_ONLY: '1' })).toEqual([[TEST, 'passed']]);
+    const cache = path.join(dir, '.vitest-cache-probe');
+    expect(
+      await ranTests({
+        MINDROOM_CLIENT_PLUGIN_TESTS_ONLY: '1',
+        VITEST_FS_MODULE_CACHE_PATH: cache,
+      })
+    ).toEqual([[TEST, 'passed']]);
+    expect(existsSync(cache)).toBe(false);
   }, 120_000);
 
   it('runs only those of a listed plugin inside src/ with MINDROOM_CLIENT_PLUGIN_TESTS_ONLY=1', async () => {

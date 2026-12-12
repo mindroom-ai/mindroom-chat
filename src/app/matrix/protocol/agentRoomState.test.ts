@@ -4,12 +4,8 @@ import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from './activeRunsContract';
-import {
-  agentRoomState,
-  isRoomBoundAgent,
-  selectAgentSelfState,
-  useAgentRoomState,
-} from './agentRoomState';
+import { agentRoomState, selectAgentSelfState, useAgentRoomState } from './agentRoomState';
+import { roomBoundRoster } from './roomAgentTrust';
 import { MINDROOM_ACCOUNTS_STATE_EVENT, MINDROOM_ROUTER_STATE_EVENT } from './routerBinding';
 
 const viewer = '@alice:example.org';
@@ -90,15 +86,15 @@ describe('useAgentRoomState', () => {
 
     const { result } = renderHook(() =>
       useAgentRoomState(room, TYPE, (events) => events.map((e) => e.getSender()), {
-        includeTrustedRoster: true,
+        useRoomAwareTrust: true,
       })
     );
     // Without router + roster, non-mindroom_ account is untrusted.
     expect(result.current).toEqual([]);
-    expect(agentRoomState(room, TYPE, { includeTrustedRoster: true })).toEqual([]);
+    expect(agentRoomState(room, TYPE, { useRoomAwareTrust: true })).toEqual([]);
 
     // Adding trusted router binding + accounts roster enables @jarvis:example.org when opted in,
-    // while default agentRoomState (includeTrustedRoster: false) still rejects it.
+    // while default agentRoomState still rejects it.
     await act(async () => {
       await room.addLiveEvents(
         [
@@ -118,7 +114,7 @@ describe('useAgentRoomState', () => {
       });
     });
     expect(result.current).toEqual([]);
-    expect(isRoomBoundAgent(room, jarvis)).toBe(true);
+    expect(roomBoundRoster(room)?.roster.has(jarvis)).toBe(true);
 
     // The backend republishes the roster using joined members. Do not retain revoked trust.
     act(() => {
@@ -126,11 +122,11 @@ describe('useAgentRoomState', () => {
         ev(MINDROOM_ACCOUNTS_STATE_EVENT, router, router, { accounts: [] }),
       ]);
     });
-    expect(isRoomBoundAgent(room, jarvis)).toBe(false);
+    expect(roomBoundRoster(room)?.roster.has(jarvis)).toBe(false);
   });
 
   it('rejects a federated trusted-roster publisher on io.mindroom.server while active_runs accepts a trusted custom-username agent', async () => {
-    const federatedAdmin = '@admin:evil.example';
+    const steward = '@mindroom_router:example.org';
     const federatedPublisher = '@remote_bot:evil.example';
     const jarvis = '@jarvis:example.org';
     const roomId = '!fed:evil.example';
@@ -155,16 +151,16 @@ describe('useAgentRoomState', () => {
 
     await room.addLiveEvents(
       [
-        ev('m.room.power_levels', '', federatedAdmin, {
+        ev('m.room.power_levels', '', steward, {
           users_default: 0,
           state_default: 50,
-          users: { [federatedAdmin]: 100 },
+          users: { [steward]: 100 },
         }),
-        ev('m.room.member', federatedAdmin, federatedAdmin, { membership: 'join' }),
+        ev('m.room.member', steward, steward, { membership: 'join' }),
         ev('m.room.member', federatedPublisher, federatedPublisher, { membership: 'join' }),
         ev('m.room.member', jarvis, jarvis, { membership: 'join' }),
-        ev(MINDROOM_ROUTER_STATE_EVENT, '', federatedAdmin, { user_id: federatedAdmin }),
-        ev(MINDROOM_ACCOUNTS_STATE_EVENT, federatedAdmin, federatedAdmin, {
+        ev(MINDROOM_ROUTER_STATE_EVENT, '', steward, { user_id: steward }),
+        ev(MINDROOM_ACCOUNTS_STATE_EVENT, steward, steward, {
           accounts: [federatedPublisher, jarvis],
         }),
         ev(MINDROOM_SERVER_EVENT, federatedPublisher, federatedPublisher, {
@@ -227,7 +223,7 @@ describe('useAgentRoomState', () => {
 
     const spy = vi.spyOn(room.currentState, 'getStateEvents');
     const events = agentRoomState(room, MINDROOM_ACTIVE_RUNS_EVENT, {
-      includeTrustedRoster: true,
+      useRoomAwareTrust: true,
     });
     expect(events.map((e) => e.getSender())).toEqual([agent]);
     expect(spy).toHaveBeenCalledTimes(1);

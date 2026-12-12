@@ -1,3 +1,4 @@
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { describe, expect, it, vi } from 'vitest';
 import {
   deriveTimelineMinimapItems,
@@ -13,6 +14,8 @@ import {
   hasMindroomAgentMessageMetadata,
   isMindroomAgentUserId,
 } from '../matrix/protocol/agentIdentity';
+
+trustAgentsOfViewer('@viewer:server');
 
 const makeEvent = (input: {
   id?: string;
@@ -214,7 +217,7 @@ describe('deriveTimelineMinimapItems', () => {
     ]);
   });
 
-  it('skips agent messages detected by content metadata even from human-looking senders', () => {
+  it('does not treat metadata from a human sender as agent identity', () => {
     const items = deriveTimelineMinimapItems([
       userMessage('$u1', 'question'),
       makeEvent({
@@ -224,7 +227,10 @@ describe('deriveTimelineMinimapItems', () => {
       }),
     ]);
 
-    expect(items).toEqual([{ id: '$u1', userText: 'question', agentText: 'answer' }]);
+    expect(items).toEqual([
+      { id: '$u1', userText: 'question', agentText: null },
+      { id: '$a1', userText: 'answer', agentText: null },
+    ]);
   });
 
   it('keeps the last non-empty agent preview when trailing agent events have no text', () => {

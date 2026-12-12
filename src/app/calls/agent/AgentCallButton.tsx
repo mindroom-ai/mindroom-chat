@@ -2,7 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { hasVoiceCallsPresence } from './agentCall';
 import { usePresenceStatuses } from './agentPresence';
 import { AGENT_CALL_ERROR_KEYS, useAgentCaller } from './agentCaller';
@@ -31,13 +32,14 @@ export function AgentCallButton({
 }: AgentCallButtonProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  useAgentTrustVersion(roomId);
   const [search] = useSearchParams();
   const statuses = usePresenceStatuses(mx, presenceStatus === undefined ? [userId] : []);
   const status = presenceStatus ?? statuses.get(userId);
   const { call, pending, error } = useAgentCaller();
 
   if (
-    !isMindroomAgentUserIdForViewer(userId, mx.getUserId() ?? undefined) ||
+    !isTrustedMindroomResponder(userId, mx.getUserId(), mx.getRoom?.(roomId)) ||
     !hasVoiceCallsPresence(status)
   ) {
     return null;

@@ -20,7 +20,7 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { isAwaitingDecryption } from '../matrix/decryptionWaits';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { readReplyPhase } from '../matrix/protocol/aiRun';
 import {
   isSilentScheduledEvent,
@@ -368,7 +368,9 @@ export const planPluginMessageGroups = (
     )
       return flush();
     const content = getLatestMessageContent(event, edit);
-    const isAgentSender = isMindroomAgentUserIdForViewer(sender, rows.viewerId);
+    // Fork-prefix messages are classified in their own room, not the destination room.
+    const roomId = event.getRoomId() ?? rows.roomId;
+    const isAgentSender = isTrustedMindroomAgent(sender, rows.viewerId, roomId);
     if (
       content.msgtype === 'm.bad.encrypted' ||
       readReplyPhase(content) === 'live' ||
@@ -389,7 +391,7 @@ export const planPluginMessageGroups = (
       eventId,
       sender,
       type,
-      roomId: event.getRoomId() ?? rows.roomId,
+      roomId,
       content: isAgentSender ? withWarmupActivity(content) : content,
     };
     const matched = pickRenderer(config, pluginEvent, rows.viewerId);

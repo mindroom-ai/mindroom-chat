@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { EventEmitter } from 'node:events';
 import { createRoot, type Root } from 'react-dom/client';
 import {
   EventType,
@@ -12,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { makeHighlightRegex } from './highlightRegex';
 import { SearchResultBody } from './SearchResultBody';
@@ -34,16 +36,23 @@ describe('SearchResultBody', () => {
     roomId: ROOM_ID,
     getMyMembership: () => 'join',
     currentState: { maySendEvent: () => true },
-    getMember: () => ({ name: 'DevAgent', rawDisplayName: 'DevAgent' }),
+    getMember: () => ({
+      name: 'DevAgent',
+      rawDisplayName: 'DevAgent',
+      membership: 'join',
+      getMxcAvatarUrl: () => undefined,
+    }),
+    getMembers: () => [],
+    loadMembersIfNeeded: async () => {},
     getThread: () => undefined,
     getLiveTimeline: () => ({ getEvents: () => [] }),
   } as unknown as Room;
-  const mx = {
+  const mx = Object.assign(new EventEmitter(), {
     getUserId: () => VIEWER,
     getRoom: (id: string) => (id === ROOM_ID ? room : null),
     makeTxnId: () => 'txn-1',
     sendMessage: vi.fn(),
-  } as unknown as MatrixClient;
+  }) as unknown as MatrixClient;
 
   const renderHit = (event: IEventWithRoomId, highlights: string[] = []) => {
     act(() => {
@@ -77,6 +86,39 @@ describe('SearchResultBody', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it('refreshes an already displayed transcript when discovery grants and revokes trust', () => {
+    const sender = '@scribe:example.org';
+    const dispose = registerTrustClient(mx);
+    try {
+      renderHit(
+        {
+          type: EventType.RoomMessage,
+          room_id: ROOM_ID,
+          event_id: '$call-search-hit',
+          sender,
+          origin_server_ts: 2000,
+          unsigned: {},
+          content: {
+            msgtype: MsgType.Text,
+            body: 'Call ended. '.repeat(500),
+            'io.mindroom.call_transcript': {
+              duration_seconds: 60,
+              turns: [{ sender, text: 'A recorded turn' }],
+            },
+          },
+        },
+        ['recorded']
+      );
+      expect(container.textContent).not.toContain('A recorded turn');
+      act(() => setKnownMindroomAgents(VIEWER, new Set([sender])));
+      expect(container.textContent).toContain('A recorded turn');
+      act(() => setKnownMindroomAgents(VIEWER, new Set()));
+      expect(container.textContent).not.toContain('A recorded turn');
+    } finally {
+      act(dispose);
+    }
   });
 
   it('keeps fallback error text intact without RunErrorCard or Retry on m.replace search hits with no highlights', () => {

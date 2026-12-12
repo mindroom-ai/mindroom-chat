@@ -30,6 +30,7 @@ const item = (roomId: string, options: RoomFixture = {}): ThreadRoomItem => {
   return {
     room: {
       roomId,
+      myUserId: VIEWER,
       currentState: { getStateEvents: (type: string) => state.filter((e) => e.getType() === type) },
       getMember: () => null,
       getMembers: () => members,

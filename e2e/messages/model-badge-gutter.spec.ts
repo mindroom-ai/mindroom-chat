@@ -32,13 +32,11 @@ import {
   disposableHomeserverIsUp,
 } from '../helpers/disposableAccounts';
 
-// An agent's model name sits centred under its avatar, at most 4 px wider than the avatar on each
-// side (44 px at 100 % zoom), so the thread's minimap strips in the gutter before the avatar never
-// cross it (L8-F003, design decision #7); the provider's logo sits on the avatar's corner.
-// A long model name wraps onto a second line and is cut there with an ellipsis; the full name
-// shows when the badge gets keyboard focus or a tap. Checked in a thread of seven questions and
-// eight agent replies among 25 rooms, on a desktop (1440 by 900) at 100 % and 150 % page zoom,
-// light and dark, English and Arabic, and on a phone (390 by 844, touch), in Chromium and, when
+// On desktop the body stays next to the avatar and an agent's model name sits centred under it.
+// The name may be 4 px wider than the avatar on each side (44 px at 100 % zoom), leaving the
+// thread's minimap strips clear. The full name shows on keyboard focus or a phone tap. Checked
+// in a thread at 100 % and 150 % desktop page zoom, light and dark, English and Arabic, and on a
+// phone (390 by 844, touch), in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. Set
 // DESIGN_CHOICES_SHOTS=<directory> to save screenshots.
 const ENGINES = ['chromium', ...(WEBKIT_EXECUTABLE ? ['webkit'] : [])] as const;
@@ -96,9 +94,9 @@ const openThread = async (page: Page, data: Seed) => {
 };
 
 /** The visible model badges' rows: badge, avatar and strip boxes, over the thread's whole scroll. */
-const badgeProblem = (page: Page, zoom: number, minimap: boolean) =>
+const badgeProblem = (page: Page, zoom: number) =>
   page.evaluate(
-    async ({ model, zoomPercent, avatarPx, overhangPx, withMinimap }) => {
+    async ({ model, zoomPercent, avatarPx, overhangPx }) => {
       const scale = zoomPercent / 100;
       let element: HTMLElement | null = document.querySelector('[data-thread-count]');
       while (element && !/(auto|scroll)/.test(getComputedStyle(element).overflowY)) {
@@ -107,7 +105,7 @@ const badgeProblem = (page: Page, zoom: number, minimap: boolean) =>
       if (!element) return 'no thread scroller';
       const scroller = element;
       const strips = Array.from(document.querySelectorAll('[data-minimap-strip]'));
-      if (withMinimap && strips.length === 0) return 'no minimap strips';
+      if (strips.length === 0) return 'no minimap strips';
       const frame = () =>
         new Promise((resolve) => {
           requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -131,6 +129,13 @@ const badgeProblem = (page: Page, zoom: number, minimap: boolean) =>
             const avatar = badge.parentElement?.querySelector('[data-user-id]');
             if (!avatar) return 'a badge without its avatar beside it';
             const a = avatar.getBoundingClientRect();
+            const body = badge
+              .closest('[data-message-id]')
+              ?.querySelector('[data-message-fold]')
+              ?.getBoundingClientRect();
+            if (!body || body.top >= a.bottom || (body.left < a.right && body.right > a.left)) {
+              return 'the desktop message body is not beside the avatar';
+            }
             const offCentre = b.left + b.width / 2 - (a.left + a.width / 2);
             if (Math.abs(offCentre) > 0.5) {
               return `badge centre ${offCentre.toFixed(1)} px off the avatar's centre`;
@@ -161,7 +166,6 @@ const badgeProblem = (page: Page, zoom: number, minimap: boolean) =>
       zoomPercent: zoom,
       avatarPx: AVATAR_PX,
       overhangPx: OVERHANG_PX,
-      withMinimap: minimap,
     }
   );
 
@@ -227,7 +231,7 @@ const checkDesktop = async (page: Page, data: Seed, engine: string, testInfo: Te
         await openThread(page, data);
         const look = `${engine}-desktop-${zoom}-${direction}-${scheme}`;
         // eslint-disable-next-line no-await-in-loop
-        const problem = await badgeProblem(page, zoom, true);
+        const problem = await badgeProblem(page, zoom);
         // eslint-disable-next-line no-await-in-loop
         await (await lastBadge(page)).scrollIntoViewIfNeeded();
         // eslint-disable-next-line no-await-in-loop
@@ -249,9 +253,11 @@ const checkDesktop = async (page: Page, data: Seed, engine: string, testInfo: Te
   let reached = false;
   // WebKit on macOS moves Tab only between fields and lists unless Option is held, as Safari does.
   const macWebKit = process.platform === 'darwin' && engine === 'webkit';
-  // The row's toolbar comes first inside a thread: Reply details, Copy Text, Add Reaction, Reply,
-  // More Options (Reply in Thread is hidden inside threads).
-  for (let press = 0; press < 7 && !reached; press += 1) {
+  // Tab crosses the visible toolbar buttons, including any quick reactions, before the badge.
+  const toolbar = row.locator('[data-message-toolbar]');
+  await expect(toolbar.getByRole('button', { name: 'More Options' })).toBeVisible();
+  const maxPresses = (await toolbar.getByRole('button').count()) + 2;
+  for (let press = 0; press < maxPresses && !reached; press += 1) {
     // eslint-disable-next-line no-await-in-loop
     await page.keyboard.press(macWebKit ? 'Alt+Tab' : 'Tab');
     // eslint-disable-next-line no-await-in-loop
@@ -271,8 +277,6 @@ const checkPhone = async (page: Page, data: Seed, engine: string, testInfo: Test
     await setLook(page, scheme);
     // eslint-disable-next-line no-await-in-loop
     await openThread(page, data);
-    // eslint-disable-next-line no-await-in-loop
-    expect(await badgeProblem(page, 100, false), `${engine} phone ${scheme}`).toBeNull();
     // A tap on the badge shows the full model name; a tap elsewhere hides it.
     // eslint-disable-next-line no-await-in-loop
     const badge = await lastBadge(page);

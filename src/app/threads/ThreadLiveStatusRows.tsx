@@ -18,6 +18,7 @@ import type { CrossRoomThreadIndexEntry } from './cross-room/crossRoomThreadInde
 import { getThreadSignalsReader, subscribeRoomSignals } from './cross-room/threadSignalsReader';
 import { useSnoozeNow } from './tags/useSnoozeNow';
 import { summarizeLoadedThreadCost, threadLiveStatusRows } from './threadLiveStatus';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 
 const NO_EVENTS: MatrixEvent[] = [];
 
@@ -93,12 +94,14 @@ export function ThreadLiveStatusRows({ room, entry }: ThreadLiveStatusRowsProps)
   const signals = getThreadSignalsReader(mx).read(room, entry, userId, Date.now());
   // Renders again once what the thread waits on lapses, such as an approval that expires.
   useSnoozeNow([signals.waitsUntil]);
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const cost = useMemo(() => {
     void entry;
     void roomChanges;
+    void trustVersion;
     const thread = room.getThread(threadId);
     return thread ? summarizeLoadedThreadCost(thread, userId) : undefined;
-  }, [entry, room, roomChanges, threadId, userId]);
+  }, [entry, room, roomChanges, threadId, trustVersion, userId]);
 
   const rows = threadLiveStatusRows(
     {

@@ -165,6 +165,7 @@
       "next": "More link previews"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Frequently used",
       "addCustomEmojiName": "Name",
       "cancel": "Cancel",
       "skinTone": "Skin tone",
@@ -248,7 +249,14 @@
     "textViewer": {
       "close": "Close"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML document"
+    },
+    "htmlViewer": {
+      "reload": "Reload",
+      "escaped": "The HTML preview tried to leave its sandbox and was stopped."
+    },
+    "attachmentViewer": {
       "viewMode": "View mode",
       "rendered": "Rendered",
       "raw": "Raw",
@@ -1148,6 +1156,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Pairing this Mac adds it alongside the computers already paired. They stay connected.",
+        "changedRetry": "The pairing changed. Check the paired computers list and try again.",
+        "cleanupUnconfirmed": "Access to this Mac was removed, but the agent did not confirm removal from its paired list.",
+        "empty": "No paired computers listed.",
+        "forget": "Forget",
+        "forgetHint": "Forgetting a computer removes it from this agent’s paired list without changing settings on that computer.",
+        "invalidName": "Use printable characters only (up to 128 characters). Names cannot start with \"pair:\".",
+        "loadFailed": "Could not load paired computers.",
+        "missingThisMac": "This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry so you can reconnect.",
+        "missingThisMacLastController": "This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry and clears saved local settings on this Mac.",
+        "name": "Computer name",
+        "noResponse": "No response from the agent about paired computers.",
+        "pairAnother": "Pair another Mac",
+        "pairAgain": "Pair this Mac again",
+        "rename": "Rename",
+        "thisMac": "This Mac",
+        "title": "Paired computers"
+      },
       "actions": {
         "allowFullAccess": "Allow Full Access",
         "cancel": "Cancel",
@@ -1249,6 +1276,7 @@
         "statusRuntimeMissing": "Runtime missing"
       },
       "consent": {
+        "sharedDisclosure": "An external operator runs this shared agent. Allow access only if you trust the operator.",
         "fullDisclosure": "{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.",
         "reconnectDescription": "This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.",
         "reconnectHeading": "Reconnect required for Full Access",

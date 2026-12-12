@@ -5,6 +5,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../../matrix/protocol/activeRunsContract';
+import { setKnownMindroomAgents } from '../../../matrix/protocol/agentTrustStore';
+import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../../matrix/protocol/scheduledTaskContract';
 import { threadBoardColumn } from '../../board/threadBoardColumns';
 import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
 import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
@@ -85,7 +87,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const setupRoom = async () => {
+const setupRoom = async (initialState: MatrixEvent[] = []) => {
   const client = createClient({
     baseUrl: 'http://localhost:1',
     userId: VIEWER,
@@ -115,6 +117,7 @@ const setupRoom = async () => {
     [
       makeState('m.room.member', AGENT, { membership: 'join' }),
       makeState('m.room.member', HUMAN, { membership: 'join' }),
+      ...initialState,
       root,
       reply,
     ],
@@ -153,6 +156,45 @@ const setupRoom = async () => {
 };
 
 describe('useCrossRoomThreadIndex active_runs', () => {
+  it('expires schedules and active runs that become visible after agent discovery', async () => {
+    const sender = '@custom:example.org';
+    const executeAt = START_TS + 10_000;
+    const { entryOf } = await setupRoom([
+      makeState('m.room.member', sender, { membership: 'join' }),
+      makeState(
+        MINDROOM_SCHEDULED_TASK_EVENT,
+        'task',
+        { status: 'pending', thread_id: '$root', execute_at: new Date(executeAt).toISOString() },
+        sender
+      ),
+      activeRuns([{ thread_id: '$root' }], { sender }),
+    ]);
+    const status = () => entryOf('$root')?.threadRecord.status;
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    try {
+      expect(status()).toMatchObject({ isStreaming: false, scheduledTaskCount: 0 });
+      act(() => setKnownMindroomAgents(VIEWER, new Set([sender])));
+      await advance(250);
+      expect(status()).toMatchObject({
+        isStreaming: true,
+        scheduledTaskCount: 1,
+        nextScheduledTs: executeAt,
+      });
+
+      // The schedule expires first, without any Matrix update or the active-run timer firing.
+      await advance(10_000);
+      expect(status()).toMatchObject({ isStreaming: true, scheduledTaskCount: 0 });
+      await advance(20_000);
+      expect(status()).toMatchObject({ isStreaming: false, scheduledTaskCount: 0 });
+    } finally {
+      act(() => setKnownMindroomAgents(VIEWER, new Set()));
+    }
+  });
+
   it('sets Working from active_runs only, clears on removal/expiry/redaction/leave, and never creates phantom entries', async () => {
     const { client, room, emitActiveRuns, entryOf } = await setupRoom();
 

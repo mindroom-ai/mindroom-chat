@@ -51,7 +51,11 @@ import {
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts, genuineReplyEventId, rowOwnsDate } from './timelineRowFold';
+import {
+  foldMountedTimelineRowContexts,
+  genuineReplyEventId,
+  rowOwnsDate,
+} from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
@@ -63,6 +67,7 @@ import {
   type SilentRunFold,
 } from './membershipFolds';
 import { SilentRunBreak } from './SilentRunAuditCard';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
 
@@ -87,7 +92,9 @@ export const useRoomRowEntries = (
   }
 ) => {
   const { room, timeline, setTimeline, showThreadRepliesInRoom: classic } = o;
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const { roomEntryCount, renderableEventEntries } = useMemo(() => {
+    void trustVersion; // A silent wake can enter or leave the visible rows when trust changes.
     const entries = getRenderableEventEntries(
       timeline.linkedTimelines,
       room,
@@ -127,6 +134,7 @@ export const useRoomRowEntries = (
     o.showHiddenEvents,
     room,
     timeline,
+    trustVersion,
   ]);
   const classicWindowRef = useRef<ClassicWindow>(undefined);
   const previousWindow = classic ? classicWindowRef.current : undefined;
@@ -735,7 +743,7 @@ export const renderTimelineTiles = (p: {
       })
     );
   };
-  const rowContexts = foldTimelineRowContexts({
+  const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
       .map((item) => item.index - leadingOffset),

@@ -1,3 +1,4 @@
+import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../cache/cacheProbe';
@@ -10,6 +11,8 @@ import {
   shouldAutoPaginateThreadBack,
   shouldPinThreadToBottomOnOpen,
 } from './threadRenderUtils';
+
+trustAgentsOfViewer('@viewer:example.org');
 
 const makeMessageEvent = (eventId: string, ts = 1) =>
   new MatrixEvent({

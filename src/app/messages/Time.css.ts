@@ -37,6 +37,8 @@ export const Fold = style({
 export const FoldText = style({
   overflow: 'hidden',
   minWidth: 0,
+  whiteSpace: 'nowrap',
+  overflowWrap: 'normal',
   opacity: 0,
   transition: transition(['opacity'], motion.duration.Slower),
   selectors: {

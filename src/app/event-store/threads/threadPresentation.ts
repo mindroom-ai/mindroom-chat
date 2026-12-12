@@ -180,7 +180,7 @@ export const resolveThreadPresentationSnapshot = ({
   memberDisplayNameCache,
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
   const viewerUserId = room.myUserId || undefined;
-  const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId);
+  const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);

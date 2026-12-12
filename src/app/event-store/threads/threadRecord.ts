@@ -43,6 +43,7 @@ import { RESOLVED_TAG, SNOOZED_TAG, type TagMetadata } from './threadTags';
 import { parseThreadSnooze } from './threadSnooze';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -183,7 +184,7 @@ export type ThreadRecordReuse = {
   pass?: symbol;
 };
 
-type RoomSources = readonly [listed: boolean, receiptVersion: number];
+type RoomSources = readonly [listed: boolean, receiptVersion: number, trustVersion: number];
 
 type ThreadRecordSources = {
   options: BuildThreadRecordOptions;
@@ -213,16 +214,17 @@ const recordSources = new WeakMap<ThreadRecord, ThreadRecordSources>();
 
 /**
  * What every record of a room reads that changes without an event of its thread: whether the
- * room's thread list is in (it decides whose reply count is used) and the receipt events a room
- * came to hold or lost (a receipt reads up to its event's time, or to when the server took it).
+ * room's thread list is in (it decides whose reply count is used), the receipt events the room
+ * holds, and which senders are trusted (which affects reply visibility and previews).
  */
 const getRoomSources = (room: Room): RoomSources => [
   roomThreadListIsListed(room),
   receiptEventsVersion(room),
+  getAgentTrustVersion(room.roomId),
 ];
 
 const sameRoomSources = (left: RoomSources, right: RoomSources): boolean =>
-  left[0] === right[0] && left[1] === right[1];
+  left[0] === right[0] && left[1] === right[1] && left[2] === right[2];
 
 /** The same value, or two lists or objects that hold the same values. */
 const sameOption = (left: unknown, right: unknown): boolean => {

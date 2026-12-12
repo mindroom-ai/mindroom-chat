@@ -1,4 +1,5 @@
 import React, { Fragment, useMemo } from 'react';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useTranslation } from 'react-i18next';
 import { MatrixEvent, type IEventWithRoomId, type Room } from 'matrix-js-sdk';
 import { Box, Text } from 'folds';
@@ -127,10 +128,11 @@ export function SearchResultBody({
   const authenticated = useMediaAuthentication();
   const mediaAutoLoad = useSettingValue(settingsAtom, 'mediaAutoLoad');
   const { event } = item;
-  const content = useMemo(
-    () => getSearchResultEffectiveContent(event) as Record<string, unknown>,
-    [event]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const content = useMemo(() => {
+    void trustVersion;
+    return getSearchResultEffectiveContent(event);
+  }, [event, trustVersion]);
   const preview = useMemo(
     () => getSearchResultPreviewText(event, highlights, t, content),
     [event, highlights, t, content]

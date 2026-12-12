@@ -10,8 +10,8 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { isMindroomAgentUserIdForViewer } from '../protocol/agentIdentity';
-import { isAgentTrustStateEvent, roomTrustedAgents } from '../protocol/agentRoomState';
+import { isTrustedMindroomAgent, subscribeRoomAgentTrust } from '../protocol/agentTrustStore';
+import { isAgentTrustStateEvent } from '../protocol/roomAgentTrust';
 import {
   createExpiryTimer,
   MINDROOM_ACTIVE_RUNS_EVENT,
@@ -63,9 +63,8 @@ export const useRoomActiveRuns = (room: Room | null): RoomActiveRuns => {
     };
     const onMember = (_e: MatrixEvent, _s: RoomState, m: RoomMember) => {
       if (
-        isMindroomAgentUserIdForViewer(m.userId, room.myUserId) ||
-        valueRef.current.runs.some((run) => run.agentId === m.userId) ||
-        roomTrustedAgents(room).has(m.userId)
+        isTrustedMindroomAgent(m.userId, room.myUserId, room) ||
+        valueRef.current.runs.some((run) => run.agentId === m.userId)
       )
         sync();
     };
@@ -80,8 +79,10 @@ export const useRoomActiveRuns = (room: Room | null): RoomActiveRuns => {
     room.on(RoomStateEvent.Members, onMember);
     room.on(RoomEvent.CurrentStateUpdated, sync);
     room.on(RoomEvent.Redaction, sync);
+    const unsubscribeTrust = subscribeRoomAgentTrust(room.roomId, sync, room.client);
     sync();
     return () => {
+      unsubscribeTrust();
       expiryTimer.clear();
       if (awaitingServer) room.client.removeListener(ClientEvent.Sync, onSync);
       room.removeListener(RoomStateEvent.Events, onState);

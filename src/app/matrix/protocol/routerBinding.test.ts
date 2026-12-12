@@ -1,6 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
-import { boundRoomRoster, trustedRoomAccountIds, trustedRouterUserId } from './routerBinding';
+import { readBoundRoomAccounts, trustedRoomAccountIds, trustedRouterUserId } from './routerBinding';
 
 const ROUTER = '@mindroom_router:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -39,6 +39,13 @@ describe('trustedRouterUserId', () => {
         new Set([ROUTER])
       )
     ).toBeUndefined();
+  });
+
+  it('distinguishes a missing power-levels event from one with empty content', () => {
+    const event = binding({ user_id: ROUTER });
+    const creators = new Set([ROUTER]);
+    expect(trustedRouterUserId(event, undefined, creators)).toBeUndefined();
+    expect(trustedRouterUserId(event, {}, creators)).toBe(ROUTER);
   });
 
   it('names none without a binding', () => {
@@ -96,7 +103,7 @@ describe('trustedRoomAccountIds', () => {
   const trusted = (
     event?: MatrixEvent,
     { joined = new Set([AGENT]), ignored = new Set<string>() } = {}
-  ) => trustedRoomAccountIds(ROUTER, boundRoomRoster(ROUTER, event), joined, ignored);
+  ) => trustedRoomAccountIds(ROUTER, readBoundRoomAccounts(ROUTER, event).roster, joined, ignored);
 
   it('trusts the legacy binding without a roster', () => {
     expect(trusted()).toEqual(new Set([ROUTER]));
@@ -125,7 +132,12 @@ describe('trustedRoomAccountIds', () => {
     (event) => {
       const bound = trustedRouterUserId(event, { state_default: 0, users_default: 0 });
       expect(
-        trustedRoomAccountIds(bound, boundRoomRoster(bound, roster()), new Set([AGENT]), new Set())
+        trustedRoomAccountIds(
+          bound,
+          readBoundRoomAccounts(bound, roster()).roster,
+          new Set([AGENT]),
+          new Set()
+        )
       ).toEqual(new Set());
     }
   );
@@ -147,7 +159,7 @@ describe('trustedRouterUserId with levels the parser drops', () => {
     ["the router's level", { users: { [ROUTER]: '100' } }],
   ])('names none when %s is not a number', (_case, raw) => {
     expect(
-      trustedRouterUserId(binding({ user_id: ROUTER }), ROUTER_AT_50, new Set(), {
+      trustedRouterUserId(binding({ user_id: ROUTER }), {
         users: { [ROUTER]: 50 },
         ...raw,
       })
@@ -156,7 +168,7 @@ describe('trustedRouterUserId with levels the parser drops', () => {
 
   it('names the router when every level it reads is a number', () => {
     expect(
-      trustedRouterUserId(binding({ user_id: ROUTER }), ROUTER_AT_50, new Set(), {
+      trustedRouterUserId(binding({ user_id: ROUTER }), {
         users_default: 0,
         users: { [ROUTER]: 50, '@sam:example.org': 'odd' },
       })

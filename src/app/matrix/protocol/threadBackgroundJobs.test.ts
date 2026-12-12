@@ -142,3 +142,46 @@ it('reuses the room join until trusted state or agent membership changes', async
   events = [event('running', '@impostor:example.org')];
   expect(roomThreadBackgroundJobs(room).size).toBe(0);
 });
+
+it('indexes discovered custom-agent jobs only while the sender is joined and trusted', async () => {
+  const { MatrixEvent } = await import('matrix-js-sdk');
+  const { setKnownMindroomAgents } = await import('./agentTrustStore');
+  const { roomThreadBackgroundJobs } = await import('./threadBackgroundJobs');
+  const viewer = '@reader:example.org';
+  const sender = '@builder:example.org';
+  const event = new MatrixEvent({
+    type: 'io.mindroom.background_jobs',
+    state_key: sender,
+    sender,
+    content: {
+      jobs: [
+        {
+          job_id: 'job',
+          kind: 'tool',
+          tool: 'shell',
+          status: 'awaiting_approval',
+          thread_id: '$root',
+          started_at: '2026-11-15T00:00:00Z',
+        },
+      ],
+    },
+  });
+  let membership = 'join';
+  const room = {
+    myUserId: viewer,
+    currentState: { getStateEvents: () => [event] },
+    getMember: () => ({ membership }),
+  } as unknown as import('matrix-js-sdk').Room;
+  try {
+    expect(roomThreadBackgroundJobs(room).size).toBe(0);
+    setKnownMindroomAgents(viewer, new Set([sender]));
+    expect(roomThreadBackgroundJobs(room).get('$root')?.hasBackgroundApproval).toBe(true);
+    membership = 'leave';
+    expect(roomThreadBackgroundJobs(room).size).toBe(0);
+    membership = 'join';
+    setKnownMindroomAgents(viewer, new Set());
+    expect(roomThreadBackgroundJobs(room).size).toBe(0);
+  } finally {
+    setKnownMindroomAgents(viewer, new Set());
+  }
+});

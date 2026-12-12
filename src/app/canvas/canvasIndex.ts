@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ClientEvent,
   Direction,
@@ -13,7 +13,8 @@ import {
 import { createSessionId } from '../matrix/session/sessions';
 import { isRecord } from '../lib/isRecord';
 import { isEventOrderedAfter } from '../matrix/room';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { isTrustedMindroomAgent, subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
 import {
   CHAT_UI_ACTION_KEY,
   readCanvasEdit,
@@ -23,7 +24,6 @@ import {
 import {
   type CanvasListEntry,
   forgetCanvas,
-  hasCanvases,
   isComputerShown,
   listCanvases,
   recordCanvas,
@@ -36,6 +36,10 @@ import { matchesEnum } from '../lib/matchesEnum';
 
 export const canvasSessionId = (mx: MatrixClient): string =>
   createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+
+// Keep the local record when trust is lost: the event may no longer be loaded when trust returns.
+export const isTrustedCanvasEntry = (mx: MatrixClient, entry: CanvasListEntry): boolean =>
+  isTrustedMindroomAgent(entry.agentUserId, mx.getSafeUserId(), mx.getRoom?.(entry.roomId));
 
 /**
  * Lists a canvas this user can open, applies an update of a listed one, forgets a deleted one, or
@@ -54,7 +58,11 @@ export const recordCanvasEvent = (
   // A deleted encrypted event has lost its decrypted type, also by the time its deletion arrives.
   const maybeCanvas = (deleted: MatrixEvent) =>
     (matchesEnum(deleted.getType(), EventType.RoomMessage) || deleted.isEncrypted()) &&
-    isMindroomAgentUserIdForViewer(deleted.getSender() ?? '', mx.getSafeUserId());
+    isTrustedMindroomAgent(
+      deleted.getSender(),
+      mx.getSafeUserId(),
+      mx.getRoom(deleted.getRoomId())
+    );
   // A canvas can also turn up already deleted, in history loaded after a missed deletion.
   if (event.isRedacted()) return maybeCanvas(event) ? forgetDeleted(mx, eventId) : undefined;
   if (event.isRedaction()) {
@@ -73,6 +81,7 @@ export const recordCanvasEvent = (
     }
     // The panel's rule for an update, held against the authority the listed request carries.
     return recordCanvasUpdate(canvasSessionId(mx), relation.event_id, event.getTs(), (known) => {
+      if (!isTrustedCanvasEntry(mx, known)) return undefined;
       const version = readCanvasEdit(event, known.agentUserId, {
         version: 1,
         action: 'show_canvas',
@@ -141,7 +150,8 @@ const forgetDeleted = async (mx: MatrixClient, deletedId: string): Promise<void>
  */
 export const watchCanvasIndex = <T>(
   read: () => Promise<T>,
-  onValue: (value: T) => void
+  onValue: (value: T) => void,
+  trustClient?: MatrixClient
 ): (() => void) => {
   let alive = true;
   let timer: number | undefined;
@@ -154,14 +164,17 @@ export const watchCanvasIndex = <T>(
     );
   };
   load();
-  const unsubscribe = subscribeCanvasList(() => {
+  const schedule = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(load, 100);
-  });
+  };
+  const unsubscribe = subscribeCanvasList(schedule);
+  const stopTrust = trustClient ? subscribeAgentTrust(schedule, trustClient) : undefined;
   return () => {
     alive = false;
     window.clearTimeout(timer);
     unsubscribe();
+    stopTrust?.();
   };
 };
 
@@ -226,7 +239,7 @@ export function useConversationCanvases(
   roomId: string,
   threadId: string | undefined
 ): CanvasListEntry[] {
-  return useConversationIndex(
+  const entries = useConversationIndex(
     mx,
     roomId,
     threadId,
@@ -234,6 +247,11 @@ export function useConversationCanvases(
     sameCanvases,
     NO_CANVASES
   );
+  const trustVersion = useAgentTrustVersion(roomId);
+  return useMemo(() => {
+    void trustVersion;
+    return entries.length ? entries.filter((entry) => isTrustedCanvasEntry(mx, entry)) : entries;
+  }, [entries, mx, trustVersion]);
 }
 
 const readComputerShown = (sessionId: string, roomId: string, threadId: string | undefined) =>
@@ -261,16 +279,19 @@ export function useHasListedCanvases(mx: MatrixClient): boolean {
     () =>
       watchCanvasIndex(
         async () => {
-          const value = await hasCanvases(sessionId);
+          const value = (await listCanvases(sessionId)).some((entry) =>
+            isTrustedCanvasEntry(mx, entry)
+          );
           listedBySession.set(sessionId, value);
           return value;
         },
         (value) =>
           setListed((held) =>
             held?.sessionId === sessionId && held.value === value ? held : { sessionId, value }
-          )
+          ),
+        mx
       ),
-    [sessionId]
+    [mx, sessionId]
   );
   return listed?.sessionId === sessionId ? listed.value : (listedBySession.get(sessionId) ?? false);
 }
@@ -285,11 +306,34 @@ export function useCanvasIndexRecorder(mx: MatrixClient, enabled: boolean): void
     const onEvent = (event: MatrixEvent) => {
       recordCanvasEvent(mx, event)?.catch(() => undefined);
     };
-    // Canvases loaded before this started (the cached sync) are in the timelines already.
-    mx.getRooms().forEach((room) => {
-      room.getLiveTimeline().getEvents().forEach(onEvent);
-      room.getThreads().forEach((thread) => thread.events.forEach(onEvent));
-    });
+    const replayRoom = (room: Room, record: (event: MatrixEvent) => void) => {
+      room.getLiveTimeline().getEvents().forEach(record);
+      room.getThreads().forEach((thread) => thread.events.forEach(record));
+    };
+    mx.getRooms().forEach((room) => replayRoom(room, onEvent));
+    // Trust changes can make a cached canvas eligible, but cannot validate a detached redaction.
+    const replayForTrust = (room: Room) =>
+      replayRoom(room, (event) => {
+        if (!event.isRedaction()) onEvent(event);
+      });
+    const changedRooms = new Set<string>();
+    let replayAll = false;
+    let replayTimer: ReturnType<typeof setTimeout> | undefined;
+    const stopTrust = subscribeAgentTrust((roomId) => {
+      if (roomId) changedRooms.add(roomId);
+      else replayAll = true;
+      replayTimer ??= setTimeout(() => {
+        replayTimer = undefined;
+        if (replayAll) mx.getRooms().forEach(replayForTrust);
+        else
+          for (const id of changedRooms) {
+            const room = mx.getRoom(id);
+            if (room) replayForTrust(room);
+          }
+        changedRooms.clear();
+        replayAll = false;
+      }, 0);
+    }, mx);
     // Sync reports every event, also one about a canvas whose thread is not loaded, which no
     // timeline takes; timelines add the events loaded later (history, threads opened).
     mx.on(ClientEvent.Event, onEvent);
@@ -297,6 +341,8 @@ export function useCanvasIndexRecorder(mx: MatrixClient, enabled: boolean): void
     mx.on(MatrixEventEvent.Decrypted, onEvent);
     mx.on(MatrixEventEvent.Replaced, onEvent);
     return () => {
+      stopTrust();
+      clearTimeout(replayTimer);
       mx.off(ClientEvent.Event, onEvent);
       mx.off(RoomEvent.Timeline, onEvent);
       mx.off(MatrixEventEvent.Decrypted, onEvent);

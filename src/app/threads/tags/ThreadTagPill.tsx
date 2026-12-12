@@ -3,28 +3,34 @@ import { useTranslation } from 'react-i18next';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { tagColor, TAG_TEXT_COLOR } from './threadTagColor';
+import { CardTag, TAG_DOT_COLOR } from './ThreadTagPill.css';
 
 export interface ThreadTagPillProps {
   name: string;
   label?: React.ReactNode;
+  variant?: 'pill' | 'card';
   onRemove?: () => void; // undefined = read-only (no x button)
   /** The ✕ waits for another tag save: it stays, keeps a focus it has, and does nothing. */
   removeBusy?: boolean;
 }
 
-const pillStyle: React.CSSProperties = {
+const tagStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
-  gap: '0.2rem',
-  fontSize: '0.65rem',
   fontWeight: 500,
-  padding: '0.1rem 0.4rem',
-  borderRadius: '0.5rem',
   maxWidth: '8rem',
-  color: TAG_TEXT_COLOR,
   lineHeight: 1.4,
   whiteSpace: 'nowrap',
   verticalAlign: 'middle',
+};
+
+const pillStyle: React.CSSProperties = {
+  ...tagStyle,
+  gap: '0.2rem',
+  fontSize: '0.65rem',
+  padding: '0.1rem 0.4rem',
+  borderRadius: '0.5rem',
+  color: TAG_TEXT_COLOR,
 };
 
 const labelStyle: React.CSSProperties = {
@@ -45,13 +51,24 @@ const removeButtonStyle: React.CSSProperties = {
   alignItems: 'center',
 };
 
-export function ThreadTagPill({ name, label, onRemove, removeBusy = false }: ThreadTagPillProps) {
+export function ThreadTagPill({
+  name,
+  label,
+  variant = 'pill',
+  onRemove,
+  removeBusy = false,
+}: ThreadTagPillProps) {
   const { t } = useTranslation();
+  const swatch = tagColor(name);
+  const onCard = variant === 'card';
+  const style = onCard
+    ? ({ ...tagStyle, [TAG_DOT_COLOR]: swatch } as React.CSSProperties)
+    : { ...pillStyle, backgroundColor: swatch };
   return (
     <span
-      style={{ ...pillStyle, backgroundColor: tagColor(name) }}
+      style={style}
       title={name}
-      className="thread-tag-pill"
+      className={onCard ? `thread-tag-pill ${CardTag}` : 'thread-tag-pill'}
     >
       <span style={labelStyle} dir="auto">
         {label ?? name}

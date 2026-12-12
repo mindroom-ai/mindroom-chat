@@ -9,8 +9,8 @@ import { activeAccountButton } from '../helpers/auth';
 import { createPrivateRoom, joinRoom, loginToMatrix, sendRoomMessage } from '../helpers/matrix';
 
 // The hover toolbar of a message is a compact bordered glass pill of quiet icon buttons: every
-// button 26 px square and transparent until hovered, 2 px apart, inside an even 2 px of padding
-// and the pill's 1 px rim, with corners concentric to the buttons'. It sits 16 px from the end
+// button 26 px square and transparent until hovered, with 2 px gaps between buttons and dividers,
+// inside an even 2 px of padding and the pill's 1 px rim. It sits 16 px from the end
 // and straddles the top edge: -10 px on Modern headered rows, -14 px on collapsed follow-ups. Set
 // MESSAGE_TOOLBAR_SHOTS=<directory> to also save close crops at rest and with a button hovered,
 // in dark and light themes.
@@ -46,12 +46,12 @@ const toolbarGeometry = (row: Locator) =>
       height: rect.height,
     });
     const pillRect = pill.getBoundingClientRect();
-    const buttons = Array.from(bar.querySelectorAll('button')).map((button) => {
+    const buttons = Array.from(bar.querySelectorAll('button')).flatMap((button) => {
       const rect = button.getBoundingClientRect();
-      const svg = button.querySelector('svg')!;
-      // The drawn glyph, not the 24 unit box around it.
-      const corners = Array.from(svg.querySelectorAll('path, rect')).flatMap((shape) => {
-        const graphic = shape as SVGGraphicsElement;
+      if (!rect.width) return [];
+      // For SVG icons, measure the drawn glyph, not the 24 unit box around it.
+      const shapes = button.querySelectorAll<SVGGraphicsElement>('svg path, svg rect');
+      const corners = Array.from(shapes).flatMap((graphic) => {
         const local = graphic.getBBox();
         const ctm = graphic.getScreenCTM()!;
         return [
@@ -62,22 +62,42 @@ const toolbarGeometry = (row: Locator) =>
       const xs = corners.map((point) => point.x);
       const ys = corners.map((point) => point.y);
       const style = getComputedStyle(button);
-      return {
-        label: button.getAttribute('aria-label'),
-        box: box(rect),
-        radius: Number.parseFloat(style.borderTopLeftRadius),
-        background: style.backgroundColor,
-        outline: style.outlineStyle,
-        // How far the glyph's centre sits from the button's, in pixels.
-        inkOffset: {
-          x: (Math.min(...xs) + Math.max(...xs)) / 2 - (rect.left + rect.width / 2),
-          y: (Math.min(...ys) + Math.max(...ys)) / 2 - (rect.top + rect.height / 2),
+      return [
+        {
+          label: button.getAttribute('aria-label'),
+          box: box(rect),
+          radius: Number.parseFloat(style.borderTopLeftRadius),
+          background: style.backgroundColor,
+          outline: style.outlineStyle,
+          // Emoji buttons have no SVG ink to measure. Their button boxes still count.
+          inkOffset: corners.length
+            ? {
+                x: (Math.min(...xs) + Math.max(...xs)) / 2 - (rect.left + rect.width / 2),
+                y: (Math.min(...ys) + Math.max(...ys)) / 2 - (rect.top + rect.height / 2),
+              }
+            : undefined,
         },
-      };
+      ];
     });
     const pillStyle = getComputedStyle(pill);
     // Left to right on screen, which right-to-left layouts reverse.
-    const onScreen = buttons.map((b) => b.box).sort((a, b) => a.left - b.left);
+    const dividers = Array.from(
+      bar.querySelectorAll(
+        ':scope > span[aria-hidden="true"], :scope > div > span[aria-hidden="true"]'
+      )
+    ).flatMap((divider) => {
+      const rect = divider.getBoundingClientRect();
+      if (!rect.width) return [];
+      const style = getComputedStyle(divider);
+      // The divider's margins are part of its slot, not part of the 2 px flex gaps.
+      return [
+        {
+          left: rect.left - Number.parseFloat(style.marginLeft),
+          right: rect.right + Number.parseFloat(style.marginRight),
+        },
+      ];
+    });
+    const onScreen = [...buttons.map((b) => b.box), ...dividers].sort((a, b) => a.left - b.left);
     const first = onScreen[0]!;
     const last = onScreen[onScreen.length - 1]!;
     const toggle = document.querySelector('[data-timeline-overlay] button');
@@ -98,6 +118,7 @@ const toolbarGeometry = (row: Locator) =>
       },
       gaps: onScreen.slice(1).map((b, i) => b.left - onScreen[i]!.right),
       buttons,
+      dividerCount: dividers.length,
       row: box(rowElement.getBoundingClientRect()),
       toggle: toggle ? box(toggle.getBoundingClientRect()) : undefined,
       sender: sender ? box(sender.getBoundingClientRect()) : undefined,
@@ -216,17 +237,30 @@ test.describe('message hover toolbar', () => {
     await expect(reaction).toBeVisible();
     const plain = await toolbarGeometry(plainRow);
     expectBalanced(plain);
-    expect(plain.buttons[0]?.label).toBe('Copy Text');
+    expect(
+      plain.buttons.map((button) => (button.inkOffset ? button.label : 'quick reaction'))
+    ).toEqual([
+      'quick reaction',
+      'quick reaction',
+      'quick reaction',
+      'Add Reaction',
+      'Copy Text',
+      'Reply',
+      'Edit Message',
+      'More Options',
+    ]);
+    expect(plain.dividerCount).toBe(1);
     expect(plain.pill.right).toBeCloseTo(plain.row.right - ROW_INSET_END, 1);
     expect(plain.row.top - plain.pill.top).toBeCloseTo(14, 1);
     // The buttons have no tile of their own while the pointer rests on the message.
     expect(plain.buttons.map((b) => b.background)).toEqual(plain.buttons.map(() => TRANSPARENT));
-    // Every glyph's centre is within 0.75 px of its button's; the reply arrow sits on it.
+    // Every SVG glyph's centre is within 0.75 px of its button's; the reply arrow sits on it.
     for (const { inkOffset } of plain.buttons) {
+      if (!inkOffset) continue;
       expect(Math.abs(inkOffset.x)).toBeLessThanOrEqual(0.76);
       expect(Math.abs(inkOffset.y)).toBeLessThanOrEqual(0.76);
     }
-    const replyInk = plain.buttons.find((b) => b.label === 'Reply')!.inkOffset;
+    const replyInk = plain.buttons.find((b) => b.label === 'Reply')!.inkOffset!;
     expect(Math.abs(replyInk.y)).toBeLessThan(0.1);
 
     // Hovering one button tints it alone, and its tooltip names it.
@@ -241,6 +275,8 @@ test.describe('message hover toolbar', () => {
 
     // Keyboard focus shows the ring and the same tint.
     await reaction.focus();
+    await page.keyboard.press('Tab');
+    await expect(plainRow.getByRole('button', { name: 'Copy Text', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     const reply = plainRow.getByRole('button', { name: 'Reply', exact: true });
     await expect(reply).toBeFocused();
@@ -294,7 +330,7 @@ test.describe('message hover toolbar', () => {
     const rtl = await toolbarGeometry(plainRow);
     expectBalanced(rtl);
     expect(rtl.pill.left).toBeCloseTo(rtl.row.left + ROW_INSET_END, 1);
-    const rtlReply = rtl.buttons.find((b) => b.label === 'Reply')!.inkOffset;
+    const rtlReply = rtl.buttons.find((b) => b.label === 'Reply')!.inkOffset!;
     expect(rtlReply.x).toBeCloseTo(-replyInk.x, 1);
     expect(Math.abs(rtlReply.y)).toBeLessThan(0.1);
     await page.evaluate(() => document.documentElement.setAttribute('dir', 'ltr'));

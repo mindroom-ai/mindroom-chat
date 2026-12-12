@@ -15,13 +15,22 @@ import {
   getSyncedReplyPhase,
   hasSyncedStreamEnded,
 } from '../../matrix/client/syncedEdits';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { LIVE_FRAME_EVENT_TYPE, parseLiveFrame } from '../../matrix/protocol/liveFrame';
 import { isEventOrderedAfter } from '../../matrix/room';
 import { getLiveReplyStore, type LiveReplyStore } from './liveReplyStore';
 
 /** The patched SDK keeps decryption failures with this id prefix out of its key retries. */
 export const SYNTHETIC_EVENT_ID_PREFIX = '$io.mindroom.live.';
+
+export const subscribeLiveFrameTrust = (
+  mx: MatrixClient,
+  prune: (roomId: string | undefined, trusts: (sender: string, id: string) => boolean) => void
+): (() => void) =>
+  subscribeAgentTrust((roomId) => {
+    const viewer = mx.getUserId();
+    prune(roomId, (sender, id) => isTrustedMindroomAgent(sender, viewer, mx.getRoom(id)));
+  }, mx);
 
 /**
  * Hands the content of each `eventType` frame the client syncs to `receive` until the returned
@@ -66,7 +75,8 @@ export const bindLiveFrames = (
     const sender = event.getSender();
     const room = roomId ? mx.getRoom(roomId) : null;
     if (!roomId || !sender || !room) return;
-    if (!isMindroomAgentUserIdForViewer(sender, mx.getUserId() ?? undefined)) return;
+    const trusted = () => isTrustedMindroomAgent(sender, mx.getUserId(), room);
+    if (!trusted()) return;
     const content = event.getContent();
     const encrypted = room.hasEncryptionStateEvent();
     // An encrypted room accepts only encrypted frames.
@@ -77,7 +87,7 @@ export const bindLiveFrames = (
         const frameContent = encrypted
           ? await decryptFrame(roomId, sender, content.encrypted, ts)
           : content;
-        if (bound && frameContent !== undefined) receive(roomId, sender, frameContent);
+        if (bound && frameContent !== undefined && trusted()) receive(roomId, sender, frameContent);
       })
       // A frame that cannot be read is lost like any other; the queue must keep going.
       .catch(() => undefined);
@@ -175,7 +185,11 @@ export const bindLiveReplyFrames = (
       store.ingest(roomId, sender, frame, Date.now());
     }
   );
+  const stopTrust = subscribeLiveFrameTrust(mx, (roomId, trusts) =>
+    store.pruneUntrusted(roomId, trusts)
+  );
   return () => {
+    stopTrust();
     unbind();
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onDurableEvent);

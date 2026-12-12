@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { PopOut } from '../../ui/directional';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import {
   useCloseUserRoomProfile,
   useUserRoomProfileState,
@@ -13,7 +14,7 @@ import { Menu } from '../../ui/glass/GlassPrimitives';
 import { floatingCardSurface } from '../../ui/glass/Surface.css';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { ProfileCard, useProfileName } from './UserRoomProfile';
 
 // Escape (which goes no further than the card) and clicks outside end the trap and the card; a
@@ -37,11 +38,12 @@ function OpenProfile({
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const me = useMatrixClient().getUserId() ?? undefined;
+  const me = useMatrixClient().getUserId();
+  useAgentTrustVersion(room.roomId);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const read = useProfileName(room, open.userId);
   const { name } = read;
-  const agent = open.userId !== me && isMindroomAgentUserIdForViewer(open.userId, me);
+  const agent = open.userId !== me && isTrustedMindroomAgent(open.userId, me, room);
   const card = (titled: boolean) => (
     <ProfileCard room={room} userId={open.userId} onDone={close} titled={titled} {...read} />
   );

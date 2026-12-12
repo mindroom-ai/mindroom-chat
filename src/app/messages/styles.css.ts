@@ -10,6 +10,8 @@ export const MessageBase = style({
   outline: 'none',
 });
 
+const senderTargetPx = 44;
+
 /**
  * Tight wrapper around the sender name and timestamp at the start of the header row so hover
  * toolbar placement measures only the occupied header width. The sender button reserves its touch
@@ -22,11 +24,23 @@ export const SenderLine = style({
 globalStyle(`${SenderLine} button`, {
   '@media': {
     '(pointer: coarse)': {
-      minBlockSize: 44,
-      minInlineSize: 44,
+      minBlockSize: senderTargetPx,
+      minInlineSize: senderTargetPx,
       alignItems: 'center',
     },
   },
+});
+
+/** Reserve touch targets when timing unfolds, without squeezing a short, fitted header. */
+export const ReadingTime = style({
+  maxInlineSize: `max(80px, calc(100% - ${2 * senderTargetPx}px - 2 * ${config.space.S200}))`,
+});
+globalStyle(`${ReadingTime} time`, {
+  maxInlineSize: '100%',
+  minInlineSize: 0,
+  whiteSpace: 'normal',
+  flexWrap: 'wrap',
+  overflowWrap: 'anywhere',
 });
 
 /** Subtle compact timestamp in the empty avatar column of a hovered follow-up row. */
@@ -114,6 +128,7 @@ export const MessageOptionsBase = style([
   {
     zIndex: 1,
     position: 'absolute',
+    inlineSize: 'max-content',
     insetBlockStart: toRem(-10),
     insetInlineEnd: config.space.S400,
     '@media': {
@@ -135,9 +150,8 @@ export const MessageOptionsBaseCollapsed = style({
 });
 
 /**
- * Bubble and Compact rows keep the pill floating cleanly above the row (6 px into the top padding,
- * matching main's -36 px for the old 42 px pill) so own bubbles, own avatars, and narrow Compact
- * sender timestamps stay unobstructed.
+ * Phone reading, Bubble and Compact rows keep the pill above their header and content rather
+ * than trying to fit it beside the sender and time.
  */
 export const MessageOptionsBaseAbove = style({
   insetBlockStart: toRem(-26),
@@ -167,7 +181,7 @@ export const MessageOptionsBar = style([
 ]);
 
 /** The row of buttons and optional separator inside the pill. */
-export const MessageOptionsRow = style({ gap: toRem(2), alignItems: 'center' });
+export const MessageOptionsRow = style({ gap: compactToolbarPadding, alignItems: 'center' });
 
 /**
  * A compact 26 px square button inside the message hover toolbar: transparent at rest so the pill
@@ -223,6 +237,12 @@ export const MessageToolbarTime = style({
   paddingInline: config.space.S100,
 });
 
+/** A phone follow-up's time is in its menu, not competing with the toolbar actions for space. */
+export const MessageMenuTime = style({
+  padding: `${config.space.S100} ${config.space.S200}`,
+  fontVariantNumeric: 'tabular-nums',
+});
+
 /** Hairline vertical divider between sections of the message toolbar. */
 export const MessageToolbarSeparator = style({
   inlineSize: config.borderWidth.B300,
@@ -276,11 +296,33 @@ export const MessageOptionsButton = style([
  */
 export const MessageOptionsReplyIcon = style({ translate: '0 calc(-100% / 24)' });
 
-/** A quick-reaction emoji in the message menu; emoji read better a little larger than text. */
-export const MessageQuickReaction = style({
-  lineHeight: 1,
-  minInlineSize: toRem(32),
+/** A quick-reaction button in the message menu. */
+export const MessageQuickReaction = style({ minInlineSize: toRem(32) });
+export const MessageQuickReactionGlyph = style({
   fontSize: toRem(18),
+  lineHeight: 1,
+  maxInlineSize: '100%',
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+});
+export const MessageQuickReactionImage = style({
+  inlineSize: toRem(18),
+  blockSize: toRem(18),
+  objectFit: 'contain',
+});
+export const MessageToolbarQuickReactionStrip = style({
+  alignItems: 'center',
+  gap: compactToolbarPadding,
+  selectors: { '&:not([hidden])': { display: 'flex' } },
+  '@media': {
+    '(hover: none), (pointer: coarse)': { selectors: { '&&': { display: 'none' } } },
+  },
+});
+
+export const MessageToolbarQuickReaction = style({
+  selectors: {
+    '&&[aria-pressed="true"]': { backgroundColor: color.SurfaceVariant.ContainerHover },
+  },
 });
 
 /**

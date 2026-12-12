@@ -47,13 +47,14 @@ const setup = () => {
   });
   const room = {
     roomId: '!room:test',
+    myUserId: '@me:test',
     getThread: () => undefined,
     getEventForTxnId: () => undefined,
     findEventById: (id: string) => (id === '$root' ? root : undefined),
     getMember: (id: string) =>
       id === '@mindroom_helper:test' ? { membership: 'join' } : undefined,
     getMyMembership: () => 'join',
-    currentState: { maySendEvent: () => true },
+    currentState: { getStateEvents: () => [], maySendEvent: () => true },
   } as unknown as Room;
   const sendMessage = vi.fn().mockResolvedValue({ event_id: '$summary' });
   const mx = {

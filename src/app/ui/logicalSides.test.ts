@@ -1,10 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { syntaxOnlyEslint } from '../../test/syntaxOnlyEslint';
 
 // The ESLint rule of eslint.config.mjs that keeps physical sides (left, right) out of the styles of
 // src, so the interface mirrors in right-to-left languages. Made-up paths get the rule by pattern.
-const eslint = new ESLint({ cwd: fileURLToPath(new URL('../../../', import.meta.url)) });
+const eslint = syntaxOnlyEslint(fileURLToPath(new URL('../../../', import.meta.url)));
 const STYLE_FILE = 'src/app/ui/Example.css.ts';
 const COMPONENT = 'src/app/ui/Example.tsx';
 
@@ -18,8 +18,7 @@ const styleFile = (body: string) =>
   `import { globalStyle, style } from '@vanilla-extract/css';\n\nconst a = '1px';\nconst b = '2px';\nconst c = '3px';\nconst d = '4px';\nconst withMargin = (inset: string) => \`calc(\${inset} + 4px)\`;\n${body}\n`;
 
 describe('logical sides in styles', () => {
-  // Loading the flat config (parser, TypeScript, plugins) takes several seconds on the first call,
-  // which can pass Vitest's 5 s default under a full-suite run.
+  // Warm up the flat config and plugins separately from the lint probes.
   beforeAll(async () => {
     await eslint.calculateConfigForFile(STYLE_FILE);
   }, 30_000);
@@ -125,8 +124,6 @@ describe('logical sides in styles', () => {
     expect(await physicalSides(source, COMPONENT)).toEqual([]);
   });
 
-  // ESLint's first type-aware run builds the program: up to 10.8 s in a full run on gce (6.2 s
-  // alone), so three times that instead of Vitest's 5 s default.
   it('holds the glass styles to the rule too', async () => {
     expect(
       await physicalSides(
@@ -134,7 +131,7 @@ describe('logical sides in styles', () => {
         'src/app/ui/glass/Surface.css.ts'
       )
     ).toEqual([expect.objectContaining({ ruleId: 'no-restricted-syntax', severity: 2 })]);
-  }, 33_000);
+  });
 
   it.each(['src/app/ui/Example.test.ts', 'src/app/ui/__tests__/Example.css.ts'])(
     'leaves tests alone: %s',

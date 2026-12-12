@@ -1,5 +1,5 @@
 import { KnownMembership, type Room, type RoomMember } from 'matrix-js-sdk';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { hasVoiceCallsPresence } from './agentCall';
 
 export type AgentCallCandidate = { userId: string; displayName: string };
@@ -8,13 +8,14 @@ export type AgentCallCandidate = { userId: string; displayName: string };
 export const getAgentCallCandidates = (
   members: RoomMember[],
   viewerUserId: string | undefined,
-  presenceStatusFor: (userId: string) => string | undefined
+  presenceStatusFor: (userId: string) => string | undefined,
+  room?: Room
 ): AgentCallCandidate[] =>
   members
     .filter(
       (member) =>
         member.membership === KnownMembership.Join &&
-        isMindroomAgentUserIdForViewer(member.userId, viewerUserId) &&
+        isTrustedMindroomResponder(member.userId, viewerUserId, room) &&
         hasVoiceCallsPresence(presenceStatusFor(member.userId))
     )
     .map((member) => ({ userId: member.userId, displayName: member.name }))

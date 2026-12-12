@@ -1,7 +1,7 @@
 import { ReceiptType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isSeenThreadRoot } from './seenThreadRoots';
 import { isUnmarkedNotice } from './protocol/conversationNotice';
-import { hasActiveMindroomAgent } from './protocol/agentIdentity';
+import { hasActiveRoomMindroomAgent } from './protocol/agentTrustStore';
 import { contextReceiptReadTs, receiptReadTs, type RoomReceiptLookup } from './receiptReadTs';
 
 /**
@@ -38,7 +38,7 @@ export const getMainTimelineReadTs = (
  * notices included.
  */
 const isUnlistedNotice = (room: Room, event: MatrixEvent): boolean =>
-  isUnmarkedNotice(event) && !event.isThreadRoot && hasActiveMindroomAgent(room.getMembers());
+  isUnmarkedNotice(event) && !event.isThreadRoot && hasActiveRoomMindroomAgent(room);
 
 /**
  * Whether a message in the main timeline, such as a thread root, is unread for the user: someone

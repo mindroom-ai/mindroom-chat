@@ -160,6 +160,7 @@
       "next": "Pratinjau tautan lainnya"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Sering digunakan",
       "addCustomEmojiName": "Nama",
       "cancel": "Batal",
       "skinTone": "Warna kulit",
@@ -243,7 +244,14 @@
     "textViewer": {
       "close": "Tutup"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Dokumen HTML"
+    },
+    "htmlViewer": {
+      "reload": "Muat ulang",
+      "escaped": "Pratinjau HTML mencoba keluar dari sandbox dan dihentikan."
+    },
+    "attachmentViewer": {
       "viewMode": "Mode tampilan",
       "rendered": "Terformat",
       "raw": "Mentah",
@@ -1128,6 +1136,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Mac ini akan ditambahkan ke komputer yang sudah dipasangkan. Komputer tersebut tetap terhubung.",
+        "changedRetry": "Pemasangan telah berubah. Periksa daftar komputer yang dipasangkan dan coba lagi.",
+        "cleanupUnconfirmed": "Akses ke Mac ini telah dicabut, tetapi agen belum mengonfirmasi penghapusannya dari daftar komputer yang dipasangkan.",
+        "empty": "Tidak ada komputer yang dipasangkan dalam daftar.",
+        "forget": "Lupakan",
+        "forgetHint": "Melupakan komputer menghapusnya dari daftar pasangan agen ini tanpa mengubah pengaturan pada komputer tersebut.",
+        "invalidName": "Gunakan hanya karakter yang dapat dicetak (maksimal 128). Nama tidak boleh diawali dengan “pair:”.",
+        "loadFailed": "Tidak dapat memuat komputer yang dipasangkan.",
+        "missingThisMac": "Mac ini tidak lagi dipasangkan dengan agen ini. Memasangkan ulang atau memutuskan sambungan akan menghapus entri lama ini agar Anda dapat menyambungkan kembali.",
+        "missingThisMacLastController": "Mac ini tidak lagi dipasangkan dengan agen ini. Memasangkan ulang atau memutuskan sambungan akan menghapus entri lama ini serta pengaturan lokal yang tersimpan di Mac ini.",
+        "name": "Nama komputer",
+        "noResponse": "Belum ada tanggapan dari agen tentang komputer yang dipasangkan.",
+        "pairAnother": "Pasangkan Mac lain",
+        "pairAgain": "Pasangkan ulang Mac ini",
+        "rename": "Ubah nama",
+        "thisMac": "Mac ini",
+        "title": "Komputer yang dipasangkan"
+      },
       "actions": {
         "allowFullAccess": "Izinkan Akses Penuh",
         "cancel": "Batal",
@@ -1227,6 +1254,7 @@
         "statusRuntimeMissing": "Runtime tidak ditemukan"
       },
       "consent": {
+        "sharedDisclosure": "Agen bersama ini dijalankan oleh operator eksternal. Izinkan akses hanya jika Anda memercayai operator tersebut.",
         "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda tanpa bertanya, termasuk setelah restart. Hentikan kapan saja dari bilah menu.",
         "reconnectDescription": "Koneksi ini disiapkan dengan MindRoom versi lama. Sambungkan ulang {{agent}} sekali untuk mengaktifkan kembali Akses Penuh yang persisten.",
         "reconnectHeading": "Sambungkan ulang untuk mengaktifkan Akses Penuh",

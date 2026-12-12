@@ -6,6 +6,7 @@ import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import i18next from 'i18next';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../matrix/protocol/backgroundJobsContract';
 import type {
   WorkflowFrame,
@@ -93,7 +94,7 @@ const makeSnapshotFrame = (
   graph: Partial<WorkflowRunGraph>,
   metaOverrides: Partial<WorkflowRunMeta> = {},
   seq = 1
-): WorkflowFrame => ({
+): Extract<WorkflowFrame, { snapshot: WorkflowRunGraph }> => ({
   run: RUN,
   sid: '1795389735000-a1b2c3d4',
   seq,
@@ -217,6 +218,42 @@ describe('WorkflowPanel', () => {
         </MatrixClientProvider>
       </JotaiProvider>
     );
+
+  it('withdraws a pinned custom agent graph and blocks a stale confirmation after trust is revoked', () => {
+    const { mx, room, sendEvent } = makeClient();
+    const sender = '@planner:example.org';
+    const { meta, snapshot: graph } = makeSnapshotFrame(
+      { nodes: [makeNode('n1')] },
+      { status: 'completed', endedAt: 1795389800 }
+    );
+    const store = getWorkflowRunStore(mx);
+    setKnownMindroomAgents(VIEWER, new Set([sender]));
+    store.showCard(
+      ROOM_ID,
+      sender,
+      { ...meta, run: RUN, requester: VIEWER, jobId: null, error: null, phases: [], graph },
+      Date.now()
+    );
+    try {
+      renderPanel(mx, room);
+      fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
+      const confirm = screen.getByRole('button', { name: 'Confirm run again' });
+      act(() => {
+        setKnownMindroomAgents(VIEWER, new Set());
+        // The button is still mounted until React commits the trust change.
+        expect(confirm.isConnected).toBe(true);
+        confirm.click();
+      });
+      expect(sendEvent).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Confirm run again' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
+      expect(screen.queryByRole('tablist')).toBeNull();
+    } finally {
+      cleanup();
+      store.clear();
+      setKnownMindroomAgents(VIEWER, new Set());
+    }
+  });
 
   it('keeps the run summary out of the header and across tabs, and hides live status on completion', () => {
     const { mx, room } = makeClient();

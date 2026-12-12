@@ -76,7 +76,11 @@ export const makeFakeRoom = (
     getStateEvents: (type: string) => {
       if (type === 'm.room.power_levels') return powerEvent;
       if (type === (StateEvent.RoomCreate as string)) {
-        return { getContent: () => (opts.isSpace ? { type: 'm.space' } : {}), getTs: () => 0 };
+        return {
+          getContent: () => (opts.isSpace ? { type: 'm.space' } : {}),
+          getTs: () => 0,
+          getSender: () => ME,
+        };
       }
       if (type === (StateEvent.RoomPinnedEvents as string)) {
         return { getContent: () => ({ pinned: pinnedEventIds }) };
@@ -87,6 +91,7 @@ export const makeFakeRoom = (
 
   return {
     roomId,
+    myUserId: ME,
     get name() {
       return name;
     },

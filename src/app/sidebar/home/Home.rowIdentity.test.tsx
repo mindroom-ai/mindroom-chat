@@ -1,20 +1,32 @@
 import React, { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
+import { createClient, MatrixEvent, Room, RoomEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  publishKnownMindroomAgents,
+  registerTrustClient,
+} from '../../matrix/protocol/agentTrustStore';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from '../../matrix/protocol/routerBinding';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { Home } from './Home';
 import { getHomeRoomPath } from '../../routes/pathUtils';
+import type { HomeAgent } from './homeAgents';
 
 // A room row keeps state of its own, such as an open Leave prompt. When the list changes under
 // it, that state must stay with its room, not with the row's position.
 
-const { passthrough, subRooms, virtualizerKeys } = vi.hoisted(() => ({
+const { passthrough, subRooms, virtualizerKeys, directs, homeAgents } = vi.hoisted(() => ({
   subRooms: { renderRoom: undefined as ((room: unknown) => React.ReactNode) | undefined },
   virtualizerKeys: { keyOf: undefined as ((index: number) => unknown) | undefined },
   passthrough: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  directs: { rooms: [] as Room[], client: undefined as MatrixClient | undefined },
+  homeAgents: [] as HomeAgent[],
 }));
 
 vi.mock('react-router-dom', async (importOriginal) => ({
@@ -76,22 +88,23 @@ vi.mock('../room-nav/SortableRoomList', () => ({
   },
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
-    getRoom: (roomId: string) => ({
-      roomId,
-      name: roomId.slice(1),
-      isSpaceRoom: () => false,
-      getMyMembership: () => 'join',
-      getCanonicalAlias: () => null,
-      getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
-    }),
-    getSafeUserId: () => '@alice:example.org',
-    // No room order saved: the list is A to Z.
-    getAccountData: () => undefined,
-    on: () => undefined,
-    off: () => undefined,
-    removeListener: () => undefined,
-  }),
+  useMatrixClient: () =>
+    directs.client ?? {
+      getRoom: (roomId: string) => ({
+        roomId,
+        name: roomId.slice(1),
+        isSpaceRoom: () => false,
+        getMyMembership: () => 'join',
+        getCanonicalAlias: () => null,
+        getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
+      }),
+      getSafeUserId: () => '@alice:example.org',
+      // No room order saved: the list is A to Z.
+      getAccountData: () => undefined,
+      on: () => undefined,
+      off: () => undefined,
+      removeListener: () => undefined,
+    },
 }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => undefined }));
 vi.mock('../../routes/useHomeSelected', () => ({
@@ -140,13 +153,21 @@ vi.mock('../../matrix/state/archivedRooms', async () => {
   };
 });
 vi.mock('../direct/useDirectRooms', () => ({
-  useDirectRooms: () => [],
+  useDirectRooms: () => directs.rooms,
   useDirectRoomIds: () => [],
 }));
 vi.mock('./homeAgents', () => ({
-  useHomeAgents: () => [],
+  useHomeAgents: () => homeAgents,
   startDirectChat: vi.fn(),
   agentNameIn: (_room: unknown, userId: string) => userId,
+}));
+vi.mock('./HomeDirectAndAgentSections', () => ({
+  HomeDirectSection: ({ visibleRooms }: { visibleRooms: Room[] }) => (
+    <div data-direct-rooms={visibleRooms.map(({ roomId }) => roomId)} />
+  ),
+  HomeAgentsSection: ({ agentDmRoomIds }: { agentDmRoomIds: string[] }) => (
+    <div data-agent-rooms={agentDmRoomIds} />
+  ),
 }));
 vi.mock('../../settings/railButtons', () => ({
   useOfferedRailButtons: () => ({ createSpace: true }),
@@ -237,4 +258,102 @@ describe('Home room rows', () => {
     const under = subRooms.renderRoom?.({ roomId: '!bees-hives' });
     expect(React.isValidElement<{ subRoom?: boolean }>(under) && under.props.subRoom).toBe(true);
   });
+});
+
+describe('Home direct sections', () => {
+  const viewer = '@alice:example.org';
+  const custom = '@planner:example.org';
+  const router = '@mindroom_router:example.org';
+  const roomId = '!direct:example.org';
+  let renderer: ReactTestRenderer | undefined;
+  let dispose: (() => void) | undefined;
+
+  const state = (
+    type: string,
+    stateKey: string,
+    content: Record<string, unknown>,
+    sender = router
+  ) =>
+    new MatrixEvent({
+      type,
+      state_key: stateKey,
+      room_id: roomId,
+      sender,
+      content,
+      event_id: `$${type}${stateKey}`,
+    });
+
+  const mount = (trustState: MatrixEvent[] = []) => {
+    const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
+    const room = new Room(roomId, client, viewer);
+    room.currentState.setStateEvents([
+      state('m.room.member', viewer, { membership: 'join' }, viewer),
+      state('m.room.member', custom, { membership: 'join' }, custom),
+      ...trustState,
+    ]);
+    client.store.storeRoom(room);
+    dispose = registerTrustClient(client);
+    directs.rooms = [room];
+    directs.client = client;
+    const store = makeStore([]);
+    act(() => {
+      renderer = create(
+        <Provider store={store}>
+          <Home />
+        </Provider>
+      );
+    });
+    return { client, room };
+  };
+
+  const inSection = (attr: 'data-direct-rooms' | 'data-agent-rooms'): unknown =>
+    renderer!.root.findAll((node) => typeof node.type === 'string' && attr in node.props)[0]?.props[
+      attr
+    ];
+
+  afterEach(() => {
+    act(() => renderer?.unmount());
+    dispose?.();
+    directs.client = undefined;
+    directs.rooms = [];
+  });
+
+  it('moves a 1:1 custom-agent DM from Direct to Agents after discovery', () => {
+    const { client } = mount();
+    expect(inSection('data-direct-rooms')).toEqual([roomId]);
+    expect(inSection('data-agent-rooms')).toBeUndefined();
+
+    act(() => publishKnownMindroomAgents(client, new Set([custom])));
+    expect(inSection('data-direct-rooms')).toEqual([]);
+    expect(inSection('data-agent-rooms')).toEqual([roomId]);
+  });
+
+  it.each([MINDROOM_ROUTER_STATE_EVENT, MINDROOM_ACCOUNTS_STATE_EVENT])(
+    'moves a custom-agent DM back to Direct when %s is redacted',
+    (type) => {
+      const binding = state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router });
+      const accounts = state(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts: [custom] });
+      const { client, room } = mount([
+        state('m.room.power_levels', '', { users: { [router]: 100 } }),
+        binding,
+        accounts,
+      ]);
+      expect(inSection('data-agent-rooms')).toEqual([roomId]);
+      expect(inSection('data-direct-rooms')).toEqual([]);
+
+      const target = type === MINDROOM_ROUTER_STATE_EVENT ? binding : accounts;
+      const redaction = new MatrixEvent({
+        type: 'm.room.redaction',
+        room_id: roomId,
+        redacts: target.getId(),
+        event_id: '$redaction',
+      });
+      act(() => {
+        target.makeRedacted(redaction, room);
+        client.emit(RoomEvent.Redaction, redaction, room);
+      });
+      expect(inSection('data-direct-rooms')).toEqual([roomId]);
+      expect(inSection('data-agent-rooms')).toBeUndefined();
+    }
+  );
 });

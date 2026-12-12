@@ -19,6 +19,8 @@ import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEvents';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -258,6 +260,56 @@ it('decrypts a room audit after its sender leaves and drops out of the roster', 
   ]);
   expect(message.getType()).toBe(EventType.RoomMessage);
   expect(planSilentRunFolds(classic, () => false)).toMatchObject([{ eventIds: ['$room-audit'] }]);
+});
+
+it('refreshes a cached zero-reply thread schedule on discovery grants and revocations', async () => {
+  vi.useFakeTimers();
+  const room = makeRoom('!standalone:example.org');
+  const sender = '@custom:example.org';
+  const root = '$standalone';
+  const expiry = Date.now() + 60_000;
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: MINDROOM_SCHEDULED_TASK_EVENT,
+      state_key: 'task',
+      room_id: room.roomId,
+      sender,
+      content: { status: 'pending', thread_id: root, execute_at: new Date(expiry).toISOString() },
+    }),
+  ]);
+  await room.addLiveEvents(
+    [
+      new MatrixEvent({
+        type: EventType.RoomMessage,
+        room_id: room.roomId,
+        event_id: root,
+        sender: USER_ID,
+        origin_server_ts: 100,
+        content: { msgtype: 'm.text', body: 'A message with no replies' },
+      }),
+    ],
+    { addToState: false }
+  );
+  const { result } = harness({ standaloneRoom: room });
+  const standalone = () => result.current.standalone.get(room.roomId);
+  const status = () => standalone()?.entries[0]?.threadRecord.status;
+  const publish = (ids: string[]) => {
+    act(() => setKnownMindroomAgents(USER_ID, new Set(ids)));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+  };
+  try {
+    expect(status()?.scheduledTaskCount).toBe(0);
+    publish([sender]);
+    expect(status()?.scheduledTaskCount).toBe(1);
+    expect(standalone()?.nextScheduleExpiryTs).toBe(expiry);
+    publish([]);
+    expect(status()?.scheduledTaskCount).toBe(0);
+    expect(standalone()?.nextScheduleExpiryTs).toBeUndefined();
+  } finally {
+    act(() => setKnownMindroomAgents(USER_ID, new Set()));
+  }
 });
 
 it('refreshes only the standalone room whose schedule expires without a Matrix event', () => {

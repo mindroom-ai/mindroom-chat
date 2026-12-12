@@ -3,7 +3,7 @@ import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { hydrateCachedLongText } from '../event-store/cache/attachmentRepository';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import { getEventAttachmentOwner } from '../matrix/protocol/eventAttachments';
 import {
@@ -108,7 +108,7 @@ const hydrateUnmatchedJobLongTexts = (
   const viewerUserId = mx.getUserId() ?? undefined;
   const conversations = new Map(unmatched.map((job) => [callKey({ ...job, toolCallId: '' }), job]));
   conversations.forEach(({ agentId, threadId }) => {
-    if (!isMindroomAgentUserIdForViewer(agentId, viewerUserId)) return;
+    if (!isTrustedMindroomAgent(agentId, viewerUserId, room)) return;
     loadedMessages(room, threadId).forEach((reply) => {
       if (reply.isRedacted() || reply.getSender() !== agentId) return;
       const source = getLongTextSource(getLatestReplyContent(room, reply));

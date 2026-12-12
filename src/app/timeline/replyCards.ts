@@ -1,7 +1,8 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { useContext, useMemo, useRef } from 'react';
 import { CHAT_UI_ACTION_KEY, type ChatUiAction } from '../matrix/protocol/chatUiProtocol';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import type { ReplyCard } from '../messages/content/ReplyCards';
 import { genuineReplyEventId } from './timelineRowFold';
@@ -30,6 +31,7 @@ export const planReplyCards = ({
   threadId,
   events,
   tasks,
+  room,
   viewerId,
   readCanvas,
   isHidden,
@@ -38,6 +40,7 @@ export const planReplyCards = ({
   threadId: string | undefined;
   events: readonly MatrixEvent[];
   tasks: readonly ParsedScheduledTask[];
+  room?: Room;
   viewerId: string | undefined;
   readCanvas: ((event: MatrixEvent) => ChatUiAction | undefined) | undefined;
   isHidden: (event: MatrixEvent) => boolean;
@@ -50,7 +53,12 @@ export const planReplyCards = ({
   events.forEach((event) => {
     const id = event.getId();
     const answered = genuineReplyEventId(event);
-    if (!id || !answered || !isMindroomAgentUserIdForViewer(event.getSender(), viewerId)) return;
+    if (
+      !id ||
+      !answered ||
+      !isTrustedMindroomAgent(event.getSender(), viewerId, event.getRoomId() || room)
+    )
+      return;
     if (event.isRedacted() || isHidden(event)) return;
     const content = event.getOriginalContent();
     const action = content[CHAT_UI_ACTION_KEY] as Record<string, unknown> | undefined;
@@ -83,15 +91,16 @@ const cardKey = (card: ReplyCard) =>
 type PlanInput = Parameters<typeof planReplyCards>[0];
 
 /**
- * `planReplyCards` when rows, tasks or membership change, with the
+ * `planReplyCards` when rows, tasks, membership or trust change, with the
  * canvases the viewer's message buttons would open; one that draws the same is the last.
  */
 export const useReplyCardPlan = (
   room: Room,
-  input: Omit<PlanInput, 'tasks' | 'readCanvas'>,
+  input: Omit<PlanInput, 'tasks' | 'readCanvas' | 'room'>,
   membershipRevision: number
 ): ReplyCardPlan => {
   const taskEvents = useScheduledTaskEvents(room);
+  const trustVersion = useAgentTrustVersion();
   const tasks = useMemo(() => getPendingRoomSchedules(taskEvents), [taskEvents]);
   const actions = useContext(ChatUiActionContext);
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
@@ -99,9 +108,10 @@ export const useReplyCardPlan = (
   const readCanvas = canvasEnabled ? actions?.read : undefined;
   return useMemo(() => {
     void membershipRevision; // readCanvas consults the SDK's mutable room membership.
-    const plan = planReplyCards({ ...input, tasks, readCanvas });
+    void trustVersion;
+    const plan = planReplyCards({ ...input, room, tasks, readCanvas });
     const key = JSON.stringify([...plan.byReply].map(([id, cards]) => [id, cards.map(cardKey)]));
     if (key !== last.current.key) last.current = { plan, key };
     return last.current.plan;
-  }, [input, membershipRevision, readCanvas, tasks]);
+  }, [input, membershipRevision, readCanvas, room, tasks, trustVersion]);
 };

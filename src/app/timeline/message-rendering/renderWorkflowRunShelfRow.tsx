@@ -2,6 +2,7 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName, getPendingEdits } from '../../matrix/room';
+import type { MessageLayout } from '../../preferences/settings';
 import { MessageAside } from '../../messages/layout/MessageAside';
 import { WorkflowRunShelf } from '../../messages/workflow-run/WorkflowRunShelf';
 import type { WorkflowRunShelfGroup } from '../../messages/workflow-run/workflowRunShelves';
@@ -13,6 +14,7 @@ export const renderWorkflowRunShelfRow = ({
   row,
   group,
   room,
+  messageLayout,
   threadId,
   forkPrefixEventIds,
   renderedEvents,
@@ -21,6 +23,7 @@ export const renderWorkflowRunShelfRow = ({
   row: TimelineMessageRow;
   group: WorkflowRunShelfGroup;
   room: Room;
+  messageLayout: MessageLayout;
   threadId?: string;
   forkPrefixEventIds?: ReadonlySet<string>;
   renderedEvents: MatrixEvent[];
@@ -35,7 +38,7 @@ export const renderWorkflowRunShelfRow = ({
   const prefixThreadId = forkPrefixThreadId(event, eventId, forkPrefixEventIds);
   const sender = group.members[0].record.sender;
   return (
-    <MessageAside key={eventId} data-message-item={row.index} spaced>
+    <MessageAside key={eventId} data-message-item={row.index} messageLayout={messageLayout} spaced>
       <WorkflowRunShelf
         group={group}
         roomId={room.roomId}

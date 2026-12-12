@@ -8,6 +8,7 @@ import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { MenuEntry } from '../ui/MenuEntry';
 import { ModalLayer } from '../ui/ModalLayer';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { saveFile } from '../native/nativeFileSave';
 import { getAiRunInfo, withoutAiRunCost, type AiRunInfo } from '../matrix/protocol/aiRun';
@@ -16,7 +17,7 @@ import { downloadLongTextSidecarBlob, getLongTextDownloadName } from './content/
 import { useLongTextResolvedContent } from './content/useResolvedMessageContent';
 import { hasRenderableAiRunDetails } from './agent-run/aiRunDisplay';
 import { ReplyDetails } from './reply/ReplyDetails';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { RunStatsIcon } from './RunStatsIcon';
 import * as css from './MessageControls.css';
 
@@ -37,9 +38,14 @@ export const useMessageControls = (
   menuOpen: boolean,
   mEvent?: MatrixEvent
 ) => {
-  const viewerId = useMatrixClient().getUserId() ?? undefined;
+  const mx = useMatrixClient();
+  const viewerId = mx.getUserId();
+  const roomId = mEvent?.getRoomId?.();
+  const room = roomId ? mx.getRoom(roomId) : undefined;
+  const trustVersion = useAgentTrustVersion(roomId);
   const sender = mEvent?.getSender();
   const aiRunInfo = useMemo(() => {
+    void trustVersion;
     const info = getAiRunInfo(content);
     // Anyone can write the run keys; a cost counts only from MindRoom's own accounts.
     if (
@@ -48,11 +54,11 @@ export const useMessageControls = (
         info.subagentsCostUsd !== undefined ||
         info.workflowsCostUsd !== undefined ||
         info.costUnknown !== undefined) &&
-      !isMindroomAgentUserIdForViewer(sender, viewerId)
+      !isTrustedMindroomAgent(sender, viewerId, room)
     )
       return withoutAiRunCost(info);
     return info;
-  }, [content, sender, viewerId]);
+  }, [content, room, sender, trustVersion, viewerId]);
   const longTextSource = useMemo(() => getLongTextSource(content), [content]);
   const resolvedLongTextContent = useLongTextResolvedContent(longTextSource, menuOpen);
 

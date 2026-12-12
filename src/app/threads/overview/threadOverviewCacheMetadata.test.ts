@@ -2,6 +2,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it } from 'vitest';
 import { MatrixClient, Room } from 'matrix-js-sdk';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
   applyThreadOverviewCachedMetadataUpdates,
   createEmptyThreadOverviewCachedMetadata,
@@ -14,7 +15,7 @@ const mx = new MatrixClient({ baseUrl: 'https://server', userId: '@alice:server'
 const makeRoom = (roomId: string) => new Room(roomId, mx, '@alice:server');
 
 describe('useThreadOverviewCachedMetadata', () => {
-  it('publishes one initial snapshot and clears metadata and attempts only on room changes', async () => {
+  it('publishes one initial snapshot and clears metadata and attempts when the room changes', async () => {
     const firstRoom = makeRoom('!first:server');
     const snapshots: ThreadOverviewCachedMetadataController[] = [];
     const Harness = ({ room }: { room: Room }) => {
@@ -46,6 +47,38 @@ describe('useThreadOverviewCachedMetadata', () => {
     expect(next.lastActivityTsMap.size).toBe(0);
     expect(next.compactRootPreviewAttemptCountsRef.current.size).toBe(0);
     await act(async () => renderer.unmount());
+  });
+
+  it('ignores metadata updates from work started before the trust change', async () => {
+    const room = makeRoom('!trust:server');
+    let current!: ThreadOverviewCachedMetadataController;
+    const Harness = () => {
+      current = useThreadOverviewCachedMetadata(room);
+      return null;
+    };
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Harness));
+    });
+    const untrusted = current;
+    untrusted.compactRootPreviewAttemptCountsRef.current.set('$root', 2);
+    untrusted.inheritedRootIdsRef.current.add('$root');
+    try {
+      await act(async () => {
+        setKnownMindroomAgents(room.myUserId, new Set(['@helper:server']));
+      });
+      expect(current.compactRootPreviewAttemptCountsRef.current.size).toBe(0);
+      expect(current.inheritedRootIdsRef.current.size).toBe(0);
+      await act(async () => {
+        untrusted.applyUpdates([{ rootId: '$root', nextReplyPreviewText: 'old preview' }], {
+          includeCompactRootBody: true,
+        });
+      });
+      expect(current.latestReplyPreviewMap.size).toBe(0);
+    } finally {
+      await act(async () => renderer.unmount());
+      setKnownMindroomAgents(room.myUserId, new Set());
+    }
   });
 
   it('starts a room mounted again from what its last mount read, as on the way back from a thread', async () => {
@@ -90,6 +123,35 @@ describe('useThreadOverviewCachedMetadata', () => {
     });
     expect(other?.lastActivityTsMap.size).toBe(0);
     await act(async () => renderer.unmount());
+  });
+
+  it('discards a retained snapshot if trust changed while the room was unmounted', async () => {
+    const room = makeRoom('!trust-remount:server');
+    const snapshots: ThreadOverviewCachedMetadataController[] = [];
+    const Harness = () => {
+      snapshots.push(useThreadOverviewCachedMetadata(room));
+      return null;
+    };
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Harness));
+    });
+    await act(async () => {
+      snapshots.at(-1)?.applyUpdate({ rootId: '$root', nextReplyPreviewText: 'old preview' });
+    });
+    await act(async () => renderer.unmount());
+    snapshots.length = 0;
+
+    try {
+      setKnownMindroomAgents(room.myUserId, new Set(['@helper:server']));
+      await act(async () => {
+        renderer = create(React.createElement(Harness));
+      });
+      expect(snapshots[0]?.latestReplyPreviewMap.size).toBe(0);
+    } finally {
+      await act(async () => renderer.unmount());
+      setKnownMindroomAgents(room.myUserId, new Set());
+    }
   });
 });
 

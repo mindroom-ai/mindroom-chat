@@ -274,19 +274,19 @@ final class RoomModel: ObservableObject {
         if accept(read), refreshTask == nil { publishWidgetSnapshot() }
     }
 
-    /// Remove resolved rows immediately. Only snapshots with voice echoes need to be rebuilt for changed trust.
+    /// Remove resolved rows immediately. Rebuild snapshots whose custom senders could have gained or lost trust.
     private func stateChanged() {
         guard !stopped else { return }
         let before = rows
         threadRows = threadRows.filter { !resolved.roots.contains($0.key) }
         for (rootId, root) in unread where threadRows[rootId] != nil {
-            if let entry = ThreadListEntry.parse(root, ownUserId: userId, trustedAccounts: trust.accounts) { threadRows[rootId] = row(entry) }
+            if let entry = ThreadListEntry.parse(root, ownUserId: userId, trust: trust.accounts) { threadRows[rootId] = row(entry) }
         }
         show()
         if refreshTask == nil, hasLoaded, rows != before { publishWidgetSnapshot() }
         trustTask?.cancel()
         let accounts = trust.accounts
-        let reads = snapshots.values.filter { $0.echoJSON != nil && $0.accounts != accounts }
+        let reads = snapshots.values.filter { $0.trustJSON != nil && $0.accounts != accounts }
         guard !reads.isEmpty else { return }
         trustTask = Task { [weak self, userId] in
             for read in reads {
@@ -428,7 +428,7 @@ final class RoomModel: ObservableObject {
             for json in result.roots where open().count < Self.pageSize {
                 // With the room's trust as it is now, none before its state is read: `stateChanged` makes the row again.
                 guard let root = parse(json),
-                      let entry = ThreadListEntry.parse(root, ownUserId: userId, trustedAccounts: trust.accounts),
+                      let entry = ThreadListEntry.parse(root, ownUserId: userId, trust: trust.accounts),
                       listed.insert(entry.rootId).inserted, !resolved.roots.contains(entry.rootId) else { continue }
                 entries.append(entry)
                 unread[entry.rootId] = snapshots[entry.rootId] == nil ? root : nil
@@ -481,7 +481,7 @@ final class RoomModel: ObservableObject {
         return settled
     }
 
-    private func hydrate(_ items: [ThreadListEntry], accounts: Set<String>) async {
+    private func hydrate(_ items: [ThreadListEntry], accounts: TrustedAccounts) async {
         let now = Date()
         let stale = items.sorted { $0.latestTs > $1.latestTs }.filter { item in
             // An answer reaction can settle a card without changing the /threads bundle.

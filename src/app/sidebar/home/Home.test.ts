@@ -299,7 +299,11 @@ const getMockClient = (): EventEmitter => {
               getStateEvents: (type: string) => {
                 if (!info.space) return undefined;
                 if (type === 'm.room.create')
-                  return { getContent: () => ({ type: 'm.space' }), getTs: () => 1 };
+                  return {
+                    getContent: () => ({ type: 'm.space' }),
+                    getTs: () => 1,
+                    getSender: () => homeState.userId,
+                  };
                 if (type === 'm.room.power_levels') {
                   return { getContent: () => ({ users: { [homeState.userId]: 100 } }) };
                 }
@@ -1550,6 +1554,7 @@ describe('Home', () => {
         getStateKey: () => entry.stateKey,
         getSender: () => entry.sender,
         getContent: () => entry.content,
+        getWireContent: () => entry.content,
       }));
       if (stateKey === undefined) return events;
       return events.find((e) => e.getStateKey() === stateKey) ?? null;

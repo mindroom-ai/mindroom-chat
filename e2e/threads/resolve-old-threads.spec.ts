@@ -9,6 +9,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { mockEmptyRoomTriggers } from '../helpers/emptyRoomTriggers';
 import {
   joinRoom,
   matrixFetch,
@@ -151,6 +152,7 @@ const openWorkshop = async (page: Page) => {
   await seed('Sketch the assembly bench', 'The first sketch is ready.', 0, 'unread');
   await seedSettings(page, { tourOffered: true, useSystemTheme: true });
   await setFixtureTime(page, now, timestamps);
+  await mockEmptyRoomTriggers(page.context(), reader.userId, now);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await page.goto(`/home/${encodedRoomId}/`);
   return { oldest, snoozed, pinned, tagged, unread, newest, medium };

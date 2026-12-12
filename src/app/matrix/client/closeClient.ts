@@ -6,7 +6,7 @@ const closers = new WeakMap<MatrixClient, Set<() => void>>();
 export const isClientClosed = (client: MatrixClient): boolean => closedClients.has(client);
 
 /**
- * Has `stop` called when the page is done with the client (`closeClient`): for a listener outside
+ * Has `stop` called when the page is done with the client (`markClientClosed`): for a listener outside
  * the client that reaches it, which would keep the client in memory and act on it after that.
  * Runs immediately on a closed client; the return value cancels a pending hook.
  */
@@ -23,6 +23,15 @@ export const onClientClose = (client: MatrixClient, stop: () => void): (() => vo
   };
 };
 
+export const markClientClosed = (client: MatrixClient): void => {
+  if (isClientClosed(client)) return;
+  closedClients.add(client);
+  const stops = closers.get(client);
+  closers.delete(client);
+  stops?.forEach((stop) => stop());
+  stops?.clear();
+};
+
 /**
  * Stops a client the page is done with and closes its sync store. `stopClient` alone leaves the
  * store's IndexedDB connection open, and with it the store's copy of the synced data, for the
@@ -33,13 +42,9 @@ export const onClientClose = (client: MatrixClient, stop: () => void): (() => vo
  * store answers by leaving the database as it is.
  */
 export const closeClient = (client: MatrixClient): void => {
-  closedClients.add(client);
-  const stops = closers.get(client);
-  closers.delete(client);
-  stops?.forEach((stop) => stop());
+  markClientClosed(client);
   client.stopClient();
-  // Optional call: the fake clients of some tests have a store without `destroy`.
-  Promise.resolve(client.store.destroy?.()).catch((error: unknown) => {
+  Promise.resolve(client.store?.destroy?.()).catch((error: unknown) => {
     // eslint-disable-next-line no-console
     console.warn('[client] could not close the sync store', error);
   });

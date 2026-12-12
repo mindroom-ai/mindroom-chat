@@ -15,6 +15,7 @@ import {
   type ThreadSortFreezeState,
   type ThreadTimeFilter,
 } from './roomThreadOverviewModel';
+import type { Room } from 'matrix-js-sdk';
 import { isRestrictedTriState } from './threadCrossRoomFilters';
 import {
   getThreadRecordPeopleIds,
@@ -27,7 +28,7 @@ import type { ThreadRecord } from './types';
 import { DAY_MS } from './threadTimeFilter';
 
 type ThreadForMeMatcher = (threadRootId: string) => boolean;
-type ThreadAgentContext = { viewerUserId: string | undefined; isAgentDm: boolean };
+type ThreadAgentContext = { viewerUserId: string | undefined; isAgentDm: boolean; room?: Room };
 
 const getThreadRecordDimension = (
   record: ThreadRecord,
@@ -97,7 +98,8 @@ export const matchesThreadRecordFilterState = (
       isAgentThread(
         getThreadRecordPeopleIds(record),
         agentContext?.viewerUserId,
-        agentContext?.isAgentDm ?? false
+        agentContext?.isAgentDm ?? false,
+        agentContext?.room
       ),
       state.agent
     )

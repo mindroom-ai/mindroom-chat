@@ -14,12 +14,13 @@ public final class RoomTrust {
     /// it starts with, asked for only when it is made.
     public static func of(_ roomId: String, userId: String, cached: @autoclosure () -> Set<String>) -> RoomTrust {
         if let trust = rooms[[userId, roomId]] { return trust }
-        let trust = RoomTrust(resolved: cached())
+        let trust = RoomTrust(userId: userId, resolved: cached())
         rooms[[userId, roomId]] = trust
         return trust
     }
 
-    public private(set) var accounts: Set<String> = []
+    public private(set) var accounts = TrustedAccounts()
+    private let userId: String
     public private(set) var callState: [JSON] = []
     public let callStateRead = PassthroughSubject<Void, Never>()
     public private(set) var resolved: ResolvedRoots
@@ -31,7 +32,10 @@ public final class RoomTrust {
     public var persist: ((Set<String>) -> Void)? { didSet { persist?(resolved.roots) } }
     private var reading: Task<Void, Never>?
 
-    public init(resolved: Set<String> = []) { self.resolved = ResolvedRoots(resolved) }
+    public init(userId: String, resolved: Set<String> = []) {
+        self.userId = userId
+        self.resolved = ResolvedRoots(resolved)
+    }
 
     /// A thread was resolved from this watch: a read that began before does not open it again (`ResolvedRoots`).
     public func resolve(_ rootId: String) {
@@ -53,7 +57,7 @@ public final class RoomTrust {
                 let before = (accounts, resolved.roots)
                 resolved.endRead(state.map(ThreadTags.resolvedRoots(state:)))
                 if let state {
-                    accounts = TrustedAccounts.inRoom(state: state)
+                    accounts = TrustedAccounts.inRoom(state: state, viewer: userId)
                     callState = state.filter { event in
                         switch event["type"] as? String {
                         case "m.room.create", "m.room.power_levels", "m.room.member", "io.mindroom.server",

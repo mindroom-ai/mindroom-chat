@@ -2,9 +2,9 @@
 // Chooses the iOS marketing version (CFBundleShortVersionString) and build number
 // (CFBundleVersion) for a build. The marketing version is a calendar version
 // (scripts/calver.mjs): an explicit override, else the release tag being built (Xcode Cloud's
-// CI_TAG, else a release tag on HEAD), else the version the next release will get. The build
-// number is an explicit override, else Xcode Cloud's build counter, else the value checked in to
-// the Xcode project.
+// CI_TAG, else a release tag on HEAD). Only local builds and non-archive CI actions fall back
+// to the next release version. The build number is an explicit override, else Xcode Cloud's
+// build counter, else the value checked in to the Xcode project.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -49,6 +49,14 @@ const marketingVersionOf = (env, tags, headTags, date) => {
   }
   const headTag = latestReleaseTag(headTags);
   if (headTag) return [formatVersion(headTag.version), `head-tag:${headTag.tag}`];
+
+  if (clean(env.CI) && clean(env.CI_XCODEBUILD_ACTION) === 'archive') {
+    throw new Error(
+      'An Xcode Cloud archive needs a release tag vYYYY.M.N: start it from a release tag ' +
+        '(start condition: Tag Changes, tags beginning with v2) rather than a branch, ' +
+        'so its version cannot collide with a release still queued.'
+    );
+  }
 
   return [
     formatVersion(nextVersion(tags, date)),

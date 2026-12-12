@@ -86,6 +86,8 @@ import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
+import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
+import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
@@ -284,7 +286,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
               if (wakes.byId.delete(eventId)) changed = true;
             } else if (
               (event.threadRootId === undefined || eventBelongsToThread(event, id)) &&
-              isSilentScheduledWake(event, room) &&
+              isSilentScheduledWakeCandidate(event) &&
               wakes.byId.get(eventId) !== event
             ) {
               wakes.byId.set(eventId, event);
@@ -387,12 +389,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       const id = event.getId() ?? '';
       const indexed = indexes.has(id) || indexes.has(event.getAssociatedId() ?? '');
       const grouping = groupRenderersEnabledRef.current;
-      const wake =
+      const wakeCandidate =
         (grouping || indexed) &&
         eventBelongsToThread(event, threadId) &&
-        isSilentScheduledWake(event, room);
-      if (wake) {
-        if (grouping) rebuildRows = true;
+        isSilentScheduledWakeCandidate(event);
+      const wake = wakeCandidate && isSilentScheduledWake(event, room);
+      if (grouping && wake) rebuildRows = true;
+      if (wakeCandidate) {
         // A detached supplemental event can decrypt after it first enters the projection.
         const wakes = supplementalSilentWakesRef.current;
         if (
@@ -438,6 +441,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     threadTimelineSet,
   ]);
+  // The feature revision includes trust changes in this room and cross-room fork prefixes.
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
   const timelineSetForRow = useCallback(
@@ -505,10 +509,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
-  const { trustedAccountIds, viewerId, membershipRevision } = useTrustedRoomAccounts(
-    room,
-    ignoredUsersSet
-  );
+  const { trustedAccountIds, trustedAccountIdsForRoom, viewerId, membershipRevision } =
+    useTrustedRoomAccounts(room, ignoredUsersSet);
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
     const args = {
@@ -574,16 +576,34 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => ({ hiddenEventIds: drawnSecretRequestIds }),
     [drawnSecretRequestIds]
   );
+  const foldPlanBase = useMemo(() => {
+    void membershipRevision;
+    return {
+      events: threadEvents,
+      getContent: getRowContent,
+      room,
+      trustedAccountIds,
+      trustedAccountIdsForRoom,
+      ignored: ignoredUsersSet,
+      viewerId,
+    };
+  }, [
+    threadEvents,
+    getRowContent,
+    room,
+    trustedAccountIds,
+    trustedAccountIdsForRoom,
+    ignoredUsersSet,
+    viewerId,
+    membershipRevision,
+  ]);
   const voiceTranscripts = useVoiceTranscriptPlan(
-    useMemo(
-      () => ({
-        events: threadEvents,
-        getContent: getRowContent,
-        trustedAccountIds,
-        ignored: ignoredUsersSet,
+    useMemo(() => {
+      const { room, viewerId, ignored } = foldPlanBase;
+      return {
+        ...foldPlanBase,
         revealed,
-        viewerId,
-        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, trustedAccountIds),
+        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, ignored),
         hasThreadReplies: (event: MatrixEvent) => {
           const id = event.getId();
           return (
@@ -591,31 +611,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             (!!id && (room.getThread(id)?.length ?? 0) > 0)
           );
         },
-      }),
-      [threadEvents, getRowContent, trustedAccountIds, ignoredUsersSet, revealed, viewerId, room]
-    )
+      };
+    }, [foldPlanBase, revealed])
   );
   const { forksByPoint } = feature;
   const modelChanges = useModelChangePlan(
     useMemo(
       () => ({
-        events: threadEvents,
-        getContent: getRowContent,
-        trustedAccountIds,
-        ignored: ignoredUsersSet,
-        viewerId,
+        ...foldPlanBase,
         keeps: (id: string) => revealed.has(id) || isHiddenByPluginId(id) || forksByPoint.has(id),
       }),
-      [
-        threadEvents,
-        getRowContent,
-        trustedAccountIds,
-        ignoredUsersSet,
-        viewerId,
-        revealed,
-        isHiddenByPluginId,
-        forksByPoint,
-      ]
+      [foldPlanBase, revealed, isHiddenByPluginId, forksByPoint]
     )
   );
   const replyCards = useReplyCardPlan(
@@ -816,9 +822,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         ? (event: MatrixEvent) =>
             isHiddenBeforeTurnFolds(event) ||
             (groupedTailIds.has(event.getId() ?? '') &&
-              !isTurnAnswer(event, getTurnRowContent, isTurnQuietMarker))
+              !isTurnAnswer(
+                event,
+                getTurnRowContent,
+                isTurnQuietMarker,
+                viewerId,
+                roomTrustContextFor(event.getRoomId(), room)
+              ))
         : isHiddenBeforeTurnFolds,
-    [getTurnRowContent, groupedTailIds, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+    [getTurnRowContent, groupedTailIds, isHiddenBeforeTurnFolds, isTurnQuietMarker, room, viewerId]
   );
   const { jobs: backgroundJobs } = useRoomBackgroundJobs(room);
   const backgroundState = useMemo(
@@ -939,6 +951,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     pinThreadLeadingItem: showThreadLoadOlder,
+    minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
     startAligned: true,

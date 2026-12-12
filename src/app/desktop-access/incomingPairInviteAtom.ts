@@ -7,6 +7,7 @@ export type IncomingPairInvite = {
   senderEd25519: string;
   receivedAt: number;
   installName?: string;
+  shared?: boolean;
 };
 
 /** Incoming verified browser-to-Mac pairing invite awaiting user consent on this Mac. */

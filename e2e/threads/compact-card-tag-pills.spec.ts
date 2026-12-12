@@ -33,17 +33,32 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-type PillState = { text: string; whole: boolean; direction: string };
+type PillState = {
+  text: string;
+  whole: boolean;
+  direction: string;
+  filled: boolean;
+  usesCardColor: boolean;
+  dotSize: number;
+  dotColor: string;
+};
 
 /** Each tag pill on the card: its label, whether it shows whole, and its direction. */
 const pillStates = (page: Page, rootId: string): Promise<PillState[]> =>
   page.locator(`[data-thread-root-id="${rootId}"] .thread-tag-pill`).evaluateAll((pills) =>
     pills.map((pill) => {
       const label = (pill.firstElementChild as HTMLElement | null) ?? (pill as HTMLElement);
+      const style = getComputedStyle(pill);
+      const dot = getComputedStyle(pill, '::before');
       return {
         text: label.textContent ?? '',
         whole: label.scrollWidth <= label.clientWidth + 1,
         direction: getComputedStyle(label).direction,
+        filled: style.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        usesCardColor:
+          getComputedStyle(label).color === getComputedStyle(pill.closest('button')!).color,
+        dotSize: parseFloat(dot.inlineSize),
+        dotColor: dot.backgroundColor,
       };
     })
   );
@@ -96,7 +111,14 @@ const tagsStayReadable = async (page: Page, label: string) => {
     await expect(card.locator('.thread-tag-pill').first()).toBeVisible({ timeout: 30_000 });
     if (SHOTS) await card.screenshot({ path: `${SHOTS}/card-tags-${label}-${language}.png` });
     const pills = await pillStates(page, rootId);
+    expect(pills).toHaveLength(2);
+    expect(new Set(pills.map((pill) => pill.dotColor)).size).toBe(pills.length);
     pills.forEach((pill) => {
+      expect(pill.filled).toBe(false);
+      expect(pill.usesCardColor).toBe(true);
+      expect(pill.dotColor).not.toBe('rgba(0, 0, 0, 0)');
+      expect(pill.dotSize).toBeGreaterThan(0);
+      expect(pill.dotSize).toBeLessThanOrEqual(8);
       expect(pill.whole, `the ${pill.text} tag shows whole (${language})`).toBe(true);
       // An English tag reads left to right in an Arabic interface too, so it keeps its start.
       expect(pill.direction, `the ${pill.text} tag's direction (${language})`).toBe('ltr');

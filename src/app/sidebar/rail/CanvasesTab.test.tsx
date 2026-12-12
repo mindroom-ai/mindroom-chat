@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -7,7 +8,8 @@ import { MemoryRouter } from 'react-router-dom';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionId } from '../../matrix/session/sessions';
-import { recordCanvas } from '../../canvas/canvasIndexStore';
+import { listCanvases, recordCanvas } from '../../canvas/canvasIndexStore';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { CanvasesTab } from './CanvasesTab';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,6 +77,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root?.unmount());
+  setKnownMindroomAgents(VIEWER, new Set());
 });
 
 describe('CanvasesTab', () => {
@@ -124,6 +127,28 @@ describe('CanvasesTab', () => {
       )
     );
     expect(tab()).not.toBeNull();
+  });
+
+  it('hides when the only unpinned canvas loses custom-agent trust', async () => {
+    const sender = '@planner:example.org';
+    const session = createSessionId(HOMESERVER, VIEWER);
+    setKnownMindroomAgents(VIEWER, new Set([sender]));
+    await recordCanvas(session, {
+      canvasId: '$canvas',
+      roomId: '!room:example.org',
+      agentUserId: sender,
+      title: 'Plans',
+      revisionId: '$canvas',
+      createdTs: 1,
+      updatedTs: 1,
+      shared: false,
+    });
+    await render();
+    expect(tab()).not.toBeNull();
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set()));
+    await waitFor(() => expect(tab()).toBeNull());
+    expect(await listCanvases(session)).toHaveLength(1);
   });
 
   it('shows for a pinned canvas this browser has not listed', async () => {

@@ -198,7 +198,7 @@ final class ThreadListEntryTests: XCTestCase {
         // What an account the room trusts wrote out of a voice root names it and is no reply, as in the thread.
         let voice = root(["msgtype": "m.audio", "body": "voice-message.m4a", "org.matrix.msc3245.voice": [:] as JSON],
                          thread: ["count": 1, "latest_event": reply(echo, sender: router)])
-        let trusted = ThreadListEntry.parse(voice, ownUserId: me, trustedAccounts: [router])
+        let trusted = ThreadListEntry.parse(voice, ownUserId: me, trust: TrustedAccounts(foldAccounts: [router]))
         XCTAssertEqual(trusted?.title, "🎤 Hello watch")
         XCTAssertNil(trusted?.reply)
         // From anyone else, or before the room's trust is read, it is a reply like any other.

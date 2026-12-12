@@ -292,6 +292,7 @@ describe('renderAgentMessageContent', () => {
       'io.mindroom.stream_status': msgType === 'm.notice' ? 'streaming' : 'pending',
     };
     const renderer = await renderNode({
+      fromMindroomAgent: true,
       // With an age, `localTimestamp` differs from `origin_server_ts`.
       mEvent: new MatrixEvent({
         type: 'm.room.message',
@@ -330,6 +331,7 @@ describe('renderAgentMessageContent', () => {
       },
     };
     const pendingRenderer = await renderNode({
+      fromMindroomAgent: true,
       msgType: 'm.text',
       content: {
         msgtype: 'm.text',
@@ -391,6 +393,7 @@ describe('renderAgentMessageContent', () => {
 
   it('keeps non-placeholder streaming text on the normal text renderer with the streaming suffix', async () => {
     const renderer = await renderNode({
+      fromMindroomAgent: true,
       msgType: 'm.text',
       content: {
         msgtype: 'm.text',
@@ -408,6 +411,37 @@ describe('renderAgentMessageContent', () => {
 
     renderer.unmount();
   });
+
+  it.each([
+    { body: 'Thinking...', indicator: 'thinking-placeholder' },
+    { body: 'The actual answer has started', indicator: 'streaming' },
+  ])(
+    'renders $indicator for app-synthesized content but not an untrusted event',
+    async ({ body, indicator }) => {
+      const { MatrixEvent } = await import('matrix-js-sdk');
+      const content = { msgtype: 'm.text', body, 'io.mindroom.stream_status': 'streaming' };
+      const options = { msgType: 'm.text', content, fromMindroomAgent: false };
+
+      const untrusted = await renderNode({
+        ...options,
+        mEvent: new MatrixEvent({
+          type: 'm.room.message',
+          sender: '@mindroom_agent:remote.example',
+          content,
+        }),
+      });
+      expect(JSON.stringify(untrusted.toJSON())).toContain(body);
+      expect(
+        untrusted.root.findAllByProps({ 'data-renderer': 'thinking-placeholder' })
+      ).toHaveLength(0);
+      expect(untrusted.root.findAllByProps({ 'data-renderer': 'streaming' })).toHaveLength(0);
+      act(() => untrusted.unmount());
+
+      const synthetic = await renderNode(options);
+      expect(synthetic.root.findAllByProps({ 'data-renderer': indicator })).toHaveLength(1);
+      act(() => synthetic.unmount());
+    }
+  );
 
   it('renders a pending send suffix for pending local echo text', async () => {
     const renderer = await renderNode({
@@ -429,6 +463,7 @@ describe('renderAgentMessageContent', () => {
 
   it('composes streaming and pending send suffixes', async () => {
     const renderer = await renderNode({
+      fromMindroomAgent: true,
       msgType: 'm.text',
       pendingSend: true,
       content: {

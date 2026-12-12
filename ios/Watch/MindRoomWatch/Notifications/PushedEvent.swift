@@ -50,15 +50,10 @@ enum PushedEvent {
         let rootId = ThreadSnapshot.threadRootId(of: event)
         let threadJsons = rootId == eventId ? jsons : (try? await room.loadOrFetchEventJsonWithRelations(eventId: rootId)) ?? []
         if let events = threadEvents(threadJsons) {
-            let accounts = trust.accounts
-            var pushed = threadSnapshot(events, trust: trust, userId: userId).pushed(eventId: eventId)
-            // A card is the same with any trust: it shows, and Approve and Deny act, without the room's state.
-            // Whether a question is still the thread's open one can turn on a voice echo, so in a thread with
-            // one that waits for the read, and is built again when the read changed whom the room trusts.
-            if case .approval = pushed {} else if ThreadSnapshot.hasEcho(events) {
+            if ThreadSnapshot.pushedRequiresRoomTrust(event, related: events.related, viewer: userId) {
                 await trustRead.value
-                if trust.accounts != accounts { pushed = threadSnapshot(events, trust: trust, userId: userId).pushed(eventId: eventId) }
             }
+            let pushed = threadSnapshot(events, accounts: trust.accounts, userId: userId).pushed(eventId: eventId)
             switch pushed {
             case let .approval(card, actionable): return .approval(card, actionable: actionable, roomId: roomId)
             case let .question(question): return .question(question, roomId: roomId, threadId: rootId)

@@ -1,7 +1,7 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getActiveSession } from '../session/sessions';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 
 /**
  * When a call between people starts, the room's poster sends a notice with `{"call_id": "<id>"}`
@@ -80,5 +80,5 @@ export const readCallNotes = (content: Record<string, unknown>): string | undefi
  */
 export const isCallRowEvent = (event: MatrixEvent): boolean =>
   readCallRow(event.getContent()) !== undefined &&
-  isMindroomAgentUserIdForViewer(event.getSender(), getActiveSession()?.userId) &&
+  isTrustedMindroomAgent(event.getSender(), getActiveSession()?.userId, event.getRoomId?.()) &&
   !event.isRedacted();

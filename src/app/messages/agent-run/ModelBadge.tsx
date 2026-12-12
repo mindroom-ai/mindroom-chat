@@ -23,8 +23,8 @@ export function AvatarModelMark({ info, children }: { info: AiRunInfo; children:
   );
 }
 
-/** The model's name under an agent's avatar; a hover, focus or tap shows its full details. */
-export function ModelBadge({ info }: { info: AiRunInfo }) {
+/** The model's name; a hover, focus or tap shows its full details. */
+export function ModelBadge({ info, inline = false }: { info: AiRunInfo; inline?: boolean }) {
   const { t } = useTranslation();
   const label = getAiRunCompactModelLabel(info);
   if (!label) return null;
@@ -37,11 +37,11 @@ export function ModelBadge({ info }: { info: AiRunInfo }) {
 
   return (
     <TipButton
-      className={css.Badge}
+      className={inline ? css.InlineBadge : css.Badge}
       tip={fullModelLabel}
       aria-label={t('mindroomUi.messages.mindroomModelBadge.model', { model: fullModelLabel })}
     >
-      <span className={css.Label} dir="auto">
+      <span className={inline ? css.InlineLabel : css.Label} dir="auto">
         {label}
       </span>
     </TipButton>

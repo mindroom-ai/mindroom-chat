@@ -39,6 +39,7 @@ const NAMES: Record<string, string> = {
 };
 const room = {
   roomId: '!room:example.org',
+  myUserId: '@me:example.org',
   getMember: (userId: string) =>
     NAMES[userId] ? { rawDisplayName: NAMES[userId], getMxcAvatarUrl: () => undefined } : null,
 } as unknown as Room;

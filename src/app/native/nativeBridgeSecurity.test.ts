@@ -1,21 +1,31 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import capacitorConfig from '../../../capacitor.config';
+
 const nativeSource = (path: string) =>
   readFileSync(new URL(`../../../node_modules/@capacitor/${path}`, import.meta.url), 'utf8');
 
 describe('installed native bridge security contract', () => {
-  it('rejects subframe plugin and Cordova messages before reading JavaScript data', () => {
+  it('keeps the DisplayFeatures polyfill disabled in the shipping config', () => {
+    expect(capacitorConfig.displayFeatures?.polyfill).toBe(false);
+  });
+
+  it('rejects plugin and Cordova messages outside the trusted main frame before reading JavaScript data', () => {
     const source = nativeSource('ios/Sources/Capacitor/WebViewDelegationHandler.swift');
     expect(source).toMatch(
-      /didReceive message: WKScriptMessage\) \{\s*(?:\/\/[^\n]*\n\s*)*guard message\.frameInfo\.isMainFrame else \{ return \}\s*guard let bridge/
+      /didReceive message: WKScriptMessage\) \{\s*guard message\.frameInfo\.isMainFrame, isTrusted\(message\.frameInfo\.securityOrigin\) else \{/
     );
   });
 
-  it('rejects the synchronous cookie and HTTP prompt bridge in subframes', () => {
+  it('suppresses subframe prompts and only answers native cookie prompts when enabled in a trusted main frame', () => {
     const source = nativeSource('ios/Sources/Capacitor/WebViewDelegationHandler.swift');
     expect(source).toMatch(
       /completionHandler: @escaping \(String\?\) -> Void\) \{\s*(?:\/\/[^\n]*\n\s*)*guard frame\.isMainFrame else \{\s*completionHandler\(nil\)\s*return\s*\}/
+    );
+    expect(source).toContain('if answersCookiePrompt(from: frame),');
+    expect(source).toContain(
+      'frame.isMainFrame && isTrusted(frame.securityOrigin) && bridge?.config.getPluginConfig("CapacitorCookies").isPatchEnabled() == true'
     );
   });
 

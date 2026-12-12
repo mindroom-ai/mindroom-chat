@@ -1,15 +1,17 @@
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
-import { isMindroomResponderForViewer } from '../../matrix/protocol/agentIdentity';
-import { roomTrustedAgents } from '../../matrix/protocol/agentRoomState';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
+import { isAnchoredRoomAgent, roomBoundRoster } from '../../matrix/protocol/roomAgentTrust';
 import type { RecentRoomItem } from '../../navigation/recentRooms';
 import type { ThreadRoomItem } from './roomCatalog';
 
 const hasRoomResponder = (room: Room, viewerUserId: string): boolean => {
-  const trusted = roomTrustedAgents(room);
-  const isResponder = (id: string) => isMindroomResponderForViewer(id, viewerUserId, trusted);
-  for (const id of trusted) if (isResponder(id)) return true;
+  const isResponder = (id: string) => isTrustedMindroomResponder(id, viewerUserId, room);
+  const bound = roomBoundRoster(room);
+  for (const id of bound?.roster ?? []) {
+    if (isAnchoredRoomAgent(room, id, viewerUserId, bound) && isResponder(id)) return true;
+  }
   return (room.getMembers?.() ?? []).some(
     ({ membership, userId }) =>
       (membership === KnownMembership.Join || membership === KnownMembership.Invite) &&

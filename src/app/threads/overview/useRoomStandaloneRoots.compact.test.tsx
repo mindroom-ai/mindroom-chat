@@ -21,6 +21,11 @@ import { createDefaultRoomThreadFilterState } from '../../event-store/threads/ro
 import { filterThreadRecordRootIds } from '../../event-store/threads/threadRecordOverview';
 import { buildPerTagStateKey, RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import {
+  publishKnownMindroomAgents,
+  registerTrustClient,
+} from '../../matrix/protocol/agentTrustStore';
+import { putSession, removeSession } from '../../matrix/session/sessions';
 import { setThreadResolved } from '../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { CompactRoomView } from './CompactRoomView';
@@ -39,6 +44,95 @@ import {
   userId,
   waitFor,
 } from './useRoomStandaloneRoots.test.shared';
+
+const customAgent = '@researcher:example.org';
+
+it.each(['open', 'reopened'])(
+  'finds an older conversation notice after agent discovery with Compact %s',
+  async (view) => {
+    const { mx, room, request, wrapper } = setup();
+    const session = putSession({
+      baseUrl: 'https://example.org',
+      userId,
+      deviceId: 'device',
+      accessToken: 'test-token',
+    });
+    const dispose = registerTrustClient(mx);
+    try {
+      const notice = {
+        ...text('$report', 100),
+        sender: customAgent,
+        content: { msgtype: 'm.notice', body: 'Report', 'io.mindroom.conversation': true },
+      };
+      await saveRoomEventsToCache(sessionId, roomId, [text('$newer', 200), notice], null);
+      await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+      const mount = () =>
+        renderHook(
+          () => {
+            const { standaloneRoots, settled } = useRoomStandaloneRoots(room, true);
+            const entries = withStandaloneThreadRoots([], room, [], standaloneRoots, () => true);
+            return { cards: standaloneRootData(room, entries).ids, settled };
+          },
+          { wrapper }
+        );
+      const first = mount();
+      await waitFor(() =>
+        expect(first.result.current).toEqual({ cards: ['$newer'], settled: true })
+      );
+      if (view === 'reopened') first.unmount();
+
+      act(() => publishKnownMindroomAgents(mx, new Set([customAgent])));
+      expect(getRoomStandaloneRootsStatus(room)).toBe('loading');
+      const { result } = view === 'reopened' ? mount() : first;
+      await waitFor(() =>
+        expect(result.current).toEqual({ cards: ['$newer', '$report'], settled: true })
+      );
+
+      // Even if the old root ID is retained, the next snapshot must hide the notice immediately.
+      act(() => publishKnownMindroomAgents(mx, new Set()));
+      expect(getRoomStandaloneRoots(room).map((event) => event.getId())).toEqual(['$newer']);
+      await waitFor(() => expect(result.current).toEqual({ cards: ['$newer'], settled: true }));
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      removeSession(session.sessionId);
+    }
+  }
+);
+
+it('recovers a standalone silent-marked text from IndexedDB when the sender loses trust', async () => {
+  const { mx, room, request, wrapper } = setup();
+  const dispose = registerTrustClient(mx);
+  try {
+    publishKnownMindroomAgents(mx, new Set([customAgent]));
+    const wake = text('$wake', 100);
+    await saveRoomEventsToCache(
+      sessionId,
+      roomId,
+      [
+        {
+          ...wake,
+          sender: customAgent,
+          content: { ...wake.content, 'io.mindroom.silent_scheduled': true },
+        },
+      ],
+      null
+    );
+    await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+    const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ settled: true, standaloneRoots: [] })
+    );
+    act(() => publishKnownMindroomAgents(mx, new Set()));
+    await waitFor(() => {
+      expect(result.current.settled).toBe(true);
+      expect(result.current.standaloneRoots.map((event) => event.getId())).toEqual(['$wake']);
+    });
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+  }
+});
 
 it('discovers 614 resolved roots and one older open root from IDB with no network or remount scan', async () => {
   const { mx, room, request, wrapper } = setup();

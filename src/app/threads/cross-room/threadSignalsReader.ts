@@ -1,3 +1,4 @@
+import { getAgentTrustVersion, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { useCallback, useSyncExternalStore } from 'react';
 import {
   ClientEvent,
@@ -51,6 +52,7 @@ export const createThreadSignalsReader = (
       const events = room.getThread(entry.threadRootId)?.events ?? [];
       const key = [
         entry.generation,
+        getAgentTrustVersion(room.roomId),
         threadChanges(room, entry.threadRootId),
         // A root this device took for read, which sends no receipt and so no room event.
         isSeenThreadRoot(userId, room.roomId, entry.threadRootId),
@@ -176,7 +178,14 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
         }
       }
     });
-    onClientClose(mx, stopForgotten);
+    const stopTrust = subscribeAgentTrust((roomId) => {
+      if (roomId) mark(roomId);
+      else for (const id of listeners.keys()) mark(id);
+    }, mx);
+    onClientClose(mx, () => {
+      stopForgotten();
+      stopTrust();
+    });
     const version: ClientSignals['version'] = (roomId, threadRootId, contentOnly) => {
       const change = (contentOnly ? contentChanges : changes).get(roomId);
       if (!change) return 0;

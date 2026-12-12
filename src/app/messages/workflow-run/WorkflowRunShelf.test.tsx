@@ -14,6 +14,8 @@ import { createStore, Provider } from 'jotai';
 import type { PropsWithChildren } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
 import {
   parseWorkflowRunCard,
   WORKFLOW_CONTROL_EVENT_TYPE,
@@ -42,7 +44,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function shelfHarness(mx = { getRoom: () => null } as unknown as MatrixClient) {
+function shelfHarness(
+  mx = { getRoom: () => null, getUserId: () => VIEWER } as unknown as MatrixClient
+) {
   const disclosureState = new Map<string, boolean>();
   const jotai = createStore();
   const store = getWorkflowRunStore(mx);
@@ -362,6 +366,48 @@ it('keeps the thread ID when opening Graph from a shelved thread root', () => {
   } finally {
     cleanup();
     store.clear();
+  }
+});
+
+it('falls back to a trusted shelf card when discovery revokes its live overlay', () => {
+  const custom = '@sample:example.test';
+  const { wrapper, store } = shelfHarness();
+  const rows = shelfRows([workflowEvent(1), workflowEvent(2)]);
+  setKnownMindroomAgents(VIEWER, new Set([custom]));
+  try {
+    const { result } = renderHook(useWorkflowRunShelfPlan, { wrapper, initialProps: rows });
+    expect(result.current.byAnchor.size).toBe(1);
+    const card = parseWorkflowRunCard(workflowContent(2))!;
+    const now = Date.now();
+    act(() =>
+      store.ingest(
+        ROOM,
+        custom,
+        {
+          run: card.run,
+          sid: `${now}-aaaaaaaa`,
+          seq: 1,
+          meta: {
+            ...card,
+            status: 'running',
+            agent: 'sample',
+            attempt: 2,
+            threadId: null,
+            startedAt: now / 1000,
+          },
+          snapshot: parseWorkflowRunGraph({})!,
+        },
+        now
+      )
+    );
+    expect(result.current.byAnchor.size).toBe(0);
+    act(() => setKnownMindroomAgents(VIEWER, new Set()));
+    expect(result.current.byAnchor.size).toBe(1);
+    expect(store.get(ROOM, card.run)?.sender).toBe(custom);
+  } finally {
+    cleanup();
+    store.clear();
+    setKnownMindroomAgents(VIEWER, new Set());
   }
 });
 

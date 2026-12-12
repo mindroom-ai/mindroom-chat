@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -7,9 +7,10 @@ import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachment
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { HtmlViewer } from '../viewers/HtmlViewer';
 import { MarkdownViewer } from '../viewers/MarkdownViewer';
 import { FileContent } from './FileContent';
-import { getFileLanguageName, isMarkdownFile } from './fileTextPreview';
+import { getFileLanguageName, isHtmlFile, isMarkdownFile } from './fileTextPreview';
 import * as css from './FileRow.css';
 import {
   InlineTextAttachmentLoading,
@@ -53,6 +54,9 @@ function TextFilePreview({
 }: InlineFilePreviewProps) {
   const { t } = useTranslation();
   const drawerId = useId();
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
+  const html = isHtmlFile(body, mimeType);
   const media = useInlineTextAttachment({
     client,
     url,
@@ -60,7 +64,7 @@ function TextFilePreview({
     encInfo,
     owner,
     size,
-    autoPreview,
+    autoPreview: autoPreview && !html,
   });
   const { drawerOpen, request, failed, text } = media;
   const previewLabel = t(
@@ -69,13 +73,14 @@ function TextFilePreview({
   const fullViewLabel = t('sharedUi.fileContent.fullView');
   const openLabel = t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) });
   const language = getFileLanguageName(body, mimeType);
-  const markdown = isMarkdownFile(body, mimeType);
+  const Viewer = html ? HtmlViewer : isMarkdownFile(body, mimeType) ? MarkdownViewer : undefined;
   return (
     <>
       {renderRow(
         <FileContent mimeType={mimeType}>
           {media.canPreview && (
             <IconButton
+              ref={previewButton}
               size="300"
               radii="300"
               aria-label={previewLabel}
@@ -84,13 +89,14 @@ function TextFilePreview({
               title={previewLabel}
               variant={!drawerOpen && failed === 'preview' ? 'Critical' : 'SurfaceVariant'}
               disabled={request === 'full'}
-              onClick={media.togglePreview}
+              onClick={() => media.togglePreview(previewButton)}
             >
               <Icon size="100" src={drawerOpen ? Icons.EyeBlind : Icons.Eye} />
             </IconButton>
           )}
           {media.canOpen && (
             <IconButton
+              ref={openButton}
               size="300"
               radii="300"
               title={fullViewLabel}
@@ -98,7 +104,7 @@ function TextFilePreview({
               aria-description={fullViewLabel}
               variant={!request && failed === 'full' ? 'Critical' : 'SurfaceVariant'}
               disabled={!!request}
-              onClick={() => media.open('full')}
+              onClick={() => media.open('full', openButton)}
             >
               {request === 'full' ? (
                 <Spinner size="100" variant="Secondary" />
@@ -129,9 +135,9 @@ function TextFilePreview({
       {media.renderViewer(
         body,
         language,
-        markdown
+        Viewer
           ? ({ name, text, requestClose }) => (
-              <MarkdownViewer
+              <Viewer
                 name={name}
                 text={text}
                 source={{ owner, url, mimeType, encInfo }}

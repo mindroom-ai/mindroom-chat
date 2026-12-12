@@ -28,6 +28,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
@@ -45,6 +46,7 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../matrix/protocol/routerBinding';
 import {
+  isSilentScheduledEvent,
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
@@ -74,7 +76,7 @@ import type { TimelineMessageData } from './message-rendering/types';
 const ROOT = '$thread';
 const ROOM = '!fixture:example.org';
 const ME = '@reader:example.org';
-const ROUTER = '@scheduler:example.org';
+const ROUTER = '@mindroom_scheduler:example.org';
 const ROSTER_AGENT = '@jarvis:example.org';
 const MEMBER = '@member:example.org';
 const RUN = 'io.mindroom.scheduled_run';
@@ -293,7 +295,10 @@ const renderProjectedRoom = (
     </>
   );
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setKnownMindroomAgents(ME, new Set());
+});
 
 describe('silent scheduled audits', () => {
   it('validates the version, required fields and timestamps; routes either thread marker out of Classic', () => {
@@ -358,6 +363,7 @@ describe('silent scheduled audits', () => {
       let encrypted = event('$encrypted-audit', 40, 'm.room.encrypted', silent);
       if (agent !== 'prefixed') {
         bindRoster(room, agent === 'departed-room-rostered' ? 'leave' : 'join');
+        if (agent === 'departed-room-rostered') setKnownMindroomAgents(ME, new Set([ROSTER_AGENT]));
         encrypted = new MatrixEvent({ ...wire(encrypted), sender: ROSTER_AGENT });
       }
       const audits = [
@@ -1125,6 +1131,8 @@ describe('silent scheduled audits', () => {
       new MatrixEvent({ ...wire(cipher('$marked-member-message', 30)), sender: MEMBER })
     );
     bindRoster(room, 'leave');
+    expect(isSilentScheduledEvent(audit, room)).toBe(false);
+    setKnownMindroomAgents(ME, new Set([ROSTER_AGENT]));
 
     expect({
       allThreads: scanStandaloneThreadEntries(room, ME).entries.map(
@@ -1161,6 +1169,7 @@ describe('silent scheduled audits', () => {
     async (source) => {
       const { mx, room } = fixture();
       bindRoster(room, source === 'history after leave' ? 'leave' : 'join');
+      if (source === 'history after leave') setKnownMindroomAgents(ME, new Set([ROSTER_AGENT]));
       const audit = new MatrixEvent({
         ...wire(cipher('$roster-audit', 10, reference())),
         sender: ROSTER_AGENT,

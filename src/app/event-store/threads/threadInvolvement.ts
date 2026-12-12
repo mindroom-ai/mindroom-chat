@@ -5,7 +5,7 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../../lib/isRecord';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { isPendingLocalEchoEvent } from '../../matrix/protocol/pendingLocalEcho';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
@@ -94,7 +94,7 @@ export const hasAgentPostForUser = ({
   if (!userId) return false;
   const postedForUser = (event: MatrixEvent | undefined) =>
     !!event &&
-    isMindroomAgentUserIdForViewer(event.getSender(), userId) &&
+    isTrustedMindroomAgent(event.getSender(), userId, room) &&
     event.getOriginalContent?.()?.[ORIGINAL_SENDER_KEY] === userId;
 
   if (

@@ -3,6 +3,7 @@ import { ClientEvent, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { bindSubagentFrames } from './bindSubagentFrames';
 import { SubagentRunStore } from './subagentRunStore';
 
@@ -99,6 +100,7 @@ describe('bindSubagentFrames', () => {
 
   afterEach(() => {
     unbinds.splice(0).forEach((unbind) => unbind());
+    setKnownMindroomAgents(VIEWER, new Set());
   });
 
   const bind = (options: { encrypted: boolean }) => {
@@ -130,6 +132,21 @@ describe('bindSubagentFrames', () => {
     await settle();
 
     expect(ingest).not.toHaveBeenCalled();
+  });
+
+  it('withdraws a custom agent’s existing runs on revocation without another frame', async () => {
+    const { store, receive } = bind({ encrypted: false });
+    const sender = '@helper:example';
+    setKnownMindroomAgents(VIEWER, new Set([sender]));
+    receive(snapshotFrame, { sender });
+    await settle();
+    expect(store.runs(ROOM)).toMatchObject([{ sender }]);
+    const listener = vi.fn();
+    const stop = store.subscribe(ROOM, listener);
+    setKnownMindroomAgents(VIEWER, new Set());
+    expect(store.runs(ROOM)).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
   });
 
   it('ignores plaintext frames in an encrypted room', async () => {

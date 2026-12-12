@@ -1,9 +1,6 @@
 import type { TFunction } from 'i18next';
 import { EventType } from 'matrix-js-sdk';
-import {
-  isMindroomAgentMessageEvent,
-  isMindroomAgentUserId,
-} from '../matrix/protocol/agentIdentity';
+import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
 import { getLocalizedThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
 import { matchesEnum } from '../lib/matchesEnum';
 
@@ -25,6 +22,7 @@ export type TimelineMinimapEvent = {
   getId(): string | undefined;
   getType(): string;
   getSender?(): string | undefined;
+  getRoomId?(): string | undefined;
   getContent(): Record<string, unknown>;
   isRedacted?(): boolean;
 };
@@ -86,13 +84,13 @@ type MinimapSourceKind = 'user' | 'agent' | 'redactedUser' | 'other';
 
 const resolveMinimapSourceKind = (mEvent: TimelineMinimapEvent): MinimapSourceKind => {
   if (!matchesEnum(mEvent.getType(), EventType.RoomMessage)) return 'other';
+  const fromAgent = isTrustedAgentSender(mEvent.getSender?.(), mEvent.getRoomId?.());
   if (mEvent.isRedacted?.()) {
-    // Redaction strips the content metadata, so only the sender convention is
-    // left to classify. A redacted human question gets no stripe but must
+    // A redacted human question gets no stripe but must
     // still end the previous question's reply-pairing run.
-    return isMindroomAgentUserId(mEvent.getSender?.()) ? 'other' : 'redactedUser';
+    return fromAgent ? 'other' : 'redactedUser';
   }
-  return isMindroomAgentMessageEvent(mEvent) ? 'agent' : 'user';
+  return fromAgent ? 'agent' : 'user';
 };
 
 const resolveMinimapPreviewText = (mEvent: TimelineMinimapEvent, t?: TFunction): string | null => {

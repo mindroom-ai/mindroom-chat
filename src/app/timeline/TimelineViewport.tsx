@@ -46,16 +46,12 @@ import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import {
-  isMindroomAgentUserIdForViewer,
-  isMindroomResponderForViewer,
-} from '../matrix/protocol/agentIdentity';
-import {
-  MINDROOM_ACCOUNTS_STATE_EVENT,
-  MINDROOM_ROUTER_STATE_EVENT,
-  boundRoomRoster,
-  trustedRoomAccountIds,
-  trustedRouterUserId,
-} from '../matrix/protocol/routerBinding';
+  isTrustedMindroomAgent,
+  isTrustedMindroomResponder,
+} from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
+import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
 import {
   buildImageSlides,
   ImageSlidesContext,
@@ -152,36 +148,45 @@ export const useTimelineEnvironment = () => {
 
 export type TimelineEnvironment = ReturnType<typeof useTimelineEnvironment>;
 
-/** Bound router account, joined roster accounts, viewer ID, and room compose permission. */
+const readTrustedRoomAccounts = (
+  room: Room,
+  bound: ReturnType<typeof roomBoundRoster>,
+  ignored: ReadonlySet<string>
+): ReadonlySet<string> => {
+  if (!bound) return EMPTY_IDS;
+  const joined = new Set(room.getJoinedMembers().map(({ userId }) => userId));
+  return trustedRoomAccountIds(bound.boundUserId, bound.roster, joined, ignored);
+};
+
+/** Bound-roster fold trust, plus the viewer and compose permission. */
 export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<string>) => {
   const mx = useMatrixClient();
-  const binding = useStateEvent(room, MINDROOM_ROUTER_STATE_EVENT);
-  const routerBinding = binding?.isRedacted() ? undefined : binding;
-  const powerLevels = usePowerLevelsContext();
-  const roomCreators = useRoomCreators(room);
-  const rawPowerLevels = useStateEvent(room, StateEvent.RoomPowerLevels)?.getContent();
-  const boundUserId = useMemo(
-    () => trustedRouterUserId(routerBinding, powerLevels, roomCreators, rawPowerLevels),
-    [routerBinding, powerLevels, roomCreators, rawPowerLevels]
-  );
-  const rosterEvent = useStateEvent(room, MINDROOM_ACCOUNTS_STATE_EVENT, boundUserId ?? null);
-  const roster = rosterEvent?.isRedacted() ? undefined : rosterEvent;
-  const rosterAccountIds = useMemo(
-    () => boundRoomRoster(boundUserId, roster),
-    [boundUserId, roster]
-  );
-  const [membershipRevision, refreshMembership] = useForceUpdate();
-  const joinedAccountIds = useMemo(() => {
-    void membershipRevision;
-    void rosterAccountIds;
-    return new Set(room.getJoinedMembers().map((m) => m.userId));
-  }, [room, membershipRevision, rosterAccountIds]);
-  const trustedAccountIds = useMemo(
-    () => trustedRoomAccountIds(boundUserId, rosterAccountIds, joinedAccountIds, ignoredUsersSet),
-    [boundUserId, rosterAccountIds, joinedAccountIds, ignoredUsersSet]
-  );
   const viewerId = mx.getUserId() ?? undefined;
-  const roomPermissions = useRoomPermissions(roomCreators, powerLevels);
+  const trustVersion = useAgentTrustVersion(); // Fork prefixes may use another room's responder trust.
+  const [membershipRevision, refreshMembership] = useForceUpdate();
+  const bound = useMemo(() => {
+    void trustVersion;
+    return roomBoundRoster(room);
+  }, [room, trustVersion]);
+  const trustedAccountIds = useMemo(() => {
+    void membershipRevision;
+    return readTrustedRoomAccounts(room, bound, ignoredUsersSet);
+  }, [room, bound, membershipRevision, ignoredUsersSet]);
+  const trustedAccountIdsForRoom = useMemo(() => {
+    void trustVersion;
+    const byRoomId = new Map([[room.roomId, trustedAccountIds]]);
+    return (roomId: string): ReadonlySet<string> => {
+      const cached = byRoomId.get(roomId);
+      if (cached) return cached;
+      const source = mx.getRoom(roomId);
+      const ids = source
+        ? readTrustedRoomAccounts(source, roomBoundRoster(source), ignoredUsersSet)
+        : EMPTY_IDS;
+      byRoomId.set(roomId, ids);
+      return ids;
+    };
+  }, [ignoredUsersSet, mx, room.roomId, trustedAccountIds, trustVersion]);
+  const roomPermissions = useRoomPermissions(useRoomCreators(room), usePowerLevelsContext());
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
   const canCompose = !!viewerId && roomPermissions.event('m.room.message', viewerId) && !tombstone;
   useLayoutEffect(() => {
@@ -189,28 +194,35 @@ export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<
       if (
         member.roomId === room.roomId &&
         (member.membership === 'join') !== (previous === 'join') &&
-        (member.userId === boundUserId ||
-          rosterAccountIds.has(member.userId) ||
-          member.userId === viewerId ||
-          isMindroomAgentUserIdForViewer(member.userId, viewerId))
-      ) {
+        (member.userId === viewerId ||
+          bound?.roster.has(member.userId) ||
+          isTrustedMindroomAgent(member.userId, viewerId, room))
+      )
         refreshMembership();
-      }
     };
     mx.on(RoomMemberEvent.Membership, onMembership);
     return () => void mx.removeListener(RoomMemberEvent.Membership, onMembership);
-  }, [mx, room.roomId, boundUserId, rosterAccountIds, refreshMembership, viewerId]);
-  return { trustedAccountIds, viewerId, canCompose, membershipRevision };
+  }, [mx, room, bound, refreshMembership, viewerId]);
+  return {
+    trustedAccountIds,
+    trustedAccountIdsForRoom,
+    viewerId,
+    canCompose,
+    membershipRevision,
+    trustVersion,
+  };
 };
 
 export const roomExpectsVoiceAnswer = (
   room: Room,
   viewerId: string | undefined,
-  trustedAccountIds: ReadonlySet<string>
+  ignored: ReadonlySet<string>
 ) =>
   room
     .getJoinedMembers()
-    .some(({ userId }) => isMindroomResponderForViewer(userId, viewerId, trustedAccountIds));
+    .some(
+      ({ userId }) => !ignored.has(userId) && isTrustedMindroomResponder(userId, viewerId, room)
+    );
 
 /** Stable getter for the open conversation's image slides. */
 export const useTimelineImageSlides = (opts: {
@@ -636,10 +648,12 @@ export function TimelineViewport(p: TimelineViewportProps) {
           </ThreadConversationCostProvider>
           {p.contentBottom}
         </Box>
-        {list.heldLayout.heldEndSpacer > 0 && (
+        {/* Keep the spacer mounted at 0px on release. Unmounting detaches it before WebKit
+            applies the new rows height, so an interleaved container-query layout can clamp scrollTop. */}
+        {!latestAtTop && (
           <div
             aria-hidden
-            data-held-end-spacer=""
+            data-held-end-spacer={list.heldLayout.heldEndSpacer > 0 ? '' : undefined}
             style={{ height: list.heldLayout.heldEndSpacer, flexShrink: 0 }}
           />
         )}

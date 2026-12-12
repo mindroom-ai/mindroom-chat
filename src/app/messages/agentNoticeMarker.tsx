@@ -20,7 +20,8 @@ export const readAgentNoticeMarker = (
   content: Record<string, unknown>,
   originTs: number | undefined,
   roomId?: string,
-  senderDisplayName?: string
+  senderDisplayName?: string,
+  senderId?: string
 ): ReactNode | null => {
   const snoozeEndedNote = readSnoozeEndedNote(content);
   if (snoozeEndedNote !== null) return <SnoozeEndedMarker note={snoozeEndedNote} />;
@@ -31,7 +32,14 @@ export const readAgentNoticeMarker = (
   if (triggerWake) return <TriggerWakeMarker wake={triggerWake} ts={originTs} roomId={roomId} />;
   const todoPoke = hasLongText ? null : readTodoPoke(content);
   if (todoPoke) {
-    return <TodoPokeMarker poke={todoPoke} ts={originTs} senderDisplayName={senderDisplayName} />;
+    return (
+      <TodoPokeMarker
+        poke={todoPoke}
+        ts={originTs}
+        senderDisplayName={senderDisplayName}
+        senderId={senderId}
+      />
+    );
   }
   const compaction = readCompactionNotice(content, originTs);
   return compaction ? <CompactionNoticeSeam compaction={compaction} /> : null;

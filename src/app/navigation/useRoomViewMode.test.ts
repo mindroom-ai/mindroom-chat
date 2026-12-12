@@ -35,12 +35,15 @@ describe('useRoomViewMode', () => {
     Object.assign(new EventEmitter(), {
       getHomeserverUrl: () => 'https://example.org',
       getSafeUserId: () => userId,
+      getUserId: () => userId,
       getAccountData: (type: string) =>
         type === 'm.direct' ? { getContent: () => directContent } : undefined,
       getRoom: (roomId: string) => {
         const members = roomMembers.get(roomId);
         return members
           ? {
+              roomId,
+              myUserId: userId,
               getMembers: () => members,
               getMember: (memberId: string) => members.find((m) => m.userId === memberId) ?? null,
               currentState: { getStateEvents: () => null },

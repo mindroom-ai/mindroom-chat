@@ -74,6 +74,7 @@ export type CommandPaletteRoomItem = CommandPaletteBaseItem & {
 
 export type CommandPaletteUserItem = CommandPaletteBaseItem & {
   kind: 'user';
+  isAgent?: boolean;
   displayName: string;
   userId: string;
   localpart: string;
@@ -87,7 +88,7 @@ export type CommandPaletteUserItem = CommandPaletteBaseItem & {
 
 /** Asks before a direct chat with a person starts, since that sends them an invite. */
 export type CommandPaletteStartChatItem = CommandPaletteBaseItem &
-  Pick<CommandPaletteUserItem, 'userId' | 'displayName' | 'avatarUrl'> & {
+  Pick<CommandPaletteUserItem, 'userId' | 'displayName' | 'avatarUrl' | 'isAgent'> & {
     kind: 'start-chat';
   };
 

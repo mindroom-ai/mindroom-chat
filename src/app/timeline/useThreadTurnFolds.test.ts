@@ -1,3 +1,4 @@
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import React from 'react';
 import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
@@ -12,6 +13,8 @@ import {
 } from './useThreadTurnFolds';
 
 // A plugin that draws a card for each message with its key, as an artifact's card.
+trustAgentsOfViewer('@viewer:example.org');
+
 const CARD_KEY = 'io.example.card';
 // One that draws only in its own room, from the row's IDs.
 const PLAN_KEY = 'io.example.plan';

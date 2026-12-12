@@ -91,6 +91,46 @@ test('compact cards give the title and preview the full width on a phone', async
   expect(byline.labelRight).toBeLessThanOrEqual(byline.contentRight);
 });
 
+test('desktop card titles stand out without taking more height per line', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html');
+  const card = page.locator('[data-thread-root-id]').first();
+  const title = card.locator(':scope > div').first().locator('[title]').first();
+  // Keep the same title long enough to be clamped at both widths.
+  await title.evaluate((element) => {
+    element.textContent = `${element.textContent} `.repeat(24);
+  });
+
+  const measure = () =>
+    title.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const card = element.closest('[data-thread-root-id]')!;
+      const preview = getComputedStyle(card.querySelector('[data-compact-card-preview]')!);
+      const lineHeight = parseFloat(style.lineHeight);
+      return {
+        titleSize: parseFloat(style.fontSize),
+        previewSize: parseFloat(preview.fontSize),
+        weight: Number(style.fontWeight),
+        lineHeight,
+        shownLines: element.getBoundingClientRect().height / lineHeight,
+        clipped: element.scrollHeight > element.clientHeight + 1,
+      };
+    });
+  const phone = await measure();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const desktop = await measure();
+
+  expect(desktop.titleSize - desktop.previewSize).toBeCloseTo(2);
+  expect(desktop.weight).toBe(600);
+  expect(phone.titleSize).toBeCloseTo(phone.previewSize);
+  expect(phone.weight).toBeLessThan(desktop.weight);
+  expect(desktop.lineHeight).toBeCloseTo(phone.lineHeight);
+  for (const layout of [phone, desktop]) {
+    expect(layout.shownLines).toBeCloseTo(2);
+    expect(layout.clipped).toBe(true);
+  }
+});
+
 test('provider badges fit at the trailing avatar corner on a 375px phone in either direction', async ({
   page,
 }) => {

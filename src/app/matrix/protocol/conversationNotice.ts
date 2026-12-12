@@ -1,5 +1,5 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 import { getActiveSession } from '../session/sessions';
 import { isCallRowEvent } from './callRow';
 
@@ -12,7 +12,7 @@ import { isCallRowEvent } from './callRow';
  */
 const isConversationNotice = (event: MatrixEvent): boolean =>
   event.getContent()['io.mindroom.conversation'] === true &&
-  isMindroomAgentUserIdForViewer(event.getSender(), getActiveSession()?.userId);
+  isTrustedMindroomAgent(event.getSender(), getActiveSession()?.userId, event.getRoomId?.());
 
 /**
  * Whether the event is a notice no agent marked as the start of a conversation

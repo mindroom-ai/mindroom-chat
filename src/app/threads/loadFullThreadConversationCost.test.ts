@@ -10,11 +10,13 @@ import {
   RelationType,
   Room,
   RoomEvent,
+  RoomStateEvent,
   type IEvent,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
 import { threadForkContent } from '../event-store/threads/threadFork';
+import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
 import {
   disposeConversationCostCaches,
@@ -568,6 +570,37 @@ const fork = () => {
   );
   return { ...f, parent };
 };
+
+it('counts a custom parent reply and invalidates the displayed and cached fork total on revocation', async () => {
+  const { args, mx, fetch, parent, controller, start, total } = fork();
+  const custom = '@planner:example.org';
+  const steward = '@mindroom_steward:example.org';
+  const state = (type: string, content: object, state_key = '') =>
+    new MatrixEvent({ type, content, state_key, sender: steward, room_id: parent.roomId });
+  parent.currentState.setStateEvents([
+    state('m.room.create', { room_version: '12' }),
+    state('m.room.power_levels', {}),
+    state('io.mindroom.router', { user_id: steward }),
+    state('io.mindroom.accounts', { accounts: [custom] }, steward),
+  ]);
+  const dispose = registerTrustClient(mx);
+  mx.emit(ClientEvent.Room, parent);
+  mx.reEmitter.reEmit(parent, [RoomStateEvent.Events]);
+  const cut = { ...reply('$cut', 2, 1, '$parent'), room_id: parent.roomId, sender: custom };
+  const leaf = nested(reply('$two', 20, 2));
+  fetch.mockImplementation(async (room) => (room === parent.roomId ? nested(cut) : leaf));
+  try {
+    start();
+    await vi.waitFor(() => expect(total()).toBe(3));
+    expect(peekCachedConversationCost(args)?.cost?.byEventId.get('$two')?.usd).toBe(3);
+    parent.currentState.setStateEvents([state('io.mindroom.accounts', { accounts: [] }, steward)]);
+    expect(peekCachedConversationCost(args)).toBeUndefined();
+    await vi.waitFor(() => expect(total()).toBe(2));
+  } finally {
+    controller.abort();
+    dispose();
+  }
+});
 
 it('coalesces sync arrivals and edits into a fresh read', async () => {
   const { mx, fetch, parent, controller, start, total, reads } = fork();

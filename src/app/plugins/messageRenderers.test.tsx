@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { memo, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import type { RegisteredPlugin } from './registry';
 import {
   hasGroupRenderers,
@@ -67,6 +68,7 @@ const hiddenOf = (event: PluginEvent, config: ClientConfig = {}) => {
 
 afterEach(() => {
   cleanup();
+  setKnownMindroomAgents(VIEWER, new Set());
   registry.splice(0);
   vi.restoreAllMocks();
 });
@@ -219,6 +221,23 @@ describe('useMessageRowHidden', () => {
     expect(hidden).toHaveBeenCalledWith(event);
   });
 
+  it('refreshes the hiding callback as custom-agent trust is granted and revoked', () => {
+    registry.push(plugin('alpha', renderer({ hidden: () => true })));
+    const event = message('@helper:example.org');
+    const { result } = renderHook(() => useMessageRowHidden(VIEWER), { wrapper: withConfig({}) });
+    const untrusted = result.current;
+    expect(untrusted?.(event)).toBe(false);
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set([event.sender])));
+    const trusted = result.current;
+    expect(trusted).not.toBe(untrusted);
+    expect(trusted?.(event)).toBe(true);
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set()));
+    expect(result.current).not.toBe(trusted);
+    expect(result.current?.(event)).toBe(false);
+  });
+
   it('keeps the row when hidden says no or gives anything but true', () => {
     registry.push(plugin('alpha', renderer({ hidden: () => false })));
     expect(hiddenOf(message(AGENT))).toBe(false);
@@ -314,6 +333,25 @@ describe('renderer groups', () => {
     expect(readRendererGroupKey({ id: 'batch', tag: 'batch@1', renderer: memoized }, event)).toBe(
       'key'
     );
+  });
+
+  it('lets a default renderer group custom-agent messages only while discovery trusts the sender', () => {
+    const custom = { ...message('@helper:example.org'), roomId: '!room:example.org' };
+    const key = vi.fn(() => 'key');
+    registry.push(plugin('batch', renderer({ group: { key, Component } })));
+    const { result } = renderHook(() => useMessageRenderer(custom, VIEWER), {
+      wrapper: withConfig({}),
+    });
+    expect(result.current).toBeUndefined();
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set([custom.sender])));
+    const matched = result.current;
+    expect(matched).toBeDefined();
+    expect(readRendererGroupKey(matched!, custom)).toBe('key');
+    expect(key).toHaveBeenCalledExactlyOnceWith(custom);
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set()));
+    expect(result.current).toBeUndefined();
   });
 
   it('ignores group renderers from a disabled plugin', () => {

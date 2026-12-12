@@ -10,4 +10,6 @@ import {
  * its agents' jobs state could have changed.
  */
 export const useRoomBackgroundJobs = (room: Room) =>
-  useAgentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, selectBackgroundJobs);
+  useAgentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, selectBackgroundJobs, {
+    useRoomAwareTrust: true,
+  });

@@ -21,6 +21,83 @@ private let voiceRoot = event("$root", 1, sender: me, [
 final class ThreadSnapshotTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_000)
 
+    func testCustomApprovalRequiresAnchoredRosterAndIsRemovedOnRevocation() throws {
+        let sender = "@custom:x"
+        let steward = "@mindroom_steward:x"
+        var approval = card("$card", 11)
+        approval["sender"] = sender
+        func state(bound: String, accounts: [String]) -> TrustedAccounts {
+            TrustedAccounts.inRoom(state: [
+                ["type": "m.room.power_levels", "state_key": "", "content": ["users": [bound: 100]]],
+                ["type": "io.mindroom.router", "state_key": "", "sender": bound, "content": ["user_id": bound]],
+                ["type": "io.mindroom.accounts", "state_key": bound, "sender": bound,
+                 "content": ["accounts": accounts, "owner_user_id": sender] as JSON],
+            ], viewer: me)
+        }
+        let events = try XCTUnwrap(ThreadSnapshot.kept((voiceRoot, [approval]), ownUserId: me))
+        func build(_ trust: TrustedAccounts) -> ThreadSnapshot {
+            ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: me, now: now, trust: trust)
+        }
+        XCTAssertTrue(build(state(bound: sender, accounts: [sender])).approvals.isEmpty)
+        let anchored = state(bound: steward, accounts: [sender, "@foreign:elsewhere.org"])
+        XCTAssertEqual(anchored.ownerUserId, sender)
+        XCTAssertEqual(anchored.agents, [steward, sender])
+        XCTAssertEqual(build(anchored).pendingApproval?.eventId, "$card")
+        let revoked = state(bound: steward, accounts: [])
+        XCTAssertNil(revoked.ownerUserId)
+        XCTAssertTrue(build(revoked).approvals.isEmpty)
+    }
+
+    func testCustomStewardAndJoinedRosterFoldVoiceEchoesWithoutAgentTrust() {
+        let member = "@writer:x"
+        // A privileged binding works even when the steward is on a different homeserver.
+        for steward in ["@steward:x", "@steward:elsewhere.org"] {
+            let trust = voiceFoldTrust(bound: steward, member: member, joined: true)
+            for sender in [steward, member] {
+                XCTAssertFalse(trust.isAgent(sender, viewer: me))
+                var approval = card("$card", 3)
+                approval["sender"] = sender
+                let transcript = echo("$echo", 2, of: "$root", "🎤 Hello", sender: sender)
+                let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [transcript, approval], ownUserId: me, now: now, trust: trust)
+                XCTAssertEqual(snapshot.title, "🎤 Hello")
+                XCTAssertEqual(ids(snapshot), ["$root"])
+                XCTAssertTrue(snapshot.approvals.isEmpty)
+            }
+        }
+    }
+
+    func testAnchoredRosterFoldsVoiceEchoesOnlyAfterJoining() {
+        let steward = "@mindroom_steward:x", member = "@writer:x"
+        let transcript = echo("$echo", 2, of: "$root", "🎤 Hello", sender: member)
+        for joined in [false, true] {
+            let trust = voiceFoldTrust(bound: steward, member: member, joined: joined)
+            XCTAssertTrue(trust.isAgent(member, viewer: me))
+            let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [transcript], ownUserId: me, now: now, trust: trust)
+            XCTAssertEqual(snapshot.title, joined ? "🎤 Hello" : "Voice message")
+            XCTAssertEqual(ids(snapshot), joined ? ["$root"] : ["$root", "$echo"])
+        }
+    }
+
+    func testFederatedViewerFoldsJoinedRosterEchoWithoutAgentTrust() {
+        let viewer = "@viewer:other.org", steward = "@mindroom_steward:home.org", member = "@agent:home.org"
+        let trust = voiceFoldTrust(bound: steward, member: member, joined: true, viewer: viewer)
+        XCTAssertFalse(trust.isAgent(member, viewer: viewer))
+        let transcript = echo("$echo", 2, of: "$root", "🎤 Hello", sender: member)
+        let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [transcript], ownUserId: viewer, now: now, trust: trust)
+        XCTAssertEqual(snapshot.title, "🎤 Hello")
+        XCTAssertEqual(ids(snapshot), ["$root"])
+    }
+
+    private func voiceFoldTrust(bound: String, member: String, joined: Bool, viewer: String = me) -> TrustedAccounts {
+        var state: [JSON] = [
+            ["type": "m.room.power_levels", "state_key": "", "content": ["users": [bound: 100]]],
+            ["type": "io.mindroom.router", "state_key": "", "sender": bound, "content": ["user_id": bound]],
+            ["type": "io.mindroom.accounts", "state_key": bound, "sender": bound, "content": ["accounts": [member]]],
+        ]
+        if joined { state.append(["type": "m.room.member", "state_key": member, "content": ["membership": "join"]]) }
+        return TrustedAccounts.inRoom(state: state, viewer: viewer)
+    }
+
     func testVoiceRootTakesTheTranscriptAsTitleAndAgentReplyAsLine() {
         let echo = event("$echo", 2, sender: "@mindroom_router:x", ["msgtype": "m.text", "body": "Router agent is transcribing…",
             "com.mindroom.visible_router_voice_echo": true,
@@ -33,7 +110,7 @@ final class ThreadSnapshotTests: XCTestCase {
             "io.mindroom.ai_run": ["version": 1, "status": "completed"]] as JSON,
             "m.relates_to": ["rel_type": "m.replace", "event_id": "$reply"] as JSON])
         let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [echo, echoEdit, reply, replyEdit], ownUserId: me, now: now,
-                                            trustedAccounts: ["@mindroom_router:x"])
+                                            trust: TrustedAccounts(foldAccounts: ["@mindroom_router:x"]))
         XCTAssertTrue(snapshot.isVoiceRoot)
         XCTAssertEqual(snapshot.title, "🎤 Remind me to call the dentist")
         XCTAssertEqual(snapshot.reply?.sender, agent)
@@ -102,6 +179,36 @@ final class ThreadSnapshotTests: XCTestCase {
         XCTAssertEqual(stale.pushed(eventId: "$q"), .message)
     }
 
+    func testOnlyRosterDependentPushesNeedTheRoomStateRead() {
+        let ordinary = event("$plain", 2, sender: "@helper:x", ["msgtype": "m.text", "body": "hello"])
+        let prefixApproval = card("$prefix", 3)
+        var customApproval = card("$custom", 4)
+        customApproval["sender"] = "@helper:x"
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(ordinary, related: [customApproval], viewer: me, now: now))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [prefixApproval, customApproval], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(customApproval, related: [], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(question("$q", 5), related: [], viewer: me, now: now))
+    }
+
+    func testNewerCustomApprovalOnlyNeedsRoomStateWhenItCanDisplaceThePushedCard() {
+        let prefix = card("$prefix", 3)
+        let helper = "@helper:x"
+        let forSomeoneElse = card("$other", 4, sender: helper, extra: ["approver_user_id": "@anna:x"])
+        let expired = card("$expired", 5, sender: helper, extra: ["expires_at": "1970-01-01T00:01:00Z"])
+        let custom = card("$custom", 6, sender: helper, extra: ["approver_user_id": me])
+        let edit = event("$decided", 7, sender: helper, type: ApprovalCard.eventType, [
+            "m.new_content": ["status": "approved"], "m.relates_to": ["rel_type": "m.replace", "event_id": "$custom"],
+        ])
+        let pending = [prefix, forSomeoneElse, expired, custom]
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: [prefix, forSomeoneElse], viewer: me, now: now))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: [prefix, expired], viewer: me, now: now))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: pending + [edit], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: pending, viewer: me, now: now))
+        let newerPrefix = card("$newer", 8)
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: pending + [newerPrefix], viewer: me, now: now))
+    }
+
     func testAPushedEditIsAboutTheMessageItFinished() {
         // The homeserver pushes the edit that finished an agent's reply, not the reply.
         let edit = event("$edit", 5, ["body": "* done", "m.new_content": ["msgtype": "m.text", "body": "done"],
@@ -152,9 +259,9 @@ final class ThreadSnapshotTests: XCTestCase {
     }
 
     func testUnreviewableCardIsNotApprovable() throws {
-        let parsed = try XCTUnwrap(ApprovalCard.parse(card("$c", 3, extra: ["approvable": false])))
+        let parsed = try XCTUnwrap(ApprovalCard.parse(card("$c", 3, extra: ["approvable": false]), viewer: me))
         XCTAssertFalse(parsed.approvable)
-        XCTAssertTrue(try XCTUnwrap(ApprovalCard.parse(card("$c", 3))).approvable)
+        XCTAssertTrue(try XCTUnwrap(ApprovalCard.parse(card("$c", 3), viewer: me)).approvable)
     }
 
     private func question(_ id: String, _ ts: Int, text: String = "Which flight?", source: String? = nil) -> JSON {
@@ -259,7 +366,7 @@ final class ThreadSnapshotTests: XCTestCase {
                              ["m.new_content": ["status": "approved"] as JSON,
                               "m.relates_to": ["rel_type": "m.replace", "event_id": "$annas"] as JSON])
         let snapshot = ThreadSnapshot.build(root: root, related: [mine, card("$card", 9), summary, answer, relay, echo, annas],
-                                            ownUserId: me, now: now, trustedAccounts: ["@mindroom_router:x"])
+                                            ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: ["@mindroom_router:x"]))
         // Without the router's echo, relay and title, and without the card that waits for someone else.
         XCTAssertEqual(ids(snapshot), ["$root", "$answer", "$mine", "$card"])
         guard case let .message(first) = snapshot.entries[0], case let .message(second) = snapshot.entries[1],
@@ -300,7 +407,7 @@ final class ThreadSnapshotTests: XCTestCase {
             "com.mindroom.visible_router_voice_echo": true,
             "m.relates_to": ["rel_type": "m.thread", "event_id": "$root", "m.in_reply_to": ["event_id": "$spoken"]] as JSON])
         let written = ThreadSnapshot.build(root: voiceRoot, related: [spoken, echo], ownUserId: me, now: now,
-                                           trustedAccounts: ["@mindroom_router:x"]).reply
+                                           trust: TrustedAccounts(foldAccounts: ["@mindroom_router:x"])).reply
         XCTAssertEqual(written?.text, "🎤 The table is booked")
         XCTAssertEqual(written?.isVoiceOnly, false)
         XCTAssertEqual(source(written)?["url"] as? String, "mxc://x/answer")
@@ -371,7 +478,7 @@ final class ThreadSnapshotTests: XCTestCase {
         let first = event("$root", 1, sender: me, ["msgtype": "m.audio", "body": "voice-message.m4a", "url": "mxc://x/take",
                                                    "org.matrix.msc3245.voice": [:] as JSON])
         let snapshot = ThreadSnapshot.build(root: first, related: [again, echo], ownUserId: me, now: now,
-                                            trustedAccounts: ["@mindroom_router:x"])
+                                            trust: TrustedAccounts(foldAccounts: ["@mindroom_router:x"]))
         guard case let .message(root) = snapshot.entries[0], case let .message(reply) = snapshot.entries[1] else {
             return XCTFail("\(snapshot.entries)")
         }
@@ -467,7 +574,7 @@ final class ThreadSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.reply?.text, "🎤 Forged transcript")
         // Also ignored when another account is trusted.
         let withOtherTrusted = ThreadSnapshot.build(root: voiceRoot, related: [forged], ownUserId: me, now: now,
-                                                    trustedAccounts: ["@mindroom_router:x", agent])
+                                                    trust: TrustedAccounts(foldAccounts: ["@mindroom_router:x", agent]))
         XCTAssertEqual(withOtherTrusted.title, "Voice message")
         XCTAssertEqual(ids(withOtherTrusted), ["$root", "$forged"])
     }
@@ -481,7 +588,7 @@ final class ThreadSnapshotTests: XCTestCase {
             "m.relates_to": ["rel_type": "m.thread", "event_id": "$root"] as JSON,
         ])
         let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [echo], ownUserId: me, now: now,
-                                            trustedAccounts: ["@mindroom_router:x", agent])
+                                            trust: TrustedAccounts(foldAccounts: ["@mindroom_router:x", agent]))
         XCTAssertEqual(snapshot.title, "🎤 Book a flight")
         XCTAssertEqual(ids(snapshot), ["$root"])
         XCTAssertNil(snapshot.reply)
@@ -497,7 +604,7 @@ final class ThreadSnapshotTests: XCTestCase {
             "m.relates_to": ["rel_type": "m.thread", "event_id": "$root"] as JSON,
         ])
         let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [fallback], ownUserId: me, now: now,
-                                            trustedAccounts: [agent])
+                                            trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(snapshot.title, "Voice message")
         XCTAssertEqual(ids(snapshot), ["$root", "$fallback"])
         // Same when a placeholder is edited into a raw-audio fallback.
@@ -519,7 +626,7 @@ final class ThreadSnapshotTests: XCTestCase {
             "m.relates_to": ["rel_type": "m.replace", "event_id": "$p"] as JSON,
         ])
         let editedSnapshot = ThreadSnapshot.build(root: voiceRoot, related: [placeholder, editedFallback], ownUserId: me, now: now,
-                                                  trustedAccounts: [agent])
+                                                  trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(editedSnapshot.title, "Voice message")
         XCTAssertEqual(ids(editedSnapshot), ["$root", "$p"])
     }
@@ -536,33 +643,33 @@ final class ThreadSnapshotTests: XCTestCase {
         }
         // Source missing from the thread.
         let missing = ThreadSnapshot.build(root: voiceRoot, related: [makeEcho("$e1", "$missing", "🎤 Orphan")],
-                                           ownUserId: me, now: now, trustedAccounts: [agent])
+                                           ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(ids(missing), ["$root", "$e1"])
         XCTAssertEqual(missing.reply?.text, "🎤 Orphan")
 
         // Source is an undecryptable reply.
         let encryptedReply = event("$locked", 2, type: "m.room.encrypted", ["algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"])
         let onEncryptedReply = ThreadSnapshot.build(root: voiceRoot, related: [encryptedReply, makeEcho("$e2", "$locked", "🎤 Locked")],
-                                                    ownUserId: me, now: now, trustedAccounts: [agent])
+                                                    ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(ids(onEncryptedReply), ["$root", "$e2"])
 
         // Source is an undecryptable root.
         let encryptedRoot = event("$root", 1, sender: me, type: "m.room.encrypted", ["algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"])
         let onEncryptedRoot = ThreadSnapshot.build(root: encryptedRoot, related: [makeEcho("$e3", "$root", "🎤 Root locked")],
-                                                   ownUserId: me, now: now, trustedAccounts: [agent])
+                                                   ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(onEncryptedRoot.title, "Encrypted message")
         XCTAssertEqual(ids(onEncryptedRoot), ["$e3"])
 
         // Source was redacted (empty content, no msgtype).
         let redacted = event("$redacted", 2, sender: me, [:])
         let onRedacted = ThreadSnapshot.build(root: voiceRoot, related: [redacted, makeEcho("$e4", "$redacted", "🎤 Redacted")],
-                                              ownUserId: me, now: now, trustedAccounts: [agent])
+                                              ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(ids(onRedacted), ["$root", "$redacted", "$e4"])
 
         // Source is a plain text message, not audio.
         let textMsg = event("$txt", 2, sender: me, inThread(["msgtype": "m.text", "body": "Hello"]))
         let onText = ThreadSnapshot.build(root: voiceRoot, related: [textMsg, makeEcho("$e5", "$txt", "🎤 Not audio")],
-                                          ownUserId: me, now: now, trustedAccounts: [agent])
+                                          ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(ids(onText), ["$root", "$txt", "$e5"])
     }
 
@@ -582,7 +689,7 @@ final class ThreadSnapshotTests: XCTestCase {
             "m.relates_to": ["rel_type": "m.thread", "event_id": "$root"] as JSON,
         ])
         let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [echo1, echo2], ownUserId: me, now: now,
-                                            trustedAccounts: [agent])
+                                            trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(snapshot.title, "🎤 First transcript")
         XCTAssertEqual(ids(snapshot), ["$root", "$second"])
         XCTAssertEqual(snapshot.reply?.eventId, "$second")
@@ -596,43 +703,43 @@ final class ThreadSnapshotTests: XCTestCase {
             "m.relates_to": ["rel_type": "m.thread", "event_id": "$root"] as JSON,
         ])
         let withPlaceholder = ThreadSnapshot.build(root: voiceRoot, related: [placeholder, echo2], ownUserId: me, now: now,
-                                                   trustedAccounts: [agent])
+                                                   trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(withPlaceholder.title, "Voice message")
         XCTAssertEqual(ids(withPlaceholder), ["$root", "$second"])
     }
 
-    private func echo(_ id: String, _ ts: Int, of voiceId: String, _ body: String, extra: JSON = [:]) -> JSON {
-        event(id, ts, inThread(["msgtype": "m.text", "body": body, "com.mindroom.visible_router_voice_echo": true,
-                                "com.mindroom.voice_source_event_id": voiceId].merging(extra) { $1 }))
+    private func echo(_ id: String, _ ts: Int, of voiceId: String, _ body: String, sender: String = agent, extra: JSON = [:]) -> JSON {
+        event(id, ts, sender: sender, inThread(["msgtype": "m.text", "body": body, "com.mindroom.visible_router_voice_echo": true,
+                                                "com.mindroom.voice_source_event_id": voiceId].merging(extra) { $1 }))
     }
 
     func testATrustedEchoOfAnAudioFileThatIsNoVoiceMessageKeepsItsRow() {
         // An audio file (music, a recording somebody attached) has no voice mark: the web client folds nothing under it.
         let song = event("$song", 2, sender: me, inThread(["msgtype": "m.audio", "body": "song.mp3", "url": "mxc://x/song"]))
         let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [song, echo("$echo", 3, of: "$song", "🎤 Not its words")],
-                                            ownUserId: me, now: now, trustedAccounts: [agent])
+                                            ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(ids(snapshot), ["$root", "$song", "$echo"])
         guard case let .message(shown) = snapshot.entries[1] else { return XCTFail("\(snapshot.entries)") }
         XCTAssertEqual(shown.text, "")
         // The stable mark counts as the unstable one does.
         let voice = event("$voice", 2, sender: me, inThread(["msgtype": "m.audio", "body": "voice.m4a", "url": "mxc://x/v", "m.voice": [:] as JSON]))
         XCTAssertEqual(ids(ThreadSnapshot.build(root: voiceRoot, related: [voice, echo("$echo", 3, of: "$voice", "🎤 Its words")],
-                                                ownUserId: me, now: now, trustedAccounts: [agent])), ["$root", "$voice"])
+                                                ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))), ["$root", "$voice"])
         // A voice message edited into an audio file is one no more.
         let unmarked = event("$unmark", 3, sender: me, ["m.new_content": ["msgtype": "m.audio", "body": "song.mp3", "url": "mxc://x/song"] as JSON,
                                                          "m.relates_to": ["rel_type": "m.replace", "event_id": "$voice"] as JSON])
         XCTAssertEqual(ids(ThreadSnapshot.build(root: voiceRoot, related: [voice, unmarked, echo("$echo", 4, of: "$voice", "🎤 Its words")],
-                                                ownUserId: me, now: now, trustedAccounts: [agent])), ["$root", "$voice", "$echo"])
+                                                ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))), ["$root", "$voice", "$echo"])
     }
 
     func testAnEchoThatIsOnlyAPreviewOfALongTextKeepsItsRow() {
         let preview = echo("$preview", 2, of: "$root", "🎤 The first words…", extra: ["io.mindroom.long_text": ["version": 2] as JSON])
-        let alone = ThreadSnapshot.build(root: voiceRoot, related: [preview], ownUserId: me, now: now, trustedAccounts: [agent])
+        let alone = ThreadSnapshot.build(root: voiceRoot, related: [preview], ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(alone.title, "Voice message")
         XCTAssertEqual(ids(alone), ["$root", "$preview"])
         // It does not take the voice message from an echo with all of the text.
         let whole = ThreadSnapshot.build(root: voiceRoot, related: [preview, echo("$whole", 3, of: "$root", "🎤 Every word")],
-                                         ownUserId: me, now: now, trustedAccounts: [agent])
+                                         ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(whole.title, "🎤 Every word")
         XCTAssertEqual(ids(whole), ["$root", "$preview"])
     }
@@ -647,7 +754,7 @@ final class ThreadSnapshotTests: XCTestCase {
             var content: JSON = ["msgtype": "m.text", "body": "I never said that", "com.mindroom.voice_source_event_id": "$root"]
             content["com.mindroom.visible_router_voice_echo"] = flag
             let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [first, edited(content)], ownUserId: me, now: now,
-                                                trustedAccounts: [agent])
+                                                trust: TrustedAccounts(foldAccounts: [agent]))
             XCTAssertEqual(snapshot.title, "Voice message")
             XCTAssertEqual(ids(snapshot), ["$root", "$echo"])
             XCTAssertEqual(snapshot.reply?.text, "I never said that")
@@ -658,7 +765,7 @@ final class ThreadSnapshotTests: XCTestCase {
         let moved = ThreadSnapshot.build(root: voiceRoot, related: [again, first, edited([
             "msgtype": "m.text", "body": "🎤 And for two", "com.mindroom.visible_router_voice_echo": true,
             "com.mindroom.voice_source_event_id": "$again",
-        ])], ownUserId: me, now: now, trustedAccounts: [agent])
+        ])], ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(moved.title, "Voice message")
         XCTAssertEqual(ids(moved), ["$root", "$again"])
         guard case let .message(shown) = moved.entries[1] else { return XCTFail("\(moved.entries)") }
@@ -672,7 +779,7 @@ final class ThreadSnapshotTests: XCTestCase {
         let related = [question("$q", 3), annas, echo("$echo", 5, of: "$annas", "🎤 Take the early one")]
         // A notification reads the thread with the room's trust, as the thread screen does: the same events and
         // trust give the same answer buttons.
-        let trusted = ThreadSnapshot.build(root: voiceRoot, related: related, ownUserId: me, now: now, trustedAccounts: [agent])
+        let trusted = ThreadSnapshot.build(root: voiceRoot, related: related, ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(ids(trusted), ["$root", "$q", "$annas"])
         XCTAssertEqual(trusted.openQuestion?.eventId, "$q")
         guard case let .question(asked) = trusted.pushed(eventId: "$q") else { return XCTFail("\(trusted.pushed(eventId: "$q"))") }
@@ -694,7 +801,7 @@ final class ThreadSnapshotTests: XCTestCase {
         marked["unsigned"] = ["redacted_because": ["type": "m.room.redaction"] as JSON] as JSON
         for redacted in [marked, event("$root", 1, sender: me, [:])] {
             let snapshot = ThreadSnapshot.build(root: redacted, related: [left, echo("$echo", 3, of: "$root", "🎤 Deleted words")],
-                                                ownUserId: me, now: now, trustedAccounts: [agent])
+                                                ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
             XCTAssertEqual(snapshot.title, "Voice message")
             XCTAssertEqual(ids(snapshot), ["$root", "$echo"])
         }
@@ -719,24 +826,24 @@ final class ThreadSnapshotTests: XCTestCase {
         }
         let reaction = event("$reaction", 14, sender: me, type: "m.reaction", ["m.relates_to": ["rel_type": "m.annotation", "event_id": "$reply", "key": "👍"] as JSON])
         let related = [placeholder, written, reply] + parts + [foreign, locked, card("$card", 11)] + cardEdits + [reaction]
-        let kept = try XCTUnwrap(ThreadSnapshot.kept((voiceRoot, related)))
+        let kept = try XCTUnwrap(ThreadSnapshot.kept((voiceRoot, related), ownUserId: me))
         XCTAssertEqual(kept.related.compactMap { $0["event_id"] as? String }.sorted(),
                        ["$card", "$card0", "$card1", "$echo", "$part3", "$reaction", "$reply", "$written"])
         for trusted in [[], [agent]] as [Set<String>] {
-            let whole = ThreadSnapshot.build(root: voiceRoot, related: related, ownUserId: me, now: now, trustedAccounts: trusted)
-            XCTAssertEqual(ThreadSnapshot.build(root: kept.root, related: kept.related, ownUserId: me, now: now, trustedAccounts: trusted), whole)
+            let whole = ThreadSnapshot.build(root: voiceRoot, related: related, ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: trusted))
+            XCTAssertEqual(ThreadSnapshot.build(root: kept.root, related: kept.related, ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: trusted)), whole)
             XCTAssertEqual(whole.reply?.text, "Part 3")
             XCTAssertEqual(whole.approvals.first?.status, .approved)
         }
         // No trust changes a thread without a message marked as a voice echo: nothing is kept of it.
-        XCTAssertNil(ThreadSnapshot.kept((voiceRoot, [reply] + parts + [card("$card", 11)] + cardEdits)))
+        XCTAssertNil(ThreadSnapshot.kept((voiceRoot, [reply] + parts + [card("$card", 11)] + cardEdits), ownUserId: me))
     }
 
     /// The thread from all of its events, and from what is kept of them for another trust.
     private func wholeAndKept(_ related: [JSON], file: StaticString = #filePath, line: UInt = #line) throws -> [ThreadSnapshot] {
-        let kept = try XCTUnwrap(ThreadSnapshot.kept((voiceRoot, related)), file: file, line: line)
+        let kept = try XCTUnwrap(ThreadSnapshot.kept((voiceRoot, related), ownUserId: me), file: file, line: line)
         return [(voiceRoot, related), kept].map {
-            ThreadSnapshot.build(root: $0.root, related: $0.related, ownUserId: me, now: now, trustedAccounts: [agent])
+            ThreadSnapshot.build(root: $0.root, related: $0.related, ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         }
     }
 
@@ -755,7 +862,7 @@ final class ThreadSnapshotTests: XCTestCase {
             XCTAssertEqual(ids(snapshot), ["$root", "$echo"])
         }
         // What is kept is the edit shown with what it took from the older ones, not every edit.
-        XCTAssertEqual(try XCTUnwrap(ThreadSnapshot.kept((voiceRoot, failed))).related.count, 2)
+        XCTAssertEqual(try XCTUnwrap(ThreadSnapshot.kept((voiceRoot, failed), ownUserId: me)).related.count, 2)
         // What the newest edit says itself wins.
         for snapshot in try wholeAndKept([first, edit("$failed", 4, [source: "$root", fallback: true]), edit("$later", 5, [source: "$root", fallback: false])]) {
             XCTAssertEqual(ids(snapshot), ["$root"])
@@ -819,10 +926,10 @@ final class ThreadSnapshotTests: XCTestCase {
         // is what the thread shows with it.
         let marked = card("$card", 3, sender: agent, extra: ["com.mindroom.visible_router_voice_echo": true,
                                                              "com.mindroom.voice_source_event_id": "$root"])
-        let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [marked], ownUserId: me, now: now, trustedAccounts: [agent])
+        let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [marked], ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(snapshot.pendingApproval?.eventId, "$card")
         XCTAssertEqual(snapshot.title, "Voice message")
-        XCTAssertNil(ThreadSnapshot.kept((voiceRoot, [marked])))
+        XCTAssertNil(ThreadSnapshot.kept((voiceRoot, [marked]), ownUserId: me))
     }
 
     func testAVoiceMessageWhoseShownVersionNamesNoKindTakesNoTranscript() {
@@ -834,7 +941,7 @@ final class ThreadSnapshotTests: XCTestCase {
             "m.relates_to": ["rel_type": "m.replace", "event_id": "$voice"] as JSON,
         ])
         let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [voice, unnamed, echo("$echo", 4, of: "$voice", "🎤 Its words")],
-                                            ownUserId: me, now: now, trustedAccounts: [agent])
+                                            ownUserId: me, now: now, trust: TrustedAccounts(foldAccounts: [agent]))
         XCTAssertEqual(ids(snapshot), ["$root", "$voice", "$echo"])
     }
 

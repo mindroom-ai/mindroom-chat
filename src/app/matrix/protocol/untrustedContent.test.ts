@@ -1,7 +1,13 @@
-import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
+import { createClient, Room, RoomStateEvent, MatrixEvent, type IEvent } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  isTrustedMindroomResponder,
+  registerTrustClient,
+  setKnownMindroomAgents,
+} from './agentTrustStore';
+import { isRoomOwnerUserId } from './roomAgentTrust';
 import {
   getAppliedEdit,
   installEventContentGuard,
@@ -410,5 +416,70 @@ describe('installEventContentGuard', () => {
       getClearContent: () => null,
     } as unknown as MatrixEvent;
     expect(isUsableEdit(customEdit)).toBe(true);
+  });
+});
+
+describe('room-aware metadata', () => {
+  it('accepts only a prefix-anchored roster, reacts to membership and preserves roomless edits', () => {
+    const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+    const roomId = '!room:example.org';
+    const room = new Room(roomId, client, VIEWER);
+    client.store.storeRoom(room);
+    client.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomStateEvent.Members]);
+    const dispose = registerTrustClient(client);
+    const custom = '@custom:example.org';
+    const router = '@mindroom_steward:example.org';
+    const key = 'io.mindroom.call_transcript';
+    const state = (
+      type: string,
+      sender: string,
+      stateKey: string,
+      content: Record<string, unknown>
+    ) =>
+      new MatrixEvent({
+        type,
+        sender,
+        state_key: stateKey,
+        room_id: roomId,
+        content: { ...content, [key]: true },
+      });
+    const bind = (sender: string) =>
+      room.currentState.setStateEvents([
+        state('m.room.create', sender, '', { room_version: '12' }),
+        state('m.room.power_levels', sender, '', {}),
+        state('io.mindroom.router', sender, '', { user_id: sender }),
+        state('io.mindroom.accounts', sender, sender, {
+          accounts: [custom],
+          owner_user_id: custom,
+        }),
+      ]);
+    const target = event(custom, { body: 'original' }, '$target');
+    const replacement = new MatrixEvent({
+      event_id: '$edit',
+      type: 'm.room.message',
+      sender: custom,
+      content: { 'm.new_content': { body: 'edited', [key]: { text: 'turn' } } },
+    });
+    target.makeReplaced(replacement);
+    try {
+      bind(custom);
+      expect(isRoomOwnerUserId(room, custom)).toBe(false);
+      expect(target.getContent()).toEqual({ body: 'edited' });
+      bind(router);
+      expect(target.getContent()).toEqual({ body: 'edited', [key]: { text: 'turn' } });
+      expect(isTrustedAgentSender(custom, '!other:example.org')).toBe(false);
+      expect(isRoomOwnerUserId(room, custom)).toBe(true);
+      expect(isTrustedMindroomResponder(custom, VIEWER, room)).toBe(false);
+      room.currentState.setStateEvents([
+        state('m.room.member', custom, custom, { membership: 'leave' }),
+      ]);
+      expect(target.getContent()).toEqual({ body: 'edited' });
+      setKnownMindroomAgents(VIEWER, new Set([custom, FOREIGN_AGENT]));
+      expect(target.getContent()[key]).toEqual({ text: 'turn' });
+      expect(isTrustedAgentSender(FOREIGN_AGENT, roomId)).toBe(false);
+    } finally {
+      dispose();
+    }
+    expect(target.getContent()).toEqual({ body: 'edited' });
   });
 });

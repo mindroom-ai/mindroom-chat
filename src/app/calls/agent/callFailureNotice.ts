@@ -1,5 +1,5 @@
 import { EventType, MatrixEvent } from 'matrix-js-sdk';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 export const CALL_FAILURE_CONTENT_KEY = 'chat.mindroom.call_failure';
@@ -16,7 +16,8 @@ export const getCallFailureNotice = (
   viewerUserId: string | undefined
 ): string | undefined => {
   if (!matchesEnum(event.getType(), EventType.RoomMessage)) return undefined;
-  if (!isMindroomAgentUserIdForViewer(event.getSender(), viewerUserId)) return undefined;
+  if (!isTrustedMindroomAgent(event.getSender(), viewerUserId, event.getRoomId?.()))
+    return undefined;
 
   const content = event.getContent();
   if (!content) return undefined;

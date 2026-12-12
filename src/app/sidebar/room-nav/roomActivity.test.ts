@@ -14,6 +14,7 @@ import {
   Thread,
 } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
   type ActivityTrackedSection,
   getRoomActivityTimestamp,
@@ -24,7 +25,7 @@ import {
 
 type FakeRoom = { roomId: string; ts: number; getLastActiveTimestamp: () => number };
 type Rec = Record<string, unknown>;
-type Extra = Partial<{ state_key: string; redacts: string; unsigned: Rec }>;
+type Extra = Partial<{ sender: string; state_key: string; redacts: string; unsigned: Rec }>;
 
 const fakeRoom = (roomId: string, ts: number): FakeRoom => {
   const room: FakeRoom = { roomId, ts, getLastActiveTimestamp: () => room.ts };
@@ -444,6 +445,39 @@ describe('useRoomActivityListener', () => {
     expect(roomA.findEventById('$a3')?.isRedacted()).toBe(true);
     expect(getRoomActivityTimestamp(roomA)).toBe(100);
     expect(onChange).toHaveBeenCalledTimes(4);
+  });
+
+  it('reorders Recent when discovery grants or revokes trust in the latest silent wake', async () => {
+    const { client, roomA, roomB, trackedSection, onChange } = await setupRealListener();
+    const agent = '@helper:example.org';
+    onChange.mockImplementation(() => {
+      trackedSection.orderedTop = sortRoomIdsByActivity(client, trackedSection.baseTop);
+    });
+    await liveAct(
+      roomA,
+      ev(
+        roomA.roomId,
+        '$wake',
+        300,
+        'm.room.message',
+        { msgtype: 'm.text', body: 'Scheduled wake', 'io.mindroom.silent_scheduled': true },
+        { sender: agent }
+      )
+    );
+    expect(trackedSection.orderedTop).toEqual([roomA.roomId, roomB.roomId]);
+    onChange.mockClear();
+
+    try {
+      act(() => setKnownMindroomAgents(roomA.myUserId, new Set([agent])));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(trackedSection.orderedTop).toEqual([roomB.roomId, roomA.roomId]);
+
+      act(() => setKnownMindroomAgents(roomA.myUserId, new Set()));
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(trackedSection.orderedTop).toEqual([roomA.roomId, roomB.roomId]);
+    } finally {
+      act(() => setKnownMindroomAgents(roomA.myUserId, new Set()));
+    }
   });
 
   it('refreshes on MatrixEventEvent.Decrypted when decryption changes activity status and skips older events', async () => {

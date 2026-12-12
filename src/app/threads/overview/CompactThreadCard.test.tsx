@@ -14,6 +14,7 @@ import type { CompactThreadCardViewModel } from '../../event-store/threads/types
 
 vi.mock('./CompactRoomView.css', () => ({
   Card: 'Card',
+  AlertCard: 'AlertCard',
   cardTint: 'cardTint',
   previewIn: 'previewIn',
   CardResolved: 'CardResolved',

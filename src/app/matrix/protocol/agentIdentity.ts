@@ -1,5 +1,5 @@
 import { KnownMembership, type RoomMember } from 'matrix-js-sdk';
-import { getMxIdLocalPart, getMxIdServer } from '../matrix';
+import { getMxIdLocalPart, getMxIdServer, isUserId } from '../../lib/matrixIds';
 import { AI_RUN_METADATA_KEY } from './aiRun';
 import { isRecord } from '../../lib/isRecord';
 
@@ -38,50 +38,17 @@ export const hasActiveMindroomAgent = (
   );
 
 /**
- * Whether a user id is a MindRoom agent AND belongs to the same homeserver as
- * the viewing user. The verified-agent affordance uses this to prevent
- * trust-spoofing by anyone who registers a `mindroom_`-prefixed account on a
- * foreign homeserver and bootstraps their own cross-signing: without a
- * same-server check, that account would earn the green shield in shared rooms
- * because `signedByOwner` is self-attestation. Residual risk: anyone who can
- * register a `mindroom_`-prefixed localpart on the viewer's OWN homeserver
- * still qualifies — operators must reserve the namespace (mindroom.chat does
- * so via registration tokens).
+ * T1: same-homeserver prefix only, for server discovery, device/transport access and S1 anchors.
+ * Operators must reserve the `mindroom_` localpart namespace. Room rosters and discovery never
+ * give an account this authority; room-aware consumers use `isTrustedMindroomAgent` instead.
  */
 export const isMindroomAgentUserIdForViewer = (userId: unknown, viewerUserId: unknown): boolean => {
   if (typeof userId !== 'string' || typeof viewerUserId !== 'string') return false;
-  if (!isMindroomAgentUserId(userId)) return false;
+  if (!isUserId(userId) || !isUserId(viewerUserId) || !isMindroomAgentUserId(userId)) return false;
   const targetServer = getMxIdServer(userId);
   const viewerServer = getMxIdServer(viewerUserId);
   return !!targetServer && targetServer === viewerServer;
 };
-
-/** Display classification adds discovered accounts without changing prefix-based trust checks. */
-export const isMindroomKnownAgentForViewer = (
-  userId: unknown,
-  viewerUserId: unknown,
-  knownAgentIds?: ReadonlySet<string>
-): boolean => {
-  if (typeof userId !== 'string' || typeof viewerUserId !== 'string') return false;
-  const targetServer = getMxIdServer(userId);
-  const viewerServer = getMxIdServer(viewerUserId);
-  if (!targetServer || targetServer !== viewerServer) return false;
-  return (knownAgentIds?.has(userId) ?? false) || isMindroomAgentUserId(userId);
-};
-
-/**
- * Accounts that can answer, for local timeline hints, not for trusting message content.
- * `mindroom_router_<ns>` can be a real agent named `router_<ns>`: MindRoom reserves only `router`.
- */
-export const isMindroomResponderForViewer = (
-  userId: unknown,
-  viewerId: unknown,
-  trustedAccountIds: ReadonlySet<string>
-): boolean =>
-  typeof userId === 'string' &&
-  !!userId &&
-  !isMindroomOwnerUserId(userId) &&
-  (trustedAccountIds.has(userId) || isMindroomAgentUserIdForViewer(userId, viewerId));
 
 const hasAgentContentKey = (content: Record<string, unknown>): boolean =>
   AGENT_CONTENT_KEYS.some((key) => content[key] !== undefined);
@@ -93,17 +60,3 @@ export const hasMindroomAgentMessageMetadata = (content: unknown): boolean => {
   const newContent = content['m.new_content'];
   return isRecord(newContent) && hasAgentContentKey(newContent);
 };
-
-export type AgentIdentityEvent = {
-  getSender?(): string | undefined;
-  getContent(): Record<string, unknown>;
-};
-
-/**
- * Whether a timeline event was produced by a MindRoom agent, detected by the
- * platform's agent username convention with `io.mindroom.*` run/stream/tool
- * message metadata as a fallback for renamed or bridged agent senders.
- */
-export const isMindroomAgentMessageEvent = (mEvent: AgentIdentityEvent): boolean =>
-  isMindroomAgentUserId(mEvent.getSender?.()) ||
-  hasMindroomAgentMessageMetadata(mEvent.getContent());

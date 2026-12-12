@@ -18,7 +18,8 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getPowersLevelFromMatrixEvent } from '../../matrix/hooks/usePowerLevels';
 import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
-import { isMindroomAgentUserId, isMindroomOwnerUserId } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { StateEvent } from '../../matrix/types/room';
@@ -27,9 +28,6 @@ import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { ActionDialog } from '../../ui/ActionDialog';
 import * as css from './ForkToRoomDialog.css';
 
-const isRespondingMindroomAgent = (userId: string): boolean =>
-  isMindroomAgentUserId(userId) && !isMindroomOwnerUserId(userId);
-
 /**
  * Whether `targetMembers` includes at least one active (joined or invited) responding MindRoom
  * agent (excluding `@mindroom_router`, which is joined to every room) and none of those agents
@@ -37,19 +35,23 @@ const isRespondingMindroomAgent = (userId: string): boolean =>
  */
 export const targetHasUnsharedAgents = (
   sourceMembers: readonly Pick<RoomMember, 'membership' | 'userId'>[],
-  targetMembers: readonly Pick<RoomMember, 'membership' | 'userId'>[]
+  targetMembers: readonly Pick<RoomMember, 'membership' | 'userId'>[],
+  viewerId: string,
+  source?: Room,
+  target?: Room
 ): boolean => {
   const targetAgents = targetMembers.filter(
     ({ membership, userId }) =>
       (membership === KnownMembership.Join || membership === KnownMembership.Invite) &&
-      isRespondingMindroomAgent(userId)
+      isTrustedMindroomResponder(userId, viewerId, target)
   );
   if (targetAgents.length === 0) return false;
   const sourceJoinedAgents = new Set(
     sourceMembers
       .filter(
         ({ membership, userId }) =>
-          membership === KnownMembership.Join && isRespondingMindroomAgent(userId)
+          membership === KnownMembership.Join &&
+          isTrustedMindroomResponder(userId, viewerId, source)
       )
       .map(({ userId }) => userId)
   );
@@ -100,6 +102,7 @@ export function ForkToRoomDialog({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
+  const trustVersion = useAgentTrustVersion();
   const navRoomIds = useAtomValue(navigationRoomsAtom);
   const recentRooms = useAtomValue(getRecentRoomsAtom(myUserId));
   const [query, setQuery] = useState('');
@@ -202,13 +205,19 @@ export function ForkToRoomDialog({
   }, [roomsToLoad]);
 
   const filtered = useMemo<CandidateRoom[]>(() => {
-    void memberRevision;
+    void [memberRevision, trustVersion];
     const sourceMembers = sourceRoom.getMembers?.() ?? [];
     return filteredCandidates.map((candidate) => ({
       ...candidate,
-      agentWarning: targetHasUnsharedAgents(sourceMembers, candidate.room.getMembers?.() ?? []),
+      agentWarning: targetHasUnsharedAgents(
+        sourceMembers,
+        candidate.room.getMembers?.() ?? [],
+        myUserId,
+        sourceRoom,
+        candidate.room
+      ),
     }));
-  }, [filteredCandidates, memberRevision, sourceRoom]);
+  }, [filteredCandidates, memberRevision, myUserId, sourceRoom, trustVersion]);
 
   useEffect(() => {
     setActiveIndex(0);

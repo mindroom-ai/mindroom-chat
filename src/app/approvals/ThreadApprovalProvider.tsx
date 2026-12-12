@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import React, {
   createContext,
   useCallback,
@@ -49,7 +50,7 @@ import {
   collectThreadApprovals,
   ThreadApprovalRecord,
 } from '../matrix/protocol/threadApprovalModel';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 
 export type ThreadApprovals = {
   roomId: string;
@@ -144,15 +145,15 @@ function ActiveThreadApprovalProvider({
   const decryptionStarted = useRef(new WeakSet<MatrixEvent>());
   const viewerId = mx.getUserId() ?? undefined;
   // Only MindRoom sends approval cards; any member can post this event type.
-  const records = useMemo(
-    () =>
-      collectThreadApprovals([...events.values()], room.roomId, threadId, now).filter(
-        (record) =>
-          isMindroomAgentUserIdForViewer(record.sender, viewerId) &&
-          !ignoredUsers.includes(record.sender)
-      ),
-    [events, room.roomId, threadId, now, ignoredUsers, viewerId]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const records = useMemo(() => {
+    void trustVersion;
+    return collectThreadApprovals([...events.values()], room.roomId, threadId, now).filter(
+      (record) =>
+        isTrustedMindroomAgent(record.sender, viewerId, room) &&
+        !ignoredUsers.includes(record.sender)
+    );
+  }, [events, room, threadId, now, ignoredUsers, viewerId, trustVersion]);
   // Missing-key failures resolve in the SDK. Retained events own completeness,
   // so late keys and targeted repairs cannot leave a stale or premature success.
   const unreadableHistory = useMemo(() => {

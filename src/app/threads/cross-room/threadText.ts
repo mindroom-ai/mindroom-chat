@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getMxIdLocalPart } from '../../matrix/matrix';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getMemberRawDisplayName, getSenderName } from '../../matrix/room';
 import { localizeThreadPreview } from '../../event-store/threads/threadMessagePreview';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
@@ -16,7 +16,7 @@ import type { ThreadPreview } from './threadSignals';
 export const threadActorName = (mx: MatrixClient, room: Room | null, userId: string): string => {
   const fallback = getMxIdLocalPart(userId) ?? userId;
   if (!room) return fallback;
-  if (isMindroomAgentUserIdForViewer(userId, mx.getUserId() ?? undefined)) {
+  if (isTrustedMindroomAgent(userId, mx.getUserId(), room)) {
     return getMemberRawDisplayName(room, userId) ?? fallback;
   }
   return getSenderName(room, userId);

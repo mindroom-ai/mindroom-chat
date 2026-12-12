@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import type { AiRunInfo } from '../matrix/protocol/aiRun';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import {
   AiRunControls,
   AiRunMenuItem,
@@ -189,6 +190,36 @@ describe('useMessageControls', () => {
     expect(info?.subagentsCostUsd).toBe(0.375);
     expect(info?.workflowsCostUsd).toBe(0.01);
     expect(info?.costUnknown).toBe(true);
+  });
+
+  it('restores and withdraws all cost fields as discovery trust changes', () => {
+    const viewer = '@viewer:example.org';
+    const sender = '@custom:example.org';
+    const event = new MatrixEvent({ type: 'm.room.message', sender, content });
+    let info: AiRunInfo | undefined;
+    function Probe() {
+      info = useMessageControls(content, false, event).aiRunInfo;
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(<Probe />);
+    });
+    try {
+      expect(info?.costUsd).toBeUndefined();
+      act(() => setKnownMindroomAgents(viewer, new Set([sender])));
+      expect(info).toMatchObject({
+        costUsd: 0.0125,
+        subagentsCostUsd: 0.375,
+        workflowsCostUsd: 0.01,
+        costUnknown: true,
+      });
+      act(() => setKnownMindroomAgents(viewer, new Set()));
+      expect(info).toEqual({ status: 'completed' });
+    } finally {
+      act(() => renderer.unmount());
+      setKnownMindroomAgents(viewer, new Set());
+    }
   });
 
   it('drops all costs from anyone else, a subagents cost alone included', () => {

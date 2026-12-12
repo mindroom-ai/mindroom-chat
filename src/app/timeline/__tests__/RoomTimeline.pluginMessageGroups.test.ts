@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import React from 'react';
 import { MatrixEventEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import type { MessageProps } from '../../messages/Message';
@@ -64,6 +65,7 @@ importBeforeTests(async () => {
 
 const rootId = '$root';
 const agent = '@mindroom_sample:example.org';
+const viewer = '@alice:example.org';
 const row = (id: string, options: Parameters<typeof makeEvent>[1] = {}) =>
   makeEvent(id, {
     sender: agent,
@@ -83,6 +85,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   if (view) act(() => view.unmount());
+  setKnownMindroomAgents(viewer, new Set());
   vi.restoreAllMocks();
   threadLastActivityTsMapMock.clear();
 });
@@ -102,7 +105,7 @@ const mount = async (
       liveEvents: thread ? [root] : liveEvents,
       threads: latestAtTop ? events.map((event) => ({ id: event.getId(), rootEvent: event })) : [],
     }),
-    { myUserId: '@viewer:example.org' }
+    { myUserId: viewer }
   );
   const relations = { getChildEventsForEvent: () => undefined };
   Object.assign(room.getUnfilteredTimelineSet(), { relations });
@@ -165,6 +168,133 @@ it('keeps room messages separate across a silent scheduled wake without renderin
   expect(drawn()).toEqual([rootId, '$head', '$tail']);
   expect(groups()).toEqual([]);
 });
+
+it('reprojects a room wake and its group boundary on trust changes without a timeline event', async () => {
+  const sender = '@helper:example.org';
+  await mount([
+    row('$head', { ts: 1 }),
+    row('$wake', {
+      sender,
+      ts: 2,
+      type: SILENT_SCHEDULE_TRIGGER_EVENT_TYPE,
+      content: { 'io.mindroom.silent_scheduled': true },
+    }),
+    row('$tail', { ts: 3 }),
+  ]);
+  expect(groups()).toEqual(['$head $tail']);
+
+  act(() => setKnownMindroomAgents(viewer, new Set([sender])));
+  expect(groups()).toEqual([]);
+  expect(drawn()).toEqual([rootId, '$head', '$tail']);
+
+  act(() => setKnownMindroomAgents(viewer, new Set()));
+  expect(groups()).toEqual(['$head $tail']);
+});
+
+it.each(['clear', 'encrypted'] as const)(
+  'preserves a cached %s thread wake as a group boundary when discovery grants trust',
+  async (kind) => {
+    const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+    const renderState = await import('../useThreadRenderState');
+    const actual = await vi.importActual<typeof renderState>('../useThreadRenderState');
+    vi.spyOn(renderState, 'useThreadRenderState').mockImplementation(actual.useThreadRenderState);
+
+    const sender = '@helper:example.org';
+    const root = Object.assign(new EventEmitter(), makeEvent(rootId, { isThreadRoot: true }));
+    const room = Object.assign(makeRoom({ liveEvents: [root] }), { myUserId: viewer });
+    Object.assign(room.getUnfilteredTimelineSet(), {
+      relations: { getChildEventsForEvent: () => undefined },
+    });
+    const clearContent = { msgtype: 'm.text', body: '$wake', 'io.mindroom.silent_scheduled': true };
+    const wake = Object.assign(
+      new EventEmitter(),
+      row('$wake', {
+        sender,
+        threadRootId: rootId,
+        ts: 2,
+        type: kind === 'encrypted' ? 'm.room.encrypted' : 'm.room.message',
+        content: kind === 'encrypted' ? { ciphertext: 'sample' } : clearContent,
+      })
+    );
+    const replies = [
+      Object.assign(new EventEmitter(), row('$head', { threadRootId: rootId, ts: 1 })),
+      wake,
+      Object.assign(new EventEmitter(), row('$tail', { threadRootId: rootId, ts: 3 })),
+    ];
+    const cachedEvents = [root, ...replies];
+    matrixClientMock.getEventMapper.mockReturnValue((raw: { event_id: string }) =>
+      cachedEvents.find((event) => event.getId() === raw.event_id)
+    );
+    vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      events: replies.map((event) => event.event),
+      rootEvent: root.event,
+      hasMoreBefore: false,
+      snapshotComplete: true,
+      tailLoaded: true,
+    });
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    await act(async () => {
+      view = create(React.createElement(Harness, { room, threadId: rootId }));
+      await flushAsyncWork(20);
+    });
+    expect(drawn()).toEqual([rootId, '$head', '$wake', '$tail']);
+    expect(groups()).toEqual([]);
+
+    if (kind === 'encrypted') {
+      await act(async () => {
+        wake.getType = () => 'm.room.message';
+        wake.getContent = wake.getOriginalContent = () => clearContent;
+        wake.emit(MatrixEventEvent.Decrypted, wake);
+        for (const [name, listener] of matrixClientMock.on.mock.calls) {
+          if (name === MatrixEventEvent.Decrypted) (listener as (event: typeof wake) => void)(wake);
+        }
+        await flushAsyncWork();
+      });
+    }
+    act(() => setKnownMindroomAgents(viewer, new Set([sender])));
+    expect(drawn()).not.toContain('$wake');
+    expect(groups()).toEqual([]);
+    expect(drawn()).toEqual([rootId, '$head', '$tail']);
+
+    act(() => setKnownMindroomAgents(viewer, new Set()));
+    expect(drawn()).toEqual([rootId, '$head', '$wake', '$tail']);
+    expect(groups()).toEqual([]);
+  }
+);
+
+it.each([false, true])(
+  'replans custom-agent groups around a steered seam when trust changes (thread: %s)',
+  async (thread) => {
+    const sender = '@helper:example.org';
+    const options = { sender, threadRootId: thread ? rootId : undefined };
+    groupRendererMock.renderer!.trust = 'server';
+    await mount(
+      [
+        row('$head', {
+          ...options,
+          content: {
+            msgtype: 'm.text',
+            body: '$head',
+            batch: 'sample',
+            'io.mindroom.stream_status': 'completed',
+            [AI_RUN_METADATA_KEY]: { version: 1, status: 'completed', ended_for: 'steer' },
+          },
+        }),
+        row('$tail', options),
+      ],
+      { thread }
+    );
+    expect(groups()).toEqual(['$head $tail']);
+
+    act(() => setKnownMindroomAgents(viewer, new Set([sender])));
+    expect(groups()).toEqual([]);
+    expect(drawn()).toContain('$tail');
+
+    act(() => setKnownMindroomAgents(viewer, new Set()));
+    expect(groups()).toEqual(['$head $tail']);
+  }
+);
 
 it('keeps a wake that decrypted while grouping was disabled as a break when grouping resumes', async () => {
   const renderer = groupRendererMock.renderer;

@@ -147,11 +147,28 @@ describe('normalizeHelperStatus', () => {
     (scenario) => {
       expect(golden.protocol_version).toBe(2);
       expect(normalizeHelperStatus(golden.scenarios[scenario])).toStrictEqual({
-        device,
+        device: {
+          ...device,
+          hostname: scenario === 'multiple_accounts' ? 'studio.local' : undefined,
+          computer_name: scenario === 'multiple_accounts' ? 'Studio Mac' : undefined,
+          platform: scenario === 'multiple_accounts' ? 'darwin' : undefined,
+        },
         accounts: expectedAccounts[scenario],
       });
     }
   );
+
+  it('ignores malformed or blank optional metadata without discarding the helper status', () => {
+    const raw = {
+      device: { computer_name: 4, hostname: '  studio.local  ', platform: ' ' },
+      accounts: {},
+    };
+    expect(normalizeHelperStatus(raw)?.device).toMatchObject({
+      hostname: 'studio.local',
+      computer_name: undefined,
+      platform: undefined,
+    });
+  });
 
   it.each([
     [{ user_data_dir: '/fixture-home/custom-profile' }, '/fixture-home/custom-profile'],

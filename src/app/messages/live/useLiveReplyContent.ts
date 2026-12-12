@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 import type { IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { readReplyPhase, STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
 import {
@@ -89,10 +90,12 @@ export const getShownToolCalls = (
   if (reply.isRedacted()) return [];
   const replyId = reply.getId() ?? '';
   const content = getLatestReplyContent(room, reply);
-  const live = store.get(room.roomId, replyId);
+  const live = isTrustedMindroomAgent(reply.getSender(), mx?.getUserId() ?? room.myUserId, room)
+    ? store.get(room.roomId, replyId)
+    : undefined;
   if (live && getLiveVerdict(reply, content, live, now) === 'show') return live.docs.tools;
   const trustedSidecar =
-    !!mx && isMindroomAgentUserIdForViewer(reply.getSender(), mx.getUserId() ?? undefined);
+    !!mx && isTrustedMindroomAgent(reply.getSender(), mx.getUserId() ?? undefined, room);
   const source = trustedSidecar ? getLongTextSource(content) : undefined;
   const hydrated = source && mx ? getCachedLongTextContent(source, mx) : undefined;
   return getContentToolTraceEvents(hydrated ?? content) ?? [];
@@ -269,13 +272,15 @@ export const useLiveReplyContent = (
   const store = getLiveReplyStore(mx);
   const roomId = event?.getRoomId();
   const replyId = event?.getId();
+  useAgentTrustVersion(roomId);
+  const trusted = !!event && isTrustedMindroomAgent(event.getSender(), mx.getUserId(), roomId);
   const subscribe = useCallback(
     (onChange: () => void) =>
-      roomId && replyId ? store.subscribe(roomId, replyId, onChange) : noSubscription(),
-    [roomId, replyId, store]
+      trusted && roomId && replyId ? store.subscribe(roomId, replyId, onChange) : noSubscription(),
+    [roomId, replyId, store, trusted]
   );
   const entry = useSyncExternalStore(subscribe, () =>
-    roomId && replyId ? store.get(roomId, replyId) : undefined
+    trusted && roomId && replyId ? store.get(roomId, replyId) : undefined
   );
   const now = Date.now();
   const verdict = event && entry ? getLiveVerdict(event, content, entry, now) : undefined;
@@ -286,12 +291,12 @@ export const useLiveReplyContent = (
   // grows or pauses.
   const replyIdentity = roomId && replyId ? `${roomId}\0${replyId}` : undefined;
   const phase = readReplyPhase(content);
-  const durableStreaming = !!event && !event.isRedacted() && phase === 'live';
+  const durableStreaming = trusted && !event.isRedacted() && phase === 'live';
   const shownRef = useRef<{ identity: string | undefined; docs: LiveDocs; order: LiveOrder }>(
     undefined
   );
   const lastLiveDocsRef = useRef<{ identity: string | undefined; docs: LiveDocs }>(undefined);
-  if (shownRef.current && shownRef.current.identity !== replyIdentity) {
+  if (shownRef.current && (!trusted || shownRef.current.identity !== replyIdentity)) {
     shownRef.current = undefined;
   }
   if (

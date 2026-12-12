@@ -117,7 +117,7 @@ const cache = new WeakMap<
 
 /** Active-runs state events from agents in `room` (`agentRoomState`), excluding redacted ones. */
 const activeRunsRoomState = (room: Room): MatrixEvent[] =>
-  agentRoomState(room, MINDROOM_ACTIVE_RUNS_EVENT, { includeTrustedRoster: true }).filter(
+  agentRoomState(room, MINDROOM_ACTIVE_RUNS_EVENT, { useRoomAwareTrust: true }).filter(
     (event) => !event.isRedacted?.()
   );
 

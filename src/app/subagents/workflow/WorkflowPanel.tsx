@@ -21,7 +21,11 @@ import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs'
 import { isLiveWorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
 import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { type SubagentRun, useRoomSubagentRuns } from '../../messages/live/subagentRunStore';
-import { getWorkflowRunStore, useWorkflowRun } from '../../messages/live/workflowRunStore';
+import {
+  canActOnWorkflowRun,
+  getWorkflowRunStore,
+  useWorkflowRun,
+} from '../../messages/live/workflowRunStore';
 import {
   workflowRunHeading,
   workflowRunLiveStatus,
@@ -183,11 +187,12 @@ export function WorkflowPanel({
   );
   const stopNode = useCallback(
     async (jobId: string) => {
+      if (!canActOnWorkflowRun(entry, mx.getUserId(), room)) return;
       setErrorBanner(null);
       if (!(await stopBackgroundJobs(mx, room, effectiveThreadId, { jobId }, [jobId])))
         setErrorBanner(t('activity.actions.failed'));
     },
-    [effectiveThreadId, mx, room, t]
+    [effectiveThreadId, entry, mx, room, t]
   );
 
   const edges = graph?.edges ?? [];

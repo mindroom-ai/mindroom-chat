@@ -126,6 +126,8 @@ export type CompactThreadCardViewModel = {
   titleText: string;
   displayTitleText: string;
   previewText: string;
+  /** A known hook root with only its title, time and author to show. */
+  isPlainHookAlert?: true;
   primarySummaryText?: string;
   recentThreadSummaryText?: string;
   messageCount: number;

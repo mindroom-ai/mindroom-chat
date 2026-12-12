@@ -39,11 +39,29 @@ type LayoutProps = {
   before?: ReactNode;
 };
 
-/** Avatar column, then the header and body; follow-ups keep the avatar column empty. */
-export const ModernLayout = as<'div', LayoutProps>(({ before, children, ...props }, ref) => (
-  <Box gap={MESSAGE_LAYOUT_GAP} alignItems="Start" {...props} ref={ref}>
-    <div className={css.AvatarColumn}>{before}</div>
-    <div className={css.LayoutContent}>{children}</div>
+/** Avatar beside the content, or beside just the header in the phone reading layout. */
+export const ModernLayout = as<
+  'div',
+  LayoutProps & { header?: ReactNode; reading?: boolean; bodyInset?: number }
+>(({ before, header, reading, bodyInset, className, children, ...props }, ref) => (
+  <Box
+    gap={MESSAGE_LAYOUT_GAP}
+    alignItems="Start"
+    className={classNames(reading && css.ReadingLayout, className)}
+    {...props}
+    ref={ref}
+  >
+    {(!reading || header) && <div className={css.AvatarColumn}>{before}</div>}
+    <div className={reading ? css.ReadingContent : css.LayoutContent}>
+      {header}
+      <div
+        className={css.ModernBody}
+        data-reading-body={reading ? '' : undefined}
+        style={bodyInset ? { paddingBlockStart: bodyInset } : undefined}
+      >
+        {children}
+      </div>
+    </div>
   </Box>
 ));
 

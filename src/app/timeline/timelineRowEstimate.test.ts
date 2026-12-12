@@ -1,3 +1,4 @@
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import {
   MatrixClient,
   MatrixEvent,
@@ -22,6 +23,8 @@ import {
   estimateRoomRowHeight,
   estimateThreadRowHeight,
 } from './timelineRowEstimate';
+
+trustAgentsOfViewer('@viewer:example.org');
 
 const MIN = 60_000;
 const BASE_TS = 1_700_000_000_000;

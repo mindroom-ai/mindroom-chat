@@ -108,6 +108,7 @@ const makeSnapshot = (...accounts: DesktopAccessAccountSnapshot[]): DesktopAcces
   accounts: Object.fromEntries(accounts.map((account) => [account.accountKey, account] as const)),
   availability: 'available',
   helperRunning: true,
+  accountsKnown: true,
   helperError: null,
   helperVersion: null,
   browserExtensionPeer: null,

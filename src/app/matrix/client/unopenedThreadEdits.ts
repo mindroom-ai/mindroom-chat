@@ -53,7 +53,7 @@ const isSummarizedReply = (
   event: MatrixEvent | null | undefined
 ): event is MatrixEvent =>
   isThreadReply(thread, event) &&
-  !isFoldedSecretRequestEvent(event, thread.room?.myUserId || undefined);
+  !isFoldedSecretRequestEvent(event, thread.room?.myUserId, thread.room);
 
 /** Read the retained reply for a cache stamp without reconciling its pending edits. */
 export const peekRetainedThreadSummaryReply = (thread: SummarizedThread | null | undefined) =>

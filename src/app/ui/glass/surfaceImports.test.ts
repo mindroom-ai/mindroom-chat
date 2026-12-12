@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
-import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { syntaxOnlyEslint } from '../../../test/syntaxOnlyEslint';
 
-const eslint = new ESLint({ cwd: fileURLToPath(new URL('../../../../', import.meta.url)) });
+const eslint = syntaxOnlyEslint(fileURLToPath(new URL('../../../../', import.meta.url)));
 const consumerPath = 'src/app/ui/glass/SurfaceConsumer.tsx';
 const adapterPath = 'src/app/ui/glass/GlassPrimitives.tsx';
 
@@ -13,8 +13,7 @@ async function lint(source: string, filePath = consumerPath) {
 }
 
 describe('shared surface import boundary', () => {
-  // Loading the flat config (parser, TypeScript, plugins) takes several seconds on the first call,
-  // which can pass Vitest's 5 s default under a full-suite run.
+  // Warm up the flat config and plugins separately from the lint probes.
   beforeAll(async () => {
     await eslint.calculateConfigForFile(consumerPath);
   }, 30_000);
@@ -70,15 +69,13 @@ describe('shared surface import boundary', () => {
     expect(result.messages).toEqual([]);
   });
 
-  // ESLint's first type-aware run builds the program: up to 10.5 s in a full run on gce (6.1 s
-  // alone), so three times that instead of Vitest's 5 s default.
   it('allows raw primitives only in the adapter implementation', async () => {
     const result = await lint(
       "import { Menu, MenuItem, Modal, Dialog, Header } from 'folds';\n\nexport { Menu, MenuItem, Modal, Dialog, Header };",
       adapterPath
     );
     expect(result.messages).toEqual([]);
-  }, 32_000);
+  });
 
   // Pop-outs and tooltips come from the directional wrappers, which place them in reading order:
   // in any file, and under a made-up path.

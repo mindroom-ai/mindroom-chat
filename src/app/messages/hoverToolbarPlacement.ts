@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
-import { readTopInset } from '../ui/styles/threadHeaderInset';
+import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 
 /**
  * Whether focus that just landed on `target` came from the keyboard. A click on a message gives
@@ -95,7 +95,8 @@ type FoldSpan = Span & { ownRow: boolean };
  * place. `usual` is that place, `covered` where what floats over the top of the timeline ends,
  * `height` the toolbar's own height, `folds` the fold buttons and preceding inline canvases under
  * its span, `senderLine` the row's sender line where it is under the span, and `contentActions`
- * the row's code block and file actions and sticky activity toggles under the span.
+ * the row's code block and file actions and sticky activity toggles under the span. `currentOffset`
+ * is the clearance already applied to the open toolbar, if any.
  */
 export const toolbarOffset = (
   usual: number,
@@ -104,7 +105,8 @@ export const toolbarOffset = (
   height: number,
   folds: FoldSpan[],
   senderLine?: Span,
-  contentActions: Span[] = []
+  contentActions: Span[] = [],
+  currentOffset?: number
 ): number | undefined => {
   const overlapsControl = (at: number, control: Span) =>
     at < control.bottom && at + height > control.top;
@@ -140,12 +142,18 @@ export const toolbarOffset = (
       .filter((at) => at > top)
       .sort((a, b) => a - b)
       .find((at) => at + height <= rowHeight - ROW_END_GAP_PX && clearAt(at));
-    if (below !== undefined) {
+    const above =
+      Math.min(...blockingActions.map((actions) => actions.top)) - CONTROL_GAP_PX - height;
+    // Keep the open toolbar above the actions if a new reaction chip makes room below.
+    if (
+      (below === undefined || currentOffset === Math.round(above)) &&
+      !movedDown &&
+      above >= covered &&
+      clearAt(above)
+    ) {
+      top = above;
+    } else if (below !== undefined) {
       top = below;
-    } else if (!movedDown) {
-      const above =
-        Math.min(...blockingActions.map((actions) => actions.top)) - CONTROL_GAP_PX - height;
-      if (above >= covered && clearAt(above)) top = above;
     }
   }
   // When the tight sender line reaches horizontally under the toolbar (narrow viewport or long
@@ -163,9 +171,14 @@ export const toolbarOffset = (
   ) {
     const below = senderLine.bottom + CONTROL_GAP_PX;
     const above = Math.min(0, senderLine.top) - height;
-    if (below + height <= rowHeight - ROW_END_GAP_PX && clearAt(below)) {
-      top = below;
-    } else if (top <= usual + 0.5 && above >= covered && clearAt(above)) {
+    const fitsBelow = below + height <= rowHeight - ROW_END_GAP_PX && clearAt(below);
+    // Keep the open toolbar under the pointer if a new reaction chip makes room below.
+    if (
+      (!fitsBelow || currentOffset === Math.round(above)) &&
+      top <= usual + 0.5 &&
+      above >= covered &&
+      clearAt(above)
+    ) {
       top = above;
     } else if (clearAt(below)) {
       top = below;
@@ -179,15 +192,16 @@ export const toolbarOffset = (
  * usual place. Modern headered rows dock above the body at the end of the sender line; follow-ups
  * straddle their top-end edge. The toolbar travels to clear the floating room header, sticky
  * thread banner, `[+all]`, fold buttons, a preceding inline canvas, content actions, and wide
- * sender lines. Measured while shown and updated on scroll/resize.
+ * sender lines. In the phone reading layout, the clearance also includes the padding needed
+ * to keep the body below a toolbar that moves into the row. Measured on scroll/resize while shown.
  */
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
   shown: boolean
-): number | undefined => {
-  const [clearance, setClearance] = useState<number>();
-  const clearanceRef = useRef<number>(undefined);
+) => {
+  const [clearance, setClearance] = useState<{ offset?: number; bodyInset: number }>();
+  const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
   const usualOffset = useRef<number>(undefined);
@@ -207,11 +221,14 @@ export const useToolbarClearance = (
       if (!toolbar) return;
       const rowRect = row.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      if (clearanceRef.current === undefined) usualOffset.current = bar.top - rowRect.top;
+      const readingBody = row.querySelector('[data-reading-body]');
+      const previous = clearanceRef.current;
+      const inset = previous?.bodyInset ?? 0;
+      if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
       const underBar = (control: Element): Span[] => {
         const rect = control.getBoundingClientRect();
         if (!(rect.width > 0 && rect.left < bar.right && rect.right > bar.left)) return [];
-        const top = rect.top - rowRect.top;
+        const top = rect.top - rowRect.top - (readingBody?.contains(control) ? inset : 0);
         return [{ top, bottom: top + rect.height }];
       };
       const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
@@ -227,16 +244,29 @@ export const useToolbarClearance = (
       const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(underBar);
       const sender = row.querySelector(SENDER_LINE);
       const [senderLine] = sender ? underBar(sender) : [];
-      const next = toolbarOffset(
+      const covered = coveredUntilY(scroller, bar.left, bar.right) - rowRect.top;
+      const offset = toolbarOffset(
         usualOffset.current ?? 0,
-        coveredUntilY(scroller, bar.left, bar.right) - rowRect.top,
-        rowRect.height,
+        covered,
+        rowRect.height - inset,
         bar.height,
         [...folds, ...canvases],
         senderLine,
-        contentActions
+        contentActions,
+        previous?.offset
       );
-      if (next !== clearanceRef.current) setClearance(next);
+      // Place against the unpadded row, so adding space cannot change the next decision.
+      // Only the painted header edge matters here, not the toolbar's extra clearance gap.
+      const bodyInset =
+        readingBody &&
+        offset !== undefined &&
+        rowRect.top >= scroller.getBoundingClientRect().top + readVisibleTopInset(scroller)
+          ? Math.max(
+              0,
+              Math.ceil(rowRect.top + offset + bar.height - readingBody.getBoundingClientRect().top)
+            )
+          : 0;
+      if (offset !== previous?.offset || bodyInset !== inset) setClearance({ offset, bodyInset });
     };
     place();
     const schedule = () => {
@@ -247,6 +277,8 @@ export const useToolbarClearance = (
     // arriving with a later edit widen its sender line, which on narrow screens can reach the bar.
     const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
     resize?.observe(row);
+    // Quick reactions can change the toolbar's width without resizing the row.
+    if (toolbarRef.current) resize?.observe(toolbarRef.current);
     const senderLine = row.querySelector(SENDER_LINE);
     if (senderLine) resize?.observe(senderLine);
     return () => {

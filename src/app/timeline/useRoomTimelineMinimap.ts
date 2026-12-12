@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { RefObject, useCallback, useEffect, useMemo, useState } from 'react';
 import { MatrixEvent } from 'matrix-js-sdk';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useTimelineMinimapInView } from './TimelineMinimap';
 import { TimelineMinimapItem, deriveTimelineMinimapItems } from './timelineMinimapViewModel';
 import type { OpenRoomEventHandler } from './roomEventOpenController';
@@ -35,10 +36,11 @@ export const useRoomTimelineMinimap = ({
   }, []);
   // Only a thread shows the minimap: a room timeline passes no thread events.
   const minimapEnabled = minimapPointerFine && threadEvents.length > 0;
-  const minimapItems = useMemo(
-    () => (minimapEnabled ? deriveTimelineMinimapItems(threadEvents, t) : []),
-    [minimapEnabled, threadEvents, t]
-  );
+  const trustVersion = useAgentTrustVersion();
+  const minimapItems = useMemo(() => {
+    void trustVersion;
+    return minimapEnabled ? deriveTimelineMinimapItems(threadEvents, t) : [];
+  }, [minimapEnabled, threadEvents, t, trustVersion]);
   useTimelineMinimapInView(scrollRef, contentRef, minimapItems, minimapStripMap, minimapEnabled);
   const handleMinimapSelect = useCallback(
     (item: TimelineMinimapItem) => {

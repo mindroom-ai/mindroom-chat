@@ -1,6 +1,7 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
@@ -75,12 +76,14 @@ export const useInlineSecretRequestPlan = ({
   }, [mx, room, threadId]);
   const [drawn] = useState(createDrawnSecretRequests);
   const last = useRef<InlineSecretRequestPlan>(NO_INLINE_SECRET_REQUESTS);
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const plan = useMemo(() => {
     void changes;
+    void trustVersion;
     if (routeId) revealed.current.add(routeId);
     if (focusId) revealed.current.add(focusId);
     const cards = threadId
-      ? secretRequestCards(events, (userId) => isMindroomAgentUserIdForViewer(userId, viewerId))
+      ? secretRequestCards(events, (userId) => isTrustedMindroomAgent(userId, viewerId, room))
       : [];
     const byId = new Map(cards.length > 0 ? events.map((event) => [event.getId(), event]) : []);
     const plan = planInlineSecretRequests({
@@ -95,7 +98,19 @@ export const useInlineSecretRequestPlan = ({
       last.current = { ...plan, drawn };
     }
     return last.current;
-  }, [changes, drawn, events, getContent, ignored, threadId, viewerId, routeId, focusId]);
+  }, [
+    changes,
+    drawn,
+    events,
+    getContent,
+    ignored,
+    room,
+    threadId,
+    viewerId,
+    routeId,
+    focusId,
+    trustVersion,
+  ]);
   useLayoutEffect(() => {
     if (plan.drawn.getIds().size > 0) plan.drawn.prune(inlineSecretRequestCardIds(plan.byReply));
   }, [plan]);

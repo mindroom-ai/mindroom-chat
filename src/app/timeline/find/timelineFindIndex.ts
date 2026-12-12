@@ -12,9 +12,9 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent } from '../../matrix/protocol/longText';
-import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
+import { sanitizeContentForSender } from '../../matrix/protocol/untrustedContent';
 import {
   getReplySlot,
   parseRenderedHtml,
@@ -164,7 +164,11 @@ export function extractSearchableFields(
     if (typeof text === 'string' && text.trim()) fields.push({ field, text });
   };
   add('sender', senderName);
-  const fromAgent = isMindroomAgentUserIdForViewer(event.getSender(), mx?.getUserId());
+  const fromAgent = isTrustedMindroomAgent(
+    event.getSender(),
+    mx?.getUserId(),
+    mx?.getRoom?.(event.getRoomId())
+  );
   const sidecar = getRenderableLongTextSource(content, fromAgent, event);
   const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
   const isText = TEXT_MSGTYPES.has(msgType);
@@ -173,8 +177,9 @@ export function extractSearchableFields(
     // Hydration replaces the preview. Read the same in-memory content as the renderer without
     // downloading a sidecar just to search it (or counting the preview twice).
     const display = sidecar
-      ? sanitizeContent(
+      ? sanitizeContentForSender(
           (mx && getCachedLongTextContent(sidecar, mx)) ?? sidecar.previewContent,
+          event.getSender(),
           fromAgent
         )
       : fromAgent && isText

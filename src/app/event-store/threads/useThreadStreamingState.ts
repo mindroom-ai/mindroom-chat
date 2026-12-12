@@ -57,7 +57,7 @@ export const isEventStreaming = (
   return (
     phase === 'live' ||
     (phase === undefined &&
-      canReadAgentWireMetadata(mEvent.getSender()) &&
+      canReadAgentWireMetadata(mEvent.getSender(), mEvent.getRoomId?.()) &&
       hasStopReaction(relations))
   );
 };

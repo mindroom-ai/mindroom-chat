@@ -12,6 +12,14 @@ import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { isRecord } from '../../lib/isRecord';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
+import {
+  getAgentTrustVersion,
+  subscribeRoomAgentTrust,
+} from '../../matrix/protocol/agentTrustStore';
+import {
+  isSilentScheduledEvent,
+  isSilentScheduledRawEvent,
+} from '../../matrix/protocol/silentScheduleRun';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { buildVisibleThreadParticipantMap, isVisibleThreadReplyEventType } from './threadUtils';
 
@@ -26,6 +34,7 @@ export type ThreadWriters = {
 export const THREAD_WRITERS_PUBLISH_DELAY_MS = 250;
 
 type RoomThreadWriters = {
+  trustVersion: number;
   published: ReadonlyMap<string, ThreadWriters>;
   pending: Map<string, ThreadWriters> | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -38,10 +47,27 @@ const rooms = new WeakMap<Room, RoomThreadWriters>();
 const roomWriters = (room: Room): RoomThreadWriters => {
   let entry = rooms.get(room);
   if (!entry) {
-    entry = { published: EMPTY, pending: undefined, timer: undefined, listeners: new Set() };
+    entry = {
+      trustVersion: getAgentTrustVersion(room.roomId),
+      published: EMPTY,
+      pending: undefined,
+      timer: undefined,
+      listeners: new Set(),
+    };
     rooms.set(room, entry);
   }
   return entry;
+};
+
+const syncTrustVersion = (room: Room, entry: RoomThreadWriters): boolean => {
+  const version = getAgentTrustVersion(room.roomId);
+  if (entry.trustVersion === version) return false;
+  clearTimeout(entry.timer);
+  entry.timer = undefined;
+  entry.pending = undefined;
+  entry.published = EMPTY;
+  entry.trustVersion = version;
+  return true;
 };
 
 const publish = (entry: RoomThreadWriters) => {
@@ -67,7 +93,8 @@ export const collectThreadWriterIds = (
 export const readRawThreadReplies = (
   events: readonly Partial<IEvent>[],
   rootId: string,
-  resolveEvent?: (raw: Partial<IEvent>) => MatrixEvent | undefined
+  resolveEvent?: (raw: Partial<IEvent>) => MatrixEvent | undefined,
+  room?: Room
 ): { replyCount: number; writerIds: string[] } => {
   const replies = events
     .filter((event) => {
@@ -82,7 +109,7 @@ export const readRawThreadReplies = (
       );
     })
     .sort((a, b) => (b.origin_server_ts ?? 0) - (a.origin_server_ts ?? 0));
-  // Keep title notices in the count used to track backfill completeness, but not as writers.
+  // Count title notices and silent wakes toward completeness, but not as writers.
   const writerIds = new Set<string>();
   for (const reply of replies) {
     if (!reply.sender) continue;
@@ -93,7 +120,11 @@ export const readRawThreadReplies = (
       const replacement = getSameSenderBundledEdit(reply)?.content?.['m.new_content'];
       if (isRecord(replacement)) content = replacement;
     }
-    if (!isThreadSummaryContent(content ?? {})) writerIds.add(reply.sender);
+    const silent = resolved
+      ? isSilentScheduledEvent(resolved, room)
+      : isSilentScheduledRawEvent(reply, room) ||
+        isSilentScheduledRawEvent({ ...reply, content }, room);
+    if (!silent && !isThreadSummaryContent(content ?? {})) writerIds.add(reply.sender);
   }
   return {
     replyCount: new Set(replies.map((event) => event.event_id)).size,
@@ -117,6 +148,7 @@ export const recordThreadWriters = (
   complete: boolean
 ): void => {
   const entry = roomWriters(room);
+  syncTrustVersion(room, entry);
   const current = entry.pending ?? entry.published;
   const known = current.get(rootId);
   const next: ThreadWriters = complete
@@ -134,17 +166,28 @@ export const recordThreadWriters = (
 };
 
 /** What is known of the writers of `room`'s threads, published so far. */
-export const getThreadWriters = (room: Room): ReadonlyMap<string, ThreadWriters> =>
-  rooms.get(room)?.published ?? EMPTY;
+export const getThreadWriters = (room: Room): ReadonlyMap<string, ThreadWriters> => {
+  const entry = rooms.get(room);
+  return !entry || syncTrustVersion(room, entry) ? EMPTY : entry.published;
+};
 
 /** The writers of `room`'s threads; renders again when more are known. */
 export const useThreadWriters = (room: Room): ReadonlyMap<string, ThreadWriters> => {
   const subscribe = useCallback(
     (listener: () => void) => {
-      const { listeners } = roomWriters(room);
-      listeners.add(listener);
+      const entry = roomWriters(room);
+      entry.listeners.add(listener);
+      const unsubscribeTrust = subscribeRoomAgentTrust(
+        room.roomId,
+        () => {
+          syncTrustVersion(room, entry);
+          listener();
+        },
+        room.client
+      );
       return () => {
-        listeners.delete(listener);
+        unsubscribeTrust();
+        entry.listeners.delete(listener);
       };
     },
     [room]

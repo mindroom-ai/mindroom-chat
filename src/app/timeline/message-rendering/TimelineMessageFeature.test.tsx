@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef, type ReactNode } from 'react';
+import { createRef, type ComponentProps, type ReactNode } from 'react';
 import {
   EventStatus,
   MatrixEvent,
@@ -7,6 +7,7 @@ import {
   RoomState,
   type Room,
   type EventTimelineSet,
+  type Relations,
 } from 'matrix-js-sdk';
 import type {
   CryptoBackend,
@@ -432,6 +433,143 @@ it.each([
   }
 });
 
+it('records only successful emoji additions from the message and chip handlers', async () => {
+  const { Message } = await import('../../messages/Message');
+  const { Reactions } = await import('../../messages/reactions/Reactions');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const relations = {} as Relations;
+  const { renderer } = await mountFeature([
+    {
+      ...rowFor(makeEvent('$message') as unknown as MatrixEvent),
+      timelineSet: {
+        relations: { getChildEventsForEvent: () => relations },
+      } as unknown as EventTimelineSet,
+    },
+  ]);
+  try {
+    const message = renderer.root.findByType(Message);
+    const toggle = message.props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    const chip = message.props.reactions.props.children[0].props.onReactionToggle as ComponentProps<
+      typeof Reactions
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('👍️');
+      await chip('$message', 'mxc://example.org/parrot', 'parrot', relations);
+      await chip('$message', 'free text', undefined, relations);
+      await chip('$message', '🛑', undefined, relations, true);
+      toggle?.('😂', undefined, false); // Even text that happens to be an emoji stays unrecorded.
+      send.mockResolvedValueOnce('removed');
+      toggle?.('❤️');
+      send.mockRejectedValueOnce(new Error('forbidden'));
+      toggle?.('🎉');
+    });
+    expect(send).toHaveBeenCalledTimes(7);
+    expect(record.mock.calls).toEqual([
+      [matrixClientMock, '👍️'],
+      [matrixClientMock, 'mxc://example.org/parrot'],
+    ]);
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
+  }
+});
+
+it.each([
+  { name: 'a live reply', status: 'streaming', recorded: false },
+  { name: 'a finished reply', status: 'completed', recorded: true },
+  { name: 'an ordinary message', status: undefined, recorded: true },
+])(
+  'records a picked 🛑 as an emoji only if it is not a Stop on $name',
+  async ({ status, recorded }) => {
+    const { Message } = await import('../../messages/Message');
+    const emoji = await import('../../emoji/recent-emoji-list');
+    const { loadEmojiData } = await import('../../emoji/emojiData');
+    await loadEmojiData();
+    const transport = await import('../../messages/reactions/reactionToggle');
+    const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+    const content = {
+      msgtype: 'm.text',
+      body: 'A reply',
+      ...(status && { 'io.mindroom.stream_status': status }),
+    };
+    const event = makeEvent('$reply', {
+      ...(status && { sender: '@mindroom_helper:example.org' }),
+      content,
+    }) as unknown as MatrixEvent;
+    const send = vi.spyOn(transport, 'toggleReaction').mockImplementation(() => {
+      // The Stop can finish the reply before the reaction send is acknowledged.
+      if (status === 'streaming') content['io.mindroom.stream_status'] = 'completed';
+      return Promise.resolve('added');
+    });
+    const { renderer } = await mountFeature([rowFor(event)]);
+    try {
+      const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+        typeof Message
+      >['onReactionToggle'];
+      await act(async () => toggle?.('🛑'));
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        matrixClientMock,
+        expect.objectContaining({ targetEventId: '$reply', key: '🛑', resend: false })
+      );
+      expect(record.mock.calls).toEqual(recorded ? [[matrixClientMock, '🛑']] : []);
+    } finally {
+      send.mockRestore();
+      record.mockRestore();
+      act(() => renderer.unmount());
+    }
+  }
+);
+
+it('sends question options from the reaction picker without recording them as emoji usage', async () => {
+  const { Message } = await import('../../messages/Message');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const question = makeEvent('$question', {
+    sender: '@mindroom_helper:example.org',
+    content: {
+      msgtype: 'm.text',
+      body: 'Which city?',
+      'io.mindroom.interactive': {
+        question_text: 'Which city?',
+        options: { '✅': 'Lisbon', '1': 'Lisbon' },
+      },
+    },
+  }) as unknown as MatrixEvent;
+  const { renderer } = await mountFeature([rowFor(question)]);
+  try {
+    const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('✅');
+      toggle?.('👍');
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(
+      1,
+      matrixClientMock,
+      expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
+    );
+    expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
+  }
+});
+
 describe('steered reply seam', () => {
   const AGENT = '@mindroom_helper:example.org';
   const STEERED = { version: 1, status: 'completed', ended_for: 'steer' };
@@ -809,40 +947,44 @@ describe('timeline message feature', () => {
   });
 
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
-    const state = new RoomState('!room:example.org');
-    const sender = '@reader:example.org';
-    const event = makeEvent('$message', { sender }) as unknown as MatrixEvent;
-    const room = Object.assign(makeRoom(), {
-      currentState: state,
-      getMember: (userId: string) => state.getMember(userId),
-    }) as unknown as Room;
-    const tilePlacement = { start: 0 };
-    const { renderer, update } = await mountFeature([rowFor(event)], undefined, undefined, {
-      room,
-      tilePlacement,
-    });
-    const message = () => renderedContent(renderer)[0]!;
-    const originalContent = message().props.getContent;
-    tilePlacement.start = 100;
-    update();
-    expect(message().props.getContent).toBe(originalContent);
-    expect(message().props.displayName).toBe(sender);
+    // Keep the room state construction and sender profile update in the same millisecond.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const state = new RoomState('!room:example.org');
+      const sender = '@reader:example.org';
+      const event = makeEvent('$message', { sender }) as unknown as MatrixEvent;
+      const room = Object.assign(makeRoom(), {
+        currentState: state,
+        getMember: (userId: string) => state.getMember(userId),
+      }) as unknown as Room;
+      const tilePlacement = { start: 0 };
+      const { renderer, update } = await mountFeature([rowFor(event)], undefined, undefined, {
+        room,
+        tilePlacement,
+      });
+      const message = () => renderedContent(renderer)[0]!;
+      const originalContent = message().props.getContent;
+      tilePlacement.start = 100;
+      update();
+      expect(message().props.getContent).toBe(originalContent);
+      expect(message().props.displayName).toBe(sender);
 
-    const now = vi.spyOn(Date, 'now').mockReturnValueOnce(state.getLastModifiedTime() + 1);
-    state.setStateEvents([
-      new MatrixEvent({
-        event_id: '$member',
-        type: 'm.room.member',
-        room_id: room.roomId,
-        state_key: sender,
-        sender,
-        content: { membership: 'join', displayname: 'Reader' },
-      }),
-    ]);
-    now.mockRestore();
-    tilePlacement.start = 200;
-    update();
-    expect(message().props.displayName).toBe('Reader');
+      state.setStateEvents([
+        new MatrixEvent({
+          event_id: '$member',
+          type: 'm.room.member',
+          room_id: room.roomId,
+          state_key: sender,
+          sender,
+          content: { membership: 'join', displayname: 'Reader' },
+        }),
+      ]);
+      tilePlacement.start = 200;
+      update();
+      expect(message().props.displayName).toBe('Reader');
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('places approval history once for message, approval fallback and decrypted approval rows', async () => {

@@ -1,5 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk/lib/client';
 
+import { markClientClosed } from '../../matrix/client/closeClient';
 import { clearSecretStorageKeys } from '../../matrix/client/secretStorageKeys';
 import { clearNavToActivePathStore } from '../../routes/navToActivePath';
 import { reloadAppAt } from '../../routes/pathUtils';
@@ -82,6 +83,7 @@ const stopClientRuntime = (mx: MatrixClient): void => {
   } catch {
     // Matrix cleanup must continue even if a trailing cache flush fails.
   }
+  markClientClosed(mx);
   mx.stopClient();
 };
 

@@ -8,6 +8,7 @@ import {
   useState,
   type RefObject,
 } from 'react';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { hasOpenOverlay } from '../../lib/openOverlay';
@@ -110,10 +111,11 @@ export function useTimelineFind(options: Options) {
     if (!searching) return undefined;
     return subscribeLongTextHydration(mx, () => repaint((n) => n + 1));
   }, [mx, searching]);
+  const trustVersion = useAgentTrustVersion();
   const preparedEntries = useMemo(() => {
-    void contentRevision;
+    void [contentRevision, trustVersion];
     return searching ? prepareTimelineFindEntries(makeEntries(), mx) : [];
-  }, [makeEntries, contentRevision, mx, searching]);
+  }, [makeEntries, contentRevision, mx, searching, trustVersion]);
   const occurrences = useMemo(
     () => (searching ? matchTimelineFindEntries(preparedEntries, query) : []),
     [preparedEntries, query, searching]

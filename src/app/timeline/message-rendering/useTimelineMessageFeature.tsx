@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import React, {
   isValidElement,
   useCallback,
@@ -16,11 +17,13 @@ import { useTranslation } from 'react-i18next';
 import { Text, color, config, toRem } from 'folds';
 import {
   EventStatus,
+  RoomStateEvent,
   type EventTimelineSet,
   type MatrixClient,
   type MatrixEvent,
   type Relations,
   type Room,
+  type RoomState,
 } from 'matrix-js-sdk';
 import type { Editor } from 'slate';
 import { ReactEditor } from 'slate-react';
@@ -80,12 +83,13 @@ import {
   shouldForceCollapsibleMessageOverflow,
 } from '../threadCollapsibleMessages';
 import { useTimelineBulkExpansionAnchor } from '../useTimelineBulkExpansionAnchor';
-import {
-  isMindroomAgentUserId,
-  isMindroomAgentUserIdForViewer,
-} from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
+import { isStopReactionCommand } from '../../matrix/protocol/stopReaction';
+import { questionOptionReactionKeys } from '../../matrix/protocol/interactiveQuestion';
+import { addRecentEmoji } from '../../emoji/recent-emoji-list';
+import { getEmojiData, loadEmojiData } from '../../emoji/emojiData';
 import { ApprovalHistory } from '../../approvals/ThreadApprovalControls';
 import { ThreadSummaryMarker } from '../../messages/thread-summary/ThreadSummaryMarker';
 import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
@@ -119,6 +123,19 @@ import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from '.
 import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
+
+const roomStateVersions = new WeakMap<RoomState, number>();
+const getRoomStateVersion = (state: RoomState | undefined) => {
+  if (!state?.on) return undefined;
+  const version = roomStateVersions.get(state);
+  if (version !== undefined) return version;
+  // State changes can share a timestamp. Subscribe once without capturing a view or callback.
+  const bump = () => roomStateVersions.set(state, roomStateVersions.get(state)! + 1);
+  roomStateVersions.set(state, 0);
+  state.on(RoomStateEvent.Events, bump);
+  state.on(RoomStateEvent.Members, bump);
+  return 0;
+};
 
 /**
  * The settings below come from the user's preferences; `hideActivity` keeps read receipts
@@ -193,11 +210,12 @@ const useMessageDisplaySettings = () => ({
 });
 
 type ReactionToggle = (
-  targetEventId: string,
+  targetEvent: MatrixEvent,
   key: string,
   shortcode: string | undefined,
   relations?: Relations,
-  resend?: boolean
+  resend?: boolean,
+  recordUsage?: boolean
 ) => Promise<boolean>;
 
 /** How long the note that a reaction could not be changed stays under its message. */
@@ -221,7 +239,7 @@ function TimelineReactions({
   failed: boolean;
   /** Off for a row read-only here, whose chips (an agent question's answers too) do not react. */
   canSendReaction: boolean;
-  onReactionToggle: ReactionToggle;
+  onReactionToggle: ComponentProps<typeof Reactions>['onReactionToggle'];
 }) {
   const { t } = useTranslation();
   const eventId = event.getId();
@@ -260,7 +278,15 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
     return () => clearTimeout(timer);
   }, [failure]);
   const toggle = useCallback<ReactionToggle>(
-    (targetEventId, key, shortcode, relations, resend) => {
+    (targetEvent, key, shortcode, relations, resend, recordUsage = true) => {
+      const targetEventId = targetEvent.getId();
+      if (!targetEventId) return Promise.resolve(false);
+      // A successful Stop can end the stream before the send resolves.
+      const record =
+        recordUsage &&
+        !resend &&
+        !isStopReactionCommand(key, targetEvent) &&
+        !questionOptionReactionKeys(targetEvent, client.getUserId() ?? undefined).has(key);
       return sendReactionToggle(client, {
         room,
         threadId,
@@ -270,7 +296,23 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
         relations,
         resend,
       }).then(
-        () => true,
+        (result) => {
+          if (result === 'added' && record) {
+            // Chips can carry free text, so check Unicode keys against the emoji data.
+            const emojiData = getEmojiData();
+            if (key.startsWith('mxc://') || emojiData?.getEmojiByUnicode(key)) {
+              void addRecentEmoji(client, key);
+            } else if (!emojiData) {
+              void loadEmojiData().then(
+                (data) => {
+                  if (data.getEmojiByUnicode(key)) void addRecentEmoji(client, key);
+                },
+                () => undefined
+              );
+            }
+          }
+          return true;
+        },
         () => {
           setFailure({ eventId: targetEventId });
           return false;
@@ -403,9 +445,9 @@ const readQuietMarker = (
     );
   }
   const sender = event.getSender() ?? undefined;
-  if (!isMindroomAgentUserIdForViewer(sender, viewerId)) return null;
+  if (!isTrustedMindroomAgent(sender, viewerId, room)) return null;
   const senderDisplayName = sender ? room.getMember?.(sender)?.name : undefined;
-  return readAgentNoticeMarker(content, event.getTs(), room.roomId, senderDisplayName);
+  return readAgentNoticeMarker(content, event.getTs(), room.roomId, senderDisplayName, sender);
 };
 
 /**
@@ -567,6 +609,8 @@ export const useTimelineMessageFeature = ({
    * The quiet marker line a row renders as (`readQuietMarker`), or null. Reads the content the row
    * shows, edits included, as `renderMessageRow` does.
    */
+  // Forked timelines can include messages owned by a different room.
+  const trustVersion = useAgentTrustVersion();
   const readRowQuietMarker = useCallback(
     (
       event: MatrixEvent,
@@ -574,6 +618,7 @@ export const useTimelineMessageFeature = ({
       rowTimelineSet: EventTimelineSet,
       onOpenTitleSettings?: () => void
     ): ReactNode | null => {
+      void trustVersion;
       if (!threadId || getTimelineMessageKind(event.getType()) !== 'message') return null;
       const eventId = event.getId() ?? '';
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
@@ -591,11 +636,12 @@ export const useTimelineMessageFeature = ({
         prefixThreadId !== undefined ? undefined : onOpenTitleSettings
       );
     },
-    [client, room, threadId, userId]
+    [client, room, threadId, trustVersion, userId]
   );
 
   // Rows read mutable room state (sender profiles and encryption) on the next viewport render.
   const roomState = room.currentState;
+  const roomStateVersion = getRoomStateVersion(roomState);
   const roomStateModifiedAt = roomState?.getLastModifiedTime?.();
   // The SDK loads out-of-band members without advancing the state timestamp.
   const roomMembersReady = roomState?.outOfBandMembersReady?.();
@@ -607,10 +653,12 @@ export const useTimelineMessageFeature = ({
       data: TimelineMessageData,
       options?: { shelf?: { receipt: ReactNode; showEventId: boolean }; groupTail?: boolean }
     ): ReactNode | null => {
+      void trustVersion;
       void liveExpansionRevision;
       void roomMembersReady;
       void roomState;
       void roomStateModifiedAt;
+      void roomStateVersion;
       const shelved = options?.shelf;
       const { event, eventId, collapse, highlighted } = row;
       const kind = getTimelineMessageKind(event.getType());
@@ -688,7 +736,12 @@ export const useTimelineMessageFeature = ({
         const markers = [{ eventId, node: quietMarker }, ...later];
         const inRun = markers.length > 1;
         return (
-          <MessageAside key={eventId} data-message-item={row.index} spaced>
+          <MessageAside
+            key={eventId}
+            data-message-item={row.index}
+            messageLayout={messageLayout}
+            spaced
+          >
             <div
               style={inRun ? quietRunStyle : undefined}
               data-quiet-marker-run={inRun ? 'true' : undefined}
@@ -714,7 +767,12 @@ export const useTimelineMessageFeature = ({
       // of them: its row shows that history, which lists its own receipt, instead of the card too.
       if (kind === 'approval' && historyRecords && historyRecords.length > 0) {
         return (
-          <MessageAside key={eventId} data-message-id={eventId} data-message-item={row.index}>
+          <MessageAside
+            key={eventId}
+            data-message-id={eventId}
+            data-message-item={row.index}
+            messageLayout={messageLayout}
+          >
             <ApprovalHistory records={historyRecords} />
           </MessageAside>
         );
@@ -731,15 +789,11 @@ export const useTimelineMessageFeature = ({
       const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
       const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
       inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
+      const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
       const collapseMode =
         inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
           ? 'always-expanded'
-          : getCollapsibleMessageMode(
-              eventId,
-              content,
-              liveExpansionIds,
-              isMindroomAgentUserId(event.getSender() ?? undefined)
-            );
+          : getCollapsibleMessageMode(eventId, content, liveExpansionIds, isAgentReply);
       // A text drawer owns its fold; keep the message fold on its caption, not the whole file.
       const foldCaptionOnly =
         collapseMode !== 'always-expanded' &&
@@ -756,10 +810,6 @@ export const useTimelineMessageFeature = ({
         >
           {children}
         </CollapsibleMessage>
-      );
-      const isAgentReply = isMindroomAgentUserIdForViewer(
-        event.getSender() ?? undefined,
-        userId ?? undefined
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
@@ -929,7 +979,9 @@ export const useTimelineMessageFeature = ({
                     relations={relations}
                     failed={reactionFailedEventId === eventId}
                     canSendReaction={canSendReaction}
-                    onReactionToggle={toggleReaction}
+                    onReactionToggle={(_eventId, key, shortcode, annotations, resend) =>
+                      toggleReaction(event, key, shortcode, annotations, resend)
+                    }
                   />
                   {forks && <ThreadForksChip room={room} forks={forks} />}
                   {threadBadge}
@@ -938,7 +990,7 @@ export const useTimelineMessageFeature = ({
             }
             resolvedMessageContent={content}
             replyTiming={
-              kind === 'message' && isMindroomAgentUserId(event.getSender() ?? undefined)
+              kind === 'message' && isAgentReply
                 ? getReplyTiming(event.getTs(), content, editedEvent)
                 : undefined
             }
@@ -969,7 +1021,8 @@ export const useTimelineMessageFeature = ({
             onReactionToggle={
               readOnly
                 ? undefined
-                : (key, shortcode) => void toggleReaction(eventId, key, shortcode, relations)
+                : (key, shortcode, recordUsage) =>
+                    void toggleReaction(event, key, shortcode, relations, false, recordUsage)
             }
             hideReadReceipts={hideActivity}
             hour24Clock={hour24Clock}
@@ -1000,14 +1053,13 @@ export const useTimelineMessageFeature = ({
             </div>
           </Message>
           {historyRecords && historyRecords.length > 0 && (
-            <MessageAside>
+            <MessageAside messageLayout={messageLayout}>
               <ApprovalHistory records={historyRecords} />
             </MessageAside>
           )}
           {showFailedActions && (
-            // Lined up with the message body it belongs to, past the avatar column; under an own
-            // bubble, which sits on the end side, with the bubble's end.
-            <MessageAside end={bubbles}>
+            // Lined up with the message body it belongs to; under an own bubble, with its end.
+            <MessageAside end={bubbles} messageLayout={messageLayout}>
               <FailedSendActions
                 room={room}
                 event={sendState}
@@ -1051,11 +1103,13 @@ export const useTimelineMessageFeature = ({
       roomMembersReady,
       roomState,
       roomStateModifiedAt,
+      roomStateVersion,
       client,
       showThreadRepliesInRoom,
       startFork,
       threadId,
       toggleReaction,
+      trustVersion,
       userId,
     ]
   );
@@ -1085,6 +1139,7 @@ export const useTimelineMessageFeature = ({
           row,
           group: shelf,
           room,
+          messageLayout,
           threadId,
           forkPrefixEventIds: data.forkPrefixEventIds,
           renderedEvents: renderedEventsRef.current,
@@ -1188,7 +1243,7 @@ export const useTimelineMessageFeature = ({
     showUrlPreview: getRoomRenderers(room).showUrlPreview,
     matchMessageLink,
     captureRowEvents,
-    rowRepaintRevision: decryptions,
+    rowRepaintRevision: `${decryptions}:${trustVersion}`,
     isQuietMarkerRow,
     joinsQuietMarkerRun,
     forksByPoint,

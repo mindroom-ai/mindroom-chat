@@ -92,10 +92,11 @@ const renderMenu = (overrides: Partial<ThreadActionsMenuProps> = {}) => (
     room={
       {
         roomId: '!room:test',
+        myUserId: '@me:test',
         getMyMembership: () => 'join',
         getThread: () => undefined,
         findEventById: (id: string) => (state.rootLoaded && id === '$root' ? rootEvent : undefined),
-        currentState: { maySendEvent: () => state.canSend },
+        currentState: { getStateEvents: () => [], maySendEvent: () => state.canSend },
       } as never
     }
     rootId="$root"

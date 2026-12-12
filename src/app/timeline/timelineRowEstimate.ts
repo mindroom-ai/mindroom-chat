@@ -6,7 +6,6 @@ import {
   type MatrixEvent,
 } from 'matrix-js-sdk';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
 import {
   getAiRunInfo,
   getStreamStatusFromContent,
@@ -28,7 +27,10 @@ import {
   type LongTextSource,
 } from '../matrix/protocol/longText';
 import { getThreadSummaryInfo, hasThreadSummary } from '../matrix/protocol/threadSummary';
-import { sanitizeContent } from '../matrix/protocol/untrustedContent';
+import {
+  isTrustedAgentSender,
+  sanitizeContentForSender,
+} from '../matrix/protocol/untrustedContent';
 import {
   getEditedEvent,
   getEventReactions,
@@ -278,6 +280,7 @@ const priceMessageRow = (
   layout: Layout,
   hasSidecar: boolean,
   previewPx: number,
+  isAgent: boolean,
   q?: { total: number; shown: number }
 ): number => {
   const relation = event.getRelation()?.rel_type;
@@ -289,7 +292,6 @@ const priceMessageRow = (
   const textH = (src: ContentRecord, showsInFull?: boolean) =>
     estimateThreadEventRowHeight(event, { compact, wrapChars: wrap, content: src, showsInFull });
   if (mediaPx !== undefined) return Math.max(textH(content), base + mediaPx);
-  const isAgent = isMindroomAgentUserId(event.getSender() ?? undefined);
   const workflow = isAgent ? parseWorkflowRunCard(content) : null;
   if (workflow) return isLiveWorkflowRunStatus(workflow.status) ? 140 : 52;
   const alwaysExpanded = isAgent || hasThreadSummary(content);
@@ -326,6 +328,7 @@ const priceMessageRow = (
 };
 
 type RowEstimate = {
+  trustedAgent: boolean;
   key: readonly unknown[];
   resolvedEdit?: MatrixEvent;
   editSnap?: readonly [unknown, number, unknown, number];
@@ -399,9 +402,11 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     return !!list?.length && !!readQuestionAnswer(list, iq, sender);
   };
 
+  const isAgent = isTrustedAgentSender(sender, event.getRoomId?.());
   const known = rowEstimates.get(event);
   if (
     known &&
+    known.trustedAgent === isAgent &&
     sameItems(known.key, key) &&
     (!known.resolvedEdit ||
       (!known.resolvedEdit.isRedacted?.() &&
@@ -420,13 +425,12 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const base: ContentRecord = resolvedEdit ? getLatestMessageContent(event, resolvedEdit) : raw;
   const longTextSource = hasLongTextTag(base) ? getLongTextSource(base) : undefined;
   const hydratedContent = cachedSidecar(longTextSource);
-  const isAgent = isMindroomAgentUserId(sender);
   const content: ContentRecord = hydratedContent
     ? {
         ...base,
         format: undefined,
         formatted_body: undefined,
-        ...sanitizeContent(hydratedContent, isAgent),
+        ...sanitizeContentForSender(hydratedContent, sender, isAgent),
       }
     : base;
 
@@ -444,9 +448,10 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const previewRaws = cachedPreviews(previewUrls);
   const previewPx = estimateUrlPreviewRowPx(previewUrls, previewRaws, wrapChars * COL.charPx);
   const layout: Layout = { compact, wrapChars, coarse, showToolCalls, expandAll };
-  const px = priceMessageRow(event, content, layout, !!longTextSource, previewPx, qCounts);
+  const px = priceMessageRow(event, content, layout, !!longTextSource, previewPx, isAgent, qCounts);
   const aiRun = getAiRunInfo(content);
   const entry: RowEstimate = {
+    trustedAgent: isAgent,
     key,
     resolvedEdit,
     editSnap: resolvedEdit ? snapshotEdit(resolvedEdit) : undefined,

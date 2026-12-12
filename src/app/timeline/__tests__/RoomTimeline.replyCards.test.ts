@@ -1,4 +1,5 @@
 import React from 'react';
+import { MatrixEvent, RoomState } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -11,7 +12,6 @@ import {
   makeTimeline,
   powerLevelsContextMock,
   roomTimelineVirtualizerState,
-  stateEventsByTypeMock,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -88,9 +88,6 @@ const openThread = async (
   { canvasEnabled = true, opens = true }: { canvasEnabled?: boolean; opens?: boolean } = {}
 ) => {
   powerLevelsContextMock.levels = { users: { [ROUTER]: 50 } };
-  stateEventsByTypeMock.set('io.mindroom.router', [
-    makeEvent('$binding', { sender: ROUTER, content: { user_id: ROUTER } }),
-  ] as never);
   const { RoomTimeline } = await import('../RoomTimeline');
   const rootEvent = makeEvent(threadId, { isThreadRoot: true, ts: 1_000 });
   const ask = makeEvent('$ask', {
@@ -102,6 +99,17 @@ const openThread = async (
   const timeline = makeTimeline(events, { backwardToken: null });
   const timelineSet = { getLiveTimeline: () => timeline, getTimelineForEvent: () => undefined };
   const room = makeRoom({ liveEvents: [rootEvent] });
+  const state = new RoomState(room.roomId);
+  const envelope = { room_id: room.roomId, state_key: '', sender: ROUTER };
+  state.setStateEvents([
+    new MatrixEvent({
+      ...envelope,
+      type: 'm.room.power_levels',
+      content: { users: { [ROUTER]: 50 } },
+    }),
+    new MatrixEvent({ ...envelope, type: 'io.mindroom.router', content: { user_id: ROUTER } }),
+  ]);
+  Object.assign(room, { currentState: state });
   room.getThread = () =>
     ({ rootEvent, events: events.slice(1), getUnfilteredTimelineSet: () => timelineSet }) as never;
   threadRenderStateMock.threadEvents = events;
@@ -165,7 +173,6 @@ const shows = async (rows: Event[], options?: Parameters<typeof openThread>[1]) 
 
 describe("a canvas notice in an open thread, beside its agent's reply", () => {
   afterEach(() => {
-    stateEventsByTypeMock.clear();
     powerLevelsContextMock.levels = {};
   });
 

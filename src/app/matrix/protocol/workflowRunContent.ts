@@ -1,6 +1,6 @@
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 import { discardFailedLocalEcho } from './pendingLocalEcho';
 import {
   optStr,
@@ -139,7 +139,8 @@ export const parseWorkflowAnswerRejection = (
 ): WorkflowAnswerRejection | null => {
   if (event.getType() !== WORKFLOW_ANSWER_REJECTED_EVENT_TYPE) return null;
   const sender = event.getSender();
-  if (!sender || !isMindroomAgentUserIdForViewer(sender, viewerUserId ?? undefined)) return null;
+  if (!sender || !isTrustedMindroomAgent(sender, viewerUserId ?? undefined, event.getRoomId?.()))
+    return null;
   const content = event.getContent();
   const reason = isRecord(content) ? optStr(content.reason) : undefined;
   const answerEventId = reason ? (replyId(content) ?? replyId(event.getWireContent())) : undefined;

@@ -45,7 +45,7 @@ export const formatMessageBody = (
   for (const { id, tag, messageBodyFormatters } of registeredPlugins) {
     if (!isPluginEnabled(config, id)) continue;
     for (const formatter of messageBodyFormatters) {
-      if (!trustsMessageSender(formatter.trust, event.sender, viewerId)) continue;
+      if (!trustsMessageSender(formatter.trust, event.sender, viewerId, event.roomId)) continue;
       try {
         const html: unknown = formatter.format(event);
         if (typeof html === 'string') {

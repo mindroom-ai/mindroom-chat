@@ -1,6 +1,6 @@
 import { createClient, MemoryStore } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { closeClient, isClientClosed, onClientClose } from './closeClient';
+import { closeClient, isClientClosed, markClientClosed, onClientClose } from './closeClient';
 
 describe('closeClient', () => {
   it('stops the client and then closes its sync store', () => {
@@ -25,6 +25,21 @@ describe('closeClient', () => {
     unsubscribe();
     closeClient(client);
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('marks the client closed and runs its hooks once without touching the runtime or store', () => {
+    const destroy = vi.fn();
+    const stopClient = vi.fn();
+    const client = { stopClient, store: { destroy } } as never;
+    const hook = vi.fn(() => expect(isClientClosed(client)).toBe(true));
+    onClientClose(client, hook);
+
+    markClientClosed(client);
+    markClientClosed(client);
+
+    expect(hook).toHaveBeenCalledOnce();
+    expect(stopClient).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
   });
 
   it('runs hooks registered during or after close immediately and only once', () => {

@@ -1,3 +1,5 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { ReactElement, ReactNode, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
@@ -33,10 +35,7 @@ import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { getMediaCaption } from './bodyUrls';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { isVisibleRouterVoiceEcho } from '../../matrix/protocol/transcribingPlaceholder';
-import {
-  hasMindroomAgentMessageMetadata,
-  isMindroomAgentUserIdForViewer,
-} from '../../matrix/protocol/agentIdentity';
+import { hasMindroomAgentMessageMetadata } from '../../matrix/protocol/agentIdentity';
 import { MessageEvent } from '../../matrix/types/room';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
@@ -156,7 +155,11 @@ function CoreMessageContent({
     isTextMsgType ? pluginEvent : undefined,
     viewerId
   );
-  const fromMindroomAgent = isMindroomAgentUserIdForViewer(mEvent?.getSender(), viewerId);
+  const fromMindroomAgent = isTrustedMindroomAgent(
+    mEvent?.getSender(),
+    viewerId,
+    roomId ?? mEvent?.getRoomId()
+  );
   // Agents stream by editing; their replies are not "edited" in the human sense.
   const agentManaged =
     fromMindroomAgent &&
@@ -422,6 +425,7 @@ function PluginMessageContent({
 export function RenderMessageContent(props: RenderMessageContentProps) {
   const { mEvent, eventId, roomId, eventType, getContent } = props;
   const viewerId = useMatrixClient().getUserId() ?? undefined;
+  useAgentTrustVersion(roomId ?? mEvent?.getRoomId());
   const sender = mEvent?.getSender();
   const event: PluginEvent | undefined = sender
     ? {

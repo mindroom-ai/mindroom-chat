@@ -14,7 +14,7 @@ import {
   getFinishingEdit,
   getThreadReplyActivityTs,
 } from '../../event-store/threads/streamFinish';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
@@ -322,8 +322,7 @@ export const readThreadSignals = (
   resolvedTs?: number
 ): ThreadSignals => {
   const { thread, all, root, replies } = threadEvents(room, rootId);
-  const isAgent = (senderId: string | undefined) =>
-    isMindroomAgentUserIdForViewer(senderId, userId);
+  const isAgent = (senderId: string | undefined) => isTrustedMindroomAgent(senderId, userId, room);
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
   const isRelay = ({ event, content }: Shown) =>
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';

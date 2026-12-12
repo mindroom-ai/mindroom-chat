@@ -1,5 +1,5 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 import { getReadableContent } from '../room';
 
 /** Agent question content (MindRoom's `interactive_prompt_content`). */
@@ -77,7 +77,8 @@ export type QuestionAnswer = { key: string; senderId: string };
 export const readQuestionAnswer = (
   reactions: readonly MatrixEvent[],
   question: InteractiveQuestion,
-  viewerId: string | undefined
+  viewerId: string | undefined,
+  room?: Room
 ): QuestionAnswer | undefined => {
   const keys = new Set(question.options.map((option) => option.key));
   const answer = reactions
@@ -87,7 +88,7 @@ export const readQuestionAnswer = (
         !!senderId &&
         !reaction.isRedacted() &&
         keys.has(reaction.getRelation()?.key ?? '') &&
-        !isMindroomAgentUserIdForViewer(senderId, viewerId)
+        !isTrustedMindroomAgent(senderId, viewerId, room ?? reaction.getRoomId?.())
       );
     })
     .sort((a, b) => a.getTs() - b.getTs())[0];
@@ -109,7 +110,8 @@ export const readRoomQuestionAnswer = (
       .relations.getChildEventsForEvent(eventId, RelationType.Annotation, EventType.Reaction)
       ?.getRelations() ?? [],
     question,
-    viewerId
+    viewerId,
+    room
   );
 
 /**
@@ -120,7 +122,10 @@ export const questionOptionReactionKeys = (
   targetEvent: MatrixEvent | undefined,
   viewerId: string | undefined
 ): ReadonlySet<string> => {
-  if (!targetEvent || !isMindroomAgentUserIdForViewer(targetEvent.getSender(), viewerId)) {
+  if (
+    !targetEvent ||
+    !isTrustedMindroomAgent(targetEvent.getSender(), viewerId, targetEvent.getRoomId?.())
+  ) {
     return NO_KEYS;
   }
   const question = readInteractiveQuestion(

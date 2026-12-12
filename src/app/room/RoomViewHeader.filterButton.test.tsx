@@ -59,6 +59,7 @@ vi.mock('../matrix/session/useSessionStore', async (original) => ({
 vi.mock('../matrix/hooks/useRoom', () => ({
   useRoom: () => ({
     roomId: '!room:example.org',
+    myUserId: '@me:example.org',
     name: 'General',
     getJoinRule: () => undefined,
     isSpaceRoom: () => false,

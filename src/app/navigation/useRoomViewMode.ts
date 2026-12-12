@@ -7,7 +7,12 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { createSessionId } from '../matrix/session/sessions';
 import { getAccountData } from '../matrix/room';
-import { hasActiveMindroomAgent, isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import {
+  getAgentTrustVersion,
+  hasActiveRoomMindroomAgent,
+  isTrustedMindroomAgent,
+} from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
 import {
   getAvailableRoomViewModes,
@@ -28,8 +33,11 @@ export const resolveEffectiveRoomViewMode = (
 // Thread lists render a card per thread, so one client listener serves every room's hooks.
 type RoomMembershipWatch = {
   listeners: Map<string, Set<() => void>>;
-  /** The last agent lookup per room, valid while its room, state and `m.direct` stay the same. */
-  agents: Map<string, { room: unknown; state: unknown; directs: unknown; value: boolean }>;
+  /** The last agent lookup per room, valid until membership, state, trust or `m.direct` changes. */
+  agents: Map<
+    string,
+    { room: unknown; state: unknown; directs: unknown; trust: number; value: boolean }
+  >;
 };
 const membershipWatches = new WeakMap<MatrixClient, RoomMembershipWatch>();
 
@@ -38,7 +46,8 @@ const getMembershipWatch = (mx: MatrixClient): RoomMembershipWatch => {
   if (!watch) {
     const created: RoomMembershipWatch = { listeners: new Map(), agents: new Map() };
     mx.on?.(RoomMemberEvent.Membership, (_event, member) => {
-      if (!isMindroomAgentUserId(member.userId)) return;
+      if (!isTrustedMindroomAgent(member.userId, mx.getUserId(), mx.getRoom?.(member.roomId)))
+        return;
       created.agents.delete(member.roomId);
       created.listeners.get(member.roomId)?.forEach((listener) => listener());
     });
@@ -79,10 +88,14 @@ const getDirectAccountData = (mx: MatrixClient) =>
  */
 const findMindroomAgent = (mx: MatrixClient, roomId: string): boolean => {
   const room = mx.getRoom?.(roomId);
-  if (hasActiveMindroomAgent(room?.getMembers?.() ?? [])) return true;
+  if (hasActiveRoomMindroomAgent(room)) return true;
   const directs = getDirectAccountData(mx)?.getContent<MDirectContent>() ?? {};
   return Object.entries(directs).some(([userId, roomIds]) => {
-    if (!isMindroomAgentUserId(userId) || !Array.isArray(roomIds) || !roomIds.includes(roomId)) {
+    if (
+      !isTrustedMindroomAgent(userId, mx.getUserId(), room) ||
+      !Array.isArray(roomIds) ||
+      !roomIds.includes(roomId)
+    ) {
       return false;
     }
     const membership = room?.getMember?.(userId)?.membership;
@@ -99,12 +112,19 @@ const hasMindroomAgent = (mx: MatrixClient, roomId: string): boolean => {
   const room = mx.getRoom?.(roomId);
   const state = room?.currentState;
   const directs = getDirectAccountData(mx);
+  const trust = getAgentTrustVersion(roomId);
   const cached = agents.get(roomId);
-  if (cached && cached.room === room && cached.state === state && cached.directs === directs) {
+  if (
+    cached &&
+    cached.room === room &&
+    cached.state === state &&
+    cached.directs === directs &&
+    cached.trust === trust
+  ) {
     return cached.value;
   }
   const value = findMindroomAgent(mx, roomId);
-  agents.set(roomId, { room, state, directs, value });
+  agents.set(roomId, { room, state, directs, trust, value });
   return value;
 };
 
@@ -116,6 +136,7 @@ export const useRoomHasMindroomAgent = (roomId: string, watch = true): boolean =
   const mx = useMatrixClient();
   // `mDirectAtom` changes on every `m.direct` update, which re-reads the partners.
   useAtomValue(mDirectAtom);
+  useAgentTrustVersion(roomId);
   const subscribe = useCallback(
     (onChange: () => void) =>
       watch ? subscribeRoomMembership(mx, roomId, onChange) : () => undefined,

@@ -227,8 +227,9 @@ export function RoomRowsTimeline({
     eventId,
     focusEventId
   );
-  const { trustedAccountIds, viewerId } = trusted;
+  const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
   const { threadReplyCountMap } = threadIndex;
+  // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
     () =>
       [
@@ -244,7 +245,7 @@ export function RoomRowsTimeline({
   const voiceTranscripts = useVoiceTranscriptPlan(
     useMemo(() => {
       // SDK edits, decryptions and explicitly revealed echoes can change the plan in place.
-      void rowDataRevision;
+      void [rowDataRevision, membershipRevision, trustVersion];
       void eventId;
       void focusEventId;
       return {
@@ -254,11 +255,12 @@ export function RoomRowsTimeline({
             event,
             getEditedEvent(event.getId() ?? '', event, rowTimelineSet)
           ),
+        room,
         trustedAccountIds,
         ignored: ignoredUsersSet,
         revealed: revealedIdsRef.current,
         viewerId,
-        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, trustedAccountIds),
+        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, ignoredUsersSet),
         hasThreadReplies: (event: MatrixEvent) => {
           const id = event.getId();
           return (
@@ -276,7 +278,9 @@ export function RoomRowsTimeline({
       rowDataRevision,
       rowTimelineSet,
       threadReplyCountMap,
+      membershipRevision,
       trustedAccountIds,
+      trustVersion,
       viewerId,
       voiceEvents,
     ])
@@ -351,13 +355,15 @@ export function RoomRowsTimeline({
       readUptoAbsoluteIndex: latestAtTop ? undefined : readUptoAbsoluteIndex,
       getAbsoluteIndex: (index: number) => {
         const entry = loadedRoomEntries[start + index];
-        return entry && !isSilentScheduledEvent(entry.event) ? entry.absoluteIndex : undefined;
+        return entry && !isSilentScheduledEvent(entry.event, room)
+          ? entry.absoluteIndex
+          : undefined;
       },
     };
   }, [
     rowDataRevision,
     stateRange,
-    room.roomId,
+    room,
     state.loadedWindowRows,
     loadedRoomEntries,
     viewerId,
@@ -565,6 +571,7 @@ export function RoomRowsTimeline({
     threadId: undefined,
     pinThreadLeadingItem: false,
     anchorSkipLeading: roomLeadingOffset,
+    minSelectableIndex: roomLeadingOffset,
     canLoadOlder: !latestAtTop && showRoomBackSentinel,
     automaticFill: roomSurfaceShown ? { geometryReader: automaticFill.geometryReader } : undefined,
     startAligned: compactCards,
@@ -601,6 +608,12 @@ export function RoomRowsTimeline({
     roomRowsRef,
     activeTimelineRange,
     activeRangeRef,
+    getPinnedRange: () => {
+      const pinned = list.ledger.getPinnedSelectionRange();
+      if (!pinned) return undefined;
+      const offset = activeRangeRef.current.start - roomLeadingOffsetRef.current;
+      return { start: pinned.start + offset, end: pinned.end + offset };
+    },
     loadedRangeOfRef,
     firstRoomTimelineRef,
     lastRoomTimelineRef,

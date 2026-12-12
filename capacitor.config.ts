@@ -6,6 +6,10 @@ const capacitorConfig: CapacitorConfig = {
   appName: 'MindRoom',
   webDir: 'dist',
   backgroundColor: '#1A1A1A',
+  displayFeatures: {
+    // Chat does not use native fold state. Keep it out of embedded frames.
+    polyfill: false,
+  },
   ios: {
     // iPhone and iPad get the mobile layout.
     preferredContentMode: 'mobile',

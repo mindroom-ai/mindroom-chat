@@ -1,4 +1,4 @@
-import { AGENT_USERNAME_PREFIX, isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import {
   foldText,
   matchWord,
@@ -71,8 +71,8 @@ type MatchCommandPaletteSectionOptions<T extends SearchableCommandPaletteItem> =
   ordered?: boolean;
 };
 
-const userName = ({ localpart }: CommandPaletteUserItem): string =>
-  localpart.toLowerCase().startsWith(AGENT_USERNAME_PREFIX)
+const userName = ({ isAgent, localpart }: CommandPaletteUserItem): string =>
+  isAgent && localpart.toLowerCase().startsWith(AGENT_USERNAME_PREFIX)
     ? localpart.slice(AGENT_USERNAME_PREFIX.length)
     : localpart;
 
@@ -113,17 +113,17 @@ export const commandPaletteSearchConfig = {
   users: {
     fields: [
       { key: 'displayName', get: (item) => item.displayName, weight: 1, name: true },
-      // Every agent's user name starts with MindRoom's prefix, which tells none of them apart.
+      // Ignore the legacy prefix when ranking a trusted agent's name.
       { key: 'userName', get: userName, weight: 0.8, name: true },
       {
         key: 'userId',
-        get: (item) => (isMindroomAgentUserId(item.userId) ? undefined : item.userId),
+        get: (item) => (item.isAgent ? undefined : item.userId),
         weight: 0.5,
       },
       {
         key: 'agentId',
         get: (item) =>
-          isMindroomAgentUserId(item.userId)
+          item.isAgent
             ? `@${userName(item)}${item.userId.slice(item.localpart.length + 1)}`
             : undefined,
         weight: 0.5,

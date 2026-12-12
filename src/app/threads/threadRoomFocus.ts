@@ -24,7 +24,7 @@ import type { ThreadRecord } from '../event-store/threads/types';
 
 const agentContextFor = (room: Room, state: ThreadFilterState, viewerUserId = room.myUserId) =>
   isRestrictedTriState(state.agent)
-    ? { viewerUserId, isAgentDm: isAgentDirectRoom(room) }
+    ? { viewerUserId, isAgentDm: isAgentDirectRoom(room), room }
     : undefined;
 
 type ThreadResolutionLike = {

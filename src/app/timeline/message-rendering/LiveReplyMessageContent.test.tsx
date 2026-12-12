@@ -32,7 +32,7 @@ const durable = (status: string): IContent => ({
 });
 
 describe('LiveReplyMessageContent', () => {
-  const mx = {} as MatrixClient;
+  const mx = { getUserId: () => '@viewer:example', getRoom: () => null } as unknown as MatrixClient;
   let renderer: ReactTestRenderer | undefined;
 
   afterEach(() => {

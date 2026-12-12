@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import type { useRoomMembers } from '../matrix/hooks/useRoomMembers';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import type { Room } from 'matrix-js-sdk';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import type { ComputerAgent } from './types';
 import { useComputerApiUrl } from './useComputerApiUrl';
 import { useBindsOpenIdTokens, type useRoomAgentServers } from './useAgentServers';
@@ -9,7 +11,8 @@ import { useBindsOpenIdTokens, type useRoomAgentServers } from './useAgentServer
 export const useRoomComputer = (
   members: ReturnType<typeof useRoomMembers>,
   roomServers: ReturnType<typeof useRoomAgentServers>,
-  myUserId: string
+  myUserId: string,
+  room?: Room
 ) => {
   const bindsOpenIdTokens = useBindsOpenIdTokens();
   const publishedComputer = bindsOpenIdTokens
@@ -18,14 +21,16 @@ export const useRoomComputer = (
   const configuredApiUrl = useComputerApiUrl();
   const apiUrl = useComputerApiUrl(publishedComputer);
 
+  const trustVersion = useAgentTrustVersion(room?.roomId);
   const agents = useMemo<ComputerAgent[]>(() => {
+    void trustVersion;
     // With no server to reach, as when the user turned computers off, no agent's computer opens.
     if (!apiUrl) return [];
     const joinedAgents = members.filter(
       (member) =>
         member.membership === 'join' &&
         member.userId !== myUserId &&
-        isMindroomAgentUserId(member.userId)
+        isTrustedMindroomAgent(member.userId, myUserId, room)
     );
     return joinedAgents.flatMap((member) => {
       const published = roomServers.find((server) => server.agentUserId === member.userId);
@@ -38,7 +43,7 @@ export const useRoomComputer = (
       if (!published?.computer || !published.apiUrl) return [];
       return [{ userId: member.userId, name, serverUrl: published.apiUrl }];
     });
-  }, [apiUrl, configuredApiUrl, members, myUserId, roomServers]);
+  }, [apiUrl, configuredApiUrl, members, myUserId, room, roomServers, trustVersion]);
 
   return { agents, apiUrl: agents.length > 0 ? apiUrl : undefined };
 };

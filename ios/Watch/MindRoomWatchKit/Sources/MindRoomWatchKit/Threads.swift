@@ -130,7 +130,7 @@ public struct ThreadListEntry: Equatable, Sendable {
     public let reply: ThreadSnapshot.Message?
     public let voiceFile: String?
 
-    public static func parse(_ root: JSON, ownUserId: String, trustedAccounts: Set<String> = []) -> ThreadListEntry? {
+    public static func parse(_ root: JSON, ownUserId: String, trust: TrustedAccounts = TrustedAccounts()) -> ThreadListEntry? {
         guard let rootId = root.eventId else { return nil }
         let thread = ((root["unsigned"] as? JSON)?["m.relations"] as? JSON)?["m.thread"] as? JSON ?? [:]
         let latest = thread["latest_event"] as? JSON
@@ -141,7 +141,7 @@ public struct ThreadListEntry: Equatable, Sendable {
         }
         let events = bundled.keys.sorted().compactMap { bundled[$0] }
         let snapshot = ThreadSnapshot.build(root: root, related: events + ([root] + events).compactMap(\.bundledEdit),
-                                            ownUserId: ownUserId, now: Date(), trustedAccounts: trustedAccounts)
+                                            ownUserId: ownUserId, now: Date(), trust: trust)
         // An encrypted room's newest event cannot be read here; its time still says when the thread last moved.
         let encryptedTs = latest?["type"] as? String == "m.room.encrypted" ? latest?.timestamp ?? 0 : 0
         let key = CacheKey(latestEventId: latest?.eventId ?? rootId, replyCount: (thread["count"] as? NSNumber)?.intValue ?? 0,

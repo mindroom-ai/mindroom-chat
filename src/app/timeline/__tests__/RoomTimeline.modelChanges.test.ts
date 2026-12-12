@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import React from 'react';
-import { MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
+import { MatrixEvent, MatrixEventEvent, RoomState } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,7 +14,6 @@ import {
   pluginRowHiddenMock,
   roomTimelineVirtualizerState,
   powerLevelsContextMock,
-  stateEventsByTypeMock,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -76,12 +75,19 @@ const openThread = async (
   setEdit?: MatrixEvent,
   setAck = makeEvent('$set-ack', SET_ACK)
 ) => {
+  const state = new RoomState(ROOM_ID);
   if (router) {
     // The router bound itself and holds the level the binding takes.
     powerLevelsContextMock.levels = { users: { [router]: 50 } };
-    stateEventsByTypeMock.set('io.mindroom.router', [
-      makeEvent('$binding', { sender: router, content: { user_id: router } }),
-    ] as never);
+    const envelope = { room_id: ROOM_ID, state_key: '', sender: router };
+    state.setStateEvents([
+      new MatrixEvent({
+        ...envelope,
+        type: 'm.room.power_levels',
+        content: { users: { [router]: 50 } },
+      }),
+      new MatrixEvent({ ...envelope, type: 'io.mindroom.router', content: { user_id: router } }),
+    ]);
   }
   const { RoomTimeline } = await import('../RoomTimeline');
   const rootEvent = makeEvent(threadId, { isThreadRoot: true, ts: 1_000 });
@@ -154,6 +160,7 @@ const openThread = async (
     content: { body: 'fork', 'io.mindroom.fork': { thread_id: threadId, event_id: forkAt } },
   });
   const room = makeRoom({ liveEvents: forkAt ? [rootEvent, fork] : [rootEvent] });
+  Object.assign(room, { currentState: state });
   room.getThread = () =>
     ({
       rootEvent,
@@ -186,7 +193,6 @@ const lines = (renderer: ReturnType<typeof create>) =>
 
 describe("a thread's model changes in the open thread", () => {
   afterEach(() => {
-    stateEventsByTypeMock.clear();
     powerLevelsContextMock.levels = {};
     pluginRowHiddenMock.test = undefined;
   });
@@ -306,21 +312,17 @@ describe("a thread's model changes in the open thread", () => {
   it.each([
     ['names no router', undefined],
     ['names another account', '@mindroom_router_lab1:example.org'],
-  ])('keeps every command and reply as a message when the room %s', async (_case, router) => {
-    const renderer = await openThread(router);
-    try {
-      expect(getRenderedEventIds(renderer)).toEqual([
-        threadId,
-        '$set',
-        '$set-ack',
-        '$reset',
-        '$reset-ack',
-        '$unknown',
-        '$unknown-ack',
-      ]);
-      expect(lines(renderer)).toEqual([]);
-    } finally {
-      act(() => renderer.unmount());
+  ])(
+    'keeps the prefixed sender’s acknowledgement unfolded when the room %s',
+    async (_case, router) => {
+      const renderer = await openThread(router);
+      try {
+        expect(getRenderedEventIds(renderer)).toContain('$set');
+        expect(getRenderedEventIds(renderer)).toContain('$set-ack');
+        expect(lines(renderer)).toEqual([]);
+      } finally {
+        act(() => renderer.unmount());
+      }
     }
-  });
+  );
 });

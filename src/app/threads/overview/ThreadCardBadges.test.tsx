@@ -79,7 +79,7 @@ describe('ThreadCardBadges', () => {
     ]);
   });
 
-  it('wraps only a badge with its own hover card, in a layout-free element that marks it', () => {
+  it('uses layout-free badge slots and marks only a badge with its own hover card', () => {
     const { container } = renderBadges([
       plugin('alpha', [
         { Component: named('plain') },
@@ -88,7 +88,7 @@ describe('ThreadCardBadges', () => {
     ]);
     const plain = container.querySelector('[data-badge="plain"]');
     const chip = container.querySelector('[data-badge="chip"]');
-    expect(plain?.parentElement).toBe(container);
+    expect(plain?.parentElement?.hasAttribute('data-own-hover-card')).toBe(false);
     const wrapper = chip?.parentElement;
     expect(wrapper?.hasAttribute('data-own-hover-card')).toBe(true);
     expect(wrapper?.style.display).toBe('contents');

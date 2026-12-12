@@ -37,7 +37,8 @@ import {
   useStateEventCallback,
   type StateEventCallback,
 } from '../../matrix/hooks/useStateEventCallback';
-import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
+import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { StateEvent } from '../../matrix/types/room';
 import {
   useCreateSpaceModalState,
@@ -199,10 +200,12 @@ export function Home() {
 
   const topAgentDmRoomIdRef = useRef<string | undefined>(undefined);
   const dmMetaVersion = useDirectSectionMetaVersion(directRooms, topAgentDmRoomIdRef);
+  const trustVersion = useAgentTrustVersion();
   const { humanDms, agents, agentDmRoomIds } = useMemo(() => {
     void dmMetaVersion;
+    void trustVersion;
     return splitHomeDirectSections(directRooms, homeAgents, mDirect);
-  }, [directRooms, homeAgents, mDirect, dmMetaVersion]);
+  }, [directRooms, homeAgents, mDirect, dmMetaVersion, trustVersion]);
   const topAgentDmRoomId = agents[0]?.dmRoom?.roomId;
   useLayoutEffect(() => {
     topAgentDmRoomIdRef.current = topAgentDmRoomId;

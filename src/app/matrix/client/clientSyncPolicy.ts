@@ -116,7 +116,7 @@ export const startClient = async (
     keepSyncedEdits(mx);
     emptySupersededJobsState(mx);
     keepUnthreadedReceiptEvents(mx);
-    keepEncryptedRoomCounts(mx);
+    onClientClose(mx, keepEncryptedRoomCounts(mx));
     // Unsent messages listen for beforeunload on globalThis.
     onClientClose(mx, keepUnsentMessages(mx));
     // Before the first sync, whose rings may come before the pages that watch for them load.

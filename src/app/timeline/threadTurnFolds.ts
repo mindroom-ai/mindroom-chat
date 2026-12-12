@@ -3,10 +3,8 @@ import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
-import {
-  isMindroomAgentMessageEvent,
-  isMindroomAgentUserId,
-} from '../matrix/protocol/agentIdentity';
+import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
+import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 
 /**
  * Who wrote a thread row, for its turns: a person's message or sticker starts a turn, an agent's
@@ -16,14 +14,20 @@ import {
  */
 type ThreadRowAuthor = 'person' | 'agent' | 'unknown' | 'none';
 
-export const threadRowAuthor = (event: MatrixEvent): ThreadRowAuthor => {
+export const threadRowAuthor = (
+  event: MatrixEvent,
+  viewerId?: string,
+  room?: RoomTrustContext
+): ThreadRowAuthor => {
   if (event.getStateKey() !== undefined) return 'none';
   const kind = getTimelineMessageKind(event.getType());
   if (kind !== 'message' && kind !== 'sticker' && kind !== 'encrypted') return 'none';
-  const byAgentName = isMindroomAgentUserId(event.getSender());
-  if (event.isRedacted()) return byAgentName ? 'agent' : 'person';
+  const fromAgent = viewerId
+    ? isTrustedMindroomAgent(event.getSender(), viewerId, room)
+    : isTrustedAgentSender(event.getSender(), event.getRoomId?.());
+  if (event.isRedacted()) return fromAgent ? 'agent' : 'person';
   if (kind === 'encrypted' || event.isDecryptionFailure?.()) return 'unknown';
-  return isMindroomAgentMessageEvent(event) ? 'agent' : 'person';
+  return fromAgent ? 'agent' : 'person';
 };
 
 /**

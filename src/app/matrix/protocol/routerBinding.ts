@@ -1,5 +1,5 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { readPowerLevel, type IPowerLevels } from '../hooks/usePowerLevels';
+import { isLevel, parsePowerLevels, readPowerLevel } from './powerLevels';
 
 /**
  * Room state naming a bound MindRoom account, `{"user_id": "<Matrix ID>"}` at state key `""`.
@@ -20,23 +20,26 @@ export const MINDROOM_ACCOUNTS_STATE_EVENT = 'io.mindroom.accounts';
  */
 export const trustedRouterUserId = (
   binding: MatrixEvent | undefined,
-  powerLevels: IPowerLevels,
-  creators: ReadonlySet<string> = new Set(),
-  rawPowerLevels: Record<string, unknown> = {}
+  rawPowerLevels: Record<string, unknown> | undefined,
+  creators: ReadonlySet<string> = new Set()
 ): string | undefined => {
-  const userId: unknown = binding?.getContent().user_id;
+  const userId: unknown = binding?.getWireContent().user_id;
   if (typeof userId !== 'string' || userId === '' || binding?.getSender() !== userId) {
     return undefined;
   }
   const entry = (map: unknown, key: string): unknown =>
     map && typeof map === 'object' ? (map as Record<string, unknown>)[key] : undefined;
-  const read = [
-    rawPowerLevels.state_default,
-    rawPowerLevels.users_default,
-    entry(rawPowerLevels.events, MINDROOM_ROUTER_STATE_EVENT),
-    entry(rawPowerLevels.users, userId),
-  ];
-  if (read.some((level) => level !== undefined && typeof level !== 'number')) return undefined;
+  if (
+    rawPowerLevels &&
+    [
+      rawPowerLevels.state_default,
+      rawPowerLevels.users_default,
+      entry(rawPowerLevels.events, MINDROOM_ROUTER_STATE_EVENT),
+      entry(rawPowerLevels.users, userId),
+    ].some((level) => level !== undefined && !isLevel(level))
+  )
+    return undefined;
+  const powerLevels = parsePowerLevels(rawPowerLevels);
   const writeLevel = readPowerLevel.state(powerLevels, MINDROOM_ROUTER_STATE_EVENT);
   return writeLevel > (powerLevels.users_default ?? 0) &&
     (creators.has(userId) || readPowerLevel.user(powerLevels, userId) >= writeLevel)
@@ -45,15 +48,22 @@ export const trustedRouterUserId = (
 };
 
 /** Only a roster the bound account writes at its own state key can vouch for senders. */
-export const boundRoomRoster = (
+export const readBoundRoomAccounts = (
   boundUserId: string | undefined,
-  roster: MatrixEvent | undefined
-): ReadonlySet<string> => {
-  if (!boundUserId || roster?.getSender() !== boundUserId || roster.getStateKey() !== boundUserId) {
-    return new Set();
-  }
-  const accounts: unknown = roster.getContent().accounts;
-  return new Set(Array.isArray(accounts) ? accounts.filter((id) => typeof id === 'string') : []);
+  event: MatrixEvent | undefined
+): { roster: ReadonlySet<string>; ownerUserId?: string } => {
+  const content =
+    boundUserId && event?.getSender() === boundUserId && event.getStateKey() === boundUserId
+      ? event.getWireContent()
+      : undefined;
+  const accounts: unknown = content?.accounts;
+  const roster = new Set<string>(
+    Array.isArray(accounts) ? accounts.filter((id): id is string => typeof id === 'string') : []
+  );
+  const owner: unknown = content?.owner_user_id;
+  return typeof owner === 'string' && roster.has(owner)
+    ? { roster, ownerUserId: owner }
+    : { roster };
 };
 
 export const trustedRoomAccountIds = (

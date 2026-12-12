@@ -31,40 +31,40 @@ final class TrustedAccountsTests: XCTestCase {
     private var routerAt50: JSON { powerLevels(["users_default": 0, "users": [router: 50]]) }
 
     func testTrustsBoundAccountWhenOrdinaryMembersCannotWriteBinding() {
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), routerAt50]), [router])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), routerAt50], viewer: "@viewer:example.org").agents, [router])
         let customLevels = powerLevels([
             "users_default": 0,
             "state_default": 0,
             "users": [router: 100],
             "events": ["io.mindroom.router": 100],
         ])
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), customLevels]), [router])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), customLevels], viewer: "@viewer:example.org").agents, [router])
     }
 
     func testTrustsPrivilegedCreatorInRoomV12AndHydra() {
         let levels = powerLevels(["users_default": 0, "state_default": 50])
         XCTAssertEqual(
-            TrustedAccounts.inRoom(state: [create(roomVersion: "12", sender: router), binding(["user_id": router]), levels]),
+            TrustedAccounts.inRoom(state: [create(roomVersion: "12", sender: router), binding(["user_id": router]), levels], viewer: "@viewer:example.org").agents,
             [router]
         )
         XCTAssertEqual(
             TrustedAccounts.inRoom(state: [create(roomVersion: "12", sender: "@owner:example.org", additionalCreators: [router, 7]),
-                                           binding(["user_id": router]), levels]),
+                                           binding(["user_id": router]), levels], viewer: "@viewer:example.org").agents,
             [router]
         )
         XCTAssertEqual(
-            TrustedAccounts.inRoom(state: [create(roomVersion: "org.matrix.hydra.11", sender: router), binding(["user_id": router]), levels]),
+            TrustedAccounts.inRoom(state: [create(roomVersion: "org.matrix.hydra.11", sender: router), binding(["user_id": router]), levels], viewer: "@viewer:example.org").agents,
             [router]
         )
         // Room v11 does not have privileged creators.
         XCTAssertEqual(
-            TrustedAccounts.inRoom(state: [create(roomVersion: "11", sender: router), binding(["user_id": router]), levels]),
+            TrustedAccounts.inRoom(state: [create(roomVersion: "11", sender: router), binding(["user_id": router]), levels], viewer: "@viewer:example.org").agents,
             []
         )
         // A creator binding that ordinary members can write is still rejected.
         let openLevels = powerLevels(["users_default": 0, "state_default": 0])
         XCTAssertEqual(
-            TrustedAccounts.inRoom(state: [create(roomVersion: "12", sender: router), binding(["user_id": router]), openLevels]),
+            TrustedAccounts.inRoom(state: [create(roomVersion: "12", sender: router), binding(["user_id": router]), openLevels], viewer: "@viewer:example.org").agents,
             []
         )
     }
@@ -72,32 +72,32 @@ final class TrustedAccountsTests: XCTestCase {
     func testRejectsMissingPowerLevelsEvent() {
         // Without m.room.power_levels, state_default is 0 so any member can send state events.
         XCTAssertEqual(
-            TrustedAccounts.inRoom(state: [create(roomVersion: "12", sender: router), binding(["user_id": router])]),
+            TrustedAccounts.inRoom(state: [create(roomVersion: "12", sender: router), binding(["user_id": router])], viewer: "@viewer:example.org").agents,
             []
         )
     }
 
     func testRejectsMissingMalformedOrForeignBinding() {
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [routerAt50]), [])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [routerAt50], viewer: "@viewer:example.org").agents, [])
         let withAdmin = powerLevels(["users_default": 0, "users": [router: 50, "@admin:example.org": 100]])
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router], sender: "@admin:example.org"), withAdmin]), [])
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router], stateKey: router), routerAt50]), [])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router], sender: "@admin:example.org"), withAdmin], viewer: "@viewer:example.org").agents, [])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router], stateKey: router), routerAt50], viewer: "@viewer:example.org").agents, [])
         for badContent: JSON in [[:], ["user_id": 7], ["user_id": ""]] {
-            XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(badContent), routerAt50]), [])
+            XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(badContent), routerAt50], viewer: "@viewer:example.org").agents, [])
         }
     }
 
     func testRejectsDemotedWriterAndOpenBindings() {
         let attacker = "@mindroom_router:elsewhere.org"
         let tightened = powerLevels(["users_default": 0, "events": ["io.mindroom.router": 50]])
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": attacker], sender: attacker), tightened]), [])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": attacker], sender: attacker), tightened], viewer: "@viewer:example.org").agents, [])
         let openCases: [JSON] = [
             ["users_default": 50, "state_default": 50, "users": [router: 100]],
             ["users_default": 0, "state_default": 0, "users": [router: 100]],
             ["users_default": 0, "events": ["io.mindroom.router": 0], "users": [router: 100]],
         ]
         for levels in openCases {
-            XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), powerLevels(levels)]), [])
+            XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), powerLevels(levels)], viewer: "@viewer:example.org").agents, [])
         }
     }
 
@@ -112,11 +112,11 @@ final class TrustedAccountsTests: XCTestCase {
             ["users": [router: 50], "state_default": NSNull()],
         ]
         for raw in malformed {
-            XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), powerLevels(raw)]), [])
+            XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), powerLevels(raw)], viewer: "@viewer:example.org").agents, [])
         }
         // Unrelated malformed user levels do not break trust.
         let unrelated = powerLevels(["users_default": 0, "users": [router: 50, "@sam:example.org": "odd"]])
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), unrelated]), [router])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), unrelated], viewer: "@viewer:example.org").agents, [router])
     }
 
     func testTrustsJoinedAccountsFromBoundRosterAndIgnoresInvalidRosters() {
@@ -124,11 +124,11 @@ final class TrustedAccountsTests: XCTestCase {
         // Joined string entries are trusted; non-strings and non-joined accounts are ignored.
         let validRoster = roster(accounts: [agent, "@mindroom_left:example.org", 7, ["user_id": agent]])
         XCTAssertEqual(
-            TrustedAccounts.inRoom(state: base + [validRoster, member(agent, membership: "join"), member("@mindroom_left:example.org", membership: "leave")]),
+            TrustedAccounts.inRoom(state: base + [validRoster, member(agent, membership: "join"), member("@mindroom_left:example.org", membership: "leave")], viewer: "@viewer:example.org").agents,
             [router, agent]
         )
-        // Listed account not joined is not trusted.
-        XCTAssertEqual(TrustedAccounts.inRoom(state: base + [roster()]), [router])
+        // An unloaded member can count; a loaded leave above cannot.
+        XCTAssertEqual(TrustedAccounts.inRoom(state: base + [roster()], viewer: "@viewer:example.org").agents, [router, agent])
         // Foreign sender, foreign state key, or non-array accounts are ignored.
         let invalidRosters: [JSON] = [
             roster(sender: agent, stateKey: agent),
@@ -136,11 +136,11 @@ final class TrustedAccountsTests: XCTestCase {
             roster(accounts: agent),
         ]
         for bad in invalidRosters {
-            XCTAssertEqual(TrustedAccounts.inRoom(state: base + [bad, member(agent)]), [router])
+            XCTAssertEqual(TrustedAccounts.inRoom(state: base + [bad, member(agent)], viewer: "@viewer:example.org").agents, [router])
         }
         // Without a trusted binding, a roster trusts no one.
         let open = powerLevels(["users_default": 0, "state_default": 0])
-        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), open, roster(), member(agent)]), [])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: [binding(["user_id": router]), open, roster(), member(agent)], viewer: "@viewer:example.org").agents, [])
     }
 
     private func decodeState(_ rawJSON: String) throws -> [JSON] {
@@ -160,7 +160,7 @@ final class TrustedAccountsTests: XCTestCase {
           {"type": "m.room.member", "state_key": "@mindroom_helper:example.org", "sender": "@mindroom_helper:example.org", "content": {"membership": "join"}}
         ]
         """#)
-        XCTAssertEqual(TrustedAccounts.inRoom(state: withZeroDefault), [router, agent])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: withZeroDefault, viewer: "@viewer:example.org").agents, [router, agent])
 
         let withOneDefault = try decodeState(#"""
         [
@@ -168,7 +168,7 @@ final class TrustedAccountsTests: XCTestCase {
           {"type": "io.mindroom.router", "state_key": "", "sender": "@mindroom_router:example.org", "content": {"user_id": "@mindroom_router:example.org"}}
         ]
         """#)
-        XCTAssertEqual(TrustedAccounts.inRoom(state: withOneDefault), [router])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: withOneDefault, viewer: "@viewer:example.org").agents, [router])
 
         let withOneEventAndUser = try decodeState(#"""
         [
@@ -176,7 +176,7 @@ final class TrustedAccountsTests: XCTestCase {
           {"type": "io.mindroom.router", "state_key": "", "sender": "@mindroom_router:example.org", "content": {"user_id": "@mindroom_router:example.org"}}
         ]
         """#)
-        XCTAssertEqual(TrustedAccounts.inRoom(state: withOneEventAndUser), [router])
+        XCTAssertEqual(TrustedAccounts.inRoom(state: withOneEventAndUser, viewer: "@viewer:example.org").agents, [router])
 
         // True JSON booleans (CFBoolean) must still be rejected.
         let booleanLevels = [
@@ -193,7 +193,7 @@ final class TrustedAccountsTests: XCTestCase {
               {"type": "io.mindroom.router", "state_key": "", "sender": "@mindroom_router:example.org", "content": {"user_id": "@mindroom_router:example.org"}}
             ]
             """#)
-            XCTAssertEqual(TrustedAccounts.inRoom(state: state), [], "Expected rejection for \(levels)")
+            XCTAssertEqual(TrustedAccounts.inRoom(state: state, viewer: "@viewer:example.org").agents, [], "Expected rejection for \(levels)")
         }
     }
 }

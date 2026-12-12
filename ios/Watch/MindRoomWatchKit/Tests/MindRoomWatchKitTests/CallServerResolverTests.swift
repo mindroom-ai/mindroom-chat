@@ -102,28 +102,33 @@ final class CallServerResolverTests: XCTestCase {
         XCTAssertNil(resolve([member(agent)], allowed: [preferredOrigin]))
     }
 
-    func testTrustedRosterCanAuthorizePublishersOnlyUnderExplicitPolicy() {
-        let router = "@router:example.org"
+    func testAnchoredRosterDoesNotAuthorizeServerPublications() {
+        let router = "@mindroom_router:example.org"
         let custom = "@custom:example.org"
-        let foreign = "@custom:elsewhere.org"
-        let trust: [JSON] = [
-            ["type": "m.room.power_levels", "state_key": "", "content": ["users": [router: 100]]],
-            ["type": "io.mindroom.router", "state_key": "", "sender": router, "content": ["user_id": router]],
-            ["type": "io.mindroom.accounts", "state_key": router, "sender": router,
-             "content": ["accounts": [custom, foreign]]],
-        ]
-        let state = trust + [member(foreign),
-                             published(foreign, origin: defaultOrigin, ts: 40),
-                             published(router, origin: defaultOrigin, ts: 50)]
-        let withTrustedAgent = state + [member(custom), published(custom, origin: preferredOrigin, ts: 30)]
-        let prefixed = "@MiNdRoOm_dev:example.org"
-        let prefixedState = [member(prefixed), published(prefixed, origin: defaultOrigin, ts: 10)]
-        XCTAssertNil(resolve(withTrustedAgent))
-        XCTAssertEqual(resolve(withTrustedAgent + prefixedState),
+        let state = roster(custom, steward: router) + [member(custom), published(custom, origin: preferredOrigin, ts: 30)]
+        XCTAssertNil(resolve(state, allowed: [preferredOrigin]))
+        XCTAssertEqual(resolve(state, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]),
+                       ResolvedCallServer(origin: defaultOrigin, requiresAudienceBinding: false))
+        XCTAssertEqual(resolve(state + [member(router), published(router, origin: defaultOrigin, ts: 10)],
+                               allowed: [defaultOrigin, preferredOrigin]),
                        ResolvedCallServer(origin: defaultOrigin, requiresAudienceBinding: true))
-        XCTAssertNil(resolve(state + prefixedState, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]))
-        XCTAssertEqual(resolve(withTrustedAgent + prefixedState, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]),
-                       ResolvedCallServer(origin: preferredOrigin, requiresAudienceBinding: true))
+    }
+
+    func testConfiguredDefaultRequiresAJoinedTrustedAgent() {
+        let router = "@mindroom_router:example.org"
+        let custom = "@custom:example.org"
+        let anchored = roster(custom, steward: router)
+        let joined = anchored + [member(custom)]
+        XCTAssertEqual(resolve(joined, defaultApiUrl: defaultOrigin),
+                       ResolvedCallServer(origin: defaultOrigin, requiresAudienceBinding: false))
+        XCTAssertNil(resolve(joined + [member(custom, membership: "leave")], defaultApiUrl: defaultOrigin))
+        XCTAssertNil(resolve(anchored, defaultApiUrl: defaultOrigin))
+        let unanchored = joined.filter { $0["type"] as? String != "m.room.power_levels" }
+        XCTAssertNil(resolve(unanchored, defaultApiUrl: defaultOrigin))
+
+        let steward = "@steward:example.org"
+        let untrusted = roster(custom, steward: steward) + [member(steward), member(custom)]
+        XCTAssertNil(resolve(untrusted, defaultApiUrl: defaultOrigin))
     }
 
     func testHomeserverComparisonKeepsPortAndIPv6ServerNameIntact() {
@@ -201,6 +206,15 @@ final class CallServerResolverTests: XCTestCase {
 
     private func member(_ id: String, membership: String = "join") -> JSON {
         ["type": "m.room.member", "sender": id, "state_key": id, "content": ["membership": membership]]
+    }
+
+    private func roster(_ custom: String, steward: String) -> [JSON] {
+        [
+            ["type": "m.room.power_levels", "state_key": "", "content": ["users": [steward: 100]]],
+            ["type": "io.mindroom.router", "state_key": "", "sender": steward, "content": ["user_id": steward]],
+            ["type": "io.mindroom.accounts", "state_key": steward, "sender": steward,
+             "content": ["accounts": [custom]]],
+        ]
     }
 
     private func published(_ sender: String, stateKey: String? = nil, origin: String, ts: Int = 1) -> JSON {

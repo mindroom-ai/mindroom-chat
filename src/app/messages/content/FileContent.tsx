@@ -1,4 +1,4 @@
-import React, { ReactNode, useCallback, useState } from 'react';
+import React, { ReactNode, useCallback, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap, type FocusTrapProps } from 'focus-trap-react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -66,12 +66,22 @@ type ViewerOverlayProps = {
   label: string;
   /** Escape, a click outside, or the viewer closing itself. */
   onClose: () => void;
+  /** The opener can lose focus while disabled during the download. */
+  returnFocusTo?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 };
 
 /** A viewer in a modal over the page, closed by Escape or a click outside. */
-export function ViewerOverlay({ label, onClose, children }: ViewerOverlayProps) {
-  const trapOptions: TrapOptions = { ...DISMISSIBLE, initialFocus: false, onDeactivate: onClose };
+export function ViewerOverlay({ label, onClose, returnFocusTo, children }: ViewerOverlayProps) {
+  const trapOptions: TrapOptions = {
+    ...DISMISSIBLE,
+    initialFocus: false,
+    onDeactivate: onClose,
+    setReturnFocus: (previous) => {
+      const opener = returnFocusTo?.current;
+      return opener?.isConnected ? opener : previous;
+    },
+  };
   const { centerClassName, modalClassName, modalStyle, modalAppearance } = useViewerFrame();
   return (
     <Overlay backdrop={<OverlayBackdrop />} open>
@@ -102,6 +112,7 @@ type OpenButtonProps = ButtonOptions & {
   /** The label without `buttonText`, such as "Open File". */
   defaultText: string;
   iconOnly?: boolean;
+  buttonRef: RefObject<HTMLButtonElement | null>;
   onOpen: () => void;
 };
 
@@ -111,6 +122,7 @@ function OpenButton({
   status,
   defaultText,
   iconOnly,
+  buttonRef,
   onOpen,
   buttonText,
   errorButtonText,
@@ -128,6 +140,7 @@ function OpenButton({
   if (iconOnly) {
     return (
       <IconButton
+        ref={buttonRef}
         size="300"
         radii="300"
         variant={failed ? 'Critical' : 'SurfaceVariant'}
@@ -145,6 +158,7 @@ function OpenButton({
     : (buttonText ?? defaultText);
   return (
     <Button
+      ref={buttonRef}
       size={buttonSize}
       radii="300"
       variant={failed ? 'Critical' : 'Secondary'}
@@ -184,6 +198,7 @@ export function ReadTextFile({
   ...buttonOptions
 }: ReadTextFileProps) {
   const { t } = useTranslation();
+  const opener = useRef<HTMLButtonElement>(null);
   const [text, setText] = useState<string>();
   const readText = useCallback((blob: Blob) => blob.text(), []);
   const [status, read] = useAttachmentAction({ owner, url, mimeType, encInfo }, readText);
@@ -202,7 +217,7 @@ export function ReadTextFile({
   return (
     <>
       {text !== undefined && (
-        <ViewerOverlay label={body} onClose={close}>
+        <ViewerOverlay label={body} onClose={close} returnFocusTo={opener}>
           {renderViewer({
             name: body,
             text,
@@ -217,6 +232,7 @@ export function ReadTextFile({
         status={status}
         defaultText={t('sharedUi.fileContent.openFile')}
         iconOnly={iconOnly}
+        buttonRef={opener}
         onOpen={open}
       />
     </>
@@ -255,6 +271,7 @@ export function ReadPdfFile({
   ...buttonOptions
 }: ReadPdfFileProps) {
   const { t } = useTranslation();
+  const opener = useRef<HTMLButtonElement>(null);
   // Each opened URL is released when the viewer closes or the attachment unmounts.
   const {
     status,
@@ -266,7 +283,7 @@ export function ReadPdfFile({
   return (
     <>
       {src && (
-        <ViewerOverlay label={body} onClose={close}>
+        <ViewerOverlay label={body} onClose={close} returnFocusTo={opener}>
           {renderViewer({ name: body, src, requestClose: close })}
         </ViewerOverlay>
       )}
@@ -276,6 +293,7 @@ export function ReadPdfFile({
         status={status}
         defaultText={t('sharedUi.fileContent.openPdf')}
         iconOnly={iconOnly}
+        buttonRef={opener}
         onOpen={open}
       />
     </>

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
+import 'fake-indexeddb/auto';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import {
   createClient,
   MatrixEvent,
@@ -13,9 +14,11 @@ import {
   type RoomMember,
   type Thread,
 } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 
 const state = vi.hoisted(() => ({
   list: {
@@ -57,10 +60,6 @@ vi.mock('../../event-store/threads/threadWriters', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/threads/threadWriters')>()),
   useThreadWriters: () => state.noWriters,
 }));
-vi.mock('./threadOverviewCacheHydration', () => ({
-  useThreadOverviewCacheHydration: () => undefined,
-  useThreadOverviewRelationUpdates: () => () => undefined,
-}));
 vi.mock('./threadIndexRecords', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./threadIndexRecords')>();
   return { buildThreadIndexRecordMaps: vi.fn(actual.buildThreadIndexRecordMaps) };
@@ -86,6 +85,17 @@ const root = (eventId: string, sender = '@alice:server') =>
     content: { msgtype: 'm.text', body: 'Anyone?' },
   });
 
+const silentWake = (agent: string) => ({
+  ...root('$wake', agent).event,
+  origin_server_ts: 2000,
+  content: {
+    msgtype: 'm.text',
+    body: 'Scheduled wake',
+    'io.mindroom.silent_scheduled': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+  },
+});
+
 beforeEach(() => {
   vi.mocked(buildThreadIndexRecordMaps).mockClear();
   mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:server' });
@@ -95,6 +105,8 @@ beforeEach(() => {
   state.pinnedIds = [];
   state.list = { ...state.list, loading: true };
 });
+
+afterEach(cleanup);
 
 const options = (): UseThreadIndexOptions => ({
   room,
@@ -153,6 +165,104 @@ describe('useThreadIndex record builds', () => {
     expect(result.current.threadListSettled).toBe(true);
     expect(vi.mocked(buildThreadIndexRecordMaps).mock.calls.length).toBe(builds);
     expect(result.current.compactThreadRecordMap).toBe(records);
+  });
+
+  it('rebuilds a Compact preview when discovery grants or revokes trust in a silent wake', () => {
+    const agent = '@helper:server';
+    const wake = silentWake(agent);
+    state.pinnedEvents = [
+      new MatrixEvent({
+        ...root('$root').event,
+        unsigned: {
+          'm.relations': {
+            'm.thread': { count: 1, latest_event: wake, 'io.mindroom.latest_reply': wake },
+          },
+        },
+      }),
+    ];
+    const { result } = renderHook(useThreadIndex, { initialProps: options() });
+    const record = () => result.current.compactThreadRecordMap.get('$root');
+    const untrusted = record();
+    expect(untrusted?.presentation.latestReplyPreviewText).toBe('Scheduled wake');
+
+    try {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set([agent])));
+      const trusted = record();
+      expect(trusted).toBeDefined();
+      expect(trusted).not.toBe(untrusted);
+      expect(trusted?.presentation.latestReplyPreviewText).toBeUndefined();
+
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+      expect(record()).not.toBe(trusted);
+      expect(record()?.presentation.latestReplyPreviewText).toBe('Scheduled wake');
+    } finally {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+    }
+  });
+
+  it('re-derives a Compact preview hydrated from cache when discovery trust changes', async () => {
+    const agent = '@helper:server';
+    const sessionId = 'overview-cache-silent-wake';
+    await saveThreadEventsToCache(sessionId, room.roomId, '$root', [silentWake(agent)]);
+    const { result, unmount } = renderHook(useThreadIndex, {
+      initialProps: { ...options(), sessionId },
+    });
+    const record = () => result.current.compactThreadRecordMap.get('$root');
+    try {
+      await waitFor(() => {
+        expect(record()?.presentation.latestReplyPreviewText).toBe('Scheduled wake');
+        expect(record()?.presentation.lastSenderId).toBe(agent);
+        expect(record()?.presentation.messageCount).toBe(1);
+      });
+      expect(room.getThread('$root')).toBeNull();
+      expect(room.findEventById('$wake')).toBeUndefined();
+
+      act(() => setKnownMindroomAgents(room.myUserId, new Set([agent])));
+      expect(record()?.presentation.latestReplyPreviewText).toBeUndefined();
+      await waitFor(() => {
+        expect(record()?.cache.eventCount).toBe(1);
+        expect(record()?.presentation.latestReplyPreviewText).toBeUndefined();
+        expect(record()?.presentation.lastSenderId).toBeUndefined();
+        expect(record()?.presentation.messageCount).toBe(0);
+      });
+
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+      await waitFor(() => {
+        expect(record()?.presentation.latestReplyPreviewText).toBe('Scheduled wake');
+        expect(record()?.presentation.lastSenderId).toBe(agent);
+        expect(record()?.presentation.messageCount).toBe(1);
+      });
+    } finally {
+      unmount();
+      setKnownMindroomAgents(room.myUserId, new Set());
+      await deleteCacheStoreDb(sessionId);
+    }
+  });
+
+  it('updates fallback reply counts and participants on discovery without a timeline event', () => {
+    const agent = '@helper:server';
+    const timeline = room.getLiveTimeline();
+    // The wake is in linked history, but has not been added to an SDK thread.
+    timeline.getEvents().push(new MatrixEvent(silentWake(agent)));
+    const { result } = renderHook(useThreadIndex, {
+      initialProps: { ...options(), linkedTimelines: [timeline] },
+    });
+    const replyCount = () => result.current.threadReplyCountMap.get('$root') ?? 0;
+    const participants = () => result.current.threadParticipantMap.get('$root') ?? [];
+    expect(replyCount()).toBe(1);
+    expect(participants()).toEqual([agent]);
+
+    try {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set([agent])));
+      expect(replyCount()).toBe(0);
+      expect(participants()).toEqual([]);
+
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+      expect(replyCount()).toBe(1);
+      expect(participants()).toEqual([agent]);
+    } finally {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+    }
   });
 
   it('counts are not settled on the render that turns the thread list off', () => {

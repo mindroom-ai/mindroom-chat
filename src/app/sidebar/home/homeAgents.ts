@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
 import {
   MatrixEventEvent,
@@ -22,8 +29,19 @@ import {
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { addRoomIdToMDirect, getMxIdLocalPart } from '../../matrix/matrix';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { agentRoomState } from '../../matrix/protocol/agentRoomState';
-import { isMindroomAgentUserId, isMindroomOwnerUserId } from '../../matrix/protocol/agentIdentity';
+import {
+  getKnownMindroomAgents,
+  getKnownMindroomAgentsVersion,
+  isTrustedMindroomResponder,
+  subscribeKnownMindroomAgents,
+} from '../../matrix/protocol/agentTrustStore';
+import {
+  isAnchoredRoomAgent,
+  isRoomOwnerUserId,
+  roomBoundRoster,
+} from '../../matrix/protocol/roomAgentTrust';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import {
   canSendMessageInRoom,
@@ -55,11 +73,17 @@ const canSendIn = (room: Room): boolean =>
 
 /** Whether the account can send a question to `agentId` in `room`. */
 export const canAskIn = (room: Room, agentId: string): boolean => {
-  if (!canSendIn(room)) return false;
-  const agent = room.getMember(agentId);
-  return agent
-    ? agent.membership === 'join'
-    : agentRoomState(room, MINDROOM_SERVER_EVENT).some((e) => e.getSender() === agentId);
+  const member = room.getMember(agentId);
+  return (
+    canSendIn(room) &&
+    isTrustedMindroomResponder(agentId, room.myUserId, room) &&
+    (member?.membership === 'join' ||
+      (!member &&
+        (isAnchoredRoomAgent(room, agentId) ||
+          agentRoomState(room, MINDROOM_SERVER_EVENT).some(
+            (event) => event.getSender() === agentId
+          ))))
+  );
 };
 
 /** Whether `room` is a writable 1:1 direct chat with `agentId` matching one of `memberships`. */
@@ -151,24 +175,44 @@ export const agentNameIn = (room: Room | undefined, userId: string): string =>
       (getMxIdLocalPart(userId) ?? userId).replace(/^mindroom_/, '')
   );
 
-/** Agents publishing server state in joined rooms (excluding router), ranked by last answer. */
+/** Trusted room responders and authenticated agents, ranked by last answer. */
 export const readHomeAgents = (
   mx: MatrixClient,
   roomIds: readonly string[],
   threads: Iterable<CrossRoomThreadIndexEntry>
 ): HomeAgent[] => {
+  const viewerId = mx.getUserId();
   const roomsByAgent = new Map<string, Room[]>();
   const answerRooms = new Set<Room>();
+  const owners = new Set<string>();
   roomIds.forEach((roomId) => {
     const room = mx.getRoom(roomId);
     if (!room || room.isSpaceRoom() || room.getMyMembership() !== 'join') return;
-    agentRoomState(room, MINDROOM_SERVER_EVENT).forEach((event) => {
-      const id = event.getSender()!;
-      if (isMindroomOwnerUserId(id)) return;
+    const bound = roomBoundRoster(room);
+    if (bound?.ownerUserId && isRoomOwnerUserId(room, bound.ownerUserId))
+      owners.add(bound.ownerUserId);
+    const candidates = new Set([
+      ...(room.getMembers?.() ?? []).filter((m) => m.membership === 'join').map((m) => m.userId),
+      ...[...(bound?.roster ?? [])].filter((id) =>
+        isAnchoredRoomAgent(room, id, room.myUserId, bound)
+      ),
+      ...agentRoomState(room, MINDROOM_SERVER_EVENT).map((event) => event.getSender()!),
+    ]);
+    for (const id of candidates) {
+      if (id === viewerId || !isTrustedMindroomResponder(id, viewerId, room)) continue;
       roomsByAgent.set(id, [...(roomsByAgent.get(id) ?? []), room]);
       answerRooms.add(room);
-    });
+    }
   });
+  for (const id of getKnownMindroomAgents(viewerId) ?? []) {
+    if (
+      id !== viewerId &&
+      !owners.has(id) &&
+      !roomsByAgent.has(id) &&
+      isTrustedMindroomResponder(id, viewerId)
+    )
+      roomsByAgent.set(id, []);
+  }
   roomsByAgent.forEach((_, id) =>
     listedDirectRooms(mx, id).forEach((r) => isDirectRoomWith(r, id) && answerRooms.add(r))
   );
@@ -245,24 +289,22 @@ const HOME_AGENT_STATE_EVENTS = new Set<string>([
   StateEvent.RoomCreate,
 ]);
 
-const isNonRouterAgent = (userId: string | undefined): userId is string =>
-  !!userId && isMindroomAgentUserId(userId) && !isMindroomOwnerUserId(userId);
-
-const agentThreadIndexSignatureAtom = atom((get) => {
-  const parts: string[] = [];
-  for (const { roomId, threadRootId, threadRecord } of get(
-    crossRoomThreadIndexAtom
-  ).entries.values()) {
-    const p = threadRecord.presentation;
-    if (
-      isNonRouterAgent(p.lastSenderId) &&
-      p.latestReplyPreviewLocalization?.kind !== 'encrypted'
-    ) {
-      parts.push(`${roomId}\0${threadRootId}\0${p.lastSenderId}\0${p.latestReplyTs ?? 0}`);
+const agentThreadIndexSignatureAtom = (mx: MatrixClient) =>
+  atom((get) => {
+    const parts: string[] = [];
+    for (const { roomId, threadRootId, threadRecord } of get(
+      crossRoomThreadIndexAtom
+    ).entries.values()) {
+      const p = threadRecord.presentation;
+      if (
+        isTrustedMindroomResponder(p.lastSenderId, mx.getUserId(), mx.getRoom(roomId)) &&
+        p.latestReplyPreviewLocalization?.kind !== 'encrypted'
+      ) {
+        parts.push(`${roomId}\0${threadRootId}\0${p.lastSenderId}\0${p.latestReplyTs ?? 0}`);
+      }
     }
-  }
-  return parts.sort().join('\n');
-});
+    return parts.sort().join('\n');
+  });
 
 const sameHomeAgents = (a: readonly HomeAgent[], b: readonly HomeAgent[]): boolean =>
   a.length === b.length &&
@@ -285,11 +327,11 @@ const sameHomeAgents = (a: readonly HomeAgent[], b: readonly HomeAgent[]): boole
 const isRelevantMember = (
   userId: string | undefined,
   roomId: string | undefined,
-  viewerId: string | null | undefined,
+  mx: MatrixClient,
   directs: ReadonlySet<string>
 ): boolean =>
-  isMindroomAgentUserId(userId) ||
-  (!!viewerId && userId === viewerId) ||
+  isTrustedMindroomResponder(userId, mx.getUserId(), mx.getRoom(roomId)) ||
+  (!!userId && userId === mx.getUserId()) ||
   (!!roomId && directs.has(roomId));
 
 const collectTrackedRoomIds = (agents: readonly HomeAgent[]): Set<string> => {
@@ -307,7 +349,13 @@ export const useHomeAgents = (): HomeAgent[] => {
   const mx = useMatrixClient();
   const roomIds = useAtomValue(navigationRoomsAtom);
   const directs = useAtomValue(mDirectAtom);
-  const threadSig = useAtomValue(agentThreadIndexSignatureAtom);
+  const trustVersion = useAgentTrustVersion();
+  const knownAgentsVersion = useSyncExternalStore(
+    subscribeKnownMindroomAgents,
+    getKnownMindroomAgentsVersion,
+    getKnownMindroomAgentsVersion
+  );
+  const threadSig = useAtomValue(useMemo(() => agentThreadIndexSignatureAtom(mx), [mx]));
   const [eventVersion, bumpEvent] = useForceUpdate();
 
   const mxRef = useRef(mx);
@@ -316,11 +364,11 @@ export const useHomeAgents = (): HomeAgent[] => {
   const trackedRoomIdsRef = useRef<ReadonlySet<string>>(new Set());
 
   const agents = useMemo(() => {
-    void [directs, threadSig, eventVersion];
+    void [directs, threadSig, eventVersion, trustVersion, knownAgentsVersion];
     const next = readHomeAgents(mx, roomIds, store.get(crossRoomThreadIndexAtom).entries.values());
     const prev = prevAgentsRef.current;
     return prev && sameHomeAgents(prev, next) ? prev : next;
-  }, [store, mx, roomIds, directs, threadSig, eventVersion]);
+  }, [store, mx, roomIds, directs, threadSig, eventVersion, trustVersion, knownAgentsVersion]);
 
   useLayoutEffect(() => {
     mxRef.current = mx;
@@ -338,14 +386,7 @@ export const useHomeAgents = (): HomeAgent[] => {
       }
       if (type !== (StateEvent.RoomMember as string)) return;
       const roomId = roomState?.roomId ?? event.getRoomId?.();
-      if (
-        isRelevantMember(
-          event.getStateKey(),
-          roomId,
-          mxRef.current.getUserId?.(),
-          directsRef.current
-        )
-      ) {
+      if (isRelevantMember(event.getStateKey(), roomId, mxRef.current, directsRef.current)) {
         bumpEvent();
       }
     },
@@ -355,17 +396,17 @@ export const useHomeAgents = (): HomeAgent[] => {
 
   useEffect(() => {
     const onMessage = (e: MatrixEvent) => {
-      if (!e.isState() && isAnswer(e) && isNonRouterAgent(e.getSender())) bumpEvent();
+      if (
+        !e.isState() &&
+        isAnswer(e) &&
+        isTrustedMindroomResponder(e.getSender(), mx.getUserId(), mx.getRoom(e.getRoomId?.()))
+      )
+        bumpEvent();
     };
     const onMembers = (_event?: MatrixEvent, roomState?: RoomState, member?: RoomMember) => {
       if (
         !member ||
-        isRelevantMember(
-          member.userId,
-          roomState?.roomId,
-          mxRef.current.getUserId?.(),
-          directsRef.current
-        )
+        isRelevantMember(member.userId, roomState?.roomId, mxRef.current, directsRef.current)
       ) {
         bumpEvent();
       }
@@ -374,8 +415,7 @@ export const useHomeAgents = (): HomeAgent[] => {
       if (
         !room ||
         directsRef.current.has(room.roomId) ||
-        trackedRoomIdsRef.current.has(room.roomId) ||
-        agentRoomState(room, MINDROOM_SERVER_EVENT).length > 0
+        trackedRoomIdsRef.current.has(room.roomId)
       ) {
         bumpEvent();
       }

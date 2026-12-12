@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -8,6 +7,8 @@ import {
   type MutableRefObject,
 } from 'react';
 import type { Room } from 'matrix-js-sdk';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
 
@@ -39,6 +40,7 @@ export type ApplyThreadOverviewCachedMetadataUpdatesOptions = {
 };
 
 export type ThreadOverviewCachedMetadataController = ThreadOverviewCachedMetadataSnapshot & {
+  trustVersion: number;
   compactRootPreviewAttemptCountsRef: MutableRefObject<Map<string, number>>;
   /**
    * Threads carried over from an earlier mount or an Activity hide, until hydration re-reads them.
@@ -193,54 +195,78 @@ export const mergeCompactThreadRootBodyMaps = (
   return bodyMap;
 };
 
-/**
- * Each room's latest snapshot. Opening a thread unmounts the room's list, and the cache is read
- * again only some time after it mounts on the way back; until then the cards sorted without what
- * the cache had added, and traded places once it was read.
- */
-const roomSnapshots = new WeakMap<Room, ThreadOverviewCachedMetadataSnapshot>();
+type RoomSnapshot = {
+  room: Room;
+  trustVersion: number;
+  snapshot: ThreadOverviewCachedMetadataSnapshot;
+};
 
-const snapshotOf = (room: Room): ThreadOverviewCachedMetadataSnapshot =>
-  roomSnapshots.get(room) ?? createEmptyThreadOverviewCachedMetadata();
+/**
+ * Each room's latest snapshot under its current trust rules. Opening a thread unmounts the room's
+ * list, and the cache is read again only some time after it mounts on the way back; until then
+ * the cards sorted without what the cache had added, and traded places once it was read.
+ */
+const roomSnapshots = new WeakMap<Room, RoomSnapshot>();
+
+const retainedRoomSnapshot = (room: Room, trustVersion: number): RoomSnapshot | undefined => {
+  const kept = roomSnapshots.get(room);
+  return kept?.trustVersion === trustVersion ? kept : undefined;
+};
+
+const snapshotOf = (room: Room, trustVersion: number): RoomSnapshot =>
+  retainedRoomSnapshot(room, trustVersion) ?? {
+    room,
+    trustVersion,
+    snapshot: createEmptyThreadOverviewCachedMetadata(),
+  };
 
 export const useThreadOverviewCachedMetadata = (
   room: Room
 ): ThreadOverviewCachedMetadataController => {
-  const [snapshot, setSnapshot] = useState(() => snapshotOf(room));
-  const snapshotRoomRef = useRef(room);
-  const compactRootPreviewAttemptCountsRef = useRef<Map<string, number>>(new Map());
-  const [firstInheritedRootIds] = useState(() => new Set(snapshot.coverageMap.keys()));
-  const inheritedRootIdsRef = useRef(firstInheritedRootIds);
-  const connectedRoom = useRef<Room>(undefined);
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const [entry, setEntry] = useState(() => snapshotOf(room, trustVersion));
+  let current = entry;
+  if (entry.room !== room || entry.trustVersion !== trustVersion) {
+    // Do not render old fallbacks while the new version's cache reads are pending.
+    current = snapshotOf(room, trustVersion);
+    setEntry(current);
+  }
+  const { snapshot } = current;
+  const compactRootPreviewAttemptCountsRef = useRef(new Map<string, number>());
+  const inheritedRootIdsRef = useRef(new Set<string>());
+  const connected = useRef<Pick<RoomSnapshot, 'room' | 'trustVersion'>>(undefined);
   useLayoutEffect(() => {
+    if (connected.current?.room !== room || connected.current.trustVersion !== trustVersion) {
+      compactRootPreviewAttemptCountsRef.current = new Map();
+      connected.current = { room, trustVersion };
+    }
     // Activity reconnects before hydration's passive effects. Recheck the cache as on a remount.
-    if (connectedRoom.current === room)
-      inheritedRootIdsRef.current = new Set(snapshotOf(room).coverageMap.keys());
-    connectedRoom.current = room;
-  }, [room]);
-
-  useEffect(() => {
-    // The initial snapshot is already this room's; replacing it rebuilds every thread record.
-    if (snapshotRoomRef.current === room) return;
-    snapshotRoomRef.current = room;
-    compactRootPreviewAttemptCountsRef.current = new Map();
-    const kept = snapshotOf(room);
-    inheritedRootIdsRef.current = new Set(kept.coverageMap.keys());
-    setSnapshot(kept);
-  }, [room]);
+    const kept = retainedRoomSnapshot(room, trustVersion);
+    inheritedRootIdsRef.current = new Set(kept?.snapshot.coverageMap.keys());
+  }, [room, trustVersion]);
+  const published = useRef<RoomSnapshot>(undefined);
+  useLayoutEffect(() => {
+    // Reconnecting the same snapshot must not overwrite another mount's newer cache reads.
+    if (published.current === current || getAgentTrustVersion(room.roomId) !== current.trustVersion)
+      return;
+    roomSnapshots.set(room, current);
+    published.current = current;
+  }, [room, current]);
 
   const applyUpdates = useCallback(
     (
       updates: ThreadOverviewCachedMetadataUpdate[],
       options: ApplyThreadOverviewCachedMetadataUpdatesOptions
     ) => {
-      setSnapshot((previous) => {
-        const next = applyThreadOverviewCachedMetadataUpdates(previous, updates, options);
-        roomSnapshots.set(snapshotRoomRef.current, next);
-        return next;
+      // Async work can finish after trust changes but before React cleans up the old effect.
+      if (getAgentTrustVersion(room.roomId) !== trustVersion) return;
+      setEntry((previous) => {
+        if (previous.room !== room || previous.trustVersion !== trustVersion) return previous;
+        const next = applyThreadOverviewCachedMetadataUpdates(previous.snapshot, updates, options);
+        return next === previous.snapshot ? previous : { ...previous, snapshot: next };
       });
     },
-    []
+    [room, trustVersion]
   );
 
   const applyUpdate = useCallback(
@@ -259,11 +285,12 @@ export const useThreadOverviewCachedMetadata = (
   return useMemo(
     () => ({
       ...snapshot,
+      trustVersion,
       compactRootPreviewAttemptCountsRef,
       inheritedRootIdsRef,
       applyUpdate,
       applyUpdates,
     }),
-    [applyUpdate, applyUpdates, snapshot]
+    [applyUpdate, applyUpdates, snapshot, trustVersion]
   );
 };

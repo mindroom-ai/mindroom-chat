@@ -1,10 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { ESLint } from 'eslint';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { syntaxOnlyEslint } from '../../test/syntaxOnlyEslint';
 
 // The lint rule that keeps module-level atoms on jotai's `atom`, which the account state test
 // follows. It covers every file, so the text is linted under two modules.
-const eslint = new ESLint({ cwd: fileURLToPath(new URL('../../../', import.meta.url)) });
+const eslint = syntaxOnlyEslint(fileURLToPath(new URL('../../../', import.meta.url)));
 const SHELL_MODULE = 'src/app/shell/accountState.ts';
 const ONBOARDING_MODULE = 'src/app/account/onboarding/WelcomeNotice.tsx';
 
@@ -15,24 +15,24 @@ const restrictedImports = async (source: string, filePath = SHELL_MODULE) => {
 };
 
 describe('atoms the account state test follows', () => {
+  beforeAll(async () => {
+    await eslint.calculateConfigForFile(SHELL_MODULE);
+  }, 30_000);
+
   it.each([
     "import { atomWithStorage } from 'jotai/utils';\n\nexport const a = atomWithStorage('k', 1);",
     "import { atomWithReset } from 'jotai/utils';\n\nexport const a = atomWithReset(1);",
     "import { atomWithDefault } from 'jotai/utils';\n\nexport const a = atomWithDefault(() => 1);",
     "import { atom } from 'jotai/vanilla';\n\nexport const a = atom(1);",
     "import { atomWithReducer } from 'jotai/vanilla/utils';\n\nexport const a = atomWithReducer(1, (v: number) => v);",
-  ])(
-    'rejects an atom made past the recording: %s',
-    async (source) => {
-      expect(await restrictedImports(source)).toEqual([
-        expect.objectContaining({
-          severity: 2,
-          message: expect.stringContaining('accountState.test'),
-        }),
-      ]);
-    },
-    60_000
-  );
+  ])('rejects an atom made past the recording: %s', async (source) => {
+    expect(await restrictedImports(source)).toEqual([
+      expect.objectContaining({
+        severity: 2,
+        message: expect.stringContaining('accountState.test'),
+      }),
+    ]);
+  });
 
   it('rejects an atom made past the recording in another module', async () => {
     expect(
@@ -46,16 +46,12 @@ describe('atoms the account state test follows', () => {
         message: expect.stringContaining('accountState.test'),
       }),
     ]);
-  }, 60_000);
+  });
 
   it.each([
     "import { atom } from 'jotai';\n\nexport const a = atom(1);",
     "import { atomFamily } from 'jotai-family';\nimport { selectAtom } from 'jotai/utils';\n\nexport const f = atomFamily((id: string) => selectAtom(base(id), (v) => v));\ndeclare const base: (id: string) => never;",
-  ])(
-    'allows jotai atom, keyed families and derived atoms: %s',
-    async (source) => {
-      expect(await restrictedImports(source)).toEqual([]);
-    },
-    60_000
-  );
+  ])('allows jotai atom, keyed families and derived atoms: %s', async (source) => {
+    expect(await restrictedImports(source)).toEqual([]);
+  });
 });

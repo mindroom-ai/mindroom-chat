@@ -25,7 +25,8 @@ import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
-import { hasActiveMindroomAgent } from '../matrix/protocol/agentIdentity';
+import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isFailedLocalEchoEvent } from '../matrix/protocol/pendingLocalEcho';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { StateEvent } from '../matrix/types/room';
@@ -136,10 +137,8 @@ export function ThreadView({
     client,
     knownAgents === undefined ? readRoom.roomId : undefined
   );
-  const hasMindroomAgents = useMemo(
-    () => knownAgents ?? hasActiveMindroomAgent(readMembers),
-    [knownAgents, readMembers]
-  );
+  useAgentTrustVersion(readRoom.roomId);
+  const hasMindroomAgents = knownAgents ?? hasActiveRoomMindroomAgent(readRoom, readMembers);
   const targetPowerLevels = usePowerLevels(room);
   const readPowerLevels = usePowerLevels(readRoom);
   const permissions = useRoomPermissions(useRoomCreators(room), targetPowerLevels);

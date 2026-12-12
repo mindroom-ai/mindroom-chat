@@ -1,6 +1,7 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { useMemo } from 'react';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../matrix/protocol/scheduledTaskContract';
 import { useStateEvents } from '../matrix/hooks/useStateEvents';
 
@@ -11,9 +12,9 @@ import { useStateEvents } from '../matrix/hooks/useStateEvents';
  */
 export const useScheduledTaskEvents = (room: Room): MatrixEvent[] => {
   const events = useStateEvents(room, MINDROOM_SCHEDULED_TASK_EVENT);
-  return useMemo(
-    () =>
-      events.filter((event) => isMindroomAgentUserIdForViewer(event.getSender(), room.myUserId)),
-    [events, room.myUserId]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  return useMemo(() => {
+    void trustVersion;
+    return events.filter((event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room));
+  }, [events, room, trustVersion]);
 };

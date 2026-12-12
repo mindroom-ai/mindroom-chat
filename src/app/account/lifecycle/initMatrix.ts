@@ -6,10 +6,9 @@ import type { CryptoCallbacks } from 'matrix-js-sdk/lib/crypto-api';
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
-import {
-  installEventContentGuard,
-  trustAgentsOfViewer,
-} from '../../matrix/protocol/untrustedContent';
+import { markClientClosed } from '../../matrix/client/closeClient';
+import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
+import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import { getReleasableEdits } from '../../matrix/room';
 import { removeSessionAndReload, removeStoredSession } from './sessionLifecycle';
 import { SYNC_ARCHIVE_TIMELINE_LIMIT } from '../../matrix/client/clientSyncPolicy';
@@ -102,6 +101,7 @@ export const cancelConnectingSession = async (
 ): Promise<void> => {
   if (mx) {
     try {
+      markClientClosed(mx);
       mx.stopClient();
       mx.http.abort();
     } catch {
@@ -225,6 +225,7 @@ const safeMarkCryptoStoreInitialized = (sessionId: string, deviceIdentityKey: st
 /** Stops a client whose stores are opening or open, and closes its sync store. */
 const abandonClient = async (mx: MatrixClient, store: SyncArchiveStore): Promise<void> => {
   try {
+    markClientClosed(mx);
     mx.stopClient();
   } catch (error) {
     // eslint-disable-next-line no-console
@@ -355,7 +356,6 @@ export const initClient = async (
   const { userId, deviceId } = session;
   // Every event's content is read through the shape and trust checks, with this account's agents.
   installEventContentGuard();
-  trustAgentsOfViewer(userId);
   // A room's relations release the edits of a message the app has no use for any more.
   setReplacementRetentionPolicy(getReleasableEdits);
   const mx = createMatrixClient({
@@ -377,6 +377,8 @@ export const initClient = async (
   if (!continuity && (await serverHasDeviceIdentity(mx, session))) {
     throw new MissingCryptoStoreError(session.userId);
   }
+
+  registerTrustClient(mx);
 
   setSyncArchiveTimelineLimit(store);
 

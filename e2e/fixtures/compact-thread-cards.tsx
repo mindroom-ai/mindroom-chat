@@ -87,6 +87,7 @@ type Sample = {
   isStreaming?: boolean;
   isResolved?: boolean;
   scheduled?: string;
+  isPlainHookAlert?: true;
   trigger?: string;
   snoozedUntilTs?: number;
   /** A client plugin's chips on the card (the pull request plugin's), and a count of the rest. */
@@ -233,6 +234,17 @@ const laterSamples = [
   laterSample({ title: 'Open · Planning notes' }),
 ];
 
+const alertSamples = ['Check finished', 'Check with a link'].map((title, index) =>
+  laterSample({
+    title,
+    preview: 'No replies yet',
+    messageCount: 0,
+    participants: [mara],
+    isPlainHookAlert: true,
+    pullRequest: index === 1 ? { repo: 'example', number: 42 } : undefined,
+  })
+);
+
 // The pull request plugin's chips, drawn as its styles.css draws them: a row that keeps its size
 // (`flex: none`), so on a phone the card's last row can run out of room.
 const chipStyle = {
@@ -265,7 +277,14 @@ function PullRequestChips({ repo, number, more }: { repo: string; number: number
   );
 }
 
-const chipsOf = ({ pullRequest }: Sample) => pullRequest && <PullRequestChips {...pullRequest} />;
+const chipsOf = ({ isPlainHookAlert, pullRequest }: Sample) =>
+  isPlainHookAlert ? (
+    <span data-compact-plugin-badge="" data-own-hover-card="" style={{ display: 'contents' }}>
+      {pullRequest && <PullRequestChips {...pullRequest} />}
+    </span>
+  ) : (
+    pullRequest && <PullRequestChips {...pullRequest} />
+  );
 
 const toViewModel = (sample: Sample, index: number): CompactThreadCardViewModel => {
   const toolBadge = sample.tools
@@ -294,6 +313,7 @@ const toViewModel = (sample: Sample, index: number): CompactThreadCardViewModel 
     isResolved: sample.isResolved === true,
     resolvedByDisplayName: sample.isResolved ? 'Mara' : undefined,
     isUnread: sample.isUnread === true,
+    isPlainHookAlert: sample.isResolved ? undefined : sample.isPlainHookAlert,
     isStreaming: sample.isStreaming === true,
     scheduledDisplayText: sample.scheduled,
     snoozedUntilTs: sample.snoozedUntilTs,
@@ -313,7 +333,13 @@ const openThread = (threadRootId: string) => {
 
 function Fixture() {
   const [items, setItems] = useState(
-    params.has('later') ? laterSamples : params.has('crowded') ? crowdedSamples : samples
+    params.has('alerts')
+      ? alertSamples
+      : params.has('later')
+        ? laterSamples
+        : params.has('crowded')
+          ? crowdedSamples
+          : samples
   );
   const listRef = useRef<HTMLDivElement>(null);
   useCompactCardSwipeList(listRef);

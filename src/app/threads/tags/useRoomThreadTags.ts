@@ -1,6 +1,7 @@
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useEffect, useMemo } from 'react';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -36,7 +37,10 @@ const unresolvedState: ThreadResolutionState = {
   isResolved: false,
   isPending: false,
 };
-const baseResolutionMapCache = new WeakMap<MatrixEvent[], Map<string, ThreadResolutionState>>();
+const baseResolutionMapCache = new WeakMap<
+  MatrixEvent[],
+  { trustVersion: number; map: Map<string, ThreadResolutionState> }
+>();
 
 // ─── Internal helpers ────────────────────────────────────────────────────────
 
@@ -53,11 +57,12 @@ const getThreadResolutionState = (snapshot?: ThreadTagSnapshot): ThreadResolutio
   return unresolvedState;
 };
 
-const getBaseResolutionMap = (events: MatrixEvent[]): Map<string, ThreadResolutionState> => {
+const getBaseResolutionMap = (
+  events: MatrixEvent[],
+  trustVersion: number
+): Map<string, ThreadResolutionState> => {
   const cached = baseResolutionMapCache.get(events);
-  if (cached) {
-    return cached;
-  }
+  if (cached?.trustVersion === trustVersion) return cached.map;
 
   const snapshots = buildThreadTagSnapshotMap(events);
   const map = new Map<string, ThreadResolutionState>();
@@ -65,7 +70,7 @@ const getBaseResolutionMap = (events: MatrixEvent[]): Map<string, ThreadResoluti
     map.set(threadRootId, getThreadResolutionState(snapshot));
   });
 
-  baseResolutionMapCache.set(events, map);
+  baseResolutionMapCache.set(events, { trustVersion, map });
   return map;
 };
 
@@ -108,9 +113,11 @@ export const useRoomThreadResolutionMap = (room: Room): Map<string, ThreadResolu
     [room.roomId, pVersion]
   );
 
-  const resolutionMap = useMemo(() => {
-    return getBaseResolutionMap(events);
-  }, [events]);
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const resolutionMap = useMemo(
+    () => getBaseResolutionMap(events, trustVersion),
+    [events, trustVersion]
+  );
 
   useEffect(() => {
     pendingRootIds.forEach((threadRootId) => {

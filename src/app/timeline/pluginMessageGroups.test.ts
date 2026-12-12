@@ -3,12 +3,13 @@ import { EventEmitter } from 'node:events';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { act, renderHook } from '@testing-library/react';
 import {
+  createClient,
   EventStatus,
   MatrixEvent,
   type EventTimeline,
   type EventTimelineSet,
   type IEvent,
-  type Room,
+  Room,
   type Thread,
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +20,7 @@ import {
 } from '../event-store/timeline/classicHistoryReplies';
 import { getRenderableEventEntries } from '../event-store/timeline/roomTimelineEvents';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
+import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
 import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { LIVE_ACTIVITY_KEY } from '../messages/live/useLiveReplyContent';
@@ -496,6 +498,53 @@ it('normalizes warmup activity only for same-homeserver agents with a server-tru
     { ...warmup, body: 'Row', formatted_body: '<p>Row</p>', [LIVE_ACTIVITY_KEY]: suffix },
     { ...warmup, body: 'Row', formatted_body: '<p>Row</p>', [LIVE_ACTIVITY_KEY]: suffix },
   ]);
+});
+
+it('groups a custom agent and normalizes warmup only in the owning room of a fork prefix', () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+  const parent = new Room('!parent:example.org', mx, VIEWER);
+  const child = new Room(ROOM, mx, VIEWER);
+  mx.store.storeRoom(parent);
+  mx.store.storeRoom(child);
+  const sender = '@helper:example.org';
+  const state = (type: string, value: object, state_key = '') =>
+    new MatrixEvent({ type, content: value, state_key, sender: AGENT, room_id: parent.roomId });
+  parent.currentState.setStateEvents([
+    state('m.room.create', { room_version: '12' }),
+    state('m.room.power_levels', {}),
+    state('io.mindroom.router', { user_id: AGENT }),
+    state('io.mindroom.accounts', { accounts: [sender] }, AGENT),
+  ]);
+  const dispose = registerTrustClient(mx);
+  try {
+    const suffix = 'Checking files';
+    const warmup = {
+      ...content,
+      body: `Row\n\n${suffix}`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>Row</p><p>${suffix}</p>`,
+      'io.mindroom.warmup_suffix': suffix,
+    };
+    const prefix = { ...warmup, 'm.relates_to': { rel_type: 'm.thread', event_id: '$parent' } };
+    const input = rows([
+      event('$parent1', { sender, room_id: parent.roomId, content: prefix }),
+      event('$parent2', { sender, room_id: parent.roomId, content: prefix }),
+      event('$child1', { sender, content: warmup }),
+      event('$child2', { sender, content: warmup }),
+    ]);
+    input.forkPrefixEventIds = new Set(['$parent1', '$parent2']);
+    const plan = planPluginMessageGroups(input, undefined);
+    expect([...plan.anchorByTail]).toEqual([['$parent2', '$parent1']]);
+    const normalized = {
+      ...prefix,
+      body: 'Row',
+      formatted_body: '<p>Row</p>',
+      [LIVE_ACTIVITY_KEY]: suffix,
+    };
+    expect(key.mock.calls.map(([row]) => row.content)).toEqual([normalized, normalized]);
+  } finally {
+    dispose();
+  }
 });
 
 it('keeps a finishing reply standalone in its thread, even after an ordinary correction', () => {

@@ -1,13 +1,4 @@
-import React, {
-  use,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-} from 'react';
+import React, { use, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import type { Room } from 'matrix-js-sdk';
@@ -29,7 +20,11 @@ import { ThreadTagPill } from './tags/ThreadTagPill';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
 import { useMutateThreadTags } from './tags/useMutateThreadTags';
 import { useThreadTags } from './tags/useThreadTags';
-import { hasActiveMindroomAgent, isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import {
+  hasActiveRoomMindroomAgent,
+  isTrustedMindroomResponder,
+} from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { getViaServers } from '../matrix/via-servers';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { copyToClipboard } from '../lib/dom';
@@ -165,12 +160,10 @@ export function ThreadActionsMenu({
     if (requested) doneRef.current?.focus();
   }, [requested]);
 
-  const agents = useMemo(
-    () =>
-      members.filter(
-        (member) => member.membership === 'join' && isMindroomAgentUserId(member.userId)
-      ),
-    [members]
+  useAgentTrustVersion(room.roomId);
+  const agents = members.filter(
+    ({ membership, userId }) =>
+      membership === 'join' && isTrustedMindroomResponder(userId, room.myUserId, room)
   );
   const [agentId, setAgentId] = useState<string>();
   const selectedAgentId = agentId ?? agents[0]?.userId;
@@ -624,7 +617,7 @@ export function ThreadActionsMenu({
     forkItems,
     // Agents' replies list the tools they ran; this thread's choice, over its room's. Invited
     // agents count, as in the room menu.
-    showToolCalls: hasActiveMindroomAgent(members) ? toolCallsShown : undefined,
+    showToolCalls: hasActiveRoomMindroomAgent(room, members) ? toolCallsShown : undefined,
     viewItems,
     onTags: () => openDialog('tags'),
     onEditSummary: () => openDialog('editSummary'),

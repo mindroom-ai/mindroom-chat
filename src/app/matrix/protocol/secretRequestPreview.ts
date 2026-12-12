@@ -1,5 +1,6 @@
+import type { Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 
 /**
  * Key of the card an agent posts when it needs the person to type a secret, an `m.notice` with
@@ -11,6 +12,7 @@ export const MINDROOM_SECRET_REQUEST_KEY = 'io.mindroom.secret_request';
 export type SecretRequestStatus = 'pending' | 'saved' | 'declined' | 'expired';
 
 export type SecretRequestEventLike = {
+  getRoomId?(): string | undefined;
   getType?(): string | undefined;
   getSender?(): string | undefined;
   getContent?(): Record<string, unknown> | undefined;
@@ -67,12 +69,13 @@ const getEffectiveSecretRequestContent = (
  */
 export const isFoldedSecretRequestEvent = (
   event: SecretRequestEventLike | null | undefined,
-  viewerUserId?: string
+  viewerUserId?: string,
+  room?: Room
 ): boolean => {
   if (!event || event.getType?.() !== 'm.room.message') return false;
   if (event.isRedacted?.() || event.isRedaction?.()) return false;
   const sender = event.getSender?.();
-  if (!isMindroomAgentUserIdForViewer(sender, viewerUserId)) return false;
+  if (!isTrustedMindroomAgent(sender, viewerUserId, room ?? event.getRoomId?.())) return false;
   const original = event.getOriginalContent?.() ?? event.getContent?.();
   if (!isRecord(original) || !isRecord(original[MINDROOM_SECRET_REQUEST_KEY])) return false;
   const effective = getEffectiveSecretRequestContent(event, sender, original);

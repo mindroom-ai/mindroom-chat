@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   Fragment,
   useCallback,
@@ -55,6 +56,7 @@ import {
   Username,
   UsernameBold,
 } from './layout/layout';
+import { usePhoneReadingLayout } from './layout/usePhoneReadingLayout';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
@@ -64,7 +66,7 @@ import { canEditEvent, getMemberAvatarMxc, getMemberDisplayName } from '../matri
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
 import { MessageEditor } from './edit/MessageEditor';
@@ -91,6 +93,7 @@ import { MessageToolbarCopyButton, resolveMessageCopyTexts } from './MessageTool
 import {
   MessageAllReactionItem,
   MessageQuickReactions,
+  MessageToolbarQuickReactions,
   type ReactionHandler,
 } from './reactions/MessageReactionActions';
 import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspectionActions';
@@ -929,8 +932,9 @@ export function Message({
       if (!inside) setFocusInside(false);
     },
   });
-  // The kind of pointer that pressed in the row, until the focus that press gives arrives.
-  const pressedPointer = useRef<string>(undefined);
+  // The pointer and where it pressed, until the press gives focus, clicks or is cancelled.
+  const pressedPointer = useRef<{ pointerType: string; onControl: boolean }>(undefined);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   // Whether text was selected when a press that opens a context menu (a right click, or a
   // Control click on macOS) went down, until its contextmenu event. Safari selects the word
   // under the pointer between the two; that word is the click's, not the reader's selection.
@@ -940,7 +944,13 @@ export function Message({
   const noteRowPointer = (evt: PointerEvent<HTMLDivElement>) => {
     // The row's portaled dialogs do not press or focus the row itself.
     if (!evt.currentTarget.contains(evt.target as Node)) return;
-    pressedPointer.current = evt.pointerType;
+    const pressTarget =
+      evt.target instanceof Element ? evt.target : (evt.target as Node).parentElement;
+    const onControl =
+      !!pressTarget &&
+      !toolbarRef.current?.contains(pressTarget) &&
+      pressTarget.closest(ROW_FOCUSABLE) !== evt.currentTarget;
+    pressedPointer.current = { pointerType: evt.pointerType, onControl };
     if (grouped) return;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
@@ -952,22 +962,42 @@ export function Message({
   // The kind of pointer that last pressed on the header's time: a touch there unfolds the time,
   // other pointers open the reply details. A touchscreen laptop's primary pointer hovers too.
   const timePointer = useRef<string>(undefined);
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on one
-  // of the row's controls, such as a streaming reply's Stop, does not: the focus stayed in the
-  // row and kept the toolbar open over the message above it. A tap on one of the toolbar's own
-  // buttons keeps it: Chromium focuses the button on the tap's mousedown, and a toolbar hidden
-  // then is gone before the click, so Reply did nothing.
+  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on
+  // a nested control, such as a streaming reply's Stop, should not open it. A tap on one of the
+  // toolbar's own buttons keeps it: Chromium focuses the button on the tap's mousedown, and a
+  // toolbar hidden then is gone before the click, so Reply did nothing.
   const noteRowFocus = (evt: FocusEvent<HTMLDivElement>) => {
-    if (!evt.currentTarget.contains(evt.target)) return;
-    const pointer = pressedPointer.current;
+    const row = evt.currentTarget;
+    if (!row.contains(evt.target)) return;
+    const { pointerType: pointer, onControl: fromControl } = pressedPointer.current ?? {};
     pressedPointer.current = undefined;
-    const tapped = evt.target === evt.currentTarget || !!toolbarRef.current?.contains(evt.target);
-    setFocusInside(
+    // A nested control tap can move focus from Reply back to the row on WebKit. Keep a toolbar
+    // that focus was already showing in this row, without opening one that was closed.
+    const keepOpen = focusInside && row.contains(evt.relatedTarget);
+    const tapped =
+      (evt.target === row && (!fromControl || keepOpen)) ||
+      !!toolbarRef.current?.contains(evt.target);
+    const show =
       isKeyboardFocus(evt.target) ||
-        pointer === undefined ||
-        (pointer !== 'mouse' && tapped && !hasInlineCanvas)
-    );
+      pointer === undefined ||
+      (pointer !== 'mouse' && tapped && !hasInlineCanvas);
+    setFocusInside(show);
+    if (
+      pointer !== undefined &&
+      pointer !== 'mouse' &&
+      fromControl &&
+      evt.target === row &&
+      !show
+    ) {
+      // WebKit touch/pen presses can focus the row for a nested control. Wait a task so focus
+      // has bubbled to useFocusWithin before blurring, and the next tap can focus the row again.
+      window.setTimeout(() => {
+        if (document.activeElement === row) row.blur();
+      }, 0);
+    }
+  };
+  const clearRowPress = () => {
+    pressedPointer.current = undefined;
   };
   // A tap on the message itself hides the toolbar its focus showed: the row keeps the focus, so
   // the tap gives no focus event, and iOS WebKit does not blur the row for a tap on its text.
@@ -1007,15 +1037,16 @@ export function Message({
     [ref]
   );
 
-  const toolbarClearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible);
+  const clearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible);
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
   const confirmed = isConfirmedMatrixEventId(eventId);
-  const content = useMemo(
-    () => resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>(),
-    [mEvent, resolvedMessageContent]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const content = useMemo(() => {
+    void trustVersion;
+    return resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>();
+  }, [mEvent, resolvedMessageContent, trustVersion]);
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
   const {
@@ -1027,7 +1058,7 @@ export function Message({
   const aiRunInfo = grouped ? undefined : runInfo;
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
-  const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
+  const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
     !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
       ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
@@ -1106,8 +1137,10 @@ export function Message({
     ? (mxcUrlToHttp(client, avatarMxc, useAuthentication, 96, 96, 'crop') ?? undefined)
     : undefined;
 
+  const reading = usePhoneReadingLayout(messageLayout) && !embedded;
+  const modelBadge = aiRunInfo && <ModelBadge info={aiRunInfo} inline={reading} />;
   const avatarFallback = () => <Icon filled size="200" src={Icons.User} />;
-  const renderAvatar = (withModel: boolean) => {
+  const renderAvatar = () => {
     const avatar = (
       <Avatar size="300" data-user-id={senderId} onClick={onUserClick}>
         <UserAvatar
@@ -1118,12 +1151,12 @@ export function Message({
         />
       </Avatar>
     );
-    if (!withModel || !aiRunInfo) return <AvatarBase>{avatar}</AvatarBase>;
+    if (!aiRunInfo) return <AvatarBase>{avatar}</AvatarBase>;
     return (
       <AvatarBase>
         <div className={css.MessageAvatarWithModel}>
           <AvatarModelMark info={aiRunInfo}>{avatar}</AvatarModelMark>
-          <ModelBadge info={aiRunInfo} />
+          {!reading && modelBadge}
         </div>
       </AvatarBase>
     );
@@ -1156,7 +1189,15 @@ export function Message({
             <UsernameBold>{senderDisplayName}</UsernameBold>
           </Text>
         </Username>
-        <Box className={controls ? aiRunDetailsTarget : undefined} shrink="No" alignItems="Center">
+        {reading && modelBadge}
+        <Box
+          className={classNames(
+            controls && aiRunDetailsTarget,
+            reading && (modelBadge || replyTiming) && css.ReadingTime
+          )}
+          shrink="No"
+          alignItems="Center"
+        >
           <Time
             ts={mEvent.getTs()}
             compact={compactLayout}
@@ -1199,6 +1240,8 @@ export function Message({
         {reactions}
       </>
     );
+    // Follow-ups have no header unless the timing identifies a separate agent run.
+    const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
     const menu = menuAnchor && (
       <FocusTrap
         active={menuShown}
@@ -1225,6 +1268,14 @@ export function Message({
             flexDirection: 'column',
           }}
         >
+          {reading && !showHeader && (
+            <Time
+              ts={mEvent.getTs()}
+              hour24Clock={hour24Clock}
+              dateFormatString={dateFormatString}
+              className={css.MessageMenuTime}
+            />
+          )}
           <MessageMenuContent
             room={room}
             mEvent={mEvent}
@@ -1278,6 +1329,7 @@ export function Message({
             maxHeight={popOutMaxHeight(emojiAnchor, emojiSide)}
             requestClose={() => setEmojiAnchor(undefined)}
             returnFocusOnDeactivate
+            recordUsage={false}
             onEmojiSelect={(unicode, shortcode) => {
               onReactionToggle(unicode, shortcode);
               setEmojiAnchor(undefined);
@@ -1287,19 +1339,15 @@ export function Message({
               setEmojiAnchor(undefined);
             }}
             onTextReaction={(text) => {
-              onReactionToggle(text);
+              onReactionToggle(text, undefined, false);
               setEmojiAnchor(undefined);
             }}
           />
         }
       />
     );
-    // A follow-up row from the same sender drops the name and time, but an agent reply keeps
-    // them: each reply is its own run, with its own time and details. A streaming reply has its
-    // timing before its run details.
-    const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
     const toolbarAnchorClass =
-      embedded || messageLayout !== MessageLayout.Modern
+      reading || embedded || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
         : !showHeader && css.MessageOptionsBaseCollapsed;
     const options = (
@@ -1308,7 +1356,7 @@ export function Message({
         data-find-ignore="true"
         className={classNames(css.MessageOptionsBase, toolbarAnchorClass)}
         style={
-          toolbarClearance === undefined ? undefined : { insetBlockStart: `${toolbarClearance}px` }
+          clearance?.offset === undefined ? undefined : { insetBlockStart: `${clearance.offset}px` }
         }
       >
         <Menu
@@ -1330,18 +1378,27 @@ export function Message({
                 <span aria-hidden="true" className={css.MessageToolbarSeparator} />
               </>
             )}
-            {controls && (
-              <>
-                <ToolbarAction
-                  label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
-                  icon={RunStatsIcon}
-                  expanded={controls.open}
-                  hasPopup="dialog"
-                  buttonClassName={css.MessageToolbarRunStatsButton}
-                  onClick={openAiRun}
+            {canSendReaction &&
+              confirmed &&
+              onReactionToggle &&
+              toolbarVisible &&
+              canHover() &&
+              !isCoarsePointer() && (
+                <MessageToolbarQuickReactions
+                  rowRef={baseRef}
+                  imagePackRooms={imagePackRooms}
+                  relations={relations}
+                  onReaction={onReactionToggle}
+                  trailingSeparator
                 />
-                <span aria-hidden="true" className={css.MessageToolbarSeparator} />
-              </>
+              )}
+            {canSendReaction && confirmed && onReactionToggle && (
+              <ToolbarAction
+                label={t('mindroomUi.messages.mindroomMessage.addReaction')}
+                icon={Icons.SmilePlus}
+                pressed={!!emojiAnchor}
+                onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
+              />
             )}
             {canCopyText && (
               <MessageToolbarCopyButton
@@ -1349,14 +1406,6 @@ export function Message({
                 originalContent={mEvent.getContent<Record<string, unknown>>()}
                 longTextSource={longTextSource}
                 toolRows={toolRows}
-              />
-            )}
-            {canSendReaction && confirmed && onReactionToggle && (
-              <ToolbarAction
-                label={t('mindroomUi.messages.mindroomMessage.addReaction')}
-                icon={Icons.SmilePlus}
-                pressed={!!emojiAnchor}
-                onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
               />
             )}
             {confirmed && onReplyClick && (
@@ -1382,6 +1431,16 @@ export function Message({
                 onClick={startEdit}
               />
             )}
+            {controls && (
+              <ToolbarAction
+                label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
+                icon={RunStatsIcon}
+                expanded={controls.open}
+                hasPopup="dialog"
+                buttonClassName={css.MessageToolbarRunStatsButton}
+                onClick={openAiRun}
+              />
+            )}
             <ToolbarAction
               label={t('mindroomUi.messages.mindroomMessage.moreOptions')}
               icon={Icons.VerticalDots}
@@ -1394,8 +1453,11 @@ export function Message({
     );
 
     const collapsedTime =
-      !showHeader && rowActive ? (
-        <div className={css.CollapsedTime}>
+      !showHeader && rowActive && (!reading || grouped) ? (
+        <div
+          className={css.CollapsedTime}
+          style={reading ? { justifyContent: 'start' } : undefined}
+        >
           <Time
             ts={mEvent.getTs()}
             compact
@@ -1410,16 +1472,21 @@ export function Message({
       <CompactLayout before={header}>{body}</CompactLayout>
     ) : messageLayout === MessageLayout.Bubble ? (
       <BubbleLayout
-        before={renderAvatar(true)}
+        before={renderAvatar()}
         header={showHeader && header}
         own={senderId === client.getUserId()}
       >
         {body}
       </BubbleLayout>
     ) : (
-      <ModernLayout before={showHeader ? renderAvatar(true) : collapsedTime}>
-        {showHeader && header}
+      <ModernLayout
+        reading={reading}
+        bodyInset={toolbarVisible ? clearance?.bodyInset : undefined}
+        before={showHeader ? renderAvatar() : !reading && collapsedTime}
+        header={showHeader && header}
+      >
         {body}
+        {reading && collapsedTime}
       </ModernLayout>
     );
 
@@ -1437,7 +1504,9 @@ export function Message({
         onKeyDown={grouped ? onKeyDown : openMenuFromKey}
         {...(!grouped && longPress)}
         onPointerDownCapture={noteRowPointer}
+        onPointerCancelCapture={clearRowPress}
         onFocusCapture={noteRowFocus}
+        onClickCapture={clearRowPress}
         onClick={grouped ? undefined : hideToolbarOnTap}
         {...hoverProps}
         {...focusWithinProps}

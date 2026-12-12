@@ -138,6 +138,19 @@ export class LiveReplyStore {
     this.notify(key);
   }
 
+  public pruneUntrusted(
+    roomId: string | undefined,
+    isTrusted: (sender: string, roomId: string) => boolean
+  ): void {
+    const prefix = roomId === undefined ? undefined : entryKey(roomId, '');
+    for (const [key, entry] of this.entries) {
+      if (prefix !== undefined && !key.startsWith(prefix)) continue;
+      const boundary = key.indexOf('\0');
+      const entryRoomId = key.slice(0, boundary);
+      if (!isTrusted(entry.sender, entryRoomId)) this.drop(entryRoomId, key.slice(boundary + 1));
+    }
+  }
+
   public subscribe(roomId: string, replyId: string, listener: () => void): () => void {
     return subscribeKey(this.listeners, entryKey(roomId, replyId), listener);
   }

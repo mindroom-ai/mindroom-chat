@@ -7,7 +7,7 @@ import {
 } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 
 const MAX_RELOAD_AGE = 60_000;
 const MAX_RECENT_RELOADS = 64;
@@ -60,7 +60,7 @@ export const createPluginReloadObserver = (mx: MatrixClient) => {
       reload &&
       !reload.replied &&
       reload.command.getLocalAge() < MAX_RELOAD_AGE &&
-      isMindroomAgentUserIdForViewer(sender, mx.getUserId()) &&
+      isTrustedMindroomAgent(sender, mx.getUserId(), room) &&
       repliesTo(content, reload.command.getId())
     ) {
       reload.replied = true;
