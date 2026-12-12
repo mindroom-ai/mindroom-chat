@@ -28,6 +28,7 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 `matrix` has the signed-in account's Matrix data, as the app reads it: `useMatrixClient()`, the account's `MatrixClient`;
 `useRoomMembers(client, roomId)`, the room's members (matrix-js-sdk's `RoomMember`, with `membership`, display `name` and avatar), rendered again on each change of a member's membership, name or power level, the full list loaded in the background, and after a switch to another room never the previous room's;
 `hasActiveMindroomAgent(members)`, the app's own test of a room with an agent: whether a member who has joined or is invited has a MindRoom agent's user ID, and `isMindroomAgentUserId(userId)`, its test of one user ID: whose localpart starts with `mindroom_`, in any letter case, on any homeserver, so both name agents but prove none;
+`useRoomMindroomAgent(room, userId)` and `useHasActiveRoomMindroomAgent(room)` (since version 79) are the reactive agent checks for components. Both follow changes to the viewer's same-homeserver agent trust (prefix, an anchored room roster, or authenticated discovery). The latter also follows joins, invites and leaves, which can change its answer without changing trust. Both return false without a room. `isRoomMindroomAgent(room, userId)` and `hasActiveRoomMindroomAgent(room)` are the corresponding snapshot helpers. For other trust-dependent reads, call `useAgentTrustVersion(room.roomId)` and include the version in memo dependencies; omit the room ID for a view spanning rooms. This trust does not authorize server origins or device access;
 `useRoomPermissions(room)`, what the room lets a user do, as the app answers it: `event(eventType, userId)` and `stateEvent(eventType, userId)` for sending events, `action(action, userId)` for `invite`, `kick`, `ban` and `redact`, and `notification(key, userId)` for a notification such as `room` (`@room`), from the room's power levels and, from room version 12, its creators, who outrank every level, rendered again when either changes;
 `getRoomPermissions(room)`, that answer read once from the room's current state, for code that is no component, such as a slash command's `run` or a room menu entry's `shows` and `run`;
 read it again for a later answer;
@@ -218,7 +219,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 78), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 79), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -300,6 +301,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 76 `server`'s `MindroomHttp` and `useMindroomServerStatus().http`
 - version 77 `MessageRenderer.group` and the `MessageRendererGroup` type
 - version 78 `ui`'s `useThemeName` and `ThemeName`
+- version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 
 ## Page zoom
 
@@ -368,12 +370,13 @@ A plugin's module runs then, before `config.json` has loaded, so a plugin reads 
 Message renderers (`src/app/plugins/messageRenderers.ts`) are the first kind: `{ match, Component, trust?, preview?, hidden?, group? }`.
 `RenderMessageContent` asks them before its own renderers, wherever it renders a message body: timelines, pins, and search results short enough to show whole.
 `match(event)` is pure and synchronous, and sees the content the app renders the message from, latest edit included; `Component` renders it.
-Only a MindRoom agent on the viewer's homeserver may send the messages a renderer takes, or with `trust: 'server'` anyone on that homeserver.
+By default a renderer takes messages only from trusted agents on the viewer's homeserver. Since API v79 this includes custom-named agents trusted in the event's room through an anchored roster or through the viewer's authenticated discovery. With `trust: 'server'` the renderer can take messages from anyone on that homeserver.
+The host uses `isTrustedMindroomAgent` to check this trust and `subscribeAgentTrust` to refresh it when it changes. Plugins use the public `matrix` helpers `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent` and `useAgentTrustVersion` instead.
 A `match` that throws counts as no match.
 A `Component` that throws shows the app's own rendering instead, until the message's content changes (as a reply streams in) or another renderer takes it, and the failure is logged and reported with `[plugin <id>@<version>]`.
 `preview(event)`, pure and synchronous, gives the message a one-line text for the places that show it on one line: an Activity row and a row of the Threads page show it for the thread's last reply, and for the thread's root as its title there while the thread has no AI title.
 The app asks only the renderer the timeline would pick, after the trust check and `match`; it puts the text on one line, cuts it as its own previews and writes out direction controls, and a `preview` that throws or gives anything but a string or undefined (each logged once per plugin), gives undefined or gives a blank text leaves the app's own text.
-`hidden(event)`, pure and synchronous, leaves a reply in a thread that the renderer takes without a row in the open thread's timeline (the room's timeline, where Classic shows thread replies, keeps it), for a message only agents need, whose answer follows: the app asks it of the renderer the timeline would pick, after the trust check and `match`, only for a reply in a thread, and only of a MindRoom agent on the viewer's homeserver whatever `trust` says, so no one else can hide a prompt to the agents from the room;
+`hidden(event)`, pure and synchronous, leaves a reply in a thread that the renderer takes without a row in the open thread's timeline (the room's timeline, where Classic shows thread replies, keeps it), for a message only agents need, whose answer follows: the app asks it of the renderer the timeline would pick, after the trust check and `match`, only for a reply in a thread, and only of a trusted MindRoom agent on the viewer's homeserver whatever `trust` says, so no one else can hide a prompt to the agents from the room;
 no row quotes a message it hides among the thread's loaded rows, as an agent's answer would quote the message that woke it;
 a thread's root, a message outside any thread and the message a route or a jump opens keep their rows, and so does a `hidden` that throws (logged once per plugin) or gives anything but `true`.
 Activity, the Threads page and Compact's thread cards still list the message, Activity and the Threads page with its `preview`.

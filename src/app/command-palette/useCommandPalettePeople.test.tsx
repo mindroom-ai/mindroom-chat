@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { Preset, Visibility, type ICreateRoomOpts, type MatrixClient } from 'matrix-js-sdk';
 import { createRoomEncryptionState } from '../matrix/createRoom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { getDirectRoomPath } from '../routes/pathUtils';
 import { useCommandPalettePeople, useStartDirectChat } from './useCommandPalettePeople';
 
@@ -140,6 +141,26 @@ describe('useCommandPalettePeople', () => {
       userId: '@rosa:example.org',
       displayName: 'rosa',
     });
+  });
+
+  it('updates the agent classification when the authenticated roster changes', async () => {
+    const viewer = client.getSafeUserId();
+    const helper = '@helper:example.org';
+    const foreign = '@mindroom_helper:elsewhere.org';
+    const { result } = renderPeople('helper');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending[0]?.resolve(directoryWith([helper], [foreign])));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    const agents = () =>
+      result.current.items.filter((item) => item.isAgent).map((item) => item.userId);
+    expect(agents()).toEqual([]);
+    try {
+      act(() => setKnownMindroomAgents(viewer, new Set([helper])));
+      expect(agents()).toEqual([helper]);
+    } finally {
+      act(() => setKnownMindroomAgents(viewer, new Set()));
+    }
+    expect(agents()).toEqual([]);
   });
 
   it('reports a failed search as an error', async () => {

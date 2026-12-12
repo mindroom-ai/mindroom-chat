@@ -13,11 +13,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ESLint } from 'eslint';
 import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLIENT_PLUGIN_API_VERSION, SHARED_PACKAGES } from '../../scripts/client-plugins.mjs';
-import { TYPE_AWARE_RULES } from '../../scripts/eslint-shared.mjs';
+import { syntaxOnlyEslint } from '../test/syntaxOnlyEslint';
 
 // The configs a client plugin outside this repository uses (docs/development.md "A client plugin in
 // its own repository"), tried on made-up plugins that link the app in as `.mindroom-chat`.
@@ -128,14 +127,7 @@ describe('eslint.config.plugin.mjs', () => {
     'src/panel.tsx': '',
     'e2e/panel.spec.ts': '',
   });
-  const eslint = new ESLint({
-    cwd: dir,
-    overrideConfig: {
-      files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-      languageOptions: { parserOptions: { project: null } },
-      rules: Object.fromEntries(Object.keys(TYPE_AWARE_RULES).map((rule) => [rule, 'off'])),
-    },
-  });
+  const eslint = syntaxOnlyEslint(dir);
   beforeAll(async () => {
     await eslint.calculateConfigForFile(path.join(dir, 'src/panel.tsx'));
   }, 30_000);

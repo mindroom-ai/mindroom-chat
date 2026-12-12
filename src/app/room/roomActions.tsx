@@ -22,7 +22,8 @@ import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { useRoomName } from '../matrix/hooks/useRoomMeta';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
-import { hasActiveMindroomAgent } from '../matrix/protocol/agentIdentity';
+import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
@@ -158,7 +159,8 @@ function ToolCallsEntry({ room }: RoomActionProps) {
   const client = useMatrixClient();
   const members = useRoomMembers(client, room.roomId);
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
-  if (!hasActiveMindroomAgent(members)) return null;
+  useAgentTrustVersion(room.roomId);
+  if (!hasActiveRoomMindroomAgent(room, members)) return null;
   return (
     <MenuSwitchEntry
       label={t('mindroomUi.messages.showToolCalls')}

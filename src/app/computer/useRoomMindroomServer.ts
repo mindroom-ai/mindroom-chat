@@ -10,11 +10,8 @@ import {
 import type { MatrixClient, MatrixEvent, RoomMember } from 'matrix-js-sdk';
 import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
-import {
-  isMindroomAgentUserId,
-  isMindroomAgentUserIdForViewer,
-} from '../matrix/protocol/agentIdentity';
-import { isAgentTrustStateEvent, roomBoundRoster } from '../matrix/protocol/agentRoomState';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isAgentTrustStateEvent, roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import type { MDirectContent } from '../matrix/types/accountData';
 import { useClientConfig } from '../config/useClientConfig';
 import {
@@ -37,8 +34,11 @@ import {
 } from './mindroomTransport';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 
-const hasJoinedAgent = (members: readonly RoomMember[]) =>
-  members.some((member) => member.membership === 'join' && isMindroomAgentUserId(member.userId));
+const hasJoinedAgent = (members: readonly RoomMember[], viewer: string | null) =>
+  members.some(
+    (member) =>
+      member.membership === 'join' && isMindroomAgentUserIdForViewer(member.userId, viewer)
+  );
 
 const roomTransport = (
   mx: MatrixClient,
@@ -99,26 +99,26 @@ const useRoutingConfig = (enabled = true) => {
  * change it. `unavailable` when only a trusted published server could be used and the binding
  * check failed.
  */
-export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
-  const { bindingState, trusted, deploymentUrl } = useRoutingConfig();
+export const useRoomMindroomServer = (mx: MatrixClient, roomId?: string, enabled = true) => {
+  const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled && !!roomId);
   // A room the client does not know yet has no agent; its members render again once it does.
-  const room = mx.getRoom(roomId);
+  const room = enabled && roomId ? mx.getRoom(roomId) : null;
   const published = useRoomAgentServers(room);
-  const members = useRoomMembers(mx, roomId);
+  const members = useRoomMembers(mx, enabled ? roomId : undefined);
   const membersSettled = useMemberListSettled(room);
-  const hasAgent = useMemo(() => hasJoinedAgent(members), [members]);
+  const hasAgent = useMemo(() => hasJoinedAgent(members, mx.getUserId()), [members, mx]);
   const apiUrl = hasAgent
     ? (publishedServerUrl(published, bindingState, trusted) ?? deploymentUrl)
     : undefined;
   const transport =
-    room?.getMyMembership?.() === 'join'
+    roomId && room?.getMyMembership?.() === 'join'
       ? roomTransport(mx, roomId, members, published, apiUrl)
       : directMindroomTransport(mx, apiUrl);
   return {
     hasAgent,
     apiUrl,
     transport,
-    pending: bindingState === 'pending' || !membersSettled,
+    pending: !!roomId && (bindingState === 'pending' || !membersSettled),
     unavailable:
       bindingState === 'unavailable' &&
       hasAgent &&
@@ -151,7 +151,7 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       if (event.getType() === (EventType.Direct as string)) onChange();
     };
     const onMember = (_event: MatrixEvent, member: RoomMember) => {
-      if (isMindroomAgentUserId(member.userId)) onChange();
+      if (isMindroomAgentUserIdForViewer(member.userId, mx.getUserId())) onChange();
     };
     mx.on(ClientEvent.Room, onChange);
     mx.on(ClientEvent.AccountData, onAccountData);
@@ -176,7 +176,8 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
       : undefined;
     const agentDirects = Object.entries(directs ?? {}).filter(
-      ([userId, roomIds]) => isMindroomAgentUserId(userId) && Array.isArray(roomIds)
+      ([userId, roomIds]) =>
+        isMindroomAgentUserIdForViewer(userId, mx.getUserId()) && Array.isArray(roomIds)
     );
     const routes = new Map<string, MindroomTransport>();
     for (const room of mx.getRooms()) {
@@ -186,8 +187,8 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       const useDeployment =
         deploymentUrl &&
         (published.length > 0 ||
-          hasJoinedAgent(room.getJoinedMembers()) ||
-          roomBoundRoster(room) !== undefined ||
+          hasJoinedAgent(room.getJoinedMembers(), room.myUserId) ||
+          isMindroomAgentUserIdForViewer(roomBoundRoster(room)?.boundUserId, room.myUserId) ||
           agentDirects.some(([userId, roomIds]) => {
             if (!roomIds.includes(room.roomId)) return false;
             const membership = room.getMember(userId)?.membership;

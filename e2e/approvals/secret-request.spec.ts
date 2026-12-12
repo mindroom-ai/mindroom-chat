@@ -208,6 +208,9 @@ const routeSignIn = async (
   sessionToken: string,
   signIns: unknown[] = []
 ) => {
+  await context.route(`${MINDROOM_API}/api/client-sessions/health`, (route) =>
+    route.fulfill({ status: 200, headers: CORS, json: { status: 'ok', service: 'mindroom' } })
+  );
   await context.route(`${MINDROOM_API}/api/client-sessions`, async (route) => {
     signIns.push(route.request().postDataJSON() as unknown);
     await route.fulfill({

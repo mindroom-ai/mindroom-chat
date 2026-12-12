@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
-import { readTopInset } from '../ui/styles/threadHeaderInset';
+import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 
 /**
  * Whether focus that just landed on `target` came from the keyboard. A click on a message gives
@@ -185,9 +185,9 @@ export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
   shown: boolean
-): number | undefined => {
-  const [clearance, setClearance] = useState<number>();
-  const clearanceRef = useRef<number>(undefined);
+) => {
+  const [clearance, setClearance] = useState<{ offset?: number; bodyInset: number }>();
+  const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
   const usualOffset = useRef<number>(undefined);
@@ -207,11 +207,14 @@ export const useToolbarClearance = (
       if (!toolbar) return;
       const rowRect = row.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      if (clearanceRef.current === undefined) usualOffset.current = bar.top - rowRect.top;
+      const readingBody = row.querySelector('[data-reading-body]');
+      const previous = clearanceRef.current;
+      const inset = previous?.bodyInset ?? 0;
+      if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
       const underBar = (control: Element): Span[] => {
         const rect = control.getBoundingClientRect();
         if (!(rect.width > 0 && rect.left < bar.right && rect.right > bar.left)) return [];
-        const top = rect.top - rowRect.top;
+        const top = rect.top - rowRect.top - (readingBody?.contains(control) ? inset : 0);
         return [{ top, bottom: top + rect.height }];
       };
       const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
@@ -227,16 +230,28 @@ export const useToolbarClearance = (
       const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(underBar);
       const sender = row.querySelector(SENDER_LINE);
       const [senderLine] = sender ? underBar(sender) : [];
-      const next = toolbarOffset(
+      const covered = coveredUntilY(scroller, bar.left, bar.right) - rowRect.top;
+      const offset = toolbarOffset(
         usualOffset.current ?? 0,
-        coveredUntilY(scroller, bar.left, bar.right) - rowRect.top,
-        rowRect.height,
+        covered,
+        rowRect.height - inset,
         bar.height,
         [...folds, ...canvases],
         senderLine,
         contentActions
       );
-      if (next !== clearanceRef.current) setClearance(next);
+      // Place against the unpadded row, so adding space cannot change the next decision.
+      // Only the painted header edge matters here, not the toolbar's extra clearance gap.
+      const bodyInset =
+        readingBody &&
+        offset !== undefined &&
+        rowRect.top >= scroller.getBoundingClientRect().top + readVisibleTopInset(scroller)
+          ? Math.max(
+              0,
+              Math.ceil(rowRect.top + offset + bar.height - readingBody.getBoundingClientRect().top)
+            )
+          : 0;
+      if (offset !== previous?.offset || bodyInset !== inset) setClearance({ offset, bodyInset });
     };
     place();
     const schedule = () => {

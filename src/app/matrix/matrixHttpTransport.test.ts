@@ -1,6 +1,6 @@
 import { ClientEvent, MatrixEvent, Method, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { roomTrustedAgents } from './protocol/agentRoomState';
+import { roomBoundRoster } from './protocol/roomAgentTrust';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -705,7 +705,7 @@ it.each(['@custom_bot:example.org', '@mindroom_code:other.org'])(
       state(MINDROOM_ACCOUNTS_STATE_EVENT, creator, creator, { accounts: [candidate] }),
     ]);
     vi.mocked(t.mx.getRoom).mockReturnValue(room);
-    expect(roomTrustedAgents(room)).toContain(candidate);
+    expect(roomBoundRoster(room)?.roster).toContain(candidate);
     await expect(t.carrier.send(getPath)).rejects.toMatchObject({ status: 0 });
     expect(t.encryptToDeviceMessages).not.toHaveBeenCalled();
     expect(t.send).not.toHaveBeenCalled();

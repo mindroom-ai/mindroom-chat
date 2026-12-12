@@ -59,6 +59,7 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
 
 const ROOM_ID = '!room:example.org';
 const HELPER = '@mindroom_helper:example.org';
+const CUSTOM_AGENT = '@custom:example.org';
 const ROOM_AGENT = '@mindroom_room:example.org';
 // A display name that would add an inline handler to the bold name it fills, read as markup.
 const MARKUP_NAME = '<name is onclick="alert(1)">Mallory</name>';
@@ -70,10 +71,12 @@ const NAMES: Record<string, string> = {
   '@ellis:example.org': 'Ellis',
   '@mallory:example.org': MARKUP_NAME,
   [HELPER]: 'Helper',
+  [CUSTOM_AGENT]: 'Custom',
   [ROOM_AGENT]: 'Room Agent',
 };
 let jobsState: MatrixEvent[] = [];
 let activeRunsState: MatrixEvent[] = [];
+let trustState: MatrixEvent[] = [];
 const activeRunsFor = (
   threads: (string | null)[],
   sender = HELPER,
@@ -103,7 +106,7 @@ const room = {
     getStateEvents: (type: string) => {
       if (type === 'io.mindroom.background_jobs') return jobsState;
       if (type === 'io.mindroom.active_runs') return activeRunsState;
-      return [];
+      return trustState.filter((event) => event.getType() === type);
     },
   },
   getThread: () => null,
@@ -121,6 +124,7 @@ let container: HTMLDivElement | undefined;
 afterEach(() => {
   jobsState = [];
   activeRunsState = [];
+  trustState = [];
   streamingReplyId = undefined;
   eventStreaming = true;
   mockMxEmitter.clear();
@@ -258,38 +262,63 @@ it('keeps human and room-run typing in the overview, but not agents working on i
   expect(names()).toEqual(['Helper']);
 });
 
-it('leaves out an agent whose job in the open thread waits for approval, as it waits for you', () => {
-  jobsState = [
-    new MatrixEvent({
-      type: 'io.mindroom.background_jobs',
-      state_key: HELPER,
-      sender: HELPER,
-      room_id: ROOM_ID,
-      content: {
-        jobs: [
-          {
-            job_id: 'job-1',
-            kind: 'tool',
-            thread_id: '$waiting',
-            tool: 'run_shell_command',
-            status: 'awaiting_approval',
-            started_at: '2026-11-06T02:43:53Z',
-          },
-        ],
-      },
-    }),
-  ];
-  activeRunsState = [activeRunsFor(['$waiting', '$elsewhere'])];
-  const store = createStore();
-  typing(store, HELPER);
+it.each([HELPER, CUSTOM_AGENT])(
+  'leaves out %s while its job in the open thread waits for approval',
+  (sender) => {
+    if (sender === CUSTOM_AGENT) {
+      trustState = [
+        new MatrixEvent({
+          type: 'm.room.power_levels',
+          state_key: '',
+          sender: HELPER,
+          content: { users: { [HELPER]: 100 } },
+        }),
+        new MatrixEvent({
+          type: 'io.mindroom.router',
+          state_key: '',
+          sender: HELPER,
+          content: { user_id: HELPER },
+        }),
+        new MatrixEvent({
+          type: 'io.mindroom.accounts',
+          state_key: HELPER,
+          sender: HELPER,
+          content: { accounts: [CUSTOM_AGENT] },
+        }),
+      ];
+    }
+    jobsState = [
+      new MatrixEvent({
+        type: 'io.mindroom.background_jobs',
+        state_key: sender,
+        sender,
+        room_id: ROOM_ID,
+        content: {
+          jobs: [
+            {
+              job_id: 'job-1',
+              kind: 'tool',
+              thread_id: '$waiting',
+              tool: 'run_shell_command',
+              status: 'awaiting_approval',
+              started_at: '2026-11-06T02:43:53Z',
+            },
+          ],
+        },
+      }),
+    ];
+    activeRunsState = [activeRunsFor(['$waiting', '$elsewhere'], sender)];
+    const store = createStore();
+    typing(store, sender);
 
-  expect(render(store, '$waiting').querySelector('[role="status"]')).toBeNull();
-  act(() => root?.unmount());
-  container?.remove();
-  expect(render(store, '$elsewhere').querySelector('[role="status"]')?.textContent).toBe(
-    'Helper is typing...'
-  );
-});
+    expect(render(store, '$waiting').querySelector('[role="status"]')).toBeNull();
+    act(() => root?.unmount());
+    container?.remove();
+    expect(render(store, '$elsewhere').querySelector('[role="status"]')?.textContent).toBe(
+      `${NAMES[sender]} is typing...`
+    );
+  }
+);
 
 /** A timeline row for `eventId` whose box spans `top` to `bottom` in the window. */
 const addRow = (eventId: string, place: { top: number; bottom: number }) => {

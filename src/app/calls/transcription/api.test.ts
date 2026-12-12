@@ -52,7 +52,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
     headers: { 'Content-Type': 'application/json', ...headers },
   });
 
-/** A MindRoom server: client sessions, and answers for the call routes a test sets. */
+/** A MindRoom server: health, client sessions, and answers for the call routes a test sets. */
 const fakeServer = () => {
   const sent: Sent[] = [];
   let sessions = 0;
@@ -66,6 +66,8 @@ const fakeServer = () => {
     request: vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const url = String(input);
       sent.push({ url, init });
+      if (url === `${API_URL}/api/client-sessions/health`)
+        return json({ status: 'ok', service: 'mindroom' });
       if (url === `${API_URL}/api/client-sessions`) {
         sessions += 1;
         return json({
@@ -289,7 +291,11 @@ describe('TranscriptionClient routes', () => {
       expect(call.id).toBe(CALL.id);
 
       vi.setSystemTime(NOW + 31_000);
-      // A separate client can reach and join the now-healthy direct backend.
+      // The first unpinned read stays on Matrix while the health probe runs off-path.
+      await new TranscriptionClient(transport).live(ROOM_ID);
+      expect(send).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(0);
+      // A separate client can now reach and join the healthy direct backend.
       const other = new TranscriptionClient(transport);
       expect((await other.join(ROOM_ID)).id).toBe(directCall.id);
       await other.leaveNow(directCall.id);
@@ -302,7 +308,7 @@ describe('TranscriptionClient routes', () => {
       await api.leave(call.id);
       await api.leaveNow(call.id);
       expect(
-        send.mock.calls.slice(2).map(([path, init]) => [path.split('/').at(-1), init])
+        send.mock.calls.slice(3).map(([path, init]) => [path.split('/').at(-1), init])
       ).toEqual(
         ['call', 'call', 'speech', 'pause', 'leave'].map((route) => [
           route,
@@ -387,7 +393,7 @@ describe('TranscriptionClient routes', () => {
     ]);
   });
 
-  it('fails over and backs off direct when the live response stalls after its headers', async () => {
+  it('falls back for one live poll when the direct body stalls, then polls Direct again', async () => {
     const server = fakeServer();
     const emptyLive = () => json({ call: CALL, lines: [], names: {} });
     server.route
@@ -399,7 +405,7 @@ describe('TranscriptionClient routes', () => {
       request: server.request,
     });
     const send = vi.fn(async () => emptyLive());
-    // Discovery starts before the direct deadline, but the first Matrix reply takes longer.
+    // Once the direct body times out, the Matrix reply can still take its own time.
     send.mockImplementationOnce(async () => {
       await new Promise<void>((resolve) => {
         setTimeout(resolve, 2_500);
@@ -408,9 +414,7 @@ describe('TranscriptionClient routes', () => {
     });
     const transport = new MindroomTransport(API_URL, API_URL, sessions, { send });
     const caller = new AbortController();
-    const onLive = vi.fn(() => {
-      if (send.mock.calls.length === 2) caller.abort();
-    });
+    const onLive = vi.fn();
     const onFailure = vi.fn();
     const finished = pollLiveCall(
       new TranscriptionClient(transport),
@@ -421,7 +425,8 @@ describe('TranscriptionClient routes', () => {
       onFailure
     );
     try {
-      await vi.advanceTimersByTimeAsync(7_999);
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(server.calls()).toHaveLength(1);
       expect(send).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(send).toHaveBeenCalledOnce();
@@ -432,7 +437,8 @@ describe('TranscriptionClient routes', () => {
       expect(caller.signal.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(2_000);
       expect(onLive).toHaveBeenCalledTimes(2);
-      expect(server.calls()).toHaveLength(1);
+      expect(server.calls()).toHaveLength(2);
+      expect(send).toHaveBeenCalledOnce();
     } finally {
       caller.abort();
       await finished;

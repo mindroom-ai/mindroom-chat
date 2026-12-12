@@ -11,6 +11,7 @@ import {
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
+import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import type { RoomSortMode } from './roomOrder';
 
@@ -135,9 +136,9 @@ export type ActivityTrackedSection = {
 /**
  * Subscribes to live timeline events (both main timeline and thread replies, which `matrix-js-sdk`
  * re-emits on the client as `RoomEvent.Timeline`), `RoomEvent.Redaction` (covering both remote
- * redactions and local-echo delete confirmations), and `MatrixEventEvent.Decrypted` only while at
- * least one tracked section uses Recent sorting or shows activity times, ignoring backfill and
- * non-message events (state events, reactions, `m.replace` edits, hidden references).
+ * redactions and local-echo delete confirmations), `MatrixEventEvent.Decrypted`, and agent trust
+ * changes while at least one tracked section uses Recent sorting or shows activity times. Ignores
+ * backfill and non-message events (state events, reactions, `m.replace` edits, hidden references).
  */
 export const useRoomActivityListener = (
   sections: readonly ActivityTrackedSection[],
@@ -157,10 +158,12 @@ export const useRoomActivityListener = (
         (section) => (section.recent || section.showTimes) && section.trackedRoomIds.has(roomId)
       );
 
-    const refreshTrackedRoom = (roomId: string | undefined): void => {
-      if (!roomId) return;
+    const refreshTrackedSections = (roomId?: string): void => {
       for (const section of sectionsRef.current) {
-        if ((!section.recent && !section.showTimes) || !section.trackedRoomIds.has(roomId)) {
+        if (!section.recent && !section.showTimes) continue;
+        if (
+          roomId === undefined ? !section.trackedRoomIds.size : !section.trackedRoomIds.has(roomId)
+        ) {
           continue;
         }
         if (
@@ -185,11 +188,11 @@ export const useRoomActivityListener = (
     ) => {
       if (!room || toStartOfTimeline || !data.liveEvent) return;
       if (!isActivityMessageEvent(event, room)) return;
-      refreshTrackedRoom(room.roomId);
+      refreshTrackedSections(room.roomId);
     };
 
     const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (_event, room) => {
-      refreshTrackedRoom(room?.roomId);
+      if (room) refreshTrackedSections(room.roomId);
     };
 
     const onDecrypted: MatrixEventHandlerMap[MatrixEventEvent.Decrypted] = (event) => {
@@ -199,13 +202,15 @@ export const useRoomActivityListener = (
       if (!room || isSilentScheduledEvent(event, room)) return;
       const eventTs = validTs(event.getTs?.());
       if (eventTs > 0 && eventTs < getRoomActivityTimestamp(room)) return;
-      refreshTrackedRoom(roomId);
+      refreshTrackedSections(roomId);
     };
 
     client.on(RoomEvent.Timeline, onTimeline);
     client.on(RoomEvent.Redaction, onRedaction);
     client.on(MatrixEventEvent.Decrypted, onDecrypted);
+    const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
     return () => {
+      stopTrust();
       client.off(RoomEvent.Timeline, onTimeline);
       client.off(RoomEvent.Redaction, onRedaction);
       client.off(MatrixEventEvent.Decrypted, onDecrypted);

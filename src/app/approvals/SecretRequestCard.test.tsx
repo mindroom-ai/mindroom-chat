@@ -117,7 +117,10 @@ beforeEach(() => {
   getDefaultStore().set(settingsModalAtom, undefined);
   env.send.mockReset();
   env.clientSessions.mockReset();
-  env.clientSessions.mockImplementation(() => ({ send: env.send }));
+  env.clientSessions.mockImplementation(() => ({
+    send: env.send,
+    abortPendingSignIn: () => undefined,
+  }));
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);

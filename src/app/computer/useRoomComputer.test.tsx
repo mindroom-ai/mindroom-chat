@@ -85,8 +85,12 @@ describe('useRoomComputer', () => {
 
   it('keeps the off setting and chosen URL independent for each account', () => {
     expect(roomComputer(CONFIGURED, { preference: '' })).toEqual({ agents: [], apiUrl: undefined });
-    expect(roomComputer(CONFIGURED, { preference: '', userId: OTHER }).apiUrl).toBe(
-      'https://two.example'
-    );
+    expect(
+      roomComputer(CONFIGURED, {
+        preference: '',
+        userId: OTHER,
+        members: [member('@mindroom_helper:two.example')],
+      }).apiUrl
+    ).toBe('https://two.example');
   });
 });

@@ -10,6 +10,7 @@ import { createMentionElement, moveCursor, replaceWithElement } from '../utils';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import {
@@ -152,10 +153,15 @@ export function UserMentionAutocomplete(props: UserMentionAutocompleteProps) {
   const client = useMatrixClient();
   const [t] = useTranslation();
   const roomMembers = useRoomMembers(client, room.roomId);
-  const members = useMemo(
-    () => filterAndOrderMentionCandidates(roomMembers.filter(isMentionable), recentSenders(room)),
-    [roomMembers, room]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const members = useMemo(() => {
+    void trustVersion;
+    return filterAndOrderMentionCandidates(
+      roomMembers.filter(isMentionable),
+      recentSenders(room),
+      room
+    );
+  }, [roomMembers, room, trustVersion]);
   const permissions = useRoomPermissions(useRoomCreators(room), usePowerLevels(room));
   const mayMentionRoom = permissions.notification('room', client.getUserId() ?? '');
 

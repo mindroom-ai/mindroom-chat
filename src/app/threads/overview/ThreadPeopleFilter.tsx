@@ -8,7 +8,8 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import { getMemberAvatarMxc, getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
-import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { ThreadFilterPanel } from './ThreadFilterDropdown';
 import * as css from './ThreadFilterDropdown.css';
 import {
@@ -68,6 +69,7 @@ export function PeoplePanel({
 }: ThreadPeopleFilterProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const trustVersion = useAgentTrustVersion(room?.roomId);
   const authenticatedMedia = useMediaAuthentication();
   useEffect(() => {
     onShown?.();
@@ -90,18 +92,20 @@ export function PeoplePanel({
       avatarUrl: avatarMxc
         ? (mxcUrlToHttp(mx, avatarMxc, authenticatedMedia, 32, 32, 'crop') ?? undefined)
         : undefined,
-      agent: isMindroomAgentUserId(userId),
+      agent: lookupRooms.some((candidate) =>
+        isTrustedMindroomResponder(userId, candidate.myUserId, candidate)
+      ),
       threadCount,
     };
   };
   const listed = useMemo(
     () => {
-      void membersVersion;
+      void [membersVersion, trustVersion];
       return activity.map((person) => toOption(person.userId, person.threadCount));
     },
     // toOption reads only these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activity, lookupRooms, mx, authenticatedMedia, membersVersion]
+    [activity, lookupRooms, mx, authenticatedMedia, membersVersion, trustVersion]
   );
   // A chosen person no thread shows any more stays listed, so the choice can be undone.
   const listedIds = new Set(listed.map((person) => person.userId));

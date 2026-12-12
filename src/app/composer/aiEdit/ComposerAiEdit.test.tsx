@@ -281,7 +281,11 @@ it.each(['direct', 'matrix'] as const)(
         return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
       }
       if (init?.method === 'POST') throw new TypeError('Direct endpoint is still unreachable');
-      if (statusCarrier === 'direct') return Response.json(enabled);
+      if (statusCarrier === 'direct') {
+        return Response.json(
+          path === '/api/client-sessions/health' ? { status: 'ok', service: 'mindroom' } : enabled
+        );
+      }
       return new Promise<Response>((_, reject) => {
         init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
       });
@@ -319,7 +323,7 @@ it.each(['direct', 'matrix'] as const)(
       const { content } = await mount();
       if (statusCarrier === 'matrix') {
         expect(find('AI edit')).toBeUndefined();
-        await act(async () => vi.advanceTimersByTimeAsync(4_000));
+        await act(async () => vi.advanceTimersByTimeAsync(2_000));
       }
       await click('AI edit');
       await click('Run');
@@ -336,11 +340,16 @@ it.each(['direct', 'matrix'] as const)(
           'Bearer session'
         );
       }
-      expect(direct.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
-        '/api/client-sessions',
-        '/api/composer/v1/status',
-        ...(statusCarrier === 'direct' ? ['/api/composer/v1/rewrite'] : ['/api/plugins']),
-      ]);
+      expect(direct.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual(
+        statusCarrier === 'direct'
+          ? [
+              '/api/client-sessions/health',
+              '/api/client-sessions',
+              '/api/composer/v1/status',
+              '/api/composer/v1/rewrite',
+            ]
+          : ['/api/client-sessions/health']
+      );
       expect(content()).toBe('A clearer sentence.');
     } finally {
       transport.dispose();

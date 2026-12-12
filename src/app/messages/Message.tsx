@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   Fragment,
   useCallback,
@@ -55,6 +56,7 @@ import {
   Username,
   UsernameBold,
 } from './layout/layout';
+import { usePhoneReadingLayout } from './layout/usePhoneReadingLayout';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
@@ -64,7 +66,7 @@ import { canEditEvent, getMemberAvatarMxc, getMemberDisplayName } from '../matri
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
 import { MessageEditor } from './edit/MessageEditor';
@@ -1007,15 +1009,16 @@ export function Message({
     [ref]
   );
 
-  const toolbarClearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible);
+  const clearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible);
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
   const confirmed = isConfirmedMatrixEventId(eventId);
-  const content = useMemo(
-    () => resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>(),
-    [mEvent, resolvedMessageContent]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const content = useMemo(() => {
+    void trustVersion;
+    return resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>();
+  }, [mEvent, resolvedMessageContent, trustVersion]);
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
   const {
@@ -1027,7 +1030,7 @@ export function Message({
   const aiRunInfo = grouped ? undefined : runInfo;
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
-  const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
+  const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
     !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
       ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
@@ -1106,8 +1109,10 @@ export function Message({
     ? (mxcUrlToHttp(client, avatarMxc, useAuthentication, 96, 96, 'crop') ?? undefined)
     : undefined;
 
+  const reading = usePhoneReadingLayout(messageLayout) && !embedded;
+  const modelBadge = aiRunInfo && <ModelBadge info={aiRunInfo} inline={reading} />;
   const avatarFallback = () => <Icon filled size="200" src={Icons.User} />;
-  const renderAvatar = (withModel: boolean) => {
+  const renderAvatar = () => {
     const avatar = (
       <Avatar size="300" data-user-id={senderId} onClick={onUserClick}>
         <UserAvatar
@@ -1118,12 +1123,12 @@ export function Message({
         />
       </Avatar>
     );
-    if (!withModel || !aiRunInfo) return <AvatarBase>{avatar}</AvatarBase>;
+    if (!aiRunInfo) return <AvatarBase>{avatar}</AvatarBase>;
     return (
       <AvatarBase>
         <div className={css.MessageAvatarWithModel}>
           <AvatarModelMark info={aiRunInfo}>{avatar}</AvatarModelMark>
-          <ModelBadge info={aiRunInfo} />
+          {!reading && modelBadge}
         </div>
       </AvatarBase>
     );
@@ -1156,7 +1161,15 @@ export function Message({
             <UsernameBold>{senderDisplayName}</UsernameBold>
           </Text>
         </Username>
-        <Box className={controls ? aiRunDetailsTarget : undefined} shrink="No" alignItems="Center">
+        {reading && modelBadge}
+        <Box
+          className={classNames(
+            controls && aiRunDetailsTarget,
+            reading && (modelBadge || replyTiming) && css.ReadingTime
+          )}
+          shrink="No"
+          alignItems="Center"
+        >
           <Time
             ts={mEvent.getTs()}
             compact={compactLayout}
@@ -1199,6 +1212,8 @@ export function Message({
         {reactions}
       </>
     );
+    // Follow-ups have no header unless the timing identifies a separate agent run.
+    const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
     const menu = menuAnchor && (
       <FocusTrap
         active={menuShown}
@@ -1225,6 +1240,14 @@ export function Message({
             flexDirection: 'column',
           }}
         >
+          {reading && !showHeader && (
+            <Time
+              ts={mEvent.getTs()}
+              hour24Clock={hour24Clock}
+              dateFormatString={dateFormatString}
+              className={css.MessageMenuTime}
+            />
+          )}
           <MessageMenuContent
             room={room}
             mEvent={mEvent}
@@ -1294,12 +1317,8 @@ export function Message({
         }
       />
     );
-    // A follow-up row from the same sender drops the name and time, but an agent reply keeps
-    // them: each reply is its own run, with its own time and details. A streaming reply has its
-    // timing before its run details.
-    const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
     const toolbarAnchorClass =
-      embedded || messageLayout !== MessageLayout.Modern
+      reading || embedded || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
         : !showHeader && css.MessageOptionsBaseCollapsed;
     const options = (
@@ -1308,7 +1327,7 @@ export function Message({
         data-find-ignore="true"
         className={classNames(css.MessageOptionsBase, toolbarAnchorClass)}
         style={
-          toolbarClearance === undefined ? undefined : { insetBlockStart: `${toolbarClearance}px` }
+          clearance?.offset === undefined ? undefined : { insetBlockStart: `${clearance.offset}px` }
         }
       >
         <Menu
@@ -1394,8 +1413,11 @@ export function Message({
     );
 
     const collapsedTime =
-      !showHeader && rowActive ? (
-        <div className={css.CollapsedTime}>
+      !showHeader && rowActive && (!reading || grouped) ? (
+        <div
+          className={css.CollapsedTime}
+          style={reading ? { justifyContent: 'start' } : undefined}
+        >
           <Time
             ts={mEvent.getTs()}
             compact
@@ -1410,16 +1432,21 @@ export function Message({
       <CompactLayout before={header}>{body}</CompactLayout>
     ) : messageLayout === MessageLayout.Bubble ? (
       <BubbleLayout
-        before={renderAvatar(true)}
+        before={renderAvatar()}
         header={showHeader && header}
         own={senderId === client.getUserId()}
       >
         {body}
       </BubbleLayout>
     ) : (
-      <ModernLayout before={showHeader ? renderAvatar(true) : collapsedTime}>
-        {showHeader && header}
+      <ModernLayout
+        reading={reading}
+        bodyInset={toolbarVisible ? clearance?.bodyInset : undefined}
+        before={showHeader ? renderAvatar() : !reading && collapsedTime}
+        header={showHeader && header}
+      >
         {body}
+        {reading && collapsedTime}
       </ModernLayout>
     );
 

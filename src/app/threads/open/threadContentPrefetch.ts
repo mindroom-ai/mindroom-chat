@@ -42,6 +42,7 @@ export const fetchAndPersistThreadContent = async ({
   room,
   threadId,
   priority,
+  signal,
   shouldContinue,
   shouldApply,
   getCurrentThreadSummary,
@@ -54,6 +55,7 @@ export const fetchAndPersistThreadContent = async ({
   room: Room;
   threadId: string;
   priority: BackfillJobPriority;
+  signal?: AbortSignal;
   /**
    * Polled between fetch batches (cooperative abort) — see
    * `enqueueThreadBackfillJob`.
@@ -85,6 +87,7 @@ export const fetchAndPersistThreadContent = async ({
     room,
     threadId,
     priority,
+    ...(signal ? { signal } : {}),
     shouldContinue,
   });
   if (

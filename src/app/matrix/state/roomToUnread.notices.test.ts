@@ -74,6 +74,7 @@ const isUnread = (
     notified && type === NotificationCountType.Total ? 1 : 0;
   const room = {
     roomId: ROOM_ID,
+    myUserId: READER,
     getMembers: () => members.map((userId) => ({ userId, membership: 'join' })),
     getEventReadUpTo: () => null,
     getLiveTimeline: () => ({ getEvents: () => [event] }),

@@ -1,4 +1,4 @@
-import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
+import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { menuSurface } from '../../ui/glass/Surface.css';
 import { motion } from '../../ui/styles/Motion.css';
@@ -12,6 +12,7 @@ import {
 import { touchTarget } from '../../ui/styles/touchTarget';
 
 const PHONE_BAR = '(max-width: 26rem)';
+const overviewWidth = createContainer();
 
 export const Overview = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
@@ -23,6 +24,8 @@ export const Overview = style([
     // Leave room for the quick toggles and split Clear without shrinking their touch targets.
     '@media': {
       [PHONE_BAR]: { marginInline: config.space.S100, paddingInline: config.space.S100 },
+      // Let the toolbar query its width without changing the container its controls use.
+      '(pointer: fine)': { containerName: overviewWidth, containerType: 'inline-size' },
     },
     position: 'relative',
     minWidth: 0,
@@ -32,11 +35,13 @@ export const Overview = style([
   },
 ]);
 
+const NARROW_BAR_WIDTH = '40rem';
 /** At this toolbar width, layout options and toggles fold to their icons. */
-export const NARROW_BAR = '(max-width: 40rem)';
+export const NARROW_BAR = `(max-width: ${NARROW_BAR_WIDTH})`;
 export const TIGHT_BAR = '(max-width: 36rem)';
 // Fold quick filters and cleanup copy when the desktop members drawer crowds the toolbar.
 const COMPACT_LABEL_BAR = '(max-width: 50rem)';
+const COMPACT_GAP_BAR = `${overviewWidth} (width > ${NARROW_BAR_WIDTH}) and ${COMPACT_LABEL_BAR}`;
 const toolbarGap = createVar();
 const toolbarControlSize = createVar();
 export const TOOLBAR_CONTROL_SIZE = fallbackVar(toolbarControlSize, toRem(32));
@@ -59,6 +64,8 @@ export const ToolbarHeader = style({
     [PHONE_BAR]: { vars: { [toolbarGap]: toRem(2) } },
     '(pointer: coarse)': { rowGap: config.space.S300 },
   },
+  // Keep the labeled controls together beside the members drawer without reducing touch reach.
+  '@container': { [COMPACT_GAP_BAR]: { vars: { [toolbarGap]: config.space.S100 } } },
 });
 
 // The container query applies to the toolbar's children, not the toolbar itself.
@@ -106,6 +113,20 @@ const TOOLBAR_INLINE_REACH = `calc(${TOOLBAR_HALF_GAP} + ${config.borderWidth.B3
 // The touch layer clamps to 44px, using 6px beyond a 32px control or 8px beyond a 28px one.
 const TOOLBAR_BLOCK_REACH = `calc(${toRem(8)} + ${config.borderWidth.B300})`;
 
+// Scale the contents, not the native button or its extended touch target.
+export const ButtonFace = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  columnGap: config.space.S100,
+  minInlineSize: 0,
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      transition: transition(['transform']),
+      selectors: { 'button:active:not(:disabled) > &': { transform: 'scale(0.95)' } },
+    },
+  },
+});
+
 // Extend the controls’ hit areas into the gaps between them.
 export const ToggleButton = style([
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH, layer: '::before' }),
@@ -147,7 +168,6 @@ export const SortButton = style([
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     display: 'inline-flex',
-    columnGap: config.space.S100,
     placeItems: 'center',
     flexShrink: 0,
     height: TOOLBAR_CONTROL_SIZE,
@@ -226,7 +246,6 @@ export const FilterContainer = style({
 
 export const FilterButtonBase = style({
   display: 'inline-flex',
-  columnGap: config.space.S100,
   placeItems: 'center',
   height: TOOLBAR_CONTROL_SIZE,
   paddingInline: config.space.S200,

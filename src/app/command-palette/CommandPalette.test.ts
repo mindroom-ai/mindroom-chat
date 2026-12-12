@@ -909,7 +909,7 @@ describe('CommandPalette people from the server', () => {
       status: 'done',
       items: [
         serverPerson('Quentin', { avatarUrl: 'https://example.org/quentin.png' }),
-        serverPerson('mindroom_helper', { displayName: 'Helper agent' }),
+        serverPerson('mindroom_helper', { displayName: 'Helper agent', isAgent: true }),
       ],
     });
     await type(renderer, 'example');

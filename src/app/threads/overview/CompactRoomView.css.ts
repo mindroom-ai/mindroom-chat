@@ -7,9 +7,11 @@ import {
   type CSSProperties,
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { footerInset, topInset, Scroll } from '../../ui/styles/RoomOverlay.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
+import { COMPACT_COLUMN_MIN_WIDTH_PX } from './compactColumnsLayout';
 
 const touchActions = '(max-width: 480px), (hover: none)';
 
@@ -485,6 +487,17 @@ export const TitleText = style({
   WebkitBoxOrient: 'vertical',
   WebkitLineClamp: '2',
   overflow: 'hidden',
+  '@media': {
+    // Match the desktop screen class. Keep the B300 line height and the tour's phone titles.
+    [`(min-width: ${TABLET_MAX_WIDTH + 1}px)`]: {
+      selectors: {
+        '&&:not([data-touch-actions="true"] *)': {
+          fontSize: config.fontSize.T300,
+          fontWeight: config.fontWeight.W600,
+        },
+      },
+    },
+  },
 });
 
 // A fixed slot for the short ages ("now", "1m", "59m", "23h"): a label that ticks to another
@@ -638,6 +651,56 @@ export const Stats = style({
   // Past the marks, a long snooze or schedule label gives way to the count, which keeps its size.
   minWidth: 0,
   marginInlineStart: 'auto',
+});
+
+export const AlertCard = style({});
+// An actual badge can arrive after the card renders; only empty plugin slots are decoration-free.
+const alertBadge = `${Chips} > :not([data-compact-plugin-badge]:empty)`;
+const plainAlert = `${AlertCard}:not(:has(${alertBadge}))`;
+globalStyle(plainAlert, {
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  columnGap: config.space.S200,
+  alignItems: 'center',
+  minBlockSize: toRem(44),
+});
+globalStyle(`${plainAlert} > ${TitleRow}`, { gridArea: '1 / 2', alignItems: 'center' });
+globalStyle(`${plainAlert} > ${MetadataRow}`, { display: 'contents' });
+globalStyle(`${plainAlert} ${Participants}`, { gridArea: '1 / 1' });
+globalStyle(`${plainAlert} :is(${MessagePreview}, ${Chips}, ${Stats})`, { display: 'none' });
+
+// Unlike a normal card's overlay, the controls size their column beside the only line of text.
+// The full-size button uses those same columns and remains the card's surface and click target.
+const alertTrack = `[data-compact-card-swipe="track"]:has(> ${AlertCard}):has(> ${CardAction}):not(:has(> ${AlertCard} ${alertBadge}))`;
+const alertWithActions = `${alertTrack} > ${AlertCard}`;
+globalStyle(alertTrack, {
+  containerType: 'inline-size',
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr) auto auto',
+  columnGap: config.space.S200,
+});
+globalStyle(alertWithActions, { gridArea: '1 / 1 / 2 / -1', gridTemplateColumns: 'subgrid' });
+globalStyle(`${alertWithActions} > ${TitleRow}`, { display: 'contents' });
+globalStyle(`${alertWithActions} ${TitleText}`, { gridArea: '1 / 2' });
+globalStyle(`${alertWithActions} ${TimeText}`, { gridArea: '1 / 4' });
+globalStyle(`${alertTrack} > ${CardAction}`, {
+  gridArea: '1 / 3',
+  alignSelf: 'center',
+  position: 'relative',
+  insetBlock: 'auto',
+  insetInline: 'auto',
+  marginBlock: 0,
+  background: 'none',
+});
+globalStyle(`${alertTrack} > ${CardAction}::before`, { content: 'none' });
+// In narrow columns, keep room for the title and offer the same actions through the menu.
+globalStyle(`${alertTrack} ${CardQuickAction}`, {
+  '@container': { [`(max-width: ${toRem(COMPACT_COLUMN_MIN_WIDTH_PX)})`]: { display: 'none' } },
+});
+touchRule(`${alertWithActions} ${TimeText}`, { gridArea: '1 / 3' });
+touchRule(`${alertTrack} > ${CardAction}`, {
+  gridArea: '1 / 4',
+  marginInlineEnd: config.space.S100,
 });
 
 export const ScheduledIndicator = style({

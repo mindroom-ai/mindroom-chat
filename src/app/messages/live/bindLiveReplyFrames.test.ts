@@ -12,6 +12,7 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getFinishingEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { STREAM_STATUS_TS_KEY } from '../../matrix/protocol/editMetadata';
 import { getEditedEvent } from '../../matrix/room';
 import { bindLiveReplyFrames } from './bindLiveReplyFrames';
@@ -111,6 +112,46 @@ const settle = async () => {
     });
   }
 };
+
+it('withdraws a revoked sender’s pending mid-turn state while preserving another sender’s', async () => {
+  const custom = '@custom:example';
+  const { receive, store, unbind } = createClient({ encrypted: false });
+  try {
+    setKnownMindroomAgents(VIEWER, new Set([custom]));
+    receive(
+      {
+        ...snapshotFrame,
+        snapshot: {
+          ...snapshotFrame.snapshot,
+          pending_mid_turn: [
+            { event_id: '$in-both', state: 'steering' },
+            { event_id: '$only-custom', state: 'queued' },
+          ],
+        },
+      },
+      { sender: custom }
+    );
+    receive({
+      ...snapshotFrame,
+      reply: '$other-reply',
+      snapshot: {
+        ...snapshotFrame.snapshot,
+        pending_mid_turn: [{ event_id: '$in-both', state: 'queued' }],
+      },
+    });
+    await settle();
+    expect(store.getPendingMidTurn(ROOM, '$in-both')).toBe('steering');
+    expect(store.getPendingMidTurn(ROOM, '$only-custom')).toBe('queued');
+
+    setKnownMindroomAgents(VIEWER, new Set());
+    expect(store.getPendingMidTurn(ROOM, '$only-custom')).toBeUndefined();
+    expect(store.getPendingMidTurn(ROOM, '$in-both')).toBe('queued');
+    expect(store.get(ROOM, '$other-reply')?.sender).toBe(AGENT);
+  } finally {
+    unbind();
+    setKnownMindroomAgents(VIEWER, new Set());
+  }
+});
 
 describe('bindLiveReplyFrames', () => {
   const unbinds: (() => void)[] = [];

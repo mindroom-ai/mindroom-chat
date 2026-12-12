@@ -1,6 +1,7 @@
 import { MatrixEvent, type IContent } from 'matrix-js-sdk';
 import { isMindroomAgentUserId, isMindroomAgentUserIdForViewer } from './agentIdentity';
 import { isRecord } from '../../lib/isRecord';
+import { eventTrustContext, getAgentTrustVersion, isTrustedMindroomAgent } from './agentTrustStore';
 import { hasToolPositions, withToolMarkersRestored } from './toolPositions';
 
 /**
@@ -32,30 +33,34 @@ export const AGENT_ONLY_CONTENT_KEYS: readonly string[] = [
 const isOptionalString = (value: unknown): boolean =>
   value === undefined || typeof value === 'string';
 
-const viewers = new Set<string>();
-let viewersVersion = 0;
-const trustBySender = new Map<string, boolean>();
+// Test fixtures with synthetic events and no Matrix client can still supply a prefix-only viewer.
+const fixtureViewers = new Set<string>();
+const senderTrust = new Map<string, { version: number; trusted: boolean }>();
+let checkingTrust = false;
 
-/**
- * Counts `userId` as a viewer: agent metadata is trusted from the accounts the existing agent rule
- * (`isMindroomAgentUserIdForViewer`: a `mindroom_` localpart on the viewer's own homeserver) gives
- * any signed-in account.
- */
-export const trustAgentsOfViewer = (userId: unknown): void => {
-  if (typeof userId !== 'string' || !userId || viewers.has(userId)) return;
-  viewers.add(userId);
-  viewersVersion += 1;
-  trustBySender.clear();
+export const trustAgentsOfViewer = (userId: string): void => {
+  fixtureViewers.add(userId);
+  senderTrust.clear();
 };
 
-export const isTrustedAgentSender = (sender: unknown): boolean => {
-  if (typeof sender !== 'string' || !sender) return false;
-  let trusted = trustBySender.get(sender);
-  if (trusted === undefined) {
-    trusted = [...viewers].some((viewer) => isMindroomAgentUserIdForViewer(sender, viewer));
-    trustBySender.set(sender, trusted);
+export const isTrustedAgentSender = (sender: unknown, roomId?: string): boolean => {
+  if (typeof sender !== 'string' || checkingTrust) return false;
+  const version = getAgentTrustVersion(roomId);
+  const key = `${roomId ?? ''}\0${sender}`;
+  const cached = senderTrust.get(key);
+  if (cached?.version === version) return cached.trusted;
+  checkingTrust = true;
+  try {
+    const context = eventTrustContext(roomId);
+    const trusted = context
+      ? isTrustedMindroomAgent(sender, ...context)
+      : [...fixtureViewers].some((viewer) => isMindroomAgentUserIdForViewer(sender, viewer));
+    if (senderTrust.size >= 2048) senderTrust.clear();
+    senderTrust.set(key, { version, trusted });
+    return trusted;
+  } finally {
+    checkingTrust = false;
   }
-  return trusted;
 };
 
 /**
@@ -81,8 +86,13 @@ export const sanitizeRelation = (relation: unknown): Record<string, unknown> | u
   return rest;
 };
 
+const hasAgentKeys = (content: Record<string, unknown>): boolean => {
+  for (const key of AGENT_ONLY_CONTENT_KEYS) if (key in content) return true;
+  return false;
+};
+
 const withoutAgentKeys = (content: Record<string, unknown>): Record<string, unknown> => {
-  if (!AGENT_ONLY_CONTENT_KEYS.some((key) => key in content)) return content;
+  if (!hasAgentKeys(content)) return content;
   const rest = { ...content };
   AGENT_ONLY_CONTENT_KEYS.forEach((key) => delete rest[key]);
   return rest;
@@ -129,25 +139,32 @@ export const sanitizeContent = (
   fromAgent: boolean,
   namedAsAgent = fromAgent
 ): IContent => {
-  if (!namedAsAgent) return sanitizeLayers(content, withoutAgentKeys);
+  if (!namedAsAgent)
+    return sanitizeLayers(content, fromAgent ? (layer) => layer : withoutAgentKeys);
   const restored = withToolMarkersRestored(sanitizeLayers(content, (layer) => layer));
   return fromAgent ? restored : sanitizeLayers(restored, withoutAgentKeys);
 };
 
+export const sanitizeContentForSender = (
+  content: unknown,
+  sender: unknown,
+  trusted: boolean
+): IContent => sanitizeContent(content, trusted, isMindroomAgentUserId(sender));
+
 /** Whether the content needs no change, checked without copying: the common case. */
-const isClean = (content: unknown, sender: string | undefined): boolean => {
+const isClean = (content: unknown, event: MatrixEvent): boolean => {
   if (!isRecord(content)) return false;
   const relation = content['m.relates_to'];
   if (relation !== undefined && sanitizeRelation(relation) !== relation) return false;
   const newContent = content['m.new_content'];
   if (newContent !== undefined && !isRecord(newContent)) return false;
-  const hasAgentKeys =
-    AGENT_ONLY_CONTENT_KEYS.some((key) => key in content) ||
-    (isRecord(newContent) && AGENT_ONLY_CONTENT_KEYS.some((key) => key in newContent));
-  if (!hasAgentKeys) return true;
+  if (!hasAgentKeys(content) && !(isRecord(newContent) && hasAgentKeys(newContent))) return true;
   const positions =
     hasToolPositions(content) || (isRecord(newContent) && hasToolPositions(newContent));
-  return !positions && isTrustedAgentSender(sender);
+  return (
+    (!positions || !isMindroomAgentUserId(event.getSender())) &&
+    isTrustedAgentSender(event.getSender(), getEventTrustRoomId(event))
+  );
 };
 
 type Sanitized = { source: unknown; version: number; result: IContent };
@@ -159,24 +176,35 @@ const memo = (
   source: unknown,
   sanitize: () => IContent
 ): IContent => {
+  const version = getAgentTrustVersion();
   const cached = cache.get(event);
-  if (cached && cached.source === source && cached.version === viewersVersion) {
+  if (cached && cached.source === source && cached.version === version) {
     return cached.result;
   }
   const result = sanitize();
-  cache.set(event, { source, version: viewersVersion, result });
+  cache.set(event, { source, version, result });
   return result;
 };
 
 const wireCache = new WeakMap<MatrixEvent, Sanitized>();
 const originalCache = new WeakMap<MatrixEvent, Sanitized>();
+const replacementRoomIds = new WeakMap<MatrixEvent, string>();
+/** Bundled edits may omit room_id; trust checks use the room of their target. */
+export const getEventTrustRoomId = (event: MatrixEvent): string | undefined =>
+  event.getRoomId?.() ?? replacementRoomIds.get(event);
+const inheritRoom = (target: MatrixEvent, edit: MatrixEvent) => {
+  const roomId = getEventTrustRoomId(target);
+  if (!roomId || edit.getRoomId() || replacementRoomIds.get(edit) === roomId) return;
+  replacementRoomIds.set(edit, roomId);
+  originalCache.delete(edit);
+};
 let installed = false;
 let sdkReplacingEvent: ((this: MatrixEvent) => MatrixEvent | null) | undefined;
 let sdkOriginalContent: typeof MatrixEvent.prototype.getOriginalContent | undefined;
 
 /** The SDK needs unsanitized wire content; agent metadata readers must apply the guard here. */
-export const canReadAgentWireMetadata = (sender: string | undefined): boolean =>
-  !installed || isTrustedAgentSender(sender);
+export const canReadAgentWireMetadata = (sender: string | undefined, roomId?: string): boolean =>
+  !installed || isTrustedAgentSender(sender, roomId);
 
 /**
  * Whether an edit can replace its message: its content is not readable yet (still encrypted), or
@@ -250,10 +278,14 @@ export const installEventContentGuard = (): void => {
 
   proto.getOriginalContent = function getOriginalContent<T = IContent>(this: MatrixEvent): T {
     const content: unknown = sdkGetOriginalContent.call(this);
+    if (isClean(content, this)) return content as T;
     const sender = this.getSender();
-    if (isClean(content, sender)) return content as T;
     return memo(originalCache, this, content, () =>
-      sanitizeContent(content, isTrustedAgentSender(sender), isMindroomAgentUserId(sender))
+      sanitizeContentForSender(
+        content,
+        sender,
+        isTrustedAgentSender(sender, getEventTrustRoomId(this))
+      )
     ) as T;
   };
 
@@ -276,11 +308,15 @@ export const installEventContentGuard = (): void => {
       newEvent.getId?.() === applied.getId() &&
       !!newEvent.shouldAttemptDecryption?.() &&
       !applied.shouldAttemptDecryption();
-    if (!undecryptedCopy) sdkMakeReplaced.call(this, newEvent);
+    if (!undecryptedCopy) {
+      if (newEvent) inheritRoom(this, newEvent);
+      sdkMakeReplaced.call(this, newEvent);
+    }
   };
 
   proto.getContent = function getContent<T extends IContent = IContent>(this: MatrixEvent): T {
     const replacement = sdkReplacing.call(this);
+    if (replacement) inheritRoom(this, replacement);
     if (replacement && !this.isRedacted() && !isUsableEdit(replacement)) {
       return this.getOriginalContent<T>();
     }

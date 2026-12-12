@@ -1,16 +1,8 @@
-import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { TYPE_AWARE_RULES } from '../../scripts/eslint-shared.mjs';
 import { REPO_ROOT } from './architecture';
+import { syntaxOnlyEslint } from './syntaxOnlyEslint';
 
-const eslint = new ESLint({
-  cwd: REPO_ROOT,
-  overrideConfig: {
-    files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-    languageOptions: { parserOptions: { project: null } },
-    rules: Object.fromEntries(Object.keys(TYPE_AWARE_RULES).map((rule) => [rule, 'off'])),
-  },
-});
+const eslint = syntaxOnlyEslint(REPO_ROOT);
 
 const ruleIds = async (source: string, filePath: string) => {
   const [result] = await eslint.lintText(source, { filePath });

@@ -1,6 +1,5 @@
 import { readdirSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   APP_ROOT,
@@ -10,12 +9,13 @@ import {
   repoFile,
   walkProductionSources,
 } from './architecture';
+import { syntaxOnlyEslint } from './syntaxOnlyEslint';
 
 // The domain layers of eslint.config.mjs, checked by linting probe text under made-up paths (as
 // surfaceImports.test.ts does). import/no-restricted-paths skips every import it cannot resolve,
 // so without these probes a broken resolver setting or a missing zone would pass in silence.
 const RULE = 'import/no-restricted-paths';
-const eslint = new ESLint({ cwd: REPO_ROOT });
+const eslint = syntaxOnlyEslint(REPO_ROOT);
 
 type Extension = '.ts' | '.tsx';
 type LayeringOptions = { basePath: string; zones: { target: string; from: string[] }[] };
@@ -53,8 +53,7 @@ async function layeringOptions(path: string): Promise<LayeringOptions | undefine
 }
 
 describe('domain layering lint', () => {
-  // Loading the flat config (parser, TypeScript, plugins) takes several seconds on the first call,
-  // which can pass Vitest's 5 s default under a full-suite run.
+  // Warm up the flat config and plugins separately from the lint probes.
   beforeAll(async () => {
     await eslint.calculateConfigForFile(probeIn('lib'));
   }, 30_000);

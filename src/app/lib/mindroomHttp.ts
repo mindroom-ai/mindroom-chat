@@ -27,6 +27,8 @@ export type MindroomRequestInit = RequestInit & {
   targetKey?: string;
   /** Pace uncached Matrix discovery for non-interactive account-wide reads. */
   background?: boolean;
+  /** Skip a backed-off direct-only route unless a pending recovery probe succeeds. */
+  skipDirectWhenDown?: boolean;
 };
 
 export const isMindroomReadRequest = (init: MindroomRequestInit): boolean =>
@@ -46,7 +48,7 @@ export type MindroomCarrier = {
   dispose?(): void;
 };
 export type MindroomFetch = Pick<MindroomCarrier, 'send'> & {
-  /** Parse a buffered response without side effects; a replayable request may try both carriers. */
+  /** Parse a buffered response without side effects; a replayable request may fail over if the body cannot be read. */
   withResponse?<T>(
     path: string,
     init: MindroomRequestInit,

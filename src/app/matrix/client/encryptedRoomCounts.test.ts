@@ -1,6 +1,8 @@
 import {
   ClientEvent,
   createClient,
+  Direction,
+  EventType,
   MatrixEventEvent,
   MemoryStore,
   NotificationCountType,
@@ -13,12 +15,18 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { closeClient } from './closeClient';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
+import {
+  publishKnownMindroomAgents,
+  registerTrustClient,
+  subscribeAgentTrust,
+} from '../protocol/agentTrustStore';
 
 // Regression (L5-F012): in an encrypted room the SDK counts unread messages itself as they decrypt.
 // An agent's reply that the reader read half-way, then finished while the reader was elsewhere,
@@ -28,6 +36,12 @@ import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untru
 const ROOM = '!secure:example.org';
 const ME = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
+const CUSTOM_AGENT = '@helper:example.org';
+const SILENT_TEXT = {
+  msgtype: 'm.text',
+  body: 'Sample audit',
+  'io.mindroom.silent_scheduled': true,
+};
 const ROOT = '$root';
 const REPLY = '$reply';
 
@@ -169,6 +183,7 @@ const settle = async () => {
 };
 
 const clients: MatrixClient[] = [];
+const stopCounts: (() => void)[] = [];
 
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
@@ -220,7 +235,7 @@ const fixture = async (keep: boolean) => {
   if (keep) {
     keepSyncedEdits(mx);
     keepUnthreadedReceiptEvents(mx);
-    keepEncryptedRoomCounts(mx);
+    stopCounts.push(keepEncryptedRoomCounts(mx));
   }
 
   /**
@@ -315,6 +330,7 @@ const threadWithReadReply = async (keep: boolean) => {
 
 describe('unread counts of an encrypted room', () => {
   afterEach(() => {
+    stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();
   });
@@ -332,6 +348,42 @@ describe('unread counts of an encrypted room', () => {
     await f.decrypt(f.find('$audit'), { msgtype: 'm.text', body: 'Sample audit' });
     expect(f.totalCount()).toBe(0);
   });
+
+  it('removes a decrypted silent event from unread when discovery trusts its custom sender', async () => {
+    const f = await fixture(true);
+    const stopTrust = registerTrustClient(f.mx);
+    try {
+      await f.deliver([encrypted(ROOT, ME, 1), encrypted('$audit', CUSTOM_AGENT, 2)]);
+      await f.decrypt(f.find('$audit'), SILENT_TEXT);
+      expect(f.totalCount()).toBe(1);
+
+      publishKnownMindroomAgents(f.mx, new Set([CUSTOM_AGENT]));
+      await vi.waitFor(() => expect(f.totalCount()).toBe(0));
+    } finally {
+      stopTrust();
+    }
+  });
+
+  it.each([false, true])(
+    'does not recount after closeClient (queued before close: %s)',
+    async (queued) => {
+      const f = await fixture(true);
+      registerTrustClient(f.mx);
+      publishKnownMindroomAgents(f.mx, new Set([CUSTOM_AGENT]));
+      await f.deliver([encrypted(ROOT, ME, 1), encrypted('$audit', CUSTOM_AGENT, 2)]);
+      const audit = f.find('$audit');
+      await f.decrypt(audit, SILENT_TEXT);
+      expect(f.totalCount()).toBe(0);
+
+      const onTrust = vi.fn();
+      subscribeAgentTrust(onTrust, f.mx);
+      if (queued) f.mx.emit(ClientEvent.Event, audit);
+      closeClient(f.mx);
+      await Promise.resolve();
+      expect(f.totalCount()).toBe(0);
+      expect(onTrust).not.toHaveBeenCalled();
+    }
+  );
 
   it('count a reply that finished after the reader left it, once', async () => {
     const f = await threadWithReadReply(true);
@@ -765,6 +817,57 @@ describe('unread counts of an encrypted room', () => {
     type: 'm.receipt',
     content: { [eventId]: { 'm.read': { [ME]: { ts, thread_id: 'main' } } } },
   });
+
+  it.each([
+    { streamed: false, decryptable: true },
+    { streamed: true, decryptable: true },
+    { streamed: false, decryptable: false },
+    { streamed: true, decryptable: false },
+  ])(
+    'subtracts a silent encrypted message after a sync gap (streamed: $streamed, decryptable: $decryptable)',
+    async ({ streamed, decryptable }) => {
+      const f = await fixture(true);
+      const stopTrust = registerTrustClient(f.mx);
+      const message = encrypted('$scheduled', CUSTOM_AGENT, 20);
+      const edit = encrypted('$scheduled-finish', CUSTOM_AGENT, 21, {
+        rel_type: 'm.replace',
+        event_id: '$scheduled',
+      });
+      if (streamed) {
+        message.content['io.mindroom.stream_status'] = 'pending';
+        edit.content['io.mindroom.stream_status'] = 'completed';
+      }
+      const silent = streamed ? edit : message;
+      if (!decryptable) silent.content['io.mindroom.silent_scheduled'] = true;
+      try {
+        await f.deliver(streamed ? [message, edit] : [message], [readMain('$before-gap', 10)], {
+          limited: true,
+          counts: { room: 1 },
+        });
+        expect(f.room().getLiveTimeline().getPaginationToken(Direction.Backward)).not.toBeNull();
+        expect(f.room().serverUnreadNotifications?.notification_count).toBe(1);
+        if (!decryptable) {
+          await f.decrypt(f.find(message.event_id), undefined);
+          if (streamed) await f.decrypt(f.find(edit.event_id), undefined);
+          expect(f.find(silent.event_id).isDecryptionFailure()).toBe(true);
+          expect(f.find(silent.event_id).getWireType()).toBe(EventType.RoomMessageEncrypted);
+        } else if (streamed) {
+          await f.decrypt(f.find('$scheduled'), { msgtype: 'm.notice', body: 'Thinking...' });
+          await f.decrypt(f.find('$scheduled-finish'), {
+            ...editContent('completed'),
+            'io.mindroom.silent_scheduled': true,
+            'm.relates_to': edit.content['m.relates_to'],
+          });
+        } else await f.decrypt(f.find('$scheduled'), SILENT_TEXT);
+        expect(f.totalCount()).toBe(1);
+
+        publishKnownMindroomAgents(f.mx, new Set([CUSTOM_AGENT]));
+        await vi.waitFor(() => expect(f.totalCount()).toBe(0));
+      } finally {
+        stopTrust();
+      }
+    }
+  );
 
   it("count the server's messages after a sync gap, also after a reload", async () => {
     const f = await fixture(true);

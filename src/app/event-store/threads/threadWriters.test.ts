@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
-import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
   collectThreadWriterIds,
   getThreadWriters,
@@ -100,6 +100,50 @@ describe('readRawThreadReplies', () => {
       writerIds: [ADA],
     });
     expect(collectThreadWriterIds(events, ROOT)).toEqual([ADA]);
+  });
+
+  it('counts a trusted silent wake without recording its sender from raw or SDK replies', () => {
+    const client = createClient({ baseUrl: 'https://example.org', userId: ADA });
+    const room = new Room('!room:example.org', client, ADA);
+    const visible = reply(BEN);
+    const wake = reply(CY, ROOT, { 'io.mindroom.silent_scheduled': true });
+    const events = [visible.event, wake.event];
+    const resolveEvent = (raw: Partial<IEvent>) => (raw === wake.event ? wake : visible);
+    expect(readRawThreadReplies(events, ROOT, undefined, room)).toEqual({
+      replyCount: 2,
+      writerIds: [CY, BEN],
+    });
+    setKnownMindroomAgents(ADA, new Set([CY]));
+    try {
+      expect(readRawThreadReplies(events, ROOT, undefined, room)).toEqual({
+        replyCount: 2,
+        writerIds: [BEN],
+      });
+      expect(readRawThreadReplies(events, ROOT, resolveEvent, room)).toEqual({
+        replyCount: 2,
+        writerIds: [BEN],
+      });
+      const editedWake = {
+        ...wake.event,
+        unsigned: {
+          'm.relations': {
+            'm.replace': {
+              ...reply(CY).event,
+              content: {
+                'm.relates_to': { rel_type: 'm.replace', event_id: wake.getId() },
+                'm.new_content': { msgtype: 'm.text', body: 'Edited wake' },
+              },
+            },
+          },
+        },
+      };
+      expect(readRawThreadReplies([visible.event, editedWake], ROOT, undefined, room)).toEqual({
+        replyCount: 2,
+        writerIds: [BEN],
+      });
+    } finally {
+      setKnownMindroomAgents(ADA, new Set());
+    }
   });
 
   it.each([

@@ -118,6 +118,14 @@ const serveDictationApi = async (
       await route.fulfill({ status: 204, headers: CORS });
       return;
     }
+    if (url.pathname === '/api/client-sessions/health') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS,
+        json: { status: 'ok', service: 'mindroom' },
+      });
+      return;
+    }
     if (url.pathname === '/api/client-sessions') {
       await route.fulfill({
         headers: CORS,

@@ -8,6 +8,8 @@ import { useEffect, useRef } from 'react';
 import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { loadLatestCachedThreadEventsBatch } from '../../event-store/cache/eventRepository';
 import { useSyncEngine } from '../../event-store/engine';
@@ -69,9 +71,10 @@ export type UseThreadWritersBackfillOptions = {
 type BackfillState = {
   room: Room;
   sessionId: string;
+  trustVersion: number;
   /** Settled cache checks on this mount; the value says whether all writers were found. */
   cacheRead: Map<string, boolean>;
-  alive: boolean;
+  signal?: AbortSignal;
   fetching: boolean;
   scheduleCacheRead?: () => void;
   fetched: Set<string>;
@@ -79,16 +82,21 @@ type BackfillState = {
 
 export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOptions): void => {
   const { room, sessionId, records, fetchMissing } = options;
+  const trustVersion = useAgentTrustVersion(room.roomId, room.client);
   const engine = useSyncEngine();
   const latestRef = useRef({ ...options, engine });
   latestRef.current = { ...options, engine };
   const stateRef = useRef<BackfillState>(undefined);
-  if (stateRef.current?.room !== room || stateRef.current.sessionId !== sessionId) {
+  if (
+    stateRef.current?.room !== room ||
+    stateRef.current.sessionId !== sessionId ||
+    stateRef.current.trustVersion !== trustVersion
+  ) {
     stateRef.current = {
       room,
       sessionId,
+      trustVersion,
       cacheRead: new Map(),
-      alive: true,
       fetching: false,
       fetched: new Set(),
     };
@@ -99,37 +107,50 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
   /** Asks the server for each thread not asked yet, in the thread inventory band. */
   const fetchThreads = useRef((ids: string[]) => {
     const current = stateRef.current;
-    if (!current?.alive || !current.fetching) return;
+    if (!current?.signal || current.signal.aborted || !current.fetching) return;
+    const { signal } = current;
     const { mx, engine: syncEngine } = latestRef.current;
-    const proceed = () => current.alive && current.fetching;
+    const proceed = () =>
+      !signal.aborted &&
+      current.fetching &&
+      current.trustVersion === getAgentTrustVersion(current.room.roomId);
     ids.forEach((rootId) => {
       if (current.fetched.has(rootId)) return;
       current.fetched.add(rootId);
+      const onAbort = () => current.fetched.delete(rootId);
+      signal.addEventListener('abort', onAbort, { once: true });
       void fetchAndPersistThreadContent({
         mx,
         scheduler: syncEngine.scheduler,
         room: current.room,
         threadId: rootId,
         priority: 3,
+        // A new trust version must not join this request as it is being cancelled.
+        signal,
         shouldContinue: proceed,
+        shouldApply: proceed,
         beginThreadCacheWrite: () => latestRef.current.beginThreadCacheWrite(),
         onApplyThreadRelations: (page) => latestRef.current.onApplyThreadRelations(page),
         onStoreThreadSummary: (...args) => latestRef.current.onStoreThreadSummary(...args),
       }).then(
         (result) => {
-          // A fetch stopped when leaving the room or filter is asked again next time.
-          if (!result && !proceed()) current.fetched.delete(rootId);
+          signal.removeEventListener('abort', onAbort);
+          // Retry interrupted fetches without forgetting requests from a newer effect.
+          if (!result && current.signal === signal && !proceed()) current.fetched.delete(rootId);
         },
-        () => undefined
+        () => {
+          signal.removeEventListener('abort', onAbort);
+          if (current.signal === signal && !proceed()) current.fetched.delete(rootId);
+        }
       );
     });
   }).current;
 
   // Each effect lifetime owns its pending reads, even when StrictMode replays the same mount.
   useEffect(() => {
-    state.alive = true;
     const controller = new AbortController();
     const { signal } = controller;
+    state.signal = signal;
     let cancelWork: (() => void) | undefined;
     const readCache = async (available: ReadonlyMap<string, ThreadRecord>) => {
       const ids = getThreadsMissingWriters(room, available, getThreadWriters(room)).filter(
@@ -178,7 +199,8 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
                 ? (raw) =>
                     (raw.event_id ? room.findEventById(raw.event_id) : undefined) ??
                     mapEvent(raw as IEvent)
-                : undefined
+                : undefined,
+              room
             );
             const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
               ?.status.replyCount;
@@ -213,7 +235,6 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     state.scheduleCacheRead = scheduleCacheRead;
     return () => {
       controller.abort();
-      state.alive = false;
       state.scheduleCacheRead = undefined;
       cancelWork?.();
     };

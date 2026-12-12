@@ -13,7 +13,7 @@ import { isThreadPinned } from '../event-store/threads/threadPinning';
 import { isThreadResolved } from '../event-store/threads/threadTags';
 import { isWaitingOnYou } from '../event-store/threads/threadWorkflow';
 import { getVisibleThreadEventBodyPreviewText } from '../event-store/threads/threadUtils';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import {
   getMessageCopyTexts,
@@ -34,7 +34,10 @@ import { revealDirectionControls } from '../ui/directional';
 import type { CaptureReply, CaptureThread } from './captureItems';
 
 /** Each reply's copy text with the edit it was read from: the scan of its tool lines is costly. */
-const copyTexts = new WeakMap<MatrixEvent, { editId: string | undefined; text: string }>();
+const copyTexts = new WeakMap<
+  MatrixEvent,
+  { editId: string | undefined; trusted: boolean; text: string }
+>();
 
 /**
  * The reply as the app's Copy text copies it: as its sender wrote it, without MindRoom's tool-call
@@ -47,8 +50,13 @@ const copyTextOf = (
   content: Record<string, unknown>
 ): string | undefined => {
   const editId = edit?.getId();
+  const trusted = isTrustedMindroomAgent(
+    event.getSender(),
+    mx.getUserId(),
+    mx.getRoom?.(event.getRoomId())
+  );
   const cached = copyTexts.get(event);
-  if (cached && cached.editId === editId) return cached.text;
+  if (cached && cached.editId === editId && cached.trusted === trusted) return cached.text;
   const source = getMessageCopyTextSource(content, event.getOriginalContent());
   if (!source) return undefined;
   const { body, formattedBody, plainBodyFallback } = source;
@@ -59,10 +67,10 @@ const copyTextOf = (
       formattedBody,
       plainBodyFallback,
       // As the message is drawn: only the markers of an agent of the reader's homeserver are rows.
-      isMindroomAgentUserIdForViewer(event.getSender(), mx.getUserId() ?? undefined)
+      trusted
     )
   );
-  copyTexts.set(event, { editId, text });
+  copyTexts.set(event, { editId, trusted, text });
   return text;
 };
 

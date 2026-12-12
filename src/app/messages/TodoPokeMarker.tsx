@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import { IconChecklist } from '@tabler/icons-react';
 import { copyToClipboard } from '../lib/dom';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import { getMxIdLocalPart } from '../matrix/matrix';
 import type { TodoPokeInfo } from '../matrix/protocol/todoPoke';
 import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
@@ -28,14 +28,20 @@ export type TodoPokeMarkerProps = {
   poke: TodoPokeInfo;
   ts?: number;
   senderDisplayName?: string;
+  senderId?: string;
 };
 
 const resolveAgentName = (
   senderDisplayName: string | undefined,
-  assignedAgent: string | undefined
+  assignedAgent: string | undefined,
+  senderId?: string
 ): string | undefined => {
   const trimmed = senderDisplayName?.trim();
-  if (trimmed && (!isMindroomAgentUserId(trimmed) || !assignedAgent)) return trimmed;
+  if (
+    trimmed &&
+    (!assignedAgent || (trimmed !== senderId && trimmed !== getMxIdLocalPart(senderId ?? '')))
+  )
+    return trimmed;
   return assignedAgent;
 };
 
@@ -44,7 +50,7 @@ const resolveAgentName = (
  * boilerplate while keeping actionable items immediately readable, with aligned priority pills and
  * copyable short IDs.
  */
-export function TodoPokeMarker({ poke, ts, senderDisplayName }: TodoPokeMarkerProps) {
+export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPokeMarkerProps) {
   const { t } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
@@ -65,7 +71,7 @@ export function TodoPokeMarker({ poke, ts, senderDisplayName }: TodoPokeMarkerPr
     };
   }, []);
 
-  const agentName = resolveAgentName(senderDisplayName, poke.assignedAgent);
+  const agentName = resolveAgentName(senderDisplayName, poke.assignedAgent, senderId);
   const metaItems: Array<{ key: string; node: ReactNode }> = [];
   if (agentName) {
     metaItems.push({ key: 'agent', node: <bdi>{revealDirectionControls(agentName)}</bdi> });

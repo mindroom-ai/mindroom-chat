@@ -19,7 +19,7 @@ import {
   RoomMemberEvent,
 } from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
-import { isMindroomAgentUserId } from '../protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../protocol/agentTrustStore';
 
 /** How long a typing notice lasts; also the interval of the stale-member check. */
 export const TYPING_TIMEOUT_MS = 30_000;
@@ -151,7 +151,13 @@ export const useBindRoomIdToTypingMembersAtom = (
       data: { liveEvent?: boolean }
     ) => {
       const sender = event.getSender();
-      if (!room || toStartOfTimeline || !data.liveEvent || !sender || isMindroomAgentUserId(sender))
+      if (
+        !room ||
+        toStartOfTimeline ||
+        !data.liveEvent ||
+        !sender ||
+        isTrustedMindroomAgent(sender, room.myUserId, room)
+      )
         return;
       const listed = () =>
         store

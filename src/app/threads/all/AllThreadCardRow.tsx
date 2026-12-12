@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
@@ -99,7 +100,9 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     myUserId
   );
 
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const viewModel = useMemo(() => {
+    void trustVersion;
     void metaVersion;
     void signalsVersion;
     const { presentation } = threadRecord;
@@ -148,6 +151,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     };
   }, [
     entry.threadRootId,
+    trustVersion,
     i18n.language,
     metaVersion,
     mx,

@@ -184,8 +184,14 @@ const openSession = async (
 export const useRoomComputers = (roomId: string): RoomComputer[] => {
   const mx = useMatrixClient();
   const members = useRoomMembers(mx, roomId);
-  const servers = useRoomAgentServers(mx.getRoom(roomId));
-  const { agents, apiUrl } = useRoomComputer(members, servers, mx.getSafeUserId());
+  const room = mx.getRoom(roomId);
+  const servers = useRoomAgentServers(room);
+  const { agents, apiUrl } = useRoomComputer(
+    members,
+    servers,
+    mx.getSafeUserId(),
+    room ?? undefined
+  );
   // The shown list's computers, by room, agent and binding, kept while their server is the same.
   const shown = useRef(new Map<string, RoomComputer>());
   const { computers, byKey } = useMemo(() => {
