@@ -8,7 +8,7 @@ import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { ME, ROOM, root, setup, reply, listRoot } from './test-utils/checkpointFixtures';
+import { ME, WRITER, ROOM, root, setup, reply, listRoot } from './test-utils/checkpointFixtures';
 
 it('keeps known People and For Me when the server only rediscovers the latest reply', () => {
   const room = setup();

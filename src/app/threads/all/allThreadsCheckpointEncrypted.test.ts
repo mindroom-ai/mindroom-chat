@@ -2,7 +2,7 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { buildCrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
-import { ME, WRITER, ROOM, root, setup, reply, listRoot, enableEncryption, decrypted } from './test-utils/checkpointFixtures';
+import { ME, WRITER, ROOM, root, setup, reply, listRoot, saved, enableEncryption, decrypted } from './test-utils/checkpointFixtures';
 
 it.each(['readable', 'without its key'] as const)(
   'drops a removed detached encrypted reply when the older survivor is %s',
