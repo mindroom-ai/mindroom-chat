@@ -7,8 +7,10 @@ import {
   Room,
   type IEvent,
 } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
+import { draft } from '../polls/__tests__/pollTestFixtures';
+import { buildPollEditContent, buildPollStartContent } from '../polls/pollProtocol';
 import { loadRoomStandaloneRoots } from './roomStandaloneRoots';
 import {
   computeThreadIgnoreWatermarkTs,
@@ -67,6 +69,19 @@ const edit = (
     },
     sender
   );
+
+const pollReply = (event: Partial<IEvent>) =>
+  new MatrixEvent({
+    event_id: '$poll',
+    room_id: roomId,
+    origin_server_ts: 105,
+    sender: userId,
+    ...event,
+    content: {
+      ...event.content,
+      'm.relates_to': { rel_type: 'm.thread', event_id: threadRootId },
+    },
+  });
 
 const setup = (root = message(threadRootId, 50)) => {
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
@@ -205,6 +220,55 @@ it('wakes on the current user’s pending or confirmed reply, but not their root
     type: EventType.Reaction,
   };
   expect(wakes(new MatrixEvent(reaction))).toBe(false);
+});
+
+describe.each(['m.poll', 'org.matrix.msc3381.poll'] as const)('%s events', (prefix) => {
+  const type = `${prefix}.start` as const;
+  const content = buildPollStartContent(draft, type);
+
+  it('wakes for the viewer’s pending poll start even before the watermark', () => {
+    const { room, wakes, ignored } = setup();
+    const pending = pollReply({ type, content, event_id: '~garden:poll', origin_server_ts: 80 });
+    pending.status = EventStatus.SENDING;
+    trackPendingThreadEvent(pending, room);
+    expect(wakes(pending)).toBe(true);
+    expect(ignored()).toBe(false);
+  });
+
+  it('wakes for the viewer’s confirmed poll start after the watermark', () => {
+    const { wakes } = setup();
+    expect(wakes(pollReply({ type, content }))).toBe(true);
+  });
+
+  it.each(['response', 'end'])('does not wake for a threaded poll %s', (kind) => {
+    const { wakes } = setup();
+    expect(wakes(pollReply({ type: `${prefix}.${kind}` }))).toBe(false);
+  });
+
+  it('handles direct mentions in polls with or without a body fallback', () => {
+    const { wakes } = setup();
+    const { body, ...bodyless } = content;
+    const wakesForContent = (pollContent: IEvent['content']) =>
+      wakes(pollReply({ type, sender: author, content: pollContent }));
+    expect(wakesForContent(bodyless)).toBe(false);
+    expect(wakesForContent({ ...bodyless, ...mention })).toBe(true);
+    expect(wakesForContent({ ...content, body: `${body}\nAsk ${userId}` })).toBe(true);
+  });
+
+  it('wakes for a same-type poll edit that adds a mention', () => {
+    const { room, wakes } = setup();
+    const target = pollReply({ type, content, sender: author, origin_server_ts: 80 });
+    room.getUnfilteredTimelineSet().addLiveEvent(target, { addToState: false });
+    const replacement = buildPollEditContent(type, '$poll', draft);
+    const rawEdit = {
+      ...target.event,
+      event_id: '$poll-edit',
+      origin_server_ts: 130,
+      content: { ...replacement, 'm.new_content': { ...replacement['m.new_content'], ...mention } },
+    };
+    expect(wakes(new MatrixEvent({ ...rawEdit, type: EventType.RoomMessage }))).toBe(false);
+    expect(wakes(new MatrixEvent(rawEdit))).toBe(true);
+  });
 });
 
 it('uses an unopened bundled reply or the cold record as reply evidence without consulting unread counts', () => {

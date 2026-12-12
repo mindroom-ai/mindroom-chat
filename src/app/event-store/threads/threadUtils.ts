@@ -82,9 +82,9 @@ export const isThreadReplyEvent = (eventId: string, threadRootId?: string): bool
 /**
  * @returns true if the Matrix event TYPE is a renderable message envelope.
  *
- * NOTE: this gates on event TYPE (`m.room.message` / `m.room.encrypted`), NOT
- * on `content.msgtype`. Voice (`m.audio` + `m.voice`), image, video, file,
- * emote, location, and custom MindRoom msgtypes all pass — they are normal
+ * NOTE: this gates on event TYPE (`m.room.message`, `m.room.encrypted`, or a
+ * poll start), NOT on `content.msgtype`. Voice (`m.audio` + `m.voice`), image,
+ * video, file, emote, location, and custom MindRoom msgtypes all pass as normal
  * `m.room.message` envelopes. The "TextMessage" suffix in this function name
  * is historical and misleading; do NOT introduce a `content.msgtype` allowlist
  * here. See ISSUE-088 for the regression that motivated this clarification.
