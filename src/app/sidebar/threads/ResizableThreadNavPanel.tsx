@@ -104,10 +104,11 @@ export function ResizableThreadNavPanel({
   const dragStateRef = useRef<DragState>(undefined);
   const panelRef = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState(() => getPanelBounds());
+  const hasHeightBounds = resizable || !!chromeRef;
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const container = panel?.parentElement;
-    if (!resizable || !container) return undefined;
+    if (!hasHeightBounds || !container) return undefined;
     const chrome = chromeRef?.current;
     const measure = () => setBounds(getPanelBounds(panel, chrome));
     measure();
@@ -116,7 +117,7 @@ export function ResizableThreadNavPanel({
     observer.observe(container);
     if (chrome) observer.observe(chrome);
     return () => observer.disconnect();
-  }, [chromeRef, resizable]);
+  }, [chromeRef, hasHeightBounds]);
   const panelHeight = previewPanelHeight ?? preferredPanelHeight;
   // A drag ends, unsaved, with the handle (the category folded, or the panel gone).
   useEffect(
@@ -206,6 +207,15 @@ export function ResizableThreadNavPanel({
     );
   };
 
+  // Live must leave navigation space even when empty or folded, without applying the saved height.
+  const liveMaxHeight = `max(${bounds.minHeight}px, ${liveDockAvailableHeight})`;
+  const maxHeight = chromeRef
+    ? resizable
+      ? `min(${Math.max(panelHeight, bounds.minHeight)}px, ${liveMaxHeight})`
+      : liveMaxHeight
+    : resizable
+      ? `min(${panelHeight}px, calc(100% - ${RECENTLY_OPENED_PANEL_RESERVED_HEIGHT}px))`
+      : undefined;
   const renderedPanelHeight = Math.min(clampPanelHeight(panelHeight, bounds), bounds.maxHeight);
 
   return (
@@ -215,15 +225,7 @@ export function ResizableThreadNavPanel({
       data-collapsed={closed}
       data-live-dock={chromeRef ? '' : undefined}
       data-testid={panelTestId}
-      style={
-        !resizable
-          ? undefined
-          : {
-              maxHeight: chromeRef
-                ? `min(${Math.max(panelHeight, bounds.minHeight)}px, max(${bounds.minHeight}px, ${liveDockAvailableHeight}))`
-                : `min(${panelHeight}px, calc(100% - ${RECENTLY_OPENED_PANEL_RESERVED_HEIGHT}px))`,
-            }
-      }
+      style={{ maxHeight }}
     >
       {resizable && (
         <>
