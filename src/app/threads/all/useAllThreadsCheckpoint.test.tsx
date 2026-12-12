@@ -16,6 +16,7 @@ import { Activity, useLayoutEffect } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
+import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
 import {
@@ -376,6 +377,99 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('1');
   expect(screen.getByRole('status').dataset.preview).toBeUndefined();
 });
+
+it.each(['with the same server summary', 'after restart from cache'] as const)(
+  'advances a paginated count past a redacted latest reply %s',
+  async (mode) => {
+    const event = root();
+    const older = reply('$older', 200, 'Use the clay pot');
+    const latest = reply('$latest', 300, 'Use the wooden planter');
+    const next = reply('$next', 500, 'Move to the window');
+    const redaction = () =>
+      new MatrixEvent({
+        ...latest.event,
+        event_id: '$redaction',
+        origin_server_ts: 400,
+        type: 'm.room.redaction',
+        redacts: '$latest',
+        content: {},
+      });
+    event.setUnsigned({ 'm.relations': { 'm.thread': { count: 50, latest_event: latest.event } } });
+    await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, older.event, latest.event]);
+    const savedRow = async () =>
+      (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
+    const card = () => screen.getByText('Plant the lavender').dataset;
+    const warm = setup();
+    const room = warm.roomById.get(ORCHARD)!;
+    await room.addLiveEvents([event, older, latest], { addToState: false, fromCache: true });
+    room.processListedThreadRoots([event], true, [event.event]);
+    const stop = keepThreadReplyCounts(warm.mx);
+    try {
+      const thread = room.getThread('$root')!;
+      thread
+        .getUnfilteredTimelineSet()
+        .getLiveTimeline()
+        .setPaginationToken('older', Direction.Backward);
+      const view = render(warm.page(false, [liveEntry(room)]));
+      expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
+        badge: '50',
+        preview: 'Use the wooden planter',
+      });
+      await waitFor(async () => expect((await savedRow())?.replyCount).toBe(50));
+
+      await room.addLiveEvents([redaction()], { addToState: false });
+      view.rerender(warm.page(false, [liveEntry(room)]));
+      const summary = thread.serverThreadSummary;
+      expect(summary?.count).toBe(49);
+      expect(card().badge).toBe('49');
+      expect(card().preview).not.toBe('Use the wooden planter');
+      await waitFor(async () => expect((await savedRow())?.replyCount).toBe(49));
+      const afterRedaction = await savedRow();
+      expect(afterRedaction?.replyId).not.toBe('$latest');
+      await act(async () => {
+        await saveRoomEventsToCache(SESSION, ORCHARD, [redaction().event]);
+      });
+
+      const cold = mode === 'after restart from cache' ? setup() : undefined;
+      if (cold) {
+        view.unmount();
+        const reopened = render(cold.page(false));
+        expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('49');
+        const coldRoom = cold.roomById.get(ORCHARD)!;
+        const cachedRoot = (await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))!;
+        await coldRoom.addLiveEvents([new MatrixEvent(cachedRoot), new MatrixEvent(older.event)], {
+          addToState: false,
+          fromCache: true,
+        });
+        reopened.rerender(cold.page(false, [liveEntry(coldRoom)]));
+        expect(card().badge).toBe('49');
+        await coldRoom.addLiveEvents([next], { addToState: false });
+        reopened.rerender(cold.page(false, [liveEntry(coldRoom)]));
+      } else {
+        await room.addLiveEvents([next], { addToState: false });
+        view.rerender(warm.page(false, [liveEntry(room)]));
+        expect(thread.serverThreadSummary).toBe(summary);
+      }
+      expect(card()).toMatchObject({ badge: '50', preview: 'Move to the window' });
+      expect(afterRedaction?.confirmedCount).toEqual({ ts: 300 });
+      const active = cold ?? warm;
+      const activeRoom = active.roomById.get(ORCHARD)!;
+      await activeRoom.addLiveEvents([redaction(), new MatrixEvent(next.event)], {
+        addToState: false,
+      });
+      act(() => active.invalidate(ORCHARD));
+      expect(card()).toMatchObject({ badge: '50', preview: 'Move to the window' });
+      await waitFor(async () =>
+        expect(await savedRow()).toMatchObject({
+          replyCount: 50,
+          confirmedCount: { eventId: '$next', ts: 500 },
+        })
+      );
+    } finally {
+      stop();
+    }
+  }
+);
 
 it('drops a deleted checkpoint question from workflow and the next save after listing', async () => {
   const now = Date.now();
