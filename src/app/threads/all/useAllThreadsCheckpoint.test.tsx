@@ -1741,7 +1741,8 @@ it('restores checkpoint-only cards when the same client replaces its engine', as
     expect(frames).not.toContain('Orchard bench');
     view.unmount();
     const { facts } = await loadAllThreadsCheckpoint(engine.sessionId, [ORCHARD]);
-    expect(facts.get(ORCHARD)?.map(({ id }) => id).sort()).toEqual(['$bench', '$older']);
+    const ids = facts.get(ORCHARD)?.map(({ id }) => id);
+    expect(ids?.sort()).toEqual(['$bench', '$older']);
   } finally {
     engine.stop();
     replacement.stop();
