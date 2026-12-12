@@ -729,6 +729,96 @@ describe('deep diagnostic trace storage failure', () => {
     }
   });
 
+  it.each(['Clear', 'Debug Mode off'])(
+    'does not export stored traces after %s with a stalled flush',
+    async (action) => {
+      const actual = await vi.importActual<typeof import('idb')>('idb');
+      let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
+      mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
+        database = await actual.openDB(...args);
+        return database;
+      });
+      const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+      const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
+      const storage = window.localStorage;
+      storage.clear();
+      storage.setItem(DEBUG_MODE_KEY, '1');
+      const dispose = trace.initializeDeepTraceRecorder(storage);
+      let finishWrite!: () => void;
+      const writing = new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      });
+      let clearing: Promise<unknown> | undefined;
+      try {
+        await trace.setDeepTraceEnabled(true, storage);
+        await trace.clearDeepTrace();
+        vi.spyOn(Date, 'now').mockReturnValue(20_000);
+        trace.recordDeepTraceEvent('test.before_clear');
+        const {
+          events: [event],
+          stats,
+        } = await trace.readDeepTraceSnapshot();
+        const bytes = JSON.stringify(event).length;
+        await database!.add('abnormal_events', { ...event, bytes });
+        await database!.put(
+          'abnormal_meta',
+          { abnormalSessionId: 'old-session', detectedAt: 20_000, stats },
+          'snapshot'
+        );
+
+        // Lose the append completion while the database can still accept a new transaction.
+        const add = vi.fn(() => writing);
+        vi.spyOn(unwrap(database!), 'transaction').mockReturnValueOnce({
+          objectStore: (name: string) =>
+            name === 'events'
+              ? { add, openCursor: async () => null }
+              : { get: async () => undefined, put: async () => undefined },
+          done: Promise.resolve(),
+        } as never);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        trace.recordDeepTraceEvent('test.stalled', undefined, { flush: true });
+        await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
+
+        const cleared = vi.fn();
+        clearing = (action === 'Clear' ? trace.clearDeepTrace() : setDebugModeEnabled(false)).then(
+          cleared
+        );
+        // Debug Mode off stops capture before invoking Clear.
+        await Promise.resolve();
+        const exported = vi.fn();
+        const exporting = buildDiagnosticsPayload(20_000).then((payload) => {
+          exported();
+          return payload;
+        });
+        await vi.advanceTimersByTimeAsync(1_100);
+        await vi.waitFor(() => expect(exported).toHaveBeenCalledOnce(), { interval: 5 });
+        const payload = await exporting;
+        expect(payload.deepTraceMemory.events).toEqual([]);
+        expect({ live: payload.deepTrace.events, abnormal: payload.deepTraceAbnormal }).toEqual({
+          live: [],
+          abnormal: null,
+        });
+        await vi.waitFor(() => expect(cleared).toHaveBeenCalledOnce());
+        expect(await database!.count('events')).toBe(0);
+        expect(await database!.count('abnormal_events')).toBe(0);
+        if (action === 'Clear') {
+          trace.recordDeepTraceEvent('test.after_clear', undefined, { flush: true });
+          expect((await trace.readDeepTraceSnapshot()).events.map(({ name }) => name)).toEqual([
+            'test.after_clear',
+          ]);
+        }
+      } finally {
+        finishWrite();
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+        await clearing;
+        await trace.setDeepTraceEnabled(false, storage);
+        await trace.clearDeepTrace();
+        dispose();
+      }
+    }
+  );
+
   it('keeps writing when a live readonly request outlasts the export deadline', async () => {
     const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
     const storage = window.localStorage;
@@ -875,14 +965,14 @@ describe('deep diagnostic trace storage failure', () => {
     const append = new Promise<never>((_resolve, reject) => {
       rejectAppend = reject;
     });
+    const add = vi.fn(() => append);
     const transaction = {
-      objectStore: (name: string) =>
-        name === 'events' ? { add: () => append } : { get: async () => undefined },
+      objectStore: (name: string) => (name === 'events' ? { add } : { get: async () => undefined }),
       done: Promise.resolve(),
     };
     vi.spyOn(database!, 'transaction').mockReturnValueOnce(transaction as never);
     trace.recordDeepTraceEvent('test.clear_race', undefined, { flush: true });
-    await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(true));
+    await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
 
     const clearing = trace.clearDeepTrace();
     trace.recordDeepTraceEvent('test.after_clear_boundary');
@@ -903,7 +993,7 @@ describe('deep diagnostic trace storage failure', () => {
     dispose();
   });
 
-  it('retains failure evidence when clearing a closed IndexedDB connection fails', async () => {
+  it('keeps the wipe pending when clearing a closed IndexedDB connection fails', async () => {
     const actual = await vi.importActual<typeof import('idb')>('idb');
     let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
     mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
@@ -921,14 +1011,23 @@ describe('deep diagnostic trace storage failure', () => {
     const dispose = trace.initializeDeepTraceRecorder(storage);
 
     expect(await trace.setDeepTraceEnabled(true, storage)).toBe(true);
+    trace.recordDeepTraceEvent('test.before_failed_clear');
+    await trace.setDeepTraceEnabled(false, storage);
+    expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+      expect.objectContaining({ name: 'test.before_failed_clear' })
+    );
     database?.close();
 
     await expect(trace.clearDeepTrace()).rejects.toMatchObject({ name: 'InvalidStateError' });
     expect(trace.getDeepTraceHealthSnapshot().lastFailure).toEqual(failure);
     expect(storage.getItem(trace.DEEP_TRACE_FAILURE_KEY)).toBe(JSON.stringify(failure));
 
-    await trace.setDeepTraceEnabled(false, storage);
     dispose();
+    vi.resetModules();
+    const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+    const payload = await buildDiagnosticsPayload(20_000);
+    expect(payload.deepTrace).toMatchObject({ status: 'disabled', events: [] });
+    expect(payload.deepTraceHealth.lastFailure).toBeNull();
   });
 
   it('stays disabled if its final stop-marker flush fails after opt-out', async () => {

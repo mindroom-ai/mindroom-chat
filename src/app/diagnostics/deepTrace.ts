@@ -218,6 +218,7 @@ const EMPTY_STATS: DeepTraceStats = {
 let databasePromise: Promise<IDBPDatabase<DeepTraceDB>> | undefined;
 let databaseUpgradeBlocked = false;
 let pendingClearInMemory = false;
+let clearPromise: Promise<void> | undefined;
 let runtime: Runtime | undefined;
 let requestSequence = 0;
 const statusListeners = new Set<(status: DeepTraceRuntimeStatus) => void>();
@@ -429,13 +430,13 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 };
 
-const getDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
+const openDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
   if (!databasePromise) {
     let rejectBlocked!: (error: DOMException) => void;
     const blocked = new Promise<never>((_resolve, reject) => {
       rejectBlocked = reject;
     });
-    const opening = openDB<DeepTraceDB>(DEEP_TRACE_DB_NAME, DEEP_TRACE_DB_VERSION, {
+    const request = openDB<DeepTraceDB>(DEEP_TRACE_DB_NAME, DEEP_TRACE_DB_VERSION, {
       upgrade(db, oldVersion) {
         if (!db.objectStoreNames.contains(EVENT_STORE)) {
           db.createObjectStore(EVENT_STORE, { autoIncrement: true });
@@ -454,68 +455,73 @@ const getDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
           new DOMException('Deep trace database upgrade is blocked', 'InvalidStateError')
         );
       },
-    }).then(async (db) => {
-      db.addEventListener('versionchange', () => {
-        db.close();
-        if (databasePromise === opening || databasePromise === ready) {
-          databasePromise = undefined;
-          databaseUpgradeBlocked = false;
-        }
-      });
-      const target = runtime;
-      const storage = target?.storage ?? getSafeLocalStorage();
-      // A Clear requested while blocked must commit before either collector gets the DB.
-      if (pendingClearInMemory || getStorageItemSafe(storage, PENDING_CLEAR_KEY) === '1') {
-        try {
-          await clearStoredDeepTrace(db, storage, target);
-          removeStorageItemSafe(storage, PENDING_CLEAR_KEY);
-          pendingClearInMemory = false;
-        } catch (error) {
-          db.close();
-          throw error;
-        }
-      }
-      return db;
     });
-    const ready = Promise.race([opening, blocked]);
-    databasePromise = ready;
-    void opening.then(
+    const opening: Promise<IDBPDatabase<DeepTraceDB>> = request.then(
       (db) => {
         if (databasePromise !== ready) {
           db.close();
-          return;
+          throw new DOMException('Deep trace database open was superseded', 'InvalidStateError');
         }
+        db.addEventListener('versionchange', () => {
+          db.close();
+          if (databasePromise === opening) databasePromise = undefined;
+        });
         databasePromise = opening;
-        if (!databaseUpgradeBlocked) return;
-
-        databaseUpgradeBlocked = false;
-        const target = runtime;
-        if (
-          target?.enabled &&
-          target.unavailable &&
-          !target.disposed &&
-          getDeepTraceEnabled(target.storage)
-        ) {
-          void activate(target);
+        if (databaseUpgradeBlocked) {
+          databaseUpgradeBlocked = false;
+          // Finish a deferred Clear after the upgrade even if recording is disabled.
+          void resumeAfterUpgrade();
         }
+        return db;
       },
-      () => {
-        if (databasePromise !== ready) return;
-        databasePromise = undefined;
-        databaseUpgradeBlocked = false;
+      (error: unknown) => {
+        if (databasePromise === ready) {
+          databasePromise = undefined;
+          databaseUpgradeBlocked = false;
+        }
+        throw error;
       }
     );
+    const ready = Promise.race([opening, blocked]);
+    databasePromise = ready;
   }
   return databasePromise;
 };
 
+const getDatabase = async (): Promise<IDBPDatabase<DeepTraceDB>> => {
+  const db = await openDatabase();
+  const clearing = applyPendingClear(db);
+  if (clearing) await clearing;
+  return db;
+};
+
+const resumeAfterUpgrade = async (): Promise<void> => {
+  try {
+    await getDatabase();
+  } catch {
+    // A failed wipe remains pending for the next storage access.
+    return;
+  }
+  const target = runtime;
+  if (
+    target?.enabled &&
+    target.unavailable &&
+    !target.disposed &&
+    getDeepTraceEnabled(target.storage)
+  ) {
+    void activate(target);
+  }
+};
+
 const appendStoredEvents = async (
   events: StoredDeepTraceEvent[],
-  droppedEventCount = 0
+  droppedEventCount: number,
+  isCurrent: () => boolean
 ): Promise<void> => {
   if (events.length === 0 && droppedEventCount === 0) return;
 
   const db = await getDatabase();
+  if (!isCurrent()) return;
   const tx = db.transaction([EVENT_STORE, META_STORE], 'readwrite');
   // A failed request rejects where it is awaited below, and `done` rejects with it, which
   // nothing awaits then (here and in the other transactions of this file). WebKit fails the
@@ -611,6 +617,7 @@ const flush = async (target: Runtime, force = false): Promise<void> => {
   let batch: StoredDeepTraceEvent[] = [];
   let batchBytes = 0;
   let droppedEventCount = 0;
+  const isCurrent = (): boolean => target.flushPromise === drain;
   const drain = (async () => {
     while (
       (target.queue.length > 0 || target.droppedQueueEvents > 0) &&
@@ -623,11 +630,17 @@ const flush = async (target: Runtime, force = false): Promise<void> => {
       target.queueBytes = Math.max(0, target.queueBytes - batchBytes);
       droppedEventCount = target.droppedQueueEvents;
       target.droppedQueueEvents = 0;
-      await appendStoredEvents(batch, droppedEventCount);
+      await appendStoredEvents(batch, droppedEventCount, isCurrent);
+      if (!isCurrent()) return;
       target.flushFailures = 0;
     }
   })().catch((error: unknown) => {
-    if (runtime !== target || target.disposed || target.activationSequence !== flushSequence) {
+    if (
+      !isCurrent() ||
+      runtime !== target ||
+      target.disposed ||
+      target.activationSequence !== flushSequence
+    ) {
       return;
     }
     // A final stop-marker write may finish after opt-out. Release its broken
@@ -1479,14 +1492,6 @@ export const setDeepTraceEnabled = async (
   return activate(target);
 };
 
-const resetPendingState = (target: Runtime): void => {
-  target.queue.length = 0;
-  target.queueBytes = 0;
-  target.droppedQueueEvents = 0;
-  if (target.flushTimer !== undefined) window.clearTimeout(target.flushTimer);
-  target.flushTimer = undefined;
-};
-
 const clearStoredDeepTrace = async (
   db: IDBPDatabase<DeepTraceDB>,
   storage: Storage | undefined,
@@ -1523,29 +1528,50 @@ const clearStoredDeepTrace = async (
   }
 };
 
+const applyPendingClear = (db: IDBPDatabase<DeepTraceDB>): Promise<void> | undefined => {
+  if (clearPromise) return clearPromise;
+  const target = runtime;
+  const storage = target?.storage ?? getSafeLocalStorage();
+  if (!pendingClearInMemory && getStorageItemSafe(storage, PENDING_CLEAR_KEY) !== '1') return;
+
+  // Both collectors and new writes wait here until the deletion commits. Keep the
+  // marker on failure so the next connection or page load can retry the wipe.
+  clearPromise = clearStoredDeepTrace(db, storage, target)
+    .then(() => {
+      removeStorageItemSafe(storage, PENDING_CLEAR_KEY);
+      pendingClearInMemory = false;
+    })
+    .catch((error: unknown) => {
+      releaseDatabase();
+      throw error;
+    })
+    .finally(() => {
+      clearPromise = undefined;
+    });
+  return clearPromise;
+};
+
 export const clearDeepTrace = async (): Promise<void> => {
   const target = runtime;
   const storage = target?.storage ?? getSafeLocalStorage();
+  pendingClearInMemory = true;
+  setStorageItemSafe(storage, PENDING_CLEAR_KEY, '1');
   if (target) {
     // Clearing affects the memory tail at invocation. Events arriving while
     // persistent deletion waits are new evidence and must survive it.
     target.memory.clear();
     target.memoryBytes = 0;
     target.droppedMemoryEvents = 0;
-    resetPendingState(target);
-    if (target.flushPromise) await target.flushPromise;
-    resetPendingState(target);
+    target.queue.length = 0;
+    target.queueBytes = 0;
+    target.droppedQueueEvents = 0;
+    if (target.flushTimer !== undefined) window.clearTimeout(target.flushTimer);
+    target.flushTimer = undefined;
+    // Abandon the drain, even if its completion is lost. IndexedDB orders the wipe
+    // after any already queued write transaction, and the abandoned batch cannot retry.
+    target.flushPromise = undefined;
   }
-  let db;
-  try {
-    db = await getDatabase();
-  } catch (error) {
-    if (databaseUpgradeBlocked) {
-      pendingClearInMemory = !setStorageItemSafe(storage, PENDING_CLEAR_KEY, '1');
-    }
-    throw error;
-  }
-  await clearStoredDeepTrace(db, storage, target);
+  await getDatabase();
 };
 
 const waitBrieflyForExport = async (work: Promise<void>): Promise<void> => {
