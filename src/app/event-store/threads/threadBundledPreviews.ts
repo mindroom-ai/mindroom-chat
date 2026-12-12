@@ -71,7 +71,8 @@ export const getBundledThreadPreviews = (
       raw.content.msgtype === 'm.notice' && !!raw.content['io.mindroom.thread_summary'];
     if (marked !== title) return undefined;
     const known = room.getThread(rootId)?.findEventById(raw.event_id);
-    if (known?.isRedacted() || isKnownRedactedEventId(room, raw.event_id)) return undefined;
+    if (known?.isRedacted() || (evidence && isKnownRedactedEventId(room, raw.event_id)))
+      return undefined;
     const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
     const rawRelations =
       rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
