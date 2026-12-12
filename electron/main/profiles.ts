@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -79,6 +79,35 @@ export function pidIsLive(pid: number): boolean {
 const validPid = (pid: unknown): pid is number =>
   typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
+let cachedMachineId: string | undefined;
+function localMachineId(): string | undefined {
+  if (cachedMachineId === undefined) {
+    cachedMachineId = '';
+    try {
+      let id: string | undefined;
+      if (process.platform === 'linux') {
+        id = /^[a-f0-9]{32}$/i.exec(fs.readFileSync('/etc/machine-id', 'utf8').trim())?.[0];
+      } else if (process.platform === 'darwin') {
+        const platform = execFileSync(
+          '/usr/sbin/ioreg',
+          ['-rd1', '-c', 'IOPlatformExpertDevice', '-k', 'IOPlatformUUID'],
+          { encoding: 'utf8', timeout: 1_000, stdio: ['ignore', 'pipe', 'ignore'] }
+        );
+        id = /"IOPlatformUUID"\s*=\s*"([a-f0-9-]{36})"/i.exec(platform)?.[1];
+      }
+      if (id && /[1-9a-f]/i.test(id)) {
+        // Keep the raw OS identifier out of profile files, which may be shared across machines.
+        cachedMachineId = createHmac('sha256', 'mindroom-desktop-profile-owner')
+          .update(`${process.platform}:${id.toLowerCase()}`)
+          .digest('hex');
+      }
+    } catch {
+      // On systems without a readable machine ID, new markers can still use the hostname.
+    }
+  }
+  return cachedMachineId || undefined;
+}
+
 function processStartId(pid: number): string | undefined {
   if (process.platform === 'linux') {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
@@ -103,10 +132,18 @@ function processStartId(pid: number): string | undefined {
 // Undefined means stopped; null means ambiguous. Never delete on ambiguous evidence.
 function markerPid(file: string): number | null | undefined {
   try {
-    const record = readJson(file) as { pid?: unknown; host?: unknown; startId?: unknown } | null;
-    // Neither a PID probe nor a process start ID says anything about an owner on another host.
-    if (!validPid(record?.pid) || !record.host || record.host !== hostname()) return null;
-    const { pid, startId } = record;
+    const record = readJson(file) as {
+      pid?: unknown;
+      machineId?: unknown;
+      host?: unknown;
+      startId?: unknown;
+    } | null;
+    if (!validPid(record?.pid)) return null;
+    const { pid, machineId, host, startId } = record;
+    // Verify locality before probing a PID. A machine ID takes precedence over a mutable hostname.
+    const local =
+      machineId === undefined ? host && host === hostname() : machineId === localMachineId();
+    if (!local) return null;
     if (!pidIsLive(pid)) return undefined;
     if (startId === undefined) return pid;
     if (typeof startId !== 'string' || !startId) return null;
@@ -149,7 +186,13 @@ export function markProfileRunning(dir: string, protectShutdown: boolean): () =>
   const startId = protectShutdown ? processStartId(process.pid) : undefined;
   atomicWrite(
     file,
-    JSON.stringify({ pid: process.pid, host: hostname(), startedAt: Date.now(), startId })
+    JSON.stringify({
+      pid: process.pid,
+      machineId: localMachineId(),
+      host: hostname(),
+      startedAt: Date.now(),
+      startId,
+    })
   );
   return () => {
     // Electron releases SingletonLock before flushing Chromium's cookies and DOM storage.

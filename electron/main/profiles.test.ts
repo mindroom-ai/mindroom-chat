@@ -186,6 +186,18 @@ it('treats a marker with an unverifiable host as ambiguous', () => {
   expect(runningProfilePid(dir)).toBeNull();
 });
 
+it('protects a profile on another machine even when both machines have the same hostname', () => {
+  add(record('work'));
+  const dir = registry.profileDir('work');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(
+    path.join(dir, 'stopping.json'),
+    JSON.stringify({ pid: deadPid, machineId: '0'.repeat(64), host: os.hostname(), startedAt: 0 })
+  );
+  expect(registry.remove('work', 'default', vi.fn())).toBe('PROFILE_RUNNING');
+  expect(() => markProfileRunning(dir, true)).toThrow('still shutting down');
+});
+
 it('enforces strict containment and protects active, primary, running and symlinked profiles', () => {
   add(record('work'), record('link'));
   expect(() => containedPath(registry.dir, '..', 'profiles-elsewhere')).toThrow();
@@ -259,6 +271,33 @@ it('allows relaunch and deletion after a stopped profile PID is reused', () => {
   reusePid();
   expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
   expect(fs.existsSync(dir)).toBe(false);
+});
+
+it('recovers a completed local shutdown after a hostname change', () => {
+  add(record('work'));
+  const dir = registry.profileDir('work');
+  markProfileRunning(dir, true)();
+  const stopping = path.join(dir, 'stopping.json');
+  const owner = JSON.parse(fs.readFileSync(stopping, 'utf8')) as { host: string };
+  // The stored hostname is now out of date, but this is still the same machine.
+  const oldMarker = JSON.stringify({ ...owner, host: `old-${os.hostname()}` });
+  fs.writeFileSync(stopping, oldMarker);
+
+  expect(() => markProfileRunning(dir, true)).toThrow('still shutting down');
+  const probe = vi.spyOn(process, 'kill').mockImplementation(() => {
+    throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+  });
+  try {
+    const stop = markProfileRunning(dir, true);
+    expect(fs.existsSync(stopping)).toBe(false);
+    stop();
+    fs.writeFileSync(stopping, oldMarker);
+    expect(isProfileRunning(dir)).toBe(false);
+    expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+    expect(fs.existsSync(dir)).toBe(false);
+  } finally {
+    probe.mockRestore();
+  }
 });
 
 it('launches the correct executable and passes each command argument separately', () => {
