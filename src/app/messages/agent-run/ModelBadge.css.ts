@@ -91,11 +91,8 @@ export const Label = style({
   textAlign: 'center',
 });
 
-/** Beside the sender, keep the same touch height but only one line of model text. */
-export const InlineBadge = style([
-  Badge,
-  { minInlineSize: 0, maxInlineSize: toRem(120), alignItems: 'center' },
-]);
+/** In the reading header, the model takes one line directly under the sender. */
+export const InlineBadge = style([Badge, { gridArea: '2 / 1', justifyContent: 'start' }]);
 
 export const InlineLabel = style([
   Label,

@@ -13,15 +13,29 @@ export const MessageBase = style({
 const senderTargetPx = 44;
 
 /**
- * Tight wrapper around the sender name and timestamp at the start of the header row so hover
- * toolbar placement measures only the occupied header width. The sender button reserves its touch
- * area in the row so no invisible layer covers links in the first body line.
+ * Outside phone reading, keep the header tight so the hover toolbar measures only its occupied
+ * width. Reserve the sender's touch area in the row without covering links in the body.
  */
 export const SenderLine = style({
   width: 'fit-content',
   maxWidth: '100%',
 });
-globalStyle(`${SenderLine} button`, {
+/** Phone headers align to the avatar (including its 4 px top inset) and share two text rows. */
+export const ReadingSenderLine = style({
+  paddingBlockStart: toRem(4),
+  selectors: {
+    '&&': {
+      display: 'grid',
+      width: '100%',
+      gridTemplateColumns: 'minmax(0, 1fr) fit-content(68%)',
+      gridTemplateRows: 'auto auto',
+      alignContent: 'center',
+      rowGap: 0,
+    },
+  },
+  '@media': { '(pointer: coarse)': { minBlockSize: senderTargetPx } },
+});
+globalStyle(`${SenderLine}:not(${ReadingSenderLine}) button`, {
   '@media': {
     '(pointer: coarse)': {
       minBlockSize: senderTargetPx,
@@ -30,18 +44,16 @@ globalStyle(`${SenderLine} button`, {
     },
   },
 });
-
-/** Reserve touch targets when timing unfolds, without squeezing a short, fitted header. */
-export const ReadingTime = style({
-  maxInlineSize: `max(80px, calc(100% - ${2 * senderTargetPx}px - 2 * ${config.space.S200}))`,
-});
-globalStyle(`${ReadingTime} time`, {
+globalStyle(`${ReadingSenderLine} > button`, {
+  justifySelf: 'start',
   maxInlineSize: '100%',
-  minInlineSize: 0,
-  whiteSpace: 'normal',
-  flexWrap: 'wrap',
-  overflowWrap: 'anywhere',
+  minBlockSize: 0,
+  alignItems: 'center',
+  '@media': { '(pointer: coarse)': { minInlineSize: `min(${senderTargetPx}px, 100%)` } },
 });
+
+/** Let the single time control take one or both rows of the reading header. */
+export const ReadingTime = style({ selectors: { '&&': { display: 'contents' } } });
 
 /** Subtle compact timestamp in the empty avatar column of a hovered follow-up row. */
 export const CollapsedTime = style({

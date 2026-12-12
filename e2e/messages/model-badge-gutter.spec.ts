@@ -42,6 +42,7 @@ import {
 const ENGINES = ['chromium', ...(WEBKIT_EXECUTABLE ? ['webkit'] : [])] as const;
 const ROOM_NAME = 'Launch planning';
 const THREAD_ROOT = 'Run the three steps and report what changed';
+const saveShots = Boolean(process.env.DESIGN_CHOICES_SHOTS);
 const MODEL_NAME = 'Stub Large Model';
 /** The avatar column and how far the badge may hang past each side, in CSS pixels at 100 % zoom. */
 const AVATAR_PX = 36;
@@ -235,7 +236,7 @@ const checkDesktop = async (page: Page, data: Seed, engine: string, testInfo: Te
         // eslint-disable-next-line no-await-in-loop
         await (await lastBadge(page)).scrollIntoViewIfNeeded();
         // eslint-disable-next-line no-await-in-loop
-        await shot(page, testInfo, `model-badge-${look}`);
+        if (saveShots) await shot(page, testInfo, `model-badge-${look}`);
         expect(problem, look).toBeNull();
       }
     }
@@ -264,7 +265,7 @@ const checkDesktop = async (page: Page, data: Seed, engine: string, testInfo: Te
   expect(reached, 'Tab from the row reaches the model badge').toBe(true);
   await expect(page.getByRole('tooltip').filter({ hasText: MODEL_NAME })).toBeVisible();
   expect(await tipOnTop(page), 'the focused badge tip shows over the page').toBe(true);
-  await shot(page, testInfo, `model-badge-${engine}-desktop-focus`);
+  if (saveShots) await shot(page, testInfo, `model-badge-${engine}-desktop-focus`);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('tooltip').filter({ hasText: MODEL_NAME })).toHaveCount(0);
 };
@@ -279,6 +280,14 @@ const checkPhone = async (page: Page, data: Seed, engine: string, testInfo: Test
     // eslint-disable-next-line no-await-in-loop
     const badge = await lastBadge(page);
     // eslint-disable-next-line no-await-in-loop
+    await expect(badge).toHaveText(`${MODEL_NAME} (openai)`);
+    // eslint-disable-next-line no-await-in-loop
+    const belowSender = await badge.evaluate((node) => {
+      const sender = node.parentElement?.querySelector('[data-find-searchable="sender"]');
+      return !!sender && node.getBoundingClientRect().top >= sender.getBoundingClientRect().bottom;
+    });
+    expect(belowSender).toBe(true);
+    // eslint-disable-next-line no-await-in-loop
     await badge.tap();
     const tip = page.getByRole('tooltip').filter({ hasText: MODEL_NAME });
     // eslint-disable-next-line no-await-in-loop
@@ -286,7 +295,7 @@ const checkPhone = async (page: Page, data: Seed, engine: string, testInfo: Test
     // eslint-disable-next-line no-await-in-loop
     expect(await tipOnTop(page), 'the tapped badge tip shows over the page').toBe(true);
     // eslint-disable-next-line no-await-in-loop
-    await shot(page, testInfo, `model-badge-${engine}-phone-${scheme}-tap`);
+    if (saveShots) await shot(page, testInfo, `model-badge-${engine}-phone-${scheme}-tap`);
     // eslint-disable-next-line no-await-in-loop
     await page.getByRole('heading', { level: 1 }).tap();
     // eslint-disable-next-line no-await-in-loop

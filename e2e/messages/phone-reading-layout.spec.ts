@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { AI_RUN, PASSWORD, PHONE, join, register, say } from '../helpers/designChoices';
+import { AI_RUN, PASSWORD, PHONE, join, register, say, setLook } from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -15,11 +15,15 @@ const AGENT = 'We found three kinds of wildflowers along the path and two near t
 
 test.use(PHONE);
 
-const readingGeometry = async (row: Locator, width: number, agent = false) => {
+const readingGeometry = async (
+  row: Locator,
+  width: number,
+  { agent = false, timed = false, rtl = false, zoom = 1 } = {}
+) => {
   await expect(row.locator('[data-message-fold]')).toBeVisible();
   const model = row.getByRole('button', { name: /Stub Large Model/ });
   await expect(model).toHaveCount(agent ? 1 : 0);
-  const { avatar, sender, body, time, badge } = await row.evaluate((element) => {
+  const { avatar, sender, body, clock, badge, duration } = await row.evaluate((element) => {
     const rect = (selector: string) => {
       const box = element.querySelector(selector)?.getBoundingClientRect();
       return box && { x: box.x, y: box.y, width: box.width, height: box.height };
@@ -28,24 +32,44 @@ const readingGeometry = async (row: Locator, width: number, agent = false) => {
       avatar: rect('[data-user-id]:not(button)'),
       sender: rect('button[data-find-searchable="sender"]'),
       body: rect('[data-message-fold]'),
-      time: rect('[data-message-sender-line] time'),
+      clock: rect('[data-reply-time-part="clock"]') ?? rect('[data-message-sender-line] time'),
+      duration: rect('[data-reply-time-part="duration"]'),
       badge: rect('button[aria-label*="Stub Large Model"]'),
     };
   });
-  if (!avatar || !sender || !body || !time) throw new Error('Incomplete message geometry');
-  expect(avatar.width).toBeCloseTo(36, 0);
-  expect(avatar.x).toBeCloseTo(16, 0);
-  expect(body.x).toBeCloseTo(avatar.x, 0);
-  expect(body.width).toBeGreaterThan(width - 44);
+  if (!avatar || !sender || !body || !clock) throw new Error('Incomplete message geometry');
+  const start = (box: typeof avatar) => (rtl ? width - box.x - box.width : box.x);
+  const endInset = (box: typeof avatar) => (rtl ? box.x : width - box.x - box.width);
+  const midpoint = (box: typeof avatar) => box.y + box.height / 2;
+  expect(avatar.width).toBeCloseTo(36 * zoom, 0);
+  expect(start(avatar)).toBeCloseTo(16 * zoom, 0);
+  expect(start(body)).toBeCloseTo(start(avatar), 0);
+  expect(body.width).toBeGreaterThan(width - 44 * zoom);
   const avatarGap = body.y - (avatar.y + avatar.height);
-  expect(avatarGap).toBeGreaterThanOrEqual(6);
-  expect(avatarGap).toBeLessThanOrEqual(12);
+  expect(avatarGap).toBeGreaterThanOrEqual(6 * zoom);
+  expect(avatarGap).toBeLessThanOrEqual(12 * zoom);
+  expect(endInset(clock)).toBeCloseTo(endInset(body), 0);
   if (agent) {
+    await expect(model).toHaveText('Stub Large Model (openai)');
     if (!badge) throw new Error('No model badge');
-    expect(badge.x).toBeGreaterThanOrEqual(sender.x + sender.width);
-    expect(time.x).toBeGreaterThanOrEqual(badge.x + badge.width);
-    expect(time.x + time.width).toBeLessThanOrEqual(width - 15);
-    expect(badge.y + badge.height).toBeLessThanOrEqual(body.y);
+    expect(start(badge)).toBeCloseTo(start(sender), 0);
+    expect(badge.y).toBeGreaterThanOrEqual(sender.y + sender.height - 1);
+    expect(badge.y + badge.height).toBeLessThanOrEqual(avatar.y + avatar.height + 1);
+    expect(midpoint(clock)).toBeCloseTo(midpoint(sender), 0);
+    expect(start(clock)).toBeGreaterThanOrEqual(start(sender) + sender.width);
+  } else if (!timed) {
+    expect(midpoint(sender)).toBeCloseTo(midpoint(avatar), 0);
+    expect(midpoint(clock)).toBeCloseTo(midpoint(sender), 0);
+  }
+  if (timed) {
+    if (!duration) throw new Error('Missing duration');
+    expect(endInset(duration)).toBeCloseTo(endInset(clock), 0);
+    expect(duration.y).toBeGreaterThanOrEqual(clock.y + clock.height);
+    expect(duration.y + duration.height).toBeLessThanOrEqual(avatar.y + avatar.height + 1);
+    if (badge) expect(midpoint(duration)).toBeCloseTo(midpoint(badge), 0);
+    await expect(row.locator('[data-message-sender-line] time')).not.toContainText('·');
+  } else {
+    expect(duration).toBeUndefined();
   }
 };
 
@@ -68,7 +92,13 @@ const openSample = async (page: Page, sticky = false) => {
   const root = await say(reader, roomId, HUMAN);
   const followUp = await say(reader, roomId, 'Thanks!');
   const roomReply = await say(agent, roomId, AGENT, undefined, AI_RUN);
-  const shortReply = await say(shortName, roomId, AGENT, undefined, AI_RUN);
+  const shortReply = await say(
+    shortName,
+    roomId,
+    AGENT,
+    undefined,
+    sticky ? AI_RUN : { 'io.mindroom.stream_status': 'streaming' }
+  );
   const threadReply = await say(
     sticky ? shortName : agent,
     roomId,
@@ -115,7 +145,7 @@ const openSample = async (page: Page, sticky = false) => {
 };
 
 test('normal phone messages give readers the full row under the header', async ({ page }) => {
-  const { room, thread, row, root, followUp, roomReply, threadReply, threadHuman } =
+  const { room, thread, row, root, followUp, roomReply, shortReply, threadReply, threadHuman } =
     await openSample(page);
   await page.goto(room);
   await readingGeometry(row(root), 390);
@@ -124,14 +154,18 @@ test('normal phone messages give readers the full row under the header', async (
   const followUpBody = await next.locator('[data-message-fold]').boundingBox();
   expect(followUpBody?.x).toBeCloseTo(16, 0);
   expect(followUpBody?.height).toBeLessThan(30);
-  await readingGeometry(row(roomReply), 390, true);
+  await readingGeometry(row(roomReply), 390, { agent: true });
+  await readingGeometry(row(shortReply), 390, { timed: true });
 
   await page.goto(thread);
   await readingGeometry(row(threadHuman), 390);
-  await readingGeometry(row(threadReply), 390, true);
+  await readingGeometry(row(threadReply), 390, { agent: true });
   await page.setViewportSize({ width: 320, height: 844 });
-  await readingGeometry(row(threadReply), 320, true);
+  await readingGeometry(row(threadReply), 320, { agent: true });
 
+  await setLook(page, 'light', 'rtl');
+  await readingGeometry(row(threadReply), 320, { agent: true, rtl: true });
+  await setLook(page, 'light');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.setFixedTime(Date.now() + 24 * 60 * 60 * 1000);
   await page.goto(room);
@@ -210,7 +244,7 @@ test('a phone tap keeps the message toolbar above its text and in the viewport',
   const time = reply.locator('[data-message-sender-line] time');
   const end = time.locator('[data-reply-time-fold]').first();
   await expect(end).toContainText('–');
-  expect((await time.boundingBox())?.height).toBeLessThan(24);
+  await readingGeometry(reply, 390, { agent: true, timed: true });
   await time.tap();
   await expect(time).toHaveAttribute('data-open', /./);
   await expect
@@ -225,6 +259,8 @@ test('a phone tap keeps the message toolbar above its text and in the viewport',
   await time.tap();
   await expect(time).not.toHaveAttribute('data-open');
   await checkToolbar(reply, AGENT, 'thread-flush-with-sticky-header', true);
+  await reply.getByRole('button', { name: 'Reply details' }).tap();
+  await expect(page.getByRole('dialog', { name: 'Reply details' })).toBeVisible();
 
   await page.setViewportSize({ width: 360, height: 844 });
   await page.evaluate(() => {
@@ -232,6 +268,7 @@ test('a phone tap keeps the message toolbar above its text and in the viewport',
     localStorage.setItem('settings', JSON.stringify({ ...stored, pageZoom: 150 }));
   });
   await page.goto(room);
+  await readingGeometry(row(roomReply), 360, { agent: true, zoom: 1.5 });
   const followUpRow = row(followUp);
   // At this zoom the sticky room header can clip the row; only check horizontal fit here.
   await followUpRow.getByText('Thanks!', { exact: true }).tap();

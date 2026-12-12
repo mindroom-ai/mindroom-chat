@@ -13,6 +13,8 @@ type TimeProps = {
   ts: number;
   /** Only the time of day, for compact rows. */
   compact?: boolean;
+  /** In a phone reading header, put the duration under the clock instead of beside it. */
+  stacked?: boolean;
   hour24Clock?: boolean;
   /** dayjs format for dates before yesterday. */
   dateFormatString?: string;
@@ -33,6 +35,24 @@ function Fold({ className, children }: { className?: string; children: ReactNode
   );
 }
 
+function TimeRow({
+  stacked,
+  part,
+  children,
+}: {
+  stacked: boolean;
+  part: 'clock' | 'duration';
+  children: ReactNode;
+}) {
+  return stacked ? (
+    <span className={css.ReadingTimePart} data-reply-time-part={part}>
+      {children}
+    </span>
+  ) : (
+    children
+  );
+}
+
 /**
  * When a message was sent: the time today, "Yesterday", or the date before that. Times and their
  * day period come from Intl; the date takes the user's dayjs format in the language's digits.
@@ -43,6 +63,7 @@ export const Time = as<'time', TimeProps>(
     {
       ts,
       compact,
+      stacked = false,
       hour24Clock = false,
       dateFormatString = 'D MMM YYYY',
       timing,
@@ -97,7 +118,7 @@ export const Time = as<'time', TimeProps>(
           priority="300"
           dateTime={new Date(ts).toISOString()}
           title={stamp(ts)}
-          className={className}
+          className={classNames(stacked && css.ReadingClock, className)}
           onClick={onClick}
           onMouseDown={onMouseDown}
           {...props}
@@ -125,7 +146,7 @@ export const Time = as<'time', TimeProps>(
         dateTime={new Date(ts).toISOString()}
         title={title}
         {...props}
-        className={classNames(css.ReplyTime, className)}
+        className={classNames(css.ReplyTime, stacked && css.ReadingReplyTime, className)}
         data-open={!compact && open ? openId : undefined}
         onMouseDown={(evt: MouseEvent<HTMLTimeElement>) => {
           onMouseDown?.(evt);
@@ -139,17 +160,21 @@ export const Time = as<'time', TimeProps>(
         }}
         ref={ref}
       >
-        {streaming && <span className={css.Dot} data-reply-time-live="" aria-hidden />}
-        {label}
-        {!compact && end !== undefined && (
-          <Fold>
-            {'\u00a0–\u00a0'}
-            <span className={live}>{end}</span>
-          </Fold>
-        )}
-        {'\u00a0·\u00a0'}
-        <span className={live}>{short}</span>
-        {!compact && tail && <Fold className={live}>{tail}</Fold>}
+        <TimeRow stacked={stacked} part="clock">
+          {streaming && <span className={css.Dot} data-reply-time-live="" aria-hidden />}
+          {stacked ? <span className={css.ReadingClock}>{label}</span> : label}
+          {!compact && end !== undefined && (
+            <Fold>
+              {'\u00a0–\u00a0'}
+              <span className={live}>{end}</span>
+            </Fold>
+          )}
+        </TimeRow>
+        {stacked ? ' ' : '\u00a0·\u00a0'}
+        <TimeRow stacked={stacked} part="duration">
+          <span className={live}>{short}</span>
+          {!compact && tail && <Fold className={live}>{tail}</Fold>}
+        </TimeRow>
       </Text>
     );
   }
