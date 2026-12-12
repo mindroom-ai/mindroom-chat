@@ -11,7 +11,6 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { watchRoomThreads } from '../watchRoomThreads';
-import { isThreadSummaryEvent } from '../protocol/threadSummary';
 
 // Saved sync, limited sync and cache hydration can replay replies the root bundle already
 // counts. Reconcile unopened threads against that bundle; leave opened threads to the SDK.
@@ -71,9 +70,7 @@ export const reconcileThreadReplyCount = (
     latest?.event_id && Number.isFinite(latest.origin_server_ts)
       ? { eventId: latest.event_id, ts: latest.origin_server_ts }
       : undefined;
-  const sent = thread
-    ? confirmedReplies(thread).filter((event) => !isThreadSummaryEvent(event))
-    : [];
+  const sent = thread ? confirmedReplies(thread) : [];
   const summary =
     listed &&
     Number.isSafeInteger(listed.count) &&
