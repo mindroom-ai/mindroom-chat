@@ -59,6 +59,10 @@ const state = vi.hoisted(() => ({
 vi.mock('./aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
 vi.mock('./aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
 
+vi.mock('./polls/CreatePollDialog', () => ({
+  CreatePollDialog: ({ threadId }: { threadId?: string }) => <div data-open-poll-for={threadId} />,
+}));
+
 vi.mock('./PendingSubmissionPane', () => ({ PendingSubmissionPane: () => null }));
 
 vi.mock('folds', () => {
@@ -342,6 +346,33 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 importBeforeTests(() => import('./RoomInput'));
 
 describe('composer', () => {
+  it('opens the thread poll editor and hides creation for an unconfirmed root', async () => {
+    const store = createStore();
+    const pollButton = () =>
+      renderer?.root
+        .findAllByType(ComposerIconButton)
+        .find((button) => button.props.label === 'Create poll');
+    const room = {
+      roomId: '!room:example.org',
+      name: 'Room',
+      findEventById: () => undefined,
+    } as unknown as Room;
+    await mountComposer([], { store, room, threadId: '$poll-thread:example.org' });
+    const button = pollButton();
+    expect(button).toBeDefined();
+    await act(async () => {
+      button?.props.onPress();
+    });
+    expect(
+      renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
+    ).toHaveLength(1);
+    await mountComposer([], { store, room, threadId: '~pending-thread' });
+    expect(pollButton()).toBeUndefined();
+    expect(
+      renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
+    ).toHaveLength(0);
+  });
+
   describe('the mid-turn mode of a text message', () => {
     const text = [{ type: 'paragraph', children: [{ text: 'Tide times?' }] }];
     const sentMode = () =>

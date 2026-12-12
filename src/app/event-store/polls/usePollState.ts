@@ -50,6 +50,7 @@ export function usePollState(
     responsesLoaded,
     loadFailed,
     retry: () => getObserver()?.retry(),
+    voteUnconfirmed: !!vote,
     votePending: !!vote && !vote.eventId,
     endPending: !!end && !end.eventId,
   };

@@ -41,20 +41,14 @@ export function PollCard({
 }: PollCardProps) {
   const mx = useMatrixClient();
   const viewerId = mx.getUserId() ?? undefined;
-  const id = roomId ?? mEvent.getRoomId();
+  const id = mEvent.getRoomId() ?? roomId;
   const room = id ? (mx.getRoom(id) ?? undefined) : undefined;
   const authenticateMedia = useMediaAuthentication();
   const parsed = useMemo(() => parsePollStartContent(content), [content]);
-  const { results, responsesLoaded, loadFailed, retry, votePending, endPending } = usePollState(
-    mx,
-    room,
-    mEvent,
-    parsed,
-    viewerId
-  );
+  const { results, responsesLoaded, loadFailed, retry, voteUnconfirmed, votePending, endPending } =
+    usePollState(mx, room, mEvent, parsed, viewerId);
   const [voteFailed, setVoteFailed] = useState(false);
   const [endFailed, setEndFailed] = useState(false);
-  const [editFailed, setEditFailed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [votersOpen, setVotersOpen] = useState(false);
@@ -78,7 +72,7 @@ export function PollCard({
     : undefined;
   const canVote = !!permission && canVoteInPoll(permission);
   const canEdit =
-    !!permission && !votePending && canEditPoll({ ...permission, responsesLoaded, loadFailed });
+    !!permission && !voteUnconfirmed && canEditPoll({ ...permission, responsesLoaded, loadFailed });
   const canClose = !!permission && canClosePoll(permission);
   const multi = parsed.maxSelections > 1;
   const selected = new Set(results.myAnswers);
@@ -131,14 +125,8 @@ export function PollCard({
   };
   const saveEdit = async (draft: ParsedPollStart) => {
     if (!room) return;
-    setEditFailed(false);
-    try {
-      await sendPollEdit(mx, room, mEvent, draft);
-      setEditing(false);
-    } catch (error) {
-      setEditFailed(true);
-      throw error;
-    }
+    await sendPollEdit(mx, room, mEvent, draft);
+    setEditing(false);
   };
   const voterGroups = visibleResults
     ? parsed.answers.map((answer) => ({
@@ -254,11 +242,6 @@ export function PollCard({
           </p>
         )}
 
-        {editFailed && (
-          <p className={css.Error} role="alert">
-            {s.editError}
-          </p>
-        )}
         <footer className={css.Actions}>
           {!readOnly && canVote && selected.size > 0 && (
             <button
@@ -282,14 +265,7 @@ export function PollCard({
             </button>
           )}
           {!readOnly && canEdit && (
-            <button
-              className={css.Button}
-              type="button"
-              onClick={() => {
-                setEditFailed(false);
-                setEditing(true);
-              }}
-            >
+            <button className={css.Button} type="button" onClick={() => setEditing(true)}>
               {s.editTitle}
             </button>
           )}
@@ -340,7 +316,6 @@ export function PollCard({
           mode="edit"
           initial={parsed}
           disabledReason={!canEdit ? s.cannotEdit : undefined}
-          submitError={editFailed ? s.editError : undefined}
           onClose={() => setEditing(false)}
           onSubmit={saveEdit}
         />

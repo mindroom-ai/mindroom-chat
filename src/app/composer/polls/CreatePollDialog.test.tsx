@@ -143,9 +143,7 @@ describe('CreatePollDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Submit poll' }));
     });
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'The poll could not be created. Try again.'
-    );
+    expect(screen.getByRole('alert').textContent).toBe('The poll could not be created. Try again.');
     expect(onClose).not.toHaveBeenCalled();
   });
 

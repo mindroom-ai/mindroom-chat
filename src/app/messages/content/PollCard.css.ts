@@ -41,6 +41,7 @@ export const Badge = style({
   color: color.Surface.OnContainer,
 });
 export const Options = style({ display: 'flex', flexDirection: 'column', gap: toRem(7) });
+const controlLine = `color-mix(in srgb, ${color.Surface.OnContainer} 75%, ${color.Surface.Container})`;
 export const Option = style({
   position: 'relative',
   display: 'flex',
@@ -51,7 +52,7 @@ export const Option = style({
   boxSizing: 'border-box',
   paddingBlock: toRem(8),
   paddingInline: toRem(10),
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  border: `${config.borderWidth.B300} solid ${controlLine}`,
   borderRadius: config.radii.R400,
   background: color.Surface.Container,
   color: color.Surface.OnContainer,
@@ -114,7 +115,7 @@ export const Actions = style({
   marginBlockStart: toRem(12),
 });
 export const Button = style({
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  border: `${config.borderWidth.B300} solid ${controlLine}`,
   borderRadius: config.radii.R300,
   paddingBlock: toRem(7),
   paddingInline: toRem(10),
@@ -146,7 +147,10 @@ export const Warning = style({
 });
 export const Error = style({
   marginBlock: toRem(8),
-  color: color.Critical.Main,
+  background: color.Critical.Container,
+  color: color.Critical.OnContainer,
+  padding: toRem(7),
+  borderRadius: config.radii.R300,
   fontSize: toRem(13),
 });
 export const VoterList = style({

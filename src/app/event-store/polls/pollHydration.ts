@@ -18,6 +18,7 @@ import {
   isPollEndEventType,
   isPollRelationEventType,
 } from './pollProtocol';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isConfirmedPollEvent, referencesPoll } from './pollTally';
 
 type Mutation = { sender: string; answers?: string[]; eventId?: string };
@@ -175,11 +176,15 @@ export class PollObserver {
   private publish(status?: Pick<Snapshot, 'responsesLoaded' | 'loadFailed'>) {
     if (this.disposed) return;
     const events = this.getCandidateEvents();
-    const echoed = (mutation: Mutation | undefined) =>
-      mutation?.eventId &&
-      events.some(
-        (event) => event.getId() === mutation.eventId && isConfirmedPollEvent(event, this.room)
+    const echoed = (mutation: Mutation | undefined) => {
+      const id = mutation?.eventId;
+      return (
+        id &&
+        (this.redacted.has(id) ||
+          isKnownRedactedEventId(this.room, id) ||
+          events.some((event) => event.getId() === id && isConfirmedPollEvent(event, this.room)))
       );
+    };
     if (echoed(this.vote)) this.vote = undefined;
     if (echoed(this.end)) this.end = undefined;
     this.syncListeners(events);
@@ -211,6 +216,7 @@ export class PollObserver {
       // The bounded scan is authoritative even if the SDK cache looks complete.
       if (this.poll?.responses) await this.poll.getResponses();
       const visited = new Set<string>();
+      const loadedIds = new Set<string>();
       let from: string | undefined;
       /* eslint-disable no-await-in-loop -- Page cursors are serial; decrypt one bounded page at a time. */
       for (let i = 0; i < MAX_PAGES && !signal.aborted; i += 1) {
@@ -232,9 +238,14 @@ export class PollObserver {
         if (signal.aborted) return;
         page.events.forEach((event) => {
           const id = event.getId();
-          if (id && referencesPoll(event, this.pollId)) this.history.set(id, event);
+          if (!id || !referencesPoll(event, this.pollId)) return;
+          loadedIds.add(id);
+          this.history.set(id, event);
         });
         if (!page.nextBatch) {
+          this.history.forEach((_, id) => {
+            if (!loadedIds.has(id)) this.history.delete(id);
+          });
           this.publish({ responsesLoaded: true, loadFailed: false });
           return;
         }
@@ -273,12 +284,13 @@ export class PollObserver {
   }
 
   startMutation(kind: 'vote' | 'end', mutation: Mutation) {
-    if (this[kind] && !this[kind].eventId) throw new Error('Poll mutation already in progress');
+    const previous = this[kind];
+    if (previous && !previous.eventId) throw new Error('Poll mutation already in progress');
     this[kind] = mutation;
     this.publish();
     return (eventId?: string) => {
       if (this[kind] !== mutation) return;
-      this[kind] = eventId ? { ...mutation, eventId } : undefined;
+      this[kind] = eventId ? { ...mutation, eventId } : previous;
       this.publish();
     };
   }

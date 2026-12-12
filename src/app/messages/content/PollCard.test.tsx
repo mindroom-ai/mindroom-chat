@@ -33,6 +33,7 @@ const fixtures = vi.hoisted(() => ({
     responsesLoaded: true,
     loadFailed: false,
     retry: vi.fn(),
+    voteUnconfirmed: false,
     votePending: false,
     endPending: false,
   },
