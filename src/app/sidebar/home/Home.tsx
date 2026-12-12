@@ -26,6 +26,7 @@ import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { NavCategory, NavEmptyLayout, NavItem, NavLink } from '../../ui/nav/NavItem';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../../rooms/join/joinAddress';
+import { RoomNavItem } from '../room-nav/RoomNavItem';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { mergeSearchRoomSources } from '../../matrix/state/useSpaceSearchRooms';
@@ -48,7 +49,7 @@ import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { makeNavScrollMemoryKey, useNavScrollPosition, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
-import { useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRoomsNotificationPreferences';
+import { getRoomNotificationMode, useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
@@ -157,7 +158,7 @@ function HomePeoplePanel({ list, userId, selectedRoomId, scrollRef, revealKey, c
   useNavScrollPosition(makeNavScrollMemoryKey(userId, `home-${list}`), scrollRef);
   useLayoutEffect(() => {
     if (revealKey && selectedRoomId) {
-      scrollRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+      scrollRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
     }
   }, [revealKey, scrollRef, selectedRoomId]);
   return <PageNavContent scrollRef={scrollRef}>{children}</PageNavContent>;
@@ -184,7 +185,7 @@ function HomeRoomsPanel({ rooms, userId, selectedRoomId, revealKey, listScrollRe
     const scroll = listScrollRef.current;
     if (!scroll || !selectedRoomId || !revealKey) return;
     const row = scroll.querySelector('[aria-selected="true"]');
-    if (row) row.scrollIntoView({ block: 'nearest' });
+    if (row) row.scrollIntoView?.({ block: 'nearest' });
     else {
       const index = listedRoomIds.indexOf(selectedRoomId);
       if (index !== -1) virtualizer.scrollToIndex(index);
@@ -275,6 +276,7 @@ function HomeNavigation({ userId }: { userId: string }) {
       setFilters({ ...filters, agents: '' });
     }
   }
+  const selectedRoom = selectedRoomId ? client.getRoom(selectedRoomId) : undefined;
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];
   const visibleAgents = tab === 'agents' ? agents.filter((agent) => agentMatches(agent, query)) : [];
@@ -392,14 +394,18 @@ function HomeNavigation({ userId }: { userId: string }) {
                   selectedRoomId={selectedRoomId} tree={tree} roomOrder={roomOrder}
                   virtualizer={virtualizer} addRoomsMenu={addRoomsMenu} onCategoryClick={onCategoryClick}
                   roomPath={homeRoomPath} />
-                {spaceGroups.map(({ id, kind, closed, roomIds, shownNodes }) => (
+                {spaceGroups.map(({ id, kind, closed, roomIds, nodes }) => (
                   <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
                     <HomeSectionHeader label={kind === 'spaces' ? t('commandPalette.sections.spaces') : t('featureUi.homeNav.chatBridges')}
                       categoryId={id} closed={closed} roomIds={roomIds} selectedRoomId={selectedRoomId}
                       onCategoryClick={onCategoryClick} />
-                    {shownNodes.map((node) => (
+                    {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
+                      <RoomNavItem room={selectedRoom} selected linkPath={homeRoomPath(selectedRoom.roomId)}
+                        notificationMode={getRoomNotificationMode(notificationPreferences, selectedRoom.roomId)} />
+                    )}
+                    {!closed && nodes.map((node) => (
                       <SpaceRoomSection key={node.section.categoryId} section={node.section}
-                        childNodes={closed ? [] : node.children} subtreeShownRoomIds={node.subtreeShownRoomIds}
+                        childNodes={node.children} subtreeShownRoomIds={node.subtreeShownRoomIds}
                         spaceId={node.section.spaceId} spaceIdOrAlias={node.section.spaceId}
                         selectedRoomId={selectedRoomId} onCategoryClick={onCategoryClick} onReorder={onReorder}
                         roomPath={getHomeRoomPath} showOverview quietUnread pinMode="toggle" />

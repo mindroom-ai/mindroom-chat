@@ -146,13 +146,10 @@ vi.mock('../../ui/nav/useClosedNavCategories', async () => {
   );
   return { useClosedNavCategoriesAtom: () => closed };
 });
-vi.mock('../../matrix/state/archivedRooms', async () => {
-  const { atom } = await import('jotai');
-  return {
-    useVisibleRooms: (roomIds: string[]) => roomIds,
-    navigationRoomsAtom: atom<string[]>([]),
-  };
-});
+vi.mock('../../matrix/state/archivedRooms', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/state/archivedRooms')>()),
+  useVisibleRooms: (roomIds: string[]) => roomIds,
+}));
 vi.mock('../direct/useDirectRooms', () => ({
   useDirectRooms: () => directs.rooms,
   useDirectRoomIds: () => [],
@@ -166,7 +163,9 @@ vi.mock('./HomeDirectAndAgentSections', () => ({
   HomeDirectSection: ({ visibleRooms }: { visibleRooms: Room[] }) => (
     <div data-direct-rooms={visibleRooms.map(({ roomId }) => roomId)} />
   ),
-  HomeAgentsSection: () => null,
+  HomeAgentsSection: ({ visibleAgents }: { visibleAgents: Array<{ dmRoom?: Room }> }) => (
+    <div data-agent-rooms={visibleAgents.flatMap(({ dmRoom }) => dmRoom ? [dmRoom.roomId] : [])} />
+  ),
 }));
 vi.mock('../../settings/railButtons', () => ({
   useOfferedRailButtons: () => ({ createSpace: true }),
@@ -300,10 +299,12 @@ describe('Home direct sections', () => {
     return { client, room };
   };
 
-  const inSection = (attr: 'data-direct-rooms' | 'data-agent-rooms'): unknown =>
-    renderer!.root.findAll((node) => typeof node.type === 'string' && attr in node.props)[0]?.props[
-      attr
-    ];
+  const inSection = (attr: 'data-direct-rooms' | 'data-agent-rooms'): unknown => {
+    const tabId = attr === 'data-direct-rooms' ? 'dms' : 'agents';
+    const tab = renderer!.root.findByProps({ 'data-home-tab': tabId });
+    act(() => tab.props.onClick());
+    return renderer!.root.findAll((node) => typeof node.type === 'string' && attr in node.props)[0]?.props[attr];
+  };
 
   afterEach(() => {
     act(() => renderer?.unmount());
@@ -315,7 +316,7 @@ describe('Home direct sections', () => {
   it('moves a 1:1 custom-agent DM from Direct to Agents after discovery', () => {
     const { client } = mount();
     expect(inSection('data-direct-rooms')).toEqual([roomId]);
-    expect(inSection('data-agent-rooms')).toBeUndefined();
+    expect(inSection('data-agent-rooms')).toEqual([]);
 
     act(() => publishKnownMindroomAgents(client, new Set([custom])));
     expect(inSection('data-direct-rooms')).toEqual([]);
@@ -347,7 +348,7 @@ describe('Home direct sections', () => {
         client.emit(RoomEvent.Redaction, redaction, room);
       });
       expect(inSection('data-direct-rooms')).toEqual([roomId]);
-      expect(inSection('data-agent-rooms')).toBeUndefined();
+      expect(inSection('data-agent-rooms')).toEqual([]);
     }
   );
 });

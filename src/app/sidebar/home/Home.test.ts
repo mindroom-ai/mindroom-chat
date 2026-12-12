@@ -130,6 +130,7 @@ vi.mock('folds', async () => {
       Primary: { Main: '#00f' },
       Success: { Main: '#0f0' },
       Background: { Container: '#fff' },
+      Surface: { Container: '#fff', OnContainer: '#000' },
       SurfaceVariant: { Container: '#eee', OnContainer: '#111' },
     },
     Icons: {
@@ -159,6 +160,7 @@ vi.mock('folds', async () => {
       space: { S100: '4px', S200: '8px' },
       opacity: { Disabled: 0.4, P300: 0.3, P500: 0.5 },
       radii: { Pill: '999px' },
+      borderWidth: { B300: '1px', B400: '2px' },
       fontWeight: { W400: 400 },
     },
     toRem: () => '10rem',

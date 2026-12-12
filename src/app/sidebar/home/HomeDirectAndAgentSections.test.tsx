@@ -45,19 +45,21 @@ vi.mock('folds', async () => {
       Plus: 'Plus',
     },
     Spinner: () => reactModule.createElement('span', { 'data-spinner': 'true' }),
-    Text: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('span', props, children),
+    Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode; [key: string]: unknown }) =>
+      reactModule.createElement(as, props, children),
     color: {
       Critical: { Main: '#f00' },
       Primary: { Main: '#00f' },
       Success: { Main: '#0f0' },
       Background: { Container: '#fff' },
+      Surface: { Container: '#fff', OnContainer: '#000' },
       SurfaceVariant: { Container: '#eee', OnContainer: '#111' },
     },
     config: {
       opacity: { P300: 0.3, P500: 0.5 },
       fontWeight: { W400: 400 },
       radii: { Pill: '999px' },
+      borderWidth: { B300: '1px', B400: '2px' },
       space: { S100: '4px', S200: '8px' },
     },
     toRem: (v: number) => `${v}rem`,

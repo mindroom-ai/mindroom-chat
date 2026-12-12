@@ -220,8 +220,9 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
 
   const [bridgeVersion, bumpBridgeVersion] = useReducer((count: number) => count + 1, 0);
   useStateEventCallback(client, useCallback((event) => {
+    if (!BRIDGE_INFO_TYPES.includes(event.getType())) return;
     const roomId = event.getRoomId();
-    if (roomId && joinedSpaces.has(roomId) && BRIDGE_INFO_TYPES.includes(event.getType())) {
+    if (roomId && joinedSpaces.has(roomId)) {
       bumpBridgeVersion();
     }
   }, [joinedSpaces]));
@@ -242,9 +243,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
       return [{
         id, closed, kind,
         roomIds: [...new Set(nodes.flatMap((node) => node.subtreeShownRoomIds))],
-        shownNodes: closed
-          ? nodes.filter((node) => selectedRoomId && node.subtreeShownRoomIds.includes(selectedRoomId))
-          : nodes,
+        nodes,
       }];
     });
   }, [bridgeVersion, sectionTree, joinedSpaces, closedCategories, selectedRoomId]);
@@ -256,7 +255,11 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
         listedRoomIds: unspacedList.listedRoomIds,
         shownRoomIds: unspacedList.shownRoomIds,
       },
-      ...spaceGroups.flatMap((group) => group.shownNodes),
+      ...spaceGroups.flatMap(({ closed, nodes, roomIds }) => !closed ? nodes : [{
+        closed,
+        listedRoomIds: selectedRoomId && roomIds.includes(selectedRoomId) ? [selectedRoomId] : [],
+        shownRoomIds: roomIds,
+      }]),
     ], selectedRoomId),
     [roomsClosed, unspacedList, spaceGroups, selectedRoomId]
   );
@@ -272,6 +275,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     listedRoomIds: unspacedList.listedRoomIds,
     roomOrder,
     sections,
+    sectionTree,
     spaceGroups,
     shortcutRoomIds,
     onCategoryClick,

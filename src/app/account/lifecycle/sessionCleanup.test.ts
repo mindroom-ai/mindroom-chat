@@ -18,7 +18,7 @@ import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/thr
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
-import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
+import { clearNavScrollMemory } from '../../ui/nav/navScrollMemory';
 import { clearRoomViewModeStore } from '../../navigation/roomViewMode';
 import { clearToolCallOverrides } from '../../messages/toolCallVisibility';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
@@ -237,8 +237,8 @@ vi.mock('../../threads/overview/compactRoomSections', () => ({
   clearCompactRoomSectionsStore: vi.fn(),
 }));
 
-vi.mock('../../ui/nav/homeExpandedDirectSections', () => ({
-  clearExpandedHomeDirectSectionsStore: vi.fn(),
+vi.mock('../../ui/nav/navScrollMemory', () => ({
+  clearNavScrollMemory: vi.fn(),
 }));
 vi.mock('../../threads/overview/roomThreadFilterState', () => ({
   clearRoomThreadFiltersStore: vi.fn(),
@@ -378,7 +378,7 @@ describe('MindRoom session cleanup', () => {
     expect(removeItem).toHaveBeenCalledWith('lastOpenThread@alice:example.com');
     expect(vi.mocked(clearRoomThreadFiltersStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearCompactRoomSectionsStore)).toHaveBeenCalledWith('@alice:example.com');
-    expect(vi.mocked(clearExpandedHomeDirectSectionsStore)).toHaveBeenCalledWith(
+    expect(vi.mocked(clearNavScrollMemory)).toHaveBeenCalledWith(
       '@alice:example.com'
     );
     expect(removeItem).toHaveBeenCalledWith('crossRoomThreadFilters:@alice:example.com');
