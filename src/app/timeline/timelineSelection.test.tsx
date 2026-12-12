@@ -424,7 +424,7 @@ it.each([true, false])(
 it('pauses a held edge drag until older rows prepend, then extends without pointermove', ({
   onTestFinished,
 }) => {
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] });
   onTestFinished(() => {
     vi.useRealTimers();
   });
@@ -472,6 +472,8 @@ it('pauses a held edge drag until older rows prepend, then extends without point
   expect(paginateBack).toHaveBeenCalled();
   frame(); // Finish extending into the current first row, then wait for the next page.
   expect(selection().focusNode).toBe(text('row-0'));
+  // The raw-offset sampler can still be waiting for scroll quiet, unrelated to selection.
+  act(() => vi.advanceTimersByTime(150));
   expect(vi.getTimerCount()).toBe(0);
   frame();
   expect(vi.getTimerCount()).toBe(0);

@@ -155,3 +155,21 @@ correction after anchoring the new layout, or after the reader has already wheel
   records its landing even after the retry is retired, so an own clamp is not mistaken for user
   input. Successive mount-ref writes compare the live position with the landing directly; the
   first write already included the pending anchor delta.
+
+## PR 8: Keep a moving virtual window covered without interrupting native scroll
+
+- `onExternalScroll` reports accepted raw movement and its end before notifying the renderer.
+  Core commands, own-write readbacks, clamp echoes and duplicate reports are not movement
+  samples. A caller with a velocity-based extractor can invalidate its range even when the
+  visible indexes do not change. Threads use the same signal to admit new rows while an RO
+  transaction still holds the sizer. Their back-pagination continues to use the base range.
+- Element adapters can opt into `activeOffsetSampling`. One frame loop catches offsets missed
+  by DOM delivery, including after a stationary touch. When no contact is down, the quiet timer
+  retires it. It never emits DOM events, writes scrollTop or takes over an opening pin.
+- `holdExternalScrollFirstMeasurement` holds the first size correction for a cold row during
+  accepted external motion, so it cannot cancel a native smooth animation. Cached row resizes
+  and unseen live-offset reconciliation still write normally until that hold is armed. The
+  existing hold flush handles idle and explicit commands, including iOS and edge guards.
+- `shouldDeferResizeObserve` reuses the next-frame observer registration queue when the app
+  commits in a microtask inside RO delivery. Cache registration and pre-paint sizing still run
+  immediately. A negative `scrollEndThreshold` disables the virtual-end size calculation.

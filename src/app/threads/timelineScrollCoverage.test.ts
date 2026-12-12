@@ -4,6 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { Virtualizer, type VirtualizerOptions } from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
 import { useTimelineScrollLedgerController } from '../timeline/timelineScrollLedgerController';
+import { createThreadScrollProjector, firstThreadWindowEventIndex } from '../timeline/threadScrollRange';
 
 vi.mock('@tanstack/react-virtual', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-virtual')>();
@@ -144,6 +145,34 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         const extractor = instance!.options.rangeExtractor;
         act(() => renderer!.update(React.createElement(Harness, { threadId: '$thread' })));
         expect(instance!.options.rangeExtractor).toBe(extractor);
+        // Two rapid scrolls stay in the same 3,000 px row. The second still extends the
+        // projected range, without moving the first event used by the paginator.
+        const baseWindow = instance!.getVirtualItems().map((item) => item.index);
+        const firstEvent = firstThreadWindowEventIndex(instance!, 0);
+        let now = 100;
+        const clock = vi.spyOn(window.performance, 'now').mockImplementation(() => now);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+          act(() => {
+            root.scrollTop = 6_050;
+            root.dispatchEvent(new Event('scroll'));
+          });
+          expect(instance!.getVirtualItems().map((item) => item.index)).toEqual(baseWindow);
+          act(() => {
+            now += 16;
+            root.scrollTop = 7_600;
+            root.dispatchEvent(new Event('scroll'));
+          });
+          expect(instance!.range).toEqual({ startIndex: 60, endIndex: 60 });
+          expect(instance!.getVirtualItems().at(-1)?.index).toBeGreaterThan(baseWindow.at(-1)!);
+          expect(firstThreadWindowEventIndex(instance!, 0)).toBe(firstEvent);
+          act(() => vi.advanceTimersByTime(150));
+          expect(instance!.getVirtualItems().map((item) => item.index)).toEqual(baseWindow);
+          expect(instance!.options.rangeExtractor).toBe(extractor);
+        } finally {
+          vi.useRealTimers();
+          clock.mockRestore();
+        }
         // Growing the last buffered row pushes its neighbor out without changing visible rows.
         expect(instance!.getVirtualItems().at(-1)?.index).toBe(73);
         await act(async () => {
@@ -234,4 +263,22 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
     expect(end!.indexes.at(-1)).toBe(sizes.length - 1);
     expect(end!.after).toBe(0);
   });
+});
+
+it('derives projection from delivery, acceleration and commit cost, and resets on reversal', () => {
+  const projector = createThreadScrollProjector();
+  projector.sample(10_000, 100, 'backward', 600);
+  expect(projector.distance()).toBe(0);
+  projector.committed(108);
+  projector.sample(9_000, 116, 'backward', 600);
+  expect(projector.distance()).toBe(-1_500);
+  projector.committed(132);
+  projector.sample(7_000, 132, 'backward', 600);
+  expect(projector.distance()).toBe(-6_000);
+  expect(projector.sample(7_500, 148, 'forward', 600)).toBe(true);
+  expect(projector.distance()).toBe(0);
+  projector.sample(9_500, 164, 'forward', 600);
+  expect(projector.distance()).toBe(4_000);
+  expect(projector.sample(9_500, 314, null, 600)).toBe(true);
+  expect(projector.distance()).toBe(0);
 });
