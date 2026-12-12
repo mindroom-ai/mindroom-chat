@@ -538,7 +538,9 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
     await saveRoomEventsToCache(SESSION, ORCHARD, [
       root(first),
       root(offscreen),
-      ...(detail ? [{ ...root(detail), content: { ciphertext: detail, 'm.relates_to': relation } }] : []),
+      ...(detail
+        ? [{ ...root(detail), content: { ciphertext: detail, 'm.relates_to': relation } }]
+        : []),
     ]);
     await saveAllThreadsFacts(
       captureAllThreadsWriteLease(SESSION, ORCHARD),
@@ -562,8 +564,12 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
         clearEvent: {
           type: 'm.room.message',
           content: {
-            msgtype: detail && event.getId() === detail && mode === 'offline title' ? 'm.notice' : 'm.text',
-            body: event.getId() === (detail ?? offscreen) ? 'Lavender by the path' : 'Orchard bench',
+            msgtype:
+              detail && event.getId() === detail && mode === 'offline title'
+                ? 'm.notice'
+                : 'm.text',
+            body:
+              event.getId() === (detail ?? offscreen) ? 'Lavender by the path' : 'Orchard bench',
             ...(detail && event.getId() === detail ? { 'm.relates_to': relation } : null),
             ...(mode === 'offline title' && event.getId() === detail
               ? { 'io.mindroom.thread_summary': { version: 1, summary: 'Lavender by the path' } }

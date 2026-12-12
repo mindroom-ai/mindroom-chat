@@ -1,6 +1,9 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
-import { buildCrossRoomThreadIndexEntry, type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
+import {
+  buildCrossRoomThreadIndexEntry,
+  type CrossRoomThreadIndexEntry,
+} from '../cross-room/crossRoomThreadIndex';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';

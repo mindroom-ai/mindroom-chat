@@ -228,20 +228,17 @@ export function useAllThreadsCheckpoint({
   }, [mx, needsRead, paused, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, visit]);
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
-  const projections = useMemo(
-    () => {
-      void [invalidation, memberVersion, revision, roomById, roomsVersion];
-      return new WeakMap<
-        AllThreadsFact,
-        {
-          live?: CrossRoomThreadIndexEntry;
-          restored?: CheckpointEvents;
-          result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
-        }
-      >();
-    },
-    [invalidation, memberVersion, revision, roomById, roomsVersion]
-  );
+  const projections = useMemo(() => {
+    void [invalidation, memberVersion, revision, roomById, roomsVersion];
+    return new WeakMap<
+      AllThreadsFact,
+      {
+        live?: CrossRoomThreadIndexEntry;
+        restored?: CheckpointEvents;
+        result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
+      }
+    >();
+  }, [invalidation, memberVersion, revision, roomById, roomsVersion]);
   const merged = useMemo(() => {
     void windowVersion;
     if (!ready) return { entries: [] };
@@ -326,7 +323,8 @@ export function useAllThreadsCheckpoint({
       const held = visit.rooms.get(id);
       held?.snapshot.save(
         () =>
-          mx.getRoom(id) === held.room && matchesEnum(held.room.getMyMembership(), KnownMembership.Join)
+          mx.getRoom(id) === held.room &&
+          matchesEnum(held.room.getMyMembership(), KnownMembership.Join)
       );
     });
     visit.dirty.clear();
