@@ -249,32 +249,58 @@ export const useTimelineScrollLedgerController = ({
     const tx = rowReportRef.current;
     return () => cancelRowReportRelease(tx);
   }, []);
+  const placeDirectTiles = useCallback((v: ReactVirtualizer<HTMLDivElement, Element>) => {
+    if (!v.elementsCache || typeof v.indexFromElement !== 'function') return;
+    const holdOffset = readVirtualizerHoldOffset(v);
+    const measurements = readVirtualizerMeasurements(v);
+    v.elementsCache.forEach((node, key) => {
+      if (!(node instanceof HTMLElement) || !node.isConnected) return;
+      const item = measurements[v.indexFromElement(node)];
+      if (!item || item.key !== key) return;
+      const nextTop = `${item.start - holdOffset}px`;
+      if (node.style.top !== nextTop) {
+        node.style.top = nextTop;
+        imperativeTilesRef.current.add(node);
+      }
+    });
+  }, []);
+  const growDirectSpacer = useCallback((deficit: number): boolean => {
+    const spacer = !latestAtTopRef.current ? heldEndSpacerRef.current : null;
+    if (!spacer || deficit <= 0) return false;
+    spacer.style.height = `${(Number.parseFloat(spacer.style.height) || 0) + deficit}px`;
+    spacer.setAttribute('data-held-end-spacer', '');
+    imperativeSpacerRef.current = true;
+    return true;
+  }, []);
   const applyDirectRowMoves = useCallback(() => {
     const v = virtualizerRef.current;
     if (!v) return;
-    const holdOffset = readVirtualizerHoldOffset(v);
-    if (v.elementsCache && typeof v.indexFromElement === 'function') {
-      const measurements = readVirtualizerMeasurements(v);
-      v.elementsCache.forEach((node, key) => {
-        if (!(node instanceof HTMLElement) || !node.isConnected) return;
-        const item = measurements[v.indexFromElement(node)];
-        if (!item || item.key !== key) return;
-        const nextTop = `${item.start - holdOffset}px`;
-        if (node.style.top !== nextTop) {
-          node.style.top = nextTop;
-          imperativeTilesRef.current.add(node);
+    if (reflow.ownsOffset()) {
+      reflow.applyDirectAnchor(v, (desiredTop, scrollEl, inner) => {
+        const spacer = !latestAtTopRef.current ? heldEndSpacerRef.current : null;
+        if (!spacer || readVirtualizerHoldOffset(v) !== 0 || hasPendingVirtualizerAnchor(v)) {
+          return false;
         }
+        const renderedHeight = Number.parseFloat(inner.style.height) || 0;
+        if (renderedHeight <= 0) return false;
+        const { paddingStart, paddingEnd, scrollMargin } = v.options;
+        const last = readVirtualizerMeasurements(v).at(-1);
+        const unshiftedHeight = Math.max(
+          0,
+          (last ? last.end - scrollMargin : paddingStart) + paddingEnd
+        );
+        const currentSpacer = Number.parseFloat(spacer.style.height) || 0;
+        const remainingGrowth = Math.max(0, unshiftedHeight - renderedHeight - currentSpacer);
+        const deficit = Math.min(
+          Math.ceil(desiredTop - scrollEl.scrollTop),
+          Math.ceil(remainingGrowth)
+        );
+        return growDirectSpacer(deficit);
       });
     }
-    const spacer = !latestAtTopRef.current ? heldEndSpacerRef.current : null;
-    const deficit = spacer ? readVirtualizerClampedDeficit(v) : 0;
-    if (spacer && deficit > 0) {
-      spacer.style.height = `${(Number.parseFloat(spacer.style.height) || 0) + deficit}px`;
-      spacer.setAttribute('data-held-end-spacer', '');
-      imperativeSpacerRef.current = true;
-      retryVirtualizerClampedAdjustment(v);
-    }
-  }, []);
+    placeDirectTiles(v);
+    if (growDirectSpacer(readVirtualizerClampedDeficit(v))) retryVirtualizerClampedAdjustment(v);
+  }, [growDirectSpacer, placeDirectTiles, reflow]);
   // A row that changes size in view or wraps anew moves sibling rows or the list end, which
   // virtual-core renders in React's next task: place non-rewrap RO moves directly in the DOM so
   // no root-global flushSync runs inside ResizeObserver delivery, and flushSync genuine rewraps
