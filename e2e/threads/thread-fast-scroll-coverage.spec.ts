@@ -1,25 +1,31 @@
 import { expect, test, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
+import { recordRide, type Ride } from './fastScrollCoverageFixture';
 import {
   inspectPng,
   readFastScrollPoint,
-  recordRide,
   round,
   summarize,
   type Point,
-  type Ride,
   type Shot,
-} from './fastScrollCoverageFixture';
+} from './fastScrollCoverageMetrics';
 import { startFastScrollFixture } from './fastScrollMatrixFixture';
 
-const PHONE = {
+const ANDROID_CHROME_PHONE = {
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
+  userAgent:
+    'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+};
+const IPHONE_SAFARI_PHONE = {
   viewport: { width: 390, height: 844 },
   hasTouch: true,
   isMobile: true,
   userAgent:
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
 };
-test.use(PHONE);
+test.use(ANDROID_CHROME_PHONE);
 
 const FLIGHT_PX = 20_000;
 const SPEED_PX_PER_MS = 6.5;
@@ -243,6 +249,8 @@ for (const ride of ['A', 'B', 'C', 'D'] as const) {
     checkRide(page, 'Chromium', ride, info));
   if (WEBKIT_EXECUTABLE) {
     test(`phone thread coverage ${ride}: ${cases[ride]} in WebKit`, ({ baseURL }, info) =>
-      onWebKitPage({ ...PHONE, baseURL }, (page) => checkRide(page, 'WebKit', ride, info)));
+      onWebKitPage({ ...IPHONE_SAFARI_PHONE, baseURL }, (page) =>
+        checkRide(page, 'WebKit', ride, info)
+      ));
   }
 }

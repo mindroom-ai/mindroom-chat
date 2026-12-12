@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { Virtualizer, type VirtualizerOptions } from '@tanstack/react-virtual';
+import {
+  _resetIOSDetectionForTests,
+  Virtualizer,
+  type VirtualizerOptions,
+} from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
 import {
   readVirtualizerHoldOffset,
@@ -223,75 +227,149 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
     }
   );
 
-  it('puts row zero back at the top after a stationary touch when there is no older page', async () => {
-    vi.useFakeTimers({
-      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
-    });
-    const { element, writes, scrollTo } = scrollGeometry(() => 10_000, 600);
-    let instance: Virtualizer<HTMLDivElement, Element>;
-    let measureElement: (node: Element | null) => void;
-    let rowZeroTop: number | undefined;
-    const getScrollElement = () => element;
-    const getItemKey = (index: number) => index;
-    const estimateSize = () => 100;
-    const Harness = () => {
-      const controller = useTimelineScrollLedgerController({
-        estimateSize,
-        getItemKey,
-        getScrollElement,
-        itemCount: 100,
-        roomId: '!room:example.org',
-        threadId: '$thread',
-        canLoadOlder: false,
+  it.each([
+    {
+      name: 'single shrink at the true start',
+      sizes: [25],
+      offset: 0,
+      older: false,
+      held: 0,
+      released: 0,
+      settledTop: 0,
+    },
+    {
+      name: 'multiple shrinks at the true start',
+      sizes: Array<number>(7).fill(35),
+      offset: 0,
+      older: false,
+      held: 0,
+      released: 0,
+      settledTop: 0,
+    },
+    {
+      name: 'partial clamp before the true start',
+      sizes: [25],
+      offset: 20,
+      older: false,
+      held: -20,
+      released: 0,
+      settledTop: 0,
+    },
+    {
+      name: 'top with an older page available',
+      sizes: [25],
+      offset: 0,
+      older: true,
+      held: -75,
+      released: -75,
+      settledTop: 0,
+    },
+    {
+      name: 'mid-thread',
+      sizes: [25],
+      offset: 800,
+      older: false,
+      held: -75,
+      released: 0,
+      settledTop: 725,
+    },
+  ])(
+    'handles Android touch measurement holds: $name',
+    async ({ sizes, offset, older, held, released, settledTop }) => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
       });
-      instance = controller.virtualizer;
-      measureElement = controller.measureElement;
-      const rowZero = instance.getVirtualItems().find(({ index }) => index === 0);
-      rowZeroTop = rowZero && rowZero.start - element.scrollTop;
-      return null;
-    };
-    const move = (offset: number) => {
-      element.scrollTop = offset;
-      element.dispatchEvent(new Event('scroll'));
-    };
-    let renderer: ReturnType<typeof create> | undefined;
-    try {
-      act(() => {
-        renderer = create(React.createElement(Harness));
-      });
-      act(() => {
-        move(6000); // Initial write readback.
-        vi.advanceTimersByTime(150);
-      });
-      scrollTo.mockClear();
-      await act(async () => {
-        element.dispatchEvent(new Event('touchstart'));
-        move(800);
-        measureElement!(appendMeasuredRow(element, 0, 25));
-        await Promise.resolve(); // The controller batches cold rows mounted during a scroll.
-        expect(readVirtualizerHoldOffset(instance!)).toBe(-75);
-        move(0);
-        vi.advanceTimersByTime(150);
-        await Promise.resolve();
-      });
-      expect(instance!.isScrolling).toBe(false);
-      expect(readVirtualizerHoldOffset(instance!)).toBe(-75);
-      expect(rowZeroTop).toBe(75);
+      const userAgent = vi
+        .spyOn(navigator, 'userAgent', 'get')
+        .mockReturnValue(
+          'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+        );
+      const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux armv8l');
+      _resetIOSDetectionForTests();
+      const { element, writes, scrollTo } = scrollGeometry(() => 10_000, 600);
+      let instance: Virtualizer<HTMLDivElement, Element>;
+      let measureElement: (node: Element | null) => void;
+      let rowZeroTop: number | undefined;
+      const getScrollElement = () => element;
+      const getItemKey = (index: number) => index;
+      const estimateSize = () => 100;
+      const Harness = () => {
+        const controller = useTimelineScrollLedgerController({
+          estimateSize,
+          getItemKey,
+          getScrollElement,
+          itemCount: 100,
+          roomId: '!room:example.org',
+          threadId: '$thread',
+          canLoadOlder: older,
+        });
+        instance = controller.virtualizer;
+        measureElement = controller.measureElement;
+        const rowZero = instance.getVirtualItems().find(({ index }) => index === 0);
+        rowZeroTop = rowZero && rowZero.start - element.scrollTop;
+        return null;
+      };
+      const move = (top: number) => {
+        element.scrollTop = top;
+        element.dispatchEvent(new Event('scroll'));
+      };
+      let renderer: ReturnType<typeof create> | undefined;
+      try {
+        act(() => {
+          renderer = create(React.createElement(Harness));
+        });
+        act(() => {
+          move(6000); // Initial write readback.
+          vi.advanceTimersByTime(150);
+        });
+        scrollTo.mockClear();
+        await act(async () => {
+          element.dispatchEvent(new Event('touchstart'));
+          move(800);
+          sizes.forEach((size, index) => measureElement!(appendMeasuredRow(element, index, size)));
+          await Promise.resolve(); // The controller batches cold rows mounted during a scroll.
+        });
+        const coldHold = sizes.reduce((sum, size) => sum + size - 100, 0);
+        expect(readVirtualizerHoldOffset(instance!)).toBe(coldHold);
+        expect(instance!).toHaveProperty('_externalScrollHold', true);
+        expect(writes()).toEqual([]);
 
-      act(() => {
-        window.dispatchEvent(new Event('touchend'));
-        vi.advanceTimersByTime(150);
-      });
-      expect(readVirtualizerHoldOffset(instance!)).toBe(0);
-      expect(rowZeroTop).toBe(0);
-      expect(element.scrollTop).toBe(0);
-      expect(writes()).toEqual([]);
-    } finally {
-      act(() => renderer?.unmount());
-      element.remove();
-      vi.useRealTimers();
+        const sameRange = offset <= 20 && sizes.length === 1 && !older;
+        if (sameRange) act(() => move(80)); // The layout offset is 5, in the same range as 0.
+        const before = instance!.range;
+        if (offset !== 800) act(() => move(offset));
+        if (sameRange) expect(instance!.range).toEqual(before);
+        expect(readVirtualizerHoldOffset(instance!)).toBe(held);
+        expect(instance!.scrollOffset).toBe(offset + held);
+        expect(rowZeroTop).toBeCloseTo(-offset - held);
+        expect(writes()).toEqual([]);
+
+        act(() => {
+          vi.advanceTimersByTime(150);
+        });
+        expect(instance!.isScrolling).toBe(false);
+        expect(readVirtualizerHoldOffset(instance!)).toBe(held); // Still touching.
+        expect(writes()).toEqual([]);
+
+        act(() => {
+          window.dispatchEvent(new Event('touchend'));
+          vi.advanceTimersByTime(150);
+        });
+        expect(readVirtualizerHoldOffset(instance!)).toBe(released);
+        expect(instance!).toHaveProperty('_externalScrollHold', false);
+        expect(element.scrollTop).toBe(settledTop);
+        expect(rowZeroTop).toBeCloseTo(-settledTop - released);
+        expect(writes()).toEqual(offset === settledTop ? [] : [settledTop]);
+      } finally {
+        act(() => renderer?.unmount());
+        element.remove();
+        vi.useRealTimers();
+        userAgent.mockRestore();
+        platform.mockRestore();
+        _resetIOSDetectionForTests();
+      }
     }
-  });
+  );
 
   it('keeps two screens of messages ready across dense invisible streaming edits', () => {
     const sizes = Array.from({ length: 200 }, () => [100, ...Array<number>(80).fill(0)]).flat();
