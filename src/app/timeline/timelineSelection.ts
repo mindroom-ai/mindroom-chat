@@ -199,10 +199,11 @@ const selectionEdgeScroll = (
     const offset = Math.max(0, y - bottom + edge) - Math.max(0, top + edge - y);
     const delta = Math.max(-edge, Math.min(edge, offset)) * 0.75;
     const current = scroll.scrollTop;
+    const rows = active.list.inner.getBoundingClientRect();
+    const pointerY = Math.max(top + 1, Math.min(y, bottom - 1));
     if (delta && previousTop === current) {
       // The previous scroll has landed and the virtualizer has mounted the rows under the
-      // pointer. Stay inside the list: WebKit can snap back to the anchor over footer padding.
-      const rows = active.list.inner.getBoundingClientRect();
+      // pointer.
       const firstY = Math.max(top, rows.top) + 1;
       const lastY = Math.min(bottom, rows.bottom) - 1;
       if (firstY <= lastY) {
@@ -210,12 +211,16 @@ const selectionEdgeScroll = (
           active.list,
           active.selection,
           x,
-          Math.max(firstY, Math.min(y, lastY))
+          Math.max(firstY, Math.min(pointerY, lastY))
         );
       }
     }
-    const next = Math.max(0, Math.min(current + delta, scroll.scrollHeight - scroll.clientHeight));
-    if (!delta || next === current) return stop();
+    // Stop at the end of the rows, not the far edge of the scroller's empty padding.
+    // Scrolling the list past a stationary pointer can make WebKit snap the focus back.
+    const remaining = delta > 0 ? rows.bottom - 1 - pointerY : pointerY - rows.top - 1;
+    const step = Math.sign(delta) * Math.min(Math.abs(delta), Math.max(0, remaining));
+    const next = Math.max(0, Math.min(current + step, scroll.scrollHeight - scroll.clientHeight));
+    if (next === current) return stop();
     // Do not add to any native autoscroll already moving the viewport.
     if (previousTop === undefined || current === previousTop) {
       scroll.scrollTop = next;

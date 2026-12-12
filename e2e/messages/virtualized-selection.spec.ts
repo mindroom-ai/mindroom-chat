@@ -224,18 +224,23 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
           )
           .toBeGreaterThan(120);
       });
-      // The pointer stays at the edge through multiple virtual windows and until release.
+      // Hold at the edge through multiple virtual windows, until the end of the selectable
+      // rows or the scroll limit is reached. No mouse move is sent before release.
       await expect
         .poll(
           () =>
             scroller.evaluate(
-              (el, towardsEnd) =>
-                towardsEnd ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop,
-              down
+              (el, { towardsEnd, pointerY }) => {
+                const list = el.querySelector('[data-timeline-rows]')!.getBoundingClientRect();
+                return towardsEnd
+                  ? Math.min(el.scrollHeight - el.clientHeight - el.scrollTop, list.bottom - pointerY)
+                  : Math.min(el.scrollTop, pointerY - list.top);
+              },
+              { towardsEnd: down, pointerY: y }
             ),
           { timeout: 30_000 }
         )
-        .toBeLessThanOrEqual(2);
+        .toBeLessThanOrEqual(3);
       await expectWholeThread(page);
       await page.mouse.up();
       await expectWholeThread(page);
