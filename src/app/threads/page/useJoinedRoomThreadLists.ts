@@ -8,6 +8,7 @@ import {
   roomThreadListHasFirstPage,
   roomThreadListIsListed,
 } from '../../event-store/threads/roomThreadList';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigation/interactionIdle';
@@ -52,6 +53,7 @@ export const useJoinedRoomThreadLists = (
     () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
     [mx, targetRoomIds]
   );
+  const priority = useLatestRef(priorityRoomIds);
   const [finishedRooms, setFinishedRooms] = useState<Room[]>();
 
   useEffect(() => {
@@ -66,15 +68,24 @@ export const useJoinedRoomThreadLists = (
     if (allPages) setFinishedRooms(waiting.length === 0 ? targetRooms : undefined);
     if (waiting.length === 0) return undefined;
     const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
-    const priority = new Map(priorityRoomIds.map((id, rank) => [id, rank]));
-    const rank = (room: Room) => priority.get(room.roomId) ?? Infinity;
-    waiting.sort((a, b) => rank(a) - rank(b) || lastActive.get(b)! - lastActive.get(a)!);
+    // Cold placement may arrive after discovery starts. Reorder only work not yet requested.
+    const firstPages = breadthFirst ? waiting.filter((room) => !roomThreadListHasFirstPage(room)) : [];
+    let ranked: readonly string[] | undefined;
+    const prioritize = () => {
+      if (ranked === priority.current) return;
+      ranked = priority.current;
+      const ranks = new Map(ranked.map((id, rank) => [id, rank]));
+      const rank = (room: Room) => ranks.get(room.roomId) ?? Infinity;
+      for (const queue of [waiting, firstPages])
+        queue.sort((a, b) => rank(a) - rank(b) || lastActive.get(b)! - lastActive.get(a)!);
+    };
 
     const visit = new AbortController();
     const listNext = async (): Promise<void> => {
       if (background && shouldPauseBackgroundListing()) {
         await waitForInteractionIdle(visit.signal, shouldPauseBackgroundListing);
       }
+      prioritize();
       const next = () => {
         if (!breadthFirst) return waiting.shift();
         const i = waiting.findIndex(roomThreadListHasFirstPage);
@@ -110,8 +121,8 @@ export const useJoinedRoomThreadLists = (
     const run = async () => {
       let lane = listNext;
       if (breadthFirst) {
-        const firstPages = waiting.filter((room) => !roomThreadListHasFirstPage(room));
         const firstNext = async (): Promise<void> => {
+          prioritize();
           const room = firstPages.shift();
           if (visit.signal.aborted) return;
           // A retry keeps its lane and its original backoff. Once all first pages have a lane,
@@ -151,7 +162,7 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode, priorityRoomIds, onListed]);
+  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed]);
 
   return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };

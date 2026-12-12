@@ -127,7 +127,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     live: readonly CrossRoomThreadIndexEntry[];
     memberVersion: number;
   }) => {
-    const { metaVersion } = useAllThreadsRooms(ALL_THREADS_SCOPE, paused);
+    const { checkpointVersion } = useAllThreadsRooms(ALL_THREADS_SCOPE, paused);
     const { entries, ready, roots, onListed, onViewport } = useAllThreadsCheckpoint({
       mx,
       roomById,
@@ -136,7 +136,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
       global: true,
       scrollMemory,
       scopeKey: 'all',
-      roomsVersion: metaVersion,
+      roomsVersion: checkpointVersion,
       memberVersion,
       searchRoomIds,
     });

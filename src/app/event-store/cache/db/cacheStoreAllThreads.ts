@@ -457,9 +457,8 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
     const lease = leases.get(id);
     if (data && lease) readFacts(store, lease, data.facts, (valid) => facts.set(id, valid));
   };
-  const rows = await readMetaRecords(sessionId, [...leases.keys(), locationId], SCOPE, read).catch(
-    () => facts.clear()
-  );
+  // Only a completed read can authorize replacing the room's catalogue, even with no rows.
+  const rows = await readMetaRecords(sessionId, [...leases.keys(), locationId], SCOPE, read);
   leases.forEach((lease, id) => {
     const loaded = facts.get(id);
     const valid = loaded && scrubFacts(loaded, lease.fence.removed);
@@ -468,7 +467,7 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
       return;
     }
     const encrypted = isEncryptedRoom(sessionId, id);
-    if (encrypted && hasPlaintextFacts(checkpoint(rows?.get(id), id)?.facts))
+    if (encrypted && hasPlaintextFacts(checkpoint(rows.get(id), id)?.facts))
       void scrubAllThreadsPlaintext(sessionId, id);
     if (valid?.length) facts.set(id, encrypted ? valid.map(pointerOnly) : valid);
     else facts.delete(id);
@@ -476,7 +475,7 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
   return {
     facts,
     location: isCacheStoreWriteLeaseCurrent(locationLease)
-      ? normalizeLocation(checkpoint(rows?.get(locationId), locationId)?.location)
+      ? normalizeLocation(checkpoint(rows.get(locationId), locationId)?.location)
       : undefined,
   };
 };

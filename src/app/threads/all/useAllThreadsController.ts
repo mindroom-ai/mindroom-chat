@@ -87,6 +87,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     parents,
     hasMindroomAgents,
     metaVersion,
+    checkpointVersion,
     standalone,
   } = useAllThreadsRooms(scope, paused);
 
@@ -175,7 +176,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     global,
     scrollMemory,
     scopeKey,
-    roomsVersion: metaVersion,
+    roomsVersion: checkpointVersion,
     pinnedByRoom,
     memberVersion: threadMembers.loadedMembersVersion,
     searchRoomIds: global && needsEncryptedEvidence ? allowedRoomIds : undefined,
@@ -183,7 +184,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const threadListsSettled = useJoinedRoomThreadLists(
     true,
     orderedRoomIds,
-    !paused && checkpoint.ready,
+    !paused,
     global ? 'all-threads' : 'foreground',
     checkpoint.priority,
     checkpoint.onListed

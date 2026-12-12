@@ -37,6 +37,7 @@ import {
 } from './eventCacheTokenUtils';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
 import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
+import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
 import {
   getThreadSummaryInfosFromEventSources,
@@ -1294,6 +1295,20 @@ export const decryptWithoutCacheWriteThrough = async (mx: MatrixClient, event: M
     if (!alreadyTracked) persistingDecryptions.delete(event);
   }
 };
+
+/** Private copies never join an SDK timeline. Their reader owns missing-key retries. */
+export const decryptDetachedEvents = async (
+  mx: MatrixClient,
+  events: MatrixEvent[],
+  signal: AbortSignal
+) => {
+  const copies = events.filter((event) => event.isEncrypted());
+  if (!copies.length) return;
+  const attempts = copies.map((event) => decryptWithoutCacheWriteThrough(mx, event));
+  releaseDetachedDecryptionsOnAbort(mx, copies, signal);
+  await Promise.all(attempts);
+};
+
 export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease

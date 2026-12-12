@@ -4,6 +4,7 @@ import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils
 import {
   captureCacheStoreWriteLease,
   createPreferLiveEventMapper,
+  decryptDetachedEvents,
   isCacheStoreWriteLeaseCurrent,
   loadCachedEventsAcrossRoomScopes,
   type AllThreadsFact,
@@ -152,17 +153,14 @@ export const readCheckpointWindow = async (
       valid.push(new MatrixEvent({ ...raw, room_id: roomId }));
     }
     hydrateCachedEvents({ room, events: valid });
+    // The window retains only readable copies. Unlike Home it has no subsequent key listener.
+    const batchLife = new AbortController();
+    const copies = valid.flatMap((event) => [event, ...(event.replacingEvent() ? [event.replacingEvent()!] : [])]);
+    await decryptDetachedEvents(mx, copies, batchLife.signal);
+    batchLife.abort();
     const events = new Map<string, MatrixEvent>();
-    await Promise.all(
-      valid.map(async (event) => {
-        if (event.isEncrypted() && mx.getCrypto()) {
-          await mx.decryptEventIfNeeded(event).catch(() => undefined);
-          const edit = event.replacingEvent();
-          if (edit?.isEncrypted()) await mx.decryptEventIfNeeded(edit).catch(() => undefined);
-        }
-        if (!isUnreadableYet(event) && !event.isRedacted()) events.set(event.getId()!, event);
-      })
-    );
+    for (const event of valid)
+      if (!isUnreadableYet(event) && !event.isRedacted()) events.set(event.getId()!, event);
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
     for (const { id, replyId, titleId, waitingIds } of rows) {
       if (isKnownRedactedEventId(room, id)) continue;

@@ -4,14 +4,12 @@ import {
   useLayoutEffect,
   useMemo,
   useReducer,
+  useState,
   useSyncExternalStore,
 } from 'react';
 import {
-  RoomEvent,
-  RoomStateEvent,
   type MatrixClient,
   KnownMembership,
-  type MatrixEvent,
   type Room,
   type IThreadBundledRelationship,
 } from 'matrix-js-sdk';
@@ -35,7 +33,6 @@ import { getRoomThreadSchedules } from '../../event-store/threads/threadSchedule
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCounts';
@@ -43,7 +40,6 @@ import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getSyncedEdit, onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isReadableEdit } from '../../matrix/room';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
-import { StateEvent } from '../../matrix/types/room';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
   getCrossRoomThreadIndexKey,
@@ -53,7 +49,6 @@ import {
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
-import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import {
   checkpointFact,
   createCheckpointRoomReader,
@@ -153,7 +148,8 @@ export function useAllThreadsCheckpoint({
     isCacheStoreWriteLeaseCurrent(visit.locationLease) &&
     [...roomById.values()].some((room) => visit.rooms.get(room.roomId)?.room !== room);
   // A cold active visit restores position first; a passive pane can always show current data.
-  const ready = paused || !needsRead || !!visit.placement;
+  const [unavailable, fallBack] = useState<typeof visit>();
+  const ready = paused || !needsRead || !!visit.placement || unavailable === visit;
   const userId = mx.getSafeUserId();
   const current = useLatestRef({ paused, roomById, live, userId });
   const subscribe = useCallback(
@@ -236,41 +232,39 @@ export function useAllThreadsCheckpoint({
               ? Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact)
               : [],
         { includeOffscreenSignals: reading.size > 0, searchRoomIds, signal }
-      );
-      return { facts, window, events, warmPosition };
-    };
-    // Optional storage and hydration can fail; always let the live list start.
-    void restore()
-      .catch(() => undefined)
-      .then((result) => {
-        if (signal.aborted || !engine.isStarted()) return;
-        const restored = isCacheStoreWriteLeaseCurrent(locationLease) ? result : undefined;
-        for (const lease of leases) {
-          const { roomId } = lease;
-          const room = reading.get(roomId)!;
-          const snapshot = createAllThreadsRoomSnapshot(room, lease, restored?.facts?.get(roomId));
-          visit.rooms.set(roomId, snapshot);
-          snapshot.read().forEach((row) => retainEdit(room, row));
-        }
-        if (restored) storeWindow(visit, restored.events);
-        if (!visit.placement && reading.size) {
-          const window = restored?.window;
-          const priority = window
-            ? [...new Set(window.anchors.map(({ roomId }) => roomId))]
-            : NO_PRIORITY;
-          let coldPosition = false;
-          if (window && priority.some((id) => visit.rooms.get(id)?.read().size)) {
-            if (window.columns)
-              coldPosition = seedCompactColumnsPosition(scrollMemory, scopeKey, window.columns);
-            else if (!restored?.warmPosition) {
-              scrollMemory.set(scopeKey, scrollSnapshot(window, roomById));
-              coldPosition = window.scrollTop > 0;
-            }
+      ).catch(() => undefined);
+      if (signal.aborted || !engine.isStarted()) return;
+      if (!isCacheStoreWriteLeaseCurrent(locationLease)) return;
+      for (const lease of leases) {
+        const { roomId } = lease;
+        const room = reading.get(roomId)!;
+        const snapshot = createAllThreadsRoomSnapshot(room, lease, facts?.get(roomId));
+        visit.rooms.set(roomId, snapshot);
+        snapshot.read().forEach((row) => retainEdit(room, row));
+      }
+      if (events) storeWindow(visit, events);
+      if (!visit.placement && reading.size) {
+        const priority = window
+          ? [...new Set(window.anchors.map(({ roomId }) => roomId))]
+          : NO_PRIORITY;
+        let coldPosition = false;
+        if (window && priority.some((id) => visit.rooms.get(id)?.read().size)) {
+          if (window.columns)
+            coldPosition = seedCompactColumnsPosition(scrollMemory, scopeKey, window.columns);
+          else if (!warmPosition) {
+            scrollMemory.set(scopeKey, scrollSnapshot(window, roomById));
+            coldPosition = window.scrollTop > 0;
           }
-          visit.placement = { priority, coldPosition };
         }
-        refreshWindow();
-      });
+        visit.viewport = window;
+        visit.placement = { priority, coldPosition };
+      }
+      refreshWindow();
+    };
+    // Unread rooms have no writable snapshot. A later mount can retry the catalogue.
+    void restore().catch(() => {
+      if (!signal.aborted && engine.isStarted()) fallBack(visit);
+    });
     return () => restoreWork.abort();
   }, [mx, paused, retainEdit, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, visit]);
 
@@ -348,11 +342,9 @@ export function useAllThreadsCheckpoint({
 
   useEffect(() => {
     if (!sessionId) return undefined;
-    const refreshRoom = (id: string) => {
+    const stopSeen = onSeenThreadRootsChange((id) => {
       if (visit.rooms.get(id)?.read().size) refresh();
-    };
-    const stopTrust = subscribeAgentTrust((id) => (id ? refreshRoom(id) : refresh()), mx);
-    const stopSeen = onSeenThreadRootsChange(refreshRoom);
+    });
     const stopEdits = onSyncedEdit((client, edit, targetId) => {
       const roomId = edit.getRoomId();
       if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
@@ -368,26 +360,11 @@ export function useAllThreadsCheckpoint({
       visit.rooms.forEach(({ room, read }) => read().forEach((row) => retainEdit(room, row)));
       if (visit.dirty.size) refreshWindow();
     }
-    const onReceipt = (event: MatrixEvent, room: Room) => {
-      if (
-        visit.rooms.get(room.roomId)?.read().size &&
-        receiptThreadIds(event, userId)?.length !== 0
-      )
-        refresh();
-    };
-    const onState = (event: MatrixEvent) => {
-      if (matchesEnum(event.getType(), StateEvent.RoomEncryption)) refresh();
-    };
-    mx.on(RoomEvent.Receipt, onReceipt);
-    mx.on(RoomStateEvent.Events, onState);
     return () => {
-      stopTrust();
       stopSeen();
       stopEdits();
-      mx.removeListener(RoomEvent.Receipt, onReceipt);
-      mx.removeListener(RoomStateEvent.Events, onState);
     };
-  }, [currentProjections, mx, retainEdit, sessionId, userId, visit]);
+  }, [currentProjections, mx, retainEdit, sessionId, visit]);
 
   const flush = useCallback(() => {
     clearTimeout(visit.timer);
@@ -544,6 +521,6 @@ export function useAllThreadsCheckpoint({
     roots: merged.roots,
     onListed: sessionId ? onListed : undefined,
     refresh: sessionId ? refresh : undefined,
-    onViewport: sessionId && ready ? onViewport : undefined,
+    onViewport: sessionId && visit.placement ? onViewport : undefined,
   };
 }
