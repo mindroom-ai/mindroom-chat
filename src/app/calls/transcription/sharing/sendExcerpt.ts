@@ -2,6 +2,7 @@ import {
   EventStatus,
   EventType,
   SyncState,
+  type IContent,
   type MatrixClient,
   type MatrixEvent,
 } from 'matrix-js-sdk';
