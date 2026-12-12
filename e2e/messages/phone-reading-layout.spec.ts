@@ -60,7 +60,7 @@ const readingGeometry = async (
   expect(avatarGap).toBeLessThanOrEqual(12 * zoom);
   expect(endInset(clock)).toBeCloseTo(endInset(body), 0);
   if (agent) {
-    await expect(model).toHaveText('Stub Large Model (openai)');
+    await expect(model).toHaveText('Stub Large Model');
     if (!badge) throw new Error('No model badge');
     expect(start(badge)).toBeCloseTo(start(sender), 0);
     expect(sender.y).toBeGreaterThanOrEqual(avatar.y - 1);
@@ -68,9 +68,12 @@ const readingGeometry = async (
     expect(badge.y + badge.height).toBeLessThanOrEqual(avatar.y + avatar.height + 1);
     expect(midpoint(clock)).toBeCloseTo(midpoint(sender), 0);
     expect(start(clock)).toBeGreaterThanOrEqual(start(sender) + sender.width);
-  } else if (!timed) {
+  } else {
+    const senderBox = await row.locator('button[data-find-searchable="sender"]').boundingBox();
+    expect(senderBox?.width).toBeGreaterThanOrEqual(44);
+    expect(senderBox?.height).toBeGreaterThanOrEqual(44);
     expect(midpoint(sender)).toBeCloseTo(midpoint(avatar), 0);
-    expect(midpoint(clock)).toBeCloseTo(midpoint(sender), 0);
+    if (!timed) expect(midpoint(clock)).toBeCloseTo(midpoint(sender), 0);
   }
   if (timed) {
     if (!duration) throw new Error('Missing duration');
@@ -186,6 +189,7 @@ test('normal phone messages give readers the full row under the header', async (
 
   await seedSettings(page, { pageZoom: 50 });
   await page.goto(thread);
+  await readingGeometry(row(threadHuman), 390, { zoom: 0.5 });
   await readingGeometry(row(threadReply), 390, { agent: true, zoom: 0.5 });
 });
 

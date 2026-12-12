@@ -1,8 +1,9 @@
 import { keyframes, style } from '@vanilla-extract/css';
-import { color, toRem } from 'folds';
+import { color, config, toRem } from 'folds';
 import { motion } from '../ui/styles/Motion.css';
 import { transition } from '../ui/styles/transition';
-import { MessageBase } from './styles.css';
+import { InlineBadge } from './agent-run/ModelBadge.css';
+import { MessageBase, ReadingSenderLine } from './styles.css';
 
 /** An agent reply's time: its start and duration, which unfolds its finish and exact duration. */
 export const ReplyTime = style({
@@ -18,6 +19,15 @@ export const ReadingPlainTime = style({
   display: 'flex',
   justifyContent: 'end',
   minInlineSize: 0,
+  position: 'relative',
+  insetBlockStart: toRem(2),
+  selectors: {
+    [`${ReadingSenderLine}:has(> ${InlineBadge}) &`]: {
+      alignSelf: 'end',
+      insetBlockStart: 0,
+      lineHeight: config.lineHeight.T400,
+    },
+  },
 });
 
 /** Give the clock its full width before fitting the date into what's left. */
@@ -45,7 +55,7 @@ export const ReadingReplyTime = style({
   gridTemplateRows: 'subgrid',
   alignSelf: 'stretch',
   minInlineSize: 0,
-  lineHeight: toRem(14),
+  lineHeight: toRem(12),
 });
 
 export const ReadingTimePart = style({
@@ -56,6 +66,10 @@ export const ReadingTimePart = style({
   alignItems: 'center',
   minInlineSize: 0,
   maxInlineSize: '100%',
+  alignSelf: 'start',
+  selectors: {
+    '&[data-reply-time-part="clock"]': { alignSelf: 'end', lineHeight: config.lineHeight.T400 },
+  },
 });
 
 /**

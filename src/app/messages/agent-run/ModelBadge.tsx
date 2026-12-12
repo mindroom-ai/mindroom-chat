@@ -35,12 +35,6 @@ export function ModelBadge({ info, inline = false }: { info: AiRunInfo; inline?:
       ? `${label} · ${modelDetails}`
       : (modelDetails ?? label);
 
-  const provider = inline && info.modelProvider;
-  const visibleLabel =
-    provider && getAiRunCompactModelLabel({ modelProvider: provider }) !== label
-      ? `${label} (${provider})`
-      : label;
-
   return (
     <TipButton
       className={inline ? css.InlineBadge : css.Badge}
@@ -48,7 +42,7 @@ export function ModelBadge({ info, inline = false }: { info: AiRunInfo; inline?:
       aria-label={t('mindroomUi.messages.mindroomModelBadge.model', { model: fullModelLabel })}
     >
       <span className={inline ? css.InlineLabel : css.Label} dir="auto">
-        {visibleLabel}
+        {label}
       </span>
     </TipButton>
   );

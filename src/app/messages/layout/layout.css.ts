@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
-import { MESSAGE_AVATAR_TOP_INSET_PX, MESSAGE_AVATAR_WIDTH_PX } from './config';
+import { MESSAGE_AVATAR_WIDTH_PX } from './config';
 
 export const MessageBase = recipe({
   base: [
@@ -61,7 +61,7 @@ export const MessageBase = recipe({
 });
 
 export const AvatarBase = style({
-  paddingTop: toRem(MESSAGE_AVATAR_TOP_INSET_PX),
+  paddingTop: toRem(4),
   width: toRem(MESSAGE_AVATAR_WIDTH_PX),
   display: 'flex',
   justifyContent: 'center',
@@ -81,8 +81,6 @@ export const LayoutContent = style({
   flexBasis: 0,
 });
 
-export const readingBodyGap = config.space.S200;
-
 /** On a phone the body takes both columns. Follow-ups start directly in that full-width track. */
 export const ReadingLayout = style({
   selectors: {
@@ -90,7 +88,7 @@ export const ReadingLayout = style({
       display: 'grid',
       gridTemplateColumns: `${toRem(MESSAGE_AVATAR_WIDTH_PX)} minmax(0, 1fr)`,
       alignItems: 'center',
-      rowGap: readingBodyGap,
+      rowGap: config.space.S200,
     },
   },
 });
