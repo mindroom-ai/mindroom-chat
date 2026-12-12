@@ -8,9 +8,8 @@ export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
 export const THREAD_HEADER_BANNER_ATTRIBUTE = 'data-thread-header-banner';
 /**
  * Set on the scroller by the rule that takes the thread header out of its scroll padding while a
- * text field of the header has the focus (ThreadTimelineHeader.css.ts). The rule sets both, so a
- * browser that does not apply it (one without `:has()`) leaves the padding whole and the flag
- * unset alike.
+ * control or caret has focus inside the header (`:focus-within` in ThreadTimelineHeader.css.ts).
+ * A browser without `:has()` leaves the padding whole and the flag unset.
  */
 export const HEADER_OUT_OF_PADDING = '--thread-header-out-of-padding';
 
