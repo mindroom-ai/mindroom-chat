@@ -35,9 +35,16 @@ test('encrypted-room poll decrypts after send and reload', async ({ page }) => {
 
   const poll = page.locator('[data-poll-card]').filter({ hasText: question });
   await expect(poll).toBeVisible({ timeout: 30_000 });
+  await poll.getByRole('radio', { name: 'Stored answer' }).click();
+  await expect(poll.getByText('1 vote')).toBeVisible();
   await page.reload();
   await expect(page.locator('[data-poll-card]').filter({ hasText: question })).toBeVisible({
     timeout: 30_000,
   });
+  await expect(poll.getByRole('radio', { name: 'Stored answer' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  );
+  await expect(poll.getByText('1 vote')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(encodeURIComponent(roomId)));
 });

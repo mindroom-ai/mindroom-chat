@@ -50,10 +50,10 @@ const joinAsGuest = async (browser: Browser, roomId: string, ownerToken: string)
   await loginWithPassword(page, { homeserver: DISPOSABLE_HOMESERVER, ...guest });
   await waitForLoggedInShell(page);
   await page.goto(`/home/${encodeURIComponent(roomId)}`);
-  return page;
+  return { page, guest };
 };
 
-test('author edit persists before the first vote, and other members cannot manage the poll', async ({
+test('an author can edit before voting, and only authorized members can close', async ({
   page,
   browser,
 }) => {
@@ -73,16 +73,36 @@ test('author edit persists before the first vote, and other members cannot manag
   await expect(persisted.getByText('Edited')).toBeVisible({ timeout: 30_000 });
   await expect(persisted.getByText('Evening')).toBeVisible();
 
-  const guestPage = await joinAsGuest(browser, roomId, user.accessToken);
+  const { page: guestPage, guest } = await joinAsGuest(browser, roomId, user.accessToken);
   try {
     const guestPoll = guestPage.locator('[data-poll-card]').filter({ hasText: question });
     await expect(guestPoll).toBeVisible({ timeout: 30_000 });
     await expect(guestPoll.getByRole('button', { name: 'Edit poll' })).toHaveCount(0);
     await expect(guestPoll.getByRole('button', { name: 'Close poll' })).toHaveCount(0);
+
+    await guestPoll.getByRole('radio', { name: 'Morning' }).click();
+    await expect(persisted.getByText('1 vote')).toBeVisible();
+    await expect(persisted.getByRole('button', { name: 'Edit poll' })).toHaveCount(0);
+
+    const powerPath = `/rooms/${encodeURIComponent(roomId)}/state/m.room.power_levels`;
+    const power = await matrixFetch<{ users?: Record<string, number> }>(
+      DISPOSABLE_HOMESERVER,
+      powerPath,
+      { accessToken: user.accessToken }
+    );
+    await matrixFetch(DISPOSABLE_HOMESERVER, powerPath, {
+      method: 'PUT',
+      accessToken: user.accessToken,
+      body: JSON.stringify({ ...power, users: { ...power.users, [guest.userId]: 50 } }),
+    });
+    await guestPoll.getByRole('button', { name: 'Close poll' }).click();
+    const confirmation = guestPage.getByRole('dialog', { name: 'Close this poll?' });
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    await expect(guestPoll.getByText('Poll closed')).toHaveCount(0);
+    await guestPoll.getByRole('button', { name: 'Close poll' }).click();
+    await confirmation.getByRole('button', { name: 'Close poll' }).click();
+    await expect(persisted.getByText('Poll closed')).toBeVisible();
   } finally {
     await guestPage.close();
   }
-
-  await persisted.getByRole('radio').filter({ hasText: 'Morning' }).click();
-  await expect(persisted.getByRole('button', { name: 'Edit poll' })).toHaveCount(0);
 });

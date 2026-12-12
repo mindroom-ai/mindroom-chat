@@ -1,6 +1,6 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { ReactElement, ReactNode, useMemo } from 'react';
+import { ReactElement, ReactNode, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
@@ -55,7 +55,8 @@ import { registeredPlugins } from '../../plugins/registry';
 import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
 import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
-import { PollCard } from './PollCard';
+
+const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
 
 const MSG_TYPES: ReadonlySet<string> = new Set(Object.values(MsgType));
 
@@ -187,15 +188,17 @@ function CoreMessageContent({
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {
     return (
-      <PollCard
-        mEvent={mEvent}
-        content={content}
-        roomId={roomId}
-        edited={showEdited}
-        readOnly={readOnly}
-        pendingSend={pendingSend}
-        failedSend={failedSend}
-      />
+      <Suspense fallback={null}>
+        <PollCard
+          mEvent={mEvent}
+          content={content}
+          roomId={roomId}
+          edited={showEdited}
+          readOnly={readOnly}
+          pendingSend={pendingSend}
+          failedSend={failedSend}
+        />
+      </Suspense>
     );
   }
 

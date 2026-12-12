@@ -79,7 +79,6 @@ import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSend
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerFormattingToolbar } from './ComposerFormattingToolbar';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
-import { CreatePollDialog } from './polls/CreatePollDialog';
 import { pollComposerStrings } from './polls/strings';
 import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
@@ -138,6 +137,10 @@ import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend'
 import { captureAccountGuard } from './capture/liveCapture';
 
 type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
+
+const CreatePollDialog = React.lazy(async () => ({
+  default: (await import('./polls/CreatePollDialog')).CreatePollDialog,
+}));
 
 export type RoomInputProps = {
   pendingThread?: ReturnType<typeof usePendingThread>;
@@ -1287,16 +1290,18 @@ export function RoomInput({
       onPointerDown={phone && expanded ? focus.onPointerDown : undefined}
     >
       {pollRequest?.destination === pollDestination && pollAllowed && (
-        <CreatePollDialog
-          room={room}
-          roomId={roomId}
-          threadId={threadId}
-          threadingEnabled={threadingEnabled}
-          replyDraft={replyDraft}
-          initialQuestion={pollRequest.initialQuestion}
-          onRoomMessageSent={onRoomMessageSent}
-          onClose={() => setPollRequest(null)}
-        />
+        <React.Suspense fallback={null}>
+          <CreatePollDialog
+            room={room}
+            roomId={roomId}
+            threadId={threadId}
+            threadingEnabled={threadingEnabled}
+            replyDraft={replyDraft}
+            initialQuestion={pollRequest.initialQuestion}
+            onRoomMessageSent={onRoomMessageSent}
+            onClose={() => setPollRequest(null)}
+          />
+        </React.Suspense>
       )}
       {autocomplete}
       {pendingUpload && pendingThread?.selected !== pendingUpload && (

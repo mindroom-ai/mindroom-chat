@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { getLatestMessageContent } from '../../matrix/room';
@@ -30,9 +30,11 @@ vi.mock('./PollCard', () => ({
   ),
 }));
 
+afterEach(cleanup);
+
 it.each(POLL_START_EVENT_TYPES)(
   'passes effective content and the read-only flag to a %s card',
-  (type) => {
+  async (type) => {
     const roomId = '!polls:example.org';
     const sender = '@writer:example.org';
     const mx = { getRoom: () => null, getUserId: () => sender } as unknown as MatrixClient;
@@ -79,8 +81,9 @@ it.each(POLL_START_EVENT_TYPES)(
         </ClientConfigProvider>
       </MatrixClientProvider>
     );
-    expect(screen.getByTestId('poll')).toHaveTextContent('Where to cycle?');
-    expect(screen.getByTestId('poll')).toHaveAttribute('data-edited', 'true');
-    expect(screen.getByTestId('poll')).toHaveAttribute('data-readonly', 'true');
+    const card = await screen.findByTestId('poll');
+    expect(card.textContent).toBe('Where to cycle?');
+    expect(card.getAttribute('data-edited')).toBe('true');
+    expect(card.getAttribute('data-readonly')).toBe('true');
   }
 );

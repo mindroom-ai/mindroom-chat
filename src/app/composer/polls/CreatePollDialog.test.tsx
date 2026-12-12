@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PollDraft } from '../../event-store/polls/pollTypes';
 import { CreatePollDialog } from './CreatePollDialog';
 
@@ -66,6 +66,7 @@ const draft: PollDraft = {
 };
 
 beforeEach(() => mocks.sendPollStart.mockReset());
+afterEach(cleanup);
 
 describe('CreatePollDialog', () => {
   it('sends a room poll and notifies the room timeline of its event', async () => {

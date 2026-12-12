@@ -44,16 +44,58 @@ test('renders a stable m.poll.start event alongside unstable polls', async ({ pa
   );
   const unstableStart = chunk.find((event) => event.type === 'org.matrix.msc3381.poll.start');
   expect(unstableStart).toBeDefined();
-  await matrixFetch<{ event_id: string }>(
-    DISPOSABLE_HOMESERVER,
-    `/rooms/${encodeURIComponent(roomId)}/send/m.poll.start/poll-stable-${RUN}`,
+  const send = (type: string, content: Record<string, unknown>, txn: string) =>
+    matrixFetch<{ event_id: string }>(
+      DISPOSABLE_HOMESERVER,
+      `/rooms/${encodeURIComponent(roomId)}/send/${type}/poll-${txn}-${RUN}`,
+      { method: 'PUT', accessToken: user.accessToken, body: JSON.stringify(content) }
+    );
+  const { event_id: stableId } = await send(
+    'm.poll.start',
     {
-      method: 'PUT',
-      accessToken: user.accessToken,
-      body: JSON.stringify(unstableStart?.content),
-    }
+      'm.poll.start': {
+        question: { 'm.text': question },
+        kind: 'm.poll.disclosed',
+        max_selections: 1,
+        answers: [
+          { id: 'first', 'm.text': 'First response' },
+          { id: 'second', 'm.text': 'Second response' },
+        ],
+      },
+    },
+    'stable'
   );
-
   const cards = page.locator('[data-poll-card]');
   await expect(cards.filter({ hasText: question })).toHaveCount(2, { timeout: 30_000 });
+  const stable = page.locator(`[data-message-id="${stableId}"] [data-poll-card]`);
+  const reference = { rel_type: 'm.reference', event_id: stableId };
+  await send(
+    'm.poll.response',
+    { 'm.poll.response': { answers: ['first'] }, 'm.relates_to': reference },
+    'vote'
+  );
+  await expect(stable.getByRole('radio', { name: 'First response' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  );
+  await send(
+    'm.poll.end',
+    { 'm.poll.end': {}, 'm.text': 'Poll closed', 'm.relates_to': reference },
+    'close'
+  );
+  await expect(stable.getByText('Poll closed')).toBeVisible();
+  await send(
+    'm.poll.response',
+    { 'm.poll.response': { answers: ['second'] }, 'm.relates_to': reference },
+    'late'
+  );
+  await page.reload();
+  await expect(stable.getByRole('radio', { name: 'First response' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  );
+  await expect(stable.getByRole('radio', { name: 'Second response' })).toHaveAttribute(
+    'aria-checked',
+    'false'
+  );
 });

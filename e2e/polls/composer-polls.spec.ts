@@ -6,7 +6,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
+import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
 
 const PASSWORD = 'native-polls-e2e-password';
 const RUN = Date.now().toString(36);
@@ -77,7 +77,8 @@ test('the phone actions menu opens the poll composer', async ({ page }) => {
 });
 
 test('the /poll command prefills the question and creates a thread poll', async ({ page }) => {
-  const { user, roomId, composer } = await openRoom(page, 'thread');
+  const { user, roomId } = await openRoom(page, 'thread');
+  const composer = page.locator('[data-footer-of="thread"] [data-editable-name="RoomInput"]');
   const rootId = await sendRoomMessage(DISPOSABLE_HOMESERVER, user.accessToken, roomId, {
     msgtype: 'm.text',
     body: `Poll thread root ${RUN}`,
@@ -85,15 +86,42 @@ test('the /poll command prefills the question and creates a thread poll', async 
   await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
   await expect(composer).toBeVisible({ timeout: 30_000 });
   const question = `Where should we meet ${RUN}?`;
-  await composer.fill('/poll');
+  await composer.click();
+  await composer.pressSequentially('/poll');
   await expect(page.locator('[data-slash-command="poll"]')).toBeVisible();
-  await page.keyboard.press('Tab');
+  await page.locator('[data-slash-command="poll"]').click();
   await page.keyboard.type(question);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('form', { name: 'Create poll' })).toBeVisible();
   await expect(page.getByLabel('Question', { exact: true })).toHaveValue(question);
   const card = await fillPollEditor(page, question, ['Library', 'Market']);
-  await expect(card.getByRole('button', { name: 'Close poll' })).toBeVisible();
+  await card.getByRole('radio', { name: 'Market' }).click();
+  await expect(card.getByRole('radio', { name: 'Market' })).toHaveAttribute('aria-checked', 'true');
+  const startId = await card
+    .locator('xpath=ancestor::*[@data-message-id][1]')
+    .getAttribute('data-message-id');
+  expect(startId).toMatch(/^\$/);
+  const start = await matrixFetch<{ content: unknown }>(
+    DISPOSABLE_HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(startId ?? '')}`,
+    { accessToken: user.accessToken }
+  );
+  expect(start.content).toMatchObject({
+    'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+  });
+  const getVotes = () =>
+    matrixFetch<{ chunk: { event_id: string; content: unknown }[] }>(
+      DISPOSABLE_HOMESERVER,
+      `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(startId ?? '')}/m.reference`,
+      { apiVersion: 'v1', accessToken: user.accessToken }
+    );
+  await expect
+    .poll(async () => (await getVotes()).chunk)
+    .toMatchObject([
+      { content: { 'm.relates_to': { rel_type: 'm.reference', event_id: startId } } },
+    ]);
+  const { chunk } = await getVotes();
+  await expect(page.locator(`[data-message-id="${chunk[0]?.event_id ?? ''}"]`)).toHaveCount(0);
 });
 
 test('undisclosed results stay out of the DOM until the author closes the poll', async ({
@@ -114,12 +142,19 @@ test('undisclosed results stay out of the DOM until the author closes the poll',
   await expect(card.getByText(/\b0 votes?\b/)).toHaveCount(0);
   await card.getByRole('checkbox').filter({ hasText: 'Pottery' }).click();
   await card.getByRole('checkbox').filter({ hasText: 'Printmaking' }).click();
+  await card.getByRole('checkbox', { name: 'Pottery' }).click();
+  await expect(card.getByRole('checkbox', { name: 'Pottery' })).toHaveAttribute(
+    'aria-checked',
+    'false'
+  );
   await expect(card.getByText(/\b1 vote\b/)).toHaveCount(0);
   await card.getByRole('button', { name: 'Close poll' }).click();
   await expect(
     page.getByText('Closing the poll is permanent. Voters will no longer be able to vote.')
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Close poll', exact: true }).last().click();
+  const confirmation = page.getByRole('dialog', { name: 'Close this poll?' });
+  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await confirmation.getByRole('button', { name: 'Close poll', exact: true }).click();
   await expect(card.getByText('Poll closed')).toBeVisible();
   await expect(card.getByText('1 vote').first()).toBeVisible();
   await expect(card.getByRole('checkbox').filter({ hasText: 'Pottery' })).toBeDisabled();
