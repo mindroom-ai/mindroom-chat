@@ -867,22 +867,29 @@ it('honors a complete listing that arrives before the cold catalogue', async () 
     sets.push(list);
     vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-      { ...fact('$gone', 'Gone'), indexed: true }, fact('$kept', 'Kept'),
+      { ...fact('$gone', 'Gone'), indexed: true },
+      fact('$kept', 'Kept'),
     ]);
     const load = eventRepository.loadAllThreadsCheckpoint;
     let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockImplementationOnce(async (...args) => {
-      await blocked;
-      return load(...args);
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockImplementationOnce(
+      async (...args) => {
+        await blocked;
+        return load(...args);
+      }
+    );
     const { result, unmount } = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
       wrapper: controllerWrapper(client),
     });
     await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
     release();
     await waitFor(() => expect(result.current.checkpoint.ready).toBe(true));
-    expect(result.current.checkpoint.entries.map(({ threadRootId }) => threadRootId)).toEqual(['$kept']);
+    expect(result.current.checkpoint.entries.map(({ threadRootId }) => threadRootId)).toEqual([
+      '$kept',
+    ]);
     unmount();
     expect(await savedIds(ORCHARD)).toEqual(['$kept']);
   } finally {

@@ -233,8 +233,11 @@ const plaintextReplySource = (
     const bundle = getBundledThreadPreviews(room, root, selection).reply;
     if (bundle) visible.push(bundle);
   }
-  const relay = visible.findLast((event) => hasAgentPostForUser({ ...input, visibleReplies: [event] }));
-  if (relay) return { eventId: relay.getId()!, senderId: relay.getSender(), agentId: relay.getSender() };
+  const relay = visible.findLast((event) =>
+    hasAgentPostForUser({ ...input, visibleReplies: [event] })
+  );
+  if (relay)
+    return { eventId: relay.getId()!, senderId: relay.getSender(), agentId: relay.getSender() };
   return undefined;
 };
 
@@ -332,11 +335,16 @@ export const createCheckpointRoomReader = (
     const staleRoot = compareReplacementRevision(expected, applied) > 0;
     const missingRoot = staleRoot || !root || isUnreadableYet(root);
     const source = saved?.replyParticipation;
-    const replyParticipation = source && !complete && exactCount !== 0 &&
+    const replyParticipation =
+      source &&
+      !complete &&
+      exactCount !== 0 &&
       (!decreased || source.eventId === evidence.replyId) &&
-      source.eventId !== detached?.getId() && !thread?.findEventById(source.eventId) &&
+      source.eventId !== detached?.getId() &&
+      !thread?.findEventById(source.eventId) &&
       (!source.agentId || isTrustedMindroomAgent(source.agentId, room.myUserId, room))
-      ? source : undefined;
+        ? source
+        : undefined;
     const hasLiveRoot =
       !!live &&
       !!liveRoot &&
@@ -437,8 +445,15 @@ export const createCheckpointRoomReader = (
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly = encrypted || localTitle?.isEncrypted() || p.replySource?.encrypted;
     const title = p.summaryInfo;
-    const keepTitle = pointersOnly && !omissionProvesZero &&
-      keepsPointer(fact?.titleId, fact?.titleTs ?? localSummary?.eventTs, title?.eventId, title?.eventTs);
+    const keepTitle =
+      pointersOnly &&
+      !omissionProvesZero &&
+      keepsPointer(
+        fact?.titleId,
+        fact?.titleTs ?? localSummary?.eventTs,
+        title?.eventId,
+        title?.eventTs
+      );
     const candidate =
       p.replySource || !pointersOnly
         ? presentationReply(p)
@@ -489,8 +504,23 @@ export const createCheckpointRoomReader = (
       }
     } else {
       const rootEvent = missingRoot ? undefined : root;
-      const input = { room, userId, rootEvent, thread: undefined, visibleReplies: [], bundledPreviews: {} };
-      const proof = plaintextReplySource(room, withDetachedReply(visible, detached), rootEvent, threadBundle, summaryReply, complete) ?? replyParticipation;
+      const input = {
+        room,
+        userId,
+        rootEvent,
+        thread: undefined,
+        visibleReplies: [],
+        bundledPreviews: {},
+      };
+      const proof =
+        plaintextReplySource(
+          room,
+          withDetachedReply(visible, detached),
+          rootEvent,
+          threadBundle,
+          summaryReply,
+          complete
+        ) ?? replyParticipation;
       if (proof?.senderId === room.myUserId) next.ownReplyId = proof.eventId;
       next.presentation = {
         involved: rootEvent ? isUserInvolvedInThread(input) : (saved?.involved ?? false),
@@ -531,7 +561,8 @@ export const createCheckpointRoomReader = (
         fact: fact && arePlainValuesEqual(fact, valid) ? fact : valid,
         // Never reintroduce a displaced preview through a still-held waiting event.
         local:
-          superseded && (restored?.reply || restored?.waiting?.length || (omissionProvesZero && restored?.title))
+          superseded &&
+          (restored?.reply || restored?.waiting?.length || (omissionProvesZero && restored?.title))
             ? { ...restored, reply: detached, waiting, title: localTitle }
             : restored,
         replies: evidence.observation,
