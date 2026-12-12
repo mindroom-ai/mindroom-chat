@@ -27,7 +27,7 @@ import {
   removeExcerptDraft,
   type ExcerptDraft,
 } from './segments';
-import { createExcerptSender, ShareTargetError } from './sendExcerpt';
+import { createExcerptSender, ShareTargetError, validateShareTarget } from './sendExcerpt';
 import { shareStrings as s } from './strings';
 import * as css from './CallTranscriptShareDialog.css';
 
@@ -186,8 +186,34 @@ function ShareDialogSession({
     setPhase({ kind: 'confirm', items: snapshot });
   };
 
+  const targetError = (roomId: string): string | undefined => {
+    try {
+      validateShareTarget(mx, sourceRoom.roomId, roomId);
+    } catch (error) {
+      return error instanceof ShareTargetError ? error.message : s.unavailable;
+    }
+    return undefined;
+  };
+  const confirmErrors =
+    phase.kind === 'confirm'
+      ? new Map<number, string>(
+          phase.items.flatMap(({ id, room }) => {
+            const error = targetError(room.roomId);
+            return error === undefined ? [] : [[id, error]];
+          })
+        )
+      : undefined;
+
   const deliver = async (items: readonly ShareItem[], pending = items) => {
     if (inFlight.current) return;
+    // Room policy can change between rendering the review and clicking Confirm.
+    if (
+      phase.kind === 'confirm' &&
+      items.some(({ room }) => targetError(room.roomId) !== undefined)
+    ) {
+      setPhase({ kind: 'confirm', items });
+      return;
+    }
     inFlight.current = true;
     setPhase({ kind: 'deliver', items, sending: true });
     const update = (id: number, next: ExcerptDelivery) => {
@@ -320,6 +346,7 @@ function ShareDialogSession({
                     <ExcerptPreview content={item.content} />
                     <div className={css.Controls}>
                       <Text as="p" size="T200" role="status">
+                        {phase.kind === 'confirm' && confirmErrors?.get(item.id)}
                         {result?.status === 'sending' && s.sending}
                         {result?.status === 'sent' && s.sent}
                         {result?.status === 'failed' && result.error}
@@ -360,7 +387,12 @@ function ShareDialogSession({
             >
               {s.back}
             </Button>
-            <Button type="button" variant="Primary" onClick={() => void deliver(phase.items)}>
+            <Button
+              type="button"
+              variant="Primary"
+              disabled={Boolean(confirmErrors?.size)}
+              onClick={() => void deliver(phase.items)}
+            >
               {s.confirm}
             </Button>
           </>

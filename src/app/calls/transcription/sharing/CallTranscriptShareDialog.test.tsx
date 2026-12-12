@@ -188,6 +188,59 @@ it('restores focus to the active excerpt tab when returning from review', () => 
   );
 });
 
+it('keeps both drafts editable and sends nothing when a reviewed destination loses permission', async () => {
+  const { mx, send } = setup();
+  const second = mx.getRoom(SECOND)!;
+  const changeSendPower = (minimum: number) => {
+    seedState(second, EventType.RoomPowerLevels, { events_default: minimum });
+    return second.currentState.getStateEvents(EventType.RoomPowerLevels, '')!;
+  };
+  const notifySendPowerChange = (minimum: number) =>
+    act(() => {
+      mx.emit(RoomStateEvent.Events, changeSendPower(minimum), second.currentState, null);
+    });
+  const reviewStatuses = () => screen.getAllByRole('status').map((status) => status.textContent);
+  const permissionErrors = [
+    '',
+    'The connection or room permissions have changed. Check your access and try again.',
+  ];
+
+  fireEvent.click(turn(4));
+  click('First destination');
+  click('Add excerpt');
+  click('Select unassigned turns');
+  click('Second destination');
+  click('Review excerpts');
+  const confirm = button('Confirm and share');
+  expect(confirm.disabled).toBe(false);
+
+  notifySendPowerChange(50);
+  expect(confirm.disabled).toBe(true);
+  expect(reviewStatuses()).toEqual(permissionErrors);
+
+  notifySendPowerChange(0);
+  expect(confirm.disabled).toBe(false);
+  expect(reviewStatuses()).toEqual(['', '']);
+  // Change SDK state without notifying the dialog, so the click must recheck both destinations.
+  changeSendPower(50);
+  expect(confirm.disabled).toBe(false);
+  await act(async () => fireEvent.click(confirm));
+  expect(send).not.toHaveBeenCalled();
+  expect(confirm.disabled).toBe(true);
+  expect(reviewStatuses()).toEqual(permissionErrors);
+
+  click('Back to editing');
+  notifySendPowerChange(0);
+  expect(screen.getByRole('tab', { name: 'Excerpt 2', selected: true })).toBeTruthy();
+  expect(turn(1).checked).toBe(false);
+  expect(turn(4).checked).toBe(true);
+  expect(button('Second destination').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByRole('tab', { name: 'Excerpt 1' }));
+  expect(turn(1).checked).toBe(true);
+  expect(turn(4).checked).toBe(false);
+  expect(button('First destination').getAttribute('aria-pressed')).toBe('true');
+});
+
 it('shows the same unique destination labels in the picker and review, not in the sent content', async () => {
   const { send } = setup(undefined, true);
   const first = 'General (#desk:example.org)';
