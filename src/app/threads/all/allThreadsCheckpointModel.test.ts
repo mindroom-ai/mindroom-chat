@@ -169,7 +169,11 @@ const decrypted = (event: MatrixEvent) => {
   const encrypted = new MatrixEvent({
     ...event.event,
     type: 'm.room.encrypted',
-    content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+    content: {
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: 'opaque',
+      'm.relates_to': event.getContent()['m.relates_to'] as unknown,
+    },
   });
   encrypted['setClearData']({
     clearEvent: { type: event.getType(), content: event.getContent() },
