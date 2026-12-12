@@ -234,7 +234,7 @@ describe('HomeDirectSection', () => {
     expect(section.findByType('a').props.href).toBe('/direct/create');
     expect(section.findAll((node) => node.type === 'p' && node.children.includes('No results'))).toHaveLength(1);
     renderDirect({ visibleRooms: [makeRoom('!dm:example.org')], filtered: true });
-    expect(section.findAll((node) => node.type === 'a' && node.props['data-room-row'] === '!dm:example.org')).toHaveLength(1);
+    expect(section.findAll((node) => node.type === 'div' && node.props['data-room-row'] === '!dm:example.org')).toHaveLength(1);
   });
 });
 
