@@ -289,7 +289,8 @@ it('drops a deleted checkpoint question from workflow and the next save after li
   thread.addEvents([survivor], false);
   const list = new EventTimelineSet(room);
   list.addLiveEvent(root, { addToState: false });
-  room.threadsTimelineSets.push(list);
+  const sets: EventTimelineSet[] = room.threadsTimelineSets;
+  sets.push(list);
   const live = buildCrossRoomThreadIndexEntry({
     room,
     threadRootId: '$root',

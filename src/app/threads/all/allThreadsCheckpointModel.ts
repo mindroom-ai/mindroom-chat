@@ -255,7 +255,9 @@ export const createCheckpointRoomReader = (
         (summaryReply?.getId() === cachedReply.getId() ? summaryReply : undefined));
     const preferredReply = permitted(preferCheckpointEvent(liveReply, cachedReply));
     const detached =
-      preferredReply && isVisibleThreadReplyEvent(preferredReply, room) ? preferredReply : undefined;
+      preferredReply && isVisibleThreadReplyEvent(preferredReply, room)
+        ? preferredReply
+        : undefined;
     // A pending question may also be the detached preview. Do not reintroduce a displaced
     // reply through its waiting pointer, or inject missing replies into a fully loaded history.
     const waiting = restored?.waiting?.filter(
