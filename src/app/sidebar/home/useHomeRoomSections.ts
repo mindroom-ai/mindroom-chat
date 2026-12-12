@@ -29,7 +29,7 @@ import {
   useSpaceRoomDragMove,
 } from '../space/spaceSectionHelpers';
 import { getHomeSpaceSections } from '../../spaces/spaceRoomSections';
-import { buildSpaceSectionTree, collectShortcutRoomIds } from '../../spaces/spaceSectionTree';
+import { buildSpaceSectionTree, collectShortcutRoomIds, type ShortcutRoomEntry } from '../../spaces/spaceSectionTree';
 
 const BRIDGE_INFO_TYPES = ['m.bridge', 'uk.half-shot.bridge'];
 const SPACES_CATEGORY = makeNavCategoryId('home', 'spaces');
@@ -253,7 +253,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
         listedRoomIds: unspacedList.listedRoomIds,
         shownRoomIds: unspacedList.shownRoomIds,
       },
-      ...spaceGroups.flatMap(({ closed, nodes, roomIds }) => !closed ? nodes : [{
+      ...spaceGroups.flatMap<ShortcutRoomEntry>(({ closed, nodes, roomIds }) => !closed ? nodes : [{
         closed,
         listedRoomIds: selectedRoomId && roomIds.includes(selectedRoomId) ? [selectedRoomId] : [],
         shownRoomIds: roomIds,

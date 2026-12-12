@@ -231,7 +231,7 @@ describe('HomeDirectSection', () => {
   it('keeps New direct message reachable when a filter matches none or a list is empty', () => {
     renderDirect({ filtered: true });
     const section = renderer!.root.findByProps({ 'data-testid': 'home-direct-section' });
-    expect(section.findByType('a').props.href).toBe('/direct/create');
+    expect(section.findByType('a').props.href).toBe('/direct/create/');
     expect(section.findAll((node) => node.type === 'p' && node.children.includes('No results'))).toHaveLength(1);
     renderDirect({ visibleRooms: [makeRoom('!dm:example.org')], filtered: true });
     expect(section.findAll((node) => node.type === 'div' && node.props['data-room-row'] === '!dm:example.org')).toHaveLength(1);

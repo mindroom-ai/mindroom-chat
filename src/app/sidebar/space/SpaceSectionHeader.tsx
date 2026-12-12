@@ -97,7 +97,7 @@ export function SectionHeaderButton({
           {quietUnread ? (
             <span className={unread.highlight ? css.QuietHighlightDot : css.QuietUnreadDot} />
           ) : (
-            <UnreadBadge count={0} highlight={unread.highlight > 0} />
+            <UnreadBadge count={0} highlight={unread.highlight} />
           )}
         </span>
       </UnreadBadgeCenter>

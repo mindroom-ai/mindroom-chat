@@ -360,7 +360,7 @@ describe('buildCommandPaletteThreadItems', () => {
     const onOpenThread = vi.fn();
     const items = buildCommandPaletteThreadItems({
       index: new Map(),
-      t: translateFromEn as TFunction,
+      t: translateFromEn as unknown as TFunction,
       visits: [
         { roomId: plain.roomId, threadId: '$saved', openedAt: 4, summaryText: 'Saved title' },
         { roomId: encrypted.roomId, threadId: '$encrypted', openedAt: 3 },
@@ -396,7 +396,7 @@ describe('buildCommandPaletteThreadItems', () => {
     } as unknown as Room;
     const items = buildCommandPaletteThreadItems({
       index: new Map(),
-      t: translateFromEn as TFunction,
+      t: translateFromEn as unknown as TFunction,
       visits: [
         { roomId, threadId: '$reply', openedAt: 2 },
         { roomId, threadId: '$root', openedAt: 1 },
