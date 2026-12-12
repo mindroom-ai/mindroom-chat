@@ -182,7 +182,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               events: cached.events,
               hasMoreCachedBack: cached.hasMoreCachedBack,
               hasOlderCachedPages: cached.cachedPage.hasMoreBefore,
-              backwardBoundaryConfirmed,
+              confirmedBackwardStart: backwardBoundaryConfirmed ? cachedTimeline : undefined,
             });
             if (committed) countCacheProbe('threadPaginateBackCacheCommits');
             return committed;
@@ -209,7 +209,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         const committed = session.commitPage(lease, {
           kind: 'back-network',
           hasMoreCachedBack,
-          backwardBoundaryConfirmed: token === null,
+          confirmedBackwardStart: token === null ? first : undefined,
         });
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
         return committed;

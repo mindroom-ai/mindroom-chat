@@ -1,4 +1,10 @@
-import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  Direction,
+  type EventTimeline,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
@@ -158,7 +164,7 @@ export const hydrateThreadFromCache = async (
 export type ThreadLatestSlice = {
   events: MatrixEvent[];
   hasMoreCachedBack?: boolean;
-  backwardBoundaryConfirmed?: boolean;
+  confirmedBackwardStart?: EventTimeline;
 };
 export const refreshLatestThreadSlice = async (
   {
@@ -252,6 +258,6 @@ export const refreshLatestThreadSlice = async (
   return {
     events: allEvents,
     hasMoreCachedBack,
-    backwardBoundaryConfirmed: backwardToken === null,
+    confirmedBackwardStart: backwardToken === null ? firstThreadTimeline : undefined,
   };
 };

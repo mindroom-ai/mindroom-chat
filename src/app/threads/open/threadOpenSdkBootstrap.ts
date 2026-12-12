@@ -48,7 +48,11 @@ type PersistThreadEventCache = (
 export type ThreadBootstrapObservation =
   | { kind: 'root-ready'; empty?: boolean }
   | { kind: 'load-error' }
-  | { kind: 'backward-availability'; hasMoreCachedBack: boolean; confirmed?: boolean };
+  | {
+      kind: 'backward-availability';
+      hasMoreCachedBack: boolean;
+      confirmedBackwardStart?: EventTimeline;
+    };
 type RunThreadOpenSdkBootstrapOptions = {
   debugTraceId: string | undefined;
   isMounted: () => boolean;
@@ -230,7 +234,7 @@ export const runThreadOpenSdkBootstrap = async ({
         threadId,
       });
       // A newly created standalone model has no SDK history to preserve. Its existing
-      // relations fallback can still discover a reply and provide a real server cursor.
+      // relations fallback can still deliver the page, even if it is the last one.
       if (!newRoot && !knownEmptyRoot()) {
         onBootstrap({ kind: 'load-error' });
         return false;
@@ -243,13 +247,14 @@ export const runThreadOpenSdkBootstrap = async ({
   // A root is a renderable placeholder, not evidence that reply history loaded.
   if (
     !knownEmptyRoot() &&
-    getThreadTimelineEvents(threadModel).every((event) => event.getId() === threadId)
+    (firstPageFailed ||
+      getThreadTimelineEvents(threadModel).every((event) => event.getId() === threadId))
   ) {
     const [relErr, relData] = await to(fetchThreadBootstrapRelations(mx, room.roomId, threadId));
     if (!isMounted()) {
       return false;
     }
-    if (relErr || (firstPageFailed && !relData?.next_batch)) {
+    if (relErr || (firstPageFailed && !relData?.chunk)) {
       if (!knownEmptyRoot()) onBootstrap({ kind: 'load-error' });
       return false;
     }
@@ -288,7 +293,7 @@ export const runThreadOpenSdkBootstrap = async ({
       onBootstrap({
         kind: 'backward-availability',
         hasMoreCachedBack,
-        confirmed: sdkBackwardToken === null,
+        confirmedBackwardStart: sdkBackwardToken === null ? firstThreadTimeline : undefined,
       })
     );
   }

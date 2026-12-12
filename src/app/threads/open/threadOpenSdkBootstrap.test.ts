@@ -311,6 +311,48 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(room.createThread).toHaveBeenCalledOnce();
   });
 
+  it.each([undefined, 'older'])(
+    'keeps a successful fallback reply after the initial request fails (next batch: %s)',
+    async (next_batch) => {
+      const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
+      const reply = makeEvent('$reply', {
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+        threadRootId: '$root',
+        ts: 2,
+      });
+      const room = makeRoom({ liveEvents: [root] });
+      const mx = {
+        paginateEventTimeline: vi.fn().mockRejectedValue(new Error('Placeholder page error')),
+        fetchRelations: vi.fn().mockResolvedValue({ chunk: [reply.event], next_batch }),
+        getEventMapper: () => () => reply,
+      };
+      const onBootstrap = vi.fn();
+      const persistThreadEventCache = vi.fn();
+      const result = await runThreadOpenSdkBootstrap({
+        debugTraceId: undefined,
+        isMounted: () => true,
+        mx: mx as never,
+        room: room as never,
+        threadId: '$root',
+        persistThreadEventCache,
+        pinThreadToBottomOnOpen: vi.fn(),
+        setSupplementalThreadEvents: vi.fn(),
+        onBootstrap,
+        shouldScrollToLatestOnOpen: true,
+      });
+
+      expect(result).toBe(true);
+      expect(onBootstrap).not.toHaveBeenCalledWith({ kind: 'load-error' });
+      expect((room as unknown as Room).getThread('$root')?.events).toContain(reply);
+      expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+        '$root',
+        [reply],
+        root,
+        next_batch ?? null
+      );
+    }
+  );
+
   it('does not create another SDK thread when the root already has one', async () => {
     const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
     const reply = makeEvent('$reply', {

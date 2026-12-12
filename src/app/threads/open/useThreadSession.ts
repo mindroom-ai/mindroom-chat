@@ -1,11 +1,12 @@
 import { startTransition, useLayoutEffect, useRef, useState } from 'react';
-import { Direction } from 'matrix-js-sdk';
+import { Direction, type EventTimeline, type Thread } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
+  getFirstLinkedTimeline,
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
@@ -52,16 +53,29 @@ const initialState = {
     hasMoreCachedBack: false,
     hasOlderCachedPages: false,
     tailLoaded: false,
-    backwardBoundaryConfirmed: false,
   },
   timelineRevision: 0,
   targetRevision: 0,
 };
 
+const readBackwardStart = (thread: Thread | null | undefined) =>
+  thread
+    ? getFirstLinkedTimeline(
+        thread.getUnfilteredTimelineSet().getLiveTimeline(),
+        Direction.Backward
+      )
+    : null;
+
 /** State initializes before indexes and viewport consumers; opening installs separately. */
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const [state, publish] = useState<
-    typeof initialState & { history: { cacheCoverage?: ThreadCacheCoverage } }
+    typeof initialState & {
+      history: {
+        cacheCoverage?: ThreadCacheCoverage;
+        /** The oldest segment that proved exhaustion, or null for a cache hit before SDK creation. */
+        confirmedBackwardStart?: EventTimeline | null;
+      };
+    }
   >(initialState);
   const routeRef = useRef(route);
   const lifetime = useRef({ generation: 0, alive: true });
@@ -151,13 +165,16 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       );
       if (!result || shouldAbortRefresh()) return false;
       if (result.events.length > 0) runtime.render.append(threadId, result.events);
+      const backwardStart = readBackwardStart(runtime.room.getThread(threadId));
       publish((current) => ({
         ...current,
         timelineRevision: current.timelineRevision + 1,
         history: {
           ...current.history,
-          backwardBoundaryConfirmed:
-            current.history.backwardBoundaryConfirmed || result.backwardBoundaryConfirmed === true,
+          confirmedBackwardStart:
+            result.confirmedBackwardStart === backwardStart
+              ? backwardStart
+              : current.history.confirmedBackwardStart,
           hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
           tailLoaded: true,
         },
@@ -194,6 +211,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (!commands.isCurrent(lease)) return false;
         const runtime = runtimeRef.current!;
         if (page.kind === 'back-cache') runtime.render.append(lease.threadId, page.events);
+        const backwardStart = readBackwardStart(runtime.room.getThread(lease.threadId));
         publish((current) => ({
           ...current,
           timelineRevision: current.timelineRevision + 1,
@@ -207,9 +225,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                     page.kind === 'back-cache'
                       ? page.hasOlderCachedPages
                       : current.history.hasOlderCachedPages,
-                  backwardBoundaryConfirmed:
-                    current.history.backwardBoundaryConfirmed ||
-                    page.backwardBoundaryConfirmed === true,
+                  confirmedBackwardStart:
+                    page.confirmedBackwardStart === backwardStart
+                      ? backwardStart
+                      : current.history.confirmedBackwardStart,
                 },
         }));
         return true;
@@ -218,13 +237,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (!commands.isCurrent(lease)) return;
         const thread = runtimeRef.current?.room.getThread(lease.threadId);
         if (!thread || !hasLoadedFirstThreadPage(thread)) return;
+        const backwardStart = readBackwardStart(thread);
+        if (backwardStart?.getPaginationToken(Direction.Backward)) return;
         publish((current) => ({
           ...current,
           history: {
             ...current.history,
             hasMoreCachedBack: false,
             hasOlderCachedPages: false,
-            backwardBoundaryConfirmed: true,
+            confirmedBackwardStart: backwardStart,
           },
         }));
       },
@@ -320,13 +341,19 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (firstPaint.held) resetForOpen();
         else startTransition(resetForOpen);
         const persistThreadEventCache = runtime.beginCacheWrite();
+        const readOpenBackwardStart = () => readBackwardStart(room.getThread(threadId));
+        const cacheReadStart = readOpenBackwardStart();
         let cacheResult: Awaited<ReturnType<typeof runThreadOpenCacheFirst>> | undefined;
         let liveProgressed = false;
         let networkLoadError = false;
-        let cacheComplete: boolean | undefined;
+        let cacheComplete = false;
+        let cacheBackwardStart: EventTimeline | null | undefined;
+        const cacheStartApplies = () =>
+          cacheBackwardStart === null || cacheBackwardStart === readOpenBackwardStart();
+        const cacheCompleteForWindow = () => cacheComplete && cacheStartApplies();
         let cacheCoverage: ThreadCacheCoverage | undefined;
         let hasOlderCachedPages = false;
-        let backwardBoundaryConfirmed = false;
+        let sdkBackwardStart: EventTimeline | null | undefined;
         const missingKnownReplies = () =>
           threadSeedHasGap(room, threadId, readRows(), cacheCoverage);
         let cacheChangedRows = false;
@@ -363,8 +390,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             },
             onCacheHydrated: (complete) => {
               cacheComplete = complete;
-              // Capture ownership before React batches this with the SDK's update.
-              const cacheHasTail = complete && !liveProgressed;
               const coverage = cacheCoverage;
               const hasMoreCachedBack = !!coverage && hasThreadCacheBackwardGap(coverage);
               const confirmed =
@@ -374,7 +399,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                     coverage,
                     hasLocalSnapshot: coverage.eventCount > 0,
                   }));
-              backwardBoundaryConfirmed ||= confirmed;
+              if (confirmed) cacheBackwardStart = cacheReadStart ?? readOpenBackwardStart();
+              // Capture ownership before React batches this with the SDK's update.
+              const start = cacheStartApplies() ? cacheBackwardStart : undefined;
+              const completeForWindow = cacheCompleteForWindow();
+              const cacheHasTail = completeForWindow && !liveProgressed;
               const reviseTimeline = complete || cacheChangedRows;
               publish((current) => ({
                 ...current,
@@ -382,7 +411,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 open: {
                   ...current.open,
                   initialCacheHydrated: true,
-                  loadError: networkLoadError && !complete,
+                  loadError: networkLoadError && !completeForWindow,
                   latestPending: cacheHasTail ? false : current.open.latestPending,
                 },
                 history: {
@@ -390,15 +419,16 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   cacheCoverage: coverage,
                   hasOlderCachedPages,
                   tailLoaded: current.history.tailLoaded || cacheHasTail,
-                  backwardBoundaryConfirmed: current.history.backwardBoundaryConfirmed || confirmed,
+                  confirmedBackwardStart:
+                    start !== undefined ? start : current.history.confirmedBackwardStart,
                   hasMoreCachedBack:
-                    !complete && (current.history.hasMoreCachedBack || hasMoreCachedBack),
+                    !completeForWindow && (current.history.hasMoreCachedBack || hasMoreCachedBack),
                 },
               }));
             },
           }).then((result) => {
             cacheResult = result;
-            if (cacheComplete) firstPaint.ready();
+            if (cacheCompleteForWindow()) firstPaint.ready();
           });
 
         // Storage can stall independently of the homeserver. Start server loading now;
@@ -412,7 +442,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
               shouldScrollToLatestOnOpen,
               isMounted: isCurrentThreadOpen,
-              hasCompleteCache: () => cacheComplete === true,
+              hasCompleteCache: cacheCompleteForWindow,
               missingKnownReplies,
               pinThreadToBottomOnOpen,
               onThreadLoadError: runtime.onThreadLoadError,
@@ -422,56 +452,65 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 if (!isCurrentThreadOpen()) return;
                 if (observation.kind === 'load-error') {
                   networkLoadError = true;
+                  const loadError = !cacheCompleteForWindow();
                   publish((current) => ({
                     ...current,
-                    open: { ...current.open, loadError: cacheComplete !== true },
+                    open: { ...current.open, loadError },
                   }));
                 } else if (observation.kind === 'root-ready') {
-                  const confirmed = observation.empty === true;
-                  backwardBoundaryConfirmed ||= confirmed;
+                  const start = observation.empty ? readOpenBackwardStart() : undefined;
+                  sdkBackwardStart = start;
                   publish((current) => ({
                     ...current,
                     open: { ...current.open, sdkReady: true },
                     history: {
                       ...current.history,
                       tailLoaded: true,
-                      backwardBoundaryConfirmed:
-                        current.history.backwardBoundaryConfirmed || confirmed,
+                      confirmedBackwardStart:
+                        start !== undefined ? start : current.history.confirmedBackwardStart,
                     },
                     timelineRevision: current.timelineRevision + 1,
                   }));
                 } else {
-                  const confirmed = observation.confirmed === true;
-                  backwardBoundaryConfirmed ||= confirmed;
+                  const start = observation.confirmedBackwardStart;
+                  if (start) sdkBackwardStart = start;
+                  const complete = cacheCompleteForWindow();
                   publish((current) => ({
                     ...current,
                     history: {
                       ...current.history,
                       hasMoreCachedBack:
-                        !cacheComplete &&
+                        !complete &&
                         (observation.hasMoreCachedBack || current.history.hasMoreCachedBack),
-                      backwardBoundaryConfirmed:
-                        current.history.backwardBoundaryConfirmed || confirmed,
+                      confirmedBackwardStart: start ?? current.history.confirmedBackwardStart,
                     },
                   }));
                 }
               },
             });
-            if (networkLoadError || backwardBoundaryConfirmed || !missingKnownReplies())
+            if (
+              networkLoadError ||
+              sdkBackwardStart === readOpenBackwardStart() ||
+              cacheCompleteForWindow() ||
+              !missingKnownReplies()
+            )
               firstPaint.ready();
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
             if (!shouldContinue) return;
             liveProgressed = true;
-            const cachedPage = cacheResult?.hydratedCachedPage;
+            const cachedPage =
+              cacheResult?.shouldContinue === false && !cacheCompleteForWindow()
+                ? undefined
+                : cacheResult?.hydratedCachedPage;
             const thread = room.getThread(threadId);
             const liveTimeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
             const firstTimeline = liveTimeline ? getLinkedTimelines(liveTimeline)[0] : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
-            if (cacheResult?.shouldContinue === false) {
-              if (cachedPage?.relationSnapshotComplete) {
+            if (cachedPage && cacheResult?.shouldContinue === false) {
+              if (cachedPage.relationSnapshotComplete) {
                 firstTimeline?.setPaginationToken(null, Direction.Backward);
-              } else if (cachedPage) {
+              } else {
                 // A complete page starts at the root. Where it reaches back past the SDK's loaded
                 // replies, the SDK cursor only says older relation events may exist, and Tuwunel
                 // returns one with every non-empty relations page.
@@ -574,18 +613,35 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     };
     return { commands, targets };
   });
-  const { openInFlight, history, ...rest } = state;
+  const {
+    openInFlight,
+    history: { confirmedBackwardStart, ...history },
+    ...rest
+  } = state;
   const thread = route.threadId ? runtimeRef.current?.room.getThread(route.threadId) : undefined;
+  const backwardStart = readBackwardStart(thread);
+  // Cache can finish before an SDK model exists. Bind that proof to its first observed window.
+  useLayoutEffect(() => {
+    if (confirmedBackwardStart !== null || !backwardStart) return;
+    publish((current) =>
+      current.history.confirmedBackwardStart === null
+        ? { ...current, history: { ...current.history, confirmedBackwardStart: backwardStart } }
+        : current
+    );
+  }, [backwardStart, confirmedBackwardStart]);
+  const backwardBoundaryConfirmed =
+    confirmedBackwardStart === null || confirmedBackwardStart === backwardStart;
   return {
     snapshot: {
       ...rest,
       route,
       history: {
         ...history,
+        backwardBoundaryConfirmed,
         loadError: state.open.loadError,
         initialBackwardLoading:
           openInFlight &&
-          !history.backwardBoundaryConfirmed &&
+          !backwardBoundaryConfirmed &&
           !state.open.loadError &&
           !(thread && hasLoadedFirstThreadPage(thread)),
       },

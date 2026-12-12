@@ -492,10 +492,10 @@ export const useTimelineLiveEnd = ({
     let lastTop = scrollElement.scrollTop;
     let lastViewportHeight = scrollElement.clientHeight;
     let atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
-    const resetGrowthFollow = () => {
+    const resetGrowthFollow = (atEdge = false) => {
       followRevision = bottomFollow.readRevision();
       pinned = false;
-      atObservedEdge = false;
+      atObservedEdge = atEdge;
       framesAtGesture = frames();
     };
     const release = () => {
@@ -506,7 +506,8 @@ export const useTimelineLiveEnd = ({
       if (cur.scrollToBottomRef) seenCountRef.current = cur.scrollToBottomRef.current.count;
       cur.virtualizer?.cancelScroll();
       cur.onReaderGesture?.();
-      resetGrowthFollow();
+      // Cancel explicit ownership, but a gesture clamped at the edge need not emit a scroll.
+      resetGrowthFollow(isAtLatestEdge(scrollElement, cur.latestAtTop));
     };
     // Run before the virtualizer's synchronous scroll render can replay a pin. Only an already
     // pinned reader can be clamped by the composer shrinking in the same pass as a live frame.

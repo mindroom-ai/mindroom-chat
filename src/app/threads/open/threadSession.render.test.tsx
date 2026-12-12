@@ -5,6 +5,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useThreadSession } from './useThreadSession';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
+import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
+import { getThreadReplyEventsForRoot } from '../../event-store/threads/threadUtils';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
 import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -74,8 +76,16 @@ const mountThreadSession = async ({
       ]
     );
     useEffect(() => session.commands.startOpen(runtime), [session.commands, runtime, threadId]);
+    const showOlder = showThreadLoadOlderMessages({
+      token: timeline.threadBackwardPaginationToken,
+      history: session.snapshot.history,
+      thread: timeline.thread,
+      liveRoot: timeline.thread?.rootEvent,
+      loadedReplyCount: getThreadReplyEventsForRoot(timeline.ownThreadEvents, threadId).length,
+      targetedOpen: !!eventId,
+    });
     return (
-      <div data-tail-loaded={session.snapshot.history.tailLoaded}>
+      <div data-tail-loaded={session.snapshot.history.tailLoaded} data-show-older={showOlder}>
         {timeline.threadEvents.map((event) => (
           <span key={event.getId()}>{event.getContent().body}</span>
         ))}
@@ -88,10 +98,66 @@ const mountThreadSession = async ({
   return {
     bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
+    showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: () => act(() => renderer.unmount()),
   };
 };
+
+it('exposes history after a limited sync replaces the exhausted window', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+  const room = new Room('!room:example.org', mx, '@reader:example.org', { timelineSupport: true });
+  mx.store.storeRoom(room);
+  const message = {
+    room_id: room.roomId,
+    sender: '@reader:example.org',
+    type: 'm.room.message',
+  };
+  const reply = new MatrixEvent({
+    ...message,
+    event_id: '$reply',
+    origin_server_ts: 2,
+    content: {
+      body: 'Placeholder reply',
+      msgtype: 'm.text',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  });
+  const root = new MatrixEvent({
+    ...message,
+    event_id: '$root',
+    origin_server_ts: 1,
+    content: { body: 'Placeholder root', msgtype: 'm.text' },
+    unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: reply.event } } },
+  });
+  const thread = room.createThread('$root', root, [], false);
+  thread.initialEventsFetched = true;
+  thread.replayEvents = null;
+  const exhausted = thread.liveTimeline;
+  thread.timelineSet.addEventsToTimeline([reply, root], true, false, exhausted, null);
+  vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async (_roomId, token) => ({
+    chunk: [],
+    start: `converted:${token}`,
+    end: `converted:${token}`,
+  }));
+
+  const view = await mountThreadSession({ mx, room });
+  try {
+    expect(view.showsOlder()).toBe(false);
+    exhausted.setPaginationToken('stale-cursor', Direction.Backward);
+    view.switchTo('$root');
+    expect(view.showsOlder()).toBe(false);
+
+    await act(async () => room.resetLiveTimeline('limited-sync-back', 'limited-sync-forward'));
+    expect(thread.liveTimeline.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe(
+      'converted:limited-sync-back'
+    );
+    expect(view.showsOlder()).toBe(true);
+  } finally {
+    view.unmount();
+  }
+});
 
 it.each(['pending', 'missed'] as const)(
   "renders SDK-loaded replies while the open's history refresh stalls and storage is %s",

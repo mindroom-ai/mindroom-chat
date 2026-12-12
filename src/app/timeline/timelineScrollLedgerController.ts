@@ -391,7 +391,14 @@ export const useTimelineScrollLedgerController = ({
   const prev = virtualizerRef.current;
   const staleKeys = new Set<VirtualItemKey>();
   let survivingAnchor:
-    { key: VirtualItemKey; oldStart: number; anchorOffset: number; baseOffset: number } | undefined;
+    | {
+        key: VirtualItemKey;
+        oldIndex: number;
+        oldStart: number;
+        anchorOffset: number;
+        baseOffset: number;
+      }
+    | undefined;
   let replaceCoreAnchor = false;
   if (
     threadId &&
@@ -449,7 +456,13 @@ export const useTimelineScrollLedgerController = ({
     for (; index < measurements.length; index += 1) {
       const { key, start, size } = measurements[index]!;
       if (!size || collapsing(key)) continue;
-      survivingAnchor = { key, oldStart: start, anchorOffset: baseOffset - start, baseOffset };
+      survivingAnchor = {
+        key,
+        oldIndex: index,
+        oldStart: start,
+        anchorOffset: baseOffset - start,
+        baseOffset,
+      };
       break;
     }
     replaceCoreAnchor =
@@ -493,11 +506,18 @@ export const useTimelineScrollLedgerController = ({
     internal.pendingMin = 0;
     internal.itemSizeCacheVersion += 1;
   }
+  if (
+    survivingAnchor &&
+    (replaceCoreAnchor || getItemKey(survivingAnchor.oldIndex) !== survivingAnchor.key)
+  ) {
+    // Core can preserve the estimated prepend while measurements above that anchor are offscreen
+    // relative to the new scroll offset. Keep those deltas anchored too, not just fold evictions.
+    survivorAnchorKeyRef.current = survivingAnchor.key;
+  }
   if (replaceCoreAnchor && survivingAnchor) {
     const { key, oldStart, baseOffset, anchorOffset } = survivingAnchor;
     const anchor = internal.getMeasurements?.().find((item) => item.key === key);
     if (anchor) {
-      survivorAnchorKeyRef.current = key;
       const newOffset = Math.max(0, anchor.start + anchorOffset);
       const delta = newOffset - baseOffset;
       if (anchor.start !== oldStart && delta !== 0) {

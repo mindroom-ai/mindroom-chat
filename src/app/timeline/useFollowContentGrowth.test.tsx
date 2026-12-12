@@ -134,6 +134,26 @@ describe('useFollowContentGrowth', () => {
     expect(scroller.scrollTop).toBe(800);
   });
 
+  it('cancels an explicit pin but still follows fresh growth after a no-op wheel at the edge', () => {
+    bottomFollow.arm();
+    scroller.dispatch('wheel');
+    expect(bottomFollow.isArmed()).toBe(false);
+    expect(bottomFollow.shouldApply(0)).toBe(false);
+
+    // The browser clamps the wheel at the edge, so it emits no scroll event.
+    grow(120);
+    expect(scroller.scrollTop).toBe(720);
+  });
+
+  it('does not follow if the wheel actually moves the reader away from the edge', () => {
+    scroller.dispatch('wheel');
+    scroller.scrollTop -= 30;
+    scroller.scroll();
+    grow(120);
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(570);
+  });
+
   it('keeps following a reply whose rows reach the list in a later pass than its frames', () => {
     // Under load the list renders a reply's rows a pass late: the pass that follows the last
     // frames' growth comes after the finishing edit, whose own growth then lands in a pass with

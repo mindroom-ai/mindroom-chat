@@ -251,18 +251,20 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     ['S3, stale 52px at scrollTop=150', 150, [52], 'combined'],
     ['fold first', 150, [52], 'fold'],
     ['page first', 150, [52], 'page'],
+    ['page first at the top, with the prepend shorter than the root', 0, [52], 'page'],
   ] as const)(
     'preserves the surviving reply: %s',
     async (_label, initialScrollTop, sizes, order) => {
       const foldingRows = sizes.map((_, i) => `$progress-${i}`);
       const initialKeys = ['$thread-root', ...foldingRows, '$reader', ...rangeKeys('$tail-', 20)];
       const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+      const questionHeight = order === 'page' && initialScrollTop === 0 ? 78 : 230;
       const view = await mountTimeline({
         initialKeys,
         initialScrollTop,
         thread: true,
         heightFor: (key) =>
-          key === '$question' ? 230 : (sizes[foldingRows.indexOf(key)] ?? ROW_HEIGHT),
+          key === '$question' ? questionHeight : (sizes[foldingRows.indexOf(key)] ?? ROW_HEIGHT),
       });
       const before = view.getTileY('$reader');
       if (order === 'fold') await view.flushKeys(initialKeys, { fold: foldingRows });

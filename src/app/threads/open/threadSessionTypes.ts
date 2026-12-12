@@ -1,4 +1,4 @@
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { EventTimeline, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
@@ -84,9 +84,9 @@ export type ThreadPageCommit =
       events: MatrixEvent[];
       hasMoreCachedBack: boolean;
       hasOlderCachedPages: boolean;
-      backwardBoundaryConfirmed?: boolean;
+      confirmedBackwardStart?: EventTimeline;
     }
-  | { kind: 'back-network'; hasMoreCachedBack: boolean; backwardBoundaryConfirmed?: boolean }
+  | { kind: 'back-network'; hasMoreCachedBack: boolean; confirmedBackwardStart?: EventTimeline }
   | { kind: 'front-network'; tailLoaded: boolean };
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;
