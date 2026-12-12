@@ -3,6 +3,7 @@ import { loginWithPassword } from '../helpers/auth';
 import {
   createPrivateRoom,
   createThreadFixture,
+  joinRoom,
   matrixFetch,
   redactEvent,
   seedRoomOverviewState,
@@ -34,6 +35,12 @@ const copyFileLink = (row: Locator, filename: string) =>
 const closeThread = (page: Page) => page.getByRole('button', { name: 'Back', exact: true }).click();
 const cardOf = (page: Page, rootId: string) =>
   page.locator(`[data-compact-room-view] button[data-thread-root-id="${rootId}"]`);
+const openDelete = async (page: Page, row: Locator, title: string) => {
+  await row.hover();
+  await row.getByRole('button', { name: 'More Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  return page.getByRole('dialog', { name: title, exact: true });
+};
 
 const findParts = async (page: Page, caption: RoomEvent, file: RoomEvent) => {
   await page.keyboard.press('ControlOrMeta+f');
@@ -66,7 +73,8 @@ const setup = async (
   page: Page,
   label: string,
   view: 'compact' | 'classic' | 'threaded',
-  existing = false
+  existing = false,
+  invite?: string[]
 ) => {
   const user = await registerDisposableUser(`attach_${label}_${run}`, password);
   const name = `Attachment sends: ${label}`;
@@ -76,7 +84,10 @@ const setup = async (
         rootBody: 'Existing conversation',
         replyBody: 'An earlier answer',
       })
-    : { roomId: await createPrivateRoom(HOMESERVER, user.accessToken, { name }), rootId: '' };
+    : {
+        roomId: await createPrivateRoom(HOMESERVER, user.accessToken, { name, invite }),
+        rootId: '',
+      };
   await loginWithPassword(page, { homeserver: HOMESERVER, username: user.username, password });
   await seedRoomOverviewState({
     page,
@@ -241,6 +252,8 @@ test('media-only sends are one reply in an existing thread, with the member deep
   await expect(rowOf(page, second.event_id).getByRole('img', { name: 'south.png' })).toBeVisible({
     timeout: 30_000,
   });
+  const ordinary = await openDelete(page, rowOf(page, second.event_id), 'Delete Message');
+  await expect(ordinary).toContainText('Are you sure that you want to delete this message?');
 });
 
 test('a grouped photo root in Threads pages through both images and counts only real replies', async ({
@@ -275,6 +288,76 @@ test('a grouped photo root in Threads pages through both images and counts only 
 
   await sendThreadReply(world, root.event_id, 'The photos are ready');
   await expect(chip.getByText('1 reply', { exact: true })).toBeVisible();
+
+  const dialog = await openDelete(page, row, 'Delete first attachment');
+  await expect(dialog).toContainText(
+    'Only the first attachment (east.png) will be deleted. The rest of the message will remain.'
+  );
+  const redacted = page.waitForResponse(
+    (response) =>
+      response.ok() && response.url().includes(`/redact/${encodeURIComponent(root.event_id)}/`)
+  );
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await redacted;
+  await expect(row.getByRole('img', { name: 'east.png', exact: true })).toHaveCount(0);
+  const remaining = await matrixFetch<RoomEvent>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(world.roomId)}/event/${encodeURIComponent(member.event_id)}`,
+    { accessToken: world.accessToken }
+  );
+  expect(remaining.content.body).toBe('west.png');
+});
+
+test('a recipient can open an unread grouped Threads root with zero real replies', async ({
+  baseURL,
+  browser,
+  page,
+}) => {
+  const reader = await registerDisposableUser(`attach_reader_${run}`, password);
+  const world = await setup(page, 'unread', 'threaded', false, [reader.userId]);
+  await joinRoom(HOMESERVER, reader.accessToken, world.roomId);
+  const recipient = await browser.newPage({
+    baseURL,
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  });
+  try {
+    await loginWithPassword(recipient, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password,
+    });
+    await seedRoomOverviewState({
+      page: recipient,
+      userId: reader.userId,
+      roomId: world.roomId,
+      viewMode: 'threaded',
+    });
+    await recipient.goto(world.path);
+    await expect(editorOf(footerOf(recipient, 'room'))).toBeVisible();
+
+    await sendFiles(page, footerOf(page, 'room'), [textFile('chart.txt'), textFile('notes.txt')]);
+    const root = await eventByBody(world, 'chart.txt');
+    const member = await eventByBody(world, 'notes.txt');
+    const row = rowOf(recipient, root.event_id);
+    const chip = row.locator(`[data-thread-root-id="${root.event_id}"]`);
+    await expect(copyFileLink(row, 'notes.txt')).toBeVisible();
+    await expect(chip).toHaveText('New · 0 replies');
+    const read = recipient.waitForResponse(
+      (response) =>
+        response.ok() &&
+        response.url().includes('/receipt/') &&
+        response.url().endsWith(`/${encodeURIComponent(member.event_id)}`)
+    );
+    await chip.click();
+    await expect(editorOf(footerOf(recipient, 'thread'))).toBeVisible();
+    await read;
+    await closeThread(recipient);
+    await expect(copyFileLink(row, 'notes.txt')).toBeVisible();
+    await expect(chip).toHaveCount(0);
+  } finally {
+    await recipient.close();
+  }
 });
 
 test('the thread minimap scrubs to one stop for a complete attachment send', async ({ page }) => {
@@ -360,6 +443,13 @@ test('Classic keeps grouped caption editing and falls back to separate rows afte
     event_id: caption.event_id,
   });
   await expect(row.locator('[data-failed-send-icon]')).toHaveCount(0);
+
+  const dialog = await openDelete(page, row, 'Delete first attachment');
+  await expect(dialog).toContainText(
+    'Only the first attachment (agenda.txt) will be deleted. The rest of the message will remain.'
+  );
+  await dialog.screenshot({ path: test.info().outputPath('delete-first-attachment.png') });
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await redactEvent(
     HOMESERVER,

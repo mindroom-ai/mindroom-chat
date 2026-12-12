@@ -1454,6 +1454,10 @@
       "forward": "Vooruit"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Eerste bijlage verwijderen",
+        "deleteFirstAttachmentDescription": "Alleen de eerste bijlage ({{filename}}) wordt verwijderd. De rest van het bericht blijft staan. Dit kan niet ongedaan worden gemaakt."
+      },
       "mindroomMessage": {
         "copySection": "Kopiëren",
         "copyAndForkSection": "Kopiëren & afsplitsen"

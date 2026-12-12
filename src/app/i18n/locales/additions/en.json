@@ -1454,6 +1454,10 @@
       "forward": "Forward"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Delete first attachment",
+        "deleteFirstAttachmentDescription": "Only the first attachment ({{filename}}) will be deleted. The rest of the message will remain. This can’t be undone."
+      },
       "mindroomMessage": {
         "copySection": "Copy",
         "copyAndForkSection": "Copy & Fork"

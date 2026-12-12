@@ -1429,6 +1429,10 @@
       "forward": "前進"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "刪除第一個附件",
+        "deleteFirstAttachmentDescription": "只會刪除第一個附件（{{filename}}）。訊息的其餘部分將保留。此操作無法復原。"
+      },
       "mindroomMessage": {
         "copySection": "複製",
         "copyAndForkSection": "複製與分支"

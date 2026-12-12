@@ -1479,6 +1479,10 @@
       "forward": "Avanti"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Elimina il primo allegato",
+        "deleteFirstAttachmentDescription": "Verrà eliminato solo il primo allegato ({{filename}}). Il resto del messaggio rimarrà. Questa azione è irreversibile."
+      },
       "mindroomMessage": {
         "copySection": "Copia",
         "copyAndForkSection": "Copia e dirama"

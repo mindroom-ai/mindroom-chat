@@ -1429,6 +1429,10 @@
       "forward": "Maju"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Hapus lampiran pertama",
+        "deleteFirstAttachmentDescription": "Hanya lampiran pertama ({{filename}}) yang akan dihapus. Bagian lain dari pesan akan tetap ada. Tindakan ini tidak dapat dibatalkan."
+      },
       "mindroomMessage": {
         "copySection": "Salin",
         "copyAndForkSection": "Salin & Cabangkan"

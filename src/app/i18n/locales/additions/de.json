@@ -1454,6 +1454,10 @@
       "forward": "Vorwärts"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Ersten Anhang löschen",
+        "deleteFirstAttachmentDescription": "Nur der erste Anhang ({{filename}}) wird gelöscht. Der Rest der Nachricht bleibt erhalten. Das lässt sich nicht rückgängig machen."
+      },
       "mindroomMessage": {
         "copySection": "Kopieren",
         "copyAndForkSection": "Kopieren & Abzweigen"

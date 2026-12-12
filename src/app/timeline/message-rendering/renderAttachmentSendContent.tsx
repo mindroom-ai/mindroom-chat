@@ -181,5 +181,5 @@ export const renderAttachmentSendContent = ({
       )}
     </div>
   );
-  return { node, caption };
+  return { node, caption, firstAttachmentName: readFileName(members[0]!.content) ?? null };
 };

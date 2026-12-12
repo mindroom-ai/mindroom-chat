@@ -33,7 +33,7 @@ import {
   type IconSrc,
   type RectCords,
 } from 'folds';
-import { PopOut } from '../ui/directional';
+import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
@@ -424,7 +424,12 @@ type EventActionItemProps = {
 };
 
 /** "Delete": redacts the message after a confirmation, with an optional reason. */
-function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
+function MessageDeleteItem({
+  room,
+  mEvent,
+  onClose,
+  firstAttachmentName,
+}: EventActionItemProps & { firstAttachmentName?: string | null }) {
   const mx = useMatrixClient();
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -460,10 +465,22 @@ function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
       />
       {open && (
         <MessageActionDialog
-          title={t('mindroomUi.messages.messageModerationActions.deleteMessage')}
-          description={t(
-            'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
-          )}
+          title={
+            firstAttachmentName === undefined
+              ? t('mindroomUi.messages.messageModerationActions.deleteMessage')
+              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachment')
+          }
+          description={
+            firstAttachmentName === undefined
+              ? t(
+                  'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
+                )
+              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachmentDescription', {
+                  filename: firstAttachmentName?.trim()
+                    ? revealDirectionControls(firstAttachmentName)
+                    : t('sharedUi.msgTypeRenderers.unnamedFile'),
+                })
+          }
           reasonLabel={`${t('mindroomUi.messages.messageModerationActions.reason')} ${t(
             'mindroomUi.messages.messageModerationActions.optional'
           )}`}
@@ -564,6 +581,8 @@ type MessageAppearance = {
   groupedEventIds?: readonly string[];
   /** Events whose live status belongs under this row without changing its action target. */
   midTurnStatusEventIds?: readonly string[];
+  /** The name of the grouped send's anchor attachment, or null when it has no name. */
+  firstAttachmentName?: string | null;
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
@@ -612,6 +631,7 @@ type MessageMenuContentProps = Pick<
   | 'room'
   | 'mEvent'
   | 'canDelete'
+  | 'firstAttachmentName'
   | 'canPinEvent'
   | 'canSendReaction'
   | 'canReplyInThread'
@@ -824,7 +844,13 @@ function MessageMenuContent(props: MessageMenuContentProps) {
       id: 'critical',
       items: [
         confirmed && props.canDelete && (
-          <MessageDeleteItem key="delete" room={room} mEvent={mEvent} onClose={onClose} />
+          <MessageDeleteItem
+            key="delete"
+            room={room}
+            mEvent={mEvent}
+            onClose={onClose}
+            firstAttachmentName={props.firstAttachmentName}
+          />
         ),
         confirmed && senderId !== client.getUserId() && (
           <MessageReportItem key="report" room={room} mEvent={mEvent} onClose={onClose} />
@@ -917,6 +943,7 @@ export function Message({
   embedded,
   groupedEventIds,
   midTurnStatusEventIds,
+  firstAttachmentName,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
@@ -1370,6 +1397,7 @@ export function Message({
             canEdit={canEdit}
             canPinEvent={canPinEvent}
             canDelete={canDelete}
+            firstAttachmentName={firstAttachmentName}
             hideReadReceipts={hideReadReceipts}
             imagePackRooms={imagePackRooms}
             relations={relations}

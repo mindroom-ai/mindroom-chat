@@ -1479,6 +1479,10 @@
       "forward": "Avancer"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Supprimer la première pièce jointe",
+        "deleteFirstAttachmentDescription": "Seule la première pièce jointe ({{filename}}) sera supprimée. Le reste du message sera conservé. Cette action est irréversible."
+      },
       "mindroomMessage": {
         "copySection": "Copier",
         "copyAndForkSection": "Copier et dériver"

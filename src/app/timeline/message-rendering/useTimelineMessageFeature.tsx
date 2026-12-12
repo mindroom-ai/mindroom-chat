@@ -940,16 +940,17 @@ export const useTimelineMessageFeature = ({
       // The forks made at this message, under it in the thread they were forked from: not on the
       // parent's rows shown in a fork, where they would repeat the chip the parent's own view shows.
       const forks = readOnly ? undefined : forksByPoint.get(eventId);
-      // Room rows show the thread they start under their reactions once it has a reply; a message
-      // without one, resolved or not, shows none (Reply in Thread on its toolbar starts one). An
-      // open thread shows none, and neither does the classic view, which shows the replies.
+      // Keep the native thread reachable when unread, even if the only replies are folded parts.
+      // An unfolded send keeps its native thread link; Classic already shows the replies.
       const threadRecord = data.threadRecordMap.get(eventId);
-      // Unfolded upload children still need a link into their native thread.
-      const hasVisibleThreadReplies = attachmentSend
-        ? !!threadRecord && displayThreadReplyCount(threadRecord) > 0
-        : hasThreadReplies(threadRecord);
+      const showThreadBadge =
+        threadRecord &&
+        threadRecord.status.replyCount > 0 &&
+        (!attachmentSend ||
+          threadRecord.status.isUnread ||
+          displayThreadReplyCount(threadRecord) > 0);
       const threadBadge =
-        threadId || showThreadRepliesInRoom || !hasVisibleThreadReplies
+        threadId || showThreadRepliesInRoom || !showThreadBadge
           ? null
           : renderThreadBadge({
               eventId,
@@ -973,6 +974,7 @@ export const useTimelineMessageFeature = ({
             edit={editable && editing ? true : undefined}
             editDraft={editable && editing ? editDraft : undefined}
             inlineCaption={attachmentContent?.caption}
+            firstAttachmentName={attachmentContent?.firstAttachmentName}
             midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}
             onEditId={editable ? setEditingEventId : undefined}
             canDelete={canDelete}
