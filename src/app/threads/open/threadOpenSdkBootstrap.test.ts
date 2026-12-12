@@ -440,7 +440,6 @@ describe('runThreadOpenSdkBootstrap', () => {
     const rootFetch = new Promise<Record<string, unknown>>((resolve) => {
       resolveRootFetch = resolve;
     });
-    let room: Room;
     // The open's first page; the SDK's own initialization would page a second time.
     const paginateEventTimeline = vi.fn(async () => {
       const existingReply = new MatrixEvent({
@@ -470,7 +469,7 @@ describe('runThreadOpenSdkBootstrap', () => {
       paginateEventTimeline,
       supportsThreads: () => true,
     } as unknown as MatrixClient;
-    room = new Room('!room:example.org', client, '@alice:example.org');
+    const room = new Room('!room:example.org', client, '@alice:example.org');
     const root = new MatrixEvent({
       content: { body: 'Root', msgtype: 'm.text' },
       event_id: '$root',

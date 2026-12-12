@@ -1,5 +1,12 @@
 import { useEffect, useMemo } from 'react';
-import { createClient, Direction, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  Direction,
+  MatrixEvent,
+  RelationType,
+  Room,
+  type IEvent,
+} from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -151,16 +158,18 @@ it.each([
       sender: '@reader:example.org',
       type: 'm.room.message',
     };
-    const reply = new MatrixEvent({
+    const replyEvent: IEvent = {
       ...message,
       event_id: '$reply',
       origin_server_ts: 3,
+      unsigned: {},
       content: {
         body: 'Placeholder reply',
         msgtype: 'm.text',
         'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
       },
-    });
+    };
+    const reply = new MatrixEvent(replyEvent);
     const root = new MatrixEvent({
       ...message,
       event_id: '$root',
@@ -168,7 +177,7 @@ it.each([
       content: { body: 'Placeholder root', msgtype: 'm.text' },
       unsigned: {
         'm.relations': {
-          'm.thread': { count: failed || drains || singlePage ? 2 : 1, latest_event: reply.event },
+          'm.thread': { count: failed || drains || singlePage ? 2 : 1, latest_event: replyEvent },
         },
       },
     });
@@ -197,12 +206,12 @@ it.each([
     if (singlePage) {
       relations.mockResolvedValue({
         chunk: [
-          reply.event,
+          replyEvent,
           {
-            ...reply.event,
+            ...replyEvent,
             event_id: '$older',
             origin_server_ts: 2,
-            content: { ...reply.event.content, body: 'Older reply' },
+            content: { ...replyEvent.content, body: 'Older reply' },
           },
         ],
       });
