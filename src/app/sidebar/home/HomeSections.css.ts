@@ -50,6 +50,8 @@ export const HomeTabs = style([Segments, { marginBlock: config.space.S100 }]);
 
 export const HomeTab = style([
   Segment,
+  // Half the gaps between tabs and to the adjacent rows, without growing the sticky chrome.
+  touchTarget(toRem(1), '', { blockReach: toRem(5) }),
   {
     flex: '1 1 0',
     minInlineSize: 0,

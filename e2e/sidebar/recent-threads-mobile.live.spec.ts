@@ -27,6 +27,9 @@ import {
 
 const RUN = Date.now().toString(36);
 const PASSWORD = 'live-threads-spec';
+const SPACE_NAME = 'Planning Board';
+
+const textFits = (node: Element) => node.scrollWidth <= node.clientWidth;
 
 type ViewportFixture = {
   height: number;
@@ -292,7 +295,7 @@ const prepareThreadFixtures = async (threadCount: number, label: string) => {
   }
 
   const spaceId = await createPrivateSpace(homeserver, session.accessToken, {
-    name: `ISSUE-073 Space ${stamp}`,
+    name: SPACE_NAME,
     topic: 'Regression fixture for persistent Recently Opened placement.',
   });
   const subspace = await createPrivateSpace(homeserver, session.accessToken, {
@@ -410,6 +413,10 @@ test.describe('persistent thread navigation', () => {
       await expect(roomsCategory).toBeVisible();
       await expect(liveToggle).toHaveText('Live threads');
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'true');
+      if (viewport.label === 'desktop') {
+        const title = liveToggle.getByText('Live threads', { exact: true });
+        await expect.poll(() => title.evaluate(textFits), 'Live title is not clipped').toBe(true);
+      }
       await waitForThreadEntries(page, fixtures);
       expect(
         await roomsCategory.evaluate((rooms) => {
@@ -522,6 +529,12 @@ test.describe('persistent thread navigation', () => {
 
       await page.goto(`/${encodeURIComponent(spaceId)}/`);
       await waitForLoggedInShell(page);
+      if (viewport.label === 'desktop') {
+        const title = page
+          .getByRole('navigation', { name: SPACE_NAME, exact: true })
+          .getByTitle(SPACE_NAME);
+        await expect.poll(() => title.evaluate(textFits), 'Space title is not clipped').toBe(true);
+      }
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
       const outsideLink = dock(page).getByRole('link', {
         name: `${threadCount - 1} ${threadCount === 2 ? 'needs' : 'need'} you elsewhere`,

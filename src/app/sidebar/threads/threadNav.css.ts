@@ -2,6 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { transition } from '../../ui/styles/transition';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
+import { touchTarget } from '../../ui/styles/touchTarget';
 
 const compactHeader = '(max-width: 13rem)';
 
@@ -9,21 +10,22 @@ export const CategoryHeader = style({ containerType: 'inline-size' });
 export const CategoryToggle = style({ minInlineSize: 0, whiteSpace: 'nowrap' });
 export const HeaderControls = style([Segments, { flexShrink: 0 }]);
 
-// Narrow sidebars keep both controls reachable. When there is room, show their labels on touch too.
+// Use the gap to the first thread row without increasing the dock header's height.
 export const HeaderToggle = style([
   Segment,
-  {
-    display: 'flex',
-    alignItems: 'center',
-    columnGap: config.space.S100,
-    '@container': {
-      [compactHeader]: { columnGap: 0 },
-    },
-  },
+  touchTarget(toRem(1), '', { blockReach: toRem(2) }),
+  { display: 'flex', alignItems: 'center', whiteSpace: 'nowrap' },
 ]);
 
+// At normal widths, labels alone leave room for the dock title. Icons are the narrow fallback.
+export const HeaderToggleIcon = style({
+  display: 'none',
+  '@container': {
+    [compactHeader]: { display: 'block' },
+  },
+});
+
 export const HeaderToggleLabel = style({
-  whiteSpace: 'nowrap',
   '@container': {
     [compactHeader]: { display: 'none' },
   },

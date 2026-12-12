@@ -60,7 +60,7 @@ function HeaderToggle({
         aria-pressed={pressed}
         onClick={onClick}
       >
-        <Icon size="50" src={icon} aria-hidden />
+        <Icon className={css.HeaderToggleIcon} size="50" src={icon} aria-hidden />
         <span className={css.HeaderToggleLabel} aria-hidden>
           {label}
         </span>

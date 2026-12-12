@@ -25,7 +25,6 @@ import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { MenuGroup } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
-import { PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import {
   SpaceAddMenuEntries,
   SpaceMenuGroups,
@@ -61,6 +60,7 @@ import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { TopNavCategory } from '../home/HomeSections.css';
+import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
 
 /** Servers to join through, from `?via=` (app links) or `?viaServers=` (app routes). */
@@ -173,8 +173,8 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   });
   const [parent, ...otherParents] = parents;
   return (
-    <PageNavHeader>
-      <Box gap="300" grow="Yes" alignItems="Center">
+    <PageNavHeader className={spaceHeaderCss.SpaceHeader}>
+      <Box gap="100" grow="Yes" alignItems="Center">
         {parent ? (
           <ParentSpaceBack parent={parent} others={otherParents} />
         ) : (
@@ -185,7 +185,7 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
         )}
         <Box grow="Yes">
           {/* Not a heading: the lobby's hero names the space as its h2 (page-header-glass). */}
-          <Text truncate size="H4" {...ownDirectionLine}>
+          <Text truncate size="H5" title={name} {...ownDirectionLine}>
             {name}
           </Text>
         </Box>
@@ -196,14 +196,14 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
             hasSavedOrder={sort.hasSavedOrder}
             onModeChange={sort.setMode}
             onShowTimesChange={sort.setShowTimes}
-            buttonClassName={PairedTouchTarget}
+            buttonClassName={spaceHeaderCss.SpaceHeaderAction}
           />
           {permissions.canAdd && (
             <NavOptionsMenu
               icon={Icons.Plus}
               label={t('featureUi.spaceNav.addToSpace', { name })}
               width={220}
-              buttonClassName={PairedTouchTarget}
+              buttonClassName={spaceHeaderCss.SpaceHeaderAction}
             >
               {(close) => (
                 <MenuGroup>
@@ -220,7 +220,7 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
           <NavOptionsMenu
             label={t('featureUi.spaceNav.options')}
             width={220}
-            buttonClassName={PairedTouchTarget}
+            buttonClassName={spaceHeaderCss.SpaceHeaderAction}
           >
             {(close) => (
               <SpaceMenuGroups
