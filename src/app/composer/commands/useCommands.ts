@@ -16,6 +16,7 @@ import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
 import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 import { usage } from './commandRefusal';
+import { pollComposerStrings } from '../polls/strings';
 import type { CommandMenuItem, CommandSource } from './CommandAutocomplete';
 
 /**
@@ -211,7 +212,8 @@ export const buildDesktopCommandOverride = (
 export const useCommands = (
   room: Room,
   mindroomCommands: readonly AgentCommandItem[],
-  threadId?: string
+  threadId?: string,
+  onCreatePoll?: (initialQuestion: string) => void
 ): Record<string, SlashCommand> => {
   const client = useMatrixClient();
   const store = useStore();
@@ -241,6 +243,15 @@ export const useCommands = (
       }
     );
     const commands: Record<string, SlashCommand> = Object.fromEntries(entries);
+    if (onCreatePoll) {
+      commands.poll = {
+        name: 'poll',
+        source: 'app',
+        description: pollComposerStrings.commandDescription,
+        run: async (args) => onCreatePoll(args.trim()),
+        inThread: true,
+      };
+    }
     pluginCommands.forEach(({ name, description, run }) => {
       if (!Object.hasOwn(commands, name)) {
         commands[name] = {
@@ -281,6 +292,7 @@ export const useCommands = (
     leaveRoom,
     mindroomCommands,
     navigateRoom,
+    onCreatePoll,
     pluginCommands,
     room,
     store,

@@ -5,6 +5,7 @@ import React, {
   RefObject,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useLayoutEffect,
   useRef,
@@ -44,6 +45,7 @@ import {
   getVideoMsgContent,
 } from '../matrix/send/msgContent';
 import { AgentCommandAutocomplete, CommandAutocomplete } from './commands/CommandAutocomplete';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { useCommands } from './commands/useCommands';
 import { useComposingCheck } from '../lib/hooks/useComposingCheck';
 import { useImagePackRooms } from '../emoji/useImagePackRooms';
@@ -77,6 +79,8 @@ import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSend
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerFormattingToolbar } from './ComposerFormattingToolbar';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
+import { CreatePollDialog } from './polls/CreatePollDialog';
+import { pollComposerStrings } from './polls/strings';
 import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -362,6 +366,16 @@ export function RoomInput({
   if (conversationHidden && autocompleteQuery) setAutocompleteQuery(undefined);
   const [boardTab, setBoardTab] = useState<EmojiBoardTab>('Emoji');
   const [formattingOpen, setFormattingOpen] = useState(false);
+  const [pollRequest, setPollRequest] = useState<{
+    destination: string;
+    initialQuestion: string;
+  } | null>(null);
+  const pollDestination = `${roomId}:${threadId ?? 'room'}:${threadingEnabled}:${replyDraft?.eventId ?? ''}`;
+  const openPollEditor = useCallback(
+    (initialQuestion = '') => setPollRequest({ destination: pollDestination, initialQuestion }),
+    [pollDestination]
+  );
+  useEffect(() => setPollRequest(null), [pollDestination]);
   // A phone row keeps voice and Send beside the text; Attach, Formatting and Emoji move into a
   // "More actions" menu, so the text gets their width.
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -397,7 +411,20 @@ export function RoomInput({
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   const mindroomCommands = useRoomMindroomCommands(room, { paused: pauseModelDiscovery });
-  const commands = useCommands(room, mindroomCommands, threadingEnabled ? threadId : undefined);
+  const replyThread =
+    replyDraft?.relation?.rel_type === 'm.thread' ? replyDraft.relation.event_id : undefined;
+  const pollAllowed =
+    !ask &&
+    !forkFrom &&
+    !waitingForRoot &&
+    (!threadId || isConfirmedMatrixEventId(threadId)) &&
+    (!replyThread || isConfirmedMatrixEventId(replyThread));
+  const commands = useCommands(
+    room,
+    mindroomCommands,
+    threadingEnabled ? threadId : undefined,
+    pollAllowed ? openPollEditor : undefined
+  );
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
   const [commandProblem, setCommandProblem] = useState<
@@ -1259,6 +1286,18 @@ export function RoomInput({
       // Only a press on the expanded composer holds it open (`isComposerExpanded`).
       onPointerDown={phone && expanded ? focus.onPointerDown : undefined}
     >
+      {pollRequest?.destination === pollDestination && pollAllowed && (
+        <CreatePollDialog
+          room={room}
+          roomId={roomId}
+          threadId={threadId}
+          threadingEnabled={threadingEnabled}
+          replyDraft={replyDraft}
+          initialQuestion={pollRequest.initialQuestion}
+          onRoomMessageSent={onRoomMessageSent}
+          onClose={() => setPollRequest(null)}
+        />
+      )}
       {autocomplete}
       {pendingUpload && pendingThread?.selected !== pendingUpload && (
         <PendingSubmissionPane pending={pendingUpload} />
@@ -1376,6 +1415,7 @@ export function RoomInput({
                 onAttachAppLogs={attachments.attachAppLogs}
                 onToggleFormatting={toggleFormatting}
                 onEmoji={(anchor) => openBoard('Emoji', anchor)}
+                onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
                 voiceAction={
                   dictation.available && !forkFrom && !showPhoneEmptyVoice
                     ? {
@@ -1398,6 +1438,13 @@ export function RoomInput({
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
               />
+              {pollAllowed && (
+                <ComposerIconButton
+                  label={pollComposerStrings.createButton}
+                  icon={Icons.PlusCircle}
+                  onPress={() => openPollEditor()}
+                />
+              )}
               {/* A fork draft records no voice: one would start a thread, not the fork. */}
               {!forkFrom && voice.microphone}
               <ComposerIconButton
