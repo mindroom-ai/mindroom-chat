@@ -3,11 +3,15 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { MatrixEvent, MatrixEventEvent, Room, type IEvent, type Thread } from 'matrix-js-sdk';
 import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
 import { ForwardMessageDialog } from './ForwardMessageDialog';
 import { sendForward } from './sendForward';
 
+vi.mock('../../event-store/threads/roomThreadList', () => ({
+  loadRoomThreads: vi.fn(() => new Promise<void>(() => undefined)),
+}));
 vi.mock('../../matrix/state/archivedRooms', async () => {
   const { atom } = await import('jotai');
   return { navigationRoomsAtom: atom(['!plain', '!encrypted']) };
@@ -21,6 +25,7 @@ vi.unmock('../../ui/glass/GlassPrimitives');
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.mocked(loadRoomThreads).mockClear();
   vi.mocked(sendForward).mockReset();
 });
 
@@ -30,6 +35,15 @@ function setup(encrypted = false, liveEvent?: MatrixEvent) {
   const targets = ['!plain', '!encrypted'].map((id, index) => {
     const target = new Room(id, mx, viewerId);
     target.name = index === 0 ? 'Plain room' : 'Secure chat';
+    target.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: id,
+        type: 'm.room.create',
+        state_key: '',
+        sender: viewerId,
+        content: { room_version: '11' },
+      }),
+    ]);
     vi.spyOn(target, 'getMyMembership').mockReturnValue('join');
     vi.spyOn(target, 'hasEncryptionStateEvent').mockReturnValue(index === 1);
     return target;
@@ -48,12 +62,12 @@ function setup(encrypted = false, liveEvent?: MatrixEvent) {
   const event = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Forward me' } });
   if (liveEvent) vi.spyOn(room, 'findEventById').mockReturnValue(liveEvent);
   const onClose = vi.fn();
-  render(
+  const { unmount } = render(
     <MatrixClientProvider value={mx}>
       <ForwardMessageDialog event={event} room={room} onClose={onClose} />
     </MatrixClientProvider>
   );
-  return { mx, event, onClose };
+  return { mx, event, onClose, unmount };
 }
 
 it('explains why encrypted text cannot be sent even after selecting an encrypted room', () => {
@@ -94,6 +108,40 @@ it('requires a new selection when search hides the selected room and thread', ()
   fireEvent.click(secureChat());
   expect(threadPicker().value).toBe('');
   expect(send.disabled).toBe(false);
+});
+
+it('lists threads as a cold destination loads and stops loading when it is left', () => {
+  const { mx, unmount } = setup();
+  const target = mx.getRoom('!plain')!;
+  const getThreads = vi.spyOn(target, 'getThreads');
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  const picker = within(screen.getByRole('combobox', { name: 'Send to' }));
+  expect(picker.getAllByRole('option')).toHaveLength(1);
+  expect(loadRoomThreads).toHaveBeenCalledExactlyOnceWith(
+    target,
+    expect.any(Function),
+    expect.any(AbortSignal)
+  );
+  const [, onProgress, signal] = vi.mocked(loadRoomThreads).mock.calls[0]!;
+  expect(signal?.aborted).toBe(false);
+  getThreads.mockReturnValue([
+    {
+      id: '$older',
+      rootEvent: makeUiEvent({}, { event_id: '$older', room_id: target.roomId }),
+    } as unknown as Thread,
+  ]);
+  act(() => onProgress?.());
+  expect(picker.getAllByRole<HTMLOptionElement>('option').map(({ value }) => value)).toEqual([
+    '',
+    '$older',
+  ]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
+  expect(signal?.aborted).toBe(true);
+  const [, , nextSignal] = vi.mocked(loadRoomThreads).mock.calls[1]!;
+  expect(nextSignal?.aborted).toBe(false);
+  unmount();
+  expect(nextSignal?.aborted).toBe(true);
 });
 
 it('filters destinations, offers room timeline by default, and presents errors without closing', async () => {

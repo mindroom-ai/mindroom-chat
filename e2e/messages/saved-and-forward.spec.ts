@@ -82,6 +82,15 @@ async function fixture(page: Page, run: string, withDestinations = false) {
           rootBody: targetThreadBody,
           replyBody: 'Destination existing reply',
         });
+        // Keep the destination thread out of both sync and the background /threads page (30 roots).
+        await Promise.all(
+          Array.from({ length: 30 }, (_, index) =>
+            sendThreadInRoom(HOMESERVER, peer.accessToken, target, {
+              rootBody: `Newer project ${index + 1}`,
+              replyBody: 'Project update',
+            })
+          )
+        );
         return { target, direct, thread };
       })()
     : undefined;
@@ -188,12 +197,10 @@ test('saves privately, opens exact messages and threads from Activity, and remov
     });
 });
 
-test('forwards one clean event to a room, a DM, and a destination thread', async ({ page }) => {
+test('forwards cleanly to a cold room thread, a room timeline, and a DM', async ({ page }) => {
   test.setTimeout(150_000);
   const { room, root, reply, peer, targets } = await fixture(page, 'forward', true);
   const { target, direct, thread } = targets!;
-  await page.goto(pathFor(target, thread.rootId, thread.replyId));
-  await expect(rowFor(page, thread.replyId)).toBeVisible({ timeout: 30_000 });
   await page.goto(pathFor(room, root, reply));
   const message = rowFor(page, reply);
   await expect(message).toContainText(REPLY, { timeout: 30_000 });
@@ -215,7 +222,10 @@ test('forwards one clean event to a room, a DM, and a destination thread', async
     ).toHaveAttribute('aria-pressed', 'true');
     const picker = dialog.getByRole('combobox', { name: 'Send to' });
     await expect(picker).toHaveValue('');
-    if (threadId) await picker.selectOption(threadId);
+    if (threadId) {
+      await expect(picker.locator(`option[value="${threadId}"]`)).toBeAttached({ timeout: 30_000 });
+      await picker.selectOption(threadId);
+    }
     if (note) await dialog.getByRole('textbox', { name: 'Add a note (optional)' }).fill(note);
     const received = page.waitForResponse(
       (res) =>
@@ -249,7 +259,7 @@ test('forwards one clean event to a room, a DM, and a destination thread', async
       }),
     });
   };
+  await forward(target, /Warehouse projects/, 'Rooms', thread.rootId);
   await forward(target, /Warehouse projects/, 'Rooms', undefined, 'Delivery & dispatch');
   await forward(direct, /Dispatch colleague/, 'Direct messages');
-  await forward(target, /Warehouse projects/, 'Rooms', thread.rootId);
 });

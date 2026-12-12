@@ -5,6 +5,7 @@ import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { UserAvatar } from '../../avatars/UserAvatar';
+import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -138,10 +139,22 @@ export function ForwardMessageDialog({
     setError(undefined);
   };
   if (roomId && !selected) selectRoom();
-  const threads = useMemo(
-    () => (selected ? getForwardThreads(selected.room) : undefined),
-    [selected]
-  );
+  const [threadRevision, setThreadRevision] = useState(0);
+  useEffect(() => {
+    if (!selected?.room || selected.blockedReason) return undefined;
+    const controller = new AbortController();
+    const refresh = () => {
+      if (!controller.signal.aborted) setThreadRevision((value) => value + 1);
+    };
+    void loadRoomThreads(selected.room, refresh, controller.signal)
+      .then(refresh)
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [selected?.room, selected?.blockedReason]);
+  const threads = useMemo(() => {
+    void threadRevision;
+    return selected ? getForwardThreads(selected.room) : undefined;
+  }, [selected, threadRevision]);
   const unavailableThread = !!threadId && !threads?.some(({ id }) => id === threadId);
   const sendTarget =
     !warning && !unavailableThread && selected && !selected.blockedReason ? selected : undefined;
