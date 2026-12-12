@@ -2937,8 +2937,6 @@
       "outsideTitle": "दूसरी जगह आपकी ज़रूरत है",
       "outsideSpace": "{{spaceName}} के बाहर",
       "outsideEmpty": "दूसरी जगह किसी थ्रेड को आपकी ज़रूरत नहीं है।",
-      "outside_one": "दूसरी जगह आपकी ज़रूरत: {{count}}",
-      "outside_other": "दूसरी जगह आपकी ज़रूरत: {{count}}",
       "tools": "टूल",
       "toolsRunning_one": "{{count}} चल रहा है",
       "toolsRunning_other": "{{count}} चल रहे हैं",

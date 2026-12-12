@@ -585,12 +585,12 @@ describe('LiveThreadsDock', () => {
     render(categoryTree(makeClosedNavCategoriesAtom(USER_ID), focused));
     const list = screen.getByTestId('thread-nav-list');
     expect(within(list).queryByRole('link')).toBeNull();
-    expect(screen.getByRole('link', { name: '60 need you elsewhere' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Needs you elsewhere 60' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Live threads' }));
     expect(screen.getByText('Needs you: 1 · Working: 0')).toBeTruthy();
     expect(screen.queryByTestId('thread-nav-list')).toBeNull();
     actDom(() => update(1));
-    const elsewhere = screen.getByRole('link', { name: '1 needs you elsewhere' });
+    const elsewhere = screen.getByRole('link', { name: 'Needs you elsewhere 1' });
     fireEvent.click(elsewhere);
     expect(decodeURIComponent(screen.getByTestId('location').textContent ?? '')).toBe(
       '/!space:example.org/threads?needsYouOutside=1'

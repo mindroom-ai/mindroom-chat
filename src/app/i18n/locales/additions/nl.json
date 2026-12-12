@@ -2937,8 +2937,6 @@
       "outsideTitle": "Elders nodig",
       "outsideSpace": "Buiten {{spaceName}}",
       "outsideEmpty": "Elders heeft geen thread je nodig.",
-      "outside_one": "Je bent elders {{count}}× nodig",
-      "outside_other": "Je bent elders {{count}}× nodig",
       "tools": "Gereedschappen",
       "toolsRunning_one": "{{count}} actief",
       "toolsRunning_other": "{{count}} actief",

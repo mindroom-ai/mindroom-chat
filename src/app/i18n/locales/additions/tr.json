@@ -2937,8 +2937,6 @@
       "outsideTitle": "Başka yerlerde sizi bekleyenler",
       "outsideSpace": "{{spaceName}} dışında",
       "outsideEmpty": "Başka yerlerde sizi bekleyen ileti dizisi yok.",
-      "outside_one": "Başka yerlerde sizi bekleyen: {{count}}",
-      "outside_other": "Başka yerlerde sizi bekleyen: {{count}}",
       "tools": "Araçlar",
       "toolsRunning_one": "{{count}} çalışıyor",
       "toolsRunning_other": "{{count}} çalışıyor",

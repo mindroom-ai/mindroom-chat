@@ -2831,7 +2831,6 @@
       "outsideTitle": "其他位置待你处理",
       "outsideSpace": "{{spaceName}} 之外",
       "outsideEmpty": "其他位置没有待你处理的话题。",
-      "outside_other": "其他位置有 {{count}} 个待你处理",
       "tools": "工具",
       "toolsRunning_other": "{{count}} 个运行中",
       "toolsRunningNamed_other": "{{count}} 个运行中：{{names}}",

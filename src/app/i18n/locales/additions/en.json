@@ -2937,8 +2937,6 @@
       "outsideTitle": "Needs you elsewhere",
       "outsideSpace": "Outside {{spaceName}}",
       "outsideEmpty": "No threads need you elsewhere.",
-      "outside_one": "{{count}} needs you elsewhere",
-      "outside_other": "{{count}} need you elsewhere",
       "tools": "Tools",
       "toolsRunning_one": "{{count}} running",
       "toolsRunning_other": "{{count}} running",

@@ -2831,7 +2831,6 @@
       "outsideTitle": "他の場所で対応待ち",
       "outsideSpace": "{{spaceName}} の外",
       "outsideEmpty": "他の場所に対応待ちのスレッドはありません。",
-      "outside_other": "他の場所で {{count}} 件が対応待ち",
       "tools": "ツール",
       "toolsRunning_other": "{{count}} 件実行中",
       "toolsRunningNamed_other": "{{count}} 件実行中: {{names}}",

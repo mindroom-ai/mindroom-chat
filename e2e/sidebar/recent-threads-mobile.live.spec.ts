@@ -323,7 +323,10 @@ test.describe('persistent thread navigation', () => {
     const panel = page.getByTestId('resizable-page-nav');
     await panel.locator('[role="separator"][aria-orientation="vertical"]').press('Home');
     await expect(panel).toHaveCSS('width', '200px');
-    const outside = dock(page).getByRole('link', { name: 'Precisa de você em outro lugar: 1' });
+    const outside = dock(page).getByRole('link', {
+      name: 'Precisam de você em outros lugares 1',
+      exact: true,
+    });
     const digitIsHittable = await outside.getByText(/1$/).evaluate((label) => {
       const text = label.lastChild!;
       const end = text.textContent!.length;
@@ -412,7 +415,7 @@ test.describe('persistent thread navigation', () => {
       const nav = page.getByRole('navigation', { name: SPACE_NAME, exact: true });
       const live = getThreadButton(page, fixtures[0]!.rootBody);
       const room = nav.getByRole('link', { name: /^ISSUE-073 1 / });
-      const outside = dock(page).getByRole('link', { name: '1 needs you elsewhere' });
+      const outside = dock(page).getByRole('link', { name: 'Needs you elsewhere 1', exact: true });
       const key = getRecentlyOpenedPanelHeightStoreKey(session.userId);
       const sizes = [
         { height: DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
@@ -616,7 +619,8 @@ test.describe('persistent thread navigation', () => {
       }
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
       const outsideLink = dock(page).getByRole('link', {
-        name: `${threadCount - 1} ${threadCount === 2 ? 'needs' : 'need'} you elsewhere`,
+        name: `Needs you elsewhere ${threadCount - 1}`,
+        exact: true,
       });
       await expect(outsideLink).toBeInViewport();
       await expectHistory();

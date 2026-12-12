@@ -2831,7 +2831,6 @@
       "outsideTitle": "Membutuhkan Anda di tempat lain",
       "outsideSpace": "Di luar {{spaceName}}",
       "outsideEmpty": "Tidak ada utas yang membutuhkan Anda di tempat lain.",
-      "outside_other": "{{count}} membutuhkan Anda di tempat lain",
       "tools": "Alat",
       "toolsRunning_other": "{{count}} berjalan",
       "toolsRunningNamed_other": "{{count}} berjalan: {{names}}",

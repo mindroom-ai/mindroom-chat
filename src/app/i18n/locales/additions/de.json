@@ -2937,8 +2937,6 @@
       "outsideTitle": "Anderswo gefragt",
       "outsideSpace": "Außerhalb von {{spaceName}}",
       "outsideEmpty": "Anderswo braucht dich kein Thread.",
-      "outside_one": "{{count}} wartet anderswo auf dich",
-      "outside_other": "{{count}} warten anderswo auf dich",
       "tools": "Werkzeuge",
       "toolsRunning_one": "{{count}} läuft",
       "toolsRunning_other": "{{count}} laufen",

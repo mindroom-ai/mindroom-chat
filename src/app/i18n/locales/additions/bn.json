@@ -2937,8 +2937,6 @@
       "outsideTitle": "অন্যত্র আপনাকে দরকার",
       "outsideSpace": "{{spaceName}}-এর বাইরে",
       "outsideEmpty": "অন্যত্র কোনো থ্রেডে আপনাকে দরকার নেই।",
-      "outside_one": "অন্যত্র {{count}}টিতে আপনাকে দরকার",
-      "outside_other": "অন্যত্র {{count}}টিতে আপনাকে দরকার",
       "tools": "টুল",
       "toolsRunning_one": "{{count}}টি চলছে",
       "toolsRunning_other": "{{count}}টি চলছে",

@@ -2831,7 +2831,6 @@
       "outsideTitle": "다른 곳에서 응답 필요",
       "outsideSpace": "{{spaceName}} 외부",
       "outsideEmpty": "다른 곳에 응답이 필요한 스레드가 없습니다.",
-      "outside_other": "다른 곳에서 {{count}}개 응답 필요",
       "tools": "도구",
       "toolsRunning_other": "{{count}}개 실행 중",
       "toolsRunningNamed_other": "{{count}}개 실행 중: {{names}}",
