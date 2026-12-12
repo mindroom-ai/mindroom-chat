@@ -502,7 +502,7 @@ test.describe('persistent thread navigation', () => {
         await expect(liveList).toHaveCount(0);
         await expect(outsideLink).toBeInViewport();
         await outsideLink.click();
-        await expect(page).toHaveURL(/\/threads\?needsYouOutside=1/);
+        await expect(page).toHaveURL(/\/threads\/?\?needsYouOutside=1/);
         const main = page.getByRole('main');
         await expect(main.getByRole('heading', { name: 'Needs you elsewhere' })).toBeVisible();
         for (const fixture of fixtures.slice(1)) {

@@ -1,14 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import { activeAccountButtonNamePattern } from '../helpers/auth';
 import { buildLoginPath } from '../env';
-import { createPrivateRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { createPrivateRoom, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
+  registerDisposableUser,
 } from '../helpers/disposableAccounts';
 
-// The sidebar's Threads section lists a room's threads after sign-in and after a reload without
+// The Live dock lists active threads after sign-in and after a reload without
 // the room being opened, even when newer room messages pushed every thread event out of the sync
 // window. The client then knows those threads only from the room's thread list, which it fetches
 // for every joined room once the first sync has caught up.
@@ -16,14 +17,6 @@ import {
 const PASSWORD = 'sidebar-threads-password';
 /** More room messages than one /sync brings per room (STARTUP_SYNC_TIMELINE_LIMIT is 20). */
 const NEWER_ROOM_MESSAGES = 25;
-
-const register = async (username: string): Promise<string> => {
-  const body = await matrixFetch<{ access_token: string }>(HOMESERVER, '/register', {
-    method: 'POST',
-    body: JSON.stringify({ username, password: PASSWORD, auth: { type: 'm.login.dummy' } }),
-  });
-  return body.access_token;
-};
 
 const inThread = (rootId: string, body: string) => ({
   msgtype: 'm.text',
@@ -49,7 +42,7 @@ const signIn = async (page: Page, username: string) => {
   });
 };
 
-test('the sidebar lists quiet threads after sign-in and a reload without opening their room', async ({
+test('startup finds Live and resolved threads without opening their room', async ({
   page,
 }) => {
   test.setTimeout(360_000);
@@ -59,19 +52,25 @@ test('the sidebar lists quiet threads after sign-in and a reload without opening
   );
 
   const username = `sidebar_threads_${Date.now().toString(36)}`;
-  const token = await register(username);
+  const { accessToken: token, userId } = await registerDisposableUser(username, PASSWORD);
   const roomId = await createPrivateRoom(HOMESERVER, token, {
     name: 'Quiet Threads',
     topic: 'Threads older than the sync window',
   });
   const send = (content: Record<string, unknown>) =>
     sendRoomMessage(HOMESERVER, token, roomId, content, 'sidebar-threads');
-  const titles = ['Vendor contract renewal', 'Office move checklist'];
-  for (const title of titles) {
+  const activeTitle = 'Vendor contract renewal';
+  const resolvedTitle = 'Office move checklist';
+  for (const title of [activeTitle, resolvedTitle]) {
     // eslint-disable-next-line no-await-in-loop
     const rootId = await send({ msgtype: 'm.text', body: title });
     // eslint-disable-next-line no-await-in-loop
     await send(inThread(rootId, `First reply to ${title}`));
+    if (title === resolvedTitle) {
+      // eslint-disable-next-line no-await-in-loop
+      await sendStateEvent(HOMESERVER, token, roomId, 'com.mindroom.thread.tags',
+        JSON.stringify([rootId, 'resolved']), { set_by: userId, set_at: new Date().toISOString() });
+    }
   }
   for (let index = 0; index < NEWER_ROOM_MESSAGES; index += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -80,12 +79,8 @@ test('the sidebar lists quiet threads after sign-in and a reload without opening
 
   const threadsSection = page.getByTestId('thread-nav-category');
   const expectListed = async () => {
-    for (const title of titles) {
-      // eslint-disable-next-line no-await-in-loop
-      await expect(threadsSection.getByText(title, { exact: true })).toBeVisible({
-        timeout: 90_000,
-      });
-    }
+    await expect(threadsSection.getByText(activeTitle, { exact: true })).toBeVisible({ timeout: 90_000 });
+    await expect(threadsSection.getByText(resolvedTitle, { exact: true })).toHaveCount(0);
   };
 
   await signIn(page, username);
@@ -100,4 +95,8 @@ test('the sidebar lists quiet threads after sign-in and a reload without opening
   await expectListed();
   // The room itself was never opened.
   expect(new URL(page.url()).pathname).toBe('/home/');
+  await page.getByRole('navigation', { name: 'Home', exact: true }).getByRole('link', { name: 'All threads', exact: true }).click();
+  const main = page.getByRole('main');
+  await expect(main.getByText(activeTitle, { exact: true })).toBeVisible();
+  await expect(main.getByText(resolvedTitle, { exact: true })).toBeVisible();
 });

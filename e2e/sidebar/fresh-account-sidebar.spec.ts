@@ -19,8 +19,8 @@ import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // A fresh account's sidebar (Bas, 2026-11-06): the six rail buttons a person can hide in
 // Settings > Sidebar (Threads, Canvases, Explore Community, Create Space, Search, Local MindRoom)
-// are off until the account turns them on, and the THREADS category starts collapsed until the
-// person opens it. Each hidden page stays reachable the way its switch's description says:
+// are off until the account turns them on. Live threads starts open and honors an explicit fold.
+// Each hidden page stays reachable the way its switch's description says:
 // Threads, Canvases (once the account has a canvas, as for its button), Explore Community and Create
 // Space from Home's options menu, Search from the Find anything field (Home's list, a phone's top
 // bar), Create Space and Search from the command palette and its shortcut too, Local MindRoom in

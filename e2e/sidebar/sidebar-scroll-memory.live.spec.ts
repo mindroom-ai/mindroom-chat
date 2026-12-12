@@ -1,12 +1,13 @@
 import { expect, type Page, test } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { DISPOSABLE_HOMESERVER as homeserver, disposableHomeserverIsUp, registerDisposableUser } from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
   createPrivateRoom,
   createPrivateSpace,
-  loginToMatrix,
   sendRoomMessage,
+  setAccountData,
+  setDirectAccountData,
 } from '../helpers/matrix';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 
@@ -52,17 +53,9 @@ const expectNavScrollRestored = async (page: Page, before: number) => {
 test('the navigation panel keeps its scroll position across thread and room opens', async ({
   page,
 }) => {
-  test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
-  const homeserver = getHomeserver();
-  test.skip(
-    !['localhost', '127.0.0.1', '[::1]'].includes(new URL(homeserver).hostname),
-    'Local fixture only'
-  );
-  const credentials = getPrimaryCredentials();
-  const session = await loginToMatrix(homeserver, credentials.username, credentials.password);
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
   const runTag = Date.now().toString(36);
-  // Home sorts rooms A to Z; other live specs leave rooms in a shared account,
-  // so these sort last to stay among the rendered rows near the thread list.
+  const session = await registerDisposableUser(`nav_scroll_${runTag}`, 'sidebar-scroll-spec');
   const roomName = (index: number) =>
     `Zz nav scroll ${runTag} room ${String(index).padStart(2, '0')}`;
   const roomIds: string[] = [];
@@ -78,6 +71,7 @@ test('the navigation panel keeps its scroll position across thread and room open
     name: `Zz nav scroll ${runTag} space room`,
   });
   await addRoomToSpace(homeserver, session.accessToken, spaceId, spaceRoomId);
+  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', { sidebar: [spaceId] });
   const threads: ThreadSeed[] = [];
   for (const [index, roomId] of [roomIds[0]!, roomIds[1]!].entries()) {
     const body = `Zz nav scroll ${runTag} thread ${index}`;
@@ -98,7 +92,7 @@ test('the navigation panel keeps its scroll position across thread and room open
     threads.push({ roomId, rootId, body });
   }
 
-  await loginWithPassword(page, { homeserver, ...credentials });
+  await loginWithPassword(page, { homeserver, ...session });
   await openThreadsCategory(page);
   const panel = page.getByTestId('resizable-page-nav');
   const threadButton = (thread: ThreadSeed) =>
@@ -112,6 +106,10 @@ test('the navigation panel keeps its scroll position across thread and room open
     // Wait until the sync status has gone, so nothing floats over the list while it scrolls.
     await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 45_000 });
     await threadButton(thread).scrollIntoViewIfNeeded();
+    await panel.getByTestId('room-nav-category').evaluate((list) => {
+      const viewport = list.closest<HTMLElement>('[data-y-scrollbar-width]');
+      if (viewport) viewport.scrollTop = viewport.scrollHeight;
+    });
     const before = await settledNavScrollTop(page);
     expect(before).toBeGreaterThan(100);
     await threadButton(thread).click();
@@ -209,18 +207,14 @@ const expectRecentListAtRest = async (page: Page) => {
 };
 
 test('Recently Opened keeps its rows in place across thread opens', async ({ page }) => {
-  test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
-  const homeserver = getHomeserver();
-  test.skip(
-    !['localhost', '127.0.0.1', '[::1]'].includes(new URL(homeserver).hostname),
-    'Local fixture only'
-  );
-  const credentials = getPrimaryCredentials();
-  const session = await loginToMatrix(homeserver, credentials.username, credentials.password);
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
   const runTag = Date.now().toString(36);
+  const session = await registerDisposableUser(`recent_scroll_${runTag}`, 'sidebar-scroll-spec');
   const roomId = await createPrivateRoom(homeserver, session.accessToken, {
     name: `Recent scroll ${runTag}`,
+    isDirect: true,
   });
+  await setDirectAccountData(homeserver, session.accessToken, session.userId, '@recent-scroll:example.org', roomId);
   const threads: ThreadSeed[] = [];
   for (let index = 0; index < RECENT_THREAD_COUNT; index += 1) {
     const body = `Recent scroll ${runTag} thread ${index}`;
@@ -231,7 +225,7 @@ test('Recently Opened keeps its rows in place across thread opens', async ({ pag
     threads.push({ roomId, rootId, body });
   }
 
-  await loginWithPassword(page, { homeserver, ...credentials });
+  await loginWithPassword(page, { homeserver, ...session });
   await page.evaluate(
     ({ userId, entries }) => {
       localStorage.setItem(`recentThreads:${userId}`, JSON.stringify({ v: 1, entries }));
@@ -283,7 +277,7 @@ test('Recently Opened keeps its rows in place across thread opens', async ({ pag
 
   await test.step('desktop collapse and expand', async () => {
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto('/home/');
+    await page.goto('/direct/');
     await showRecentlyOpened();
     await openRowAndReturn(async () => {
       await categoryButton.click();
@@ -294,7 +288,7 @@ test('Recently Opened keeps its rows in place across thread opens', async ({ pag
 
   await test.step('mobile thread open and back', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/home/');
+    await page.goto('/direct/');
     await showRecentlyOpened();
     await openRowAndReturn(async () => {
       // The thread puts the drawer away, which drops the list once it has slid out.
