@@ -9,11 +9,6 @@ export type ExcerptDraft = {
   destinationRoomId: string | null;
 };
 
-export type ExcerptDelivery =
-  | { status: 'idle' | 'sending' }
-  | { status: 'sent'; eventId: string }
-  | { status: 'failed'; error: string };
-
 export const selectAllTurns = (count: number): ReadonlySet<number> =>
   new Set(Array.from({ length: count }, (_, index) => index));
 
@@ -49,9 +44,9 @@ export const selectUnassignedTurns = (
       draft.selectedIndices.forEach((index) => assignedElsewhere.add(index));
   });
   const next = new Set(drafts.find(({ id }) => id === activeId)?.selectedIndices);
-  selectAllTurns(turnCount).forEach((index) => {
+  for (let index = 0; index < turnCount; index += 1) {
     if (!assignedElsewhere.has(index)) next.add(index);
-  });
+  }
   return next;
 };
 

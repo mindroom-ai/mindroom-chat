@@ -112,6 +112,75 @@ describe('excerpt formatting', () => {
       expect(value).not.toMatch(/design|notes\(review\)|via=|%23/);
       expect(value).toContain('work_call+notes@example.org');
     }
+    expect(result.body).toContain(String.raw`See \(\[redacted\]\).`);
+    expect(result.formatted_body).toContain('<p>See ([redacted]).</p>');
+  });
+
+  it.each([
+    [
+      'a closing parenthesis and em dash followed by prose',
+      'See (https://matrix.to/#/!source:example.org)\u2014not approved.',
+      'See ([redacted])\u2014not approved.',
+    ],
+    [
+      'paired IPv6 brackets followed by an unmatched square bracket',
+      'Read [matrix:u/another:[::1]:8448]first.',
+      'Read [[redacted]]first.',
+    ],
+    [
+      'a bare Matrix link inside braces followed by an en dash',
+      'Review {matrix.to/#/!source:example.org}\u2013then decide.',
+      'Review {[redacted]}\u2013then decide.',
+    ],
+    [
+      'an em dash without an enclosing bracket',
+      'See https://matrix.to/#/!source:example.org\u2014only if needed.',
+      'See [redacted]\u2014only if needed.',
+    ],
+    [
+      'straight and curly quotes',
+      `Say "https://matrix.to/#/!source:example.org", 'matrix:r/notes:example.org', or \u201cmatrix.to/#/!source:example.org\u201d.`,
+      `Say "[redacted]", '[redacted]', or \u201c[redacted]\u201d.`,
+    ],
+    [
+      'a run of trailing prose punctuation',
+      'See https://matrix.to/#/!source:example.org.,;:!?',
+      'See [redacted].,;:!?',
+    ],
+    [
+      'an encoded ID next to an email address',
+      '%40reader%3Aexample.org,work_call+notes@example.org;@reader%3Aexample.org;work_call+notes@example.org',
+      '[redacted],work_call+notes@example.org;[redacted];work_call+notes@example.org',
+    ],
+    [
+      'encoded IDs adjacent to unmatched brackets and punctuation',
+      'Ask (%40another%3A%5B%3A%3A1%5D%3A8448)then %23notes(review)%3Aexample.org!?',
+      'Ask ([redacted])then [redacted]!?',
+    ],
+    [
+      'real server names and ordinary spoken punctuation',
+      'Wow!!!:lol #1/#2:abc #tag:single @another:[::1]:8448 #notes(review):example.org:8448 @reader:localhost.',
+      'Wow!!!:lol #1/#2:abc #tag:single [redacted] [redacted] [redacted].',
+    ],
+  ])('preserves exact prose around %s', (_, note, expected) => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const html = new DOMParser().parseFromString(result.formatted_body, 'text/html');
+    expect(Array.from(html.body.children, (child) => child.textContent)).toEqual([
+      'Call excerpt',
+      'Call duration: 2 min',
+      expected,
+    ]);
+    const unescapedBody = result.body.replace(/\\([()[\]{}#])/gu, '$1');
+    expect(unescapedBody).toBe(`### Call excerpt\n\nCall duration: 2 min\n\n${expected}`);
+  });
+
+  it('finds another copied link immediately after a closing bracket or dash', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const copyLink = getMatrixToRoomEvent(SOURCE, '$copied-event', ['example.org']);
+    const note = `See (${copyLink})${copyLink}\u2014${copyLink}.`;
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.formatted_body).toContain('<p>See ([redacted])[redacted]\u2014[redacted].</p>');
   });
 
   it('keeps the speaker and speech in a DM whose display name is generated from the member', () => {

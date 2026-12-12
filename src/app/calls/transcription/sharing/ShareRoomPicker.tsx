@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Avatar, Icon, Icons, Input, Text } from 'folds';
 import { ClientEvent, RoomEvent, RoomStateEvent, type MatrixClient } from 'matrix-js-sdk';
@@ -24,7 +24,7 @@ export const useShareRooms = (mx: MatrixClient, sourceRoomId: string) => {
   const directIds = useAtomValue(mDirectAtom);
   const userId = mx.getUserId() ?? '';
   const recent = useAtomValue(getRecentRoomsAtom(userId));
-  const [, refresh] = useState(0);
+  const [version, refresh] = useState(0);
   useEffect(() => {
     const update = () => refresh((version) => version + 1);
     mx.on(RoomStateEvent.Events, update);
@@ -39,19 +39,22 @@ export const useShareRooms = (mx: MatrixClient, sourceRoomId: string) => {
     };
   }, [mx]);
   const sourceEncrypted = mx.getRoom(sourceRoomId)?.hasEncryptionStateEvent() ?? false;
-  const rooms = userId
-    ? listShareRooms(
-        mx,
-        allIds.length || ids.length ? ids : mx.getRooms().map((room) => room.roomId),
-        directIds.size
-          ? directIds
-          : parseDirectRoomIds(getAccountData(mx, 'm.direct')?.getContent()),
-        recent.map(({ roomId }) => roomId),
-        userId,
-        { roomId: sourceRoomId, encrypted: sourceEncrypted },
-        ''
-      )
-    : [];
+  const rooms = useMemo(() => {
+    // SDK rooms can change even when the room ID atoms do not.
+    void version;
+    return userId
+      ? listShareRooms(
+          mx,
+          allIds.length || ids.length ? ids : mx.getRooms().map((room) => room.roomId),
+          directIds.size
+            ? directIds
+            : parseDirectRoomIds(getAccountData(mx, 'm.direct')?.getContent()),
+          recent.map(({ roomId }) => roomId),
+          userId,
+          { roomId: sourceRoomId, encrypted: sourceEncrypted }
+        )
+      : [];
+  }, [mx, ids, allIds, directIds, recent, userId, sourceRoomId, sourceEncrypted, version]);
   return { rooms, sourceEncrypted };
 };
 

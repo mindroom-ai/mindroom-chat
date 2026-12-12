@@ -1,6 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { listShareRooms } from './roomCandidates';
+import { listShareRooms, matchesRoomQuery } from './roomCandidates';
 import {
   FIRST,
   ME,
@@ -37,15 +37,10 @@ describe('share destinations', () => {
       ({ roomId }) => roomId
     );
     expect(
-      listShareRooms(
-        mx,
-        [...ids, '!missing:example.org'],
-        new Set(),
-        [],
-        ME,
-        { roomId: SOURCE, encrypted: false },
-        ''
-      )
+      listShareRooms(mx, [...ids, '!missing:example.org'], new Set(), [], ME, {
+        roomId: SOURCE,
+        encrypted: false,
+      })
     ).toEqual([
       {
         roomId: SOURCE,
@@ -67,18 +62,16 @@ describe('share destinations', () => {
     encryptRoom(dm);
     vi.spyOn(source, 'getLastActiveTimestamp').mockReturnValue(5);
     vi.spyOn(dm, 'getLastActiveTimestamp').mockReturnValue(10);
-    const list = (query: string) =>
-      listShareRooms(
-        mx,
-        [SOURCE, FIRST, SECOND, FIRST],
-        new Set([SECOND]),
-        [FIRST],
-        ME,
-        { roomId: SOURCE, encrypted: true },
-        query
-      );
-    expect(list('').map(({ roomId }) => roomId)).toEqual([FIRST, SECOND, SOURCE]);
-    expect(list(' TEAM ')).toEqual([
+    const rooms = listShareRooms(
+      mx,
+      [SOURCE, FIRST, SECOND, FIRST],
+      new Set([SECOND]),
+      [FIRST],
+      ME,
+      { roomId: SOURCE, encrypted: true }
+    );
+    expect(rooms.map(({ roomId }) => roomId)).toEqual([FIRST, SECOND, SOURCE]);
+    expect(rooms.filter((room) => matchesRoomQuery(room, ' TEAM '))).toEqual([
       {
         roomId: recent.roomId,
         name: recent.name,
@@ -96,7 +89,7 @@ describe('share destinations', () => {
         isSourceRoom: false,
       },
     ]);
-    expect(list('missing')).toEqual([]);
+    expect(rooms.filter((room) => matchesRoomQuery(room, 'missing'))).toEqual([]);
   });
 
   it('disambiguates duplicate names before search, preferring unique canonical aliases', () => {
@@ -105,20 +98,20 @@ describe('share destinations', () => {
     const second = makeRoom(mx, SECOND, 'General');
     const alias = '#desk:example.org';
     seedState(first, 'm.room.canonical_alias', { alias });
-    const list = (query: string) =>
-      listShareRooms(
-        mx,
-        [FIRST, SECOND],
-        new Set(),
-        [FIRST, SECOND],
-        ME,
-        { roomId: SOURCE, encrypted: false },
-        query
-      );
-    expect(list('').map(({ disambiguator }) => disambiguator)).toEqual([alias, SECOND]);
-    expect(list('#desk')).toMatchObject([{ roomId: FIRST, disambiguator: alias }]);
-    expect(list(SECOND)).toMatchObject([{ roomId: SECOND, disambiguator: SECOND }]);
+    const list = () =>
+      listShareRooms(mx, [FIRST, SECOND], new Set(), [FIRST, SECOND], ME, {
+        roomId: SOURCE,
+        encrypted: false,
+      });
+    const rooms = list();
+    expect(rooms.map(({ disambiguator }) => disambiguator)).toEqual([alias, SECOND]);
+    expect(rooms.filter((room) => matchesRoomQuery(room, '#desk'))).toMatchObject([
+      { roomId: FIRST, disambiguator: alias },
+    ]);
+    expect(rooms.filter((room) => matchesRoomQuery(room, SECOND))).toMatchObject([
+      { roomId: SECOND, disambiguator: SECOND },
+    ]);
     seedState(second, 'm.room.canonical_alias', { alias });
-    expect(list('').map(({ disambiguator }) => disambiguator)).toEqual([FIRST, SECOND]);
+    expect(list().map(({ disambiguator }) => disambiguator)).toEqual([FIRST, SECOND]);
   });
 });

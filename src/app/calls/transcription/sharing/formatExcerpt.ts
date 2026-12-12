@@ -23,15 +23,20 @@ export type ExcerptContent = {
   'm.mentions': Record<string, never>;
 };
 
-// Matrix localparts can contain punctuation such as parentheses. The server name, not
-// punctuation in the localpart, bounds a standalone identifier.
-const MATRIX_ID =
-  /(?<![\p{L}\p{N}.%+@-])[@!#][^:\s]{1,255}:(?:\[[\da-f:.]+\]|[a-z\d-]+(?:\.[a-z\d-]+)*)(?::\d+)?/giu;
+// Require a recognizable server name so spoken tokens such as #1/#2:abc are left alone.
+const HOST_LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`;
+const MATRIX_ID = new RegExp(
+  String.raw`(?<![\p{L}\p{N}.%+@-])[@!#][\p{L}\p{N}._=+/'()-]{1,255}:(?:\[[\da-f.]*:[\da-f:.]*\]|localhost|${HOST_LABEL}(?:\.${HOST_LABEL})+)(?::\d{1,5})?(?![\p{L}\p{N}@-]|\.[\p{L}\p{N}-])`,
+  'giu'
+);
 const OPAQUE_ROOM_ID = /(?<![\p{L}\p{N}.%+@-])![A-Za-z0-9_-]{43}(?![A-Za-z0-9-])/gu;
-const MATRIX_LINK =
-  /(?<![\p{L}\p{N}.@-])(?:(?:https?:\/\/)?(?:www\.)?matrix\.to(?=[/?#]|[\s<>()[\]{}"']|$)|matrix:(?:u|user|r|room|roomid)\/)[^\s<>"`]*/giu;
-const WEB_LINK = /https?:\/\/[^\s<>"`]+/giu;
-const ADDRESS_TOKEN = /(?<![\p{L}\p{N}.%+@-])(?:[@!#]|%40|%21|%23)[^\s<>"`]+/giu;
+const LINK_START =
+  /(?<![\p{L}\p{N}.@-])((?:https?:\/\/)?(?:www\.)?matrix\.to(?=[/?#\s<>()[\]{}"'`,;:!?\u2013\u2014\u2018\u2019\u201c\u201d]|\.(?![\p{L}\p{N}])|$)|matrix:(?:u|user|r|room|roomid)\/)|https?:\/\//giu;
+const ADDRESS_START = /(?<![\p{L}\p{N}.%+@-])(?:[@!#]|%40|%21|%23)/giu;
+const LINK_BREAK = /[\s<>"`\u2013\u2014\u2018\u2019\u201c\u201d]/u;
+const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[,;!?]`, 'u');
+const TRAILING_PROSE = /[.,;:!?']/u;
+const BRACKETS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' };
 
 const EMAIL =
   /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}]+(?:[._%+-][\p{L}\p{N}]+)*@[a-zA-Z\d-]+(?:\.[a-zA-Z\d-]+)+/u;
@@ -45,6 +50,43 @@ const decodeAddress = (text: string): string => {
   } catch {
     return text;
   }
+};
+
+// Keep balanced punctuation in a link, but stop at a bracket that belongs to the prose.
+const tokenEnd = (text: string, start: number, breakAt: RegExp): number => {
+  const closing: string[] = [];
+  let end = start;
+  for (; end < text.length; end += 1) {
+    const char = text.charAt(end);
+    if (breakAt.test(char)) break;
+    const closer = BRACKETS[char];
+    if (closer) closing.push(closer);
+    else if (')]}'.includes(char) && closing.pop() !== char) break;
+  }
+  while (end > start && TRAILING_PROSE.test(text.charAt(end - 1))) end -= 1;
+  return end;
+};
+
+const redactTokens = (
+  text: string,
+  starts: RegExp,
+  breakAt: RegExp,
+  replacement: string,
+  isPrivate: (token: string, match: RegExpExecArray) => boolean
+): string => {
+  const tokens = new RegExp(starts);
+  let result = '';
+  let cursor = 0;
+  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
+    const start = match.index;
+    const end = tokenEnd(text, tokens.lastIndex, breakAt);
+    tokens.lastIndex = end;
+    if (isPrivate(text.slice(start, end), match)) {
+      result += text.slice(cursor, start) + replacement;
+      cursor = end;
+    }
+  }
+  return result + text.slice(cursor);
 };
 
 const addressRedactor = (room: Room) => {
@@ -61,26 +103,37 @@ const addressRedactor = (room: Room) => {
   const source = new RegExp(atWordBoundary(labels.join('|')), 'giu');
   const isMatrixAddress = (text: string) => {
     const id = decodeAddress(text);
-    return addresses.includes(id) || id.search(MATRIX_ID) === 0 || id.search(OPAQUE_ROOM_ID) === 0;
+    return (
+      addresses.includes(id) ||
+      id.match(MATRIX_ID)?.[0] === id ||
+      id.match(OPAQUE_ROOM_ID)?.[0] === id
+    );
   };
 
-  return (text: string, replacement: string) =>
-    text
-      // Redact the whole URL, including thread/event IDs and routing parameters. Classify
-      // decoded path segments so both Copy Link and section/space routes are covered.
-      .replace(WEB_LINK, (link) =>
+  return (text: string, replacement: string) => {
+    // Redact the whole URL, including thread/event IDs and routing parameters. Classify
+    // decoded path segments so both Copy Link and section/space routes are covered.
+    const withoutLinks = redactTokens(
+      text,
+      LINK_START,
+      LINK_BREAK,
+      replacement,
+      (link, [, matrixLink]) =>
+        matrixLink !== undefined ||
         testMatrixTo(link, { allowExtraParams: true }) ||
         link.split(/[/?]/).slice(3).some(isMatrixAddress)
-          ? replacement
-          : link
-      )
-      .replace(MATRIX_LINK, replacement)
-      .replace(ADDRESS_TOKEN, (token) =>
-        token.includes('%') && isMatrixAddress(token) ? replacement : token
-      )
+    );
+    return redactTokens(
+      withoutLinks,
+      ADDRESS_START,
+      ADDRESS_BREAK,
+      replacement,
+      (token) => token.includes('%') && isMatrixAddress(token)
+    )
       .replace(MATRIX_ID, replacement)
       .replace(OPAQUE_ROOM_ID, replacement)
       .replace(source, replacement);
+  };
 };
 
 const roomNameRedactor = (room: Room) => {

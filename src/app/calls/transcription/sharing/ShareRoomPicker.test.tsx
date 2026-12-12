@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'jotai';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MatrixEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { ShareRoomPicker, useShareRooms } from './ShareRoomPicker';
 import { FIRST, ME, SECOND, SOURCE, encryptRoom, makeClient, makeRoom } from './testFixtures';
 
@@ -31,11 +31,22 @@ it('searches without retargeting and reacts to an encryption update, blocking pl
       />
     );
   }
-  render(
+  const fixture = () => (
     <Provider>
       <PickerFixture />
     </Provider>
   );
+  const activity = vi.spyOn(privateRoom, 'getLastActiveTimestamp');
+  const { rerender } = render(fixture());
+  expect(activity).toHaveBeenCalled();
+  activity.mockClear();
+  rerender(fixture());
+  expect(activity).not.toHaveBeenCalled();
+  act(() => {
+    mx.emit(RoomEvent.Name, privateRoom);
+  });
+  expect(activity).toHaveBeenCalled();
+
   expect(screen.getByRole('button', { name: 'Public notes' }).getAttribute('aria-pressed')).toBe(
     'true'
   );

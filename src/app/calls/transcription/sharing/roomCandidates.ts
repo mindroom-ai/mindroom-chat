@@ -33,8 +33,7 @@ export const listShareRooms = (
   directIds: ReadonlySet<string>,
   recentRoomIds: readonly string[],
   userId: string,
-  source: { roomId: string; encrypted: boolean },
-  query: string
+  source: { roomId: string; encrypted: boolean }
 ): ShareRoomCandidate[] => {
   const rank = new Map(recentRoomIds.map((id, index) => [id, index]));
   const nameCounts = new Map<string, number>();
@@ -71,6 +70,5 @@ export const listShareRooms = (
             ...candidate,
             disambiguator: alias && aliasCounts.get(alias) === 1 ? alias : candidate.roomId,
           }
-    )
-    .filter((room) => matchesRoomQuery(room, query));
+    );
 };

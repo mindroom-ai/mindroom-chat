@@ -26,7 +26,6 @@ import {
   createInitialDrafts,
   removeExcerptDraft,
   type ExcerptDraft,
-  type ExcerptDelivery,
 } from './segments';
 import { createExcerptSender, ShareTargetError } from './sendExcerpt';
 import { shareStrings as s } from './strings';
@@ -46,7 +45,13 @@ type ShareItem = {
   send: ReturnType<typeof createExcerptSender>;
 };
 
-const idle: ExcerptDelivery = { status: 'idle' };
+type SharePhase =
+  | { kind: 'edit' }
+  | { kind: 'confirm'; items: readonly ShareItem[] }
+  | { kind: 'deliver'; items: readonly ShareItem[]; sending: boolean };
+
+type ExcerptDelivery =
+  { status: 'sending' } | { status: 'sent'; eventId: string } | { status: 'failed'; error: string };
 
 function OpenRoom({
   roomId,
@@ -87,10 +92,9 @@ function ShareDialogSession({
   const [drafts, setDrafts] = useState(() => createInitialDrafts(transcript.turns.length));
   const nextId = useRef(2);
   const [activeId, setActiveId] = useState(1);
-  const [review, setReview] = useState<readonly ShareItem[]>();
-  const [confirmed, setConfirmed] = useState(false);
+  const [phase, setPhase] = useState<SharePhase>({ kind: 'edit' });
   const [delivery, setDelivery] = useState<Record<number, ExcerptDelivery>>({});
-  const [isSending, setIsSending] = useState(false);
+  const isSending = phase.kind === 'deliver' && phase.sending;
   const inFlight = useRef(false);
   const alive = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -105,9 +109,10 @@ function ShareDialogSession({
     };
   }, []);
   useLayoutEffect(() => {
+    if (phase.kind === 'deliver') return;
     if (scroll.current) scroll.current.scrollTop = 0;
-    if (review) phaseHeading.current?.focus();
-  }, [review]);
+    if (phase.kind === 'confirm') phaseHeading.current?.focus();
+  }, [phase.kind]);
   useLayoutEffect(() => {
     if (isSending) phaseHeading.current?.focus();
   }, [isSending]);
@@ -146,9 +151,11 @@ function ShareDialogSession({
 
   const readyRoom = (roomId: string | null) =>
     rooms.find((room) => room.roomId === roomId && !room.blockedByE2ee);
-  const canReview = drafts.every(
-    (item) => item.title.trim() && item.selectedIndices.size && readyRoom(item.destinationRoomId)
-  );
+  const canReview =
+    phase.kind === 'edit' &&
+    drafts.every(
+      (item) => item.title.trim() && item.selectedIndices.size && readyRoom(item.destinationRoomId)
+    );
   const prepareReview = () => {
     const snapshot: ShareItem[] = [];
     for (const item of drafts) {
@@ -162,19 +169,18 @@ function ShareDialogSession({
         send: createExcerptSender(mx, sourceRoom.roomId, room.roomId, content),
       });
     }
-    setReview(snapshot);
+    setPhase({ kind: 'confirm', items: snapshot });
   };
 
-  const deliver = async (items: readonly ShareItem[]) => {
-    if (inFlight.current || items.length === 0) return;
+  const deliver = async (items: readonly ShareItem[], pending = items) => {
+    if (inFlight.current) return;
     inFlight.current = true;
-    setConfirmed(true);
-    setIsSending(true);
+    setPhase({ kind: 'deliver', items, sending: true });
     const update = (id: number, next: ExcerptDelivery) => {
       if (alive.current) setDelivery((previous) => ({ ...previous, [id]: next }));
     };
     try {
-      for (const item of items) {
+      for (const item of pending) {
         if (!alive.current) break;
         update(item.id, { status: 'sending' });
         try {
@@ -189,14 +195,17 @@ function ShareDialogSession({
       }
     } finally {
       inFlight.current = false;
-      if (alive.current) setIsSending(false);
+      if (alive.current) setPhase({ kind: 'deliver', items, sending: false });
     }
   };
 
   const close = () => {
     if (!inFlight.current) requestClose();
   };
-  const failed = review?.filter(({ id }) => delivery[id]?.status === 'failed') ?? [];
+  const failed =
+    phase.kind === 'deliver'
+      ? phase.items.filter(({ id }) => delivery[id]?.status === 'failed')
+      : [];
 
   return (
     <Modal500 opener={opener} requestClose={close} closeDisabled={isSending} fillPhoneScreen>
@@ -208,7 +217,7 @@ function ShareDialogSession({
       </Header>
       <SheetScrollArea scrollRef={scroll}>
         <div className={css.Body}>
-          {!review ? (
+          {phase.kind === 'edit' ? (
             <>
               <div className={css.Controls}>
                 <div role="tablist" aria-label={s.excerpts} className={`${Segments} ${css.Tabs}`}>
@@ -284,8 +293,8 @@ function ShareDialogSession({
                   {s.missingTurns(transcript.moreTurns)}
                 </Text>
               )}
-              {review.map((item) => {
-                const result = delivery[item.id] ?? idle;
+              {phase.items.map((item) => {
+                const result = delivery[item.id];
                 return (
                   <section key={item.id} className={`${SheetRow} ${css.Stack}`}>
                     <Text as="h4" size="H6">
@@ -294,11 +303,11 @@ function ShareDialogSession({
                     <ExcerptPreview content={item.content} />
                     <div className={css.Controls}>
                       <Text as="p" size="T200" role="status">
-                        {result.status === 'sending' && s.sending}
-                        {result.status === 'sent' && s.sent}
-                        {result.status === 'failed' && result.error}
+                        {result?.status === 'sending' && s.sending}
+                        {result?.status === 'sent' && s.sent}
+                        {result?.status === 'failed' && result.error}
                       </Text>
-                      {result.status === 'sent' && routed && (
+                      {result?.status === 'sent' && routed && (
                         <OpenRoom
                           roomId={item.room.roomId}
                           eventId={result.eventId}
@@ -315,29 +324,7 @@ function ShareDialogSession({
         </div>
       </SheetScrollArea>
       <div className={`${SheetFooter} ${css.Footer}`}>
-        {review ? (
-          confirmed ? (
-            failed.length > 0 && (
-              <Button
-                type="button"
-                variant="Primary"
-                disabled={isSending}
-                onClick={() => void deliver(failed)}
-              >
-                {s.retry}
-              </Button>
-            )
-          ) : (
-            <>
-              <Button type="button" onClick={() => setReview(undefined)}>
-                {s.back}
-              </Button>
-              <Button type="button" variant="Primary" onClick={() => void deliver(review)}>
-                {s.confirm}
-              </Button>
-            </>
-          )
-        ) : (
+        {phase.kind === 'edit' ? (
           <>
             <Text as="p" size="T200">
               {s.reviewHint}
@@ -346,6 +333,26 @@ function ShareDialogSession({
               {s.review}
             </Button>
           </>
+        ) : phase.kind === 'confirm' ? (
+          <>
+            <Button type="button" onClick={() => setPhase({ kind: 'edit' })}>
+              {s.back}
+            </Button>
+            <Button type="button" variant="Primary" onClick={() => void deliver(phase.items)}>
+              {s.confirm}
+            </Button>
+          </>
+        ) : (
+          failed.length > 0 && (
+            <Button
+              type="button"
+              variant="Primary"
+              disabled={isSending}
+              onClick={() => void deliver(phase.items, failed)}
+            >
+              {s.retry}
+            </Button>
+          )
         )}
       </div>
     </Modal500>
