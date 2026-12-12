@@ -268,7 +268,14 @@
     "textViewer": {
       "close": "إغلاق"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "مستند HTML"
+    },
+    "htmlViewer": {
+      "reload": "إعادة التحميل",
+      "escaped": "حاولت معاينة HTML مغادرة بيئتها المعزولة، فأُوقفت."
+    },
+    "attachmentViewer": {
       "viewMode": "وضع العرض",
       "rendered": "منسّق",
       "raw": "خام",

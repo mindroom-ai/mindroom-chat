@@ -117,6 +117,29 @@ describe('MFile', () => {
     renderer.unmount();
   });
 
+  it.each([
+    ['quarterly-report.htm', 'application/octet-stream', 'HTML document'],
+    ['guide.md', 'text/html', 'Text file'],
+    ['quarterly-report.html', 'application/pdf', 'PDF document'],
+  ])('labels %s (%s) as %s', (body, mimetype, label) => {
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        React.createElement(MFile, {
+          content: {
+            msgtype: MsgType.File,
+            body,
+            url: 'mxc://example.org/report',
+            info: { mimetype },
+          },
+          renderFileContent: (_, renderRow) => renderRow(null),
+        })
+      );
+    });
+    expect(JSON.stringify(renderer.toJSON())).toContain(`"${label}"`);
+    act(() => renderer.unmount());
+  });
+
   it('shows a file name with its direction controls as code points and passes the name on as it is', () => {
     const fileName = 'invoice\u202efdp.exe';
     const passedOn: string[] = [];

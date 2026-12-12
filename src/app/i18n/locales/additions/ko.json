@@ -243,7 +243,14 @@
     "textViewer": {
       "close": "닫기"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 문서"
+    },
+    "htmlViewer": {
+      "reload": "새로고침",
+      "escaped": "HTML 미리보기가 샌드박스를 벗어나려고 하여 중지되었습니다."
+    },
+    "attachmentViewer": {
       "viewMode": "보기 모드",
       "rendered": "서식 적용",
       "raw": "원본",

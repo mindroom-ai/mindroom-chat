@@ -248,7 +248,14 @@
     "textViewer": {
       "close": "Close"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML document"
+    },
+    "htmlViewer": {
+      "reload": "Reload",
+      "escaped": "The HTML preview tried to leave its sandbox and was stopped."
+    },
+    "attachmentViewer": {
       "viewMode": "View mode",
       "rendered": "Rendered",
       "raw": "Raw",

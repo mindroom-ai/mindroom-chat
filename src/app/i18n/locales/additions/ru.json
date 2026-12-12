@@ -258,7 +258,14 @@
     "textViewer": {
       "close": "Закрыть"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Документ HTML"
+    },
+    "htmlViewer": {
+      "reload": "Перезагрузить",
+      "escaped": "Предпросмотр HTML попытался выйти из песочницы и был остановлен."
+    },
+    "attachmentViewer": {
       "viewMode": "Режим просмотра",
       "rendered": "С форматированием",
       "raw": "Исходник",

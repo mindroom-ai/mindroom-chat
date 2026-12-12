@@ -1,0 +1,99 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Icon, Icons, Text } from 'folds';
+import { useOptionalClientConfig } from '../../config/useClientConfig';
+import { MAX_CANVAS_DOCUMENT_BYTES } from '../../matrix/protocol/chatUiProtocol';
+import { revealDirectionControls } from '../../ui/directional';
+import { Chip } from '../../ui/glass/GlassPrimitives';
+import {
+  buildHtmlAttachmentDocument,
+  canvasDocumentKey,
+  CANVAS_ESCAPE_MESSAGE,
+  CANVAS_PERMISSIONS,
+  CANVAS_WRAPPER_SANDBOX,
+} from '../canvas/canvasDocument';
+import { useCanvasFrame } from '../canvas/canvasFrame';
+import { TextAttachmentViewer, type TextAttachmentSourceProps } from './TextAttachmentViewer';
+import * as css from './HtmlViewer.css';
+
+function HtmlAttachmentFrame({ doc, title }: { doc: string; title: string }) {
+  const { t } = useTranslation();
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const loaded = useRef(false);
+  const [escaped, setEscaped] = useState(false);
+  const handleLoad = () => {
+    // The wrapper is trusted and stays put. A second load means it was replaced.
+    if (loaded.current) setEscaped(true);
+    loaded.current = true;
+  };
+  const { generation, ...frameProps } = useCanvasFrame(doc, frameRef, handleLoad);
+  useLayoutEffect(() => {
+    const receive = (event: MessageEvent) => {
+      if (
+        event.source === frameRef.current?.contentWindow &&
+        event.origin === 'null' &&
+        event.data?.type === CANVAS_ESCAPE_MESSAGE
+      ) {
+        setEscaped(true);
+      }
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, []);
+
+  return escaped ? (
+    <div className={css.Escape}>
+      <Text size="T300" role="alert">
+        {t('sharedUi.htmlViewer.escaped')}
+      </Text>
+    </div>
+  ) : (
+    <iframe
+      key={generation}
+      ref={frameRef}
+      className={css.Frame}
+      title={title}
+      sandbox={CANVAS_WRAPPER_SANDBOX}
+      allow={CANVAS_PERMISSIONS}
+      referrerPolicy="no-referrer"
+      {...frameProps}
+    />
+  );
+}
+
+function HtmlAttachmentPage({ name, text }: { name: string; text: string }) {
+  const config = useOptionalClientConfig();
+  const libraries = config?.mindroom?.canvas?.libraries === true;
+  const remote = config?.mindroom?.canvas?.remoteAssets === true;
+  const title = revealDirectionControls(name);
+  const { doc, key } = useMemo(() => {
+    const document = buildHtmlAttachmentDocument(text, title, { libraries, remote });
+    return { doc: document, key: canvasDocumentKey(document) };
+  }, [libraries, remote, text, title]);
+
+  return <HtmlAttachmentFrame key={key} doc={doc} title={title} />;
+}
+
+export function HtmlViewer(props: TextAttachmentSourceProps) {
+  const { t } = useTranslation();
+  const [reloads, setReloads] = useState(0);
+  return (
+    <TextAttachmentViewer
+      {...props}
+      langName="html"
+      tooLargeToRender={props.text.length > MAX_CANVAS_DOCUMENT_BYTES}
+      renderedScrollable={false}
+      renderedBody={<HtmlAttachmentPage key={reloads} name={props.name} text={props.text} />}
+      renderedAction={
+        <Chip
+          before={<Icon src={Icons.Reload} size="50" />}
+          radii="300"
+          variant="Secondary"
+          onClick={() => setReloads((count) => count + 1)}
+        >
+          <Text size="B300">{t('sharedUi.htmlViewer.reload')}</Text>
+        </Chip>
+      }
+    />
+  );
+}

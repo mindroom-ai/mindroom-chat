@@ -248,7 +248,14 @@
     "textViewer": {
       "close": "बंद करें"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML दस्तावेज़"
+    },
+    "htmlViewer": {
+      "reload": "फिर से लोड करें",
+      "escaped": "HTML पूर्वावलोकन ने अपने सैंडबॉक्स से बाहर जाने की कोशिश की, इसलिए उसे रोक दिया गया।"
+    },
+    "attachmentViewer": {
       "viewMode": "देखने का मोड",
       "rendered": "फ़ॉर्मैट किया हुआ",
       "raw": "मूल पाठ",

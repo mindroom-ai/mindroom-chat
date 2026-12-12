@@ -7,9 +7,10 @@ import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachment
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { HtmlViewer } from '../viewers/HtmlViewer';
 import { MarkdownViewer } from '../viewers/MarkdownViewer';
 import { FileContent } from './FileContent';
-import { getFileLanguageName, isMarkdownFile } from './fileTextPreview';
+import { getFileLanguageName, isHtmlFile, isMarkdownFile } from './fileTextPreview';
 import * as css from './FileRow.css';
 import {
   InlineTextAttachmentLoading,
@@ -53,6 +54,7 @@ function TextFilePreview({
 }: InlineFilePreviewProps) {
   const { t } = useTranslation();
   const drawerId = useId();
+  const html = isHtmlFile(body, mimeType);
   const media = useInlineTextAttachment({
     client,
     url,
@@ -60,7 +62,7 @@ function TextFilePreview({
     encInfo,
     owner,
     size,
-    autoPreview,
+    autoPreview: autoPreview && !html,
   });
   const { drawerOpen, request, failed, text } = media;
   const previewLabel = t(
@@ -69,7 +71,7 @@ function TextFilePreview({
   const fullViewLabel = t('sharedUi.fileContent.fullView');
   const openLabel = t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) });
   const language = getFileLanguageName(body, mimeType);
-  const markdown = isMarkdownFile(body, mimeType);
+  const Viewer = html ? HtmlViewer : isMarkdownFile(body, mimeType) ? MarkdownViewer : undefined;
   return (
     <>
       {renderRow(
@@ -129,9 +131,9 @@ function TextFilePreview({
       {media.renderViewer(
         body,
         language,
-        markdown
+        Viewer
           ? ({ name, text, requestClose }) => (
-              <MarkdownViewer
+              <Viewer
                 name={name}
                 text={text}
                 source={{ owner, url, mimeType, encInfo }}

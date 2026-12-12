@@ -243,7 +243,14 @@
     "textViewer": {
       "close": "Tutup"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Dokumen HTML"
+    },
+    "htmlViewer": {
+      "reload": "Muat ulang",
+      "escaped": "Pratinjau HTML mencoba keluar dari sandbox dan dihentikan."
+    },
+    "attachmentViewer": {
       "viewMode": "Mode tampilan",
       "rendered": "Terformat",
       "raw": "Mentah",
