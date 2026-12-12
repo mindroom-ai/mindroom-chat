@@ -242,6 +242,7 @@ vi.mock('../useVirtualPaginator', () => ({
       ),
     scrollToItem: vi.fn(() => false),
     scrollToElement: vi.fn(() => false),
+    cancelScroll: vi.fn(),
     observeBackAnchor: vi.fn(),
     observeFrontAnchor: vi.fn(),
   }),
