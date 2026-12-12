@@ -1141,13 +1141,16 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Ce Mac s’ajoute aux ordinateurs déjà associés. Ils restent connectés.",
+        "changedRetry": "Le jumelage a changé. Consultez la liste des ordinateurs jumelés et réessayez.",
         "cleanupUnconfirmed": "L’accès à ce Mac a été révoqué, mais l’agent n’a pas confirmé son retrait de la liste des ordinateurs associés.",
         "empty": "Aucun ordinateur associé dans la liste.",
         "forget": "Oublier",
         "forgetHint": "Oublier un ordinateur le retire de la liste de cet agent sans modifier ses réglages.",
         "invalidName": "Utilisez uniquement des caractères imprimables (128 au maximum).",
+        "missingThisMac": "Ce Mac n’est plus jumelé à cet agent. Les réglages locaux sont toujours enregistrés.",
         "name": "Nom de l’ordinateur",
         "pairAnother": "Associer un autre Mac",
+        "pairAgain": "Jumeler à nouveau ce Mac",
         "rename": "Renommer",
         "thisMac": "Ce Mac",
         "title": "Ordinateurs associés"

@@ -77,6 +77,7 @@ const makeSnapshot = (overrides?: Partial<ScopedDesktopAccess>): ScopedDesktopAc
   withTestAccount({
     availability: 'available',
     helperRunning: true,
+    accountsKnown: true,
     helperError: null,
     helperVersion: '2.0.1',
     browserExtensionPeer: null,

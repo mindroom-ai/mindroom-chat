@@ -290,6 +290,7 @@ export function DesktopAccessManage({
   controllerKey,
   snapshot,
   restriction,
+  pairingMissing,
   needsReconnectForFull,
   progressText,
   onRetry,
@@ -306,6 +307,7 @@ export function DesktopAccessManage({
   controllerKey: string;
   snapshot: ScopedDesktopAccess;
   restriction?: string;
+  pairingMissing: boolean;
   needsReconnectForFull: boolean;
   progressText: string | null;
   onRetry?: () => void;
@@ -324,14 +326,23 @@ export function DesktopAccessManage({
   const guiReady = snapshot.permissions.gui_permissions_ready;
   const showActive = guiReady && (!isFullAccess || control === 'active');
   const shellReady = Boolean(snapshot.status?.shell.ready);
-  const canEdit = !restriction && !justPaired;
+  const canEdit = !restriction && (!justPaired || pairingMissing);
+  const canUpgrade = canEdit && !pairingMissing && !isFullAccess;
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
   const showReconnectForFull = needsReconnectForFull || busyAction === 'pair';
   const busy = busyAction !== null;
   return (
     <>
       <div className={css.ModalBody}>
-        {snapshot.availability === 'available' && (
+        {pairingMissing && (
+          <Warning
+            message={dt(
+              'featureUi.desktopAccess.computers.missingThisMac',
+              'This Mac is no longer paired with this agent. Local settings are still saved.'
+            )}
+          />
+        )}
+        {!pairingMissing && snapshot.availability === 'available' && (
           <>
             {!isFullAccess && !guiReady && (
               <Box alignItems="Center" gap="200" wrap="Wrap">
@@ -376,10 +387,10 @@ export function DesktopAccessManage({
             <Warning message={restriction} />
             {onRetry && <TryAgain onClick={onRetry} />}
           </Box>
-        ) : (
+        ) : !pairingMissing ? (
           <PermissionsRow snapshot={snapshot} />
-        )}
-        {canEdit && !isFullAccess && (
+        ) : null}
+        {canUpgrade && (
           <FullAccessDisclosure
             agent={agent}
             upgrade={needsReconnectForFull ? 'reconnect' : 'switch'}
@@ -390,7 +401,7 @@ export function DesktopAccessManage({
         <Failure message={error} />
       </div>
       <div className={css.ModalFooter}>
-        {onDisconnect && (!justPaired || restriction) && (
+        {onDisconnect && (!justPaired || restriction || pairingMissing) && (
           <Action
             variant="Critical"
             fill="None"
@@ -404,10 +415,14 @@ export function DesktopAccessManage({
           <Action
             disabled={busy}
             onClick={onEdit}
-            label={dt('featureUi.desktopAccess.actions.editLimits', 'Edit limits...')}
+            label={
+              pairingMissing
+                ? dt('featureUi.desktopAccess.computers.pairAgain', 'Pair this Mac again')
+                : dt('featureUi.desktopAccess.actions.editLimits', 'Edit limits...')
+            }
           />
         )}
-        {canEdit && !isFullAccess && (
+        {canUpgrade && (
           <Action
             variant="Primary"
             disabled={busy}

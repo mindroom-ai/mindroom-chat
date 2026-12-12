@@ -218,6 +218,8 @@ export type DesktopAccessAccountSnapshot = {
 
 export type DesktopAccessSnapshot = DesktopAccessComputerInfo & {
   accounts: Record<string, DesktopAccessAccountSnapshot>;
+  /** An empty account list can be temporary while the helper reconnects. */
+  accountsKnown: boolean;
   availability: DesktopAccessAvailability;
   helperRunning: boolean;
   helperError: string | null;

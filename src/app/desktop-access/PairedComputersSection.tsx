@@ -17,15 +17,15 @@ const ComputerAction = (props: ComponentProps<typeof Button>) => (
 export function PairedComputersSection({
   computers,
   localPairingRef,
-  hasLocalController,
   disabled,
+  removeActionFor,
   onRename,
   onRemove,
 }: {
   computers: DesktopPairedComputer[];
   localPairingRef?: string;
-  hasLocalController: boolean;
   disabled: boolean;
+  removeActionFor: (computer: DesktopPairedComputer) => 'disconnect' | 'forget' | undefined;
   onRename: (computer: DesktopPairedComputer, label: string | null) => Promise<boolean>;
   onRemove: (computer: DesktopPairedComputer) => void;
 }) {
@@ -57,7 +57,7 @@ export function PairedComputersSection({
             );
             const nameId = `${id}-name-${index}`;
             const isLocal = ref === localPairingRef;
-            const disconnectsLocally = isLocal && hasLocalController;
+            const removeAction = removeActionFor(computer);
             return (
               <li key={ref} className={css.PermissionItem}>
                 <Box direction="Column" gap="100" className={css.PairedComputerText}>
@@ -152,17 +152,21 @@ export function PairedComputersSection({
                     >
                       {dt('featureUi.desktopAccess.computers.rename', 'Rename')}
                     </ComputerAction>
-                    <ComputerAction
-                      variant="Critical"
-                      fill="None"
-                      disabled={disabled}
-                      aria-describedby={disconnectsLocally ? nameId : `${nameId} ${hint}`}
-                      onClick={() => onRemove(computer)}
-                    >
-                      {disconnectsLocally
-                        ? dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')
-                        : dt('featureUi.desktopAccess.computers.forget', 'Forget')}
-                    </ComputerAction>
+                    {removeAction && (
+                      <ComputerAction
+                        variant="Critical"
+                        fill="None"
+                        disabled={disabled}
+                        aria-describedby={
+                          removeAction === 'disconnect' ? nameId : `${nameId} ${hint}`
+                        }
+                        onClick={() => onRemove(computer)}
+                      >
+                        {removeAction === 'disconnect'
+                          ? dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')
+                          : dt('featureUi.desktopAccess.computers.forget', 'Forget')}
+                      </ComputerAction>
+                    )}
                   </Box>
                 )}
               </li>
@@ -170,9 +174,7 @@ export function PairedComputersSection({
           })}
         </ul>
       )}
-      {computers.some(
-        (computer) => !hasLocalController || computer.pairing_ref !== localPairingRef
-      ) && (
+      {computers.some((computer) => removeActionFor(computer) === 'forget') && (
         <Text size="T200" priority="300" id={hint}>
           {dt(
             'featureUi.desktopAccess.computers.forgetHint',

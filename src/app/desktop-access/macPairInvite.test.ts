@@ -45,6 +45,7 @@ it('waits for helper status and registers the Mac under its computer name rather
       accounts: {},
       availability: 'available',
       helperRunning: true,
+      accountsKnown: true,
       helperError: null,
       helperVersion: '1.2.3',
       permissions: {

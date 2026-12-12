@@ -1121,13 +1121,16 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Pairing this Mac adds it alongside the computers already paired. They stay connected.",
+        "changedRetry": "The pairing changed. Check the paired computers list and try again.",
         "cleanupUnconfirmed": "Access to this Mac was removed, but the agent did not confirm removal from its paired list.",
         "empty": "No paired computers listed.",
         "forget": "Forget",
         "forgetHint": "Forgetting a computer removes it from this agent’s paired list without changing settings on that computer.",
         "invalidName": "Use printable characters only (up to 128 characters).",
+        "missingThisMac": "This Mac is no longer paired with this agent. Local settings are still saved.",
         "name": "Computer name",
         "pairAnother": "Pair another Mac",
+        "pairAgain": "Pair this Mac again",
         "rename": "Rename",
         "thisMac": "This Mac",
         "title": "Paired computers"

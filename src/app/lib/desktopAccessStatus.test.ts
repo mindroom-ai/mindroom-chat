@@ -6,6 +6,7 @@ const olderHelperSnapshot: DesktopAccessSnapshot = {
   accounts: {},
   availability: 'available',
   helperRunning: true,
+  accountsKnown: true,
   helperError: null,
   helperVersion: null,
   permissions: {

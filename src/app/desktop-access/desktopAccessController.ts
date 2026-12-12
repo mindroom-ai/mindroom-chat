@@ -221,6 +221,7 @@ export const useAgentPairedComputers = (
   const target = useMemo(() => ({ mx, agentUserId, agentName }), [mx, agentUserId, agentName]);
   const [roster, setRoster] = useState<{
     target: typeof target;
+    revision: number;
     reply: Extract<DesktopComputersResult, { ok: true }>;
   }>();
   const [revision, setRevision] = useState(0);
@@ -235,17 +236,18 @@ export const useAgentPairedComputers = (
       MANAGEMENT_TIMEOUT_MS
     )
       .then((reply) => {
-        if (!query.signal.aborted) setRoster(reply.ok ? { target, reply } : undefined);
+        if (!query.signal.aborted) setRoster(reply.ok ? { target, revision, reply } : undefined);
       })
       .catch(() => {
         if (!query.signal.aborted) setRoster(undefined);
       });
     return () => query.abort();
   }, [target, revision]);
-  const reply = roster?.target === target ? roster.reply : null;
+  const current = roster?.target === target ? roster : undefined;
   return {
-    computers: reply?.computers ?? null,
-    canonicalAgentName: reply?.agent_name,
+    computers: current?.reply.computers ?? null,
+    canonicalAgentName: current?.reply.agent_name,
+    rosterRefreshing: current !== undefined && current.revision !== revision,
     refreshRoster: () => setRevision((value) => value + 1),
   };
 };
@@ -510,6 +512,17 @@ export const disconnectAgentFromThisMac = async (
   );
 };
 
+/** Keeps the agent's failure code available to roster actions. */
+export class DesktopComputerMutationError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string
+  ) {
+    super(message);
+    this.name = 'DesktopComputerMutationError';
+  }
+}
+
 /** Forgets exactly one remote pairing without changing the local helper. */
 export const forgetRemoteAgentComputer = async (
   mx: MatrixClient,
@@ -525,7 +538,7 @@ export const forgetRemoteAgentComputer = async (
     undefined,
     MANAGEMENT_TIMEOUT_MS
   );
-  if (!result.ok) throw new Error(result.error);
+  if (!result.ok) throw new DesktopComputerMutationError(result.error, result.code);
 };
 
 export const renameAgentComputerPairing = async (
@@ -536,7 +549,7 @@ export const renameAgentComputerPairing = async (
   label: string | null
 ): Promise<void> => {
   const result = await renameAgentComputer(mx, agentUserId, agentName, target, label);
-  if (!result.ok) throw new Error(result.error);
+  if (!result.ok) throw new DesktopComputerMutationError(result.error, result.code);
 };
 
 /** Updates the consent and limits of a controller in the active account's slot. */

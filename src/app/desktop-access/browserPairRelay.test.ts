@@ -249,6 +249,7 @@ const makeReadySnapshot = (
   withTestAccount({
     availability: 'available',
     helperRunning: true,
+    accountsKnown: true,
     helperError: null,
     helperVersion: '1.2.3',
     browserExtensionPeer: null,
@@ -579,6 +580,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         const stopped = {
           ...snapshot,
           helperRunning: false,
+          accountsKnown: false,
           helperError: 'MindRoom Desktop Helper exited unexpectedly.',
           helperVersion: null,
           accounts: {},

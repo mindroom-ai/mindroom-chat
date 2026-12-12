@@ -60,6 +60,7 @@ const makeSnapshot = (overrides?: {
   withTestAccount({
     availability: 'available',
     helperRunning: true,
+    accountsKnown: true,
     helperError: null,
     helperVersion: '1.2.3',
     browserExtensionPeer: null,
@@ -1163,13 +1164,16 @@ describe('disconnectAgentFromThisMac', () => {
   });
 
   it('forgets or renames a remote computer without a Mac helper and surfaces failed mutations', async () => {
-    olmMocks.disconnectAgentComputer.mockResolvedValueOnce({
+    const failure = {
       ok: false,
       error: 'Stale pairing reference',
-    });
+      code: 'computer_not_found',
+    };
+    const expected = { message: failure.error, code: failure.code };
+    olmMocks.disconnectAgentComputer.mockResolvedValueOnce(failure);
     await expect(
       forgetRemoteAgentComputer(mockMx, agentId, 'general', remoteTarget)
-    ).rejects.toThrow('Stale pairing reference');
+    ).rejects.toMatchObject(expected);
     expect(olmMocks.disconnectAgentComputer).toHaveBeenCalledExactlyOnceWith(
       mockMx,
       agentId,
@@ -1180,7 +1184,10 @@ describe('disconnectAgentFromThisMac', () => {
     );
     expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
 
-    await renameAgentComputerPairing(mockMx, agentId, 'general', remoteTarget, null);
+    olmMocks.renameAgentComputer.mockResolvedValueOnce(failure);
+    await expect(
+      renameAgentComputerPairing(mockMx, agentId, 'general', remoteTarget, null)
+    ).rejects.toMatchObject(expected);
     expect(olmMocks.renameAgentComputer).toHaveBeenCalledExactlyOnceWith(
       mockMx,
       agentId,

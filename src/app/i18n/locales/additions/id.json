@@ -1101,13 +1101,16 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Mac ini akan ditambahkan ke komputer yang sudah dipasangkan. Komputer tersebut tetap terhubung.",
+        "changedRetry": "Pemasangan telah berubah. Periksa daftar komputer yang dipasangkan dan coba lagi.",
         "cleanupUnconfirmed": "Akses ke Mac ini telah dicabut, tetapi agen belum mengonfirmasi penghapusannya dari daftar komputer yang dipasangkan.",
         "empty": "Tidak ada komputer yang dipasangkan dalam daftar.",
         "forget": "Lupakan",
         "forgetHint": "Melupakan komputer menghapusnya dari daftar pasangan agen ini tanpa mengubah pengaturan pada komputer tersebut.",
         "invalidName": "Gunakan hanya karakter yang dapat dicetak (maksimal 128).",
+        "missingThisMac": "Mac ini tidak lagi dipasangkan dengan agen ini. Pengaturan lokal masih tersimpan.",
         "name": "Nama komputer",
         "pairAnother": "Pasangkan Mac lain",
+        "pairAgain": "Pasangkan ulang Mac ini",
         "rename": "Ubah nama",
         "thisMac": "Mac ini",
         "title": "Komputer yang dipasangkan"
