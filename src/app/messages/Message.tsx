@@ -1355,13 +1355,13 @@ export function Message({
             )}
             {canSendReaction && confirmed && onReactionToggle && (
               <>
-                {canCopyText && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
                 {toolbarVisible && canHover() && !isCoarsePointer() && (
                   <MessageToolbarQuickReactions
                     rowRef={baseRef}
                     imagePackRooms={imagePackRooms}
                     relations={relations}
                     onReaction={onReactionToggle}
+                    leadingSeparator={canCopyText}
                   />
                 )}
                 <ToolbarAction

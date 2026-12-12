@@ -82,17 +82,21 @@ const toolbarGeometry = (row: Locator) =>
     const pillStyle = getComputedStyle(pill);
     // Left to right on screen, which right-to-left layouts reverse.
     const dividers = Array.from(
-      bar.querySelectorAll(':scope > span[aria-hidden="true"]'),
-      (divider) => {
-        const rect = divider.getBoundingClientRect();
-        const style = getComputedStyle(divider);
-        // The divider's margins are part of its slot, not part of the 2 px flex gaps.
-        return {
+      bar.querySelectorAll(
+        ':scope > span[aria-hidden="true"], :scope > div > span[aria-hidden="true"]'
+      )
+    ).flatMap((divider) => {
+      const rect = divider.getBoundingClientRect();
+      if (!rect.width) return [];
+      const style = getComputedStyle(divider);
+      // The divider's margins are part of its slot, not part of the 2 px flex gaps.
+      return [
+        {
           left: rect.left - Number.parseFloat(style.marginLeft),
           right: rect.right + Number.parseFloat(style.marginRight),
-        };
-      }
-    );
+        },
+      ];
+    });
     const onScreen = [...buttons.map((b) => b.box), ...dividers].sort((a, b) => a.left - b.left);
     const first = onScreen[0]!;
     const last = onScreen[onScreen.length - 1]!;

@@ -12,6 +12,7 @@ import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
 import type { MessageProps } from './Message';
+import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './styles.css';
 
 vi.unmock('../ui/glass/GlassPrimitives');
 
@@ -201,13 +202,22 @@ describe('Message toolbar on a phone', () => {
       const resting = mx.listenerCount(ClientEvent.AccountData);
       expect(row().querySelector('[data-message-toolbar]')).toBeNull();
       act(() => row().focus());
-      const toolbar = within(row().querySelector<HTMLElement>('[data-message-toolbar]')!);
+      const pill = row().querySelector<HTMLElement>('[data-message-toolbar]')!;
+      const toolbar = within(pill);
       const quick = toolbar
         .getAllByRole('button')
         .filter((button) => /^(👍|❤️|😂)$/.test(button.textContent ?? ''));
       expect(quick).toHaveLength(fine ? 3 : 0);
-      if (fine) expect(mx.listenerCount(ClientEvent.AccountData)).toBeGreaterThan(resting);
-      else expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+      const separator = `.${MessageToolbarSeparator}`;
+      expect(pill.querySelectorAll(separator)).toHaveLength(fine ? 1 : 0);
+      if (fine) {
+        expect(
+          pill.querySelector(`.${MessageToolbarQuickReactionStrip} > ${separator}`)
+        ).not.toBeNull();
+        expect(mx.listenerCount(ClientEvent.AccountData)).toBeGreaterThan(resting);
+      } else {
+        expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+      }
       fireEvent.click(toolbar.getByRole('button', { name: 'Add Reaction' }));
       const picker = screen.getByRole('button', { name: 'Emoji board' });
       expect(picker.getAttribute('data-record-usage')).toBe('false');
@@ -219,6 +229,7 @@ describe('Message toolbar on a phone', () => {
   );
 
   it.each([
+    { width: 390, zoom: 1, visible: false },
     { width: 420, zoom: 1, visible: true },
     { width: 420, zoom: 1.5, visible: false },
     { width: 460, zoom: 1.5, visible: true },
@@ -259,6 +270,10 @@ describe('Message toolbar on a phone', () => {
       expect(toolbar.getByRole('button', { name: 'Reply details' })).toBeTruthy();
       expect(toolbar.getByRole('button', { name: 'Copy Text' })).toBeTruthy();
       expect(toolbar.getByRole('button', { name: 'Add Reaction' })).toBeTruthy();
+      const visibleSeparators = [...pill.querySelectorAll(`.${MessageToolbarSeparator}`)].filter(
+        (separator) => !separator.closest('[hidden]')
+      );
+      expect(visibleSeparators).toHaveLength(visible ? 3 : 2);
       expect(toolbar.getAllByRole('button')).toHaveLength(visible ? 8 : 5);
     }
   );

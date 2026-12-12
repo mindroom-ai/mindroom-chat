@@ -115,11 +115,13 @@ export function MessageToolbarQuickReactions({
   imagePackRooms,
   relations,
   onReaction,
+  leadingSeparator,
 }: {
   rowRef: RefObject<HTMLElement | null>;
   imagePackRooms: Room[];
   relations?: Relations;
   onReaction: ReactionHandler;
+  leadingSeparator?: boolean;
 }) {
   const client = useMatrixClient();
   const packs = useRelevantImagePacks(ImageUsage.Emoticon, imagePackRooms);
@@ -158,6 +160,7 @@ export function MessageToolbarQuickReactions({
   }, [rowRef]);
   return (
     <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={!fits}>
+      {leadingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
       <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
     </div>
   );

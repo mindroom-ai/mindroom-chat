@@ -292,16 +292,17 @@ export const MessageQuickReactionImage = style({
   objectFit: 'contain',
 });
 export const MessageToolbarQuickReactionStrip = style({
+  alignItems: 'center',
   gap: compactToolbarPadding,
   selectors: { '&:not([hidden])': { display: 'flex' } },
+  '@media': {
+    '(hover: none), (pointer: coarse)': { selectors: { '&&': { display: 'none' } } },
+  },
 });
 
 export const MessageToolbarQuickReaction = style({
   selectors: {
     '&&[aria-pressed="true"]': { backgroundColor: color.SurfaceVariant.ContainerHover },
-  },
-  '@media': {
-    '(hover: none), (pointer: coarse)': { selectors: { '&&': { display: 'none' } } },
   },
 });
 
