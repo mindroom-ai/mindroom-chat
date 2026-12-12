@@ -219,6 +219,38 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     expect(normalize(await copiedText(page))).toBe(normalize(text));
   });
 
+  test('releasing over the sticky banner mid-thread does not copy unseen messages', async ({
+    page,
+  }) => {
+    const { rows, scroller } = await open(page, fixture);
+    const middle = REPLIES / 2;
+    const row = target(rows, middle);
+    const first = target(rows, 1);
+    await scroller.evaluate((el) => {
+      el.scrollTo({ top: (el.scrollHeight - el.clientHeight) / 2, behavior: 'instant' });
+    });
+    await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const start = await hit(row, after);
+    const banner = scroller.locator('[data-thread-context-root-title]');
+    const end = await hit(banner, ROOT_TITLE);
+    await expect(first).toHaveCount(0);
+
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x, start.y - 30, { steps: 4 });
+    await page.mouse.move(end.x, end.y);
+    await expect
+      .poll(() => banner.evaluate((el) => el.contains(document.getSelection()?.focusNode ?? null)))
+      .toBe(true);
+    await page.mouse.up();
+
+    await expect(first).toHaveCount(0);
+    const selected = await selection(page);
+    expect(selected).toContain(label(middle));
+    expect(selected).not.toContain(label(1));
+    expect(normalize(await copiedText(page))).toBe(normalize(selected));
+  });
+
   for (const down of [false, true]) {
     test(`hold at the ${down ? 'bottom' : 'top'} edge to select and copy the whole thread`, async ({
       page,

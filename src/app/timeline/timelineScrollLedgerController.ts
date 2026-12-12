@@ -334,17 +334,19 @@ export const useTimelineScrollLedgerController = ({
   });
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
   const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;
+  const threadSizeVersion = threadId ? sizeVersion : 0;
+  const threadResizeTick = threadId ? viewportResizeTick : 0;
   const rangeExtractor = useCallback(
     (range: Range): number[] => {
-      void sizeVersion;
-      void viewportResizeTick;
+      void threadSizeVersion;
+      void threadResizeTick;
       const base =
         threadId && virtualizerRef.current
           ? threadScrollRange(range, virtualizerRef.current, pinThreadLeadingItem)
           : defaultRangeExtractor(range);
       return mergeRange(base, range);
     },
-    [mergeRange, pinThreadLeadingItem, sizeVersion, threadId, viewportResizeTick]
+    [mergeRange, pinThreadLeadingItem, threadId, threadResizeTick, threadSizeVersion]
   );
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.

@@ -45,7 +45,9 @@ const pointerdown = (node: Node, shiftKey = false) => {
   Object.defineProperty(event, 'pointerType', { value: 'mouse' });
   node.dispatchEvent(event);
 };
-const notifySelection = () => document.dispatchEvent(new Event('selectionchange'));
+const notifySelection = () => {
+  document.dispatchEvent(new Event('selectionchange'));
+};
 const selection = () => document.getSelection()!;
 
 afterEach(() => {
@@ -227,7 +229,7 @@ it.each([true, false])('keeps rows selected on release outside the list (above: 
   act(() => {
     pointerdown(anchor);
     selection().setBaseAndExtent(anchor, 2, focus, 3);
-    scrollTo(above ? 0 : 140);
+    scrollTo(above ? 0 : 156);
   });
   const selected = selection().toString();
   expect(selected).toContain('row-70');
@@ -248,21 +250,55 @@ it.each([true, false])('keeps rows selected on release outside the list (above: 
   expect(tile(startKey)).toBeNull();
 });
 
+it.each(['banner', 'composer'] as const)(
+  'releasing on the %s does not select distant unmounted rows',
+  (overlay) => {
+    const { text, tile, banner, composer, scrollTo } = mount(true);
+    const above = overlay === 'banner';
+    act(() => scrollTo(above ? 140 : 0));
+    const distant = above ? ['row-0', 'row-50'] : ['row-50', 'row-159'];
+    for (const key of distant) expect(tile(key)).toBeNull();
+
+    const anchor = text(above ? 'row-140' : 'row-2');
+    const focus = (above ? banner() : composer()).firstChild!;
+    act(() => pointerdown(anchor));
+    selection().setBaseAndExtent(anchor, 2, focus, 3);
+    const selected = selection().toString();
+    expect(selected).toContain(above ? 'row-139' : 'row-3');
+    act(() => notifySelection());
+    act(() => {
+      window.dispatchEvent(new Event('pointerup'));
+    });
+
+    for (const key of distant) {
+      expect(tile(key)).toBeNull();
+      expect(selection().toString()).not.toContain(key);
+    }
+    expect(selection().toString()).toBe(selected);
+  }
+);
+
 it.each([false, true])(
   'keeps the native text and direction when scrolling above list-level endpoints (backwards: %s)',
   (backwards) => {
-    const { list, tile, scrollTo } = mount();
+    const { list, tile, scrollTo, getLedger } = mount();
     act(() => scrollTo(140));
     expect(tile('row-0')).toBeNull();
     const boundary = list();
     const first = boundary.children.item(1)!;
     const last = boundary.children.item(2)!;
+    const { range, options } = getLedger().virtualizer;
+    const { count, lanes, overscan, rangeExtractor } = options;
     let selected = '';
     act(() => {
       selection().setBaseAndExtent(boundary, backwards ? 3 : 1, boundary, backwards ? 1 : 3);
       selected = selection().toString();
+      rangeExtractor({ ...range!, count, lanes, overscan });
+      expect(selection().anchorNode).toBe(boundary);
+      expect(selection().focusNode).toBe(boundary);
       scrollTo(0); // Fast scroll before selectionchange, inserting a disjoint window before the range.
     });
+    expect(getLedger().virtualizer.options.rangeExtractor).toBe(rangeExtractor);
     expect(selected).toBe(first.textContent + last.textContent);
     expect(tile('row-0')).not.toBeNull();
     expect(selection().toString()).toBe(selected);

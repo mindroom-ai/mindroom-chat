@@ -420,7 +420,6 @@ export const useThreadAutoPaginateBack = ({
     const checkTop = () => {
       const current = autoPaginateRef.current;
       const offset = current.leadingOffset ?? 0;
-
       const shouldPaginate = shouldAutoPaginateThreadBack({
         threadId: current.threadId,
         firstRenderedIndex: firstThreadWindowEventIndex(virtualizerRef.current, offset),
