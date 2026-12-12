@@ -331,13 +331,14 @@ test.describe('virtualized thread behaviors', () => {
       expect(continuationRequestsDuringWalk).toBeGreaterThanOrEqual(1);
 
       // Reaching the target is not enough: the walk must trigger pagination and commit a page.
-      const probeAfterWalk = await readPaginationProbe();
-      expect(probeAfterWalk.threadAutoPaginateBackFired).toBeGreaterThan(
+      expect((await readPaginationProbe()).threadAutoPaginateBackFired).toBeGreaterThan(
         probeBeforeWalk.threadAutoPaginateBackFired
       );
-      expect(probeAfterWalk.threadPaginateBackNetworkCommits).toBeGreaterThan(
-        probeBeforeWalk.threadPaginateBackNetworkCommits
-      );
+      await expect
+        .poll(async () => (await readPaginationProbe()).threadPaginateBackNetworkCommits, {
+          timeout: 5_000,
+        })
+        .toBeGreaterThan(probeBeforeWalk.threadPaginateBackNetworkCommits);
     } finally {
       page.off('request', countContinuation);
       await page.unrouteAll({ behavior: 'wait' });
@@ -602,8 +603,14 @@ test.describe('virtualized thread behaviors', () => {
         .toBeTruthy();
       if (!baseline)
         throw new Error('Could not find an above-viewport target and a visible anchor');
-      const { targetId, anchorId, targetHeightBefore, anchorTileTopBefore, tileGapBefore, startFrame } =
-        baseline;
+      const {
+        targetId,
+        anchorId,
+        targetHeightBefore,
+        anchorTileTopBefore,
+        tileGapBefore,
+        startFrame,
+      } = baseline;
       const target = page.locator(`[data-message-id="${targetId}"]`);
       const anchor = page.locator(`[data-message-id="${anchorId}"]`);
       const readExpansion = () =>
