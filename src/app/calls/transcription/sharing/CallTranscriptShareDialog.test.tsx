@@ -2,13 +2,24 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { Provider } from 'jotai';
+import { EventType, RoomStateEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../../matrix/hooks/useMatrixClient';
 import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
 import { uploadLongTextSidecar } from '../../../matrix/send/longTextSidecarUpload';
 import CallTranscriptShareDialog from './CallTranscriptShareDialog';
 import { ExcerptPreview } from './ExcerptPreview';
-import { FIRST, SECOND, SOURCE, makeClient, makeRoom, seedState, transcript } from './testFixtures';
+import {
+  FIRST,
+  ME,
+  SECOND,
+  SOURCE,
+  addSpeaker,
+  makeClient,
+  makeRoom,
+  seedState,
+  transcript,
+} from './testFixtures';
 
 vi.mock('../../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
@@ -58,7 +69,7 @@ const setup = (data = { ...transcript, moreTurns: 2 }, duplicateNames = false) =
       </MatrixClientProvider>
     </Provider>
   );
-  return { ...render(dialog()), send, requestClose, dialog };
+  return { ...render(dialog()), mx, source, send, requestClose, dialog };
 };
 
 it('edits a split by turn index, holds the exact review until confirmation, and retries only the failed excerpt', async () => {
@@ -148,6 +159,25 @@ it('shows the same unique destination labels in the picker and review, not in th
   const [roomId, content] = send.mock.calls[0]!;
   expect(roomId).toBe(SECOND);
   expect(JSON.stringify(content)).not.toMatch(/General|example\.org/);
+});
+
+it('refreshes the editor and preview when the source room state changes in place', () => {
+  const { mx, source } = setup({
+    ...transcript,
+    moreTurns: 0,
+    turns: [{ sender: ME, text: 'Mention Project Juniper.' }],
+  });
+  expect(screen.getByRole('checkbox', { name: 'Turn 1: Reader' })).toBeTruthy();
+  expect(previews()[0]?.textContent).toContain('Reader: Mention Project Juniper.');
+
+  act(() => {
+    addSpeaker(source, ME, 'Robin');
+    seedState(source, EventType.RoomName, { name: 'Project Juniper' });
+    const nameEvent = source.currentState.getStateEvents(EventType.RoomName, '')!;
+    mx.emit(RoomStateEvent.Events, nameEvent, source.currentState, null);
+  });
+  expect(screen.getByRole('checkbox', { name: 'Turn 1: Robin' })).toBeTruthy();
+  expect(previews()[0]?.textContent).toContain('Robin: Mention [redacted].');
 });
 
 it.each([

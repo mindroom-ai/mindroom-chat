@@ -17,6 +17,18 @@ import {
 } from './testFixtures';
 
 const draft = { title: 'Call excerpt', note: '', selectedIndices: new Set([2, 0, 1]) };
+const eventHash = `$${'Ab0+/'.repeat(8)}abc`;
+const standaloneIds = [
+  '$legacy:example.org',
+  '$another:[::1]:8448',
+  '$local:localhost',
+  eventHash,
+  eventHash.replaceAll('+', '-').replaceAll('/', '_'),
+  '@robin:server',
+  '!room:server',
+  '@robin:server:8448',
+  '!room:server:8448',
+];
 
 describe('excerpt formatting', () => {
   it('names speakers without duplicate-name disambiguators and renders a single canonical payload', () => {
@@ -118,6 +130,37 @@ describe('excerpt formatting', () => {
 
   it.each([
     [
+      'raw and encoded standalone IDs',
+      standaloneIds.flatMap((id) => [id, encodeURIComponent(id).replace('!', '%21')]).join(', '),
+      standaloneIds.flatMap(() => ['[redacted]', '[redacted]']).join(', '),
+    ],
+    [
+      'currency, spoken tags, and strings that are not bounded event IDs',
+      `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol and ${eventHash}x.`,
+      `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol and ${eventHash}x.`,
+    ],
+    [
+      'whole encoded permalinks, without decoding surrounding text',
+      `See ${[
+        'https://matrix.to/#/!source:example.org/$copied-event',
+        'https://chat.example.org/#/room/!source:example.org',
+        'matrix:roomid/source:example.org/e/copied-event',
+      ]
+        .map(encodeURIComponent)
+        .join(' or ')}. Keep this%20text.`,
+      'See [redacted] or [redacted] or [redacted]. Keep this%20text.',
+    ],
+    [
+      'a link followed by a comma and an email address',
+      'See https://matrix.to/#/!source:example.org,team@example.org.',
+      'See [redacted],team@example.org.',
+    ],
+    [
+      'an event permalink with routing parameters followed by a semicolon',
+      'See https://matrix.to/#/!source:example.org/$copied-event?via=example.org&via=other.org;next.',
+      'See [redacted];next.',
+    ],
+    [
       'a closing parenthesis and em dash followed by prose',
       'See (https://matrix.to/#/!source:example.org)\u2014not approved.',
       'See ([redacted])\u2014not approved.',
@@ -171,7 +214,7 @@ describe('excerpt formatting', () => {
       'Call duration: 2 min',
       expected,
     ]);
-    const unescapedBody = result.body.replace(/\\([()[\]{}#])/gu, '$1');
+    const unescapedBody = result.body.replace(/\\([()[\]{}#$])/gu, '$1');
     expect(unescapedBody).toBe(`### Call excerpt\n\nCall duration: 2 min\n\n${expected}`);
   });
 

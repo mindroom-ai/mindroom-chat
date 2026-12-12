@@ -23,18 +23,30 @@ export type ExcerptContent = {
   'm.mentions': Record<string, never>;
 };
 
-// Require a recognizable server name so spoken tokens such as #1/#2:abc are left alone.
+const ID_START = String.raw`(?<![\p{L}\p{N}.%+$@-])`;
+const ID_LOCALPART = String.raw`[\p{L}\p{N}._=+/'()-]{1,255}`;
 const HOST_LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`;
+const QUALIFIED_HOST = String.raw`(?:\[[\da-f.]*:[\da-f:.]*\]|localhost|${HOST_LABEL}(?:\.${HOST_LABEL})+)`;
+// Accept single-label hosts for users and rooms, but not for spoken tags or prices.
 const MATRIX_ID = new RegExp(
-  String.raw`(?<![\p{L}\p{N}.%+@-])[@!#][\p{L}\p{N}._=+/'()-]{1,255}:(?:\[[\da-f.]*:[\da-f:.]*\]|localhost|${HOST_LABEL}(?:\.${HOST_LABEL})+)(?::\d{1,5})?(?![\p{L}\p{N}@-]|\.[\p{L}\p{N}-])`,
+  String.raw`${ID_START}(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!]${ID_LOCALPART}:(?!\d+(?![a-z\d-]))${HOST_LABEL})(?::\d{1,5})?(?![\p{L}\p{N}%@-]|\.[\p{L}\p{N}-]|:\d)`,
   'giu'
 );
-const OPAQUE_ROOM_ID = /(?<![\p{L}\p{N}.%+@-])![A-Za-z0-9_-]{43}(?![A-Za-z0-9-])/gu;
-const LINK_START =
-  /(?<![\p{L}\p{N}.@-])((?:https?:\/\/)?(?:www\.)?matrix\.to(?=[/?#\s<>()[\]{}"'`,;:!?\u2013\u2014\u2018\u2019\u201c\u201d]|\.(?![\p{L}\p{N}])|$)|matrix:(?:u|user|r|room|roomid)\/)|https?:\/\//giu;
-const ADDRESS_START = /(?<![\p{L}\p{N}.%+@-])(?:[@!#]|%40|%21|%23)/giu;
-const LINK_BREAK = /[\s<>"`\u2013\u2014\u2018\u2019\u201c\u201d]/u;
-const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[,;!?]`, 'u');
+const OPAQUE_ID = new RegExp(
+  String.raw`${ID_START}(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![\p{L}\p{N}%+/_-])`,
+  'gu'
+);
+const HTTP_START = String.raw`https?(?:://|%3a%2f%2f)`;
+const MATRIX_TO_START =
+  /(?:www\.)?matrix\.to(?=[/?#\s<>()[\]{}"'`,;:!?\u2013\u2014\u2018\u2019\u201c\u201d]|%2f|%23|%3f|\.(?![\p{L}\p{N}])|$)/u;
+const MATRIX_URI_START = /matrix(?::|%3a)(?:u|user|r|room|roomid)(?:\/|%2f)/u;
+const LINK_START = new RegExp(
+  String.raw`(?<![\p{L}\p{N}.@-])(?:((?:${HTTP_START})?${MATRIX_TO_START.source}|${MATRIX_URI_START.source})|${HTTP_START})`,
+  'giu'
+);
+const ADDRESS_START = new RegExp(`${ID_START}(?:[@!#$]|%40|%21|%23|%24)`, 'giu');
+const LINK_BREAK = /[\s<>"`,;\u2013\u2014\u2018\u2019\u201c\u201d]/u;
+const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[!?]`, 'u');
 const TRAILING_PROSE = /[.,;:!?']/u;
 const BRACKETS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' };
 
@@ -104,9 +116,7 @@ const addressRedactor = (room: Room) => {
   const isMatrixAddress = (text: string) => {
     const id = decodeAddress(text);
     return (
-      addresses.includes(id) ||
-      id.match(MATRIX_ID)?.[0] === id ||
-      id.match(OPAQUE_ROOM_ID)?.[0] === id
+      addresses.includes(id) || id.match(MATRIX_ID)?.[0] === id || id.match(OPAQUE_ID)?.[0] === id
     );
   };
 
@@ -118,10 +128,15 @@ const addressRedactor = (room: Room) => {
       LINK_START,
       LINK_BREAK,
       replacement,
-      (link, [, matrixLink]) =>
-        matrixLink !== undefined ||
-        testMatrixTo(link, { allowExtraParams: true }) ||
-        link.split(/[/?]/).slice(3).some(isMatrixAddress)
+      (token, [, matrixLink]) => {
+        if (matrixLink !== undefined) return true;
+        // Decode a whole encoded URL before splitting it, but keep escapes in ordinary URLs.
+        const link = /^https?%3a/i.test(token) ? decodeAddress(token) : token;
+        return (
+          testMatrixTo(link, { allowExtraParams: true }) ||
+          link.split(/[/?]/).slice(3).some(isMatrixAddress)
+        );
+      }
     );
     return redactTokens(
       withoutLinks,
@@ -131,7 +146,7 @@ const addressRedactor = (room: Room) => {
       (token) => token.includes('%') && isMatrixAddress(token)
     )
       .replace(MATRIX_ID, replacement)
-      .replace(OPAQUE_ROOM_ID, replacement)
+      .replace(OPAQUE_ID, replacement)
       .replace(source, replacement);
   };
 };

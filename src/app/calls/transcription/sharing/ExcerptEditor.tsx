@@ -44,13 +44,17 @@ export function ExcerptEditor({
 }: ExcerptEditorProps) {
   const titleId = useId();
   const [anchor, setAnchor] = useState<number>();
-  const resolveSpeaker = useMemo(() => excerptSpeakerResolver(sourceRoom), [sourceRoom]);
+  // The SDK mutates rooms in place. The picker list refreshes when room state changes.
+  const resolveSpeaker = useMemo(() => {
+    void rooms;
+    return excerptSpeakerResolver(sourceRoom);
+  }, [rooms, sourceRoom]);
   const { turns, moreTurns } = transcript;
   const { selectedIndices } = draft;
-  const preview = useMemo(
-    () => (selectedIndices.size ? formatExcerpt(sourceRoom, transcript, draft) : undefined),
-    [draft, selectedIndices, sourceRoom, transcript]
-  );
+  const preview = useMemo(() => {
+    void rooms;
+    return selectedIndices.size ? formatExcerpt(sourceRoom, transcript, draft) : undefined;
+  }, [draft, rooms, selectedIndices, sourceRoom, transcript]);
   const replaceSelection = (selection: ReadonlySet<number>) => {
     setAnchor(undefined);
     onEdit({ selectedIndices: selection });
