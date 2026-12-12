@@ -66,11 +66,11 @@ const emptyAbnormal = (status: 'unavailable' | 'timeout') => ({
   events: [],
 });
 
-const collectAbnormalDeepTrace = (sessionId?: string) =>
+const collectAbnormalDeepTrace = (sessionId: string) =>
   withDeadline(
     readAbnormalDeepTraceSnapshot()
       // A failed or delayed copy can leave the previous crash in the abnormal store.
-      .then((trace) => (sessionId && trace?.abnormalSessionId !== sessionId ? null : trace))
+      .then((trace) => (trace?.abnormalSessionId === sessionId ? trace : null))
       .catch(() => emptyAbnormal('unavailable')),
     emptyAbnormal('timeout')
   );
@@ -105,9 +105,10 @@ export const buildDiagnosticsPayload = async (exportedAt: number) => {
   // evict it. This collector does not touch persistent storage.
   const deepTraceMemory = readDeepTraceMemorySnapshot();
   const startupTimeline = readStartupTimeline();
+  const abnormalSessionId = flightRecorderPayload.abnormalSession?.sessionId;
   const [deepTrace, deepTraceAbnormal, nativeDiagnostics] = await Promise.all([
     collectDeepTrace(),
-    collectAbnormalDeepTrace(flightRecorderPayload.abnormalSession?.sessionId),
+    abnormalSessionId ? collectAbnormalDeepTrace(abnormalSessionId) : null,
     collectNativeDiagnostics(),
   ]);
   const deepTraceHealth = getDeepTraceHealthSnapshot();

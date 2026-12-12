@@ -227,10 +227,26 @@ describe('combined diagnostics export', () => {
     expect(payload.flightRecorderStatus).toBe('unavailable');
     expect(payload.abnormalSession).toBeNull();
     expect(payload.currentOrPreservedSession).toBeNull();
+    expect(payload.deepTraceAbnormal).toBeNull();
+    expect(mocks.readAbnormalDeepTraceSnapshot).not.toHaveBeenCalled();
     expect(payload.deepTrace).toMatchObject({
       status: 'recording',
       events: [{ name: 'thread_resume.visibility.start' }],
     });
+  });
+
+  it('does not export an orphaned archive when the flight recorder no longer reports a crash', async () => {
+    mocks.buildFlightRecorderPayload.mockReturnValueOnce({ abnormalSession: null });
+    mocks.readAbnormalDeepTraceSnapshot.mockResolvedValue({
+      abnormalSessionId: 'old-crash',
+      events: [{ name: 'test.pre_crash' }],
+    });
+
+    const payload = await buildDiagnosticsPayload(20_000);
+
+    expect(payload.abnormalSession).toBeNull();
+    expect(payload.deepTraceAbnormal).toBeNull();
+    expect(mocks.readAbnormalDeepTraceSnapshot).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -176,6 +176,38 @@ describe('deep diagnostic trace storage failure', () => {
     dispose();
   });
 
+  it('flushes after re-enabling while an export still waits on the original open', async () => {
+    let rejectOpen!: (error: Error) => void;
+    mocks.openDB.mockReturnValueOnce(
+      new Promise<never>((_resolve, reject) => {
+        rejectOpen = reject;
+      })
+    );
+    const storage = window.localStorage;
+    storage.clear();
+    const dispose = trace.initializeDeepTraceRecorder(storage);
+    const firstEnable = trace.setDeepTraceEnabled(true, storage);
+    const firstRead = expect(trace.readDeepTraceSnapshot()).rejects.toThrow('old open failed');
+    try {
+      // Let the read attach to the stalled opener before disabling tracing.
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      await trace.setDeepTraceEnabled(false, storage);
+      await expect(trace.setDeepTraceEnabled(true, storage)).resolves.toBe(true);
+      trace.recordDeepTraceEvent('test.after_reenable', undefined, { flush: true });
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.after_reenable' })
+      );
+    } finally {
+      rejectOpen(new Error('old open failed'));
+      await firstRead;
+      await expect(firstEnable).resolves.toBe(false);
+      await trace.setDeepTraceEnabled(false, storage);
+      dispose();
+    }
+  });
+
   it('captures memory evidence while database activation is stalled and honors opt-out', async () => {
     let rejectOpen!: (error: Error) => void;
     mocks.openDB.mockReturnValueOnce(
@@ -615,6 +647,47 @@ describe('deep diagnostic trace storage failure', () => {
       await trace.clearDeepTrace();
       expect(await live.count('events')).toBe(0);
       expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+    });
+
+    it('flushes live events during a stalled archive open and preserves the original tail', async () => {
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      let resumeOpen!: () => void;
+      const stalled = new Promise<void>((resolve) => {
+        resumeOpen = resolve;
+      });
+      const openArchive = vi.fn(async (...args: Parameters<typeof openDB>) => {
+        await stalled;
+        return openDB(...args);
+      });
+      mocks.openDB.mockImplementation((...args: Parameters<typeof openDB>) =>
+        args[0] === trace.DEEP_TRACE_ABNORMAL_DB_NAME ? openArchive(...args) : openDB(...args)
+      );
+      const activated = vi.fn();
+      const enabling = trace.setDeepTraceEnabled(true).then(activated);
+      try {
+        await vi.waitFor(() => expect(openArchive).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(activated).toHaveBeenCalledWith(true));
+        trace.recordDeepTraceEvent('test.after_reload', undefined, { flush: true });
+        expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+          expect.objectContaining({ name: 'test.after_reload' })
+        );
+        // Simulate eviction of the pre-crash event while the archive open is still waiting.
+        await live.delete('events', 1);
+      } finally {
+        resumeOpen();
+        await enabling;
+      }
+      expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+    });
+
+    it('does not archive the clean page when the next page crashes before flushing', async () => {
+      // Only the earlier, clean page wrote to the ring; the flight session is from the next page.
+      markCrash('startup-crash', preCrash.at + 1_000);
+      await expect(trace.setDeepTraceEnabled(true)).resolves.toBe(true);
+      const payload = await exportPayload(12_000);
+      expect(payload.abnormalSession?.sessionId).toBe('startup-crash');
+      expect(payload.deepTrace.events).toContainEqual(preCrash);
+      expect(payload.deepTraceAbnormal).toBeNull();
     });
 
     it('exports both persisted traces before a stalled flush completes', async () => {

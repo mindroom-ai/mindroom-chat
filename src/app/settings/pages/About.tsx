@@ -117,6 +117,7 @@ function DeepTraceSetting() {
   const [enabled, setEnabled] = useState(() => getDeepTraceEnabled());
   const [runtimeStatus, setRuntimeStatus] = useState(() => getDeepTraceRuntimeStatus());
   const [notice, setNotice] = useState<TraceNotice>();
+  const [clearFailed, setClearFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
 
@@ -152,21 +153,23 @@ function DeepTraceSetting() {
   const handleClear = async () => {
     try {
       await clearDeepTrace();
-      setNotice(undefined);
+      setClearFailed(false);
     } catch {
-      setNotice('storage-unavailable');
+      setClearFailed(true);
     } finally {
       setRuntimeStatus(getDeepTraceRuntimeStatus());
     }
   };
 
   let description: string;
-  if (notice === 'storage-unavailable') {
-    description = t('featureUi.settings.about.traceStorageUnavailable');
-  } else if (notice === 'restart-may-reenable') {
+  if (notice === 'restart-may-reenable') {
     description = t('featureUi.settings.about.deepTracePreferenceSaveFailed', {
-      description: t('featureUi.settings.about.deepTraceOff'),
+      description: clearFailed
+        ? t('featureUi.settings.about.traceStorageUnavailable')
+        : t('featureUi.settings.about.deepTraceOff'),
     });
+  } else if (clearFailed || notice === 'storage-unavailable') {
+    description = t('featureUi.settings.about.traceStorageUnavailable');
   } else if (!enabled) {
     description = t('featureUi.settings.about.deepTraceOff');
   } else if (runtimeStatus === 'recording') {

@@ -615,7 +615,7 @@ describe('About diagnostics export', () => {
     renderer.unmount();
   });
 
-  it('stops for this session and warns when the disabled preference cannot be saved', async () => {
+  it('keeps the failed opt-out warning through Clear attempts', async () => {
     deepTracePreference = true;
     deepTraceRuntimeStatus = 'recording';
     mocks.setDeepTraceEnabled.mockImplementation(async () => {
@@ -634,6 +634,29 @@ describe('About diagnostics export', () => {
     });
 
     expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceTile(renderer).props['data-description']).toContain(
+      'may re-enable after restart'
+    );
+
+    const clearButton = deepTraceTile(renderer).findByType('button');
+    mocks.clearDeepTrace.mockRejectedValueOnce(new DOMException('storage failed'));
+    await act(async () => {
+      await clearButton.props.onClick();
+    });
+    expect(deepTraceTile(renderer).props['data-description']).toContain(
+      'Trace storage unavailable.'
+    );
+    expect(deepTraceTile(renderer).props['data-description']).toContain(
+      'may re-enable after restart'
+    );
+
+    await act(async () => {
+      await clearButton.props.onClick();
+    });
+    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceTile(renderer).props['data-description']).not.toContain(
+      'Trace storage unavailable.'
+    );
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'may re-enable after restart'
     );

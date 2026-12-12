@@ -43,7 +43,6 @@ const EVENT_STORE = 'events';
 const META_STORE = 'meta';
 const STATS_KEY = 'stats';
 const ABNORMAL_SNAPSHOT_KEY = 'snapshot';
-const ABNORMAL_WINDOW_PAD_MS = 5_000;
 const FLUSH_INTERVAL_MS = 500;
 const FLUSH_BATCH_SIZE = 50;
 const FLUSH_RETRY_DELAY_MS = 1_000;
@@ -186,7 +185,6 @@ type Runtime = {
   flushTimer?: number;
   flushPromise?: Promise<void>;
   flushFailures: number;
-  pendingReads: number;
   preservationPromise?: Promise<void>;
   activationPromise?: Promise<boolean>;
   activationSequence: number;
@@ -207,7 +205,9 @@ const EMPTY_STATS: DeepTraceStats = {
   newestAt: null,
 };
 
-let databasePromise: Promise<IDBPDatabase<DeepTraceDB>> | undefined;
+type DatabaseOpening = { promise: Promise<IDBPDatabase<DeepTraceDB>>; pendingReads: number };
+
+let databaseOpening: DatabaseOpening | undefined;
 let abnormalDatabasePromise: Promise<IDBPDatabase<AbnormalDeepTraceDB>> | undefined;
 let runtime: Runtime | undefined;
 let requestSequence = 0;
@@ -429,18 +429,21 @@ const createDeepTraceStores = (
   if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE);
 };
 
-const getDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
-  if (!databasePromise) {
-    const opening = openDB<DeepTraceDB>(DEEP_TRACE_DB_NAME, DEEP_TRACE_DB_VERSION, {
+const getDatabase = (): DatabaseOpening => {
+  if (!databaseOpening) {
+    const promise = openDB<DeepTraceDB>(DEEP_TRACE_DB_NAME, DEEP_TRACE_DB_VERSION, {
       upgrade: createDeepTraceStores,
     });
-    databasePromise = opening;
-    void opening.catch(() => {
-      if (databasePromise === opening) databasePromise = undefined;
+    const opening = { promise, pendingReads: 0 };
+    databaseOpening = opening;
+    void promise.catch(() => {
+      if (databaseOpening === opening) databaseOpening = undefined;
     });
   }
-  return databasePromise;
+  return databaseOpening;
 };
+
+const hasPendingReads = (): boolean => (databaseOpening?.pendingReads ?? 0) > 0;
 
 const getAbnormalDatabase = (): Promise<IDBPDatabase<AbnormalDeepTraceDB>> =>
   (abnormalDatabasePromise ??= openDB<AbnormalDeepTraceDB>(DEEP_TRACE_ABNORMAL_DB_NAME, 1, {
@@ -454,7 +457,7 @@ const appendStoredEvents = async (
 ): Promise<void> => {
   if (events.length === 0 && droppedEventCount === 0) return;
 
-  const db = await getDatabase();
+  const db = await getDatabase().promise;
   if (!isCurrent()) return;
   const tx = db.transaction([EVENT_STORE, META_STORE], 'readwrite');
   // A failed request rejects where it is awaited below, and `done` rejects with it, which
@@ -491,11 +494,13 @@ const appendStoredEvents = async (
   await tx.done;
 };
 
-const readStoredEvents = async (target: Runtime | undefined) => {
-  if (target) target.pendingReads += 1;
+const readStoredEvents = async () => {
+  const opening = getDatabase();
+  opening.pendingReads += 1;
   let reading;
   try {
-    const db = await getDatabase();
+    const db = await opening.promise;
+    if (opening !== databaseOpening) throw new Error('Deep trace database was released');
     const tx = db.transaction([EVENT_STORE, META_STORE], 'readonly');
     reading = Promise.all([
       tx.objectStore(EVENT_STORE).getAll(),
@@ -505,9 +510,10 @@ const readStoredEvents = async (target: Runtime | undefined) => {
   } finally {
     // Once the read is queued, IndexedDB orders it before subsequent writes. Do not
     // keep writes paused while waiting for request completion, which may never arrive.
-    if (target) {
-      target.pendingReads -= 1;
-      if (target.queue.length > 0 || target.droppedQueueEvents > 0) scheduleFlush(target);
+    opening.pendingReads -= 1;
+    const target = runtime;
+    if (target && (target.queue.length > 0 || target.droppedQueueEvents > 0)) {
+      scheduleFlush(target);
     }
   }
   const [stored, storedStats] = await reading;
@@ -518,7 +524,7 @@ const readStoredEvents = async (target: Runtime | undefined) => {
 };
 
 const flush = async (target: Runtime, force = false): Promise<void> => {
-  if (target.pendingReads > 0) return;
+  if (hasPendingReads()) return;
   if (target.flushTimer !== undefined) {
     window.clearTimeout(target.flushTimer);
     target.flushTimer = undefined;
@@ -526,7 +532,7 @@ const flush = async (target: Runtime, force = false): Promise<void> => {
   while (target.flushPromise) {
     await target.flushPromise;
   }
-  if (target.pendingReads > 0) return;
+  if (hasPendingReads()) return;
   if (target.flushFailures > 0 && target.flushTimer !== undefined) {
     // A write failed while this call waited and scheduled its retry; only an
     // export writes now instead.
@@ -551,7 +557,7 @@ const flush = async (target: Runtime, force = false): Promise<void> => {
     while (
       (target.queue.length > 0 || target.droppedQueueEvents > 0) &&
       !target.unavailable &&
-      target.pendingReads === 0 &&
+      !hasPendingReads() &&
       target.activationSequence === flushSequence
     ) {
       batch = target.queue.splice(0, FLUSH_BATCH_SIZE);
@@ -598,7 +604,7 @@ const flush = async (target: Runtime, force = false): Promise<void> => {
 };
 
 const scheduleFlush = (target: Runtime, immediate = false): void => {
-  if (target.unavailable || target.starting || target.pendingReads > 0) return;
+  if (target.unavailable || target.starting || hasPendingReads()) return;
   if (target.flushFailures === 0 && (immediate || target.queue.length >= FLUSH_BATCH_SIZE)) {
     void flush(target);
     return;
@@ -1189,9 +1195,9 @@ const stopCapture = (target: Runtime): void => {
 };
 
 const releaseDatabase = (): void => {
-  const released = databasePromise;
-  databasePromise = undefined;
-  void released?.then((database) => database.close()).catch(() => undefined);
+  const released = databaseOpening;
+  databaseOpening = undefined;
+  void released?.promise.then((database) => database.close()).catch(() => undefined);
 };
 
 const releaseAbnormalDatabase = (opening = abnormalDatabasePromise): void => {
@@ -1240,8 +1246,8 @@ const markUnavailable = (target: Runtime): void => {
   notifyStatus(target);
 };
 
-const verifyDatabaseWritable = async (): Promise<void> => {
-  const db = await getDatabase();
+const verifyDatabaseWritable = async (): Promise<IDBPDatabase<DeepTraceDB>> => {
+  const db = await getDatabase().promise;
   // Not `db.get`: it leaves `tx.done` unobserved, which an aborted read rejects.
   const tx = db.transaction(META_STORE, 'readonly');
   const [current = EMPTY_STATS] = await Promise.all([tx.store.get(STATS_KEY), tx.done]);
@@ -1250,6 +1256,7 @@ const verifyDatabaseWritable = async (): Promise<void> => {
     { ...current, droppedEventCount: current.droppedEventCount ?? 0 },
     STATS_KEY
   );
+  return db;
 };
 
 const ownsActivation = (target: Runtime, generation: number): boolean =>
@@ -1274,42 +1281,40 @@ const replaceAbnormalTrace = async (
 
 const preserveAbnormalTraceIfNeeded = async (
   target: Runtime,
-  activationSequence: number
+  activationSequence: number,
+  liveDb: IDBPDatabase<DeepTraceDB>
 ): Promise<void> => {
   const abnormal = readAbnormalFlightRecorderSession(target.storage);
   if (!abnormal) return;
 
-  const { sessionId: abnormalSessionId, detectedAt } = abnormal;
-  await withAbnormalDatabase(async (abnormalDb) => {
-    const lookup = abnormalDb.transaction(META_STORE, 'readonly');
-    const [existing] = await Promise.all([lookup.store.get(ABNORMAL_SNAPSHOT_KEY), lookup.done]);
-    if (existing?.abnormalSessionId === abnormalSessionId) return;
+  const { sessionId: abnormalSessionId, startedAt, detectedAt } = abnormal;
+  // Queue the read before activation resumes writes, independently of the abnormal database.
+  const read = liveDb.transaction(EVENT_STORE, 'readonly');
+  const [stored] = await Promise.all([read.store.getAll(), read.done]);
+  if (!ownsActivation(target, activationSequence)) return;
 
-    const liveDb = await getDatabase();
-    const read = liveDb.transaction(EVENT_STORE, 'readonly');
-    const [stored] = await Promise.all([read.store.getAll(), read.done]);
-    // The recorders use independent session IDs. Select by the flight session's time window.
-    const start = Math.min(abnormal.startedAt, abnormal.lastBeatAt) - ABNORMAL_WINDOW_PAD_MS;
-    const end = Math.max(detectedAt, abnormal.lastBeatAt) + ABNORMAL_WINDOW_PAD_MS;
-    const matching = stored.filter(
-      (event) => event.sessionId !== target.sessionId && event.at >= start && event.at <= end
-    );
-    let first = matching.length;
-    let byteCount = 0;
-    while (first > 0 && matching.length - first < DEEP_TRACE_MAX_EVENTS) {
-      const { bytes } = matching[first - 1]!;
-      if (byteCount + bytes > DEEP_TRACE_MAX_BYTES) break;
-      first -= 1;
-      byteCount += bytes;
-    }
-    const retained = matching.slice(first);
-    const stats: DeepTraceStats = {
-      eventCount: retained.length,
-      byteCount,
-      droppedEventCount: first,
-      oldestAt: retained[0]?.at ?? null,
-      newestAt: retained.at(-1)?.at ?? null,
-    };
+  // v1 uses independent session IDs. Use only the interval from session start to reload.
+  const matching = stored.filter(
+    (event) =>
+      event.sessionId !== target.sessionId && event.at >= startedAt && event.at < detectedAt
+  );
+  let first = matching.length;
+  let byteCount = 0;
+  while (first > 0 && matching.length - first < DEEP_TRACE_MAX_EVENTS) {
+    const { bytes } = matching[first - 1]!;
+    if (byteCount + bytes > DEEP_TRACE_MAX_BYTES) break;
+    first -= 1;
+    byteCount += bytes;
+  }
+  const retained = matching.slice(first);
+  const stats: DeepTraceStats = {
+    eventCount: retained.length,
+    byteCount,
+    droppedEventCount: first,
+    oldestAt: retained[0]?.at ?? null,
+    newestAt: retained.at(-1)?.at ?? null,
+  };
+  await withAbnormalDatabase(async (abnormalDb) => {
     if (!ownsActivation(target, activationSequence)) return;
 
     const tx = abnormalDb.transaction(ABNORMAL_STORES, 'readwrite');
@@ -1343,21 +1348,28 @@ const activate = (target: Runtime): Promise<boolean> => {
     return Promise.resolve(true);
   }
 
-  const preservation = verifyDatabaseWritable()
-    .then(() => {
-      if (!ownsActivation(target, activationSequence) || !getDeepTraceEnabled(target.storage))
-        return;
-      return preserveAbnormalTraceIfNeeded(target, activationSequence).catch((error: unknown) => {
+  const ready = verifyDatabaseWritable().then((db) => {
+    if (!ownsActivation(target, activationSequence) || !getDeepTraceEnabled(target.storage)) return;
+    const copying = preserveAbnormalTraceIfNeeded(target, activationSequence, db).catch(
+      (error: unknown) => {
         if (ownsActivation(target, activationSequence)) retainFailure(target, 'activation', error);
-      });
-    })
+      }
+    );
+    // Only queueing the live read is part of activation, not waiting for the archive write.
+    return { copying };
+  });
+  const preservation = ready
+    .then(
+      (result) => result?.copying,
+      () => undefined
+    )
     .finally(() => {
       if (target.preservationPromise === preservation) target.preservationPromise = undefined;
     });
   target.preservationPromise = preservation;
   const activationPromise = (async () => {
     try {
-      await preservation;
+      await ready;
       if (!ownsActivation(target, activationSequence) || !getDeepTraceEnabled(target.storage)) {
         return false;
       }
@@ -1417,7 +1429,6 @@ export const initializeDeepTraceRecorder = (
     queueBytes: 0,
     droppedQueueEvents: 0,
     flushFailures: 0,
-    pendingReads: 0,
     memory: new Set(),
     memoryBytes: 0,
     droppedMemoryEvents: 0,
@@ -1456,7 +1467,7 @@ export const setDeepTraceEnabled = async (
 };
 
 const clearLiveStore = async (): Promise<void> => {
-  const db = await getDatabase();
+  const db = await getDatabase().promise;
   const tx = db.transaction([EVENT_STORE, META_STORE], 'readwrite');
   await Promise.all([
     tx.objectStore(EVENT_STORE).clear(),
@@ -1517,7 +1528,7 @@ const waitBrieflyForExport = async (work: Promise<void>): Promise<void> => {
 export const readDeepTraceSnapshot = async (): Promise<DeepTraceSnapshot> => {
   const target = runtime;
   if (target) await waitBrieflyForExport(flush(target, true));
-  const { stats, events } = await readStoredEvents(target);
+  const { stats, events } = await readStoredEvents();
   return {
     schemaVersion: DEEP_TRACE_SCHEMA_VERSION,
     enabled: getDeepTraceEnabled(target?.storage),
