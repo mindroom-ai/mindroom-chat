@@ -252,6 +252,13 @@
       "escaped": "HTML 미리보기가 샌드박스를 벗어나려고 하여 중지되었습니다."
     },
     "attachmentViewer": {
+      "attachments": "첨부 파일",
+      "dock": "사이드 패널에서 열기",
+      "popOut": "대화상자에서 열기",
+      "closeTab": "{{name}} 닫기",
+      "closeAll": "모든 첨부 파일 닫기",
+      "resize": "첨부 파일 패널 크기 조정",
+      "retryLoad": "다시 불러오기",
       "viewMode": "보기 모드",
       "rendered": "서식 적용",
       "raw": "원본",

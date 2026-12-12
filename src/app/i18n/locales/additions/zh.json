@@ -252,6 +252,13 @@
       "escaped": "HTML 预览尝试离开沙盒，已停止。"
     },
     "attachmentViewer": {
+      "attachments": "附件",
+      "dock": "在侧边面板中打开",
+      "popOut": "在对话框中打开",
+      "closeTab": "关闭 {{name}}",
+      "closeAll": "关闭所有附件",
+      "resize": "调整附件面板大小",
+      "retryLoad": "重试加载",
       "viewMode": "查看模式",
       "rendered": "格式化",
       "raw": "原文",

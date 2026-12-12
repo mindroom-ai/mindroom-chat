@@ -73,7 +73,8 @@ function TextFilePreview({
   const fullViewLabel = t('sharedUi.fileContent.fullView');
   const openLabel = t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) });
   const language = getFileLanguageName(body, mimeType);
-  const Viewer = html ? HtmlViewer : isMarkdownFile(body, mimeType) ? MarkdownViewer : undefined;
+  const kind = html ? 'html' : isMarkdownFile(body, mimeType) ? 'markdown' : 'text';
+  const Viewer = kind === 'html' ? HtmlViewer : kind === 'markdown' ? MarkdownViewer : undefined;
   return (
     <>
       {renderRow(
@@ -135,13 +136,15 @@ function TextFilePreview({
       {media.renderViewer(
         body,
         language,
+        kind,
         Viewer
-          ? ({ name, text, requestClose }) => (
+          ? ({ name, text, requestClose, headerActions }) => (
               <Viewer
                 name={name}
                 text={text}
                 source={{ owner, url, mimeType, encInfo }}
                 requestClose={requestClose}
+                headerActions={headerActions}
               />
             )
           : undefined

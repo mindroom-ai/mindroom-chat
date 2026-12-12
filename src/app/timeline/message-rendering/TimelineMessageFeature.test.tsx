@@ -361,6 +361,19 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
   expect(text.findAllByProps(play)).toHaveLength(0);
 });
 
+it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
+  'always expands a %s card so the poll options and controls are not clipped',
+  async (type) => {
+    const { CollapsibleMessage } = await import('../CollapsibleMessage');
+    const poll = makeEvent('$poll-start', {
+      type,
+      threadRootId: '$thread',
+    }) as unknown as MatrixEvent;
+    const { renderer } = await mountFeature([rowFor(poll)], '$thread');
+    expect(renderer.root.findByType(CollapsibleMessage).props.collapseMode).toBe('always-expanded');
+  }
+);
+
 it.each([
   {
     name: 'a ThreadSummaryCard',

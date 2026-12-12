@@ -3,6 +3,7 @@ import type { IEventRelation, Room } from 'matrix-js-sdk';
 import { getQuotedContent } from '../matrix/quotedContent';
 import type { IReplyDraft } from '../composer/roomInputDrafts';
 import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
+import { isPollStartEventType, parsePollStartContent } from '../event-store/polls/pollProtocol';
 
 /** The composer's reply draft for a timeline message, and the thread that reply belongs to. */
 export type RoomTimelineReplyDraft = {
@@ -12,7 +13,8 @@ export type RoomTimelineReplyDraft = {
 
 /**
  * The reply draft for the message `eventId` of `room`, or undefined when the room does not have
- * that message, the message has no sender, or its text is not a string.
+ * that message, the message has no sender, or it has no text body. A poll start without a
+ * text body falls back to its question.
  *
  * With `startThread` the reply relates to the root of the message's thread, which is the message
  * itself when it is in no thread. Otherwise the reply keeps the message's own relation, read from
@@ -29,8 +31,10 @@ export const buildRoomTimelineReplyDraft = (
   if (!message || !userId) return undefined;
 
   const content = getQuotedContent(room, eventId, message);
-  const text: unknown = content.body;
-  if (typeof text !== 'string') return undefined;
+  const body: unknown = content.body;
+  const text = typeof body === 'string' ? body : parsePollStartContent(content)?.question;
+  if (text === undefined || (typeof body !== 'string' && !isPollStartEventType(message.getType())))
+    return undefined;
 
   const threadRootId = message.threadRootId || eventId;
   const relation: IEventRelation | undefined = startThread
