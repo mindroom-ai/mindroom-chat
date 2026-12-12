@@ -342,7 +342,8 @@ test('a recipient can open an unread grouped Threads root with zero real replies
     const row = rowOf(recipient, root.event_id);
     const chip = row.locator(`[data-thread-root-id="${root.event_id}"]`);
     await expect(copyFileLink(row, 'notes.txt')).toBeVisible();
-    await expect(chip).toHaveText('New · 0 replies');
+    await expect(chip).toHaveAccessibleName('Thread New · 0 replies');
+    await recipient.bringToFront();
     const read = recipient.waitForResponse(
       (response) =>
         response.ok() &&
