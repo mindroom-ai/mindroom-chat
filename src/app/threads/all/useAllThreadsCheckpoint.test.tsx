@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import {
   createClient,
+  Direction,
   EventTimelineSet,
   KnownMembership,
   MatrixEvent,
@@ -492,14 +493,18 @@ it('keeps the newer encrypted reply across a short saved sync, scrolling and col
     enableEncryption(client.roomById.get(ORCHARD)!);
     vi.spyOn(client.mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof client.mx.getCrypto>>);
     vi.spyOn(client.mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
-      if (e.getId() === '$newer') e['setClearData']({ clearEvent: newer.event });
+      if (e.getId() === '$newer') e['setClearData']({
+        clearEvent: { type: newer.getType(), content: newer.getContent() },
+      });
     });
     return client;
   };
   const { page, roomById, reportViewport } = start();
   const room = roomById.get(ORCHARD)!;
   await room.addLiveEvents([event, older], { addToState: false, fromCache: true });
-  expect(room.getThread('$root')?.listedThreadSummary).toBeUndefined();
+  const thread = room.getThread('$root')!;
+  expect(thread.listedThreadSummary).toBeUndefined();
+  thread.getUnfilteredTimelineSet().getLiveTimeline().setPaginationToken('limited', Direction.Backward);
   const live = liveEntry(room);
   expect(live.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
   await saveRoomEventsToCache(SESSION, ORCHARD, [wire.event]);
@@ -511,6 +516,7 @@ it('keeps the newer encrypted reply across a short saved sync, scrolling and col
   await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter'));
   await waitFor(async () => {
     const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
+    expect(row?.rootTs).toBe(100); // Wait for the live observation to be saved.
     expect(row?.replyId).toBe('$newer');
     expect(JSON.stringify(row)).not.toMatch(/lavender|presentation|search/i);
   });
