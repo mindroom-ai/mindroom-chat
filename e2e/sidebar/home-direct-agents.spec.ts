@@ -247,7 +247,7 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await nav.getByRole('button', { name: 'Find anything' }).click();
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('combobox', { name: 'Command palette' }).fill('DevAgent');
-  await palette.getByRole('option').filter({ hasText: 'DevAgent' }).first().click();
+  await palette.locator(`[role="option"][data-item-id="user:${devAgent.userId}"]`).click();
   await expect(tab('Agents')).toHaveAttribute('aria-selected', 'true');
   await expect(agentFilter).toHaveValue('');
   await expect(devRow).toHaveAttribute('aria-current', 'page');

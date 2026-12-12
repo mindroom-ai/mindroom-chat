@@ -11,6 +11,7 @@ import { useDirectUsers } from '../matrix/hooks/useDirectUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { useHomeSelected } from '../routes/useHomeSelected';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useSelectedSpace } from '../navigation/useSelectedSpace';
 import { DarkTheme, LightTheme, ThemeKind, useTheme } from '../theme/useTheme';
@@ -248,7 +249,8 @@ export const useCommandPaletteSource = ({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { navigateRoom, navigateSpace, navigateRoomThread } = useRoomNavigate();
+  const inHome = useHomeSelected();
+  const { navigateRoom, navigateSpace, navigateRoomThread } = useRoomNavigate({ keepHomeDms: inHome });
   const selectedRoomId = useSelectedRoom();
   const [searchParams] = useSearchParams();
   const selectedThreadId = selectedRoomId ? (searchParams.get('threadId') ?? undefined) : undefined;
