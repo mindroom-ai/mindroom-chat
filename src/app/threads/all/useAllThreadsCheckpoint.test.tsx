@@ -1016,7 +1016,7 @@ it('recaptures encrypted wire-only participation for offline filters', async () 
 
   const coldRoom = setup().roomById.get(ORCHARD)!;
   enableEncryption(coldRoom);
-  const cachedRoot = new MatrixEvent((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))!);
+  const cachedRoot = new MatrixEvent(await loadCachedRoomEvent(SESSION, ORCHARD, '$root'));
   cachedRoot['setClearData']({
     clearEvent: { type: event.getType(), content: event.getContent() },
   });
@@ -1066,10 +1066,12 @@ it('recaptures encrypted wire-only participation for offline filters', async () 
       expect(coldRoom.getThread('$root')).toBeFalsy();
     });
   }
+  const fact = (await savedRow())!;
+  const forMe = (row: typeof fact) =>
+    readOffline(row, undefined, { root: cachedRoot }).entry?.isForUser;
+  expect(forMe({ ...fact, replyCount: 0 })).toBe(false);
   coldRoom.redactedBundledEdits.add('$survivor');
-  expect(readOffline((await savedRow())!, undefined, { root: cachedRoot }).entry?.isForUser).toBe(
-    false
-  );
+  expect(forMe(fact)).toBe(false);
 });
 
 it.each(['wire timestamp', 'legacy undated pointer'] as const)(
