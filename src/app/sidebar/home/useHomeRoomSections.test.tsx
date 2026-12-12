@@ -223,8 +223,8 @@ describe('useHomeRoomSections', () => {
       ['!garden', true],
     ]);
     expect(state.sections.shortcutRoomIds).toEqual(['!notes']);
-    // useHomeRooms stays unspaced-only; allVisibleHomeRooms includes space rooms (no DMs/spaces).
-    expect(state.homeRooms).toEqual(['!notes']);
+    // The rail covers all ordinary Home rooms, not only those shown in the unspaced list.
+    expect([...state.homeRooms].sort()).toEqual(['!notes', '!planning', '!plants', '!sketches']);
     expect(state.sections.allVisibleHomeRooms).toEqual([
       '!notes',
       '!plants',

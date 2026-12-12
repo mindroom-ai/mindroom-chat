@@ -166,7 +166,14 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   // Name focuses the space without opening its fold, and the focused header can add a rail shortcut.
   const rail = page.getByRole('group', { name: 'Spaces' });
   const workShortcut = rail.locator(`button[data-id="${work}"]`);
+  const railHome = page
+    .getByRole('navigation', { name: 'Main', exact: true })
+    .getByRole('button', { name: 'Home', exact: true });
+  const homeBadge = railHome
+    .locator('xpath=ancestor::*[@data-sidebar-item][1]')
+    .getByText('1', { exact: true });
   await expect(workShortcut).toHaveCount(0);
+  await expect(homeBadge).toBeVisible();
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).click();
   const focused = page.getByRole('navigation', { name: 'Work', exact: true });
   await expect(focused.getByRole('link', { name: 'All threads in Work' })).toBeVisible();
@@ -176,6 +183,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await focused.getByRole('button', { name: 'Space Options' }).click();
   await page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
   await expect(workShortcut).toBeVisible();
+  await expect(homeBadge).toBeVisible();
   await focused.locator(`[data-room-id="${weeklyPlanning}"]`).click();
   const roomUrl = page.url();
   await workShortcut.click();
@@ -188,12 +196,13 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await focused.getByRole('button', { name: 'Space Options' }).click();
   await page.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true }).click();
   await expect(workShortcut).toHaveCount(0);
+  await expect(homeBadge).toBeVisible();
+  await railHome.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as Read', exact: true }).click();
+  await expect(homeBadge).toHaveCount(0);
 
   // Return to Home and re-expand Work; Design Team remembers its expanded state.
-  await page
-    .getByRole('navigation', { name: 'Main', exact: true })
-    .getByRole('button', { name: 'Home', exact: true })
-    .click();
+  await railHome.click();
   await expect.poll(() => navRowOrder(page, 'Home')).toEqual([personalNotes]);
   await workCategory.click();
   await expect

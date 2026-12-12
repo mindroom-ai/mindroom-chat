@@ -8,7 +8,7 @@ import { useVisibleRooms } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { chatRoomParentsAtom, roomToParentsAtom } from '../../matrix/state/roomToParents';
-import { isOrdinaryRoom } from '../../matrix/state/useHomeRooms';
+import { getOrdinaryRooms } from '../../matrix/state/useHomeRooms';
 import { useOrderedSidebarSpaces } from '../../navigation/sidebarSpaces';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
@@ -82,7 +82,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     () =>
       sortRoomIdsByName(
         client,
-        visibleRoomIds.filter((roomId) => isOrdinaryRoom(client, roomId, directRoomIds))
+        getOrdinaryRooms(client, visibleRoomIds, directRoomIds)
       ),
     [client, visibleRoomIds, directRoomIds]
   );
