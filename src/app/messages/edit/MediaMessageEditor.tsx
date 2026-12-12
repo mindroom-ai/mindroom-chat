@@ -42,7 +42,7 @@ import {
 } from './mediaEdit';
 import { MediaEditScope } from './mediaEditScope';
 import { mediaEditStrings as strings } from './strings';
-import { resolveEditableRevision } from './useEditableContent';
+import { resolveEditableRevisionState } from './useEditableContent';
 
 const isImageFile = (file: File) => file.type.startsWith('image/');
 
@@ -141,11 +141,13 @@ export function MediaMessageEditor({
   }, [editor]);
 
   const save = async () => {
-    const signal = editScope?.getSignal();
-    const editorIsActive = () => mounted.current && !signal?.aborted;
-    if (submitInFlight.current || !editorIsActive()) return;
+    if (submitInFlight.current || !mounted.current) return;
+    const eventId = mEvent.getId();
+    const saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
+    const editorIsActive = () => mounted.current && !saveHandle?.signal.aborted;
     submitInFlight.current = true;
     try {
+      if (!editorIsActive()) return;
       const sameDocument = JSON.stringify(editor.children) === startSnapshot;
       const original = originalCaption(content);
       const edited = sameDocument
@@ -157,7 +159,21 @@ export function MediaMessageEditor({
             client.getUserId() ?? undefined,
             linkSchemes
           );
-      const untouched = sameDocument || (edited ? isUnchanged(content, edited) : !original.plain);
+      const untouched =
+        sameDocument ||
+        (original.plain
+          ? !!edited &&
+            isUnchanged(
+              {
+                ...content,
+                body: original.plain,
+                ...(original.html
+                  ? { format: 'org.matrix.custom.html', formatted_body: original.html }
+                  : { format: undefined, formatted_body: undefined }),
+              },
+              edited
+            )
+          : !edited || !(typeof edited.body === 'string' && edited.body.trim()));
       if (!stagedFile && untouched) {
         onDone();
         return;
@@ -170,11 +186,13 @@ export function MediaMessageEditor({
             mentions: readMentions(edited?.['m.mentions']),
           };
       const originalContent = mEvent.getOriginalContent();
-      const revision = resolveEditableRevision(room, mEvent);
-      if (!isEditableMediaContent(revision)) throw new MediaEditError(strings.targetUnavailable);
+      const startRevision = resolveEditableRevisionState(room, mEvent);
+      if (!startRevision || !isEditableMediaContent(startRevision.content)) {
+        throw new MediaEditError(strings.targetUnavailable);
+      }
+      const revision = startRevision.content;
 
       const retainEditorRow = () => {
-        const eventId = mEvent.getId();
         // Keep a rejected edit's draft so the user can scroll back to retry.
         if (eventId) releaseRow.current ??= editScope?.retainRow(eventId);
       };
@@ -185,9 +203,12 @@ export function MediaMessageEditor({
         const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
           preserveSpoiler: revision[MEDIA_SPOILER_PROPERTY] === true,
         });
-        if (signal?.aborted ?? !mounted.current) return;
-        if (!resolveEditableRevision(room, mEvent))
+        if (saveHandle ? saveHandle.signal.aborted : !mounted.current) return;
+        const latestRevision = resolveEditableRevisionState(room, mEvent);
+        if (!latestRevision || latestRevision.revisionId !== startRevision.revisionId) {
+          if (!editorIsActive()) return;
           throw new MediaEditError(strings.targetUnavailable);
+        }
         if (room.hasEncryptionStateEvent() && !uploaded.file)
           throw new MediaEditError(strings.encryptionFailed);
         newContent = applyCaptionToMediaContent(
@@ -230,6 +251,7 @@ export function MediaMessageEditor({
         setError(cause instanceof MediaEditError ? cause.message : strings.failed);
       }
     } finally {
+      saveHandle?.finish();
       submitInFlight.current = false;
     }
   };

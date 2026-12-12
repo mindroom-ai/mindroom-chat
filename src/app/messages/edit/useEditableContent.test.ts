@@ -45,11 +45,12 @@ const timelineSet = (...edits: MatrixEvent[]) => ({
 });
 const makeRoom = (
   threadSet?: ReturnType<typeof timelineSet>,
-  eventSet?: ReturnType<typeof timelineSet>
+  eventSet?: ReturnType<typeof timelineSet>,
+  mainSet = timelineSet()
 ) => ({
   getThread: vi.fn(() => threadSet && { getUnfilteredTimelineSet: () => threadSet }),
   getTimelineForEvent: vi.fn(() => eventSet && { getTimelineSet: () => eventSet }),
-  getUnfilteredTimelineSet: vi.fn(() => timelineSet()),
+  getUnfilteredTimelineSet: vi.fn(() => mainSet),
 });
 
 it('opens a thread reply from the relations in its thread timeline', async () => {
@@ -58,6 +59,18 @@ it('opens a thread reply from the relations in its thread timeline', async () =>
   const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
   await waitFor(() => expect(result.current).toEqual({ content: latest, failed: false }));
   expect(room.getThread).toHaveBeenCalledWith('$thread');
+  expect(room.getTimelineForEvent).not.toHaveBeenCalled();
+});
+
+it('opens a thread root from an unbundled edit in the main timeline', async () => {
+  // The SDK's per-event lookup can also pick the thread timeline for the root.
+  const threadSet = timelineSet();
+  const room = makeRoom(threadSet, threadSet, timelineSet(edit('$rootEdit', 2)));
+  const event = target(false);
+  event.setThreadId('$target');
+  const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
+  await waitFor(() => expect(result.current).toEqual({ content: latest, failed: false }));
+  expect(room.getThread).not.toHaveBeenCalled();
   expect(room.getTimelineForEvent).not.toHaveBeenCalled();
 });
 

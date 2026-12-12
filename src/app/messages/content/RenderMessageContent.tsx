@@ -313,6 +313,12 @@ function CoreMessageContent({
             mimeType={file.mimeType}
             renderAsPdfFile={() => (
               <ReadPdfFile
+                key={JSON.stringify([
+                  file.url,
+                  file.encInfo?.iv,
+                  file.encInfo?.hashes?.sha256,
+                  file.mimeType,
+                ])}
                 owner={owner}
                 {...file}
                 iconOnly

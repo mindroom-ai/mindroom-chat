@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { EventType, MsgType, type MatrixClient } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, MsgType, RelationType, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -30,8 +30,10 @@ const file = {
   info: { mimetype: 'application/octet-stream' },
 };
 
+type MediaContent = Record<string, unknown> & { msgtype: MsgType };
+
 const picture = (
-  content: Record<string, unknown> & { msgtype: MsgType },
+  content: MediaContent,
   props: Partial<React.ComponentProps<typeof RenderMessageContent>> = {}
 ) => (
   <MatrixClientProvider value={mx}>
@@ -50,6 +52,36 @@ const picture = (
     </ClientConfigProvider>
   </MatrixClientProvider>
 );
+
+const mediaEvent = (content: MediaContent, event_id = '$media') =>
+  new MatrixEvent({
+    type: EventType.RoomMessage,
+    event_id,
+    room_id: '!room:example.org',
+    sender: '@me:example.org',
+    content,
+  });
+
+const applyEdit = (event: MatrixEvent, content: MediaContent, id: string) =>
+  event.makeReplaced(
+    mediaEvent(
+      {
+        msgtype: content.msgtype,
+        body: `* ${String(content.body)}`,
+        'm.new_content': content,
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: event.getId() },
+      },
+      id
+    )
+  );
+
+const pictureEvent = (event: MatrixEvent) =>
+  picture(event.getContent<MediaContent>(), {
+    mEvent: event,
+    getContent: <T,>() => event.getContent() as T,
+    edited: event.replacingEvent() !== null,
+    mediaAutoLoad: true,
+  });
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -97,41 +129,81 @@ const encryptedFile = (iv: string) => ({
   hashes: { sha256: 'hash' },
 });
 
-it('keeps an open viewer and revealed spoiler for caption edits, but resets both and cleans up on replacement', async () => {
-  vi.mocked(loadImageOriginal)
-    .mockResolvedValueOnce({ src: 'blob:old' })
-    .mockResolvedValueOnce({ src: 'blob:new' });
-  const first = {
-    ...original,
-    url: undefined,
-    file: encryptedFile('old'),
-    [MEDIA_SPOILER_PROPERTY]: true,
-  };
-  const { rerender } = render(picture(first, { mediaAutoLoad: true }));
+const spoilerImage = {
+  ...original,
+  url: undefined,
+  file: encryptedFile('old'),
+  [MEDIA_SPOILER_PROPERTY]: true,
+};
+
+const revealAndOpenImage = async () => {
   const image = await screen.findByRole('img', { name: original.filename });
   fireEvent.load(image);
   fireEvent.click(screen.getByRole('button', { name: 'Spoiler' }));
   fireEvent.click(image);
   expect(screen.queryByRole('button', { name: 'Spoiler' })).toBeNull();
   expect(screen.getByTestId('viewer')).toBeDefined();
+  return image;
+};
 
-  rerender(picture({ ...first, body: 'New caption' }, { mediaAutoLoad: true, ts: 2 }));
+it('keeps the image viewer and revealed spoiler mounted when an applied edit changes only the caption', async () => {
+  vi.mocked(loadImageOriginal).mockResolvedValueOnce({ src: 'blob:old' });
+  const event = mediaEvent({ ...spoilerImage, body: 'Old caption' });
+  const { rerender } = render(pictureEvent(event));
+  const image = await revealAndOpenImage();
+  expect(screen.getByText('Old caption')).toBeDefined();
+
+  applyEdit(event, { ...spoilerImage, body: 'New caption' }, '$caption-edit');
+  rerender(pictureEvent(event));
+  expect(screen.getByText('New caption')).toBeDefined();
+  expect(screen.queryByText('Old caption')).toBeNull();
   expect(screen.getByTestId('viewer')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Spoiler' })).toBeNull();
   expect(screen.getByRole('img', { name: original.filename })).toBe(image);
   expect(loadImageOriginal).toHaveBeenCalledOnce();
+});
+
+it('resets the image viewer and spoiler and cleans up when the encrypted attachment changes', async () => {
+  vi.mocked(loadImageOriginal)
+    .mockResolvedValueOnce({ src: 'blob:old' })
+    .mockResolvedValueOnce({ src: 'blob:new' });
+  const event = mediaEvent(spoilerImage);
+  const { rerender } = render(pictureEvent(event));
+  await revealAndOpenImage();
 
   // The MXC is unchanged, but a different IV identifies new encrypted attachment bytes.
-  rerender(
-    picture(
-      { ...first, file: encryptedFile('new'), body: 'New caption' },
-      { mediaAutoLoad: true, ts: 3 }
-    )
-  );
+  applyEdit(event, { ...spoilerImage, file: encryptedFile('new') }, '$attachment-edit');
+  rerender(pictureEvent(event));
   expect(screen.queryByTestId('viewer')).toBeNull();
   expect(await screen.findByRole('button', { name: 'Spoiler' })).toBeDefined();
   expect(screen.getByRole('img', { name: original.filename }).getAttribute('src')).toBe('blob:new');
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:old');
+});
+
+it('preserves the PDF opener for caption edits and remounts it for a replacement PDF', () => {
+  vi.stubGlobal('navigator', { pdfViewerEnabled: true });
+  const pdf = {
+    ...file,
+    filename: 'scan.pdf',
+    body: 'scan.pdf',
+    url: undefined,
+    file: encryptedFile('old'),
+    info: { mimetype: 'application/pdf' },
+  };
+  const event = mediaEvent(pdf);
+  const { rerender } = render(pictureEvent(event));
+  const opener = () => screen.getByRole('button', { name: 'Open scan.pdf' });
+  const before = opener();
+
+  const captioned = { ...pdf, body: 'New caption' };
+  applyEdit(event, captioned, '$caption-edit');
+  rerender(pictureEvent(event));
+  expect(screen.getByText('New caption')).toBeDefined();
+  expect(opener()).toBe(before);
+
+  applyEdit(event, { ...captioned, file: encryptedFile('new') }, '$attachment-edit');
+  rerender(pictureEvent(event));
+  expect(opener()).not.toBe(before);
 });
 
 it('tries the new revision after an earlier HEIC decode failure had switched MImage to a file', async () => {

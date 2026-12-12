@@ -7,7 +7,10 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { canEditEvent } from '../../matrix/room';
 import { canEditMessageEvent, isEditableMediaContent } from './canEditMessageEvent';
 
@@ -16,6 +19,7 @@ vi.mock('../../matrix/room', () => ({
   canEditEvent: vi.fn(),
 }));
 
+beforeAll(installEventContentGuard);
 afterEach(() => vi.resetAllMocks());
 
 const me = '@me:example.org';
@@ -120,6 +124,31 @@ describe('edit eligibility', () => {
     vi.spyOn(latest, 'isDecryptionFailure').mockReturnValue(true);
     expect(canEditMessageEvent(client, target)).toBe(false);
     replacing.mockReturnValue(message(media, me, EventType.RoomMessageEncrypted, '$encrypted'));
+    expect(canEditMessageEvent(client, target)).toBe(false);
+  });
+
+  it('rejects an applied replacement the content guard hides after decryption fails', async () => {
+    const target = message();
+    const edit = message(
+      {
+        algorithm: 'm.megolm.v1.aes-sha2',
+        ciphertext: 'opaque',
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$media' },
+      },
+      me,
+      EventType.RoomMessageEncrypted,
+      '$encrypted-edit'
+    );
+    target.makeReplaced(edit);
+    await edit.attemptDecryption({
+      decryptEvent: () =>
+        Promise.reject(
+          new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'withheld')
+        ),
+    } as never);
+    expect(edit.isDecryptionFailure()).toBe(true);
+    expect(target.replacingEvent()).toBeNull();
+    expect(target.getContent()).toEqual(media);
     expect(canEditMessageEvent(client, target)).toBe(false);
   });
 

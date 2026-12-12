@@ -18,13 +18,15 @@ export type EditableContent = {
 };
 
 /** Read revisions both on editor open and immediately before a media save. */
-export const resolveEditableRevision = (room: Room, mEvent: MatrixEvent) => {
+export const resolveEditableRevisionState = (room: Room, mEvent: MatrixEvent) => {
   const eventId = mEvent.getId();
   if (!eventId || mEvent.isRedacted()) return undefined;
-  const threadId = mEvent.threadRootId;
+  const threadId =
+    mEvent.threadRootId && mEvent.threadRootId !== eventId ? mEvent.threadRootId : undefined;
   const timelineSet =
     (threadId ? room.getThread(threadId)?.getUnfilteredTimelineSet() : undefined) ??
-    room.getTimelineForEvent(eventId)?.getTimelineSet() ??
+    // The SDK can also return the thread timeline for a root via getTimelineForEvent.
+    (mEvent.isThreadRoot ? undefined : room.getTimelineForEvent(eventId)?.getTimelineSet()) ??
     room.getUnfilteredTimelineSet();
   const editedEvent = getEditedEvent(eventId, mEvent, timelineSet);
   if (
@@ -35,8 +37,14 @@ export const resolveEditableRevision = (room: Room, mEvent: MatrixEvent) => {
   ) {
     return undefined;
   }
-  return getLatestMessageContent(mEvent, editedEvent);
+  return {
+    content: getLatestMessageContent(mEvent, editedEvent),
+    revisionId: editedEvent?.getId() ?? eventId,
+  };
 };
+
+export const resolveEditableRevision = (room: Room, mEvent: MatrixEvent) =>
+  resolveEditableRevisionState(room, mEvent)?.content;
 
 /** The content the editor starts from: the latest edit or the message, with a long text whole. */
 export const useEditableContent = (room: Room, mEvent: MatrixEvent): EditableContent => {

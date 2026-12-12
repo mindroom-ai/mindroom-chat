@@ -6,15 +6,16 @@ import {
   MsgType,
   RelationType,
   type IContent,
+  type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import type { ContextType } from 'react';
+import type { ReactNode } from 'react';
 import { Editor, Transforms } from 'slate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { MessageEditor } from './MessageEditor';
 import { uploadReplacementMedia } from './mediaEdit';
-import { MediaEditScope } from './mediaEditScope';
+import { MediaEditScope, useMediaEditScope } from './mediaEditScope';
 import { mediaEditStrings as strings } from './strings';
 
 const mocks = vi.hoisted(() => ({
@@ -100,10 +101,28 @@ const deferred = <T,>() => {
   return { promise, resolve, reject };
 };
 
-const setup = async (
-  content: IContent = original,
-  scope?: ContextType<typeof MediaEditScope>
-) => {
+type RetainRow = Parameters<typeof useMediaEditScope>[3];
+const retainNoop = () => () => undefined;
+
+function ViewScope({
+  room,
+  retainRow,
+  children,
+}: {
+  room: Room;
+  retainRow: RetainRow;
+  children: ReactNode;
+}) {
+  const scope = useMediaEditScope(
+    mocks.client as unknown as MatrixClient,
+    room,
+    '$thread',
+    retainRow
+  );
+  return <MediaEditScope value={scope}>{children}</MediaEditScope>;
+}
+
+const setup = async (content: IContent = original, retainRow?: RetainRow) => {
   const onDone = vi.fn();
   const paneKey = vi.fn();
   const event = new MatrixEvent({
@@ -120,13 +139,21 @@ const setup = async (
     getThread: () => ({ getUnfilteredTimelineSet: () => timelineSet }),
     getEventForTxnId: () => undefined,
   } as unknown as Room;
-  const view = render(
-    <div onKeyDown={paneKey}>
-      <MediaEditScope value={scope}>
-        <MessageEditor room={room} mEvent={event} onDone={onDone} />
-      </MediaEditScope>
-    </div>
-  );
+  const editor = (key?: string) => {
+    const child = key && <MessageEditor key={key} room={room} mEvent={event} onDone={onDone} />;
+    return (
+      <div onKeyDown={paneKey}>
+        {retainRow ? (
+          <ViewScope room={room} retainRow={retainRow}>
+            {child}
+          </ViewScope>
+        ) : (
+          child
+        )}
+      </div>
+    );
+  };
+  const view = render(editor('first'));
   const caption = await screen.findByLabelText(strings.caption);
   const choose = view.container.querySelector<HTMLInputElement>('input[type=file]')!;
   return {
@@ -136,6 +163,7 @@ const setup = async (
     caption,
     event,
     stage: (file: File) => fireEvent.change(choose, { target: { files: [file] } }),
+    showEditor: (key?: string) => view.rerender(editor(key)),
   };
 };
 
@@ -216,6 +244,26 @@ it('stops idle Escape before the pane and treats edits to an empty caption as a 
   expect(paneKey).not.toHaveBeenCalled();
 });
 
+it('keeps the old filename when it is typed as a caption for a new attachment', async () => {
+  const { stage, onDone } = await setup({ ...original, filename: 'old.png', body: 'old.png' });
+  vi.mocked(uploadReplacementMedia).mockResolvedValueOnce({
+    ...original,
+    url: 'mxc://example.org/replacement',
+  });
+  stage(file('new.png', 'image/png'));
+  await typeCaption('old.png');
+  save();
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  expect(mocks.client.sendMessage).toHaveBeenCalledWith(
+    roomId,
+    '$thread',
+    expect.objectContaining({
+      'm.new_content': expect.objectContaining({ filename: 'new.png', body: 'old.png' }),
+    }),
+    'txn-edit'
+  );
+});
+
 it('disables all actions during upload and send, then keeps the staging and caption for retry', async () => {
   const { caption, stage, onDone, paneKey } = await setup({
     ...original,
@@ -275,24 +323,77 @@ it('disables all actions during upload and send, then keeps the staging and capt
 it.each([false, true])(
   'dispatch after the editor unmounts depends on whether its view closed (%s)',
   async (closed) => {
-    const owner = new AbortController();
     const release = vi.fn();
     const retainRow = vi.fn(() => release);
-    const { stage, unmount, onDone } = await setup(original, {
-      getSignal: () => owner.signal,
-      retainRow,
-    });
+    const { stage, showEditor, unmount, onDone } = await setup(original, retainRow);
     const { promise, resolve } = deferred<IContent>();
     vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
     stage(file());
     save();
     expect(retainRow).toHaveBeenCalledExactlyOnceWith('$target');
-    unmount();
+    showEditor();
     expect(release).toHaveBeenCalledOnce();
-    if (closed) owner.abort();
+    if (closed) unmount();
     await act(async () => resolve(replacement));
     expect(mocks.client.sendMessage).toHaveBeenCalledTimes(closed ? 0 : 1);
     expect(onDone).not.toHaveBeenCalled();
+  }
+);
+
+it('does not dispatch a detached replacement after a newer caption saves on the same event', async () => {
+  const { stage, showEditor, onDone } = await setup(original, retainNoop);
+  const { promise, resolve } = deferred<IContent>();
+  vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
+  stage(file());
+  save();
+  expect(uploadReplacementMedia).toHaveBeenCalledOnce();
+
+  showEditor();
+  expect(screen.queryByLabelText(strings.caption)).toBeNull();
+  showEditor('second');
+  await screen.findByLabelText(strings.caption);
+  await typeCaption('Newer caption');
+  save();
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+
+  // The server accepted the caption, but this event has not received the new revision yet.
+  await act(async () => resolve(replacement));
+  expect(mocks.client.sendMessage).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    '$thread',
+    expect.objectContaining({
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
+      'm.new_content': expect.objectContaining({ body: 'Newer caption', url: original.url }),
+    }),
+    'txn-edit'
+  );
+});
+
+it.each([false, true])(
+  'does not clobber a newer external revision that arrives mid-upload (detached: %s)',
+  async (detached) => {
+    const { stage, event, showEditor, onDone } = await setup(original, retainNoop);
+    const { promise, resolve } = deferred<IContent>();
+    vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
+    stage(file());
+    save();
+    if (detached) showEditor();
+    event.makeReplaced(
+      new MatrixEvent({
+        type: EventType.RoomMessage,
+        event_id: '$external-edit',
+        room_id: roomId,
+        sender: mocks.client.getUserId(),
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
+          'm.new_content': { ...original, body: 'Edited from another device' },
+        },
+      })
+    );
+    await act(async () => resolve(replacement));
+    expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    if (!detached) expect(screen.getByRole('alert').textContent).toBe(strings.targetUnavailable);
   }
 );
 
