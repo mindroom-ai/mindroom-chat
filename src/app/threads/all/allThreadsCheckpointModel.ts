@@ -363,10 +363,15 @@ export const createCheckpointRoomReader = (
         !isSeenThreadRoot(userId, room.roomId, id)
       )
         return false;
+      const boundary = fact?.unreadReplyTs ?? fact?.replyTs;
+      if (boundary === undefined) {
+        const count = exactCount ?? fact?.replyCount;
+        return count === undefined ? !indexed : count === 0;
+      }
       const replyReadTs = thread
         ? contextReceiptReadTs(room, userId, thread, receipts)
         : checkpointThreadReadTs(room, userId, id, unthreadedReadTs, receipts);
-      return (fact?.unreadReplyTs ?? fact?.replyTs ?? -Infinity) <= (replyReadTs ?? -Infinity);
+      return replyReadTs !== undefined && boundary <= replyReadTs;
     };
     const unread =
       (hasLiveRoot && (!fact?.indexed || complete || hasLiveReply)) ||
@@ -485,6 +490,14 @@ export const createCheckpointRoomReader = (
           ? status.replyCount
           : undefined),
     };
+    // An unread approval can be newer than the last text preview, or have no preview at all.
+    if (next.unread) {
+      const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
+      next.unreadReplyTs =
+        (unreadReply &&
+          getThreadReplyActivityTs(unreadReply, getFinishingEdit(unreadReply, thread))) ??
+        (!superseded ? fact?.unreadReplyTs : undefined);
+    }
     if (pointersOnly) {
       // Only a wire sender and direct relation can prove authorship, never a decrypted mention.
       if (next.senderId !== room.myUserId && exactCount !== 0) {
@@ -494,13 +507,6 @@ export const createCheckpointRoomReader = (
           (!complete ? own(summaryReply) : undefined) ??
           own(detached) ??
           (evidence.keepOwnReply ? fact?.ownReplyId : undefined);
-      }
-      if (next.unread) {
-        const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
-        next.unreadReplyTs =
-          (unreadReply &&
-            getThreadReplyActivityTs(unreadReply, getFinishingEdit(unreadReply, thread))) ??
-          (!superseded ? fact?.unreadReplyTs : undefined);
       }
     } else {
       const rootEvent = missingRoot ? undefined : root;

@@ -117,7 +117,13 @@ export function useAllThreadsCheckpoint({
   const sessionId = engine?.sessionId;
   const visit = useMemo(() => {
     const warm = checkpoints.get(mx);
-    if (engine && warm?.engine === engine) return warm;
+    if (
+      engine &&
+      warm?.engine === engine &&
+      warm.locationLease &&
+      isCacheStoreWriteLeaseCurrent(warm.locationLease)
+    )
+      return warm;
     return createCheckpointVisit(engine);
   }, [mx, engine]);
   useLayoutEffect(() => {
