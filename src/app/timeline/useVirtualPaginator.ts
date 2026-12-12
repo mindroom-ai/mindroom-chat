@@ -398,7 +398,16 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
   const resizesRef = useRef<ResizeObserver>(undefined);
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return undefined;
-    const resizes = new ResizeObserver(recheck);
+    let active = true;
+    let recheckTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRecheck = () => {
+      if (!active || recheckTimer !== undefined) return;
+      recheckTimer = setTimeout(() => {
+        recheckTimer = undefined;
+        if (active) recheck();
+      }, 0);
+    };
+    const resizes = new ResizeObserver(scheduleRecheck);
     resizesRef.current = resizes;
     const root = optionsRef.current.getScrollElement();
     if (root) resizes.observe(root);
@@ -407,6 +416,8 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
       if (anchor?.parentElement) resizes.observe(anchor.parentElement);
     });
     return () => {
+      active = false;
+      if (recheckTimer !== undefined) clearTimeout(recheckTimer);
       resizes.disconnect();
       resizesRef.current = undefined;
     };

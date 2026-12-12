@@ -99,6 +99,7 @@ export const Overview = style([
 export const Scroll = style([
   Viewport,
   {
+    overflowAnchor: 'none',
     scrollPaddingTop: topInset,
     scrollPaddingBottom: footerInset,
   },

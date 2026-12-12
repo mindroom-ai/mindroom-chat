@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
-import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { useHeldRowsLayout, useTimelineLiveEnd } from './timelineLiveEnd';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
-import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
+import {
+  canWriteScroll,
+  markItemSizeCacheInvalidated,
+  readVirtualizerHoldOffset,
+} from './virtualizerPort';
 
 const ROW_HEIGHT = 100;
 const INTRO_ESTIMATE_PX = 160.5;
@@ -108,11 +112,13 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     initialScrollTop = 1200,
     withRowJumps = false,
     canLoadOlder = false,
+    withHeldEndSpacer = false,
   }: {
     initialKeys?: string[];
     initialScrollTop?: number;
     withRowJumps?: boolean;
     canLoadOlder?: boolean;
+    withHeldEndSpacer?: boolean;
   } = {}) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -120,7 +126,15 @@ describe('oldest-first room anchoring with real virtualizer', () => {
 
     const { fireRowBatch } = installControllableResizeObserver();
     let totalHeight = initialKeys.length * ROW_HEIGHT;
+    let renderCount = 0;
     const scrollWrites: number[] = [];
+    const mounted: {
+      virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
+      jumps?: ReturnType<typeof useTimelineRowJumps>;
+      spacerRef?: ReturnType<typeof useTimelineScrollLedgerController>['heldEndSpacerRef'];
+      queuePendingState?: () => void;
+      committedPending?: number;
+    } = {};
 
     const scrollElement = document.createElement('div');
     scrollElement.scrollTop = initialScrollTop;
@@ -130,7 +144,11 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       offsetWidth: { value: 390, configurable: true },
       offsetHeight: { value: VIEWPORT_HEIGHT, configurable: true },
       scrollHeight: {
-        get: () => totalHeight,
+        get: () =>
+          totalHeight +
+          (withHeldEndSpacer
+            ? Number.parseFloat(mounted.spacerRef?.current?.style.height ?? '') || 0
+            : 0),
         configurable: true,
       },
     });
@@ -161,14 +179,16 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       reactGlobal.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
     };
 
-    const mounted: {
-      virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
-      jumps?: ReturnType<typeof useTimelineRowJumps>;
-    } = {};
     const pins = { current: { count: 0, smooth: false } };
 
     function RoomHarness({ keys, tick }: { keys: string[]; tick: number }) {
       void tick;
+      renderCount += 1;
+      const [pending, setPending] = useState(0);
+      const [, setHeldTick] = useState(0);
+      const forceRender = useCallback(() => setHeldTick((n) => n + 1), []);
+      mounted.queuePendingState = () => setPending((n) => n + 1);
+      mounted.committedPending = pending;
       const getScrollElement = useCallback(() => scrollElement, []);
       const controller = useTimelineScrollLedgerController({
         estimateSize: (index = 0) =>
@@ -180,7 +200,18 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         roomId: '!room:example.org',
       });
       mounted.virtualizer = controller.virtualizer;
-      totalHeight = controller.virtualizer.getTotalSize();
+      mounted.spacerRef = controller.heldEndSpacerRef;
+      const heldLayout = useHeldRowsLayout({
+        ledger: controller,
+        itemCount: keys.length,
+        contentRef: controller.virtualInnerRef,
+        latestAtTop: false,
+        startAligned: false,
+        forceRender,
+      });
+      totalHeight = withHeldEndSpacer
+        ? heldLayout.listHeight
+        : controller.virtualizer.getTotalSize();
 
       const activeRangeRef = useRef({ start: 0, end: keys.length });
       activeRangeRef.current = { start: 0, end: keys.length };
@@ -220,29 +251,40 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         onReaderGesture: () => undefined,
       });
 
-      const items = controller.virtualizer.getVirtualItems();
+      const items = withHeldEndSpacer
+        ? heldLayout.virtualItems
+        : controller.virtualizer.getVirtualItems();
       return (
-        <div ref={controller.virtualInnerRef} style={{ position: 'relative', height: totalHeight }}>
-          {items.map((item) => (
+        <>
+          <div ref={controller.virtualInnerRef} style={{ position: 'relative', height: totalHeight }}>
+            {items.map((item) => (
+              <div
+                key={String(item.key)}
+                data-index={item.index}
+                data-key={String(item.key)}
+                ref={(node) => {
+                  if (node && !Object.prototype.hasOwnProperty.call(node, 'offsetHeight')) {
+                    Object.defineProperty(node, 'offsetHeight', {
+                      value: item.key === ROOM_INTRO_KEY ? 160 : ROW_HEIGHT,
+                      configurable: true,
+                    });
+                  }
+                  controller.measureElement(node);
+                }}
+                style={{ position: 'absolute', top: item.start }}
+              >
+                {String(item.key)}
+              </div>
+            ))}
+          </div>
+          {withHeldEndSpacer && (
             <div
-              key={String(item.key)}
-              data-index={item.index}
-              data-key={String(item.key)}
-              ref={(node) => {
-                if (node && !Object.prototype.hasOwnProperty.call(node, 'offsetHeight')) {
-                  Object.defineProperty(node, 'offsetHeight', {
-                    value: item.key === ROOM_INTRO_KEY ? 160 : ROW_HEIGHT,
-                    configurable: true,
-                  });
-                }
-                controller.measureElement(node);
-              }}
-              style={{ position: 'absolute', top: item.start }}
-            >
-              {String(item.key)}
-            </div>
-          ))}
-        </div>
+              ref={controller.heldEndSpacerRef}
+              data-held-end-spacer={heldLayout.heldEndSpacer > 0 ? '' : undefined}
+              style={{ height: heldLayout.heldEndSpacer }}
+            />
+          )}
+        </>
       );
     }
 
@@ -270,6 +312,10 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       render,
       getVirtualizer: () => mounted.virtualizer!,
       getJumps: () => mounted.jumps!,
+      getRenderCount: () => renderCount,
+      getSpacer: () => mounted.spacerRef?.current ?? null,
+      queuePendingState: () => mounted.queuePendingState?.(),
+      getCommittedPending: () => mounted.committedPending ?? 0,
       getTileTop: (key: string) => {
         const el = scrollElement.querySelector<HTMLElement>(`[data-key="${key}"]`);
         return el ? Number.parseFloat(el.style.top) : undefined;
@@ -523,8 +569,84 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(scrollElement.scrollTop).toBe(3400);
 
     await Promise.resolve();
+    expect(scrollElement.scrollTop).toBe(3400);
+    expect(getTileTop('$ev-38')! - scrollElement.scrollTop).toBe(400);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(scrollElement.scrollHeight).toBe(4000);
     expect(scrollElement.scrollTop).toBe(3400);
     expect(getTileTop('$ev-38')! - scrollElement.scrollTop).toBe(400);
+  });
+
+  it('places non-rewrap RO row moves without flushing pending React state and reconciles equal-prop tiles on release', async () => {
+    const {
+      scrollElement,
+      fireRowBatch,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      queuePendingState,
+      getCommittedPending,
+    } = await mountRoom({ initialScrollTop: 1200 });
+    const v = getVirtualizer();
+    const row8 = scrollElement.querySelector('[data-index="8"]')!;
+    v.itemSizeCache.set('$ev-8', ROW_HEIGHT);
+    v.itemSizeCache.set('$ev-9', ROW_HEIGHT);
+    const topBefore = getTileTop('$ev-12')!;
+    const visualBefore = topBefore - scrollElement.scrollTop;
+    const rendersBefore = getRenderCount();
+
+    // Queue an unrelated async React update right before a non-rewrap RO batch.
+    queuePendingState();
+    fireRowBatch([{ target: row8, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    // No flushSync ran inside RO or its microtask: pending state stays uncommitted while the
+    // sibling tile is already placed directly in the DOM before paint.
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getCommittedPending()).toBe(0);
+    expect(getTileTop('$ev-12')).toBe(topBefore + 60);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
+
+    // Offset row 9 by -60 before the release commit so React computes the exact pre-RO `top`
+    // prop for $ev-12 (prop equality -> React skips DOM write; reconciliation must still reset it).
+    v.itemSizeCache.set('$ev-9', ROW_HEIGHT - 60);
+    markItemSizeCacheInvalidated(v);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getCommittedPending()).toBe(1);
+    expect(getTileTop('$ev-12')).toBe(topBefore);
+  });
+
+  it('grows heldEndSpacer imperatively on clamped RO growth, retries scrollTop before paint, and resets spacer on release', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { scrollElement, fireRowBatch, getVirtualizer, getTileTop, getRenderCount, getSpacer } =
+      await mountRoom({ initialScrollTop: 3400, withHeldEndSpacer: true });
+    const v = getVirtualizer();
+    const row24 = scrollElement.querySelector('[data-index="24"]')!;
+    v.itemSizeCache.set('$ev-24', ROW_HEIGHT);
+    const visualBefore = getTileTop('$ev-34')! - scrollElement.scrollTop;
+    const rendersBefore = getRenderCount();
+
+    fireRowBatch([{ target: row24, height: ROW_HEIGHT + 80 }]);
+    await Promise.resolve();
+
+    // Still zero React commits inside RO/microtask, yet spacer grew, scrollTop retried to target,
+    // and the visible row kept its exact on-screen position before paint.
+    const spacer = getSpacer()!;
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(spacer.style.height).toBe('80px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(true);
+    expect(scrollElement.scrollTop).toBe(3480);
+    expect(getTileTop('$ev-34')! - scrollElement.scrollTop).toBe(visualBefore);
+
+    // Fire the release timer before React's async commit so React commits once with
+    // heldEndSpacer=0 (0 -> 0 prop equality); reconciliation must still reset spacer to 0px.
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getRenderCount()).toBe(rendersBefore + 1);
+    expect(scrollElement.scrollHeight).toBe(4080);
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(3480);
+    expect(getTileTop('$ev-34')! - scrollElement.scrollTop).toBe(visualBefore);
   });
 });

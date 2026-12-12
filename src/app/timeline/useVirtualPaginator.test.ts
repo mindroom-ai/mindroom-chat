@@ -701,4 +701,87 @@ describe('useVirtualPaginator', () => {
       behavior: 'instant',
     });
   });
+
+  it('defers ResizeObserver rechecks to one coalesced macrotask and cancels on unmount', () => {
+    vi.useFakeTimers();
+    let roCallback: ResizeObserverCallback | undefined;
+    const disconnect = vi.fn();
+    class StubResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+    let backVisible = true;
+    const onRangeChange = vi.fn(() => {
+      backVisible = false;
+    });
+    const scrollElement = {
+      offsetTop: 0,
+      offsetHeight: 100,
+      scrollHeight: 1000,
+      scrollTop: 0,
+      getBoundingClientRect: () => makeRect(0, 100),
+      querySelector: () => null,
+      scrollBy: vi.fn(),
+    } as unknown as HTMLElement;
+
+    let paginator: ReturnType<typeof useVirtualPaginator> | undefined;
+    const backAnchor = {
+      setAttribute: vi.fn(),
+      getBoundingClientRect: () => makeRect(backVisible ? 10 : -50, 10),
+    } as unknown as HTMLElement;
+    let renderer!: ReturnType<typeof create>;
+    try {
+      act(() => {
+        renderer = create(
+          React.createElement(PaginatorHarness, {
+            initialRange: { start: 20, end: 30 },
+            getScrollElement: () => scrollElement,
+            onApi: (api) => {
+              paginator = api;
+            },
+            onRangeChange,
+          })
+        );
+      });
+      paginator!.observeBackAnchor(backAnchor);
+      expect(roCallback).toBeDefined();
+
+      // Multiple ResizeObserver notifications inside the same pass must not paginate synchronously
+      // and must coalesce into a single macrotask recheck.
+      act(() => {
+        roCallback!([], {} as ResizeObserver);
+        roCallback!([], {} as ResizeObserver);
+      });
+      expect(onRangeChange).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(onRangeChange).toHaveBeenCalledTimes(1);
+
+      // Unmounting cancels any pending ResizeObserver macrotask recheck.
+      onRangeChange.mockClear();
+      backVisible = true;
+      act(() => {
+        roCallback!([], {} as ResizeObserver);
+        expect(vi.getTimerCount()).toBe(1);
+        renderer.unmount();
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(disconnect).toHaveBeenCalledTimes(1);
+      expect(onRangeChange).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -652,6 +652,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
             applies the new rows height, so an interleaved container-query layout can clamp scrollTop. */}
         {!latestAtTop && (
           <div
+            ref={list.ledger.heldEndSpacerRef}
             aria-hidden
             data-held-end-spacer={list.heldLayout.heldEndSpacer > 0 ? '' : undefined}
             style={{ height: list.heldLayout.heldEndSpacer, flexShrink: 0 }}
