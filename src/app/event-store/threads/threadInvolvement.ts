@@ -131,13 +131,14 @@ export const resolveThreadInvolvement = ({
   userId,
   thread = room.getThread(threadRootId),
   fallbackRootEvent,
-  rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId) ?? fallbackRootEvent,
+  rootEvent: selectedRoot = thread?.rootEvent ?? room.findEventById(threadRootId) ?? fallbackRootEvent,
   rootSenderId,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   replyCount,
-}: Omit<ThreadInvolvementInput, 'thread'> & {
+}: Omit<ThreadInvolvementInput, 'thread' | 'rootEvent'> & {
   thread?: Thread | null;
+  rootEvent?: MatrixEvent | null;
   room: Room;
   threadRootId: string;
   fallbackRootEvent?: MatrixEvent;
@@ -145,6 +146,7 @@ export const resolveThreadInvolvement = ({
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   replyCount?: number;
 }) => {
+  const rootEvent = selectedRoot ?? undefined;
   const liveReplyCount =
     replyCount ??
     (thread && roomThreadListIsListed(room)

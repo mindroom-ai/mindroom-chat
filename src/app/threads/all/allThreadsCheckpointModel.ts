@@ -1,5 +1,9 @@
 import { Direction, RelationType, type MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
-import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
+import {
+  compareReplacementRevision,
+  getReplacementRevision,
+  isKnownRedactedEventId,
+} from '../../matrix/eventRevision';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
 import { isRecord } from '../../lib/isRecord';
@@ -119,6 +123,7 @@ type CheckpointProjection = {
   entry?: CrossRoomThreadIndexEntry;
   local?: AllThreadsLocalEvents;
   removed?: true;
+  staleRoot?: boolean;
   evidence?: ReplyEvidence;
 };
 
@@ -224,14 +229,13 @@ const missingReplyParticipation = (
 
 const plaintextParticipation = (
   room: Room,
-  root: MatrixEvent | undefined,
+  heldRoot: MatrixEvent | undefined,
   evidence: ReplyEvidence,
   cached: AllThreadsFact | undefined,
   local: AllThreadsLocalEvents | undefined,
   thread: Thread | null | undefined,
   selection?: ThreadBundleEvidence
 ) => {
-  const heldRoot = preferCheckpointEvent(root, local?.root);
   const knownRoot = heldRoot && !isUnreadableYet(heldRoot);
   const saved = cached?.presentation;
   const userId = room.myUserId;
@@ -363,11 +367,12 @@ export function checkpointFact(
         : undefined,
     };
   }
+  const heldRoot = projection?.staleRoot ? undefined : preferCheckpointEvent(root, local?.root);
   return {
     ...pointer,
     ...(hasReplies && reply),
     presentation: {
-      ...plaintextParticipation(room, root, evidence, cached, local, thread, selected),
+      ...plaintextParticipation(room, heldRoot, evidence, cached, local, thread, selected),
       latestSender: p.lastSenderId,
       people: p.peopleIds ?? [],
       participants: p.participantIds,
@@ -458,7 +463,12 @@ export const createCheckpointRoomReader = (
         (!complete || !!thread?.findEventById(event.getId()!))
     );
     const retained = evidence.keepPeople ? saved : undefined;
-    const missingRoot = !root || isUnreadableYet(root);
+    // Identity and removal still come from the root; content needs its applied revision.
+    const expected = !fact.indexed && saved?.root ? fact.rootEdit : undefined;
+    const applied =
+      expected && root && getReplacementRevision(root.getSender(), root.replacingEvent()?.event);
+    const staleRoot = compareReplacementRevision(expected, applied) > 0;
+    const missingRoot = staleRoot || !root || isUnreadableYet(root);
     const replyParticipation = saved && missingReplyParticipation(room, fact, evidence, detached);
     const hasLiveRoot =
       !!live &&
@@ -513,7 +523,7 @@ export const createCheckpointRoomReader = (
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: id,
-      threadRootEvent: root ?? null,
+      threadRootEvent: staleRoot ? null : (root ?? null),
       currentUserId: userId,
       summaryInfo,
       ...snapshot(id),
@@ -553,6 +563,7 @@ export const createCheckpointRoomReader = (
       entry: { ...entry, generation: -(live?.generation ?? 0) - 1, threadBundle },
       local,
       evidence,
+      staleRoot,
     };
   };
 };

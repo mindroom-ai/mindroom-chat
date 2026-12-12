@@ -477,7 +477,7 @@ const mergeRedactedRawEvent = (
   };
 };
 
-const getReplacementRevision = (
+export const getReplacementRevision = (
   targetSender: string | undefined,
   replacement: Partial<IEvent> | undefined
 ): ReplacementRevision | undefined => {

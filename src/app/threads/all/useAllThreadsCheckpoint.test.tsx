@@ -1649,8 +1649,11 @@ it.each([
           const retained = (await savedRow())!;
           const read = checkpointModel.createCheckpointRoomReader(coldRoom, ME);
           const projection = read(retained, staleLive, undefined);
-          expect.soft(projection.entry).toMatchObject({ rootSenderId: senderId, isForUser: mentions });
-          expect.soft(checkpointModel.checkpointFact(coldRoom, staleLive, false, retained, projection))
+          expect
+            .soft(projection.entry)
+            .toMatchObject({ rootSenderId: senderId, isForUser: mentions });
+          expect
+            .soft(checkpointModel.checkpointFact(coldRoom, staleLive, false, retained, projection))
             .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
           sdkRoot.makeReplaced(edit('$sdk-edit', 400, 'Harvest the apples', !mentions));
           const correctedLive = liveEntry(coldRoom, sdkRoot);
