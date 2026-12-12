@@ -21,6 +21,7 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -31,7 +32,7 @@ import {
 // Bidirectional controls (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C) change the
 // order text shows in without showing themselves: a room named `Payroll <U+202E>sevihcra<U+202C>`
 // reads as "Payroll archives". Wherever the app shows a room's or a space's name or topic, or a
-// thread's summary, each control shows as its code point: the room header and its topic viewer,
+// thread's summary, each control shows as its code point: the room header and desktop topic viewer,
 // the timeline's rename rows and thread summary, the thread banner, room settings, message search,
 // the command palette, an incoming call, the space's lobby, sidebar and rail tab, and the
 // sidebar's thread tooltip. Against the disposable homeserver of a slot, on a phone (390 by 844,
@@ -232,7 +233,7 @@ const check = async (page: Page, world: World, label: string) => {
   const phone = label.endsWith('phone');
   const main = page.locator('main');
 
-  // The room: its header, the topic viewer, the rename rows and the thread's summary.
+  // The room: its header, the desktop topic viewer, the rename rows and the thread's summary.
   await seedRoomOverviewState({
     page,
     roomId,
@@ -241,9 +242,10 @@ const check = async (page: Page, world: World, label: string) => {
     filterState: createDefaultThreadFilterState(),
   });
   await go(page, roomPath(roomId));
-  const header = page.getByRole('banner').filter({ has: page.locator('h1') });
-  await expectShown(header.locator('h1'), ROOM_NAME_SHOWN);
-  await expectShown(header.getByRole('button', { name: /^Where we file/ }), ROOM_TOPIC_SHOWN);
+  const header = roomHeader(page);
+  const title = header.locator('h1');
+  await expectShown(title, ROOM_NAME_SHOWN);
+  await expect(title).toBeVisible();
   await expectShown(
     main.getByText(/changed the room name to/).filter({ hasText: 'sevihcra' }),
     ROOM_NAME_SHOWN
@@ -255,13 +257,19 @@ const check = async (page: Page, world: World, label: string) => {
   // The summary under the thread's root, and nothing else in the room, shows a control either.
   await expectShown(main.getByText(SUMMARY_SHOWN).first(), SUMMARY_SHOWN);
   expect(await main.textContent()).not.toMatch(CONTROL);
+  const topicButton = header.getByRole('button', { name: /^Where we file/, includeHidden: true });
+  if (phone) await expect(topicButton, 'phones leave the topic out of the header').toHaveCount(0);
+  else await expectShown(topicButton, ROOM_TOPIC_SHOWN);
   await shot(page, `${label}-room`);
-  await header.getByRole('button', { name: /^Where we file/ }).click();
-  const topicViewer = page.getByRole('dialog', { name: ROOM_NAME_SHOWN });
-  await expectShown(topicViewer, ROOM_TOPIC_SHOWN);
-  await shot(page, `${label}-topic-viewer`);
-  await page.keyboard.press('Escape');
-  await expect(topicViewer).toBeHidden();
+  if (!phone) {
+    await topicButton.click();
+    const topicViewer = page.getByRole('dialog', { name: ROOM_NAME_SHOWN });
+    await expectShown(topicViewer, ROOM_TOPIC_SHOWN);
+    await expect(topicViewer.getByText(ROOM_TOPIC_SHOWN, { exact: true })).toBeVisible();
+    await shot(page, `${label}-topic-viewer`);
+    await page.keyboard.press('Escape');
+    await expect(topicViewer).toBeHidden();
+  }
 
   // An incoming call names the room.
   await ring(world, label);
@@ -298,14 +306,20 @@ const check = async (page: Page, world: World, label: string) => {
     await page.mouse.move(0, 0);
   }
 
-  // Room settings: the dialog's title and the room's name and topic.
+  // Room settings: the menu title and the name and topic on General.
   await go(page, roomPath(roomId));
-  await header.getByRole('button').last().click();
+  // Keyboard activation avoids mobile WebKit consuming the first tap to reveal the tooltip.
+  await roomMoreOptions(page).press('Enter');
   await page.getByRole('menuitem', { name: 'Room Settings', exact: true }).click();
   // A phone opens on the settings' menu, a desktop on the General page with the room's profile.
   const settings = page.getByRole('dialog').last();
   await expectShown(settings, ROOM_NAME_SHOWN);
-  if (!phone) await expectShown(settings, ROOM_TOPIC_SHOWN);
+  await expect(settings.getByRole('heading', { name: ROOM_NAME_SHOWN, exact: true })).toBeVisible();
+  if (phone) await settings.getByRole('button', { name: 'General', exact: true }).click();
+  await expectShown(settings, ROOM_TOPIC_SHOWN);
+  const profile = settings.locator('[data-settings-page]');
+  await expect(profile.getByText(ROOM_NAME_SHOWN, { exact: true })).toBeVisible();
+  await expect(profile.getByText(ROOM_TOPIC_SHOWN, { exact: true })).toBeVisible();
   await shot(page, `${label}-room-settings`);
   await page.keyboard.press('Escape');
   await expect(settings).toBeHidden();
