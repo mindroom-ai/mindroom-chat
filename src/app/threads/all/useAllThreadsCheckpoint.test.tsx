@@ -1570,7 +1570,11 @@ it('keeps the saved-sync root but clears its only reply after an empty complete 
     expect.soft(cold.entry(ORCHARD)?.threadRecord.status.replyCount).toBe(0);
     expect.soft(status.dataset.preview).not.toBe('Old reply');
     await waitFor(async () =>
-      expect(await savedRow()).toMatchObject({ id: live.threadRootId, indexed: false, replyCount: 0 })
+      expect(await savedRow()).toMatchObject({
+        id: live.threadRootId,
+        indexed: false,
+        replyCount: 0,
+      })
     );
     expect((await savedRow())?.replyId).toBeUndefined();
     view.unmount();
@@ -1708,7 +1712,9 @@ it.each([
             .soft(projection.entry)
             .toMatchObject({ rootSenderId: senderId, isForUser: mentions });
           expect
-            .soft(checkpointModel.checkpointFact(coldRoom, staleLive, indexed, retained, projection))
+            .soft(
+              checkpointModel.checkpointFact(coldRoom, staleLive, indexed, retained, projection)
+            )
             .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
           sdkRoot.makeReplaced(edit('$sdk-edit', 400, 'Harvest the apples', !mentions));
           const correctedLive = liveEntry(coldRoom, sdkRoot);

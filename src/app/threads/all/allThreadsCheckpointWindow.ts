@@ -31,7 +31,11 @@ import {
   parseCrossRoomThreadIndexKey,
 } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
-import { getThreadListRoot } from '../../event-store/threads/roomThreadList';
+import {
+  getThreadListRoot,
+  hasCompleteServerThreadList,
+} from '../../event-store/threads/roomThreadList';
+import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import { persistThreadListRoot } from '../overview/threadRootPersistence';
@@ -84,14 +88,15 @@ export const preferCheckpointEvent = (
 
 /** Tagged standalones can enter the shared index without ever becoming threads. */
 export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: AllThreadsFact) => {
-  if (retained?.indexed) return true;
-  const root = getThreadRootCandidate(room, id);
   const thread = room.getThread(id);
+  if (retained?.indexed && (thread || !hasCompleteServerThreadList(room))) return true;
+  const root = getThreadRootCandidate(room, id, thread);
   return (
     !!getThreadListRoot(room, id) ||
     !!thread?.serverThreadSummary ||
     (thread?.length ?? 0) > pendingThreadReplyCount(thread) ||
-    (!!root && (getKnownThreadReplyCount(root) ?? 0) > 0)
+    (!!root && (getKnownThreadReplyCount(root) ?? 0) > 0) ||
+    (!!retained?.indexed && !isZeroReplyStandaloneThreadRootEvent(root, undefined, room))
   );
 };
 

@@ -171,7 +171,7 @@ export function useAllThreadsCheckpoint({
     (room: Room, row: { fact: AllThreadsFact }) => {
       const { fact } = row;
       const { senderId, presentation } = fact;
-      if (!presentation || fact.indexed || !senderId || room.hasEncryptionStateEvent()) return;
+      if (!presentation || !senderId || room.hasEncryptionStateEvent()) return;
       const edit = getSyncedEdit(fact.id, mx);
       const eventId = edit?.getId();
       if (!edit || !eventId || edit.getSender() !== senderId) return;
@@ -359,7 +359,7 @@ export function useAllThreadsCheckpoint({
       if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
       const held = visit.rooms.get(roomId);
       const row = held?.read().get(targetId);
-      if (!held || !row || row.fact.indexed) return;
+      if (!held || !row) return;
       const { fact } = row;
       retainEdit(held.room, row);
       if (row.local?.root) currentProjections.current.get(held.room)?.rows.delete(fact);
@@ -446,7 +446,11 @@ export function useAllThreadsCheckpoint({
       const summary = room.getThread(id)?.serverThreadSummary;
       const bucket = projections.get(room);
       const membersLoaded = bucket?.membersLoaded ?? room.membersLoaded();
-      if (matchesObservation(previous, entry, summary, membersLoaded)) continue;
+      const indexed = hasCheckpointThreadEvidence(room, id, row?.fact);
+      if (
+        row?.fact.indexed === indexed && matchesObservation(previous, entry, summary, membersLoaded)
+      )
+        continue;
       const projection = row && bucket?.rows.get(row.fact)?.result;
       const local = projection?.local;
       const thread = room.getThread(id);
@@ -454,7 +458,7 @@ export function useAllThreadsCheckpoint({
       const captured = checkpointFact(
         room,
         entry,
-        hasCheckpointThreadEvidence(room, id, row?.fact),
+        indexed,
         row?.fact,
         projection,
         evidence
@@ -484,12 +488,15 @@ export function useAllThreadsCheckpoint({
       if (!fact) continue;
       // A displaced event cannot come back as a waiting pointer or a detached preview.
       let retained = row?.local;
+      const title = row?.fact.indexed && !indexed ? local?.title : retained?.title;
       if (
         retained &&
         projection?.evidence?.superseded &&
-        (retained.reply !== local?.reply || retained.waiting !== local?.waiting)
+        (retained.reply !== local?.reply ||
+          retained.waiting !== local?.waiting ||
+          retained.title !== title)
       )
-        retained = { ...retained, reply: local?.reply, waiting: local?.waiting };
+        retained = { ...retained, reply: local?.reply, waiting: local?.waiting, title };
       if (row && arePlainValuesEqual(row.fact, fact)) fact = row.fact;
       rows.set(id, { fact, local: retained });
       visit.captured.set(fact, {

@@ -25,7 +25,7 @@ import {
   getThreadSummaryReply,
   getThreadSummaryReplyThrough,
 } from '../../matrix/client/unopenedThreadEdits';
-import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
+import { hasCheckpointThreadEvidence, preferCheckpointEvent } from './allThreadsCheckpointWindow';
 import { scrubAllThreadsLocalEvents, type AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
 import { scrubAllThreadsFact, type AllThreadsFact } from '../../event-store/cache/eventRepository';
 import {
@@ -72,11 +72,13 @@ export const replyEvidence = (
   thread: Thread | null | undefined,
   live?: CrossRoomThreadIndexEntry,
   fact?: AllThreadsFact,
-  previous?: ThreadReplyObservation
+  previous?: ThreadReplyObservation,
+  omissionProvesZero = false
 ) => {
   const complete =
-    thread?.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward) ===
-      null && hasLoadedEveryThreadReply(thread);
+    omissionProvesZero ||
+    (thread?.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward) ===
+      null && hasLoadedEveryThreadReply(thread));
   const point = fact?.confirmedCount;
   const retained =
     point && fact?.replyCount !== undefined
@@ -410,9 +412,17 @@ export const createCheckpointRoomReader = (
     const restored = scrubAllThreadsLocalEvents(detachedEvents, gone);
     const id = fact.id;
     const thread = room.getThread(id);
+    const omissionProvesZero =
+      !!live && fact.indexed && !hasCheckpointThreadEvidence(room, id, fact);
     // A live count already accounts for its redaction. The scrubbed count is only the fallback
     // when there is no previous live observation to reconcile against.
-    const evidence = replyEvidence(thread, live, previous ? retainedFact : fact, previous);
+    const evidence = replyEvidence(
+      thread,
+      live,
+      previous ? retainedFact : fact,
+      previous,
+      omissionProvesZero
+    );
     const { complete, exactCount, decreased, superseded } = evidence;
     const listed = getThreadListRoot(room, id);
     const liveRoot = getThreadRootCandidate(room, id) ?? listed;
@@ -464,7 +474,7 @@ export const createCheckpointRoomReader = (
     );
     const retained = evidence.keepPeople ? saved : undefined;
     // Identity and removal still come from the root; content needs its applied revision.
-    const expected = !fact.indexed && saved?.root ? fact.rootEdit : undefined;
+    const expected = saved?.root ? fact.rootEdit : undefined;
     const applied =
       expected && root && getReplacementRevision(root.getSender(), root.replacingEvent()?.event);
     const staleRoot = compareReplacementRevision(expected, applied) > 0;
@@ -499,7 +509,7 @@ export const createCheckpointRoomReader = (
         ? live?.isUnread
         : !read() && fact.unread;
 
-    const localTitle = permitted(restored?.title);
+    const localTitle = omissionProvesZero ? undefined : permitted(restored?.title);
     const detachedRoot = root !== liveRoot ? localRoot : undefined;
     const local =
       detachedRoot || detached || localTitle || waiting?.length
@@ -507,7 +517,7 @@ export const createCheckpointRoomReader = (
         : undefined;
     const summaryInfo = pickLatestThreadSummaryInfo(
       current?.summaryInfo,
-      saved?.title,
+      omissionProvesZero ? undefined : saved?.title,
       localTitle && getThreadSummaryEventInfo(localTitle)
     );
     const ownReply =
@@ -533,7 +543,7 @@ export const createCheckpointRoomReader = (
         unread,
         exactReplyCount: exactCount,
         replyCount: fact.replyCount,
-        indexed: fact.indexed,
+        indexed: fact.indexed && !omissionProvesZero,
         activity: decreased ? undefined : fact.activity,
         involved,
         forUser,
