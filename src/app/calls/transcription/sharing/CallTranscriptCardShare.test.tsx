@@ -21,9 +21,6 @@ const mockDialog = () => {
     },
   };
 };
-vi.mock('../../../matrix/hooks/useMediaAuthentication', () => ({
-  useMediaAuthentication: () => false,
-}));
 // jsdom lays nothing out, so focus-trap finds no tabbable node.
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,

@@ -14,7 +14,7 @@ import { uploadLongTextSidecar } from '../../../matrix/send/longTextSidecarUploa
 import { getStateEvent } from '../../../matrix/room';
 import { isJoined } from '../../../matrix/state/roomList';
 import { needsLongTextSidecar, type ExcerptContent } from './formatExcerpt';
-import { isShareDestination } from './roomCandidates';
+import { isBlockedByE2ee, isShareDestination } from './roomCandidates';
 import { shareStrings as s } from './strings';
 
 export class ShareTargetError extends Error {}
@@ -41,7 +41,7 @@ export const validateShareTarget = (mx: MatrixClient, sourceRoomId: string, dest
   ) {
     throw new ShareTargetError(s.unavailable);
   }
-  if (source.hasEncryptionStateEvent() && !destination.hasEncryptionStateEvent()) {
+  if (isBlockedByE2ee(source.hasEncryptionStateEvent(), destination.hasEncryptionStateEvent())) {
     throw new ShareTargetError(s.blocked);
   }
   return destination;

@@ -76,7 +76,7 @@ export const Note = style({
 export const Checklist = style({ maxBlockSize: '18rem' });
 export const Choices = style({ maxBlockSize: '11rem' });
 
-export const Row = style({
+const Row = style({
   display: 'flex',
   alignItems: 'center',
   gap: config.space.S200,
@@ -85,9 +85,10 @@ export const Row = style({
   padding: config.space.S200,
   textAlign: 'start',
   color: color.Surface.OnContainer,
+  cursor: 'pointer',
 });
 
-export const Turn = style([Row, { alignItems: 'start', cursor: 'pointer' }]);
+export const Turn = style([Row, { alignItems: 'start' }]);
 
 export const TurnText = style({
   display: 'grid',
@@ -101,7 +102,6 @@ export const RoomOption = style([
     font: 'inherit',
     border: 'thin solid transparent',
     background: 'transparent',
-    cursor: 'pointer',
     selectors: {
       '&[aria-pressed=true]': {
         background: color.Primary.Container,

@@ -35,19 +35,19 @@ const QUALIFIED_SERVER = new RegExp(String.raw`^${QUALIFIED_HOST}(?::\d{1,5})?$`
 const OPAQUE_ID = String.raw`(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![${LATIN_WORD}%+/-])`;
 const HTTP_START = String.raw`https?(?:://|%3a%2f%2f)`;
 const MATRIX_TO = String.raw`(?:www\.)?matrix\.to`;
-const MATRIX_PATH = String.raw`[/?#]|%2f|%23|%3f`;
+const MATRIX_PATH = String.raw`(?:[/?#]|%2f|%23|%3f)`;
 const CJK_PUNCTUATION = String.raw`\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65`;
 const PROSE_BREAK = String.raw`[()[\]{}\s<>"\x60\u00ab\u00bb\u2013\u2014\u2018\u2019\u201c\u201d${CJK_PUNCTUATION}]`;
 const MATRIX_TO_START = String.raw`${MATRIX_TO}(?=${MATRIX_PATH}|${PROSE_BREAK}|[',;:!?]|\.(?![\p{L}\p{N}])|$)`;
 const MATRIX_URI_START = String.raw`matrix(?::|%3a)(?:u|user|r|room|roomid)(?:/|%2f)`;
 const LINK_START = new RegExp(
-  String.raw`(?<![${LATIN_WORD}.@-])(?:((?:${HTTP_START})?${MATRIX_TO_START}|${MATRIX_URI_START})|${HTTP_START})`,
+  String.raw`(?<![${LATIN_WORD}.@-])(?:(?<matrixLink>(?<bareHost>${MATRIX_TO_START}(?!${MATRIX_PATH}))|(?:${HTTP_START})?${MATRIX_TO_START}|${MATRIX_URI_START})|${HTTP_START})`,
   'giu'
 );
 const ADDRESS_START = new RegExp(`${ID_START}(?:[@!#$]|%40|%21|%23|%24)`, 'giu');
 // Do not scan the rest of a comma-joined link list. A bare matrix.to can be a routing host.
 const LINK_BREAK = new RegExp(
-  `${PROSE_BREAK}|[,;](?=${HTTP_START}|${MATRIX_URI_START}|${MATRIX_TO}(?:${MATRIX_PATH}))`,
+  `${PROSE_BREAK}|[,;](?=${HTTP_START}|${MATRIX_URI_START}|${MATRIX_TO}${MATRIX_PATH})`,
   'giu'
 );
 const ADDRESS_BREAK = new RegExp(`${PROSE_BREAK}|[,;!?*~]`, 'gu');
@@ -76,7 +76,7 @@ const tokenEnd = (text: string, start: number, breakAt: RegExp): number => {
     const char = marker[0];
     const closer = BRACKETS[char];
     if (closer) closing.push(closer);
-    else if (!')]}'.includes(char) || closing.pop() !== char) break;
+    else if (closing.pop() !== char) break;
   }
   let end = marker?.index ?? text.length;
   while (end > start && TRAILING_PROSE.test(text.charAt(end - 1))) end -= 1;
@@ -86,7 +86,7 @@ const tokenEnd = (text: string, start: number, breakAt: RegExp): number => {
 const redactTokens = (
   text: string,
   starts: RegExp,
-  breakAt: RegExp,
+  scanEnd: (text: string, matchEnd: number, match: RegExpExecArray) => number,
   replacement: string,
   classify: (token: string, match: RegExpExecArray) => [length: number, redact: boolean]
 ): string => {
@@ -96,7 +96,7 @@ const redactTokens = (
   for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
     const start = match.index;
     const [length, redact] = classify(
-      text.slice(start, tokenEnd(text, tokens.lastIndex, breakAt)),
+      text.slice(start, scanEnd(text, tokens.lastIndex, match)),
       match
     );
     const end = start + length;
@@ -117,7 +117,7 @@ const addressRedactor = (room: Room) => {
     .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
     .sort((a, b) => b.length - a.length);
   // Single-label aliases need a known homeserver to distinguish them from spoken tags.
-  const hosts = addresses.flatMap((id) => id.match(SINGLE_SERVER)?.slice(1) ?? []);
+  const hosts = [...new Set(addresses.flatMap((id) => id.match(SINGLE_SERVER)?.slice(1) ?? []))];
   const knownAlias = hosts.length ? `|#${ALIAS_LOCALPART}:(?:${hosts.join('|')})` : '';
   const serverId = String.raw`(?:#${ALIAS_LOCALPART}:${QUALIFIED_HOST}|[@!$][${LOCALPART_CHARS}]{1,255}:(?:${QUALIFIED_HOST}|${SINGLE_HOST})${knownAlias})(?::\d{1,5})?(?![${LATIN_WORD}%@-]|\.[${LATIN_WORD}-]|:\d)`;
   const sourceId = addresses.length
@@ -180,11 +180,13 @@ const addressRedactor = (room: Room) => {
     const withoutLinks = redactTokens(
       text,
       LINK_START,
-      LINK_BREAK,
+      // A standalone host ends here. Do not rescan a comma-joined run of bare hosts.
+      (value, matchEnd, match) =>
+        match.groups?.bareHost ? matchEnd : tokenEnd(value, matchEnd, LINK_BREAK),
       replacement,
-      (token, [, matrixLink]) => {
+      (token, match) => {
         const length = linkLength(token);
-        if (matrixLink !== undefined) return [length, true];
+        if (match.groups?.matrixLink) return [length, true];
         const url = token.slice(0, length);
         const link = ENCODED_LINK.test(url) ? decodeAddress(url) : url;
         return [
@@ -194,17 +196,24 @@ const addressRedactor = (room: Room) => {
         ];
       }
     );
-    return redactTokens(withoutLinks, ADDRESS_START, ADDRESS_BREAK, replacement, (token) => {
-      if (!token.includes('%')) return [token.length, false];
-      const id = decodeAddress(token);
-      const address = matchAddress(id);
-      if (!address || !id.startsWith(address)) return [token.length, false];
-      // Preserve trailing prose or underscores only if they were literal in the input.
-      const length = token.length - (id.length - address.length);
-      return token.slice(length) === id.slice(address.length)
-        ? [length, true]
-        : [token.length, false];
-    }).replace(matrixId, replacement);
+    const withoutEncodedAddresses = redactTokens(
+      withoutLinks,
+      ADDRESS_START,
+      (value, matchEnd) => tokenEnd(value, matchEnd, ADDRESS_BREAK),
+      replacement,
+      (token) => {
+        if (!token.includes('%')) return [token.length, false];
+        const id = decodeAddress(token);
+        const address = matchAddress(id);
+        if (!address || !id.startsWith(address)) return [token.length, false];
+        // Preserve trailing prose or underscores only if they were literal in the input.
+        const suffix = id.slice(address.length);
+        return token.endsWith(suffix)
+          ? [token.length - suffix.length, true]
+          : [token.length, false];
+      }
+    );
+    return withoutEncodedAddresses.replace(matrixId, replacement);
   };
 };
 
@@ -223,8 +232,7 @@ const roomNameRedactor = (room: Room) => {
 };
 
 /** The room's speaker name without a disambiguating ID, or just the sender's localpart. */
-export const excerptSpeakerResolver = (sourceRoom: Room) => {
-  const redact = addressRedactor(sourceRoom);
+export const excerptSpeakerResolver = (sourceRoom: Room, redact = addressRedactor(sourceRoom)) => {
   const names = new Map<string, string>();
   return (sender: string): string => {
     const cached = names.get(sender);
@@ -249,7 +257,7 @@ const literalMarkdown = (text: string): string =>
     .replace(INLINE_LITERAL, (match, email: string | undefined) => email ?? `\\${match}`)
     // List and setext markers only matter at the start of a line. Keep ordinary prose and emails.
     .replace(/^([ \t]*)([-+=])/gm, '$1\\$2')
-    .replace(/^([ \t]*\d{1,9})([.)])(?=[ \t])/gm, '$1\\$2');
+    .replace(/^([ \t]*\d{1,9})\.(?=[ \t])/gm, '$1\\.');
 
 export const formatExcerpt = (
   sourceRoom: Room,
@@ -259,7 +267,7 @@ export const formatExcerpt = (
   const redactAddress = addressRedactor(sourceRoom);
   const redactName = roomNameRedactor(sourceRoom);
   const literal = (text: string) => literalMarkdown(redactName(redactAddress(text, s.redacted)));
-  const speaker = excerptSpeakerResolver(sourceRoom);
+  const speaker = excerptSpeakerResolver(sourceRoom, redactAddress);
   const title = literal(draft.title.trim().replace(/\s+/g, ' ')) || s.defaultTitle;
   const note = literal(draft.note.trim());
   const turns = getOrderedSelectedTurns(transcript.turns, draft.selectedIndices).map((turn) => {

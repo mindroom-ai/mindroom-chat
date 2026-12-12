@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import type { Room } from 'matrix-js-sdk';
 import { getMatrixToRoom, getMatrixToRoomEvent } from '../../../matrix/matrix-to';
 import { getMemberDisplayName } from '../../../matrix/room';
 import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
@@ -17,6 +18,8 @@ import {
 } from './testFixtures';
 
 const draft = { title: 'Call excerpt', note: '', selectedIndices: new Set([2, 0, 1]) };
+const formatNote = (note: string, room: Room) =>
+  formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
 const eventHash = `$${'Ab0+/'.repeat(8)}abc`;
 const roomHash = `!${'Ab0_-'.repeat(8)}abc`;
 const standaloneIds = [
@@ -138,7 +141,7 @@ describe('excerpt formatting', () => {
     const otherLink = getMatrixToRoom('#handoff,team:example.org');
     expect(copyLink).toContain('/%23handoff,confidential-team:example.org');
     const note = `See ${copyLink} or ${otherLink},team@example.org.`;
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.body).toContain(String.raw`See \[redacted\] or \[redacted\],team@example.org.`);
     expect(result.formatted_body).toContain(
       '<p>See [redacted] or [redacted],team@example.org.</p>'
@@ -150,7 +153,7 @@ describe('excerpt formatting', () => {
     const copyLink = getMatrixToRoom('#handoff;confidential-team:example.org');
     expect(copyLink).toContain('/%23handoff;confidential-team:example.org');
     const note = `See ${copyLink} or https://matrix.to/#/${SOURCE};next or ${encodeURIComponent(copyLink)},team@example.org.`;
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.body).toContain(
       String.raw`See \[redacted\] or \[redacted\];next or \[redacted\],team@example.org.`
     );
@@ -161,10 +164,11 @@ describe('excerpt formatting', () => {
 
   it('keeps comma-separated routing servers but stops before comma-separated prose', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
-    const route = `${window.location.origin}${getHomeRoomPath(SOURCE)}?viaServers=example.org,matrix.to,relay.example.org`;
-    const encoded = encodeURIComponent(`${route}&threadId=$private,event`);
-    const note = `See ${route},then email team@example.org. See ${route}. See ${encoded};next.`;
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const route = `${window.location.origin}${getHomeRoomPath(SOURCE)}?viaServers=foo.org,matrix.to`;
+    const relayed = `${route},relay.example.org`;
+    const encoded = encodeURIComponent(`${relayed}&threadId=$private,event`);
+    const note = `See ${relayed},then email team@example.org. See ${route}. See ${encoded};next.`;
+    const result = formatNote(note, room);
     expect(result.body).toContain(
       String.raw`See \[redacted\],then email team@example.org. See \[redacted\]. See \[redacted\];next.`
     );
@@ -177,6 +181,7 @@ describe('excerpt formatting', () => {
   it.each([
     ['public links', publicLinks, publicLinks],
     ['Matrix links', `https://matrix.to/#/${SOURCE},`.repeat(3_000), '[redacted],'.repeat(3_000)],
+    ['bare Matrix hosts', 'matrix.to,'.repeat(8_000), '[redacted],'.repeat(8_000)],
     [
       'routing servers',
       `https://matrix.to/#/${SOURCE}?viaServers=a.b${',a.b'.repeat(30_000)}`,
@@ -185,7 +190,7 @@ describe('excerpt formatting', () => {
   ])('scans comma-separated %s without quadratic slowdown', (_, note, expected) => {
     const room = makeRoom(makeClient(), SOURCE);
     const start = performance.now();
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     // Allow for slower CI runners while catching the old multi-second loop.
     expect(performance.now() - start).toBeLessThan(500);
     expect(result.formatted_body.endsWith(`<p>${expected}</p>`)).toBe(true);
@@ -320,6 +325,11 @@ describe('excerpt formatting', () => {
       'Voir «[redacted]» ou «[redacted]».',
     ],
     [
+      'bare Matrix hosts and encoded path delimiters',
+      'See matrix.to,WWW.MATRIX.TO;matrix.to%2F%23%2F%21source%3Aexample.org matrix.to%23foo matrix.to%3Ffoo.',
+      'See [redacted],[redacted];[redacted] [redacted] [redacted].',
+    ],
+    [
       'a run of trailing prose punctuation',
       'See https://matrix.to/#/!source:example.org.,;:!?',
       'See [redacted].,;:!?',
@@ -341,7 +351,7 @@ describe('excerpt formatting', () => {
     ],
   ])('preserves exact prose around %s', (_, note, expected) => {
     const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     const html = new DOMParser().parseFromString(result.formatted_body, 'text/html');
     expect(Array.from(html.body.children, (child) => child.textContent)).toEqual([
       'Call excerpt',
@@ -360,7 +370,7 @@ describe('excerpt formatting', () => {
     });
     const note =
       'Follow #finance:server and %23finance%3Aserver, *%23finance%3Aserver*, #dev:primary:8448 and #research&design:backup. Keep #tag:word and #1/#2:abc.';
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.body).toContain(
       String.raw`Follow \[redacted\] and \[redacted\], \*\[redacted\]\*, \[redacted\] and \[redacted\]. Keep \#tag:word and \#1/\#2:abc.`
     );
@@ -372,7 +382,7 @@ describe('excerpt formatting', () => {
   it('redacts a source room ID and a same-server alias next to CJK prose', () => {
     const room = makeRoom(makeClient(), '!source:server');
     const note = '在!source:server里问一下。 #finance:serverで話す。';
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.body).toContain(String.raw`在\[redacted\]里问一下。 \[redacted\]で話す。`);
     expect(result.formatted_body).toContain('<p>在[redacted]里问一下。 [redacted]で話す。</p>');
   });
@@ -381,7 +391,7 @@ describe('excerpt formatting', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
     const copyLink = getMatrixToRoomEvent(SOURCE, '$copied-event', ['example.org']);
     const note = `See (${copyLink})${copyLink}\u2014${copyLink}.`;
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.formatted_body).toContain('<p>See ([redacted])[redacted]\u2014[redacted].</p>');
   });
 
@@ -449,7 +459,7 @@ describe('excerpt formatting', () => {
     const room = makeRoom(makeClient(), '!opaqueId', 'Project Juniper');
     const note =
       'Budget for Project Juniper-related travel. Keep project.juniper@example.org. See _!opaqueId_.';
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.body).toContain(
       String.raw`Budget for \[redacted\]-related travel. Keep project.juniper@example.org. See \_\[redacted\]\_.`
     );
@@ -461,7 +471,7 @@ describe('excerpt formatting', () => {
   it('redacts a Latin room title and an exact source ID next to CJK prose', () => {
     const room = makeRoom(makeClient(), '!opaqueId', 'Project Juniper');
     const note = '请在Project Juniper讨论。 在!opaqueId里问一下。';
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.body).toContain(String.raw`请在\[redacted\]讨论。 在\[redacted\]里问一下。`);
     expect(result.formatted_body).toContain('<p>请在[redacted]讨论。 在[redacted]里问一下。</p>');
   });
@@ -469,7 +479,7 @@ describe('excerpt formatting', () => {
   it('redacts a CJK room title next to CJK prose', () => {
     const room = makeRoom(makeClient(), SOURCE, '项目计划');
     const note = '请在项目计划讨论。';
-    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    const result = formatNote(note, room);
     expect(result.body).toContain(String.raw`请在\[redacted\]讨论。`);
     expect(result.formatted_body).toContain('<p>请在[redacted]讨论。</p>');
   });

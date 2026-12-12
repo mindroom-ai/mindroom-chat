@@ -21,6 +21,9 @@ export const isShareDestination = (room: Room, userId: string): boolean =>
   !isRoomArchived(room.getAccountData('io.mindroom.archived')?.getContent()) &&
   canSendMessageInRoom(room, userId);
 
+export const isBlockedByE2ee = (sourceEncrypted: boolean, destinationEncrypted: boolean): boolean =>
+  sourceEncrypted && !destinationEncrypted;
+
 export const matchesRoomQuery = ({ name, disambiguator }: ShareRoomCandidate, query: string) => {
   const search = query.trim().toLowerCase();
   return name.toLowerCase().includes(search) || !!disambiguator?.toLowerCase().includes(search);
@@ -48,7 +51,7 @@ export const listShareRooms = (
         name: room.name,
         direct: directIds.has(roomId),
         encrypted,
-        blockedByE2ee: source.encrypted && !encrypted,
+        blockedByE2ee: isBlockedByE2ee(source.encrypted, encrypted),
         isSourceRoom: roomId === source.roomId,
       };
       const alias = room.getCanonicalAlias();

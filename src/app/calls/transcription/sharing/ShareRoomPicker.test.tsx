@@ -2,13 +2,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'jotai';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MatrixEvent, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, RoomEvent, RoomStateEvent, SyncState } from 'matrix-js-sdk';
 import { ShareRoomPicker, useShareRooms } from './ShareRoomPicker';
 import { FIRST, ME, SECOND, SOURCE, encryptRoom, makeClient, makeRoom } from './testFixtures';
 
-vi.mock('../../../matrix/hooks/useMediaAuthentication', () => ({
-  useMediaAuthentication: () => false,
-}));
 afterEach(cleanup);
 
 it('searches without retargeting and reacts to an encryption update, blocking plaintext rows', () => {
@@ -42,6 +39,15 @@ it('searches without retargeting and reacts to an encryption update, blocking pl
   activity.mockClear();
   rerender(fixture());
   expect(activity).not.toHaveBeenCalled();
+  act(() => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+  });
+  expect(activity).not.toHaveBeenCalled();
+  act(() => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared);
+  });
+  expect(activity).toHaveBeenCalled();
+  activity.mockClear();
   act(() => {
     mx.emit(RoomEvent.Name, privateRoom);
   });

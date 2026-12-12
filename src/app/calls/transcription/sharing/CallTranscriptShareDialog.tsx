@@ -89,10 +89,18 @@ function ShareDialogSession({
   requestClose,
 }: DialogProps & { mx: MatrixClient }) {
   const routed = useInRouterContext();
-  const [drafts, setDrafts] = useState(() => createInitialDrafts(transcript.turns.length));
-  const nextId = useRef(2);
-  const [activeId, setActiveId] = useState(1);
+  // Keep draft turn indices tied to the transcript that opened this session.
+  const [sessionTranscript] = useState(transcript);
+  const [drafts, setDrafts] = useState(() => createInitialDrafts(sessionTranscript.turns.length));
+  const [activeId, setActiveId] = useState(drafts[0]!.id);
+  const nextId = useRef(drafts[0]!.id + 1);
+  const activeIndex = Math.max(
+    0,
+    drafts.findIndex(({ id }) => id === activeId)
+  );
+  const draft = drafts[activeIndex]!;
   const [phase, setPhase] = useState<SharePhase>({ kind: 'edit' });
+  const previousPhase = useRef(phase.kind);
   const [delivery, setDelivery] = useState<Record<number, ExcerptDelivery>>({});
   const isSending = phase.kind === 'deliver' && phase.sending;
   const inFlight = useRef(false);
@@ -111,6 +119,8 @@ function ShareDialogSession({
     };
   }, []);
   useLayoutEffect(() => {
+    const backToEdit = previousPhase.current === 'confirm' && phase.kind === 'edit';
+    previousPhase.current = phase.kind;
     if (phase.kind === 'deliver') return;
     if (scroll.current) scroll.current.scrollTop = 0;
     if (phase.kind === 'confirm') {
@@ -118,13 +128,13 @@ function ShareDialogSession({
     } else {
       const activeTab = document.getElementById(activeTabId);
       activeTab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      if (backToEdit) activeTab?.focus();
     }
   }, [phase.kind, activeTabId]);
   useLayoutEffect(() => {
     if (isSending) phaseHeading.current?.focus();
   }, [isSending]);
 
-  const draft = drafts.find(({ id }) => id === activeId) ?? drafts[0]!;
   const edit = (patch: Partial<Omit<ExcerptDraft, 'id'>>) =>
     setDrafts((previous) =>
       previous.map((item) => (item.id === activeId ? { ...item, ...patch } : item))
@@ -155,19 +165,17 @@ function ShareDialogSession({
     document.getElementById(tabId(next.id))?.focus();
   };
 
-  const readyRoom = (roomId: string | null) =>
-    rooms.find((room) => room.roomId === roomId && !room.blockedByE2ee);
-  const canReview =
-    phase.kind === 'edit' &&
-    drafts.every(
-      (item) => item.title.trim() && item.selectedIndices.size && readyRoom(item.destinationRoomId)
-    );
+  const reviewRoom = (item: ExcerptDraft) =>
+    item.title.trim() && item.selectedIndices.size > 0
+      ? rooms.find((room) => room.roomId === item.destinationRoomId && !room.blockedByE2ee)
+      : undefined;
+  const canReview = phase.kind === 'edit' && drafts.every(reviewRoom);
   const prepareReview = () => {
     const snapshot: ShareItem[] = [];
     for (const item of drafts) {
-      const room = readyRoom(item.destinationRoomId);
-      if (!room || !item.title.trim() || !item.selectedIndices.size) return;
-      const content = formatExcerpt(sourceRoom, transcript, item);
+      const room = reviewRoom(item);
+      if (!room) return;
+      const content = formatExcerpt(sourceRoom, sessionTranscript, item);
       snapshot.push({
         id: item.id,
         room,
@@ -264,7 +272,7 @@ function ShareDialogSession({
               fill="Soft"
               onClick={() => {
                 const remaining = removeExcerptDraft(drafts, activeId);
-                const next = remaining[Math.max(0, drafts.indexOf(draft) - 1)] ?? remaining[0]!;
+                const next = remaining[Math.max(0, activeIndex - 1)]!;
                 setDrafts(remaining);
                 setActiveId(next.id);
                 document.getElementById(tabId(next.id))?.focus();
@@ -283,7 +291,7 @@ function ShareDialogSession({
                 key={activeId}
                 mx={mx}
                 sourceRoom={sourceRoom}
-                transcript={transcript}
+                transcript={sessionTranscript}
                 drafts={drafts}
                 draft={draft}
                 onEdit={edit}
@@ -297,9 +305,9 @@ function ShareDialogSession({
               <h3 ref={phaseHeading} tabIndex={isSending ? 0 : -1}>
                 {s.confirmHint}
               </h3>
-              {transcript.moreTurns !== undefined && (
+              {sessionTranscript.moreTurns !== undefined && (
                 <Text as="p" size="T200">
-                  {s.missingTurns(transcript.moreTurns)}
+                  {s.missingTurns(sessionTranscript.moreTurns)}
                 </Text>
               )}
               {phase.items.map((item) => {

@@ -132,14 +132,18 @@ test('splits individual turns, reviews the exact excerpts, and posts each as a n
           `/rooms/${roomId}/send/m.room.message/`
         )
     );
-  const posted = Promise.all([sentTo(data.destination), sentTo(data.second)]);
+  const targets = [
+    { roomId: data.destination, html: firstHtml },
+    { roomId: data.second, html: secondHtml },
+  ];
+  const posted = Promise.all(targets.map(({ roomId }) => sentTo(roomId)));
   await dialog.getByRole('button', { name: 'Confirm and share' }).click();
   const responses = await posted;
   const events = await Promise.all(
     responses.map(async (response, index) => {
       expect(response.ok()).toBe(true);
       const { event_id: eventId } = (await response.json()) as { event_id: string };
-      const roomId = index === 0 ? data.destination : data.second;
+      const { roomId, html } = targets[index]!;
       const event = await matrixFetch<{ type: string; content: Record<string, unknown> }>(
         HOMESERVER,
         `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(eventId)}`,
@@ -148,9 +152,9 @@ test('splits individual turns, reviews the exact excerpts, and posts each as a n
       expect(event.type).toBe('m.room.message');
       expect(event.content).toMatchObject({
         msgtype: 'm.text',
-        'm.mentions': {},
-        formatted_body: index === 0 ? firstHtml : secondHtml,
+        formatted_body: html,
       });
+      expect(event.content['m.mentions']).toEqual({});
       expect(event.content).not.toHaveProperty('m.relates_to');
       const postedText = `${String(event.content.body)} ${String(event.content.formatted_body)}`;
       expect(postedText).not.toContain(SOURCE_NAME);

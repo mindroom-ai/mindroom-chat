@@ -1,4 +1,4 @@
-import { Suspense, useRef, useState } from 'react';
+import { Suspense, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { lazyPart } from '../../../lib/lazyPart';
@@ -35,27 +35,25 @@ export function ShareExcerptAction({
   room: Room;
   transcript: CallTranscript;
 }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [opener, setOpener] = useState<HTMLButtonElement>();
   return (
     <div className={css.Footer}>
       <button
-        ref={buttonRef}
         className={css.Trigger}
         type="button"
         aria-haspopup="dialog"
         data-call-transcript-share=""
-        onClick={() => setDialogOpen(true)}
+        onClick={(event) => setOpener(event.currentTarget)}
       >
         {s.action}
       </button>
-      {dialogOpen && (
+      {opener && (
         <Suspense fallback={null}>
           <LazyCallTranscriptShareDialog
             sourceRoom={room}
             transcript={transcript}
-            opener={buttonRef.current ?? undefined}
-            requestClose={() => setDialogOpen(false)}
+            opener={opener}
+            requestClose={() => setOpener(undefined)}
           />
         </Suspense>
       )}

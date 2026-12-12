@@ -53,8 +53,8 @@ export function ExcerptEditor({
   const { selectedIndices } = draft;
   const preview = useMemo(() => {
     void rooms;
-    return selectedIndices.size ? formatExcerpt(sourceRoom, transcript, draft) : undefined;
-  }, [draft, rooms, selectedIndices, sourceRoom, transcript]);
+    return draft.selectedIndices.size ? formatExcerpt(sourceRoom, transcript, draft) : undefined;
+  }, [draft, rooms, sourceRoom, transcript]);
   const replaceSelection = (selection: ReadonlySet<number>) => {
     setAnchor(undefined);
     onEdit({ selectedIndices: selection });

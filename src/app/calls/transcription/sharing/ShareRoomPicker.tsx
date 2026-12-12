@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Avatar, Icon, Icons, Input, Text } from 'folds';
-import { ClientEvent, RoomEvent, RoomStateEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  RoomEvent,
+  RoomStateEvent,
+  type MatrixClient,
+  type SyncState,
+} from 'matrix-js-sdk';
 import { RoomAvatar, RoomIcon } from '../../../avatars/RoomAvatar';
 import { parseDirectRoomIds } from '../../../matrix/directRooms';
 import { useMediaAuthentication } from '../../../matrix/hooks/useMediaAuthentication';
@@ -27,15 +33,18 @@ export const useShareRooms = (mx: MatrixClient, sourceRoomId: string) => {
   const [version, refresh] = useState(0);
   useEffect(() => {
     const update = () => refresh((version) => version + 1);
+    const updateOnSyncChange = (state: SyncState, prevState: SyncState | null) => {
+      if (state !== prevState) update();
+    };
     mx.on(RoomStateEvent.Events, update);
     mx.on(RoomEvent.Name, update);
     mx.on(RoomEvent.MyMembership, update);
-    mx.on(ClientEvent.Sync, update);
+    mx.on(ClientEvent.Sync, updateOnSyncChange);
     return () => {
       mx.off(RoomStateEvent.Events, update);
       mx.off(RoomEvent.Name, update);
       mx.off(RoomEvent.MyMembership, update);
-      mx.off(ClientEvent.Sync, update);
+      mx.off(ClientEvent.Sync, updateOnSyncChange);
     };
   }, [mx]);
   const sourceEncrypted = mx.getRoom(sourceRoomId)?.hasEncryptionStateEvent() ?? false;
