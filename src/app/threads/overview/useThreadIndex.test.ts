@@ -11,6 +11,7 @@ import {
 } from '../../event-store/timeline/roomTimelineViewState';
 import { buildThreadRecordMap } from '../../event-store/threads/threadRecord';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { classifyCompactRoomEmptyState } from './CompactRoomEmptyState';
 import { resolveThreadIndexSnapshot } from './useThreadIndex';
 
 const makeFilterState = (overrides: Partial<ThreadFilterState> = {}): ThreadFilterState => ({
@@ -133,17 +134,21 @@ describe('resolveThreadIndexSnapshot', () => {
       threadRootIds: ids,
       threadRootEventMap: events,
     });
-    const resolve = (filters: Partial<ThreadFilterState> = {}, compactViewRequested = true) =>
+    const resolve = (
+      filters: Partial<ThreadFilterState> = {},
+      compactViewRequested = true,
+      source = records
+    ) =>
       resolveThreadIndexSnapshot({
         room: fixture,
         threadId: undefined,
         compactViewRequested,
-        visibleThreadRootIds: ids,
-        compactThreadRootIds: ids,
+        visibleThreadRootIds: [...source.keys()],
+        compactThreadRootIds: [...source.keys()],
         compactThreadRootEventMap: events,
         pinnedThreadRootIds: ['$pinned'],
-        normalThreadRecordMap: records,
-        compactThreadRecordMap: records,
+        normalThreadRecordMap: source,
+        compactThreadRecordMap: source,
         threadFilterState: makeFilterState({ resolved: 'exclude', snoozed: 'exclude', ...filters }),
         fallbackThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
         threadSortFreezeState: null,
@@ -160,6 +165,24 @@ describe('resolveThreadIndexSnapshot', () => {
 
     anchorRecord.status.isResolved = true;
     expect(resolve().overviewThreadRootIds).toEqual(activePeers);
+    const onlySubmission = new Map(
+      ['$anchor', '$peer', '$caption'].map((id) => [id, records.get(id)!])
+    );
+    const doneSnapshot = resolve({}, true, onlySubmission);
+    expect(doneSnapshot.overviewThreadRootIds).toEqual([]);
+    expect(
+      classifyCompactRoomEmptyState(
+        doneSnapshot.threadRecordMap,
+        doneSnapshot.effectiveThreadFilterState,
+        1_000
+      )
+    ).toMatchObject({
+      kind: 'inboxZero',
+      totalCount: 1,
+      openCount: 0,
+      recentlyResolved: [anchorRecord],
+    });
+    expect([...doneSnapshot.compactThreadRecordMap.keys()]).toEqual([...onlySubmission.keys()]);
     records.get('$done')!.status.isResolved = true;
     records.get('$snoozed')!.status.snoozedUntilTs = 2_000;
     expect(resolve({ resolved: 'include' }).overviewThreadRootIds).toEqual(['$anchor', '$done']);
@@ -176,8 +199,11 @@ describe('resolveThreadIndexSnapshot', () => {
       totalThreadCount: 5,
       statusCounts: { resolved: 1, snoozed: 1 },
     });
-    records.delete('$anchor');
-    expect(resolve({ freeText: 'second.png' }).overviewThreadRootIds).toEqual(['$peer']);
+    const missingAnchor = new Map(records);
+    missingAnchor.delete('$anchor');
+    expect(resolve({ freeText: 'second.png' }, true, missingAnchor).overviewThreadRootIds).toEqual([
+      '$peer',
+    ]);
   });
 
   it('admits a root to room For Me when its available opening caption mentions me', () => {

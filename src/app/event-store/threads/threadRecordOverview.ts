@@ -207,24 +207,27 @@ export const hasIndependentThreadControls = (record: ThreadRecord | undefined): 
 };
 
 /** Fold the loaded source before filtering so peers follow the anchor's workflow state. */
-export const foldRoomSubmissionPeerIds = (
+export const foldRoomSubmissionSource = (
   ids: string[],
-  recordMap: ReadonlyMap<string, ThreadRecord>,
-  peerAnchors: ReadonlyMap<string, string> | undefined
-): string[] => {
-  if (!peerAnchors?.size) return ids;
+  recordMap: Map<string, ThreadRecord>,
+  peerAnchors: ReadonlyMap<string, string>
+) => {
+  if (!peerAnchors.size) return { ids, recordMap };
   const shown = new Set(ids);
-  return ids.filter((id) => {
+  let records: Map<string, ThreadRecord> | undefined;
+  const rootIds = ids.filter((id) => {
     const anchor = peerAnchors.get(id);
     if (!anchor || !shown.has(anchor) || !recordMap.has(anchor)) return true;
-    return hasIndependentThreadControls(recordMap.get(id));
+    if (hasIndependentThreadControls(recordMap.get(id))) return true;
+    (records ??= new Map(recordMap)).delete(id);
+    return false;
   });
+  return records ? { ids: rootIds, recordMap: records } : { ids, recordMap };
 };
 
 export const resolveThreadRecordOverviewRootIds = ({
   threadRootIds,
   pinnedThreadRootIds = [],
-  submissionPeerAnchors,
   threadFilterState,
   searchQuery,
   displayName,
@@ -237,7 +240,6 @@ export const resolveThreadRecordOverviewRootIds = ({
 }: {
   threadRootIds: string[];
   pinnedThreadRootIds?: string[];
-  submissionPeerAnchors?: ReadonlyMap<string, string>;
   threadFilterState: ThreadFilterState;
   searchQuery: string;
   displayName?: (id: string) => string | undefined;
@@ -255,7 +257,7 @@ export const resolveThreadRecordOverviewRootIds = ({
 } => {
   const matchingIds = filterThreadRecordsBySearch(
     filterThreadRecordRootIds(
-      foldRoomSubmissionPeerIds(threadRootIds, recordMap, submissionPeerAnchors),
+      threadRootIds,
       threadFilterState,
       recordMap,
       now,

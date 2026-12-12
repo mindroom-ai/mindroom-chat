@@ -607,9 +607,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewOrdering = compactCards
     ? threadIndex.compactOverviewOrdering
     : threadIndex.normalOverviewOrdering;
-  const overviewRecords = compactCards
-    ? threadIndex.compactThreadRecordMap
-    : threadIndex.normalThreadRecordMap;
+  const overviewRecords = threadIndex.threadRecordMap;
   const liveFindIds = useLatestRef(overviewOrdering.displayOrderedIds);
   const find = useThreadListFind({
     containerRef: props.findPaneRef ?? defaultFindPaneRef,
