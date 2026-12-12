@@ -70,6 +70,7 @@ test('thread navigation retains the selected space', async ({ page }, testInfo) 
   await assertSpace();
 
   await page.goto(roomPath);
+  await expect(panel.getByRole('button', { name: 'Find anything' })).toBeVisible();
   await openPaletteHistory(page);
   await paletteHistoryThread(page, fixture.roomId, fixture.rootId).click();
   await assertSpace();
