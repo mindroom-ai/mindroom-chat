@@ -47,6 +47,7 @@ import { describeRoomStateChange, RoomStateSentence } from './roomStateChange';
 import { Time } from './Time';
 import type { ReplyTiming } from './replyTiming';
 import { LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
+import { today } from '../lib/time';
 import {
   AvatarBase,
   BubbleLayout,
@@ -1263,7 +1264,7 @@ export function Message({
             flexDirection: 'column',
           }}
         >
-          {reading && !showHeader && (
+          {reading && (!showHeader || !today(mEvent.getTs())) && (
             <Time
               ts={mEvent.getTs()}
               hour24Clock={hour24Clock}

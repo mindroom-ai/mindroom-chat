@@ -220,6 +220,17 @@ test('a long date does not clip the clock on a narrow, zoomed phone', async ({ p
   });
   expect(clock.start).toBeGreaterThanOrEqual(0);
   expect(clock.end).toBeCloseTo(0, 0);
+
+  await row(root).getByText(HUMAN, { exact: true }).tap();
+  await row(root).getByRole('button', { name: 'More Options', exact: true }).tap();
+  const menuTime = page.getByRole('menu').locator('time');
+  await expect(menuTime).toBeVisible();
+  await expect(menuTime).toHaveText(await time.innerText());
+  expect(
+    await menuTime.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
+    )
+  ).toBe(true);
 });
 
 const checkToolbar = async (row: Locator, text: string, label: string, stickyGap?: number) => {

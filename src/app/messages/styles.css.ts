@@ -258,10 +258,12 @@ export const MessageToolbarTime = style({
   paddingInline: config.space.S100,
 });
 
-/** A phone follow-up's time is in its menu, not competing with the toolbar actions for space. */
+/** The menu shows times missing from the phone header and dates that might be clipped there. */
 export const MessageMenuTime = style({
   padding: `${config.space.S100} ${config.space.S200}`,
   fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
 });
 
 /** Hairline vertical divider between sections of the message toolbar. */
