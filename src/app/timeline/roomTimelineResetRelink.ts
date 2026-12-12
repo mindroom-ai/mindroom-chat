@@ -1,71 +1,130 @@
-import {
-  useEffect,
-  useRef,
-  type Dispatch,
-  type MutableRefObject,
-  type SetStateAction,
-} from 'react';
+import { useEffect, type MutableRefObject, type RefObject } from 'react';
 import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
-import { getLiveTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
+import { getEventIdAbsoluteIndex, type Timeline } from '../event-store/timeline/timelinePagination';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import type { ApplyLoadedEventTimeline } from './roomEventOpenController';
+import type { ScrollToBottomState } from './roomFocusScrollController';
 
-type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-};
-
-/** Re-link the room render chain after a limited sync replaces its live timeline. */
-export const useRoomTimelineResetRelink = ({
-  room,
-  threadId,
-  eventId,
-  timeline,
-  rebuildTimeline,
-  setTimeline,
-  isViewportAtBottomNow,
-  scrollToBottomRef,
-}: {
+/** Keep a room view attached to live, or rebind its focused row when detached context joins live. */
+export const useRoomTimelineResetRelink = (opts: {
   room: Room;
   threadId?: string;
-  eventId: string | undefined;
+  eventId?: string;
   timeline: Timeline;
+  liveTimelineLinked: boolean;
+  focusItemRef: RefObject<{ eventId?: string } | undefined>;
+  applyLoadedEventTimeline: ApplyLoadedEventTimeline;
   rebuildTimeline: () => Timeline;
-  setTimeline: Dispatch<SetStateAction<Timeline>>;
+  setRelinkedTimeline: (timeline: Timeline) => void;
   isViewportAtBottomNow: () => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
 }): void => {
-  const viewRef = useRef({ threadId, eventId, timeline });
-  viewRef.current = { threadId, eventId, timeline };
-
+  const {
+    room,
+    threadId,
+    timeline: { linkedTimelines },
+  } = opts;
+  const optsRef = useLatestRef(opts);
   useEffect(() => {
-    const relinkIfOrphaned = () => {
-      const view = viewRef.current;
-      if (view.threadId || view.eventId) return;
-      if (view.timeline.linkedTimelines.includes(getLiveTimeline(room))) return;
+    if (threadId || !linkedTimelines.length) return;
+    const timelineSet = room.getUnfilteredTimelineSet();
+    // Keep the role of this displayed chain even when TimelineReset replaces the SDK live edge.
+    const followsLive = optsRef.current.liveTimelineLinked;
+    const isCurrent = (view: typeof opts) =>
+      view.room === room && !view.threadId && view.timeline.linkedTimelines === linkedTimelines;
 
-      const rebuiltTimeline = rebuildTimeline();
+    let rebuiltChain = linkedTimelines;
+    const relinkLive = () => {
+      const view = optsRef.current;
+      if (!isCurrent(view) || view.eventId || rebuiltChain.includes(timelineSet.getLiveTimeline()))
+        return;
+      const rebuilt = view.rebuildTimeline();
       // Close the duplicate-reset window before React commits the state update.
-      viewRef.current = { ...view, timeline: rebuiltTimeline };
-      if (isViewportAtBottomNow()) {
-        scrollToBottomRef.current.count += 1;
-        scrollToBottomRef.current.smooth = false;
+      rebuiltChain = rebuilt.linkedTimelines;
+      if (view.isViewportAtBottomNow()) {
+        view.scrollToBottomRef.current.count += 1;
+        view.scrollToBottomRef.current.smooth = false;
       }
-      setTimeline(rebuiltTimeline);
+      view.setRelinkedTimeline(rebuilt);
     };
 
-    const handleTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (
-      eventRoom,
-      timelineSet
+    let scheduled = false;
+    let done = false;
+    let awaitingBatch: Promise<void> | undefined;
+    const scheduleDetachedRelink = () => {
+      if (scheduled || done) return;
+      scheduled = true;
+      // Coalesce live events emitted in the same turn.
+      queueMicrotask(() => {
+        scheduled = false;
+        const view = optsRef.current;
+        if (done || !isCurrent(view)) return;
+        const live = timelineSet.getLiveTimeline();
+        if (linkedTimelines.includes(live)) return;
+
+        const liveChain = getLinkedTimelines(live);
+        for (const anchorId of [view.focusItemRef.current?.eventId, view.eventId]) {
+          if (!anchorId) continue;
+          const anchorTimeline = timelineSet.getTimelineForEvent(anchorId);
+          if (!anchorTimeline) continue;
+          const index = getEventIdAbsoluteIndex(liveChain, anchorTimeline, anchorId);
+          if (index === undefined) continue;
+          done = true;
+          view.applyLoadedEventTimeline(anchorId, liveChain, index, {
+            highlight: false,
+            scrollTo: true,
+          });
+          return;
+        }
+        // A live batch can pause to fetch an unknown relation parent.
+        const pendingLiveBatch = room.waitForLiveEventBatch?.();
+        if (pendingLiveBatch) {
+          if (awaitingBatch !== pendingLiveBatch) {
+            awaitingBatch = pendingLiveBatch;
+            void pendingLiveBatch.then(() => {
+              if (awaitingBatch === pendingLiveBatch) awaitingBatch = undefined;
+              scheduleDetachedRelink();
+            });
+          }
+          return;
+        }
+        const timelines = timelineSet.getTimelines();
+        if (
+          linkedTimelines.some(
+            (t) => liveChain.includes(t) || !t.getEvents().length || !timelines.includes(t)
+          )
+        ) {
+          done = true;
+          view.setRelinkedTimeline(view.rebuildTimeline());
+        }
+      });
+    };
+    const relink = followsLive ? relinkLive : scheduleDetachedRelink;
+    const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
+      _event,
+      _room,
+      _start,
+      _removed,
+      data
     ) => {
-      if (eventRoom?.roomId !== room.roomId) return;
-      if (timelineSet !== room.getUnfilteredTimelineSet()) return;
-      relinkIfOrphaned();
+      if (data?.liveEvent && data.timeline === timelineSet.getLiveTimeline())
+        scheduleDetachedRelink();
     };
-
-    room.on(RoomEvent.TimelineReset, handleTimelineReset);
-    // Recover a reset between render and passive-effect subscription.
-    relinkIfOrphaned();
+    const onTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (
+      eventRoom,
+      resetTimelineSet
+    ) => {
+      if (eventRoom?.roomId === room.roomId && resetTimelineSet === timelineSet) relink();
+    };
+    if (!followsLive) room.on(RoomEvent.Timeline, onTimeline);
+    room.on(RoomEvent.TimelineReset, onTimelineReset);
+    // Recover a reset or promotion between render and passive-effect subscription.
+    relink();
     return () => {
-      room.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
+      done = true;
+      if (!followsLive) room.removeListener(RoomEvent.Timeline, onTimeline);
+      room.removeListener(RoomEvent.TimelineReset, onTimelineReset);
     };
-  }, [room, rebuildTimeline, setTimeline, isViewportAtBottomNow, scrollToBottomRef]);
+  }, [linkedTimelines, optsRef, room, threadId]);
 };

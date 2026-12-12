@@ -201,7 +201,7 @@ export const refreshLatestThreadSlice = async (
   const allEvents = getThreadTimelineEvents(currentThread);
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const firstThreadTimeline = getLinkedTimelines(threadTimelineSet.getLiveTimeline())[0];
-  const backwardToken = firstThreadTimeline?.getPaginationToken(Direction.Backward) ?? null;
+  const backwardToken = firstThreadTimeline?.getBackwardPaginationTokenForCache();
   const snapshotComplete = isCompleteFetchedThreadSnapshot(
     room,
     expectedThreadId,

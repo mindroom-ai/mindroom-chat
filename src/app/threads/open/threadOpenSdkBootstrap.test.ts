@@ -23,7 +23,7 @@ describe('runThreadOpenSdkBootstrap', () => {
     const timeline = {
       getEvents: () => events,
       getNeighbouringTimeline: () => null,
-      getPaginationToken: () => backward,
+      getBackwardPaginationTokenForCache: () => backward,
       setPaginationToken: (value: string | null) => {
         backward = value;
       },
@@ -87,7 +87,7 @@ describe('runThreadOpenSdkBootstrap', () => {
       const threadTimeline = {
         getEvents: () => [],
         getNeighbouringTimeline: () => null,
-        getPaginationToken: () => null,
+        getBackwardPaginationTokenForCache: () => null,
         setPaginationToken: vi.fn(),
       };
       const thread = {
@@ -153,7 +153,7 @@ describe('runThreadOpenSdkBootstrap', () => {
       const threadTimeline = {
         getEvents: () => [],
         getNeighbouringTimeline: () => null,
-        getPaginationToken: () => null,
+        getBackwardPaginationTokenForCache: () => null,
         setPaginationToken: vi.fn(),
       };
       const thread = {
@@ -262,7 +262,7 @@ describe('runThreadOpenSdkBootstrap', () => {
     const threadTimeline = {
       getEvents: () => [],
       getNeighbouringTimeline: () => null,
-      getPaginationToken: () => null,
+      getBackwardPaginationTokenForCache: () => null,
       setPaginationToken: vi.fn(),
     };
     const thread = {

@@ -13,8 +13,9 @@ export type CachedPaginationTokenMap = Record<string, CachedPaginationTokenEntry
 
 export const resolveHydratedRoomBeforeToken = (
   cachedBeforeToken: string | null | undefined,
-  paginationToken: string | null
-): string | null => (cachedBeforeToken !== undefined ? cachedBeforeToken : paginationToken);
+  paginationToken: string | null | undefined
+): string | null | undefined =>
+  cachedBeforeToken !== undefined ? cachedBeforeToken : paginationToken;
 
 export type CachedPaginationAnchor = {
   eventId: string;

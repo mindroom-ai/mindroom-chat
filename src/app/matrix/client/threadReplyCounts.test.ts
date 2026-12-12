@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   createClient,
+  Direction,
   type IEvent,
   type MatrixClient,
   type Room,
@@ -244,6 +245,35 @@ describe('thread reply counts', () => {
     expect(f.thread().length).toBe(3);
     await f.deliver([reply(4), reply(5)]);
     expect(f.thread().length).toBe(5);
+    expect(f.shownCount()).toBe(5);
+  });
+
+  it('counts a detached reply when live sync promotes it after an intervening live reply', async () => {
+    const replies = [reply(1), reply(2)];
+    const f = fixture({ replies });
+    await f.start();
+    await f.deliver([summarizedRoot(replies), ...replies, reply(3)]);
+
+    const thread = f.thread();
+    const timelineSet = thread.getUnfilteredTimelineSet();
+    const context = timelineSet.addTimeline();
+    context.setPaginationToken('forward', Direction.Forward);
+    vi.spyOn(f.mx, 'fetchRelations').mockResolvedValueOnce({
+      chunk: [reply(4)],
+      next_batch: 'more',
+    });
+    await expect(f.mx.paginateEventTimeline(context, { backwards: false })).resolves.toBe(true);
+    expect(timelineSet.getTimelineForEvent('$reply-4')).toBe(context);
+    expect(thread.length).toBe(3);
+
+    await f.deliver([reply(5)]);
+    expect(thread.length).toBe(4);
+    expect(timelineSet.getTimelineForEvent('$reply-4')).toBe(context);
+
+    await f.deliver([reply(4)]);
+    expect(timelineSet.getTimelineForEvent('$reply-4')).toBe(thread.liveTimeline);
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(thread.length).toBe(5);
     expect(f.shownCount()).toBe(5);
   });
 

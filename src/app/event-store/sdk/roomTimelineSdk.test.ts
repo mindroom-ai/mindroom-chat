@@ -140,14 +140,15 @@ describe('prependCachedRoomTimeline', () => {
     { beforeToken: 'cached-before', expected: 'cached-before' },
     { beforeToken: null, expected: null },
     { beforeToken: undefined, expected: 'live-before' },
+    { beforeToken: undefined, expected: 'live-before', unanchored: true },
   ])(
-    'prepends indexed events and resolves token $beforeToken',
-    async ({ beforeToken, expected }) => {
+    'prepends indexed events and resolves token $beforeToken (unanchored: $unanchored)',
+    async ({ beforeToken, expected, unanchored }) => {
       const { mx, room } = makeRoom();
       const newest = makeEvent('$newest', 3);
       await room.addLiveEvents([newest], { addToState: false });
       const firstTimeline = room.getLiveTimeline();
-      firstTimeline.setPaginationToken('live-before', Direction.Backward);
+      firstTimeline.setPaginationToken('live-before', Direction.Backward, unanchored);
       const middle = makeEvent('$middle', 2);
       const oldest = makeEvent('$oldest', 1);
 
@@ -163,6 +164,7 @@ describe('prependCachedRoomTimeline', () => {
       expect(result).toBe(firstTimeline);
       expect(result.getEvents()).toEqual([oldest, middle, newest]);
       expect(result.getPaginationToken(Direction.Backward)).toBe(expected);
+      expect(result.getBackwardPaginationTokenForCache()).toBe(unanchored ? undefined : expected);
       expect(room.findEventById('$oldest')).toBe(oldest);
       expect(room.getUnfilteredTimelineSet().eventIdToTimeline('$middle')).toBe(firstTimeline);
     }

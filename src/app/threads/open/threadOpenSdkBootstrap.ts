@@ -250,15 +250,15 @@ export const runThreadOpenSdkBootstrap = async ({
     sdkEventCount: getThreadTimelineEvents(threadModel).length,
     threadId,
   });
+  const sdkBackwardToken = firstThreadTimeline?.getBackwardPaginationTokenForCache();
   persistThreadEventCache(
     threadId,
     getThreadTimelineEvents(threadModel),
     threadModel.rootEvent,
-    firstThreadTimeline?.getPaginationToken(Direction.Backward)
+    sdkBackwardToken
   );
 
   if (firstThreadTimeline) {
-    const sdkBackwardToken = firstThreadTimeline.getPaginationToken(Direction.Backward) ?? null;
     reconcileThreadBackwardPagination(firstThreadTimeline, sdkBackwardToken, (hasMoreCachedBack) =>
       onBootstrap({ kind: 'backward-availability', hasMoreCachedBack })
     );

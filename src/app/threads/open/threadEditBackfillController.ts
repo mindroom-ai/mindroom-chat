@@ -289,7 +289,7 @@ export const useThreadEditBackfillController = ({
           threadId,
           threadEvents,
           currentThread?.rootEvent ?? room.findEventById(threadId),
-          firstThreadTimeline?.getPaginationToken(Direction.Backward),
+          firstThreadTimeline?.getBackwardPaginationTokenForCache(),
           threadTailLoaded
         );
         forceTimelineUpdate();

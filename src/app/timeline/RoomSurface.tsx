@@ -375,7 +375,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   );
 
   const effectiveThreadFilterStateRef = useLatestRef(threadIndex.effectiveThreadFilterState);
-  const { handleOpenEvent, openRoomEventRoute } = useRoomEventOpenController({
+  const eventOpen = useRoomEventOpenController({
     ...filters,
     alive,
     effectiveViewMode: viewMode,
@@ -409,6 +409,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadSortFreezeState,
     threadSummaryInfoMap: threadIndex.threadSummaryInfoMap,
   });
+  const { handleOpenEvent, openRoomEventRoute } = eventOpen;
   useRoomEventRouteOpenController({
     effectiveViewMode: viewMode,
     entryReturned: props.entryReturned,
@@ -464,8 +465,11 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     room,
     eventId,
     timeline,
+    liveTimelineLinked,
+    focusItemRef,
+    applyLoadedEventTimeline: eventOpen.applyLoadedEventTimeline,
     rebuildTimeline: buildInitialTimeline,
-    setTimeline: setRelinkedTimeline,
+    setRelinkedTimeline,
     isViewportAtBottomNow: isViewportAtLatestNow,
     scrollToBottomRef,
   });
