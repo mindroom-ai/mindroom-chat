@@ -45,6 +45,7 @@ const keyedFetch = (send: MindroomFetch['send'], key = originA) => ({ key, send:
 afterEach(() => {
   cleanup();
   clients.splice(0).forEach(closeClient);
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -141,6 +142,7 @@ describe('audit origin selection', () => {
 });
 
 describe('audit availability', () => {
+  const queryKey = ['agent-audit', 'availability', 'https://matrix.example.test', userId, originA];
   const stubAudit = (reply: (url: URL) => Response) => {
     vi.spyOn(openidAudience, 'requestAudienceOpenIdToken').mockResolvedValue({
       access_token: 'fixture-openid',
@@ -193,29 +195,51 @@ describe('audit availability', () => {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
-  it.each([401, 403, 404, 'unreachable'] as const)('caches %s as unavailable', async (failure) => {
+  it.each([401, 403, 404])('caches %s as unavailable without polling', async (status) => {
+    vi.useFakeTimers();
     mocks.urls = { urls: [originA], pending: false, unavailable: false };
-    const probe = stubAudit(() => {
-      if (failure === 'unreachable') throw new TypeError('Failed to fetch');
-      return new Response(null, { status: failure });
-    });
+    const probe = stubAudit(() => new Response(null, { status }));
     const client = new QueryClient();
     const wrapper = wrapOrigin(makeClient(), client);
     const first = renderHook(() => useAgentAuditAvailable(), { wrapper });
-    await waitFor(() => {
-      expect(client.getQueriesData({ queryKey: ['agent-audit', 'availability'] })).toEqual([
-        [['agent-audit', 'availability', 'https://matrix.example.test', userId, originA], false],
-      ]);
-    });
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(client.getQueryState(queryKey)).toMatchObject({ status: 'success', data: false });
     expect(first.result.current).toBe(false);
-    first.unmount();
     probe.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(probe).not.toHaveBeenCalled();
+    first.unmount();
 
     const again = renderHook(() => useAgentAuditAvailable(), { wrapper });
     expect(again.result.current).toBe(false);
     expect(client.isFetching()).toBe(0);
     expect(probe).not.toHaveBeenCalled();
   });
+
+  it.each([503, 'network'] as const)(
+    'recovers from %s without a remount or focus change',
+    async (failure) => {
+      vi.useFakeTimers();
+      mocks.urls = { urls: [originA], pending: false, unavailable: false };
+      const probe = stubAudit(() => {
+        if (failure === 'network') throw new TypeError('Failed to fetch');
+        return new Response(null, { status: failure });
+      });
+      const client = new QueryClient();
+      const { result } = renderHook(() => useAgentAuditAvailable(), {
+        wrapper: wrapOrigin(makeClient(), client),
+      });
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(client.getQueryState(queryKey)).toMatchObject({ status: 'error', data: undefined });
+      expect(result.current).toBe(false);
+      expect(probe).toHaveBeenCalledTimes(1);
+
+      probe.mockImplementation(() => page([]));
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(result.current).toBe(true);
+      expect(probe).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it('checks again for a different user on the same server', async () => {
     mocks.urls = { urls: [originA], pending: false, unavailable: false };

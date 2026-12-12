@@ -857,7 +857,7 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
   });
 
   it('renders loading, empty-accounts, empty-daily, zero-day, and zero-mix states cleanly', () => {
-    renderPage(makeUsageState({ snapshot: undefined, available: false, loading: true }));
+    renderPage(makeUsageState({ status: 'loading', snapshot: undefined, loading: true }));
     expect(container.textContent).toContain('Checking provider usage');
 
     const empty = makeMinimalV1();

@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type Query,
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { clientSessions } from '../computer/clientSessions';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
@@ -47,11 +53,19 @@ export const useAgentAuditAvailable = (enabled = true): boolean => {
             queryKey: availabilityKey(mx, userId, origin),
             staleTime: 60_000,
             retry: false,
+            // Keep checking in the foreground after an outage, but never poll a confirmed answer.
+            refetchInterval: ({ state }: Pick<Query, 'state'>) =>
+              state.status === 'error' ? 30_000 : false,
             queryFn: async ({ signal }: { signal: AbortSignal }) => {
               const transport = directAuditTransport(mx, origin);
               if (!transport) return false;
               try {
-                return (await fetchAgentActions(transport, { limit: 1 }, undefined, signal)).ok;
+                const result = await fetchAgentActions(transport, { limit: 1 }, undefined, signal);
+                if (result.ok) return true;
+                const { status } = result;
+                if (status === 0 || status === 408 || status === 429 || status >= 500)
+                  throw new AgentAuditError(result);
+                return false;
               } finally {
                 transport.dispose();
               }

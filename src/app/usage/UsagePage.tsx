@@ -136,7 +136,7 @@ export function UsagePage() {
   const [selectedView, setSelectedView] = useState<'usage' | 'activity'>();
   const usage = useProviderUsage();
   const { ensureLoaded, snapshot } = usage;
-  const activeView = selectedView ?? (usage.available || usage.loading ? 'usage' : 'activity');
+  const activeView = selectedView ?? (usage.status === 'unavailable' ? 'activity' : 'usage');
 
   useEffect(() => {
     ensureLoaded();

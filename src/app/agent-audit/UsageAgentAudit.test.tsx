@@ -140,6 +140,14 @@ it.each([
   }
 );
 
+it('keeps Usage selected without fetching activity while the provider usage check is idle', () => {
+  mocks.usage.status = 'idle';
+  renderUsage();
+  expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
+  expect(mocks.usage.ensureLoaded).toHaveBeenCalledOnce();
+  expect(mocks.send).not.toHaveBeenCalled();
+});
+
 it('defaults to Agent Activity once the provider usage check finishes without data', async () => {
   Object.assign(mocks.usage, { status: 'loading', loading: true });
   const { rerender } = renderUsage();
