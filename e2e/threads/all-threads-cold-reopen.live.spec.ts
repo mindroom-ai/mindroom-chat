@@ -36,6 +36,28 @@ function recordFrames(selector: string) {
   const frames: Frame[] = [];
   const counts: { text: string; label: string; width: number }[] = [];
   Object.assign(window, { reopenFrames: frames, reopenCounts: counts });
+  const writes: unknown[] = [];
+  Object.assign(window, { reopenWrites: writes });
+  const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  if (native?.set && native.get)
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      ...native,
+      set(this: Element, to: number) {
+        const watched = this.matches('[data-space-threads-list]');
+        const from: unknown = watched ? native.get!.call(this) : undefined;
+        native.set!.call(this, to);
+        if (watched && from !== to)
+          writes.push({
+            from,
+            to,
+            actual: this.scrollTop,
+            height: this.scrollHeight,
+            time: performance.now(),
+            stack: new Error().stack,
+          });
+      },
+    });
+
   const sample = () => {
     const count = document.querySelector<HTMLElement>(
       '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-thread-count]'
@@ -293,7 +315,17 @@ test(
       await cold.waitForTimeout(2_000);
       const frames = await readFrames(cold);
       await test.info().attach('frame-transitions', {
-        body: JSON.stringify({ warm, frames }, null, 2),
+        body: JSON.stringify(
+          {
+            warm,
+            frames,
+            writes: await cold.evaluate(
+              () => (window as unknown as { reopenWrites: unknown[] }).reopenWrites
+            ),
+          },
+          null,
+          2
+        ),
         contentType: 'application/json',
       });
       expect([...new Set(frames.map(({ count }) => count))]).toEqual([warm.count]);
