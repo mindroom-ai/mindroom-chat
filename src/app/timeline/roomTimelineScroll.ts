@@ -8,7 +8,12 @@ import {
   type MutableRefObject,
 } from 'react';
 import type { Virtualizer } from '@tanstack/react-virtual';
-import type { ItemRange, ScrollToElement, ScrollToItem } from './useVirtualPaginator';
+import type {
+  ItemRange,
+  PaginatorRowScroll,
+  ScrollToElement,
+  ScrollToItem,
+} from './useVirtualPaginator';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
@@ -336,8 +341,7 @@ const EMPTY_ROWS_LOOKUP: RoomRowLookup = {
 };
 
 export const useTimelineRowJumps = (o: {
-  paginatorScrollToItem?: ScrollToItem;
-  paginatorScrollToElement?: ScrollToElement;
+  paginator?: PaginatorRowScroll;
   getScrollElement?: () => HTMLElement | null;
   activeRangeRef?: MutableRefObject<ItemRange>;
   virtualizerRef: MutableRefObject<
@@ -349,7 +353,6 @@ export const useTimelineRowJumps = (o: {
   rows?: RoomRowLookup;
 }) => {
   const {
-    paginatorScrollToItem,
     activeRangeRef,
     virtualizerRef,
     threadEventIndexMapRef,
@@ -358,10 +361,18 @@ export const useTimelineRowJumps = (o: {
   } = o;
   const jumpCountRef = useRef(0);
   const rowsRef = useLatestRef(o.rows ?? EMPTY_ROWS_LOOKUP);
-  const fallbackScrollToElement = useElementScroll(
+  const { scrollToElement: fallbackScrollToElement, cancelCorrection } = useElementScroll(
     o.getScrollElement ?? o.rows?.getScrollElement ?? NO_SCROLL_ELEMENT
   );
-  const baseScrollToElement = o.paginatorScrollToElement ?? fallbackScrollToElement;
+  const baseScrollToElement = o.paginator?.scrollToElement ?? fallbackScrollToElement;
+  const paginatorScrollToItem = o.paginator?.scrollToItem;
+  const cancelElementScroll = o.paginator?.cancelScroll ?? cancelCorrection;
+  // A caller taking over the position must stop both the far jump and its queued writes.
+  const cancelRowJump = useCallback(() => {
+    jumpCountRef.current += 1;
+    virtualizerRef.current.cancelScroll();
+    cancelElementScroll();
+  }, [cancelElementScroll, virtualizerRef]);
   const jumped = useCallback(() => {
     const v = virtualizerRef.current;
     v.cancelScroll();
@@ -516,7 +527,7 @@ export const useTimelineRowJumps = (o: {
     },
     [jumped, threadEventIndexMapRef, threadLeadingOffsetRef, virtualizerRef]
   );
-  return { scrollToElement, scrollToItem, scrollThreadEventIntoView };
+  return { scrollToElement, scrollToItem, scrollThreadEventIntoView, cancelRowJump };
 };
 
 const atScrollBoundary = (scrollElement: HTMLElement, error: number): boolean => {
@@ -528,19 +539,19 @@ const atScrollBoundary = (scrollElement: HTMLElement, error: number): boolean =>
 };
 
 /** Scrolls a mounted DOM element into its aligned place inside the scroll container. */
-export const useElementScroll = (getScrollElement: () => HTMLElement | null): ScrollToElement => {
+export const useElementScroll = (getScrollElement: () => HTMLElement | null) => {
   const getScrollElementRef = useLatestRef(getScrollElement);
   const correctionFrameRef = useRef<number | undefined>(undefined);
 
-  const cancelCorrection = () => {
+  const cancelCorrection = useCallback(() => {
     if (correctionFrameRef.current !== undefined && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(correctionFrameRef.current);
     }
     correctionFrameRef.current = undefined;
-  };
-  useEffect(() => cancelCorrection, []);
+  }, []);
+  useEffect(() => cancelCorrection, [cancelCorrection]);
 
-  return useCallback<ScrollToElement>(
+  const scrollToElement = useCallback<ScrollToElement>(
     (element, opts = {}) => {
       cancelCorrection();
       const scrollElement = getScrollElementRef.current();
@@ -581,8 +592,9 @@ export const useElementScroll = (getScrollElement: () => HTMLElement | null): Sc
       }
       return true;
     },
-    [getScrollElementRef]
+    [cancelCorrection, getScrollElementRef]
   );
+  return { scrollToElement, cancelCorrection };
 };
 
 /**

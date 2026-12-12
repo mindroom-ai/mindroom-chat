@@ -262,6 +262,13 @@
       "escaped": "L’aperçu HTML a tenté de quitter son bac à sable et a été arrêté."
     },
     "attachmentViewer": {
+      "attachments": "Pièces jointes",
+      "dock": "Ouvrir dans le panneau latéral",
+      "popOut": "Ouvrir dans une boîte de dialogue",
+      "closeTab": "Fermer {{name}}",
+      "closeAll": "Fermer toutes les pièces jointes",
+      "resize": "Redimensionner le panneau des pièces jointes",
+      "retryLoad": "Réessayer le chargement",
       "viewMode": "Mode d’affichage",
       "rendered": "Mis en forme",
       "raw": "Brut",

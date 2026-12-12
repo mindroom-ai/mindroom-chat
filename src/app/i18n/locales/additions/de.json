@@ -257,6 +257,13 @@
       "escaped": "Die HTML-Vorschau hat versucht, ihre Sandbox zu verlassen, und wurde angehalten."
     },
     "attachmentViewer": {
+      "attachments": "Anhänge",
+      "dock": "In der Seitenleiste öffnen",
+      "popOut": "Als Dialog öffnen",
+      "closeTab": "{{name}} schließen",
+      "closeAll": "Alle Anhänge schließen",
+      "resize": "Größe der Anhangsleiste ändern",
+      "retryLoad": "Erneut laden",
       "viewMode": "Ansichtsmodus",
       "rendered": "Formatiert",
       "raw": "Quelltext",

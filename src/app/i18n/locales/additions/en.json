@@ -257,6 +257,13 @@
       "escaped": "The HTML preview tried to leave its sandbox and was stopped."
     },
     "attachmentViewer": {
+      "attachments": "Attachments",
+      "dock": "Open in side panel",
+      "popOut": "Pop out to modal",
+      "closeTab": "Close {{name}}",
+      "closeAll": "Close all attachments",
+      "resize": "Resize attachment panel",
+      "retryLoad": "Retry loading",
       "viewMode": "View mode",
       "rendered": "Rendered",
       "raw": "Raw",
