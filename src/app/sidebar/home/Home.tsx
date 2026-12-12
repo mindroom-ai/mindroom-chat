@@ -10,12 +10,14 @@ import {
   useState,
 } from 'react';
 import { Icon, Icons, Text } from 'folds';
+import { atom, useAtom, type PrimitiveAtom } from 'jotai';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   RelationType,
   RoomEvent,
   RoomStateEvent,
+  type MatrixClient,
   type MatrixEvent,
   type Room,
   type RoomEventHandlerMap,
@@ -68,7 +70,7 @@ import { THREADS_PATH } from '../../routes/paths';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
-import { useHomeAgents } from './homeAgents';
+import { useHomeAgents, type HomeAgent } from './homeAgents';
 import { HomeAgentsSection, HomeDirectSection } from './HomeDirectAndAgentSections';
 import { splitHomeDirectSections } from './homeDirectSections';
 import {
@@ -159,6 +161,25 @@ const useDirectSectionMetaVersion = (
 const normalizeFilter = (value: string) => value.trim().toLocaleLowerCase();
 const matches = (query: string, ...labels: Array<string | undefined>) =>
   !query || labels.some((label) => label?.toLocaleLowerCase().includes(query));
+const dmMatches = (room: Room, query: string) =>
+  matches(query, room.name, room.getAvatarFallbackMember?.()?.userId);
+const agentMatches = ({ name, userId }: HomeAgent, query: string) => matches(query, name, userId);
+
+type HomeBrowsingState = {
+  tab: HomeList;
+  filters: Record<HomePeopleList, string>;
+  destination?: { routeKey: string; tab?: HomeList; roomId?: string };
+};
+
+// Browsing outlives panel unmounts, but is never written to disk or shared with another client.
+const homeBrowsingAtoms = new WeakMap<MatrixClient, PrimitiveAtom<HomeBrowsingState>>();
+const homeBrowsingAtom = (client: MatrixClient) => {
+  const state =
+    homeBrowsingAtoms.get(client) ??
+    atom<HomeBrowsingState>({ tab: 'rooms', filters: { dms: '', agents: '' } });
+  homeBrowsingAtoms.set(client, state);
+  return state;
+};
 
 function HomePeoplePanel({
   list,
@@ -233,7 +254,7 @@ function HomeRoomsPanel({
   );
 }
 
-/** Key the tab and query state by account, independently from the open conversation. */
+/** Keep the mounted panel's transient UI scoped to the account. */
 export function Home() {
   const userId = useMatrixClient().getSafeUserId();
   return <HomeNavigation key={userId} userId={userId} />;
@@ -306,35 +327,27 @@ function HomeNavigation({ userId }: { userId: string }) {
     : createSelected
       ? 'rooms'
       : undefined;
-  const [tab, setTab] = useState<HomeList>(selectedTab ?? 'rooms');
-  const [filters, setFilters] = useState({ dms: '', agents: '' });
-  const [lastNavigation, setLastNavigation] = useState({
-    routeKey,
-    selectedTab,
-    selectedRoomId,
-  });
-  const dmMatches = (room: Room, query: string) =>
-    matches(query, room.name, room.getAvatarFallbackMember?.()?.userId);
-  const agentMatches = ({ name, userId: agentId }: (typeof agents)[number], query: string) =>
-    matches(query, name, agentId);
-  if (
-    lastNavigation.routeKey !== routeKey ||
-    lastNavigation.selectedTab !== selectedTab ||
-    lastNavigation.selectedRoomId !== selectedRoomId
-  ) {
-    setLastNavigation({ routeKey, selectedTab, selectedRoomId });
+  const [{ tab: savedTab, filters, destination }, setBrowsing] = useAtom(homeBrowsingAtom(client));
+  const navigated =
+    !destination ||
+    destination.routeKey !== routeKey ||
+    destination.tab !== selectedTab ||
+    destination.roomId !== selectedRoomId;
+  const tab = navigated && selectedTab ? selectedTab : savedTab;
+  useLayoutEffect(() => {
+    if (!navigated) return;
     if (selectedTab) {
-      setTab(selectedTab);
       // A thread open in the already-visible Rooms list (e.g. from the dock) shouldn't
       // scroll that independent list back to the thread's room.
       const keepPosition =
         selectedTab === 'rooms' &&
-        tab === 'rooms' &&
+        savedTab === 'rooms' &&
         getRoomSearchParams(new URLSearchParams(search)).threadId !== undefined;
       setRevealKey(keepPosition ? undefined : routeKey);
     }
     // A navigation (including the palette reopening the same URL) supersedes a query that
     // hides its destination. Typing or switching tabs by hand never changes the open room.
+    let nextFilters = filters;
     if (
       selectedTab === 'dms' &&
       !humanDms.some(
@@ -342,7 +355,7 @@ function HomeNavigation({ userId }: { userId: string }) {
           room.roomId === selectedRoomId && dmMatches(room, normalizeFilter(filters.dms))
       )
     ) {
-      setFilters({ ...filters, dms: '' });
+      nextFilters = { ...filters, dms: '' };
     } else if (
       selectedTab === 'agents' &&
       !agents.some(
@@ -351,9 +364,26 @@ function HomeNavigation({ userId }: { userId: string }) {
           agentMatches(agent, normalizeFilter(filters.agents))
       )
     ) {
-      setFilters({ ...filters, agents: '' });
+      nextFilters = { ...filters, agents: '' };
     }
-  }
+    setBrowsing({
+      tab,
+      filters: nextFilters,
+      destination: { routeKey, tab: selectedTab, roomId: selectedRoomId },
+    });
+  }, [
+    agents,
+    filters,
+    humanDms,
+    navigated,
+    routeKey,
+    savedTab,
+    search,
+    selectedRoomId,
+    selectedTab,
+    setBrowsing,
+    tab,
+  ]);
   const selectedRoom = selectedRoomId ? client.getRoom(selectedRoomId) : undefined;
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];
@@ -466,7 +496,7 @@ function HomeNavigation({ userId }: { userId: string }) {
           active={tab}
           roomIds={tabRoomIds}
           onSelect={(list) => {
-            setTab(list);
+            setBrowsing((state) => ({ ...state, tab: list }));
             setRevealKey(undefined);
           }}
         />
@@ -476,7 +506,10 @@ function HomeNavigation({ userId }: { userId: string }) {
             count={tab === 'dms' ? visibleDms.length : visibleAgents.length}
             value={filters[tab]}
             onChange={(value) => {
-              setFilters({ ...filters, [tab]: value });
+              setBrowsing((state) => ({
+                ...state,
+                filters: { ...state.filters, [tab]: value },
+              }));
               const scroll = peopleScrollRef.current;
               if (scroll) scroll.scrollTop = 0;
             }}

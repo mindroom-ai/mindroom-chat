@@ -221,6 +221,13 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await agentFilter.fill('releasebot');
   await expect(agentsSection.getByText('ReleaseBot', { exact: true })).toBeVisible();
   await expect(devRow).toHaveCount(0);
+  const roomUrl = page.url();
+  await railNav(page).getByRole('button', { name: 'Collapse navigation panel' }).click();
+  await expect(nav).toHaveCount(0);
+  await railNav(page).getByRole('button', { name: 'Expand navigation panel' }).click();
+  await expect(page).toHaveURL(roomUrl);
+  await expect(tab('Agents')).toHaveAttribute('aria-selected', 'true');
+  await expect(agentFilter).toHaveValue('releasebot');
   await tab('DMs').click();
   await expect(dmFilter).toHaveValue('Liam');
   await tab('Agents').click();
@@ -302,4 +309,22 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await expect(selfRow).toBeVisible();
   await dmFilter.press('Escape');
   await expect(nav).toBeHidden();
+
+  // Hiding the drawer over a room is not navigation: keep both queries and the active tab.
+  await page.goto(roomUrl);
+  const drawerToggle = page.getByRole('button', { name: 'Navigation', exact: true });
+  await expect(drawerToggle).toHaveAttribute('aria-expanded', 'false');
+  await drawerToggle.click();
+  await tab('DMs').click();
+  await dmFilter.fill('Liam');
+  await tab('Agents').click();
+  await agentFilter.fill('releasebot');
+  await drawerToggle.click();
+  await expect(nav).toHaveCount(0);
+  await drawerToggle.click();
+  await expect(page).toHaveURL(roomUrl);
+  await expect(tab('Agents')).toHaveAttribute('aria-selected', 'true');
+  await expect(agentFilter).toHaveValue('releasebot');
+  await tab('DMs').click();
+  await expect(dmFilter).toHaveValue('Liam');
 });

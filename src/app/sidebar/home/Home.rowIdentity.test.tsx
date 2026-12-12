@@ -16,6 +16,7 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { Home } from './Home';
+import { HomeListTabs, HomePeopleFilter } from './HomeListControls';
 import { getHomeRoomPath } from '../../routes/pathUtils';
 import type { HomeAgent } from './homeAgents';
 
@@ -89,25 +90,25 @@ vi.mock('../room-nav/SortableRoomList', () => ({
     );
   },
 }));
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () =>
-    directs.client ?? {
-      getRoom: (roomId: string) => ({
-        roomId,
-        name: roomId.slice(1),
-        isSpaceRoom: () => false,
-        getMyMembership: () => 'join',
-        getCanonicalAlias: () => null,
-        getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
-      }),
-      getSafeUserId: () => '@alice:example.org',
-      // No room order saved: the list is A to Z.
-      getAccountData: () => undefined,
-      on: () => undefined,
-      off: () => undefined,
-      removeListener: () => undefined,
-    },
-}));
+vi.mock('../../matrix/hooks/useMatrixClient', () => {
+  const defaultClient = {
+    getRoom: (roomId: string) => ({
+      roomId,
+      name: roomId.slice(1),
+      isSpaceRoom: () => false,
+      getMyMembership: () => 'join',
+      getCanonicalAlias: () => null,
+      getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
+    }),
+    getSafeUserId: () => '@alice:example.org',
+    // No room order saved: the list is A to Z.
+    getAccountData: () => undefined,
+    on: () => undefined,
+    off: () => undefined,
+    removeListener: () => undefined,
+  };
+  return { useMatrixClient: () => directs.client ?? defaultClient };
+});
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => undefined }));
 vi.mock('../../routes/useHomeSelected', () => ({
   useHomeCreateSelected: () => false,
@@ -254,6 +255,34 @@ describe('Home room rows', () => {
     expect(rows(renderer!).map((row) => row.subRoom)).toEqual([undefined]);
     const under = subRooms.renderRoom?.({ roomId: '!bees-hives' });
     expect(React.isValidElement<{ subRoom?: boolean }>(under) && under.props.subRoom).toBe(true);
+  });
+
+  it('keeps browsing in memory for the same client only', () => {
+    const store = makeStore([]);
+    const panel = (shown: boolean) => <Provider store={store}>{shown && <Home />}</Provider>;
+    const selectAgents = () => {
+      renderer!.root.findByType(HomeListTabs).props.onSelect('agents');
+    };
+    try {
+      directs.client = createClient({ baseUrl: 'https://example.org', userId: '@first:test' });
+      act(() => {
+        renderer = create(panel(true));
+      });
+      act(selectAgents);
+      act(() => renderer!.root.findByType(HomePeopleFilter).props.onChange('planning'));
+      act(() => renderer!.update(panel(false)));
+      act(() => renderer!.update(panel(true)));
+      expect(renderer!.root.findByType(HomeListTabs).props.active).toBe('agents');
+      expect(renderer!.root.findByType(HomePeopleFilter).props.value).toBe('planning');
+
+      directs.client = createClient({ baseUrl: 'https://example.org', userId: '@second:test' });
+      act(() => renderer!.update(panel(true)));
+      expect(renderer!.root.findByType(HomeListTabs).props.active).toBe('rooms');
+      act(selectAgents);
+      expect(renderer!.root.findByType(HomePeopleFilter).props.value).toBe('');
+    } finally {
+      directs.client = undefined;
+    }
   });
 });
 
