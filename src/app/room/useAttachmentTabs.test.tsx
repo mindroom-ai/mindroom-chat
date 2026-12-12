@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { createClient, KnownMembership, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
+import { useLayoutEffect } from 'react';
+import { afterEach, expect, it } from 'vitest';
+import { describeAttachment } from '../messages/viewers/attachmentDock';
+import { MAX_DOCKED_TABS, useAttachmentTabs } from './useAttachmentTabs';
+
+const userId = '@reader:example.org';
+const client = createClient({ baseUrl: 'https://example.org', userId });
+const createRoom = (name: string) => new Room(`!${name}:example.org`, client, userId);
+const file = (room: Room, n: number) =>
+  describeAttachment(
+    {
+      url: `mxc://example.org/fixture${n}`,
+      mimeType: 'text/html',
+      owner: { roomId: room.roomId, eventId: `$file${n}`, revisionTs: 0 },
+    },
+    'html',
+    `fixture${n}.html`
+  );
+
+afterEach(cleanup);
+
+it('resets before the first commit to another room or account, with no state on return', () => {
+  const alpha = createRoom('alpha');
+  const beta = createRoom('beta');
+  const commits: string[][] = [];
+  const { result, rerender } = renderHook(
+    ({ room, account }) => {
+      const dock = useAttachmentTabs(account, room);
+      useLayoutEffect(() => {
+        commits.push([
+          ...(dock.poppedOut ? [dock.poppedOut.descriptor.name] : []),
+          ...dock.tabs.map((tab) => tab.descriptor.name),
+        ]);
+      });
+      return dock;
+    },
+    { initialProps: { room: alpha, account: userId } }
+  );
+  act(() => {
+    result.current.dock(file(alpha, 1));
+    result.current.dock(file(alpha, 2));
+    result.current.popOutActive();
+  });
+  expect(commits.at(-1)).toEqual(['fixture2.html', 'fixture1.html']);
+  commits.length = 0;
+  rerender({ room: beta, account: userId });
+  expect(commits).toEqual([[]]);
+  rerender({ room: alpha, account: userId });
+  expect(result.current.tabs).toEqual([]);
+  act(() => result.current.dock(file(alpha, 3)));
+  commits.length = 0;
+  rerender({ room: alpha, account: '@other:example.org' });
+  expect(commits).toEqual([[]]);
+});
+
+it('deduplicates and updates the mode; the 13th dock evicts the least recently used inactive tab', () => {
+  const room = createRoom('test');
+  const { result } = renderHook(() => useAttachmentTabs(userId, room));
+  const files = Array.from({ length: MAX_DOCKED_TABS }, (_, index) => file(room, index));
+  const [first, second, third] = [file(room, 0), file(room, 1), file(room, 2)];
+  const extra = file(room, MAX_DOCKED_TABS);
+  act(() => files.forEach((descriptor) => result.current.dock(descriptor)));
+  const firstId = result.current.tabs[0]?.id;
+  act(() => {
+    result.current.dock(file(room, 0), 'raw');
+    result.current.select(third.key);
+    result.current.dock(extra);
+  });
+  expect(result.current.tabs).toHaveLength(12);
+  expect(result.current.tabs.some((tab) => tab.descriptor.key === second.key)).toBe(false);
+  expect(result.current.tabs[0]).toMatchObject({ id: firstId, descriptor: first, mode: 'raw' });
+  expect(result.current.tabs[1]?.descriptor).toEqual(third);
+  expect(result.current.activeTab?.descriptor).toBe(extra);
+});
+
+it('preserves mode through pop-out and re-dock, and evicts redacted or left-room attachments', () => {
+  const room = createRoom('test');
+  room.updateMyMembership(KnownMembership.Join);
+  const { result, unmount } = renderHook(() => useAttachmentTabs(userId, room));
+  const first = file(room, 1);
+  const second = file(room, 2);
+  act(() => {
+    result.current.dock(first, 'raw');
+    result.current.popOutActive();
+  });
+  const popped = result.current.poppedOut;
+  expect(popped).toMatchObject({ descriptor: first, mode: 'raw' });
+  expect(result.current.activeTab).toBeUndefined();
+  act(() => {
+    result.current.setMode(first.key, 'rendered');
+    result.current.dock(first);
+    result.current.dock(second, 'raw');
+    result.current.popOutActive();
+  });
+  expect(result.current.activeTab).toMatchObject({ ...popped, mode: 'rendered' });
+  expect(result.current.poppedOut).toMatchObject({ descriptor: second, mode: 'raw' });
+  const redact = (eventId: string) =>
+    act(() => {
+      room.emit(
+        MatrixEventEvent.BeforeRedaction,
+        new MatrixEvent({ event_id: eventId }),
+        new MatrixEvent()
+      );
+    });
+  redact('$file2');
+  expect(result.current.poppedOut).toBeUndefined();
+  redact('$file1');
+  expect(result.current.tabs).toEqual([]);
+  act(() => {
+    result.current.dock(second);
+    room.updateMyMembership(KnownMembership.Leave);
+  });
+  expect(result.current.activeTab).toBeUndefined();
+  unmount();
+  expect(room.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(0);
+});

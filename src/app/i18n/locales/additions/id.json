@@ -251,6 +251,13 @@
       "escaped": "Pratinjau HTML mencoba keluar dari sandbox dan dihentikan."
     },
     "attachmentViewer": {
+      "attachments": "Lampiran",
+      "dock": "Buka di panel samping",
+      "popOut": "Buka dalam dialog",
+      "closeTab": "Tutup {{name}}",
+      "closeAll": "Tutup semua lampiran",
+      "resize": "Ubah ukuran panel lampiran",
+      "retryLoad": "Coba muat lagi",
       "viewMode": "Mode tampilan",
       "rendered": "Terformat",
       "raw": "Mentah",

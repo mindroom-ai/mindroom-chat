@@ -1,4 +1,12 @@
-import React, { ReactNode, useCallback, useRef, useState, type RefObject } from 'react';
+import React, {
+  ReactNode,
+  createContext,
+  useContext,
+  useCallback,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap, type FocusTrapProps } from 'focus-trap-react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -14,7 +22,7 @@ import {
   Spinner,
   Text,
 } from 'folds';
-import { Modal } from '../../ui/glass/GlassPrimitives';
+import { Chip, Modal } from '../../ui/glass/GlassPrimitives';
 import { revealDirectionControls } from '../../ui/directional';
 import { useViewerFrame } from './viewerFrame';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
@@ -25,11 +33,19 @@ import type { IFileInfo } from '../../matrix/types/common';
 import { isNativeFileOpenAvailable } from '../../native/nativeFileSave';
 import {
   type AttachmentActionStatus,
+  toPdfObjectUrl,
   useAttachmentAction,
   useAttachmentObjectUrl,
   useAttachmentSave,
 } from './attachmentDownload';
 import { getFileLanguageName } from './fileTextPreview';
+
+import {
+  AttachmentDockContext,
+  AttachmentModeContext,
+  type AttachmentDescriptor,
+  describeAttachment,
+} from '../viewers/attachmentDock';
 
 export { getFileLanguageName, isTextPreviewableFile } from './fileTextPreview';
 
@@ -68,16 +84,56 @@ type ViewerOverlayProps = {
   onClose: () => void;
   /** The opener can lose focus while disabled during the download. */
   returnFocusTo?: RefObject<HTMLButtonElement | null>;
+  returnFocus?: boolean;
   children: ReactNode;
 };
 
+const DockCloseContext = createContext<(() => void) | undefined>(undefined);
+
+export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDescriptor }) {
+  const { t } = useTranslation();
+  const context = useContext(AttachmentDockContext);
+  const mode = useContext(AttachmentModeContext);
+  const closeForDock = useContext(DockCloseContext);
+  const owner = descriptor.source.owner;
+  if (!context || !closeForDock || owner?.roomId !== context.roomId || owner.redacted) return null;
+  return (
+    <Chip
+      radii="300"
+      variant="Primary"
+      onClick={() => {
+        context.dock(descriptor, mode);
+        closeForDock();
+      }}
+    >
+      <Text size="B300">{t('sharedUi.attachmentViewer.dock')}</Text>
+    </Chip>
+  );
+}
+
 /** A viewer in a modal over the page, closed by Escape or a click outside. */
-export function ViewerOverlay({ label, onClose, returnFocusTo, children }: ViewerOverlayProps) {
+export function ViewerOverlay({
+  label,
+  onClose,
+  returnFocusTo,
+  returnFocus = true,
+  children,
+}: ViewerOverlayProps) {
+  // FocusTrap reads its options at mount. The return target is resolved on deactivation,
+  // so a dock click can suppress focus restoration in the same commit that opens the panel.
+  const shouldReturnFocus = useRef(returnFocus);
+  shouldReturnFocus.current = returnFocus;
+  const closeForDock = () => {
+    shouldReturnFocus.current = false;
+    onClose();
+  };
   const trapOptions: TrapOptions = {
     ...DISMISSIBLE,
     initialFocus: false,
     onDeactivate: onClose,
+    returnFocusOnDeactivate: returnFocus,
     setReturnFocus: (previous) => {
+      if (!shouldReturnFocus.current) return false;
       const opener = returnFocusTo?.current;
       return opener?.isConnected ? opener : previous;
     },
@@ -98,7 +154,7 @@ export function ViewerOverlay({ label, onClose, returnFocusTo, children }: Viewe
             // The message under the viewer has its own context menu; keep right-clicks here.
             onContextMenu={(evt: React.MouseEvent) => evt.stopPropagation()}
           >
-            {children}
+            <DockCloseContext value={closeForDock}>{children}</DockCloseContext>
           </Modal>
         </FocusTrap>
       </OverlayCenter>
@@ -178,6 +234,7 @@ export type RenderTextViewerProps = {
   text: string;
   langName: string;
   requestClose: () => void;
+  headerActions?: ReactNode;
 };
 
 type ReadTextFileProps = AttachmentProps &
@@ -201,7 +258,9 @@ export function ReadTextFile({
   const opener = useRef<HTMLButtonElement>(null);
   const [text, setText] = useState<string>();
   const readText = useCallback((blob: Blob) => blob.text(), []);
-  const [status, read] = useAttachmentAction({ owner, url, mimeType, encInfo }, readText);
+  const source = { owner, url, mimeType, encInfo };
+  const langName = getFileLanguageName(body, mimeType);
+  const [status, read] = useAttachmentAction(source, readText);
   const close = useCallback(() => setText(undefined), []);
 
   // The file is fetched once; opening it again reads the kept bytes.
@@ -221,7 +280,12 @@ export function ReadTextFile({
           {renderViewer({
             name: body,
             text,
-            langName: getFileLanguageName(body, mimeType),
+            langName,
+            headerActions: (
+              <DockAttachmentButton
+                descriptor={describeAttachment(source, 'text', body, langName)}
+              />
+            ),
             requestClose: close,
           })}
         </ViewerOverlay>
@@ -245,6 +309,7 @@ type RenderPdfViewerProps = {
   /** A `blob:` URL of the file, typed as PDF. */
   src: string;
   requestClose: () => void;
+  headerActions?: ReactNode;
 };
 
 type ReadPdfFileProps = AttachmentProps &
@@ -252,12 +317,6 @@ type ReadPdfFileProps = AttachmentProps &
     iconOnly?: boolean;
     renderViewer: (props: RenderPdfViewerProps) => ReactNode;
   };
-
-// The viewer's frame page shows the bytes as a PDF whatever type the blob carries, and they are
-// typed as PDF here too, whatever type the sender declared, since the viewer also saves this object
-// URL: a blob claiming to be HTML would run in this origin if a browser opened it as a page.
-const toPdfObjectUrl = async (blob: Blob): Promise<string> =>
-  URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
 
 /** Loads a PDF attachment into an object URL and shows it in a viewer until it closes. */
 export function ReadPdfFile({
@@ -272,19 +331,22 @@ export function ReadPdfFile({
 }: ReadPdfFileProps) {
   const { t } = useTranslation();
   const opener = useRef<HTMLButtonElement>(null);
+  const source = { owner, url, mimeType, encInfo };
   // Each opened URL is released when the viewer closes or the attachment unmounts.
-  const {
-    status,
-    src,
-    load: open,
-    close,
-  } = useAttachmentObjectUrl({ owner, url, mimeType, encInfo }, toPdfObjectUrl);
+  const { status, src, load: open, close } = useAttachmentObjectUrl(source, toPdfObjectUrl);
 
   return (
     <>
       {src && (
         <ViewerOverlay label={body} onClose={close} returnFocusTo={opener}>
-          {renderViewer({ name: body, src, requestClose: close })}
+          {renderViewer({
+            name: body,
+            src,
+            requestClose: close,
+            headerActions: (
+              <DockAttachmentButton descriptor={describeAttachment(source, 'pdf', body)} />
+            ),
+          })}
         </ViewerOverlay>
       )}
       <OpenButton

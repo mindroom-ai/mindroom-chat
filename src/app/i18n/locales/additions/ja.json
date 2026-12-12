@@ -251,6 +251,13 @@
       "escaped": "HTML プレビューがサンドボックスの外に出ようとしたため、停止しました。"
     },
     "attachmentViewer": {
+      "attachments": "添付ファイル",
+      "dock": "サイドパネルで開く",
+      "popOut": "ダイアログで開く",
+      "closeTab": "{{name}}を閉じる",
+      "closeAll": "すべての添付ファイルを閉じる",
+      "resize": "添付ファイルパネルのサイズを変更",
+      "retryLoad": "再読み込み",
       "viewMode": "表示モード",
       "rendered": "整形済み",
       "raw": "ソース",

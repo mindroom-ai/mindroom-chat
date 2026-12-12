@@ -261,6 +261,13 @@
       "escaped": "L’anteprima HTML ha tentato di uscire dalla sandbox ed è stata fermata."
     },
     "attachmentViewer": {
+      "attachments": "Allegati",
+      "dock": "Apri nel pannello laterale",
+      "popOut": "Apri in una finestra di dialogo",
+      "closeTab": "Chiudi {{name}}",
+      "closeAll": "Chiudi tutti gli allegati",
+      "resize": "Ridimensiona il pannello degli allegati",
+      "retryLoad": "Riprova a caricare",
       "viewMode": "Modalità di visualizzazione",
       "rendered": "Formattato",
       "raw": "Sorgente",

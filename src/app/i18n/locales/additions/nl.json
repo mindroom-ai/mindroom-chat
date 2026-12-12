@@ -256,6 +256,13 @@
       "escaped": "Het HTML-voorbeeld probeerde de sandbox te verlaten en is gestopt."
     },
     "attachmentViewer": {
+      "attachments": "Bijlagen",
+      "dock": "Openen in zijpaneel",
+      "popOut": "Openen in dialoogvenster",
+      "closeTab": "{{name}} sluiten",
+      "closeAll": "Alle bijlagen sluiten",
+      "resize": "Grootte van bijlagenpaneel aanpassen",
+      "retryLoad": "Opnieuw laden",
       "viewMode": "Weergavemodus",
       "rendered": "Opgemaakt",
       "raw": "Brontekst",

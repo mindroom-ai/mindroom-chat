@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AttachmentDockContext } from '../messages/viewers/attachmentDock';
 import { FocusTrap } from 'focus-trap-react';
 import { config, toRem } from 'folds';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -419,24 +420,26 @@ export function MessageLinkCards({
       <MessageLinkHostContext value={hoverCards ? hoverId : undefined}>
         {children}
       </MessageLinkHostContext>
-      <PopOut
-        anchor={anchor}
-        position={anchor && anchor.top > window.innerHeight / 2 ? 'Top' : 'Bottom'}
-        align="Start"
-        offset={4}
-        content={content}
-      />
-      {hoverAnchor && (
+      <AttachmentDockContext value={undefined}>
         <PopOut
-          anchor={hoverAnchor}
-          position={hoverAnchor.top > window.innerHeight / 2 ? 'Top' : 'Bottom'}
+          anchor={anchor}
+          position={anchor && anchor.top > window.innerHeight / 2 ? 'Top' : 'Bottom'}
           align="Start"
           offset={4}
-          style={{ pointerEvents: 'none' }}
-          {...(interactive && { [OWNS_FOCUS_ATTRIBUTE]: '' })}
-          content={hoverContent}
+          content={content}
         />
-      )}
+        {hoverAnchor && (
+          <PopOut
+            anchor={hoverAnchor}
+            position={hoverAnchor.top > window.innerHeight / 2 ? 'Top' : 'Bottom'}
+            align="Start"
+            offset={4}
+            style={{ pointerEvents: 'none' }}
+            {...(interactive && { [OWNS_FOCUS_ATTRIBUTE]: '' })}
+            content={hoverContent}
+          />
+        )}
+      </AttachmentDockContext>
     </MessageLinkCardContext>
   );
 }
