@@ -491,6 +491,31 @@ describe('LiveThreadsDock', () => {
     ).toHaveLength(0);
   });
 
+  it('stops watching a room with only resolved threads and resumes when one reopens', () => {
+    const index = store.get(crossRoomThreadIndexAtom);
+    const updateOlder = (isResolved: boolean) => {
+      const entry = makeEntry(older.roomId, older.threadRootId, older.lastActivityTs, isResolved);
+      store.set(crossRoomThreadIndexAtom, {
+        ...index,
+        entries: new Map([
+          [entry.key, entry],
+          [newer.key, newer],
+        ]),
+      });
+    };
+    render(categoryTree());
+    expect(roomSignals.has(older.roomId)).toBe(true);
+
+    actDom(() => updateOlder(true));
+    expect(screen.queryByText(older.summaryText)).toBeNull();
+    expect(roomSignals.has(older.roomId)).toBe(false);
+    expect(roomSignals.has(newer.roomId)).toBe(true);
+
+    actDom(() => updateOlder(false));
+    expect(roomSignals.has(older.roomId)).toBe(true);
+    expect(screen.getByText(older.summaryText)).toBeTruthy();
+  });
+
   it('moves a triggered thread immediately on question changes and both expiries', () => {
     vi.useFakeTimers();
     const start = MINUTE_NOW + 1;

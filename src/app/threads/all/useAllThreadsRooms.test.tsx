@@ -62,11 +62,13 @@ function harness({
   direct,
   parentSpace,
   standaloneRoom,
+  indexOnly = false,
 }: {
   firstExpiry?: number;
   direct?: { partner: string; room: Room };
   parentSpace?: Room;
   standaloneRoom?: Room;
+  indexOnly?: boolean;
 } = {}) {
   const rooms = ['!first', '!second', '!hidden'].map((roomId) => ({
     roomId,
@@ -119,10 +121,10 @@ function harness({
       <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
     </Provider>
   );
-  const hook = renderHook(({ passive }) => useAllThreadsRooms(ALL_THREADS_SCOPE, passive), {
-    wrapper,
-    initialProps: { passive: false },
-  });
+  const hook = renderHook(
+    ({ passive, indexOnly }) => useAllThreadsRooms(ALL_THREADS_SCOPE, passive, { indexOnly }),
+    { wrapper, initialProps: { passive: false, indexOnly } }
+  );
   return { ...hook, emitter, rooms, scans };
 }
 
@@ -150,6 +152,41 @@ it('rescans only dirty visible rooms, coalesces bursts, and keeps other cache en
   expect(result.current.standalone.get('!second')).toBe(second);
   unmount();
   expect(emitter.listenerCount(RoomEvent.Timeline)).toBe(0);
+});
+
+it('skips scan work in index-only mode but refreshes metadata and resumes scans in normal mode', () => {
+  vi.useFakeTimers();
+  const { result, emitter, rerender, rooms, scans } = harness({ indexOnly: true });
+  const room = rooms[0]!;
+  const event = new MatrixEvent({ room_id: room.roomId, type: EventType.RoomMessage });
+  const getRelation = vi.spyOn(event, 'getRelation');
+  const timers = vi.getTimerCount();
+  act(() => {
+    emitter.emit(RoomEvent.Timeline, event, room);
+    emitter.emit(MatrixEventEvent.Decrypted, event);
+    emitter.emit(RoomEvent.LocalEchoUpdated, event, room);
+    emitter.emit(RoomEvent.Receipt, new MatrixEvent({ type: EventType.Receipt }), room);
+  });
+  expect(getRelation).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(timers);
+  expect(scans).not.toHaveBeenCalled();
+
+  const metaVersion = result.current.metaVersion;
+  act(() => {
+    emitter.emit(RoomEvent.TimelineReset, room);
+    vi.advanceTimersByTime(150);
+  });
+  expect(result.current.metaVersion).toBe(metaVersion + 1);
+  expect(scans).not.toHaveBeenCalled();
+
+  rerender({ passive: false, indexOnly: false });
+  expect(result.current.standalone.has(room.roomId)).toBe(true);
+  scans.mockClear();
+  act(() => {
+    emitter.emit(RoomEvent.Timeline, event, room);
+    vi.advanceTimersByTime(150);
+  });
+  expect(scans.mock.calls.map(([scanned]) => scanned.roomId)).toEqual([room.roomId]);
 });
 
 it('optimistically resolves and rolls back a cached standalone thread without Matrix events', async () => {
@@ -329,13 +366,13 @@ it('refreshes only the standalone room whose schedule expires without a Matrix e
 
 it('pauses subscriptions and refreshes names and cached entries on reveal', () => {
   const { result, emitter, rerender, rooms, scans } = harness();
-  rerender({ passive: true });
+  rerender({ passive: true, indexOnly: false });
   expect(emitter.listenerCount(RoomEvent.Name)).toBe(0);
   rooms[0]!.name = 'Renamed';
   emitter.emit(RoomEvent.Name, rooms[0]);
   emitter.emit(ClientEvent.Event, {});
   expect(scans).toHaveBeenCalledTimes(2);
-  rerender({ passive: false });
+  rerender({ passive: false, indexOnly: false });
   expect(scans).toHaveBeenCalledTimes(4);
   expect(result.current.roomsById.get('!first')?.name).toBe('Renamed');
 });

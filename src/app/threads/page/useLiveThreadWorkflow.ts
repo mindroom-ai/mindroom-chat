@@ -49,6 +49,7 @@ export function useLiveThreadWorkflow(
     return Array.from(index.entries.values()).filter((thread) => {
       const { roomId, threadRootId, threadRecord } = thread;
       return (
+        !threadRecord.status.isResolved &&
         visibleRoomIds.has(roomId) &&
         !(thread.rootSenderId && ignoredUserIds.has(thread.rootSenderId)) &&
         matchesSidebarThreadInvolvement(thread, involvedOnly, pins) &&

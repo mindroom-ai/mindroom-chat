@@ -234,24 +234,42 @@ export const useAllRoomTriggers = (
 ): ReadonlyMap<string, readonly RoomTrigger[]> => {
   const mx = useMatrixClient();
   const watching = enabled && roomIds?.length !== 0;
-  const routes = useRoomMindroomServerMap(mx, watching, roomIds);
-  const servers = useMemo(() => {
-    const byRoom = new Map<string, MindroomTransport | undefined>();
-    const byServer = new Map<MindroomTransport, MindroomTransport[]>();
-    for (const [roomId, route] of routes) {
+  // The aggregate key is shared, so cooldown eligibility must include every room on the origin.
+  const emptyScope = roomIds?.length === 0 ? roomIds : undefined;
+  const allRoutes = useRoomMindroomServerMap(mx, watching, emptyScope);
+  const { serverByRoom, routesByServer } = useMemo(() => {
+    const serverByRoom = new Map<string, MindroomTransport>();
+    const routesByServer = new Map<MindroomTransport, MindroomTransport[]>();
+    for (const [roomId, route] of allRoutes) {
       const server = clientTriggerServer(mx, route);
-      byRoom.set(roomId, server);
       if (!server) continue;
-      const rooms = byServer.get(server);
+      serverByRoom.set(roomId, server);
+      const rooms = routesByServer.get(server);
       if (rooms) rooms.push(route);
-      else byServer.set(server, [route]);
+      else routesByServer.set(server, [route]);
     }
-    return { byRoom, direct: [...byServer] };
-  }, [mx, routes]);
+    return { serverByRoom, routesByServer };
+  }, [mx, allRoutes]);
+  const { routes, directServers } = useMemo(() => {
+    if (!roomIds) return { routes: allRoutes, directServers: [...routesByServer.keys()] };
+    const routes = new Map<string, MindroomTransport>();
+    const direct = new Set<MindroomTransport>();
+    for (const roomId of roomIds) {
+      const route = allRoutes.get(roomId);
+      if (route) routes.set(roomId, route);
+      const server = serverByRoom.get(roomId);
+      if (server) direct.add(server);
+    }
+    return { routes, directServers: [...direct] };
+  }, [allRoutes, roomIds, routesByServer, serverByRoom]);
   useTriggerInvalidation(mx, watching);
   const directResults = useQueries({
-    queries: servers.direct.map(([server, rooms]) => ({
-      ...clientTriggersOptions(mx, server, () => rooms.every((route) => route.hasMatrixPeer)),
+    queries: directServers.map((server) => ({
+      ...clientTriggersOptions(
+        mx,
+        server,
+        () => routesByServer.get(server)?.every((route) => route.hasMatrixPeer) === true
+      ),
       enabled: watching,
     })),
     combine: (results) =>
@@ -261,13 +279,13 @@ export const useAllRoomTriggers = (
       })),
   });
   const byServer = useMemo(
-    () => new Map(servers.direct.map(([server], i) => [server, directResults[i]])),
-    [servers, directResults]
+    () => new Map(directServers.map((server, i) => [server, directResults[i]])),
+    [directServers, directResults]
   );
   const matrixRooms = useMemo(() => [...routes].filter(([, route]) => route.hasMatrix), [routes]);
   const matrixRows = useQueries({
     queries: matrixRooms.map(([roomId, route]) => {
-      const direct = servers.byRoom.get(roomId);
+      const direct = serverByRoom.get(roomId);
       const result = direct && byServer.get(direct);
       return {
         ...triggerCacheOptions,
@@ -282,7 +300,8 @@ export const useAllRoomTriggers = (
   return useMemo(() => {
     const fallback = new Map(matrixRooms.map(([roomId], i) => [roomId, matrixRows[i]]));
     const triggers = new Map<string, readonly RoomTrigger[]>();
-    for (const [roomId, direct] of servers.byRoom) {
+    for (const roomId of routes.keys()) {
+      const direct = serverByRoom.get(roomId);
       const directResult = direct && byServer.get(direct);
       const rooms = directResult?.data;
       const directRows = rooms && rooms !== 'unsupported' ? rooms[roomId] : undefined;
@@ -291,5 +310,5 @@ export const useAllRoomTriggers = (
       if (rows?.length) triggers.set(roomId, rows);
     }
     return triggers.size ? triggers : EMPTY_TRIGGERS;
-  }, [byServer, servers, matrixRooms, matrixRows]);
+  }, [byServer, serverByRoom, routes, matrixRooms, matrixRows]);
 };
