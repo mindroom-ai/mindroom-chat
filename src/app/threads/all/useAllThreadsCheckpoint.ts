@@ -93,7 +93,10 @@ export function useAllThreadsCheckpoint({
 }) {
   const engine = useOptionalSyncEngine();
   const sessionId = global ? engine?.sessionId : undefined;
-  const visit = useMemo(createCheckpointVisit, [mx, sessionId]);
+  const visit = useMemo(() => {
+    void [mx, sessionId];
+    return createCheckpointVisit();
+  }, [mx, sessionId]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const needsRead = !!sessionId && [...roomById.values()].some((room) => !visit.loaded.has(room));
   const ready = !needsRead || visit.restored;
@@ -182,7 +185,7 @@ export function useAllThreadsCheckpoint({
       });
     });
     return { entries: [...entries.values()], retire, keep, scheduleDeadline };
-  }, [indexed, live, ready, revision, roomById, roomsVersion, sessionId, userId, visit]);
+  }, [live, ready, revision, roomById, roomsVersion, sessionId, userId, visit]);
 
   useWorkflowDeadline(refresh, paused ? undefined : merged.scheduleDeadline);
 

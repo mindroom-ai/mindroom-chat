@@ -179,7 +179,6 @@ export function useScrollAnchorMemory({
     }
     const state = restoreRef.current;
 
-    let observer: ResizeObserver | undefined;
     const stopFollowing = () => {
       state.snapshot = undefined;
       if (progress) progress.placed = progress.left = true;
@@ -216,10 +215,9 @@ export function useScrollAnchorMemory({
       if (progress) progress.placed = true;
       progress?.onWrite?.();
     };
+    const observer = state.snapshot ? new ResizeObserver(restore) : undefined;
     restore();
-    if (!state.snapshot) return undefined;
-
-    observer = new ResizeObserver(restore);
+    if (!state.snapshot || !observer) return undefined;
     observer.observe(view);
     if (contentRef.current) observer.observe(contentRef.current);
     view.addEventListener('scroll', handleScroll);
