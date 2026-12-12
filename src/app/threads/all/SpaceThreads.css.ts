@@ -18,10 +18,11 @@ const OutlinedPill = style([
   },
 ]);
 
+const overviewZIndex = 5;
 export const OverviewSlot = style({
   flexShrink: 0,
   position: 'relative',
-  zIndex: 5,
+  zIndex: overviewZIndex,
 });
 
 export const HeaderBadge = style([
@@ -135,6 +136,8 @@ globalStyle(`${dockAiEditAnchor}:has(> ${PhoneSelection})`, { position: 'static'
 globalStyle(`${dockAiEditAnchor} > ${PhoneSelection}`, {
   insetInlineStart: config.space.S400,
   maxInlineSize: `calc(100% - 2 * ${config.space.S400})`,
+  // Draw after the filters at the same level when a short viewport leaves no room for the list.
+  zIndex: overviewZIndex,
 });
 
 // A zero-height anchor over the list, immediately above the in-flow composer.
