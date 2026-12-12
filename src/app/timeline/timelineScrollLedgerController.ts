@@ -346,7 +346,7 @@ export const useTimelineScrollLedgerController = ({
     },
     [reflow, renderRowMoveBeforePaint]
   );
-  const { mergeRange, getPinnedSelectionRange } = useTimelineSelectionRange({
+  const { mergeRange, getPinnedSelectionRange, isSelectionDragging } = useTimelineSelectionRange({
     innerRef: virtualInnerRef,
     getScrollElement,
     viewKey,
@@ -355,6 +355,10 @@ export const useTimelineScrollLedgerController = ({
     minSelectableIndex,
     canLoadOlder,
   });
+  const holdExternalScrollFirstMeasurement = useCallback(
+    () => !!threadId && !isSelectionDragging(),
+    [threadId, isSelectionDragging]
+  );
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
   const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;
   const threadSizeVersion = threadId ? sizeVersion : 0;
@@ -423,7 +427,7 @@ export const useTimelineScrollLedgerController = ({
       flushScrolledRowsRef.current?.();
     },
     activeOffsetSampling: !!threadId,
-    holdExternalScrollFirstMeasurement: !!threadId,
+    holdExternalScrollFirstMeasurement: threadId ? holdExternalScrollFirstMeasurement : false,
     externalScrollKey: threadId ? viewKey : undefined,
     shouldDeferResizeObserve: () =>
       rowReportRef.current.activePass > 0 || rowReportRef.current.held,

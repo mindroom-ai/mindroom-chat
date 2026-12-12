@@ -164,12 +164,16 @@ correction after anchoring the new layout, or after the reader has already wheel
   visible indexes do not change. Threads use the same signal to admit new rows while an RO
   transaction still holds the sizer. Their back-pagination continues to use the base range.
 - Element adapters can opt into `activeOffsetSampling`. One frame loop catches offsets missed
-  by DOM delivery, including after a stationary touch. When no contact is down, the quiet timer
-  retires it. It never emits DOM events, writes scrollTop or takes over an opening pin.
-- `holdExternalScrollFirstMeasurement` holds the first size correction for a cold row during
-  accepted external motion, so it cannot cancel a native smooth animation. Cached row resizes
-  and unseen live-offset reconciliation still write normally until that hold is armed. The
-  existing hold flush handles idle and explicit commands, including iOS and edge guards.
+  by DOM delivery, including after a stationary touch. Mouse presses wake the sampler without
+  locking it; only touch contact keeps it running past the quiet timer. `visibilitychange` and
+  `pagehide` clear touch contact when release is lost. The sampler never emits DOM events,
+  writes scrollTop or takes over an opening pin.
+- `holdExternalScrollFirstMeasurement` accepts a boolean or predicate and holds the first size
+  correction for a cold row during accepted external motion, so it cannot cancel a native smooth
+  animation. The app's predicate exempts an active mouse selection drag. Platform wheel, iOS
+  gesture and overscroll holds retain ownership when already active. Cached row resizes and
+  unseen live-offset reconciliation still write normally until a hold is armed.
 - `shouldDeferResizeObserve` reuses the next-frame observer registration queue when the app
   commits in a microtask inside RO delivery. Cache registration and pre-paint sizing still run
-  immediately. A negative `scrollEndThreshold` disables the virtual-end size calculation.
+  immediately. A negative `scrollEndThreshold` skips the virtual-end check during resize without
+  changing the public distance calculation.

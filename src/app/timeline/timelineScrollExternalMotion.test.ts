@@ -30,12 +30,13 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   _resetIOSDetectionForTests();
   document.body.replaceChildren();
 });
 
-const mount = (shouldDeferResizeObserve?: () => boolean) => {
+const mount = (shouldDeferResizeObserve?: () => boolean, activeOffsetSampling = true) => {
   const geometry = scrollGeometry(() => 5000, 600);
   const { element, scrollTo } = geometry;
   const onChange = vi.fn();
@@ -50,7 +51,7 @@ const mount = (shouldDeferResizeObserve?: () => boolean) => {
     initialOffset: 1000,
     anchorTo: 'end',
     scrollEndThreshold: -1,
-    activeOffsetSampling: true,
+    activeOffsetSampling,
     holdExternalScrollFirstMeasurement: true,
     externalScrollKey: 'first',
     shouldDeferResizeObserve,
@@ -261,38 +262,97 @@ it('releases the iOS hold when sampling is disabled before touchend on a detache
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('releases a held mouse drag on window blur without treating descendant blur as release', () => {
-  const { element, v, move, writes } = mount();
-  const button = document.createElement('button');
-  element.append(button);
-  button.dispatchEvent(
-    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', pointerId: 1 })
-  );
-  move(800);
+it('wakes sampling on mouse down and retires the hold without pointerup', () => {
+  const { element, v, writes } = mount();
+  element.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 1 }));
+  element.scrollTop = 800; // No native scroll event: pointerdown must have woken the sampler.
+  vi.advanceTimersToNextFrame();
+  expect(v.scrollOffset).toBe(800);
   v.resizeItem(0, 160);
   expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(writes()).toEqual([]);
 
-  button.dispatchEvent(new FocusEvent('blur'));
   vi.advanceTimersByTime(150);
   expect(v.isScrolling).toBe(false);
-  expect(readVirtualizerHoldOffset(v)).toBe(60);
-  expect(writes()).toEqual([]);
-  expect(vi.getTimerCount()).toBe(1);
-
-  // Focus left the window, so the pointer release is never delivered here.
-  const blur = new Event('blur');
-  // Vitest aliases defaultView to its global object, but jsdom targets its underlying Window.
-  Object.defineProperty(blur, 'target', { value: window });
-  window.dispatchEvent(blur);
-  vi.advanceTimersByTime(150);
   expect(readVirtualizerHoldOffset(v)).toBe(0);
   expect(writes()).toEqual([860]);
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('notifies when a stationary pointer releases a negative hold clamped at the top', () => {
-  const { element, v, move, writes, onChange } = mount();
+it.each([
+  ['pagehide', 'desktop'],
+  ['visibilitychange', 'desktop'],
+  ['pagehide', 'iOS WebKit'],
+  ['visibilitychange', 'iOS WebKit'],
+] as const)('clears touch contact after %s without touchend (%s)', (event, browser) => {
+  const ios = browser === 'iOS WebKit';
+  if (ios) simulateIOS();
+  const addListener = vi.spyOn(window, 'addEventListener');
+  const removeListener = vi.spyOn(window, 'removeEventListener');
+  const { element, v, move, writes } = mount();
+  const row = appendMeasuredRow(element, 10, 100);
+  const removeRowListener = vi.spyOn(row, 'removeEventListener');
+  row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
+  move(800);
+  v.resizeItem(0, 160);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(v).toHaveProperty('_externalScrollHold', !ios);
+  expect(writes()).toEqual([]);
+  row.remove();
+
+  const target = event === 'visibilitychange' ? document : window;
+  target.dispatchEvent(new Event(event));
+  expect(v.isScrolling).toBe(false);
+  expect(vi.getTimerCount()).toBe(ios ? 1 : 0); // Only the platform's iOS tail can remain.
+  if (ios) vi.advanceTimersByTime(150);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([860]);
+  expect(removeRowListener.mock.calls.map(([type]) => type)).toEqual(['touchend', 'touchcancel']);
+
+  dispose?.();
+  dispose = undefined;
+  for (const type of ['visibilitychange', 'pagehide', 'touchend', 'touchcancel']) {
+    const calls = addListener.mock.calls.filter(([name]) => name === type);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[2]).toEqual({ capture: true, passive: true });
+    expect(removeListener).toHaveBeenCalledWith(type, calls[0]?.[1], true);
+  }
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('installs sampling listeners only once when an existing scroller opts in', () => {
+  const addListener = vi.spyOn(window, 'addEventListener');
+  const { element, v } = mount(undefined, false);
+  const lifecycleListeners = () => addListener.mock.calls.filter(([type]) => type === 'pagehide');
+  expect(lifecycleListeners()).toHaveLength(0);
   element.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 1 }));
+  expect(vi.getTimerCount()).toBe(0);
+
+  v.setOptions({ ...v.options, activeOffsetSampling: true });
+  v._willUpdate();
+  v._willUpdate();
+  expect(lifecycleListeners()).toHaveLength(1);
+  element.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 1 }));
+  element.scrollTop = 800;
+  vi.advanceTimersToNextFrame();
+  expect(v.scrollOffset).toBe(800);
+  vi.advanceTimersByTime(150);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reports the virtual distance from the end when end anchoring on resize is disabled', () => {
+  const { v, move } = mount();
+  const internals = v as unknown as { getVirtualDistanceFromEnd: () => number };
+  expect(internals.getVirtualDistanceFromEnd()).toBe(3400);
+  move(4400);
+  expect(internals.getVirtualDistanceFromEnd()).toBe(0);
+  expect(v.isAtEnd()).toBe(false);
+});
+
+it('notifies when a stationary touch releases a negative hold clamped at the top', () => {
+  const { element, v, move, writes, onChange } = mount();
+  element.dispatchEvent(new Event('touchstart'));
   move(800);
   v.resizeItem(0, 25);
   move(0);
@@ -302,7 +362,7 @@ it('notifies when a stationary pointer releases a negative hold clamped at the t
   expect(writes()).toEqual([]);
   onChange.mockClear();
 
-  window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse', pointerId: 1 }));
+  window.dispatchEvent(new Event('touchend'));
   vi.advanceTimersByTime(150);
   expect(v.isScrolling).toBe(false);
   expect(readVirtualizerHoldOffset(v)).toBe(-75); // The list decides whether older rows can prepend.

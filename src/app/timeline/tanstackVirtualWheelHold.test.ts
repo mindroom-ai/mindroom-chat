@@ -20,12 +20,13 @@ let unmount: (() => void) | undefined;
 const mountVirtualizer = (
   anchorTo: 'start' | 'end' = 'start',
   initialOffset = 200,
-  estimateSize = (_index: number) => 100
+  estimateSize = (_index: number) => 100,
+  activeOffsetSampling = false
 ) => {
   const el = document.createElement('div');
   Object.defineProperties(el, {
     clientWidth: { value: 300 },
-    clientHeight: { value: 300 },
+    clientHeight: { value: activeOffsetSampling ? 600 : 300 },
     scrollHeight: { value: 2000 },
   });
   const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
@@ -40,6 +41,8 @@ const mountVirtualizer = (
     getScrollElement: () => el,
     anchorTo,
     initialOffset,
+    activeOffsetSampling,
+    holdExternalScrollFirstMeasurement: activeOffsetSampling,
     observeElementRect,
     observeElementOffset,
     scrollToFn: elementScroll,
@@ -177,6 +180,33 @@ describe('TanStack virtual-core WebKit wheel hold', () => {
       expect(v.getVirtualItems()[0]?.start).toBe(0);
       expect(v).toHaveProperty('_holdOffset', 0);
     });
+  });
+
+  it('releases a cold negative correction at the top while upward wheels continue', () => {
+    const { el, v, onChange } = mountVirtualizer('end', 1_000, (i) => (i === 0 ? 760 : 100), true);
+    const upwardWheel = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    scroll(el); // Initial write readback.
+    vi.advanceTimersByTime(150);
+    upwardWheel();
+    el.scrollTop = 800;
+    scroll(el);
+    v.resizeItem(0, 100);
+    expect(v).toHaveProperty('_holdOffset', -660);
+    expect(v).toHaveProperty('_externalScrollHold', false);
+
+    el.scrollTop = 0;
+    scroll(el);
+    upwardWheel();
+    onChange.mockClear();
+    vi.advanceTimersToNextFrame();
+    expect(asInternals(v)?._canWriteScroll?.()).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    upwardWheel();
+    vi.advanceTimersToNextFrame();
+    expect(asInternals(v)?._canWriteScroll?.()).toBe(true);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
+    expect(el.scrollTop).toBe(0);
+    expect(v).toHaveProperty('_holdOffset', -660); // The consumer can now clear or prepend into it.
   });
 
   it('flushes the wheel hold before writing an explicit scroll command', () => {

@@ -5,12 +5,12 @@ import {
   readFastScrollPoint,
   recordRide,
   round,
-  startFastScrollFixture,
   summarize,
   type Point,
   type Ride,
   type Shot,
 } from './fastScrollCoverageFixture';
+import { startFastScrollFixture } from './fastScrollMatrixFixture';
 
 const PHONE = {
   viewport: { width: 390, height: 844 },
@@ -171,6 +171,9 @@ async function checkRide(page: Page, browser: string, ride: Ride, info: TestInfo
         .toBeGreaterThanOrEqual(2);
     }
     if (ride === 'D') {
+      expect.soft(result.heldResizeReports).toBeGreaterThanOrEqual(4);
+      expect.soft(result.maxHeldScrollStepPx).toBeGreaterThanOrEqual(2_000);
+      expect.soft(result.heldColdAdmissions).toBeGreaterThan(0);
       expect.soft(result.coldApproachItems).toBeGreaterThan(0);
       expect
         .soft(result.heldScrollSteps, 'upward scroll steps during the real RO hold')

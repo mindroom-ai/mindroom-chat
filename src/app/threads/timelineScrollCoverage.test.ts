@@ -223,7 +223,7 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
     }
   );
 
-  it('puts row zero back at the top after a stationary drag when there is no older page', async () => {
+  it('puts row zero back at the top after a stationary touch when there is no older page', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
     });
@@ -265,9 +265,7 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
       });
       scrollTo.mockClear();
       await act(async () => {
-        element.dispatchEvent(
-          new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 1 })
-        );
+        element.dispatchEvent(new Event('touchstart'));
         move(800);
         measureElement!(appendMeasuredRow(element, 0, 25));
         await Promise.resolve(); // The controller batches cold rows mounted during a scroll.
@@ -281,7 +279,7 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
       expect(rowZeroTop).toBe(75);
 
       act(() => {
-        window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse', pointerId: 1 }));
+        window.dispatchEvent(new Event('touchend'));
         vi.advanceTimersByTime(150);
       });
       expect(readVirtualizerHoldOffset(instance!)).toBe(0);
