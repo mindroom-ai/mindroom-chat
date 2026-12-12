@@ -36,13 +36,11 @@ const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
   presentation: {
     rootTs: 10,
     replyCount: indexed ? 2 : 0,
-    messageCount: indexed ? 2 : 0,
     unread: indexed,
     involved: true,
     forUser: indexed,
     participants: [],
     people: [],
-    repliers: [],
     title: { summaryText: GATE, isManual: false },
     preview: 'Paint the gate green',
     replyEdit: indexed ? { eventId: '$edit', ts: 50 } : undefined,

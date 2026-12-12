@@ -125,7 +125,6 @@ export function checkpointFact(
       rootTs: entry.rootTs,
       rootSender: entry.rootSenderId,
       replyCount: status.replyCount,
-      messageCount: p.messageCount,
       unread: entry.isUnread,
       involved: entry.isInvolved,
       forUser: entry.isForUser,
@@ -133,7 +132,6 @@ export function checkpointFact(
       latestSender: p.lastSenderId,
       people: p.peopleIds ?? [],
       participants: p.participantIds,
-      repliers: p.replyParticipantIds,
       title: p.summaryInfo,
       root: p.rootPreviewText,
       preview: p.replySource ? p.latestReplyPreviewText : undefined,
@@ -244,15 +242,11 @@ export const createCheckpointRoomReader = (
         exactReplyCount: exactCount,
         replyCount: previousCount(fact),
         indexed: fact.indexed,
-        activity:
-          countDecreased(fact, exactCount) && live
-            ? live.lastActivityTs
-            : Math.max(live?.lastActivityTs ?? 0, fact.activity),
+        activity: countDecreased(fact, exactCount) ? undefined : fact.activity,
         involved: retainPeople && saved?.involved,
         forUser: retainPeople && saved?.forUser,
         people: retainPeople ? saved?.people : undefined,
         participants: retainPeople ? saved?.participants : undefined,
-        repliers: retainPeople ? saved?.repliers : undefined,
         preview: {
           root: saved && { text: saved.root, edit: saved.rootEdit },
           detachedReply: detached,
@@ -287,7 +281,7 @@ export const createCheckpointRoomReader = (
       current?.rootPreviewText === p.rootPreviewText &&
       current?.lastSenderDisplayName === p.lastSenderDisplayName &&
       current?.latestReplyPreviewText === p.latestReplyPreviewText &&
-      (['peopleIds', 'participantIds', 'replyParticipantIds'] as const).every(
+      (['peopleIds', 'participantIds'] as const).every(
         (key) => p[key]?.join('\0') === current?.[key]?.join('\0')
       );
     // Signals cache also serves live-only consumers; don't alias a live generation.

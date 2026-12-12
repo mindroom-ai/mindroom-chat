@@ -88,7 +88,6 @@ export type ThreadCardEvidence = {
   exactReplyCount?: number;
   people?: readonly string[];
   participants?: readonly string[];
-  repliers?: readonly string[];
   unread?: boolean;
   activity?: number;
 };
@@ -512,17 +511,11 @@ export const buildThreadRecord = ({
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
   const preferredSummaryInfo = pickLatestThreadSummaryInfo(summaryInfo, fallbackSummaryInfo);
-  const knownRepliers = getThreadReplyParticipantIds(
+  const replyParticipantIds = getThreadReplyParticipantIds(
     room,
     resolvedThreadRootEvent,
     fallbackParticipantIds
   );
-  const replyParticipantIds = evidence?.repliers
-    ? collectThreadPeopleIds(undefined, [...knownRepliers, ...evidence.repliers]).slice(
-        0,
-        THREAD_PARTICIPANT_LIMIT
-      )
-    : knownRepliers;
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
   const presentation = resolveThreadPresentationSnapshot({
@@ -569,13 +562,12 @@ export const buildThreadRecord = ({
     resolvedScheduledTaskCount > 0 ? scheduledStatus.cronDescription : undefined;
   const liveLastActivityTs = getThreadLastActivityTs(room, threadRootId) ?? 0;
   const lastActivityTs =
-    evidence?.activity ??
-    (Math.max(
+    Math.max(
       liveLastActivityTs,
       fallbackLastActivityTs ?? 0,
+      evidence?.activity ?? 0,
       getEffectiveThreadRootActivityTs(resolvedThreadRootEvent)
-    ) ||
-      undefined);
+    ) || undefined;
   // An unread root counts toward the room's unread badge, so its thread is unread too.
   let isUnread = false;
   if (currentUserId) {

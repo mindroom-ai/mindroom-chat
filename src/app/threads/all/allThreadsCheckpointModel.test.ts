@@ -73,7 +73,6 @@ const saved: AllThreadsFact = {
     latestSender: WRITER,
     latestTs: 300,
     replyCount: 4,
-    messageCount: 4,
     unread: true,
     involved: true,
     forUser: true,
@@ -82,7 +81,6 @@ const saved: AllThreadsFact = {
     senderName: 'Garden Writer',
     participants: [WRITER],
     people: [WRITER, ME],
-    repliers: [WRITER],
     replyEdit: { eventId: '$edit', ts: 301 },
   },
 };
@@ -186,7 +184,7 @@ const decrypted = (event: MatrixEvent) => {
     content: {
       algorithm: 'm.megolm.v1.aes-sha2',
       ciphertext: 'opaque',
-      'm.relates_to': event.getContent()['m.relates_to'] as unknown,
+      'm.relates_to': event.event.content?.['m.relates_to'],
     },
   });
   encrypted['setClearData']({
@@ -195,30 +193,36 @@ const decrypted = (event: MatrixEvent) => {
   return encrypted;
 };
 
-it('takes the older surviving server reply over a removed detached encrypted preview', () => {
-  const event = decrypted(root());
-  const detached = decrypted(reply('$reply', 300, 'Use the wooden planter'));
-  const warm = setup();
-  enableEncryption(warm);
-  const saved = checkpointFact(warm, listRoot(warm, event, detached, 4), true);
-  expect(saved.replyId).toBe('$reply');
-  expect(saved).not.toHaveProperty('presentation');
+it.each(['readable', 'without its key'] as const)(
+  'drops a removed detached encrypted reply when the older survivor is %s',
+  (survivorState) => {
+    const event = decrypted(root());
+    const detached = decrypted(reply('$reply', 300, 'Use the wooden planter'));
+    const warm = setup();
+    enableEncryption(warm);
+    const saved = checkpointFact(warm, listRoot(warm, event, detached, 4), true);
+    expect(saved.replyId).toBe('$reply');
+    expect(saved).not.toHaveProperty('presentation');
 
-  const room = setup();
-  enableEncryption(room);
-  const refreshed = decrypted(root());
-  const survivor = decrypted(reply('$survivor', 200, 'Use the clay pot'));
-  const live = listRoot(room, refreshed, survivor);
-  expect(live.threadRecord.status.replyCount).toBe(1);
-  const merged = createCheckpointRoomReader(room, ME)(saved, live, {
-    root: event,
-    reply: detached,
-  });
-  expect(merged.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
-  const next = checkpointFact(room, merged.entry!, true, saved);
-  expect(next.replyId).toBe('$survivor');
-  expect(next).not.toHaveProperty('presentation');
-});
+    const room = setup();
+    enableEncryption(room);
+    const refreshed = decrypted(root());
+    const ciphertext = decrypted(reply('$survivor', 200, 'Use the clay pot'));
+    const survivor = survivorState === 'readable' ? ciphertext : new MatrixEvent(ciphertext.event);
+    const live = listRoot(room, refreshed, survivor);
+    expect(live.threadRecord.status.replyCount).toBe(1);
+    const merged = createCheckpointRoomReader(room, ME)(saved, live, {
+      root: event,
+      reply: detached,
+    });
+    expect(merged.entry?.threadRecord.presentation.latestReplyPreviewText).toBe(
+      survivorState === 'readable' ? 'Use the clay pot' : undefined
+    );
+    const next = checkpointFact(room, merged.entry!, true, saved);
+    expect(next.replyId).toBe('$survivor');
+    expect(next).not.toHaveProperty('presentation');
+  }
+);
 
 it('keeps an offscreen encrypted own root in For Me using only its wire sender', () => {
   const room = setup();

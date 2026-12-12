@@ -289,16 +289,16 @@ export const resolveThreadPresentationSnapshot = ({
         cachedReplyTs >= event.getTs() &&
         getThreadPreviewRevisionTs(event) >= cachedReplyTs
     );
-  const cachedFallback = cachedSupersededByFoldedSecret
+  const fallback = cachedSupersededByFoldedSecret
     ? undefined
     : {
-        previewText: fallbackLatestReplyPreviewText,
-        replyTs: fallbackLatestReplyTs,
-        lastSenderId: fallbackLastSenderId,
+        text: fallbackLatestReplyPreviewText,
+        ts: fallbackLatestReplyTs,
+        senderId: fallbackLastSenderId,
+        source: undefined,
       };
   const bundledReplyPreview =
-    (!cachedFallback?.previewText ||
-      (cachedReplyTs !== undefined && bundledRevisionTs > cachedReplyTs)) &&
+    (!fallback?.text || (cachedReplyTs !== undefined && bundledRevisionTs > cachedReplyTs)) &&
     bundledReply &&
     isVisibleThreadReplyEvent(bundledReply, room) &&
     (!loadedPreviewEvent ||
@@ -319,7 +319,6 @@ export const resolveThreadPresentationSnapshot = ({
     : loadedPreviewEvent &&
       Math.max(getThreadPreviewRevisionTs(loadedPreviewEvent), loadedActivityTs);
   const detached = evidence?.detachedReply;
-  const saved = evidence?.reply;
   const blocked = (id: string) =>
     isKnownRedactedEventId(room, id) ||
     knownReplies.some((event) => event?.getId() === id && isFolded(event));
@@ -350,35 +349,32 @@ export const resolveThreadPresentationSnapshot = ({
       }
     }
   }
-  const stored =
-    saved &&
-    !blocked(saved.source.eventId) &&
-    takesPrecedence(saved.source.eventId, saved.ts, saved.source.edit)
+  const saved = evidence?.reply;
+  const cached = saved
+    ? !blocked(saved.source.eventId) &&
+      takesPrecedence(saved.source.eventId, saved.ts, saved.source.edit)
       ? saved
-      : undefined;
-  const preferCachedReply =
-    visibleBundledReply &&
-    cachedFallback?.previewText &&
-    cachedReplyTs !== undefined &&
-    (latestTs === undefined || cachedReplyTs > latestTs);
-  if (preferCachedReply || stored) {
+      : undefined
+    : fallback;
+  if (
+    cached?.source ||
+    (visibleBundledReply &&
+      cached?.text &&
+      cachedReplyTs !== undefined &&
+      (latestTs === undefined || cachedReplyTs > latestTs))
+  ) {
     latestPreviewEvent = undefined;
     latestPreview = undefined;
   }
-  // An older cached preview keeps its own sender, not that of a newer unreadable reply.
+  // A cached preview keeps its own sender, not that of a newer unreadable reply.
   const lastEvent =
-    preferCachedReply || stored
+    latestPreviewEvent ??
+    (cached?.text
       ? undefined
-      : (latestPreviewEvent ??
-        (cachedFallback?.previewText
-          ? undefined
-          : replyEvents.findLast(
-              (event) => !!getThreadParticipantSenderId(event) && !isFolded(event)
-            )));
+      : replyEvents.findLast((event) => !!getThreadParticipantSenderId(event) && !isFolded(event)));
   const lastSenderId =
     getThreadParticipantSenderId(lastEvent) ??
-    stored?.senderId ??
-    cachedFallback?.lastSenderId ??
+    cached?.senderId ??
     fallbackParticipantIds?.find((candidateId) => !!candidateId);
   let resolvedMemberDisplayName: string | undefined;
   if (lastSenderId) {
@@ -421,7 +417,7 @@ export const resolveThreadPresentationSnapshot = ({
     fallbackMessageCount,
     replyEvents
   );
-  const latestReplyPreviewText = latestPreview?.text ?? stored?.text ?? cachedFallback?.previewText;
+  const latestReplyPreviewText = latestPreview?.text ?? cached?.text;
   const latestReplyPreviewLocalization = latestPreview?.localization;
   const replyId = latestPreviewEvent?.getId?.();
   const replyEdit = latestPreviewEvent && revision(latestPreviewEvent);
@@ -429,7 +425,7 @@ export const resolveThreadPresentationSnapshot = ({
   return {
     ...primary,
     latestReplyPreviewText,
-    ...(stored && { replySource: stored.source }),
+    ...(cached?.source && { replySource: cached.source }),
     ...(replyId &&
       latestPreviewEvent && {
         replySource: {
@@ -438,7 +434,7 @@ export const resolveThreadPresentationSnapshot = ({
           encrypted: !!(latestPreviewEvent.isEncrypted?.() || replyEdit?.isEncrypted?.()),
         },
       }),
-    latestReplyTs: latestPreviewEvent ? latestTs : (stored?.ts ?? cachedFallback?.replyTs),
+    latestReplyTs: latestPreviewEvent ? latestTs : cached?.ts,
     ...(latestReplyPreviewLocalization ? { latestReplyPreviewLocalization } : {}),
     lastSenderId,
     lastSenderDisplayName,

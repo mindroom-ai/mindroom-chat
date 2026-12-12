@@ -16,10 +16,7 @@ import {
   describeMatrixEventRevision,
   isKnownRedactedEventId,
 } from '../../matrix/eventRevision';
-import {
-  getThreadSummaryEventInfo,
-  isThreadSummaryEvent,
-} from '../../matrix/protocol/threadSummary';
+import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import {
   getCrossRoomThreadIndexKey,
   parseCrossRoomThreadIndexKey,
@@ -82,91 +79,82 @@ export const readCheckpointWindow = async (
   facts: (roomId: string) => Iterable<AllThreadsFact>,
   includeOffscreenSignals = true
 ): Promise<Map<string, CheckpointEvents>> => {
-  const wanted = new Map<Room, Map<string, boolean>>();
-  const want = (roomId: string, id: string, visible: boolean) => {
-    const room = rooms.get(roomId);
-    if (!room) return;
-    const roots = wanted.get(room) ?? new Map<string, boolean>();
-    if (!roots.has(id)) roots.set(id, visible);
-    wanted.set(room, roots);
-  };
-  anchors.forEach(({ roomId, rootId }) => want(roomId, rootId, true));
-  if (includeOffscreenSignals)
-    rooms.forEach((_room, roomId) => {
-      for (const fact of facts(roomId)) if (fact.waitingIds?.length) want(roomId, fact.id, false);
-    });
   const restored = new Map<string, CheckpointEvents>();
+  const visible = new Map<string, Set<string>>();
+  for (const { roomId, rootId } of anchors) {
+    const ids = visible.get(roomId) ?? new Set<string>();
+    ids.add(rootId);
+    visible.set(roomId, ids);
+  }
   await Promise.all(
-    [...wanted].map(async ([room, ids]) => {
-      const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
-      const byId = new Map(Array.from(facts(room.roomId), (fact) => [fact.id, fact]));
-      const pointers = [...ids].flatMap(([id, visible]) => {
-        const fact = byId.get(id);
-        return [
+    [...rooms].map(async ([roomId, room]) => {
+      const window = visible.get(roomId) ?? new Set<string>();
+      if (!window.size && !includeOffscreenSignals) return;
+      const rows = Array.from(facts(roomId)).filter(
+        ({ id, waitingIds }) => window.has(id) || (includeOffscreenSignals && waitingIds?.length)
+      );
+      if (!rows.length) return;
+      const lease = captureCacheStoreWriteLease(sessionId, roomId);
+      const batch = await loadCachedEventsAcrossRoomScopes(
+        sessionId,
+        roomId,
+        rows.flatMap(({ id, replyId, titleId, waitingIds }) => [
           id,
-          ...(fact?.waitingIds ?? []),
-          ...(visible ? [fact?.replyId, fact?.titleId] : []),
-        ].filter((pointer): pointer is string => !!pointer);
-      });
-      const related = await loadCachedEventsAcrossRoomScopes(sessionId, room.roomId, pointers);
+          ...(waitingIds ?? []),
+          ...(window.has(id) ? [replyId, titleId].filter((id): id is string => !!id) : []),
+        ])
+      );
       if (!isCacheStoreWriteLeaseCurrent(lease)) return;
-      const hydrate = async (raw: MatrixEvent['event'] | undefined) => {
-        if (
-          !raw?.event_id ||
-          (raw.room_id && raw.room_id !== room.roomId) ||
-          raw.unsigned?.redacted_because ||
-          isKnownRedactedEventId(room, raw.event_id)
-        )
-          return undefined;
-        if (room.hasEncryptionStateEvent() && raw.type !== 'm.room.encrypted') return undefined;
-        const event = new MatrixEvent({ ...raw, room_id: room.roomId });
-        hydrateCachedEvents({ room, events: [event] });
-        if (event.isEncrypted() && mx.getCrypto()) {
-          await mx.decryptEventIfNeeded(event).catch(() => undefined);
-          const edit = event.replacingEvent();
-          if (edit?.isEncrypted()) await mx.decryptEventIfNeeded(edit).catch(() => undefined);
-        }
-        return !isUnreadableYet(event) ? event : undefined;
-      };
+      const encrypted = room.hasEncryptionStateEvent();
+      const events = new Map<string, MatrixEvent>();
+      const valid = [...batch].flatMap(([id, raw]) =>
+        raw.event_id !== id ||
+        (raw.room_id && raw.room_id !== roomId) ||
+        raw.unsigned?.redacted_because ||
+        (encrypted && raw.type !== 'm.room.encrypted') ||
+        isKnownRedactedEventId(room, id)
+          ? []
+          : [new MatrixEvent({ ...raw, room_id: roomId })]
+      );
+      hydrateCachedEvents({ room, events: valid });
       await Promise.all(
-        [...ids].map(async ([id, visible]) => {
-          const fact = byId.get(id);
-          const [root, localReply, localTitle, waiting] = await Promise.all([
-            hydrate(related.get(id)),
-            hydrate(visible && fact?.replyId ? related.get(fact.replyId) : undefined),
-            hydrate(visible && fact?.titleId ? related.get(fact.titleId) : undefined),
-            Promise.all((fact?.waitingIds ?? []).map((id) => hydrate(related.get(id)))),
-          ]);
-          if (!isCacheStoreWriteLeaseCurrent(lease) || isKnownRedactedEventId(room, id)) return;
-          const belongs = (event: MatrixEvent | undefined): event is MatrixEvent =>
-            event?.threadRootId === id &&
-            !isUnreadableYet(event) &&
-            !isKnownRedactedEventId(room, event.getId() ?? '');
-          const reply =
-            belongs(localReply) && isVisibleThreadReplyEvent(localReply, room)
-              ? localReply
-              : undefined;
-          const title =
-            belongs(localTitle) &&
-            isThreadSummaryEvent(localTitle) &&
-            getThreadSummaryEventInfo(localTitle)?.summaryText
-              ? localTitle
-              : undefined;
-          const signals = waiting.filter(
-            (event): event is MatrixEvent =>
-              belongs(event) &&
-              (isVisibleThreadReplyEvent(event, room) ||
-                event.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
-          );
-          if (root || reply || title || signals.length)
-            restored.set(getCrossRoomThreadIndexKey(room.roomId, id), {
-              root,
-              reply,
-              title,
-              waiting: signals,
-            });
+        valid.map(async (event) => {
+          if (event.isEncrypted() && mx.getCrypto()) {
+            await mx.decryptEventIfNeeded(event).catch(() => undefined);
+            const edit = event.replacingEvent();
+            if (edit?.isEncrypted()) await mx.decryptEventIfNeeded(edit).catch(() => undefined);
+          }
+          if (!isUnreadableYet(event) && !event.isRedacted()) events.set(event.getId()!, event);
         })
       );
+      if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+      for (const { id, replyId, titleId, waitingIds } of rows) {
+        if (isKnownRedactedEventId(room, id)) continue;
+        const root = events.get(id);
+        const related = (pointer?: string) => {
+          const event = pointer && events.get(pointer);
+          return event && event.threadRootId === id && !isKnownRedactedEventId(room, pointer!)
+            ? event
+            : undefined;
+        };
+        const reply = window.has(id) ? related(replyId) : undefined;
+        const title = window.has(id) ? related(titleId) : undefined;
+        const waiting = (waitingIds ?? []).flatMap((pointer) => {
+          const event = related(pointer);
+          return event &&
+            (isVisibleThreadReplyEvent(event, room) ||
+              event.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
+            ? [event]
+            : [];
+        });
+        if (root || reply || title || waiting.length)
+          restored.set(getCrossRoomThreadIndexKey(roomId, id), {
+            root,
+            reply: reply && isVisibleThreadReplyEvent(reply, room) ? reply : undefined,
+            title: title && getThreadSummaryEventInfo(title)?.summaryText ? title : undefined,
+            waiting,
+          });
+      }
     })
   );
   return restored;

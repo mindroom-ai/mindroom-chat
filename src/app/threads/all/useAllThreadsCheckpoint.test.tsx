@@ -92,13 +92,11 @@ const fact = (id: string, text: string) => ({
     rootSender: ME,
     root: text,
     replyCount: 0,
-    messageCount: 0,
     unread: false,
     involved: true,
     forUser: false,
     people: [ME],
     participants: [ME],
-    repliers: [],
   },
 });
 

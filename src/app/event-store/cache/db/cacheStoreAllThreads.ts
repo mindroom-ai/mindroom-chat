@@ -37,7 +37,6 @@ export type AllThreadsPresentation = {
   rootTs?: number;
   rootSender?: string;
   replyCount: number;
-  messageCount: number;
   unread: boolean;
   involved: boolean;
   forUser: boolean;
@@ -45,7 +44,6 @@ export type AllThreadsPresentation = {
   latestSender?: string;
   people: string[];
   participants: string[];
-  repliers: string[];
   title?: ThreadSummaryInfo;
   root?: string;
   preview?: string;
@@ -124,7 +122,6 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
   if (pointersOnly || !isRecord(p)) return pointer;
   if (
     !isNonnegative(p.replyCount) ||
-    !isNonnegative(p.messageCount) ||
     typeof p.unread !== 'boolean' ||
     typeof p.involved !== 'boolean' ||
     typeof p.forUser !== 'boolean'
@@ -134,7 +131,6 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     ...pointer,
     presentation: {
       replyCount: p.replyCount,
-      messageCount: p.messageCount,
       unread: p.unread,
       involved: p.involved,
       forUser: p.forUser,
@@ -144,7 +140,6 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       latestSender: isUserId(p.latestSender) ? p.latestSender : undefined,
       people: userIds(p.people),
       participants: userIds(p.participants),
-      repliers: userIds(p.repliers),
       title: title(p.title),
       root: text(p.root),
       preview: text(p.preview),
