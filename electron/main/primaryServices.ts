@@ -269,28 +269,30 @@ function createUpdates({
   });
 
   let coordinatingUpdate = false;
-  const installUpdate = async (): Promise<boolean> => {
+  const installUpdate = async ({ waitForDialog = true } = {}): Promise<boolean> => {
     if (!updater.readyVersion() || coordinatingUpdate) return false;
     coordinatingUpdate = true;
+    const warn = async (message: string): Promise<void> => {
+      const warning = showUpdateDialog({ type: 'warning', message });
+      if (waitForDialog) await warning;
+      else void warning.catch(() => undefined);
+    };
     try {
       if (!(await closeSecondaries?.())) {
-        await showUpdateDialog({
-          type: 'warning',
-          message: closeSecondaries
+        await warn(
+          closeSecondaries
             ? 'Close the other MindRoom profiles, then restart to install the update.'
-            : 'Restore the MindRoom profile registry before installing the update.',
-        });
+            : 'Restore the MindRoom profile registry before installing the update.'
+        );
         return false;
       }
       updater.install();
       return true;
     } catch (error) {
       console.error('[updater] Could not coordinate profile shutdown:', error);
-      await showUpdateDialog({
-        type: 'warning',
-        message:
-          'Could not check for other MindRoom profiles. Close them before installing the update.',
-      });
+      await warn(
+        'Could not check for other MindRoom profiles. Close them before installing the update.'
+      );
       return false;
     } finally {
       coordinatingUpdate = false;
@@ -331,7 +333,7 @@ function createUpdates({
   });
   handle('desktop:update-install', mainOwners, noArgs, async () => {
     if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
-    return (await installUpdate())
+    return (await installUpdate({ waitForDialog: false }))
       ? { ok: true, value: undefined }
       : { ok: false, code: 'PROFILES_OPEN' };
   });

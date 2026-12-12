@@ -64,10 +64,10 @@ it('does not touch disk for a fresh registry and never silently accepts an inval
   ).toThrow();
 });
 
-it('commits CRUD as atomic replacements with increasing revisions and cleans stale locks', () => {
+it('recovers a stale lock with a live PID and commits CRUD as atomic replacements', () => {
   fs.mkdirSync(registry.dir);
   const lock = path.join(registry.dir, '.profiles.lock');
-  fs.writeFileSync(lock, String(deadPid));
+  fs.writeFileSync(lock, String(process.pid));
   fs.utimesSync(lock, 0, 0);
   add(record('work'));
   const reader = fs.openSync(registry.file, 'r');

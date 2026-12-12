@@ -128,7 +128,7 @@ export function createDesktopProfiles(
           ...profile,
           preset: icon.kind === 'preset' ? icon.preset : undefined,
           previewDataUrl: icons.get(icon).previewDataUrl,
-          running: registry.isProfileRunning(profile.id),
+          running: profile.id === activeId || registry.isProfileRunning(profile.id),
         })),
         presets: Object.fromEntries(
           DESKTOP_PROFILE_PRESETS.map((preset) => [
@@ -175,7 +175,7 @@ export function createDesktopProfiles(
             try {
               icon = { kind: 'custom', fileName: icons.promote(id, input.icon.stageToken) };
             } catch {
-              icon = { kind: 'preset', preset: 'teal' };
+              return { ok: false, code: 'INVALID_IMAGE' } as const;
             }
           }
         }

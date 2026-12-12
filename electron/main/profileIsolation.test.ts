@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createProfileRegistry } from './profiles';
 
@@ -188,6 +189,32 @@ it.each([false, true])('isolates paths and machine-wide services (primary=%s)', 
   }
 });
 
+it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)(
+  'opens Default and reports it running when the profile owners directory is read-only',
+  async () => {
+    const { registry, app, lock, close } = fixture(true);
+    const marker = registry.runningFile('default');
+    const owners = path.dirname(marker);
+    fs.mkdirSync(owners, { mode: 0o500 });
+    try {
+      await import('./index');
+
+      expect(lock).toHaveBeenCalledOnce();
+      expect(app.exit).not.toHaveBeenCalled();
+      expect(spies.show).toHaveBeenCalledOnce();
+      expect(fs.existsSync(marker)).toBe(false);
+      const list = spies.ipc.mock.calls.find(([channel]) => channel === 'desktop:profiles-list')!;
+      await expect(list[3]()).resolves.toMatchObject({
+        ok: true,
+        value: { profiles: [{ id: 'default', running: true }] },
+      });
+    } finally {
+      fs.chmodSync(owners, 0o700);
+      close();
+    }
+  }
+);
+
 it.each(['malformed JSON', '{"version":2}', null])(
   'starts the primary without profile management when the registry is unusable (%s)',
   async (contents) => {
@@ -266,8 +293,14 @@ it.runIf(process.platform === 'linux').each([false, true])(
   }
 );
 
-it('blocks an explicit update until an unlisted secondary has exited', async () => {
+it('blocks an explicit update with an unlisted secondary without waiting for the warning', async () => {
   const { registry, showMessageBox, close } = fixture(true);
+  let dismissWarning!: () => void;
+  showMessageBox.mockReturnValueOnce(
+    new Promise<undefined>((resolve) => {
+      dismissWarning = () => resolve(undefined);
+    })
+  );
   try {
     registry.markRunning('work');
     spies.readyVersion.mockReturnValue('2026.12.12');
@@ -276,7 +309,10 @@ it('blocks an explicit update until an unlisted secondary has exited', async () 
       ([channel]) => channel === 'desktop:update-install'
     )?.[3];
     expect(install).toBeDefined();
-    await expect(install!()).resolves.toEqual({ ok: false, code: 'PROFILES_OPEN' });
+    await expect(Promise.race([install!(), setImmediate('warning still open')])).resolves.toEqual({
+      ok: false,
+      code: 'PROFILES_OPEN',
+    });
     expect(spies.install).not.toHaveBeenCalled();
     expect(showMessageBox).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -284,6 +320,7 @@ it('blocks an explicit update until an unlisted secondary has exited', async () 
       })
     );
 
+    dismissWarning();
     fs.writeFileSync(
       registry.runningFile('work'),
       JSON.stringify({ pid: 2_147_483_647, startId: 'old' })
@@ -291,6 +328,7 @@ it('blocks an explicit update until an unlisted secondary has exited', async () 
     await expect(install!()).resolves.toEqual({ ok: true, value: undefined });
     expect(spies.install).toHaveBeenCalledOnce();
   } finally {
+    dismissWarning();
     close();
   }
 });

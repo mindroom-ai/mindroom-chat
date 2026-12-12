@@ -114,6 +114,26 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
   await act(() => fireEvent.click(button('Close')));
 });
 
+it('focuses the name when opening an editor and Cancel when confirming deletion', async () => {
+  setup();
+  await act(async () => {
+    openDesktopProfiles();
+  });
+  await screen.findByText('Work');
+
+  const name = () => screen.getByRole('textbox', { name: 'Profile name' });
+  fireEvent.click(button('New profile'));
+  expect(document.activeElement).toBe(name());
+
+  const edit = screen.getAllByRole('button', { name: 'Edit' })[1]!;
+  edit.focus();
+  fireEvent.click(edit);
+  expect(document.activeElement).toBe(name());
+
+  fireEvent.click(button('Delete'));
+  expect(document.activeElement).toBe(button('Cancel'));
+});
+
 it('confirms deletion inline and explains a running-profile rejection', async () => {
   const { profiles } = setup();
   await act(async () => {

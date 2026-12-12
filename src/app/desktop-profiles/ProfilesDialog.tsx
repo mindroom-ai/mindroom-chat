@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Button, Input, Text, Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
@@ -40,6 +40,9 @@ export default function ProfilesDialog({
   const [confirm, setConfirm] = useState<string>();
   const nameId = useId();
   const swatchesId = useId();
+  const nameInput = useRef<HTMLInputElement>(null);
+  const confirmPanel = useRef<HTMLDivElement>(null);
+  const confirmCancel = useRef<HTMLButtonElement>(null);
   const closeInline = () => {
     setDraft(undefined);
     setConfirm(undefined);
@@ -60,6 +63,18 @@ export default function ProfilesDialog({
       : undefined
     : editing?.preset;
   const removed = list?.profiles.find(({ id }) => id === confirm);
+  const removedId = removed?.id;
+  const editorOpen = Boolean(draft && list);
+
+  useLayoutEffect(() => {
+    if (editorOpen) {
+      nameInput.current?.scrollIntoView?.({ block: 'nearest' });
+      nameInput.current?.focus({ preventScroll: true });
+    } else if (removedId) {
+      confirmPanel.current?.scrollIntoView?.({ block: 'nearest' });
+      confirmCancel.current?.focus({ preventScroll: true });
+    }
+  }, [editorOpen, draft?.id, removedId]);
 
   return (
     <Modal500 narrow fitContent opener={opener} requestClose={onClose} closeDisabled={busy}>
@@ -131,6 +146,7 @@ export default function ProfilesDialog({
                 {t(`${PREFIX}.name`)}
               </Text>
               <Input
+                ref={nameInput}
                 className={InsetField}
                 id={nameId}
                 dir="auto"
@@ -231,10 +247,10 @@ export default function ProfilesDialog({
             </form>
           )}
           {removed && (
-            <div className={css.Panel}>
+            <div className={css.Panel} ref={confirmPanel}>
               <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
               <div className={css.Actions}>
-                <Button size="300" disabled={busy} onClick={closeInline}>
+                <Button ref={confirmCancel} size="300" disabled={busy} onClick={closeInline}>
                   {t(`${PREFIX}.cancel`)}
                 </Button>
                 <Button

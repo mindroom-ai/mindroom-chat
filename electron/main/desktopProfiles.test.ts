@@ -12,9 +12,17 @@ const ipcHandle = vi.hoisted(() =>
   >()
 );
 vi.mock('electron', () => ({ ipcMain: { handle: ipcHandle } }));
-vi.mock('./profileIcons', () => ({
-  createProfileIcons: () => ({ get: () => ({}), refresh: () => false, prune: vi.fn() }),
-}));
+vi.mock('./profileIcons', async (importOriginal) => {
+  const icons = await importOriginal<typeof import('./profileIcons')>();
+  return {
+    ...icons,
+    createProfileIcons: (dir: string, basePath: string) => ({
+      ...icons.createProfileIcons(dir, basePath),
+      get: () => ({}),
+      refresh: () => false,
+    }),
+  };
+});
 
 let root: string;
 let registry: ReturnType<typeof createProfileRegistry>;
@@ -147,6 +155,43 @@ it('waits for the profile launch result before reporting success over IPC', asyn
       code: 'INTERNAL_ERROR',
     });
     expect(launch).toHaveBeenCalledExactlyOnceWith('work', false);
+  } finally {
+    profiles.close();
+  }
+});
+
+it('rejects a missing staged image without changing the saved profile or its custom icon', async () => {
+  const dir = path.join(registry.dir, 'icons');
+  const fileName = 'work-0123456789abcdef.png';
+  const file = path.join(dir, fileName);
+  const png = Buffer.from('existing PNG');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(file, png);
+  const latest = registry.read();
+  registry.write({
+    ...latest,
+    profiles: latest.profiles.map((profile) =>
+      profile.id === 'work' ? { ...profile, icon: { kind: 'custom', fileName } } : profile
+    ),
+  });
+  const previous = registry.read();
+  const profiles = createDesktopProfiles(registry, 'default', vi.fn(), vi.fn());
+  const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
+  const sender = {
+    mainFrame: senderFrame,
+    isDestroyed: () => false,
+  } as unknown as Electron.WebContents;
+  try {
+    profiles.register(() => [sender]);
+    const [, save] = ipcHandle.mock.calls.find(([channel]) => channel === 'desktop:profiles-save')!;
+    await expect(
+      save(
+        { sender, senderFrame },
+        { id: 'work', name: 'Renamed', icon: { stageToken: 'a'.repeat(32) } }
+      )
+    ).resolves.toEqual({ ok: false, code: 'INVALID_IMAGE' });
+    expect(registry.read()).toEqual(previous);
+    expect(fs.readFileSync(file)).toEqual(png);
   } finally {
     profiles.close();
   }

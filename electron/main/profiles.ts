@@ -210,12 +210,13 @@ export function createProfileRegistry(primaryDir: string) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         try {
           const stat = fs.lstatSync(lock);
-          if (stat.isFile() && Date.now() - stat.mtimeMs > 10_000) {
-            const pid = Number(fs.readFileSync(lock, 'utf8'));
-            if ((!validPid(pid) || !pidIsLive(pid)) && fs.lstatSync(lock).ino === stat.ino) {
-              fs.rmSync(lock, { force: true });
-              continue;
-            }
+          if (
+            stat.isFile() &&
+            Date.now() - stat.mtimeMs > 10_000 &&
+            fs.lstatSync(lock).ino === stat.ino
+          ) {
+            fs.rmSync(lock, { force: true });
+            continue;
           }
         } catch (failure) {
           if (!missing(failure)) throw failure;

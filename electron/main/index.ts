@@ -102,7 +102,14 @@ const gotLock = (() => {
       app.setPath('sessionData', dir);
     }
     if (!app.requestSingleInstanceLock()) return false;
-    if (!coldQuit) registry.markRunning(activeProfileId);
+    if (!coldQuit) {
+      try {
+        registry.markRunning(activeProfileId);
+      } catch (error) {
+        if (!isPrimaryProfile) throw error;
+        console.warn('[desktop profiles] Could not record primary running state:', error);
+      }
+    }
     return true;
   };
   try {
