@@ -11,6 +11,9 @@ import {
 } from '../helpers/disposableAccounts';
 import { seedRoomOverviewState, sendRoomMessage, type MatrixSession } from '../helpers/matrix';
 
+// Let Playwright hold the first attachment response instead of the service worker fetching it.
+test.use({ serviceWorkers: 'block' });
+
 const FILENAME = 'quarterly-report.html';
 const LARGE_FILENAME = 'metrics-archive.htm';
 const ASSETS = 'https://assets.example.test';
