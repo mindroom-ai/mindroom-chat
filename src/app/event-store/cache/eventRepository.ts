@@ -81,7 +81,7 @@ export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db
 export {
   ALL_THREADS_LOCATION_ROOM,
   THREAD_CATALOGUE_LIMIT,
-  allThreadsFactReferences,
+  scrubAllThreadsFact,
   captureAllThreadsWriteLease,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,

@@ -143,8 +143,15 @@ describe('All threads checkpoint', () => {
     expect(await saveAllThreadsFacts(other, [fact()])).toBe(false);
   });
 
-  it('removes facts whose root, reply or edit incurred a cache redaction or removal', async () => {
-    await save(ORCHARD, fact(), fact('$bench', false), fact('$path', false));
+  it('removes the root but only scrubs fields supplied by a redacted reply edit or title', async () => {
+    const edited: AllThreadsFact = {
+      ...fact(),
+      replyId: '$reply',
+      waitingIds: ['$waiting'],
+      titleId: '$title',
+      presentation: { ...fact().presentation!, title: { summaryText: GATE, eventId: '$title', isManual: false } },
+    };
+    await save(ORCHARD, edited, fact('$bench', false), fact('$path', false));
     const stale = captureAllThreadsWriteLease(SESSION, ORCHARD);
     await saveRoomEventsToCache(SESSION, ORCHARD, [
       {
@@ -158,8 +165,14 @@ describe('All threads checkpoint', () => {
       },
     ]);
     expect(await saveAllThreadsFacts(stale, [fact()])).toBe(false);
-    await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench']);
-    expect((await load(ORCHARD)).facts.get(ORCHARD)?.map(({ id }) => id)).toEqual(['$path']);
+    await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench', '$title']);
+    const [kept, path] = (await load(ORCHARD)).facts.get(ORCHARD) ?? [];
+    expect(kept).toMatchObject({ id: '$gate', replyCount: 2, replyId: '$reply', waitingIds: ['$waiting'] });
+    expect(kept?.replyEdit).toBeUndefined();
+    expect(kept?.titleId).toBeUndefined();
+    expect(kept?.presentation?.title).toBeUndefined();
+    expect(kept?.presentation?.preview).toBeUndefined();
+    expect(path).toEqual(fact('$path', false));
   });
 
   it('fences a removed encrypted participation pointer even when it is not the preview', async () => {
@@ -175,9 +188,10 @@ describe('All threads checkpoint', () => {
       await save(ORCHARD, row);
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([row]);
       await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$mine']);
-      expect((await load(ORCHARD)).facts.has(ORCHARD)).toBe(false);
+      const { ownReplyId: _removed, ...retained } = row;
+      expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([retained]);
       await save(ORCHARD, row);
-      expect((await load(ORCHARD)).facts.has(ORCHARD)).toBe(false);
+      expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([retained]);
     } finally {
       stop();
     }
@@ -296,9 +310,18 @@ it('filters durable redactions on both load and save after a fresh room fence', 
       allThreads: { v: 2, facts: [stale, valid] },
     })
   );
-  expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([valid]);
+  const check = (rows: AllThreadsFact[] | undefined) => {
+    expect(rows?.map(({ id }) => id)).toEqual(['$gate', '$bench']);
+    expect(rows?.[0]?.replyEdit).toBeUndefined();
+    expect(rows?.[0]?.presentation?.preview).toBeUndefined();
+    expect(rows?.[1]).toEqual(valid);
+  };
+  check((await load(ORCHARD)).facts.get(ORCHARD));
   expect(await save(ORCHARD, stale, valid)).toBe(true);
-  expect((await readMetaRecord(SESSION, ORCHARD, SCOPE))?.allThreads?.facts).toEqual([valid]);
+  expect((await readMetaRecord(SESSION, ORCHARD, SCOPE))?.allThreads?.facts).toEqual(
+    (await load(ORCHARD)).facts.get(ORCHARD)
+  );
+  check((await load(ORCHARD)).facts.get(ORCHARD));
 });
 
 it('notifies sessions without a lease only after all session leases are revoked', () => {

@@ -175,16 +175,12 @@ const hasPlaintextFacts = (value: unknown) =>
   Array.isArray(value) &&
   (value as unknown[]).some((fact) => isRecord(fact) && 'presentation' in fact);
 
-const normalizeFacts = (
-  raw: unknown,
-  pointersOnly: boolean,
-  removed?: ReadonlySet<string>
-): AllThreadsFact[] => {
+const normalizeFacts = (raw: unknown, pointersOnly: boolean): AllThreadsFact[] => {
   const facts = new Map<string, AllThreadsFact>();
   if (Array.isArray(raw))
     for (const item of (raw as unknown[]).slice(0, THREAD_CATALOGUE_LIMIT)) {
       const fact = normalizeFact(item, pointersOnly);
-      if (fact && !dependsOn(fact, removed)) facts.set(fact.id, fact);
+      if (fact) facts.set(fact.id, fact);
     }
   return [...facts.values()];
 };
@@ -249,10 +245,78 @@ const factEventIds = ({
     presentation?.title?.replacingEventId,
   ].filter((id): id is string => id !== undefined);
 
-export const allThreadsFactReferences = (fact: AllThreadsFact, has: (id: string) => boolean) =>
-  factEventIds(fact).some(has);
-const dependsOn = (fact: AllThreadsFact, ids?: ReadonlySet<string>) =>
-  !!ids?.size && allThreadsFactReferences(fact, (id) => ids.has(id));
+/** A removed root loses its card; dependent events only lose the facts they supplied. */
+export const scrubAllThreadsFact = (
+  fact: AllThreadsFact,
+  removed: (id: string) => boolean
+): AllThreadsFact | undefined => {
+  if (removed(fact.id)) return undefined;
+  if (!factEventIds(fact).some(removed)) return fact;
+  const gone = (id?: string) => id !== undefined && removed(id);
+  const next = { ...fact };
+  const rootChanged = gone(fact.rootEdit?.eventId);
+  const replyGone = gone(fact.replyId);
+  const replyChanged = replyGone || gone(fact.replyEdit?.eventId);
+  const title = fact.presentation?.title;
+  const titleGone = gone(fact.titleId) || gone(title?.eventId);
+  const titleChanged = titleGone || gone(fact.titleEditId) || gone(title?.replacingEventId);
+  if (rootChanged) delete next.rootEdit;
+  if (replyGone) delete next.replyId;
+  if (replyChanged) {
+    delete next.replyTs;
+    delete next.replyEdit;
+    if (fact.unreadReplyTs === fact.replyTs) delete next.unreadReplyTs;
+  }
+  if (titleGone) delete next.titleId;
+  if (titleChanged) {
+    delete next.titleTs;
+    delete next.titleEditId;
+  }
+  if (gone(fact.ownReplyId)) delete next.ownReplyId;
+  const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
+  if (gone(counted?.eventId) && fact.replyCount !== undefined) {
+    next.confirmedCount = true;
+    next.replyCount = Math.max(0, fact.replyCount - 1);
+  }
+  if (
+    (replyChanged && fact.activity === fact.replyTs) ||
+    (titleChanged && fact.activity === fact.titleTs) ||
+    (rootChanged && fact.activity === fact.rootEdit?.ts) ||
+    (gone(counted?.eventId) && fact.activity === counted?.ts)
+  )
+    next.activity = Math.max(next.rootTs ?? 0, next.replyTs ?? 0, next.rootEdit?.ts ?? 0);
+  if (fact.waitingIds) {
+    const waiting = fact.waitingIds.filter((id) => !gone(id) && !(replyChanged && id === fact.replyId));
+    if (waiting.length) next.waitingIds = waiting;
+    else delete next.waitingIds;
+  }
+  if (fact.presentation) {
+    const p = { ...fact.presentation };
+    const source = p.replyParticipation?.eventId;
+    if (gone(source) || (replyChanged && source === fact.replyId) || (titleChanged && source === fact.titleId))
+      delete p.replyParticipation;
+    if (rootChanged) {
+      delete p.root;
+      p.involved = p.forUser = false;
+    }
+    if (replyChanged) delete p.preview;
+    if (replyGone) {
+      const independent = (id: string) => id !== p.latestSender || id === fact.senderId;
+      p.people = p.people.filter(independent);
+      p.participants = p.participants.filter(independent);
+      delete p.latestSender;
+      delete p.senderName;
+    }
+    if (titleChanged) delete p.title;
+    next.presentation = p;
+  }
+  return next;
+};
+
+const scrubFacts = (facts: AllThreadsFact[], ids: ReadonlySet<string>) =>
+  ids.size
+    ? facts.flatMap((fact) => scrubAllThreadsFact(fact, (id) => ids.has(id)) ?? [])
+    : facts;
 
 // Removal revisions order reads and writes without revoking unrelated cache writers. A room
 // clear replaces this evidence; it can never reauthorize a snapshot taken before the clear.
@@ -324,10 +388,14 @@ export const removeAllThreadsFactsForEvents = (
   get.onsuccess = () => {
     const row = get.result as CachedMetaRecord | undefined;
     if (row?.allThreads?.v !== 2 || !Array.isArray(row.allThreads.facts)) return;
-    const facts = normalizeFacts(row.allThreads.facts, false, ids);
+    const before = normalizeFacts(row.allThreads.facts, isEncryptedRoom(sessionId, roomId));
+    const facts = scrubFacts(before, ids);
     if (!facts.length) meta.delete(key);
-    else if (facts.length !== row.allThreads.facts.length)
-      meta.put({ ...row, allThreads: { v: 2, facts } });
+    else if (facts.length !== before.length || facts.some((fact, i) => fact !== before[i]))
+      meta.put({
+        ...row,
+        allThreads: { v: 2, facts: isEncryptedRoom(sessionId, roomId) ? facts.map(pointerOnly) : facts },
+      });
   };
 };
 
@@ -355,7 +423,8 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
     () => facts.clear()
   );
   leases.forEach((lease, id) => {
-    const valid = facts.get(id)?.filter((fact) => !dependsOn(fact, lease.fence.removed));
+    const loaded = facts.get(id);
+    const valid = loaded && scrubFacts(loaded, lease.fence.removed);
     if (lease.fence.discarded || !isCacheStoreWriteLeaseCurrent(lease)) {
       facts.delete(id);
       return;
@@ -389,7 +458,7 @@ const readFacts = (
     roomId,
     new Set(facts.flatMap(factEventIds)),
     fence.removed,
-    (ids) => accept(facts.filter((fact) => !dependsOn(fact, ids))),
+    (ids) => accept(scrubFacts(facts, ids)),
     () => {}
   );
 };

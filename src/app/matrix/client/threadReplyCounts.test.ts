@@ -452,7 +452,7 @@ describe('thread reply counts', () => {
     await f.deliver([summarizedRoot(replies), reply(50)]);
     await loadRoomThreads(f.room());
     const thread = f.thread();
-    const listing = thread.listedThreadSummary;
+    const listing = thread.serverThreadSummary;
     const retained = reconcileThreadReplyCount(thread);
     expect(retained?.count).toBe(50);
 
@@ -510,10 +510,10 @@ it('reconciles lists without a latest event and excludes redacted and pending re
   redacted.makeRedacted(new MatrixEvent(redaction(2, 104)), room);
   pending.status = EventStatus.SENDING;
   const events = vi.spyOn(thread, 'events', 'get').mockReturnValue([root, one, redacted, pending]);
-  Object.assign(thread, { listedThreadSummary: { count: 0 }, pendingReplyCount: 1 });
+  Object.assign(thread, { serverThreadSummary: { count: 0 }, pendingReplyCount: 1 });
   const retained = reconcileThreadReplyCount(thread);
   expect(retained?.count).toBe(1);
-  const sameListing = thread.listedThreadSummary;
+  const sameListing = thread.serverThreadSummary;
   expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
   events.mockReturnValueOnce([root]);
   expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
@@ -535,9 +535,9 @@ it('reconciles lists without a latest event and excludes redacted and pending re
     status: { replyCount: 2 },
     presentation: { messageCount: 2 },
   });
-  Object.assign(thread, { listedThreadSummary: { count: 2 } });
+  Object.assign(thread, { serverThreadSummary: { count: 2 } });
   expect(reconcileThreadReplyCount(thread)).toBeUndefined();
-  Object.assign(thread, { listedThreadSummary: { count: 0 } });
+  Object.assign(thread, { serverThreadSummary: { count: 0 } });
   root.setUnsigned(summarizedRoot([reply(1)]).unsigned);
   expect(reconcileThreadReplyCount(thread)?.count).toBe(1);
 });

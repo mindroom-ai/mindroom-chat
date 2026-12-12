@@ -18,12 +18,12 @@ import {
 import {
   ALL_THREADS_LOCATION_ROOM,
   THREAD_CATALOGUE_LIMIT,
-  allThreadsFactReferences,
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
   getAllThreadsRevision,
   isCacheStoreWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
+  scrubAllThreadsFact,
   subscribeAllThreadsInvalidation,
   type AllThreadsFact,
 } from '../../event-store/cache/eventRepository';
@@ -258,7 +258,7 @@ export function useAllThreadsCheckpoint({
       rows.forEach(({ fact, local }, id) => {
         const key = getCrossRoomThreadIndexKey(roomId, id);
         const live = entries.get(key);
-        const summary = room.getThread(id)?.listedThreadSummary;
+        const summary = room.getThread(id)?.serverThreadSummary;
         let cached = cachedRows.get(fact);
         if (
           !cached ||
@@ -375,13 +375,13 @@ export function useAllThreadsCheckpoint({
       const rows = snapshot.read();
       const row = rows.get(id);
       const previous = row && visit.captured.get(row.fact);
-      const summary = room.getThread(id)?.listedThreadSummary;
+      const summary = room.getThread(id)?.serverThreadSummary;
       const bucket = projections.get(room);
       const membersLoaded = bucket?.membersLoaded ?? room.membersLoaded();
       if (matchesObservation(previous, entry, summary, membersLoaded)) continue;
       const projection = row && bucket?.rows.get(row.fact)?.result;
       const local = projection?.local;
-      let fact = checkpointFact(
+      const captured = checkpointFact(
         room,
         entry,
         indexed.has(entry.key) || row?.fact.indexed === true,
@@ -406,8 +406,9 @@ export function useAllThreadsCheckpoint({
         }
       }
       if (waitingIds.some(Boolean))
-        fact.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
-      if (allThreadsFactReferences(fact, (id) => isKnownRedactedEventId(room, id))) continue;
+        captured.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
+      let fact = scrubAllThreadsFact(captured, (id) => isKnownRedactedEventId(room, id));
+      if (!fact) continue;
       // A displaced event cannot come back as a waiting pointer or a detached preview.
       let retained = row?.local;
       if (

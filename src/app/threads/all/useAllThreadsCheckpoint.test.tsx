@@ -616,7 +616,7 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
     });
     event.setUnsigned(bundle(4));
     await room.addLiveEvents([event, title, survivor], { addToState: false, fromCache: true });
-    expect(room.getThread('$root')?.listedThreadSummary).toBeUndefined();
+    expect(room.getThread('$root')?.serverThreadSummary).toBeUndefined();
     const { unmount } = render(page(false, [liveEntry(room)]));
     expect((await screen.findByText('Planters')).dataset.badge).toBe('4');
     await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$root']));
@@ -807,7 +807,7 @@ it.each(['reply', 'edit'])(
     const room = roomById.get(ORCHARD)!;
     await room.addLiveEvents([event, waiting, older], { addToState: false, fromCache: true });
     const thread = room.getThread('$root')!;
-    expect(thread.listedThreadSummary).toBeUndefined();
+    expect(thread.serverThreadSummary).toBeUndefined();
     thread
       .getUnfilteredTimelineSet()
       .getLiveTimeline()

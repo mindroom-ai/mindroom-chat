@@ -1,6 +1,7 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
@@ -119,6 +120,11 @@ it.each(['own reply', 'mention'] as const)(
     expect(checkpointFact(cold, offscreen, true, saved)).toMatchObject({
       ownReplyId: kind === 'own reply' ? '$reply' : undefined,
     });
+    cold.redactedBundledEdits.add('$reply');
+    const redacted = read(saved, undefined, undefined).entry!;
+    expect(redacted.isForUser).toBe(false);
+    expect(matchesThreadPeopleFilter(redacted.threadRecord, [ME])).toBe(false);
+    cold.redactedBundledEdits.delete('$reply');
     // Re-listing the same reply in a summary isn't the same as loading it in the timeline.
     const thread = cold.createThread('$root', decrypted(root()), [], false);
     vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(detached);

@@ -239,7 +239,9 @@ it('names the earlier reply and its edit when a newer title notice is not the pr
   ).toBe('Use two trays');
   for (const id of ['$reply', '$edit']) {
     room.redactedBundledEdits.add(id);
-    expect(cold(fact, undefined, undefined)).toEqual({ removed: true });
+    const entry = cold(fact, undefined, undefined).entry;
+    expect(entry?.summaryText).toBe('Potting plans');
+    expect(entry?.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
     room.redactedBundledEdits.delete(id);
   }
 });

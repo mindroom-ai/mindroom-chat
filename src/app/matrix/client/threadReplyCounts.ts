@@ -57,29 +57,29 @@ export const latestThreadReplyPoint = (events: MatrixEvent[], through?: ThreadRe
     through
   );
 
-/** An actual listing or a retained count, advanced only by confirmed replies past its boundary. */
+/** A server summary or retained count, advanced only by confirmed replies past its boundary. */
 export const reconcileThreadReplyCount = (
   thread: Thread | null | undefined,
   retained?: ConfirmedReplies,
-  previousListing?: ThreadSummary
+  previousSummary?: ThreadSummary
 ) => {
-  const listed = thread?.listedThreadSummary;
-  if (!listed && !retained) return undefined;
-  const latest = listed?.latest_event;
-  const listedReply =
+  const server = thread?.serverThreadSummary;
+  if (!server && !retained) return undefined;
+  const latest = server?.latest_event;
+  const serverReply =
     latest?.event_id && Number.isFinite(latest.origin_server_ts)
       ? { eventId: latest.event_id, ts: latest.origin_server_ts }
       : undefined;
   const sent = thread ? confirmedReplies(thread) : [];
   const summary =
-    listed &&
-    Number.isSafeInteger(listed.count) &&
-    listed.count >= 0 &&
-    (listedReply || listed.count === 0 || !sent.length)
-      ? { count: listed.count, through: listedReply }
+    server &&
+    Number.isSafeInteger(server.count) &&
+    server.count >= 0 &&
+    (serverReply || server.count === 0 || !sent.length)
+      ? { count: server.count, through: serverReply }
       : undefined;
-  // Replaying a shorter timeline under the same listing cannot undo replies already counted.
-  const base = (listed !== previousListing ? summary : undefined) ?? retained ?? summary;
+  // Replaying a shorter timeline under the same summary cannot undo replies already counted.
+  const base = (server !== previousSummary ? summary : undefined) ?? retained ?? summary;
   if (!base) return undefined;
   const { through } = base;
   const at = through ? sent.findIndex((event) => event.getId() === through.eventId) : -1;
@@ -94,7 +94,7 @@ export const reconcileThreadReplyCount = (
   return {
     count: base.count + newer.length,
     through: latestThreadReplyPoint(newer, through),
-    listedReply,
+    serverReply,
   };
 };
 
@@ -192,7 +192,7 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
       if (redaction.status || !event.isRelation(THREAD_RELATION_TYPE.name)) return;
       const thread = event.threadRootId ? room.getThread(event.threadRootId) : null;
       if (!thread || event.getId() === thread.id) return;
-      thread.listedThreadSummary = withoutRedactedReply(thread.listedThreadSummary, event);
+      thread.serverThreadSummary = withoutRedactedReply(thread.serverThreadSummary, event);
       new Set([thread.rootEvent, room.findEventById(thread.id)]).forEach(
         (root) => root && removeRedactedReplyFromSummary(root, event)
       );
