@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import { type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createClient, type Room } from 'matrix-js-sdk';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import type { UseProviderUsageResult } from '../usage/useProviderUsage';
+import { UsagePage } from '../usage/UsagePage';
+import { action, page, roomId, userId } from './agentAudit.test.shared';
+
+const mocks = vi.hoisted(() => ({
+  send: vi.fn<(path: string) => Promise<Response>>(),
+  usage: {} as UseProviderUsageResult,
+}));
+vi.mock('../usage/useProviderUsage', () => ({ useProviderUsage: () => mocks.usage }));
+vi.mock('../computer/useComputerApiUrl', () => ({
+  useComputerApiUrls: () => ({
+    urls: ['https://audit.example.test'],
+    pending: false,
+    unavailable: false,
+  }),
+}));
+vi.mock('../computer/mindroomTransport', () => ({
+  isDirectOriginEligible: () => true,
+  directMindroomTransport: () => ({ key: 'https://audit.example.test', send: mocks.send }),
+}));
+vi.mock('../ui/page/Page', () => ({
+  Page: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  PageHeader: ({ children }: { children: ReactNode }) => <header>{children}</header>,
+  PageContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock('../ui/page/PageScroll', () => ({
+  PageScroll: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+
+const runtime = {
+  id: 'runtime-1',
+  userId: '@runtime:example.test',
+  deviceId: 'RUNTIME',
+  curveKey: 'example',
+};
+const makeRoom = (id: string, name: string, membership = 'join', space = false) =>
+  ({ roomId: id, name, getMyMembership: () => membership, isSpaceRoom: () => space }) as Room;
+const renderUsage = () => {
+  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
+  vi.spyOn(mx, 'getRooms').mockReturnValue([
+    makeRoom(roomId, 'Workshop'),
+    makeRoom('!annex:example.test', 'Annex'),
+    makeRoom('!invite:example.test', 'Invite', 'invite'),
+    makeRoom('!space:example.test', 'Space', 'join', true),
+  ]);
+  render(
+    <MatrixClientProvider value={mx}>
+      <QueryClientProvider client={new QueryClient()}>
+        <UsagePage />
+      </QueryClientProvider>
+    </MatrixClientProvider>
+  );
+};
+const switchTo = (name: string) =>
+  fireEvent.click(
+    within(screen.getByRole('group', { name: 'Usage views' })).getByRole('button', { name })
+  );
+
+beforeEach(() => {
+  mocks.send.mockReset().mockImplementation(async () => page([action]));
+  mocks.usage = {
+    status: 'unavailable',
+    available: false,
+    hasLowQuota: false,
+    loading: false,
+    refreshing: false,
+    runtimes: [],
+    selectedRuntimeId: undefined,
+    snapshot: undefined,
+    snapshotsByRuntime: {},
+    selectRuntime: vi.fn(),
+    ensureLoaded: vi.fn(),
+    refresh: vi.fn(),
+  };
+});
+afterEach(cleanup);
+
+it.each([
+  {
+    name: 'loading',
+    patch: { status: 'loading', loading: true },
+    hint: 'Checking provider usage…',
+  },
+  { name: 'unavailable', patch: {}, hint: 'Usage data unavailable' },
+  // Usage shows the unavailable body and retry action when a runtime has no usable snapshot.
+  {
+    name: 'runtime without a snapshot',
+    patch: {
+      status: 'ready',
+      available: true,
+      selectedRuntimeId: runtime.id,
+      runtimes: [runtime, { ...runtime, id: 'runtime-2' }],
+    },
+    hint: 'Usage data unavailable',
+  },
+] satisfies { name: string; patch: Partial<UseProviderUsageResult>; hint: string }[])(
+  'opens Agent Activity while provider usage is $name',
+  async ({ patch, hint }) => {
+    Object.assign(mocks.usage, patch);
+    renderUsage();
+    expect(screen.getByText(hint)).toBeTruthy();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
+    switchTo('Agent Activity');
+    expect(screen.getByRole('button', { name: 'Agent Activity', pressed: true })).toBeTruthy();
+    expect(screen.queryByText(hint)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Refresh$/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Runtime' })).toBeNull();
+    expect(await screen.findByRole('button', { name: /Read the checklist/ })).toBeTruthy();
+    const picker = screen.getByRole('combobox', { name: 'Room' });
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['All rooms', 'Annex', 'Workshop']);
+    switchTo('Usage');
+    expect(screen.getByText(hint)).toBeTruthy();
+    expect(screen.queryByRole('form', { name: 'Agent activity filters' })).toBeNull();
+  }
+);
+
+it('shows the older-server message for endpoint 404 without replacing provider usage', async () => {
+  mocks.send.mockResolvedValue(new Response(null, { status: 404 }));
+  renderUsage();
+  switchTo('Agent Activity');
+  expect(
+    await screen.findByText('This MindRoom server does not support agent activity yet.')
+  ).toBeTruthy();
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  switchTo('Usage');
+  expect(screen.getByText('Usage data unavailable')).toBeTruthy();
+});
+
+it('blocks invalid date ranges and applies text filters on Enter', async () => {
+  renderUsage();
+  switchTo('Agent Activity');
+  await screen.findByRole('button', { name: /Read the checklist/ });
+  fireEvent.change(screen.getByLabelText('Since'), { target: { value: '2026-12-02T00:00' } });
+  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
+  fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-01T00:00' } });
+  expect(screen.getByRole('alert').textContent).toBe('Since must be at or before Until.');
+  expect(mocks.send).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(3));
+  const input = screen.getByRole('searchbox', { name: 'Search activity' });
+  fireEvent.change(input, { target: { value: ' checklist ' } });
+  expect(mocks.send).toHaveBeenCalledTimes(3);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(4));
+  expect(mocks.send.mock.lastCall?.[0]).toContain('q=checklist');
+});

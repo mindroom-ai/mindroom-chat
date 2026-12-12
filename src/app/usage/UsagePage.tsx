@@ -8,6 +8,8 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { Page, PageContent, PageHeader } from '../ui/page/Page';
 import { PageScroll } from '../ui/page/PageScroll';
 import { ProviderModelIcon } from '../ui/ProviderModelIcon';
+import { AgentActivityView } from '../agent-audit/AgentActivityView';
+import { auditStrings } from '../agent-audit/strings';
 import type { ProviderAccountUsage } from './providerUsageProtocol';
 import { accountChartColor, accountDisplayTitle, QuotaBar } from './QuotaBar';
 import { buildUsageCalendar7d, formatCompactTokens, formatUsd } from './usageCalendar';
@@ -131,6 +133,7 @@ export function UsagePage() {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const [activeView, setActiveView] = useState<'usage' | 'activity'>('usage');
   const usage = useProviderUsage();
   const { ensureLoaded, snapshot } = usage;
 
@@ -185,7 +188,25 @@ export function UsagePage() {
             </Text>
           </div>
           <div className={css.RowWrap}>
-            {usage.runtimes.length > 1 && (
+            <div role="group" aria-label={auditStrings.views} className={css.Segmented}>
+              <button
+                type="button"
+                className={css.SegmentTab}
+                aria-pressed={activeView === 'usage'}
+                onClick={() => setActiveView('usage')}
+              >
+                {t('nav.usage')}
+              </button>
+              <button
+                type="button"
+                className={css.SegmentTab}
+                aria-pressed={activeView === 'activity'}
+                onClick={() => setActiveView('activity')}
+              >
+                {auditStrings.activity}
+              </button>
+            </div>
+            {activeView === 'usage' && usage.runtimes.length > 1 && (
               <select
                 className={css.RuntimeSelect}
                 aria-label={t('mindroomUi.usage.runtimeLabel')}
@@ -200,12 +221,12 @@ export function UsagePage() {
                 ))}
               </select>
             )}
-            {relativeUpdated && (
+            {activeView === 'usage' && relativeUpdated && (
               <span className={css.MutedText}>
                 {t('mindroomUi.usage.updatedAgo', { time: relativeUpdated })}
               </span>
             )}
-            {usage.available && (
+            {activeView === 'usage' && usage.available && (
               <button
                 type="button"
                 className={css.ActionButton}
@@ -227,7 +248,9 @@ export function UsagePage() {
       </PageHeader>
       <PageScroll>
         <PageContent>
-          {usage.loading && !usage.available ? (
+          {activeView === 'activity' ? (
+            <AgentActivityView />
+          ) : usage.loading && !usage.available ? (
             <div className={css.CenterState} role="status">
               <Spinner size="300" variant="Secondary" />
               <Text size="T300" priority="300">

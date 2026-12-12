@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import { type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createClient, type Room } from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { AgentActionDetailModal } from './AgentActionDetailModal';
+import type { AgentAction } from './agentAuditTypes';
+import { action, detail, roomId, userId } from './agentAudit.test.shared';
+
+const navigation = vi.hoisted(() => ({
+  navigateRoom: vi.fn(),
+  navigateRoomFocusEvent: vi.fn(),
+  navigateRoomThreadDirect: vi.fn(),
+}));
+vi.mock('../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => navigation }));
+vi.unmock('../ui/glass/GlassPrimitives');
+// jsdom has no tabbable layout. Playwright exercises the actual trap and overlay.
+vi.mock('focus-trap-react', () => ({
+  FocusTrap: ({ children }: { children: ReactNode }) => children,
+}));
+
+const open = (
+  record: AgentAction,
+  response: Promise<Response>,
+  membership?: 'join' | 'invite' | 'leave'
+) => {
+  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
+  const room = membership
+    ? ({ roomId, name: 'Workshop', getMyMembership: () => membership } as Room)
+    : null;
+  vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+  const transport = { key: 'https://audit.example.test', send: vi.fn(() => response) };
+  const close = vi.fn();
+  render(
+    <MatrixClientProvider value={mx}>
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentActionDetailModal
+          action={record}
+          opener={document.createElement('button')}
+          formatTime={(value) => value}
+          close={close}
+          transport={transport}
+          userId={userId}
+        />
+      </QueryClientProvider>
+    </MatrixClientProvider>
+  );
+  return { dialog: within(screen.getByRole('dialog', { name: 'Action detail' })), close };
+};
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('audit detail', () => {
+  it('renders optimistic list fields, then all redacted detail as plain text', async () => {
+    let finish: (response: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const { dialog, close } = open(action, pending, 'join');
+    expect(dialog.getByText(action.summary)).toBeTruthy();
+    expect(dialog.getByRole('status').textContent).toBe('Loading action detail…');
+    expect(dialog.queryByText('Metadata')).toBeNull();
+    finish(Response.json(detail));
+    await dialog.findByText('12 ms');
+    const dialogNode = screen.getByRole('dialog');
+    expect([...dialogNode.querySelectorAll('pre > code')].map((node) => node.textContent)).toEqual([
+      detail.redacted_args_preview,
+      detail.redacted_result_preview,
+      detail.redacted_error_preview,
+      JSON.stringify(detail.metadata, null, 2),
+    ]);
+    expect(dialogNode.querySelector('pre img, pre script, pre strong, pre iframe')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Close action detail' }));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [404, /no longer available/],
+    [403, /do not have permission/],
+  ] as const)('shows an inline detail refusal for %i', async (status, message) => {
+    const { dialog } = open(action, Promise.resolve(new Response(null, { status })));
+    expect((await dialog.findByRole('alert')).textContent).toMatch(message);
+    expect(dialog.queryByText('Metadata')).toBeNull();
+  });
+
+  it.each(['invite', 'leave', undefined] as const)(
+    'does not offer a jump for room membership %s',
+    async (membership) => {
+      const { dialog } = open(action, Promise.resolve(Response.json(detail)), membership);
+      await dialog.findByText('Metadata');
+      expect(dialog.queryByRole('button', { name: /Jump to room/ })).toBeNull();
+    }
+  );
+
+  it('does not offer a jump when the action has no room', async () => {
+    const { dialog } = open(
+      { ...action, room_id: null },
+      Promise.resolve(Response.json({ ...detail, room_id: null })),
+      'join'
+    );
+    await dialog.findByText('Metadata');
+    expect(dialog.queryByRole('button', { name: /Jump to room/ })).toBeNull();
+  });
+
+  it.each([
+    ['$thread', '$event', 'navigateRoomThreadDirect', [roomId, '$thread', '$event']],
+    ['$thread', null, 'navigateRoomThreadDirect', [roomId, '$thread', undefined]],
+    [null, '$event', 'navigateRoomFocusEvent', [roomId, '$event']],
+    [null, null, 'navigateRoom', [roomId]],
+  ] as const)(
+    'closes before navigating to a joined room (thread %s, event %s)',
+    async (threadId, eventId, method, args) => {
+      const { dialog, close } = open(
+        action,
+        Promise.resolve(Response.json({ ...detail, thread_id: threadId, event_id: eventId })),
+        'join'
+      );
+      await dialog.findByText('Metadata');
+      fireEvent.click(dialog.getByRole('button', { name: 'Jump to room / message' }));
+      expect(navigation[method]).toHaveBeenCalledExactlyOnceWith(...args);
+      expect(close).toHaveBeenCalledBefore(navigation[method]);
+      expect(Object.values(navigation).filter((fn) => fn.mock.calls.length)).toHaveLength(1);
+    }
+  );
+});
