@@ -30,9 +30,10 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
   const { route, opener, onClose } = props;
   const { i18n } = useTranslation();
   const original = props.mode === 'edit' ? props.reminder : undefined;
-  const initialTime = original ? formatDateTimeLocalValue(new Date(original.due_at)) : '';
-  const [time, setTime] = useState(initialTime);
-  const [preset, setPreset] = useState<ReminderPresetId>();
+  const initialDue = original ? new Date(original.due_at) : undefined;
+  const initialTime = initialDue ? formatDateTimeLocalValue(initialDue) : '';
+  const [customTime, setCustomTime] = useState(initialTime);
+  const [preset, setPreset] = useState<{ id: ReminderPresetId; due: Date }>();
   const initialNote = original?.note ?? '';
   const [note, setNote] = useState(initialNote);
   const [timeError, setTimeError] = useState<string>();
@@ -43,29 +44,32 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
   const timeId = useId();
   const previewId = useId();
   const timeErrorId = useId();
-  const changedTime = !original || time !== initialTime || !!preset;
-  const parsed = changedTime ? parseDateTimeLocalValue(time) : new Date(original.due_at);
-  const iso = parsed?.toISOString();
+  const time = preset ? formatDateTimeLocalValue(preset.due) : customTime;
+  const changedTime = !initialDue || time !== initialTime || !!preset;
+  // A preset can land in the second occurrence of a local time during DST fall-back.
+  const dueTime = preset?.due ?? (changedTime ? parseDateTimeLocalValue(time) : initialDue);
   const noteChange = note !== initialNote ? note || null : undefined;
   const patch = original
-    ? reminderPatch(original, { due_at: changedTime ? iso : undefined, note: noteChange })
+    ? reminderPatch(original, {
+        due_at: changedTime ? dueTime?.toISOString() : undefined,
+        note: noteChange,
+      })
     : undefined;
   const noChange =
-    !!patch && patch.note === undefined && patch.due_at === undefined && !(changedTime && !parsed);
+    !!patch && patch.note === undefined && patch.due_at === undefined && !(changedTime && !dueTime);
   const locked = mutation.isPending || mutation.isSuccess || !available;
   const close = () => {
     if (!submitting.current) onClose();
   };
   const selectPreset = (id: ReminderPresetId) => {
-    setPreset(id);
-    setTime(formatDateTimeLocalValue(reminderPresetTime(id, new Date())));
+    setPreset({ id, due: reminderPresetTime(id, new Date()) });
     setTimeError(undefined);
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting.current || locked || noChange) return;
     const now = new Date();
-    const due = preset && isRelativePreset(preset) ? reminderPresetTime(preset, now) : parsed;
+    const due = preset && isRelativePreset(preset.id) ? reminderPresetTime(preset.id, now) : dueTime;
     if (!due || (changedTime && due.getTime() - now.getTime() < 30_000)) {
       setTimeError(due ? strings.tooSoon : strings.timeInvalid);
       return;
@@ -92,7 +96,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
     }
   };
   const title = original ? strings.edit : strings.create;
-  const shownTime = mutation.data ? new Date(mutation.data.due_at) : parsed;
+  const shownTime = mutation.data ? new Date(mutation.data.due_at) : dueTime;
   return (
     <Modal500
       requestClose={close}
@@ -122,9 +126,9 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                   key={id}
                   type="button"
                   radii="Pill"
-                  variant={preset === id ? 'Primary' : 'Background'}
+                  variant={preset?.id === id ? 'Primary' : 'Background'}
                   disabled={locked}
-                  aria-pressed={preset === id}
+                  aria-pressed={preset?.id === id}
                   onClick={() => selectPreset(id)}
                 >
                   <Text size="T200">{strings.presets[id]}</Text>
@@ -144,7 +148,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
               aria-invalid={!!timeError}
               aria-describedby={timeError ? timeErrorId : shownTime ? previewId : undefined}
               onChange={(event) => {
-                setTime(event.target.value);
+                setCustomTime(event.target.value);
                 setPreset(undefined);
                 setTimeError(undefined);
               }}

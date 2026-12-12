@@ -24,6 +24,7 @@ afterEach(() => {
   removeOverlayFocus();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 function setup(mode: 'create' | 'edit' = 'create', original = reminder) {
@@ -115,6 +116,26 @@ it('disables no-op edits and clears a note on an overdue reminder without sendin
   );
 });
 
+it('previews and saves the later instant when a preset repeats the original local time', async () => {
+  vi.stubEnv('TZ', 'America/New_York');
+  vi.setSystemTime(new Date('2026-11-01T05:50:00Z'));
+  const original = { ...reminder, due_at: '2026-11-01T05:10:00.000Z' };
+  const due_at = '2026-11-01T06:10:00.000Z';
+  const { send } = setup('edit', original);
+  send.mockResolvedValue(Response.json({ ...original, due_at }));
+  const preview = () => document.getElementById(time().getAttribute('aria-describedby') ?? '');
+  const preset = screen.getByRole('button', { name: 'In 20 min' });
+  expect(preview()?.textContent).toContain('EDT');
+  expect(save().disabled).toBe(true);
+  fireEvent.click(preset);
+  expect(time().value).toBe('2026-11-01T01:10');
+  expect(preview()?.textContent).toContain('EST');
+  expect(save().disabled).toBe(false);
+  fireEvent.click(save());
+  await screen.findByText('Reminder updated.');
+  expect(send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ due_at }));
+});
+
 it.each([reminder.note, '', null])(
   'reschedules with a custom datetime and unchanged note %j',
   async (originalNote) => {
@@ -123,7 +144,10 @@ it.each([reminder.note, '', null])(
     const due = new Date('2026-12-13T08:00:00Z');
     send.mockResolvedValue(Response.json({ ...original, due_at: due.toISOString() }));
     expect(save().disabled).toBe(true);
+    const preset = screen.getByRole('button', { name: 'In 20 min' });
+    fireEvent.click(preset);
     fireEvent.change(time(), { target: { value: formatDateTimeLocalValue(due) } });
+    expect(preset.getAttribute('aria-pressed')).toBe('false');
     expect(time().getAttribute('aria-describedby')).toBeTruthy();
     fireEvent.click(save());
     await screen.findByText('Reminder updated.');

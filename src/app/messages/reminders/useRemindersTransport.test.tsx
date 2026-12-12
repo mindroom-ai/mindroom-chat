@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -16,7 +17,10 @@ import { useRemindersTransport } from './useRemindersTransport';
 
 vi.mock('../../computer/useComputerApiUrl', () => ({ useComputerApiUrls: vi.fn() }));
 vi.mock('../../computer/useRoomMindroomServer', () => ({ useRoomMindroomServerMap: vi.fn() }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function fixture(urls: string[]) {
   const { mx } = makeUiRoom();
@@ -65,5 +69,15 @@ it('chooses the first Matrix-capable route when no direct URL exists', () => {
   const { add, render } = fixture([]);
   add('!z:x');
   const first = add('!a:x');
+  expect(render().result.current).toBe(first);
+});
+
+it('falls back to the first Matrix-capable route when native cannot use the configured loopback', () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const origin = 'http://127.0.0.1:8765';
+  const { mx, add, render } = fixture([origin]);
+  add('!z:x', origin);
+  const first = add('!a:x');
+  expect(directMindroomTransport(mx, origin)).toBeUndefined();
   expect(render().result.current).toBe(first);
 });

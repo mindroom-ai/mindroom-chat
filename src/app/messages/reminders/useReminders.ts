@@ -90,7 +90,6 @@ export function useRemindersAvailability(transport?: MindroomTransport) {
         : skipToken,
       staleTime: 60_000,
       retry: false,
-      retryOnMount: false,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
       refetchInterval: ({ state }) =>

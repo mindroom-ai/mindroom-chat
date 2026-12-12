@@ -19,12 +19,10 @@ export function useRemindersTransport() {
       const route = map.get(id);
       return route?.hasMatrix ? [route] : [];
     });
-    if (origin) {
-      return (
-        matrixRoutes.find((route) => route.hasDirect && route.directOrigin === origin) ??
-        directMindroomTransport(mx, origin)
-      );
-    }
-    return matrixRoutes[0];
+    return (
+      matrixRoutes.find((route) => route.hasDirect && route.directOrigin === origin) ??
+      directMindroomTransport(mx, origin) ??
+      matrixRoutes[0]
+    );
   }, [mx, enabled, map, origin]);
 }

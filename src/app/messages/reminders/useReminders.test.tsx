@@ -73,6 +73,25 @@ it('rechecks a 503 at 30 seconds, then stops polling on success', async () => {
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('rechecks an errored probe when the menu reopens after a server outage', async () => {
+  vi.useFakeTimers();
+  const { route, send, wrapper, client } = fixture();
+  send
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  const menu = renderHook(() => useRemindersAvailability(route), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(client.getQueryCache().getAll()[0]?.state.status).toBe('error');
+  menu.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(31_000));
+  expect(send).toHaveBeenCalledOnce();
+
+  const reopened = renderHook(() => useRemindersAvailability(route), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(reopened.result.current).toBe('available');
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it('aborts in-flight probes and lists on close, removes cached route queries and leaves shared transport alone', async () => {
   const { mx, route, send, wrapper, client } = fixture();
   const dispose = vi.spyOn(route, 'dispose');
