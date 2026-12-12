@@ -387,7 +387,7 @@ const reclaimOptionalMedia = (
  * Unprotected rooms, least recently opened first (never opened before any),
  * then least recently active. Federation and traffic do not say whether anyone
  * uses a room. A room whose last event was deleted has no ledger row but can
- * still own attachments, so rooms known only from references are included.
+ * still own attachments or an All threads checkpoint, so include those rooms too.
  */
 const readRoomEvictionOrder = (sessionId: string, db: IDBDatabase): Promise<string[]> =>
   new Promise((resolve, reject) => {
@@ -420,7 +420,13 @@ const readRoomEvictionOrder = (sessionId: string, db: IDBDatabase): Promise<stri
       );
       const lastActivityTs = new Map(ledger.map((row) => [row.roomId, row.lastActivityTs]));
       resolve(
-        [...new Set([...ledger.map((row) => row.roomId), ...referencedRoomIds])]
+        [
+          ...new Set([
+            ...ledger.map((row) => row.roomId),
+            ...referencedRoomIds,
+            ...meta.filter((row) => row.allThreads?.facts?.length).map((row) => row.roomId),
+          ]),
+        ]
           .filter((roomId) => !protectedIds.has(roomId))
           .sort(
             (a, b) =>

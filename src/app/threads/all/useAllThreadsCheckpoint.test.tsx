@@ -12,6 +12,8 @@ import {
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
   loadAllThreadsCheckpoint,
+  deleteRoomEventsFromCache,
+  saveRoomEventsToCache,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
@@ -37,7 +39,7 @@ const setup = () => {
   const noEntries = [] as const;
   const indexed = new Map();
   const List = () => {
-    const { entries, ready } = useAllThreadsCheckpoint({
+    const { entries, ready, roots } = useAllThreadsCheckpoint({
       mx,
       roomById,
       live: noEntries,
@@ -49,7 +51,7 @@ const setup = () => {
       roomsVersion: 0,
     });
     return (
-      <output>
+      <output data-local-roots={roots?.size ?? 0}>
         {ready ? entries.map(({ summaryText }) => summaryText).join(',') || 'empty' : 'restoring'}
       </output>
     );
@@ -97,27 +99,46 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('never restores or saves an evicted room when Back reveals the parked list', async () => {
-  await save(ORCHARD, 'Orchard bench');
-  await save(GARDEN, 'Garden gate');
-  const page = setup();
-  const { rerender } = render(page(false));
-  await screen.findByText('Orchard bench,Garden gate');
-  rerender(page(true));
-  await screen.findByRole('heading', { name: 'Open orchard thread' });
-  await act(async () => {
-    await clearRoomCachedContent(SESSION, GARDEN);
-  });
-  rerender(page(false));
-  expect(screen.getByRole('status').textContent).toBe('Orchard bench');
-  // Wait past the ordinary incremental save without creating a new visit.
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 350));
-  });
-  expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN])).facts.has(GARDEN)).toBe(
-    false
-  );
-});
+it.each(['clear', 'remove event'] as const)(
+  'does not reuse an invalid room snapshot on Back (%s)',
+  async (action) => {
+    await save(ORCHARD, 'Orchard bench');
+    await save(GARDEN, 'Garden gate');
+    await saveRoomEventsToCache(SESSION, GARDEN, [
+      {
+        room_id: GARDEN,
+        event_id: '$root',
+        origin_server_ts: 10,
+        sender: ME,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Garden gate' },
+      },
+    ]);
+    await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), {
+      scrollTop: 600,
+      anchors: [{ roomId: GARDEN, rootId: '$root', offset: 12 }],
+    });
+    const page = setup();
+    const { rerender } = render(page(false));
+    expect((await screen.findByText('Orchard bench,Garden gate')).dataset.localRoots).toBe('1');
+    rerender(page(true));
+    await screen.findByRole('heading', { name: 'Open orchard thread' });
+    await act(async () => {
+      if (action === 'clear') await clearRoomCachedContent(SESSION, GARDEN);
+      else await deleteRoomEventsFromCache(SESSION, GARDEN, ['$root']);
+    });
+    rerender(page(false));
+    expect(screen.getByRole('status').textContent).toBe('Orchard bench');
+    expect(screen.getByRole('status').dataset.localRoots).toBe('0');
+    // Wait past the ordinary incremental save without creating a new visit.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN])).facts.has(GARDEN)).toBe(
+      false
+    );
+  }
+);
 
 it('settles the initial handoff when optional viewport hydration rejects', async () => {
   await save(ORCHARD, 'Orchard bench');

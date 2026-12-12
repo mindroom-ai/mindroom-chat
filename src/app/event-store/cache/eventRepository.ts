@@ -86,6 +86,7 @@ export {
   allThreadsFactReferences,
   captureAllThreadsWriteLease,
   isAllThreadsWriteLeaseCurrent,
+  subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,

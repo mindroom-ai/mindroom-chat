@@ -26,7 +26,7 @@ import {
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
-  subscribeCacheStoreRevocation,
+  subscribeAllThreadsInvalidation,
   type AllThreadsFact,
   type AllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
@@ -35,10 +35,7 @@ import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import {
-  collectExplicitRedactedEventIds,
-  isKnownRedactedEventId,
-} from '../../matrix/eventRevision';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { StateEvent } from '../../matrix/types/room';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
@@ -78,15 +75,10 @@ const createCheckpointVisit = (sessionId: string | undefined) => ({
   viewport: undefined as AllThreadsLocation | undefined,
   pendingFacts: undefined as ReturnType<typeof setTimeout> | undefined,
   pendingLocation: undefined as ReturnType<typeof setTimeout> | undefined,
-  sessionLease: sessionId ? captureCacheStoreWriteLease(sessionId) : undefined,
+  locationLease: sessionId
+    ? captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM)
+    : undefined,
 });
-
-const checkpointEventList = ({ root, title, reply, waiting }: CheckpointEvents) => [
-  root,
-  title,
-  reply,
-  ...(waiting ?? []),
-];
 
 export function useAllThreadsCheckpoint({
   mx,
@@ -124,7 +116,7 @@ export function useAllThreadsCheckpoint({
   const current = useLatestRef({ roomById, paused, ready });
   const subscribe = useCallback(
     (notify: () => void) =>
-      sessionId ? subscribeCacheStoreRevocation(sessionId, notify) : () => {},
+      sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
     [sessionId]
   );
   // A parked React Activity keeps the snapshots but disconnects subscriptions. Compare their
@@ -141,7 +133,7 @@ export function useAllThreadsCheckpoint({
       !sessionId ||
       paused ||
       !needsRead ||
-      (visit.sessionLease && !isCacheStoreWriteLeaseCurrent(visit.sessionLease))
+      (visit.locationLease && !isCacheStoreWriteLeaseCurrent(visit.locationLease))
     )
       return undefined;
     const leases = [...roomById.values()]
@@ -260,39 +252,21 @@ export function useAllThreadsCheckpoint({
       snapshot.facts.delete(id);
       snapshot.events.delete(id);
     });
-    visit.rooms.forEach((snapshot) => {
-      if (!isAllThreadsWriteLeaseCurrent(snapshot.lease)) {
+    visit.rooms.forEach((snapshot, id) => {
+      if (!roomById.has(id)) visit.rooms.delete(id);
+      else if (!isAllThreadsWriteLeaseCurrent(snapshot.lease)) {
         snapshot.facts.clear();
         snapshot.events.clear();
         delete snapshot.saved;
       }
     });
-  }, [merged, visit]);
+  }, [merged, roomById, visit]);
 
   useEffect(() => {
     if (!sessionId) return undefined;
     const stopSeen = onSeenThreadRootsChange((roomId) => {
       if (visit.rooms.get(roomId)?.facts.size) refresh();
     });
-    const onRedaction = (event: MatrixEvent, room: Room) => {
-      const snapshot = visit.rooms.get(room.roomId);
-      if (!snapshot?.facts.size) return;
-      const ids = collectExplicitRedactedEventIds([event.event]);
-      snapshot.facts.forEach((fact, id) => {
-        if (
-          allThreadsFactReferences(fact, (id) => ids.has(id)) ||
-          checkpointEventList(snapshot.events.get(id) ?? {}).some(
-            (local) =>
-              !!local &&
-              (ids.has(local.getId() ?? '') || ids.has(local.replacingEvent()?.getId() ?? ''))
-          )
-        ) {
-          snapshot.facts.delete(id);
-          snapshot.events.delete(id);
-        }
-      });
-      refresh();
-    };
     const onReceipt = (event: MatrixEvent, room: Room) => {
       if (visit.rooms.get(room.roomId)?.facts.size && receiptThreadIds(event, userId)?.length !== 0)
         refresh();
@@ -300,12 +274,10 @@ export function useAllThreadsCheckpoint({
     const onState = (event: MatrixEvent) => {
       if (event.getType() === (StateEvent.RoomEncryption as string)) refresh();
     };
-    mx.on(RoomEvent.Redaction, onRedaction);
     mx.on(RoomEvent.Receipt, onReceipt);
     mx.on(RoomStateEvent.Events, onState);
     return () => {
       stopSeen();
-      mx.removeListener(RoomEvent.Redaction, onRedaction);
       mx.removeListener(RoomEvent.Receipt, onReceipt);
       mx.removeListener(RoomStateEvent.Events, onState);
     };
@@ -373,7 +345,7 @@ export function useAllThreadsCheckpoint({
       });
       visit.rooms.forEach((snapshot, id) => {
         const { room, lease } = snapshot;
-        if (current.current.roomById.get(id) !== room || !isCacheStoreWriteLeaseCurrent(lease))
+        if (current.current.roomById.get(id) !== room || !isAllThreadsWriteLeaseCurrent(lease))
           return;
         const facts = groups.get(id) ?? [];
         if (!facts.length && snapshot.saved === undefined && !snapshot.facts.size) return;
@@ -410,15 +382,14 @@ export function useAllThreadsCheckpoint({
       if (JSON.stringify(visit.viewport) === JSON.stringify(location)) return;
       const previous = visit.viewport;
       visit.viewport = location;
-      const lease = captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM);
       visit.pendingLocation ??= setTimeout(() => {
         visit.pendingLocation = undefined;
         if (
           visit.viewport &&
-          visit.sessionLease &&
-          isCacheStoreWriteLeaseCurrent(visit.sessionLease)
+          visit.locationLease &&
+          isCacheStoreWriteLeaseCurrent(visit.locationLease)
         )
-          void saveAllThreadsLocation(lease, visit.viewport);
+          void saveAllThreadsLocation(visit.locationLease, visit.viewport);
       }, CHECKPOINT_INTERVAL_MS);
       const readers = new Map<Room, (raw: IEvent) => MatrixEvent>();
       const visible = new Set(

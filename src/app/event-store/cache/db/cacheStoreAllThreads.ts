@@ -5,6 +5,7 @@ import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
+  subscribeCacheStoreRevocation,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
 import { isEncryptedRoom } from './cacheStoreEncryptedRooms';
@@ -64,8 +65,8 @@ const isUserId = (id: unknown): id is string =>
 const isNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 const isNonnegative = (value: unknown): value is number => isNumber(value) && value >= 0;
-const stringList = (value: unknown, check: (id: unknown) => id is string, max: number) =>
-  Array.isArray(value) ? (value as unknown[]).filter(check).slice(0, max) : [];
+const userIds = (value: unknown) =>
+  Array.isArray(value) ? (value as unknown[]).filter(isUserId) : [];
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 const title = (value: unknown): ThreadSummaryInfo | undefined =>
   isRecord(value) && typeof value.summaryText === 'string'
@@ -96,7 +97,9 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
   )
     return undefined;
   const { id, indexed, activity, presentation: p } = raw;
-  const waitingIds = stringList(raw.waitingIds, isEventId, 2);
+  const waitingIds = Array.isArray(raw.waitingIds)
+    ? (raw.waitingIds as unknown[]).filter(isEventId).slice(0, 2)
+    : [];
   const pointer = {
     id,
     indexed,
@@ -130,9 +133,9 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       latestTs: isNonnegative(p.latestTs) ? p.latestTs : undefined,
       rootSender: isUserId(p.rootSender) ? p.rootSender : undefined,
       latestSender: isUserId(p.latestSender) ? p.latestSender : undefined,
-      people: stringList(p.people, isUserId, 100),
-      participants: stringList(p.participants, isUserId, 3),
-      repliers: stringList(p.repliers, isUserId, 3),
+      people: userIds(p.people),
+      participants: userIds(p.participants),
+      repliers: userIds(p.repliers),
       title: title(p.title),
       root: text(p.root),
       preview: text(p.preview),
@@ -179,7 +182,7 @@ const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
                     top: panel.top,
                     limit:
                       isNonnegative(panel.limit) && Number.isInteger(panel.limit)
-                        ? Math.min(THREAD_CATALOGUE_LIMIT, panel.limit)
+                        ? panel.limit
                         : undefined,
                   },
                 ]
@@ -216,10 +219,23 @@ export const allThreadsFactReferences = (
 // Event removal must fence already captured checkpoint writes without revoking the engine's
 // independent room/history writers. The IDB removal then filters the same room record.
 const mutations = new Map<string, number>();
+const subscribers = new Map<string, Set<() => void>>();
+export const subscribeAllThreadsInvalidation = (sessionId: string, notify: () => void) => {
+  const listeners = subscribers.get(sessionId) ?? new Set<() => void>();
+  subscribers.set(sessionId, listeners);
+  listeners.add(notify);
+  const stop = subscribeCacheStoreRevocation(sessionId, notify);
+  return () => {
+    stop();
+    listeners.delete(notify);
+    if (!listeners.size) subscribers.delete(sessionId);
+  };
+};
 const mutationKey = (sessionId: string, roomId: string) => JSON.stringify([sessionId, roomId]);
 export const noteAllThreadsEventRemoval = (sessionId: string, roomId: string) => {
   const key = mutationKey(sessionId, roomId);
   mutations.set(key, (mutations.get(key) ?? 0) + 1);
+  subscribers.get(sessionId)?.forEach((notify) => notify());
 };
 export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) => {
   const key = mutationKey(sessionId, roomId);
