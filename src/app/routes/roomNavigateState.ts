@@ -17,17 +17,16 @@ const roomThreadExitTargetMemory = new Map<string, RoomThreadExitTarget>();
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-/** Opening from the dock or restoring Home's last page leaves the Rooms list where it was. */
-export const preserveHomeRoomsScrollState = { preserveHomeRoomsScroll: true } as const;
+export type HomeRoomReveal = 'default' | 'preserve' | 'reveal';
 
-export const shouldPreserveHomeRoomsScroll = (state: unknown): boolean =>
-  isRecord(state) && state.preserveHomeRoomsScroll === true;
+/** The dock and rail restore keep scroll; a palette/search jump reveals even the same room. */
+export const preserveHomeRoomsScrollState = { homeRoomReveal: 'preserve' } as const;
+export const revealHomeRoomOptions = { state: { homeRoomReveal: 'reveal' } } as const;
 
-/** A palette or search jump reveals its destination even if that room is already open. */
-export const revealHomeRoomOptions = { state: { revealHomeRoom: true } } as const;
-
-export const shouldRevealHomeRoom = (state: unknown): boolean =>
-  isRecord(state) && state.revealHomeRoom === true;
+export const getHomeRoomReveal = (state: unknown): HomeRoomReveal => {
+  const intent = isRecord(state) ? state.homeRoomReveal : undefined;
+  return intent === 'preserve' || intent === 'reveal' ? intent : 'default';
+};
 
 const getHistoryEntryKey = (historyState: unknown): string | undefined => {
   if (!isRecord(historyState)) return undefined;

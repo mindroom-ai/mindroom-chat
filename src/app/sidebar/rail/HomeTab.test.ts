@@ -213,7 +213,7 @@ describe('HomeTab', () => {
     });
 
     expect(navigate).toHaveBeenCalledWith('/home/%23room%3Amindroom.chat?threadId=%24thread', {
-      state: { preserveHomeRoomsScroll: true },
+      state: { homeRoomReveal: 'preserve' },
     });
   });
 

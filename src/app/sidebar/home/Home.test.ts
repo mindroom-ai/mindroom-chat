@@ -608,7 +608,10 @@ const renderHome = (
   const store = existingStore ?? makeStore(rooms, parents);
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(React.createElement(Provider, { store }, React.createElement(Home)));
+    renderer = create(React.createElement(Provider, { store }, React.createElement(Home)), {
+      createNodeMock: (element) =>
+        element.props['data-page-nav-content'] ? document.createElement('div') : null,
+    });
   });
   return { renderer, store };
 };

@@ -259,7 +259,7 @@ describe('ThreadNavItem', () => {
       entry.roomId,
       entry.threadRootId,
       undefined,
-      { state: { preserveHomeRoomsScroll: true } }
+      { state: { homeRoomReveal: 'preserve' } }
     );
   });
 
@@ -310,7 +310,7 @@ describe('ThreadNavItem', () => {
     await act(() => getOpenButton().props.onClick());
 
     expect(navigateRoomMock).toHaveBeenCalledWith(entry.roomId, entry.threadRootId, {
-      state: { preserveHomeRoomsScroll: true },
+      state: { homeRoomReveal: 'preserve' },
     });
   });
 

@@ -43,11 +43,13 @@ vi.mock('../../ui/page/Page', () => ({
   PageNavContent: ({
     header,
     children,
+    scrollRef,
   }: {
+    scrollRef?: React.Ref<HTMLDivElement>;
     header: React.ReactNode;
     children: React.ReactNode;
   }) => (
-    <div>
+    <div ref={scrollRef} data-page-nav-content>
       {header}
       {children}
     </div>
@@ -210,6 +212,12 @@ const makeStore = (roomIds: string[]) => {
   return store;
 };
 
+const createHome = (element: React.ReactElement) =>
+  create(element, {
+    createNodeMock: (node) =>
+      node.props['data-page-nav-content'] ? document.createElement('div') : null,
+  });
+
 describe('Home room rows', () => {
   let renderer: ReactTestRenderer | undefined;
 
@@ -222,7 +230,7 @@ describe('Home room rows', () => {
   it('keep their state with their room when a room joins above them', () => {
     const store = makeStore(['!bees', '!compost']);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
@@ -243,7 +251,7 @@ describe('Home room rows', () => {
   it('measure rows by room, whose height grows with the sub-rooms under them', () => {
     const store = makeStore(['!bees', '!compost']);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
@@ -256,7 +264,7 @@ describe('Home room rows', () => {
   it('frame the hash of the rows under a room, not of the rows on their own', () => {
     const store = makeStore(['!bees']);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
@@ -277,7 +285,7 @@ describe('Home room rows', () => {
     try {
       directs.client = createClient({ baseUrl: 'https://example.org', userId: '@first:test' });
       act(() => {
-        renderer = create(panel(true));
+        renderer = createHome(panel(true));
       });
       act(selectAgents);
       act(() => {
@@ -336,7 +344,7 @@ describe('Home direct sections', () => {
     directs.client = client;
     const store = makeStore([]);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
