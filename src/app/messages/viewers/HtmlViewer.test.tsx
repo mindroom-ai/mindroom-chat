@@ -147,6 +147,7 @@ it('switches from the sandbox to a focusable highlighted source panel and back',
   render(view());
   const rendered = tab('Rendered');
   const raw = tab('Raw');
+  expect(frame().getAttribute('tabindex')).toBe('0');
   expect(panel().getAttribute('aria-labelledby')).toBe(rendered.id);
   expect(panel().hasAttribute('data-y-scrollbar-width')).toBe(false);
   fireEvent.keyDown(rendered, { key: 'End' });

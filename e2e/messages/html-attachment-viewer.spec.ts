@@ -98,18 +98,16 @@ test('opens HTML attachments in an offline sandbox with source and original down
     'false'
   );
   await expect(page.locator('pre code')).toHaveCount(0);
-  await open(FILENAME).click();
+  await open(FILENAME).press('Enter');
 
   const viewer = page.getByRole('dialog', { name: FILENAME, exact: true });
+  const rendered = viewer.getByRole('tab', { name: 'Rendered' });
   const raw = viewer.getByRole('tab', { name: 'Raw' });
   const panel = viewer.getByRole('tabpanel');
   const outer = viewer.locator(`iframe[title="${FILENAME}"]`);
   const inner = outer.contentFrame().locator('iframe');
   const document = inner.contentFrame();
-  await expect(viewer.getByRole('tab', { name: 'Rendered' })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  );
+  await expect(rendered).toHaveAttribute('aria-selected', 'true');
   await expect(document.getByRole('heading', { name: 'Project metrics' })).toHaveCSS(
     'color',
     'rgb(128, 216, 255)'
@@ -134,9 +132,14 @@ test('opens HTML attachments in an offline sandbox with source and original down
   const details = document.getByText('Exports are ready.');
   const toggle = document.getByRole('button', { name: 'Toggle details' });
   await expect(details).toBeHidden();
-  await toggle.click();
-  await expect(details).toBeVisible();
+  await rendered.press('Tab'); // Download.
+  await page.keyboard.press('Tab'); // Reload.
+  await page.keyboard.press('Tab');
+  await expect(panel).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(toggle).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(details).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
   await expect(open(FILENAME)).toBeFocused();

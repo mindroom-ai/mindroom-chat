@@ -61,6 +61,7 @@ function HtmlAttachmentFrame({
       ref={frameRef}
       className={css.Frame}
       title={title}
+      tabIndex={0}
       sandbox={CANVAS_WRAPPER_SANDBOX}
       allow={CANVAS_PERMISSIONS}
       referrerPolicy="no-referrer"
