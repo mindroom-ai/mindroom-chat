@@ -8,6 +8,7 @@ import {
   serializeEventsForCache,
 } from '../../event-store/cache/eventCacheEditUtils';
 import { readReplyPhase } from '../../matrix/protocol/aiRun';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import type { LiveDocs, LiveFrame } from '../../matrix/protocol/liveFrame';
 import { loadLiveMarkdown } from './liveMarkdown';
 import { getLiveReplyStore, LIVE_REPLY_FRESHNESS_MS } from './liveReplyStore';
@@ -26,6 +27,7 @@ import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 const ROOM = '!room:example';
 const REPLY = '$reply';
 const AGENT = '@agent:example';
+const VIEWER = '@viewer:example';
 const SID = '1761858000123-0a1b2c3d';
 
 const tool = { type: 'tool_call_started', tool_name: 'web_search' };
@@ -100,13 +102,15 @@ describe('useLiveReplyContent', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    mx = {} as MatrixClient;
+    mx = { getUserId: () => VIEWER } as MatrixClient;
+    setKnownMindroomAgents(VIEWER, new Set([AGENT]));
   });
 
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
     getLiveReplyStore(mx).clear();
+    setKnownMindroomAgents(VIEWER, new Set());
     vi.useRealTimers();
   });
 
@@ -125,6 +129,17 @@ describe('useLiveReplyContent', () => {
   };
   const shown = (): Record<string, unknown> => JSON.parse(rendered().children?.[0] as string);
   const live = () => rendered().props['data-live'];
+
+  it('stops showing both stored and previously shown frames when agent trust is revoked', () => {
+    ingest(snapshot(0));
+    render(durable('streaming'));
+    expect(live()).toBe(true);
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set()));
+    expect(live()).toBe(false);
+    expect(shown().body).toBe('Durable');
+    expect(shown()).not.toHaveProperty(LIVE_REASONING_KEY);
+  });
 
   it('shows the live state of a fresh entry from the reply sender while the reply streams', () => {
     ingest(snapshot(0));

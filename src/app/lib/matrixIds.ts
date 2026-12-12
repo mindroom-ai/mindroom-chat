@@ -26,3 +26,21 @@ export const isRoomId = (id: unknown): boolean => typeof id === 'string' && ROOM
 export const isRoomAlias = (id: unknown): boolean => typeof id === 'string' && ROOM_ALIAS.test(id);
 export const isEventId = (id: unknown): id is string =>
   typeof id === 'string' && !ASCII_CONTROL_CHARS.test(id) && EVENT_ID.test(id);
+
+const splitIdentifier = (id: string): [string, string] | undefined => {
+  const colon = id.indexOf(':');
+  if (colon < 2) return undefined;
+  return [id.slice(1, colon), id.slice(colon + 1)];
+};
+
+/** `alice` for `@alice:example.org`, or undefined for something else. */
+export const getMxIdLocalPart = (userId: unknown): string | undefined =>
+  typeof userId === 'string' && (isUserId(userId) || isRoomAlias(userId))
+    ? splitIdentifier(userId)?.[0]
+    : undefined;
+
+/** `example.org` for `@alice:example.org`, including a port when there is one. */
+export const getMxIdServer = (userId: unknown): string | undefined =>
+  typeof userId === 'string' && (isUserId(userId) || isRoomAlias(userId) || isRoomId(userId))
+    ? splitIdentifier(userId)?.[1]
+    : undefined;

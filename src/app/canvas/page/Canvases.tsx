@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
-import { KnownMembership, type Room } from 'matrix-js-sdk';
+import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -12,6 +13,7 @@ import { getMxIdLocalPart } from '../../matrix/matrix';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
 import {
   canvasSessionId,
+  isTrustedCanvasEntry,
   loadCanvasEvent,
   recordCanvasEvent,
   watchCanvasIndex,
@@ -104,35 +106,82 @@ export function Canvases() {
   const mx = useMatrixClient();
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
+  const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
   // Coming back here abandons a canvas this page asked a room to open.
   useEffect(() => cancelCanvasOpen(), []);
 
-  // A canvas pinned on another device may be missing here; it is fetched and listed once.
-  const fetched = useRef(new Set<string>());
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
+
+  // Backfill pinned events missing from the index. Retry untrusted senders only after rediscovery.
+  const fetched = useRef<{
+    client: MatrixClient;
+    done: Set<string>;
+    skippedAtTrust: Map<string, { version: number }>;
+  }>(undefined);
   useEffect(() => {
     if (!entries) return;
-    pins.forEach((pin) => {
-      const room = mx.getRoom(pin.roomId);
-      if (!room || fetched.current.has(pin.canvasId)) return;
-      if (entries.some((entry) => entry.canvasId === pin.canvasId)) return;
-      fetched.current.add(pin.canvasId);
-      loadCanvasEvent(mx, room, pin.canvasId)
-        .then((event) => event && recordCanvasEvent(mx, event))
+    if (fetched.current?.client !== mx) {
+      fetched.current = { client: mx, done: new Set(), skippedAtTrust: new Map() };
+    }
+    const current = fetched.current;
+    const { done, skippedAtTrust } = current;
+    const pinnedIds = new Set(pins.map(({ canvasId }) => canvasId));
+    for (const id of done) if (!pinnedIds.has(id)) done.delete(id);
+    for (const id of skippedAtTrust.keys()) if (!pinnedIds.has(id)) skippedAtTrust.delete(id);
+    for (const { roomId, canvasId } of pins) {
+      if (entries.some((entry) => entry.canvasId === canvasId)) {
+        // If the row disappears again, recheck the event rather than assuming it was redacted.
+        done.delete(canvasId);
+        skippedAtTrust.delete(canvasId);
+        continue;
+      }
+      const room = mx.getRoom(roomId);
+      if (!room || done.has(canvasId) || skippedAtTrust.get(canvasId)?.version === trustVersion)
+        continue;
+      // Identity distinguishes a re-pin from an older attempt at the same trust version.
+      const attempt = { version: trustVersion };
+      skippedAtTrust.set(canvasId, attempt);
+      loadCanvasEvent(mx, room, canvasId)
+        .then((event) => {
+          if (
+            unmounted.current ||
+            fetched.current !== current ||
+            skippedAtTrust.get(canvasId) !== attempt
+          )
+            return undefined;
+          if (!event || event.isRedacted()) {
+            done.add(canvasId);
+            skippedAtTrust.delete(canvasId);
+            return undefined;
+          }
+          return recordCanvasEvent(mx, event);
+        })
         .catch(() => undefined);
-    });
-  }, [mx, entries, pins]);
+    }
+  }, [mx, entries, pins, trustVersion]);
 
   const rows = useMemo(() => {
+    void trustVersion;
     const pinOrder = new Map(pins.map((pin, index) => [pin.canvasId, index]));
     return (entries ?? [])
-      .filter((entry) => mx.getRoom(entry.roomId)?.getMyMembership() === KnownMembership.Join)
+      .filter(
+        (entry) =>
+          mx.getRoom(entry.roomId)?.getMyMembership() === KnownMembership.Join &&
+          isTrustedCanvasEntry(mx, entry)
+      )
       .sort(
         (a, b) =>
           (pinOrder.get(a.canvasId) ?? Infinity) - (pinOrder.get(b.canvasId) ?? Infinity) ||
           b.updatedTs - a.updatedTs
       );
-  }, [mx, entries, pins]);
+  }, [mx, entries, pins, trustVersion]);
 
   const date = useMemo(
     () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),

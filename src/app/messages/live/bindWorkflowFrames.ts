@@ -1,7 +1,11 @@
 import { useEffect } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { parseWorkflowFrame, WORKFLOW_FRAME_EVENT_TYPE } from '../../matrix/protocol/workflowFrame';
-import { bindLiveFrames, SYNTHETIC_EVENT_ID_PREFIX } from './bindLiveReplyFrames';
+import {
+  bindLiveFrames,
+  subscribeLiveFrameTrust,
+  SYNTHETIC_EVENT_ID_PREFIX,
+} from './bindLiveReplyFrames';
 import { getWorkflowRunStore, type WorkflowRunStore } from './workflowRunStore';
 
 // Under the prefix the patched SDK keeps out of its key retries, apart from reply and sub-agent ids.
@@ -24,7 +28,11 @@ export const bindWorkflowFrames = (
       if (frame) store.ingest(roomId, sender, frame, Date.now());
     }
   );
+  const stopTrust = subscribeLiveFrameTrust(mx, (roomId, trusts) =>
+    store.pruneUntrustedLive(roomId, (entry) => trusts(entry.sender, entry.roomId))
+  );
   return () => {
+    stopTrust();
     unbind();
     store.clear();
   };

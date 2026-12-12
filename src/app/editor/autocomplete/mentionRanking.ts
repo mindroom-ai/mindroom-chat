@@ -2,7 +2,7 @@ import { EventType, type Room, type RoomMember } from 'matrix-js-sdk';
 import { normalizeSearchString } from '../../lib/hooks/useAsyncSearch';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { withoutNameDisguises } from '../../matrix/room';
-import { isMindroomOwnerUserId } from '../../matrix/protocol/agentIdentity';
+import { isRoomOwnerUserId } from '../../matrix/protocol/roomAgentTrust';
 
 /**
  * The user name prefix MindRoom gives every agent account (MindRoom's
@@ -91,14 +91,15 @@ export const recentSenders = (room: SenderTimelines): string[] => {
  */
 export const filterAndOrderMentionCandidates = <T extends MentionCandidate>(
   members: readonly T[],
-  senders: readonly string[]
+  senders: readonly string[],
+  room?: import('matrix-js-sdk').Room
 ): T[] => {
   const recency = new Map(senders.map((userId, index) => [userId, index]));
   const recent = (member: T): number => recency.get(member.userId) ?? senders.length;
   const possibleOwner = (member: T) =>
     Number(POSSIBLE_NAMESPACED_OWNER.test(localpart(member.userId)));
   return members
-    .filter((member) => !isMindroomOwnerUserId(member.userId))
+    .filter((member) => !isRoomOwnerUserId(room, member.userId))
     .sort(
       (left, right) => possibleOwner(left) - possibleOwner(right) || recent(left) - recent(right)
     );

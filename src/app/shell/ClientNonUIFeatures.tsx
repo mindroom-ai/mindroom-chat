@@ -1,3 +1,4 @@
+import { DiscoverableMindroomAgentsFeature } from '../computer/useDiscoverableMindroomAgents';
 import { Suspense, lazy, useEffect } from 'react';
 import { useSetAtom, useStore } from 'jotai';
 import { CanvasIndexFeature } from '../canvas/CanvasIndexFeature';
@@ -167,6 +168,7 @@ export function ClientNonUIFeatures() {
   return (
     <>
       <ActiveSpacePrefetchFeature />
+      <DiscoverableMindroomAgentsFeature />
       <CrossRoomThreadIndexFeature />
       <ActivityRowsFeature />
       <ThreadTitlesFeature />

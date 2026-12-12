@@ -5,9 +5,10 @@ import { forkPrefixThreadId } from '../../event-store/threads/threadFork';
 import { shouldRenderUnreadDividerAt } from '../../event-store/timeline/timelineScrollUtils';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import { inSameDay } from '../../lib/time';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MICROS_PER_USD, readReplyPhase } from '../../matrix/protocol/aiRun';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { workflowRunPanelAtom } from '../../navigation/workflowPanel';
@@ -103,7 +104,7 @@ const collectCandidates = (
       (prefixThreadId !== undefined && event.getRoomId() !== rows.roomId) ||
       event.getType() !== 'm.room.message' ||
       !sender ||
-      !isMindroomAgentUserIdForViewer(sender, rows.viewerId)
+      !isTrustedMindroomAgent(sender, rows.viewerId, event.getRoomId())
     ) {
       flush();
       return;
@@ -217,22 +218,31 @@ export const planWorkflowRunShelves = (rows: ShelfRows) =>
   groupFinishedRuns(collectCandidates(rows));
 
 export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
-  const store = getWorkflowRunStore(useMatrixClient());
-  const { roomId } = rows;
+  const mx = useMatrixClient();
+  const store = getWorkflowRunStore(mx);
+  const { roomId, viewerId } = rows;
+  const trustVersion = useAgentTrustVersion();
   const pluginConfig = usePluginClientConfig();
-  const segments = useMemo(
-    () =>
-      enabled
-        ? collectCandidates(rows, (event) => !!pickRenderer(pluginConfig, event, rows.viewerId))
-        : [],
-    [enabled, pluginConfig, rows]
-  );
+  const segments = useMemo(() => {
+    void trustVersion;
+    return enabled
+      ? collectCandidates(rows, (event) => !!pickRenderer(pluginConfig, event, viewerId))
+      : [];
+  }, [enabled, pluginConfig, rows, trustVersion, viewerId]);
   const hasRuns = segments.length > 0;
   const subscribe = useCallback(
     (listener: () => void) => (hasRuns ? store.subscribe(roomId, listener) : () => {}),
     [hasRuns, roomId, store]
   );
-  const getLive = useCallback((run: string) => store.get(roomId, run), [roomId, store]);
+  const getLive = useCallback(
+    (run: string) => {
+      void trustVersion;
+      const room = mx.getRoom(roomId);
+      return store.getView(roomId, run, (sender) => isTrustedMindroomAgent(sender, viewerId, room))
+        ?.live;
+    },
+    [mx, roomId, store, trustVersion, viewerId]
+  );
   const getSnapshot = useCallback(
     () =>
       segments

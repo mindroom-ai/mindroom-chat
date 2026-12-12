@@ -41,6 +41,7 @@ const createClient = () => {
         roomId,
         {
           roomId,
+          myUserId: ME,
           currentState: { getStateEvents: () => null },
           getMembers: () => {
             memberScans += 1;
@@ -54,6 +55,7 @@ const createClient = () => {
   return Object.assign(new EventEmitter(), {
     getHomeserverUrl: () => 'https://example.org',
     getSafeUserId: () => ME,
+    getUserId: () => ME,
     getAccountData: () => undefined,
     getRoom: (roomId: string) => roomObjects.get(roomId) ?? null,
   });

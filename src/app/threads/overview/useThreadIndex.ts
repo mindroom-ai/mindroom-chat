@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs';
 import {
@@ -321,7 +322,7 @@ export const resolveThreadIndexSnapshot = ({
     !threadId && threadFilterState.forMe
       ? createThreadForMeMatcher(room, undefined, compactThreadRootEventMap)
       : undefined;
-  const agentContext = { viewerUserId: room.myUserId, isAgentDm };
+  const agentContext = { viewerUserId: room.myUserId, isAgentDm, room };
   const searchQuery = threadFilterState.freeText;
   const overviewOptions = {
     threadFilterState,
@@ -459,6 +460,7 @@ export const useThreadIndex = ({
   onStoreThreadSummary,
 }: UseThreadIndexOptions): UseThreadIndexResult => {
   const paused = usePanePaused() || uncommittedBackPeek;
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const roomIgnored = useRoomIgnoredThreads(room.roomId);
   const threadSortControlSignature = useMemo(
     () =>
@@ -470,7 +472,7 @@ export const useThreadIndex = ({
   );
   const warmKey = `${sessionId}\0${
     currentUserId ?? ''
-  }\0${compactViewRequested}\0${isAgentDm}\0${threadSortControlSignature}\0${
+  }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
   }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}`;
   const bypassWarmPeek = focusedRoomOverviewRequested || Boolean(focusEventInRoom && eventId);
@@ -491,24 +493,22 @@ export const useThreadIndex = ({
     if (skipBuild) return [] as MatrixEvent[];
     return getLinkedTimelineEvents(linkedTimelines);
   }, [skipBuild, linkedTimelines]);
-  const threadReplyCountMap = useMemo(
-    () =>
-      skipBuild
-        ? new Map<string, number>()
-        : buildVisibleThreadReplyCountMap(loadedTimelineEvents, room),
-    [skipBuild, loadedTimelineEvents, room]
-  );
+  const threadReplyCountMap = useMemo(() => {
+    void trustVersion;
+    return skipBuild
+      ? new Map<string, number>()
+      : buildVisibleThreadReplyCountMap(loadedTimelineEvents, room);
+  }, [skipBuild, loadedTimelineEvents, room, trustVersion]);
   const threadWriters = useThreadWriters(room);
-  const threadParticipantMap = useMemo(
-    () =>
-      skipBuild
-        ? new Map<string, string[]>()
-        : mergeThreadWriterIds(
-            buildVisibleThreadParticipantMap(loadedTimelineEvents, Infinity, room),
-            threadWriters
-          ),
-    [skipBuild, loadedTimelineEvents, room, threadWriters]
-  );
+  const threadParticipantMap = useMemo(() => {
+    void trustVersion;
+    return skipBuild
+      ? new Map<string, string[]>()
+      : mergeThreadWriterIds(
+          buildVisibleThreadParticipantMap(loadedTimelineEvents, Infinity, room),
+          threadWriters
+        );
+  }, [skipBuild, loadedTimelineEvents, room, threadWriters, trustVersion]);
   const threadSummaryInfoMap = useMemo(
     () =>
       skipBuild
@@ -552,8 +552,9 @@ export const useThreadIndex = ({
   );
   const threadListLoadedSuccessfully = listEnabled && roomThreadListLoadedSuccessfully;
   const isRenderableRoot = useCallback(
-    (rootEvent: MatrixEvent) =>
-      isRenderableEvent(
+    (rootEvent: MatrixEvent) => {
+      void trustVersion;
+      return isRenderableEvent(
         rootEvent,
         room,
         undefined,
@@ -561,13 +562,22 @@ export const useThreadIndex = ({
         showHiddenEvents,
         hideMembershipEvents,
         hideNickAvatarEvents
-      ),
-    [room, ignoredUsersSet, showHiddenEvents, hideMembershipEvents, hideNickAvatarEvents]
+      );
+    },
+    [
+      room,
+      ignoredUsersSet,
+      showHiddenEvents,
+      hideMembershipEvents,
+      hideNickAvatarEvents,
+      trustVersion,
+    ]
   );
   const roomSurfaceEventEntries = useMemo(() => {
     if (warmPeek) return [] as TimelineEventEntry[];
     // Mutable SDK/event metadata can change without changing the timeline array identity.
     void overviewRefreshCounter;
+    void trustVersion;
     if (threadId) return renderableEventEntries;
     const entries = buildRoomSurfaceEventEntries({
       renderableEventEntries,
@@ -598,8 +608,10 @@ export const useThreadIndex = ({
     threadsViewListed,
     roomThreadListThreads,
     isRenderableRoot,
+    trustVersion,
   ]);
   const visibleThreadRootData = useMemo(() => {
+    void trustVersion;
     if (warmPeek) return EMPTY_ROOT_DATA;
     const ids: string[] = [];
     const indexMap = new Map<string, number>();
@@ -622,7 +634,14 @@ export const useThreadIndex = ({
       }
     });
     return { ids, indexMap, bodyMap, sourceTsMap };
-  }, [warmPeek, roomSurfaceEventEntries, room, threadResolutionMap, threadReplyCountMap]);
+  }, [
+    warmPeek,
+    roomSurfaceEventEntries,
+    room,
+    threadResolutionMap,
+    threadReplyCountMap,
+    trustVersion,
+  ]);
   const pinnedEventIds = usePinnedEventIds(room);
   const compactDiscovery = compactViewRequested && !threadId && !paused;
   const pinnedThreadEvents = usePinnedThreadEvents(room, compactDiscovery);
@@ -651,6 +670,7 @@ export const useThreadIndex = ({
     ]
   );
   const compactThreadRootData = useMemo(() => {
+    void trustVersion;
     if (skipBuild || !compactViewRequested) return visibleThreadRootData;
 
     const baseCompactThreadRootData = buildCompactThreadRootData({
@@ -686,6 +706,7 @@ export const useThreadIndex = ({
     visibleThreadRootData,
     roomThreadListThreads,
     threadReplyCountMap,
+    trustVersion,
   ]);
   const cachedMetadata = useThreadOverviewCachedMetadata(room);
 
@@ -725,8 +746,9 @@ export const useThreadIndex = ({
   const builtRecordMapsRef = useRef(threadId ? undefined : reuseCacheRef?.current.baseRecordMaps);
   const baseRecordMaps = useMemo(() => {
     if (warmPeek) return EMPTY_RECORD_MAPS;
-    // External hydration can refresh mutable SDK/cache-backed sources without changing map identity.
+    // Hydration and trust changes can affect records without changing any input maps.
     void overviewRefreshCounter;
+    void trustVersion;
     const stats = isDeepTraceRecording()
       ? {
           root_count: 0,
@@ -764,6 +786,7 @@ export const useThreadIndex = ({
     return built;
   }, [
     warmPeek,
+    trustVersion,
     threadId,
     compactViewRequested,
     room,
@@ -802,26 +825,26 @@ export const useThreadIndex = ({
   });
   const normalThreadRecordMap = warmPeek?.normalThreadRecordMap ?? records;
   const compactThreadRecordMap = warmPeek?.compactThreadRecordMap ?? compactRecords;
-  const focusedRoomOverviewRootId = useMemo(
-    () =>
-      focusedRoomOverviewRequested && eventId
-        ? resolveFocusedRoomOverviewRootId({
-            eventId,
-            room,
-            roomThreads: roomThreadListThreads,
-            threadResolutionMap,
-            threadReplyCountMap,
-          })
-        : undefined,
-    [
-      eventId,
-      threadReplyCountMap,
-      focusedRoomOverviewRequested,
-      room,
-      roomThreadListThreads,
-      threadResolutionMap,
-    ]
-  );
+  const focusedRoomOverviewRootId = useMemo(() => {
+    void trustVersion;
+    return focusedRoomOverviewRequested && eventId
+      ? resolveFocusedRoomOverviewRootId({
+          eventId,
+          room,
+          roomThreads: roomThreadListThreads,
+          threadResolutionMap,
+          threadReplyCountMap,
+        })
+      : undefined;
+  }, [
+    eventId,
+    threadReplyCountMap,
+    focusedRoomOverviewRequested,
+    room,
+    roomThreadListThreads,
+    threadResolutionMap,
+    trustVersion,
+  ]);
 
   const time = requestedThreadFilterState.time;
   const hasTime = time !== undefined;
@@ -835,8 +858,9 @@ export const useThreadIndex = ({
   );
   const timeNow = useThreadTimeNow(time, timeActivity, paused);
 
-  const snapshot = useMemo<ThreadIndexSnapshot>(
-    () =>
+  const snapshot = useMemo<ThreadIndexSnapshot>(() => {
+    void trustVersion;
+    return (
       warmPeek ??
       resolveThreadIndexSnapshot({
         room,
@@ -856,28 +880,29 @@ export const useThreadIndex = ({
         focusedRoomOverviewRequested,
         focusedRoomOverviewRootId,
         now: Math.max(snoozeNow, timeNow),
-      }),
-    [
-      warmPeek,
-      room,
-      isAgentDm,
-      pinnedEventIds,
-      threadId,
-      compactViewRequested,
-      visibleThreadRootData.ids,
-      compactThreadRootData.ids,
-      compactThreadRootEventMap,
-      normalThreadRecordMap,
-      compactThreadRecordMap,
-      requestedThreadFilterState,
-      threadSortFreezeState,
-      threadSortControlSignature,
-      focusedRoomOverviewRequested,
-      focusedRoomOverviewRootId,
-      snoozeNow,
-      timeNow,
-    ]
-  );
+      })
+    );
+  }, [
+    warmPeek,
+    trustVersion,
+    room,
+    isAgentDm,
+    pinnedEventIds,
+    threadId,
+    compactViewRequested,
+    visibleThreadRootData.ids,
+    compactThreadRootData.ids,
+    compactThreadRootEventMap,
+    normalThreadRecordMap,
+    compactThreadRecordMap,
+    requestedThreadFilterState,
+    threadSortFreezeState,
+    threadSortControlSignature,
+    focusedRoomOverviewRequested,
+    focusedRoomOverviewRootId,
+    snoozeNow,
+    timeNow,
+  ]);
 
   const data: WarmThreadIndexEntry['result'] = warmPeek ?? {
     ...snapshot,

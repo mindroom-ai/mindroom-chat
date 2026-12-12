@@ -27,10 +27,7 @@ import {
   getStreamStatusFromContent,
   isAiRunStreaming,
 } from '../matrix/protocol/aiRun';
-import {
-  hasMindroomAgentMessageMetadata,
-  isMindroomAgentMessageEvent,
-} from '../matrix/protocol/agentIdentity';
+import { hasMindroomAgentMessageMetadata } from '../matrix/protocol/agentIdentity';
 import { getLongTextSource, hasLongTextMetadata } from '../matrix/protocol/longText';
 import { getThreadSummaryEventInfo } from '../matrix/protocol/threadSummary';
 import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
@@ -217,7 +214,7 @@ const parse = (target: MatrixEvent, edit: MatrixEvent | undefined) => {
   isAiRunStreaming(content);
   getStreamStatusFromContent(content);
   hasMindroomAgentMessageMetadata(content);
-  isMindroomAgentMessageEvent(target);
+
   hasLongTextMetadata(content);
   getLongTextSource(content);
   getThreadSummaryEventInfo(target);

@@ -427,6 +427,7 @@ test('Compact overview Find highlights card fields, opens on Enter and keeps tag
   const { alice, roomId, release, deploy, design } = await seedCards();
   await openRoom(page, alice, roomId);
   const overview = threadOverview(page);
+  const roomComposer = composer(page.locator('[data-room-footer="true"][data-footer-of="room"]'));
   await expect(card(page, design)).toBeVisible();
   const filters = await openFilterFacet(overview, 'Tags');
   const releaseTag = filters.locator('[data-tag-option="release"]');
@@ -456,6 +457,7 @@ test('Compact overview Find highlights card fields, opens on Enter and keeps tag
   await expect(primary(page).getByText('The rollback notes are ready.')).toBeVisible();
   await primary(page).getByRole('button', { name: 'Back', exact: true }).click();
   await expect(card(page, deploy)).toBeVisible();
+  await expect(roomComposer).toBeFocused();
   await page.keyboard.press(FIND);
   await expect(search).toBeFocused();
   await search.fill('Lighthouse');
@@ -463,7 +465,8 @@ test('Compact overview Find highlights card fields, opens on Enter and keeps tag
   await expect(card(page, deploy)).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(search).toHaveCount(0);
-  await expect(toolbarToggle(page)).toBeFocused();
+  await expect(toolbarToggle(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(roomComposer).toBeFocused();
   await expect(card(page, release)).toBeVisible();
   await expect(card(page, release).locator('mark')).toHaveCount(0);
   await expect(card(page, deploy)).toBeVisible();

@@ -1,5 +1,8 @@
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import {
+  getAgentTrustVersion,
+  isTrustedMindroomAgent,
+} from '../../matrix/protocol/agentTrustStore';
 import { getActiveSession } from '../../matrix/session/sessions';
 
 /**
@@ -19,7 +22,10 @@ export const MAX_TAG_LENGTH = 50;
 const PERSISTED_TAG_NAME = /^[a-z0-9-]{1,50}$/;
 const ISO_8601_PATTERN =
   /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
-const aggregatedThreadTagEventsCache = new WeakMap<MatrixEvent[], Map<string, ThreadTagsContent>>();
+const aggregatedThreadTagEventsCache = new WeakMap<
+  MatrixEvent[],
+  { version: number; tags: Map<string, ThreadTagsContent> }
+>();
 
 const isLifecycleTag = (name: string): boolean => name === RESOLVED_TAG || name === SNOOZED_TAG;
 
@@ -229,10 +235,9 @@ export const buildPerTagEventContent = (
  * the events stay right.
  */
 export const aggregateThreadTagEvents = (events: MatrixEvent[]): Map<string, ThreadTagsContent> => {
+  const version = getAgentTrustVersion(events[0]?.getRoomId?.());
   const cached = aggregatedThreadTagEventsCache.get(events);
-  if (cached) {
-    return cached;
-  }
+  if (cached?.version === version) return cached.tags;
 
   const legacyTagsByThread = new Map<string, Record<string, TagMetadata>>();
   const perTagRecordsByThread = new Map<string, Record<string, TagMetadata>>();
@@ -245,7 +250,7 @@ export const aggregateThreadTagEvents = (events: MatrixEvent[]): Map<string, Thr
     if (typeof stateKey !== 'string' || !sender) {
       return;
     }
-    const fromAgent = isMindroomAgentUserIdForViewer(sender, viewerId);
+    const fromAgent = isTrustedMindroomAgent(sender, viewerId, event.getRoomId?.());
     const attribute = (tag: TagMetadata): TagMetadata =>
       fromAgent ? tag : { ...tag, set_by: sender };
 
@@ -304,7 +309,7 @@ export const aggregateThreadTagEvents = (events: MatrixEvent[]): Map<string, Thr
       }
     });
 
-  aggregatedThreadTagEventsCache.set(events, aggregated);
+  aggregatedThreadTagEventsCache.set(events, { version, tags: aggregated });
   return aggregated;
 };
 

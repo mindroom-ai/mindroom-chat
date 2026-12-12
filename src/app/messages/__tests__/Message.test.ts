@@ -48,6 +48,7 @@ vi.mock('../styles.css', () => ({
   MessageAvatarWithModel: 'MessageAvatarWithModel',
   MessageBase: 'MessageBase',
   MessageMenuRows: 'MessageMenuRows',
+  MessageMenuTime: 'MessageMenuTime',
   MessageQuickReaction: 'MessageQuickReaction',
   MessageQuickReactionGlyph: 'MessageQuickReactionGlyph',
   MessageToolbarQuickReaction: 'MessageToolbarQuickReaction',
@@ -64,6 +65,7 @@ vi.mock('../styles.css', () => ({
   MessageToolbarRunStatsButton: 'MessageToolbarRunStatsButton',
   MessageToolbarSeparator: 'MessageToolbarSeparator',
   MessageToolbarTime: 'MessageToolbarTime',
+  ReadingTime: 'ReadingTime',
   SenderLine: 'SenderLine',
 }));
 
@@ -273,8 +275,15 @@ vi.mock('../layout/layout', () => ({
 
     return React.createElement('div', props, children);
   },
-  ModernLayout: ({ before, children }: { before?: React.ReactNode; children?: React.ReactNode }) =>
-    React.createElement('div', null, before, children),
+  ModernLayout: ({
+    before,
+    header,
+    children,
+  }: {
+    before?: React.ReactNode;
+    header?: React.ReactNode;
+    children?: React.ReactNode;
+  }) => React.createElement('div', null, before, header, children),
   Username: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
     React.createElement('button', { ...props, type: 'button' }, children),
   UsernameBold: ({ children }: { children?: React.ReactNode }) =>

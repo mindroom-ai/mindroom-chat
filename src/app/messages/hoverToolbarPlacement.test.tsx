@@ -100,7 +100,7 @@ const renderRow = (
     const rowRef = useRef<HTMLDivElement>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
     const clearance = useToolbarClearance(rowRef, toolbarRef, true);
-    seen.push(clearance);
+    seen.push(clearance?.offset);
     const canvas = card && <div {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }} data-testid="canvas" />;
     return (
       <div data-testid="scroller" style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}>
@@ -110,7 +110,7 @@ const renderRow = (
           <div
             ref={toolbarRef}
             data-testid="toolbar"
-            style={{ insetBlockStart: `${clearance ?? offset}px` }}
+            style={{ insetBlockStart: `${clearance?.offset ?? offset}px` }}
           >
             {reactionHeight !== undefined && (
               <button
@@ -137,7 +137,6 @@ const renderRow = (
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
     overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
     row: rowRect,
-    toolbar: { top: rowTop + offset, bottom: rowTop + offset + height, left: 850, right: 1000 },
     sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
     ...(card && { canvas: card }),
@@ -145,6 +144,10 @@ const renderRow = (
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(
     this: HTMLElement
   ) {
+    if (this.dataset.testid === 'toolbar') {
+      const top = rowTop + Number.parseFloat(this.style.insetBlockStart);
+      return rectOf({ top, bottom: top + height, left: 850, right: 1000 });
+    }
     return rectOf(rects[this.dataset.testid ?? ''] ?? { top: 0, bottom: 0, left: 0, right: 0 });
   });
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
@@ -273,14 +276,14 @@ describe('useToolbarClearance', () => {
     expect(nearCanvas(-10, { rowHeight: 60, reactionHeight: 32, card: cardAbove }, 1000)).toBe(-32);
     const row = document.querySelector<HTMLElement>('[data-testid="row"]')!;
     const toolbar = row.querySelector<HTMLElement>('[data-testid="toolbar"]')!;
-    const initial = toolbar.style.insetBlockStart;
+    expect(toolbar.style.insetBlockStart).toBe('-32px');
     act(() => {
       toolbar.querySelector('button')!.click();
       resize?.();
       frames.shift()?.(0);
     });
     expect(row.getBoundingClientRect().height).toBe(92);
-    expect(toolbar.style.insetBlockStart).toBe(initial);
+    expect(toolbar.style.insetBlockStart).toBe('-32px');
 
     // An expanded canvas in the preceding row now blocks the above-sender position.
     cardAbove.bottom = 388;

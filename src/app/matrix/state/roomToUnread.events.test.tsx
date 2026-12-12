@@ -28,6 +28,8 @@ import { clearSeenThreadRoots, isSeenThreadRoot, rememberSeenThreadRoot } from '
 import { roomToParentsAtom } from './roomToParents';
 import { roomToUnreadAtom, sendOwnReceipt, useBindRoomToUnreadAtom } from './roomToUnread';
 
+import { setKnownMindroomAgents } from '../protocol/agentTrustStore';
+
 const USER_ID = '@reader:example.org';
 const THREAD_ID = '$root';
 const IGNORE = { ignored_at: 2, watermark_ts: 1 };
@@ -144,6 +146,34 @@ const setUp = (room = makeRoom(), ...otherRooms: ReturnType<typeof makeRoom>[]) 
 const afterCounts = () => Promise.resolve();
 
 describe('useBindRoomToUnreadAtom', () => {
+  it('recounts an already loaded notice when discovery grants or revokes room agent trust', async () => {
+    const sender = '@custom:example.org';
+    const room = Object.assign(makeRoom(), {
+      myUserId: USER_ID,
+      getMembers: () => [{ userId: sender, membership: 'join' }],
+    });
+    room.state.events = [
+      new MatrixEvent({
+        ...message('$notice', room.roomId).event,
+        content: { body: 'Indexing finished', msgtype: 'm.notice' },
+        sender,
+      }),
+    ];
+    const { entry, unmount } = setUp(room);
+    try {
+      expect(entry()).toBeDefined();
+      setKnownMindroomAgents(USER_ID, new Set([sender]));
+      await afterCounts();
+      expect(entry()).toBeUndefined();
+      setKnownMindroomAgents(USER_ID, new Set());
+      await afterCounts();
+      expect(entry()).toBeDefined();
+    } finally {
+      unmount();
+      setKnownMindroomAgents(USER_ID, new Set());
+    }
+  });
+
   it('recomputes only the rooms whose ignores change, including their Space aggregate', async () => {
     const room = makeRoom();
     room.state.events = [message(THREAD_ID, room.roomId)];

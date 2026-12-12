@@ -21,14 +21,15 @@ import { roomIdToTypingMembersAtom } from '../../matrix/state/typingMembers';
 import { getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
-import { roomTrustedAgents, useAgentRoomState } from '../../matrix/protocol/agentRoomState';
+import { useAgentRoomState } from '../../matrix/protocol/agentRoomState';
 import {
   MINDROOM_BACKGROUND_JOBS_EVENT,
   parseBackgroundJobsStateEvent,
 } from '../../matrix/protocol/backgroundJobsContract';
 import { NamesSentence } from './NamesSentence';
 import { getEventReactions } from '../../matrix/room';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { DEFAULT_THREAD_TAIL_EVENT_COUNT } from '../../matrix/thread';
 import {
   getThreadStreamingEvents,
@@ -340,7 +341,9 @@ const useAgentsAwaitingApproval = (room: Room, threadId: string | undefined): Se
       ),
     [threadId]
   );
-  return useAgentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, select);
+  return useAgentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, select, {
+    useRoomAwareTrust: true,
+  });
 };
 
 /**
@@ -392,12 +395,8 @@ function RoomViewTypingActive({
   const awaitingApproval = useAgentsAwaitingApproval(room, threadId);
   const overviewRoot = threadOverview && !threadId;
   const streaming = useStreamingSenders(room, overviewRoot ? null : threadId || undefined);
-  let trustedAgents: ReadonlySet<string> | undefined;
-  const isAgent = (userId: string) => {
-    if (isMindroomAgentUserIdForViewer(userId, myUserId ?? undefined)) return true;
-    trustedAgents ??= roomTrustedAgents(room);
-    return trustedAgents.has(userId);
-  };
+  useAgentTrustVersion(room.roomId);
+  const isAgent = (userId: string) => isTrustedMindroomAgent(userId, myUserId, room);
   const members = useRoomTypingMember(room.roomId).filter(
     (receipt) =>
       receipt.userId !== myUserId &&

@@ -19,8 +19,12 @@ import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
-import { hasActiveMindroomAgent } from '../../matrix/protocol/agentIdentity';
-import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
+import {
+  hasActiveRoomMindroomAgent,
+  subscribeAgentTrust,
+} from '../../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
@@ -88,8 +92,9 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
   const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
   const standaloneCache = useRef(standalone);
   const catalogDirtyOnReveal = useRef(false);
+  const trustVersion = useAgentTrustVersion();
   const roomsById = useMemo(() => {
-    void catalogVersion;
+    void [catalogVersion, trustVersion];
     return buildRoomCatalog({
       mx,
       rooms: conversationRooms,
@@ -100,15 +105,26 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       dmLabel: (name) => t('allThreads.badge.dm', { name }),
       agentLabel: (name) => t('allThreads.badge.agent', { name }),
     });
-  }, [catalogVersion, conversationRooms, directIds, mx, parents, rawDirects, t, visibleIdSet]);
+  }, [
+    catalogVersion,
+    conversationRooms,
+    directIds,
+    mx,
+    parents,
+    rawDirects,
+    t,
+    trustVersion,
+    visibleIdSet,
+  ]);
   const rooms = useMemo(() => [...roomsById.values()], [roomsById]);
   const hasMindroomAgents = useMemo(() => {
+    void trustVersion;
     void metaVersion;
     return (
       rooms.some((item) => item.kind === 'agent-dm') ||
-      conversationRooms.some((room) => hasActiveMindroomAgent(room.getMembers?.() ?? []))
+      conversationRooms.some((room) => hasActiveRoomMindroomAgent(room))
     );
-  }, [conversationRooms, metaVersion, rooms]);
+  }, [conversationRooms, metaVersion, rooms, trustVersion]);
   const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById });
   const onDirectSummary = useRef<(room: Room) => void>(undefined);
 
@@ -210,6 +226,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       dirtyRoomIds.add(id);
       schedule();
     };
+    const stopTrust = subscribeAgentTrust((roomId) => {
+      if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
+      else dirtyRoom(roomId);
+    }, mx);
     const onTimelineEvent = (
       event: MatrixEvent,
       room?: Room,
@@ -266,9 +286,6 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
         if (latest.current.directIds.has(id)) changedDirects.add(id);
         metadataDirty = true;
         schedule();
-      } else if (type === (StateEvent.RoomCreate as string) && event.getStateKey() === '') {
-        metadataDirty = true;
-        schedule();
       }
     };
     const onDecrypted = (event: MatrixEvent) => onTimelineEvent(event);
@@ -299,6 +316,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     });
     return () => {
       unsubscribePendingTags();
+      stopTrust();
       catalogDirtyOnReveal.current = true;
       onDirectSummary.current = undefined;
       clearTimeout(timer);

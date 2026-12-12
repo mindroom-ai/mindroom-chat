@@ -1,13 +1,17 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMemo, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import { EventType, MsgType, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import {
   getBundledThreadReplyRevision,
   getThreadPreviewRevisionTs,
 } from '../../event-store/threads/threadBundledPreviews';
 import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { THREAD_MODEL_KEY } from '../../matrix/protocol/threadModel';
+import { HOOK_SOURCE_KEY } from '../../matrix/protocol/todoPoke';
+import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import {
   canTrackSignals,
   getThreadChangeVersion,
@@ -210,6 +214,16 @@ export const getForkedFrom = (
 ): ThreadForkRef | undefined =>
   rootEvent ? parseThreadForkRef(rootEvent.getOriginalContent()) : undefined;
 
+const isHookAlertRoot = (event: MatrixEvent | null | undefined): boolean => {
+  if (event?.getType?.() !== EventType.RoomMessage || event.isRedacted?.()) return false;
+  const content = event.getOriginalContent();
+  if (ORIGINAL_SENDER_KEY in content) return false;
+  const { msgtype, [SOURCE_KIND_KEY]: kind, [HOOK_SOURCE_KEY]: source } = content;
+  return (
+    msgtype === MsgType.Text && kind === 'hook' && typeof source === 'string' && !!source.trim()
+  );
+};
+
 type BuildCompactThreadCardViewModelFromRecordOptions = {
   record: ThreadRecord;
   room: Room;
@@ -262,12 +276,12 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   const lastSenderId = presentation.lastSenderId;
   // Without a known reply the card previews the root, so it names the root's sender.
   const previewsRoot = !replyPreviewText && !!rootPreviewText;
-  const previewSenderId = previewsRoot
-    ? (rootEvent === undefined
-        ? getThreadRootCandidate(room, record.threadRootId)
-        : rootEvent
-      )?.getSender()
-    : lastSenderId;
+  const root = previewsRoot
+    ? rootEvent === undefined
+      ? getThreadRootCandidate(room, record.threadRootId)
+      : rootEvent
+    : undefined;
+  const previewSenderId = previewsRoot ? root?.getSender() : lastSenderId;
   const lastSenderName =
     (previewSenderId ? getMemberDisplayName(room, previewSenderId) : undefined) ??
     (presentation.lastSenderDisplayName && !previewsRoot
@@ -279,6 +293,26 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   // A root nobody answered, which the card titles with its own text, says so rather than repeat it.
   const repeatsTitle =
     presentation.messageCount === 0 && !replyPreviewText && !presentation.summaryText;
+  const isPlainHookAlert =
+    repeatsTitle &&
+    !presentation.summaryInfo &&
+    status.replyCount === 0 &&
+    presentation.participantIds.length === 1 &&
+    !participantModels?.[0] &&
+    !forkedFrom &&
+    !status.tags.length &&
+    !status.isResolved &&
+    !status.isIgnored &&
+    !status.snoozedUntilTs &&
+    !status.scheduledTaskCount &&
+    !status.activeTriggerCount &&
+    !status.isStreaming &&
+    !status.hasBackgroundJob &&
+    !status.hasBackgroundApproval &&
+    !status.hasWaitingSignal &&
+    !status.hasPendingSend &&
+    !status.hasFailedSend &&
+    isHookAlertRoot(root);
   const previewText = repeatsTitle
     ? (t?.('mindroomUi.threads.compactThreadCardViewModel.noRepliesYet') ?? 'No replies yet')
     : lastSenderName
@@ -314,6 +348,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     titleText,
     displayTitleText: truncateCompactThreadText(titleText, COMPACT_THREAD_TITLE_LIMIT),
     previewText,
+    isPlainHookAlert: isPlainHookAlert ? true : undefined,
     primarySummaryText: getThreadPrimarySummaryText(presentation),
     recentThreadSummaryText: presentation.recentThreadSummaryText,
     messageCount: presentation.messageCount,
@@ -413,6 +448,7 @@ export const useCompactThreadCardViewModels = ({
     viewModels: CompactThreadCardViewModel[];
   }>(undefined);
 
+  const trustVersion = useAgentTrustVersion(room?.roomId);
   return useMemo(() => {
     if (!room) return EMPTY_VIEW_MODELS;
     const previousCache = viewModelCacheRef.current;
@@ -421,6 +457,7 @@ export const useCompactThreadCardViewModels = ({
       memberVersion ??
       readMemberSnapshot(room, previousCache?.room === room ? previousCache.members : undefined);
     const contextSignature = JSON.stringify([
+      trustVersion,
       currentUserId,
       language,
       useAuthentication,
@@ -501,6 +538,7 @@ export const useCompactThreadCardViewModels = ({
         workflow,
         // Read from the SDK room, which may not hold the root yet when the record is built.
         forkedFrom,
+        isHookAlertRoot(rootEvent),
         pinnedModel && [rootEvent?.getSender(), pinnedModel],
         rootEvent?.getTs && getThreadPreviewRevisionTs(rootEvent),
         threadVersion,
@@ -559,6 +597,7 @@ export const useCompactThreadCardViewModels = ({
     return viewModels;
   }, [
     currentUserId,
+    trustVersion,
     language,
     memberVersion,
     mx,

@@ -31,7 +31,9 @@ public struct ApprovalCard: Equatable, Sendable {
     }
 
     /// The card, or nil for any other event, including an edit of a card.
-    public static func parse(_ event: JSON) -> ApprovalCard? {
+    public static func parse(_ event: JSON, viewer: String, trust: TrustedAccounts = TrustedAccounts()) -> ApprovalCard? {
+        guard !event.isRedacted, let sender = event["sender"] as? String,
+              trust.isAgent(sender, viewer: viewer) else { return nil }
         guard event["type"] as? String == eventType, event.replacedEventId == nil,
               let eventId = event.eventId else { return nil }
         let content = event.content
@@ -50,7 +52,7 @@ public struct ApprovalCard: Equatable, Sendable {
             .map { Argument(key: $0.key, value: text(of: $0.value)) }
             .sorted { $0.key < $1.key }
         return ApprovalCard(
-            eventId: eventId, sender: event["sender"] as? String ?? "", threadId: threadId, toolName: toolName,
+            eventId: eventId, sender: sender, threadId: threadId, toolName: toolName,
             agentName: content["agent_name"] as? String, arguments: arguments,
             argumentsTruncated: truncated,
             status: status, expiresAt: (content["expires_at"] as? String).flatMap(parseDate),
@@ -110,7 +112,7 @@ private func parseDate(_ value: String) -> Date? {
 public enum MindRoomAgent {
     public static func isAgent(_ userId: String?, viewer: String) -> Bool {
         guard let userId, hasAgentName(userId) else { return false }
-        return server(userId) != nil && server(userId) == server(viewer)
+        return sameServer(userId, viewer)
     }
 
     /// Whether an account is named as MindRoom names its agents, on any homeserver. Anyone can register such
@@ -119,7 +121,15 @@ public enum MindRoomAgent {
         userId.dropFirst().split(separator: ":").first?.lowercased().hasPrefix("mindroom_") ?? false
     }
 
+    static func sameServer(_ userId: String, _ viewer: String) -> Bool {
+        guard let target = server(userId) else { return false }
+        return target == server(viewer)
+    }
+
     private static func server(_ userId: String) -> Substring? {
-        userId.firstIndex(of: ":").map { userId[userId.index(after: $0)...] }
+        guard userId.first == "@", let colon = userId.firstIndex(of: ":"),
+              colon > userId.index(after: userId.startIndex) else { return nil }
+        let server = userId[userId.index(after: colon)...]
+        return server.isEmpty || userId.contains(where: \.isWhitespace) ? nil : server
     }
 }

@@ -132,13 +132,14 @@ describe('targetHasUnsharedAgents', () => {
     const agentA = { userId: '@mindroom_coder:example.org', membership: KnownMembership.Join };
     const agentB = { userId: '@mindroom_writer:example.org', membership: KnownMembership.Join };
 
-    expect(targetHasUnsharedAgents([human], [human])).toBe(false);
-    expect(targetHasUnsharedAgents([human], [human, agentA])).toBe(true);
-    expect(targetHasUnsharedAgents([human, agentA], [human, agentA, agentB])).toBe(false);
+    expect(targetHasUnsharedAgents([human], [human], MY_USER)).toBe(false);
+    expect(targetHasUnsharedAgents([human], [human, agentA], MY_USER)).toBe(true);
+    expect(targetHasUnsharedAgents([human, agentA], [human, agentA, agentB], MY_USER)).toBe(false);
     expect(
       targetHasUnsharedAgents(
         [human, { userId: agentA.userId, membership: KnownMembership.Leave }],
-        [human, agentA]
+        [human, agentA],
+        MY_USER
       )
     ).toBe(true);
   });
@@ -150,14 +151,14 @@ describe('targetHasUnsharedAgents', () => {
     const writer = { userId: '@mindroom_writer:example.org', membership: KnownMembership.Join };
 
     // Shared router must not hide an unshared responding agent in the target room.
-    expect(targetHasUnsharedAgents([human, router], [human, router, coder])).toBe(true);
+    expect(targetHasUnsharedAgents([human, router], [human, router, coder], MY_USER)).toBe(true);
     // Router alone is not counted as a responding agent in the target room.
-    expect(targetHasUnsharedAgents([human], [human, router])).toBe(false);
-    expect(targetHasUnsharedAgents([human, router], [human, router])).toBe(false);
+    expect(targetHasUnsharedAgents([human], [human, router], MY_USER)).toBe(false);
+    expect(targetHasUnsharedAgents([human, router], [human, router], MY_USER)).toBe(false);
     // A shared actual responder suppresses the warning even when router is present.
-    expect(targetHasUnsharedAgents([human, router, coder], [human, router, coder, writer])).toBe(
-      false
-    );
+    expect(
+      targetHasUnsharedAgents([human, router, coder], [human, router, coder, writer], MY_USER)
+    ).toBe(false);
   });
 });
 

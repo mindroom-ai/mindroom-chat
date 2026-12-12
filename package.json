@@ -32,14 +32,14 @@
   },
   "dependencies": {
     "@basnijholt/particular-drift": "0.2.0",
-    "@capacitor/android": "9.0.0",
+    "@capacitor/android": "9.2.0",
     "@capacitor/app": "9.0.2",
     "@capacitor/app-launcher": "9.0.2",
     "@capacitor/browser": "9.0.2",
     "@capacitor/clipboard": "9.0.2",
-    "@capacitor/core": "9.0.0",
+    "@capacitor/core": "9.2.0",
     "@capacitor/haptics": "9.0.0",
-    "@capacitor/ios": "9.0.0",
+    "@capacitor/ios": "9.2.0",
     "@capacitor/keyboard": "9.0.0",
     "@capacitor/network": "9.0.2",
     "@capacitor/push-notifications": "9.0.2",
@@ -105,7 +105,7 @@
     "workbox-routing": "7.4.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "9.0.0",
+    "@capacitor/cli": "9.2.0",
     "@eslint/compat": "2.1.1",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.2",

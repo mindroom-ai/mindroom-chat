@@ -8,7 +8,7 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getEventReactions, getMemberDisplayName } from '../../matrix/room';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import {
   readQuestionAnswer,
   type InteractiveQuestion,
@@ -218,7 +218,7 @@ export function QuestionCard({
     !readOnly &&
     !!room &&
     isConfirmedMatrixEventId(eventId) &&
-    !isMindroomAgentUserIdForViewer(viewerId, viewerId);
+    !isTrustedMindroomAgent(viewerId, viewerId, room);
   usePauseAnimationWhenHidden(cardRef, !answer && canAnswer);
   const answererName =
     answer && answer.senderId !== viewerId

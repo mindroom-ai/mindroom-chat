@@ -17,6 +17,8 @@ import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protoco
 import { isRecord } from '../../lib/isRecord';
 import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
+import { subscribeAgentTrust } from '../protocol/agentTrustStore';
+import { isClientClosed } from './closeClient';
 import { getFinishingEdit } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
@@ -170,12 +172,18 @@ const countContext = (
   let pastRead = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (!event || event.getId() === threadId || isSilentScheduledEvent(event, room)) continue;
+    if (!event || event.getId() === threadId) continue;
+    const silent = isSilentScheduledEvent(event, room);
     const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);
-      if (edit && !isSilentScheduledEvent(edit, room) && edit.getTs() > readTs)
-        add(counts, finishedReplyActions(mx, room, event, edit));
+      if (edit && edit.getTs() > readTs) {
+        if (silent || isSilentScheduledEvent(edit, room)) {
+          // The server counts the finishing edit, not the streaming original or other edits.
+          if (isCountedEvent(event, userId) && edit.isEncrypted() && !edit.isRedacted())
+            counts.serverOnly += 1;
+        } else add(counts, finishedReplyActions(mx, room, event, edit));
+      }
     }
     // A reply started before readTs can finish after a later event (such as a provisional thread
     // summary notice or follow-up) was read, so keep scanning for streamed replies while stopping
@@ -185,11 +193,15 @@ const countContext = (
       continue;
     }
     if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
+    if (silent) {
+      // The wire marker can identify a silent event even without its decryption key.
+      if (event.isEncrypted()) counts.serverOnly += 1;
+      continue;
+    }
     const actions = mx.getPushActionsForEvent(event);
     add(counts, actions);
-    if (!actions?.notify && event.isEncrypted() && !event.isDecryptionFailure()) {
+    if (!actions?.notify && event.isEncrypted() && !event.isDecryptionFailure())
       counts.serverOnly += 1;
-    }
   }
   return counts;
 };
@@ -286,16 +298,24 @@ const recount = (mx: MatrixClient, room: Room): void => {
 export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const queued = new Set<string>();
   const schedule = (roomId: string | undefined) => {
-    if (!roomId || queued.has(roomId)) return;
+    if (!roomId || queued.has(roomId) || isClientClosed(mx)) return;
     queued.add(roomId);
     queueMicrotask(() => {
-      queued.delete(roomId);
+      if (!queued.delete(roomId) || isClientClosed(mx)) return;
       const room = mx.getRoom(roomId);
       if (room?.hasEncryptionStateEvent()) recount(mx, room);
     });
   };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
+  const unsubscribeTrust = subscribeAgentTrust((roomId) => {
+    if (roomId !== undefined) schedule(roomId);
+    else {
+      for (const room of mx.getRooms()) {
+        if (room.hasEncryptionStateEvent()) schedule(room.roomId);
+      }
+    }
+  }, mx);
 
   // An event can reach its thread after the sync announced it, so a timeline change counts too.
   mx.on(ClientEvent.Event, onEvent);
@@ -304,6 +324,8 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   mx.on(RoomEvent.Redaction, onRoomChange);
   mx.on(RoomEvent.Receipt, onRoomChange);
   return () => {
+    unsubscribeTrust();
+    queued.clear();
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onEvent);
     mx.removeListener(RoomEvent.Timeline, onEvent);

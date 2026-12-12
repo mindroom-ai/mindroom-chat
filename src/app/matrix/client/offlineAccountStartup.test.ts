@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { RustCrypto } from 'matrix-js-sdk/lib/rust-crypto/rust-crypto';
 import { getSessionRustCryptoStorePrefix } from '../session/sessions';
 import { initClient } from '../../account/lifecycle/initMatrix';
+import { markClientClosed } from './closeClient';
 
 describe('offline account startup with a pending room key bundle', () => {
   it.each(['success', 'offline'])(
@@ -96,6 +97,7 @@ describe('offline account startup with a pending room key bundle', () => {
         const client = await startup;
         await Promise.allSettled(bundleTasks);
         await client.getCrypto()?.checkKeyBackupAndEnable();
+        markClientClosed(client);
         client.stopClient();
         await client.store.destroy();
         vi.unstubAllGlobals();

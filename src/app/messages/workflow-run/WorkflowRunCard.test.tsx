@@ -271,7 +271,7 @@ describe('WorkflowRunCard', () => {
 
     render(
       <MatrixClientProvider value={mx}>
-        <WorkflowRunCard card={makeCard()} roomId={ROOM_ID} threadId={THREAD_ID} />
+        <WorkflowRunCard card={makeCard()} roomId={ROOM_ID} threadId={THREAD_ID} sender={AGENT} />
       </MatrixClientProvider>
     );
 
@@ -299,6 +299,7 @@ describe('WorkflowRunCard', () => {
           })}
           roomId={ROOM_ID}
           threadId={THREAD_ID}
+          sender={AGENT}
         />
       </MatrixClientProvider>
     );
@@ -321,6 +322,7 @@ describe('WorkflowRunCard', () => {
           card={makeCard({ status: 'completed', endedAt: 1795389800, attempt: 2 })}
           roomId={ROOM_ID}
           threadId={THREAD_ID}
+          sender={AGENT}
         />
       </MatrixClientProvider>
     );
@@ -333,6 +335,7 @@ describe('WorkflowRunCard', () => {
           card={makeCard({ status: 'interrupted', endedAt: 1795389800 })}
           roomId={ROOM_ID}
           threadId={THREAD_ID}
+          sender={AGENT}
         />
       </MatrixClientProvider>
     );

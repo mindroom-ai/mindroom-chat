@@ -1,3 +1,4 @@
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
   EventType,
   RelationType,
@@ -64,7 +65,18 @@ const event = (
   }) as unknown as MatrixEvent;
 
 const room = (roomId: string, spec: RoomSpec = {}) => {
-  const { agents = [], messages = [], threads = {}, members = {}, state = {}, count = 3 } = spec;
+  const {
+    agents = [],
+    messages = [],
+    threads = {},
+    members: suppliedMembers = {},
+    state = {},
+    count = 3,
+  } = spec;
+  const members: NonNullable<RoomSpec['members']> = Object.assign(
+    Object.fromEntries(agents.map((id) => [id, 'join'])),
+    suppliedMembers
+  );
   const toEvents = (entries: MessageSpec[]) =>
     entries.map((e) =>
       Array.isArray(e) ? event(e[0], e[1]) : event(e.sender, e.ts, e.title ? TITLE : {}, e)
@@ -88,7 +100,7 @@ const room = (roomId: string, spec: RoomSpec = {}) => {
       const known = members[userId];
       if (!known) return null;
       return typeof known === 'string'
-        ? { membership: known }
+        ? { membership: known, getMxcAvatarUrl: () => null }
         : { ...known, getMxcAvatarUrl: () => null };
     },
     getMembers: () =>
@@ -117,6 +129,7 @@ const room = (roomId: string, spec: RoomSpec = {}) => {
 
 const client = (rooms: Room[], direct: unknown = {}) =>
   ({
+    getUserId: () => ME,
     getRoom: (roomId: string) => rooms.find((r) => r.roomId === roomId) ?? null,
     getAccountData: () => ({ getContent: () => direct }),
   }) as unknown as MatrixClient;
@@ -145,6 +158,16 @@ const thread = (
 const ids = (rooms: Room[]) => rooms.map((r) => r.roomId);
 
 describe('readHomeAgents', () => {
+  it('lists an authenticated custom agent without any published server or shared room', () => {
+    const custom = '@helper:example.org';
+    setKnownMindroomAgents(ME, new Set([custom, '@foreign:elsewhere.org']));
+    try {
+      expect(readHomeAgents(client([]), [], []).map((agent) => agent.userId)).toEqual([custom]);
+    } finally {
+      setKnownMindroomAgents(ME, new Set());
+    }
+  });
+
   it('ranks agents and rooms by own answers, excluding router and non-answer events', () => {
     const rooms = [
       room('!lobby', {
@@ -228,7 +251,7 @@ describe('readHomeAgents', () => {
 
   it('selects valid 1:1 DMs, preferring most recently answered joined DM over invites and ignoring stale/multi-member rooms', () => {
     const GUEST = '@guest:example.org';
-    const stale = room('!stale', { agents: [HELPER], count: 2 });
+    const stale = room('!stale', { agents: [HELPER], members: { [HELPER]: 'leave' }, count: 2 });
     const rooms = [
       room('!lobby', { agents: [HELPER, SCOUT], messages: [[HELPER, 100]] }),
       room('!group', { members: { [HELPER]: 'join' }, count: 4 }),
@@ -268,7 +291,7 @@ describe('readHomeAgents', () => {
       lastUsedTs: 0,
     });
     // Strict 1:1 checks: stale state-only room and known 3rd join/invite member are rejected.
-    expect(canAskIn(stale, HELPER)).toBe(true);
+    expect(canAskIn(stale, HELPER)).toBe(false);
     expect(isDirectRoomWith(stale, HELPER)).toBe(false);
     const dmWith = (membership: string) =>
       room('!3rd', { members: { [HELPER]: 'join', [GUEST]: membership }, count: 2 });

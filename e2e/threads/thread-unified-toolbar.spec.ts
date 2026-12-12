@@ -15,6 +15,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { mockEmptyRoomTriggers } from '../helpers/emptyRoomTriggers';
 import {
   joinRoom,
   matrixFetch,
@@ -171,6 +172,7 @@ const openRoom = async (page: Page, cleanupEligible = false) => {
     'supplies'
   );
   await setFixtureTime(page, now, timestamps);
+  if (cleanupEligible) await mockEmptyRoomTriggers(page, reader.userId, now);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   const overview = page.locator('[data-room-thread-overview]');
@@ -615,6 +617,40 @@ test('Filters stays glassy and the layout pill stays legible in dark mode', asyn
   await expect(compact.locator(`[data-thread-root-id="${done}"]`)).toBeVisible();
   await expect(filters).not.toHaveCSS('backdrop-filter', 'none');
   await shot(page, 'dark-visibility-popover', true);
+});
+
+test('Compact toolbar fits one row with navigation and members beside the room', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await seedSettings(page, { isPeopleDrawer: true });
+  const { toolbar } = await openRoom(page);
+  await expect(page.getByTestId('resizable-page-nav')).toBeVisible();
+  await expect(page.getByTestId('resizable-members-panel')).toBeVisible();
+  await expect(toolbar.getByText('Agents only', { exact: true })).toBeVisible();
+
+  const search = toolbar.getByRole('button', { name: 'Search threads', exact: true });
+  const geometry = () =>
+    toolbar.evaluate((bar) => {
+      const { height, top } = bar.getBoundingClientRect();
+      const searchBox = bar.querySelector('[data-search-toggle]')!.getBoundingClientRect();
+      return {
+        oneRow: height === searchBox.height && top === searchBox.top,
+        searchWrapped: searchBox.top - top >= searchBox.height,
+        overflows: bar.scrollWidth > bar.clientWidth,
+      };
+    });
+  const collapsed = { oneRow: true, searchWrapped: false, overflows: false };
+  await expect(search).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(geometry).toEqual(collapsed);
+
+  await search.click();
+  const input = toolbar.getByRole('textbox', { name: 'Search threads', exact: true });
+  await expect(input).toBeFocused();
+  await expect.poll(geometry).toEqual({ oneRow: false, searchWrapped: true, overflows: false });
+  await input.press('Escape');
+  await expect(search).toBeFocused();
+  await expect.poll(geometry).toEqual(collapsed);
 });
 
 test('Compact List keeps collapsed Search on one row with counted and saved filters', async ({

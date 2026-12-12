@@ -55,7 +55,7 @@ export const splitHomeDirectSections = (
   const primaryAgentDmByUserId = new Map<string, { room: Room; lastActiveTs: number }>();
 
   for (const room of directRooms) {
-    const partnerId = getOneToOneAgentPartnerId(room, homeAgentIds, mDirect);
+    const partnerId = getOneToOneAgentPartnerId(room, mDirect);
     if (!partnerId) continue;
     const lastActiveTs = room.getLastActiveTimestamp?.() ?? 0;
     const existing = primaryAgentDmByUserId.get(partnerId);

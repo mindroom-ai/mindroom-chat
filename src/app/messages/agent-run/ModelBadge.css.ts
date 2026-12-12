@@ -90,3 +90,14 @@ export const Label = style({
   overflowWrap: 'anywhere',
   textAlign: 'center',
 });
+
+/** Beside the sender, keep the same touch height but only one line of model text. */
+export const InlineBadge = style([
+  Badge,
+  { minInlineSize: 0, maxInlineSize: toRem(120), alignItems: 'center' },
+]);
+
+export const InlineLabel = style([
+  Label,
+  { display: 'block', maxInlineSize: '100%', whiteSpace: 'nowrap', textOverflow: 'ellipsis' },
+]);

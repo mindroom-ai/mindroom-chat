@@ -74,10 +74,11 @@ function QuickReactionItems({
       : (('label' in emoji ? emoji.label : emojiData?.getEmojiByUnicode(key)?.label) ?? key);
     const activeKey = toolbar ? ownReactionKey(relations, key, client.getUserId()) : undefined;
     const onSelect = () => onReaction(activeKey ?? key, custom ? emoji.shortcode : undefined);
+    // Use original media: Tuwunel's default thumbnails flatten animated emoji.
     const glyph = custom ? (
       <AuthenticatedImage
         client={client}
-        src={mxcUrlToHttp(client, key, authenticatedMedia, 64, 64, 'scale') ?? key}
+        src={mxcUrlToHttp(client, key, authenticatedMedia) ?? key}
         loading="lazy"
         alt={label}
         className={css.MessageQuickReactionImage}

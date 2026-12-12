@@ -1,6 +1,7 @@
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { createStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { homeExpandedDirectSectionsStorageKey } from '../../preferences/accountStorageKeys';
 import type { RoomToUnread } from '../../matrix/types/room';
 import {
@@ -86,6 +87,7 @@ const makeRoom = ({
               getStateKey: () => ev.stateKey,
               getSender: () => ev.sender,
               getContent: () => ev.content,
+              getWireContent: () => ev.content,
               isRedacted: () => false,
             })),
         }
@@ -106,7 +108,9 @@ const makeHomeAgent = (
 });
 
 describe('homeDirectSections', () => {
+  beforeEach(() => setKnownMindroomAgents(ME, new Set([CUSTOM_AGENT])));
   afterEach(() => {
+    setKnownMindroomAgents(ME, new Set());
     vi.unstubAllGlobals();
     clearExpandedHomeDirectSectionsStore(ME);
     clearExpandedHomeDirectSectionsStore(LIAM);
@@ -162,17 +166,15 @@ describe('homeDirectSections', () => {
       partnerId: DEV_AGENT,
     });
 
-    const homeAgentIds = new Set([CUSTOM_AGENT]);
-
-    expect(getOneToOneAgentPartnerId(humanDm, homeAgentIds)).toBeUndefined();
-    expect(getOneToOneAgentPartnerId(invitedHumanDm, homeAgentIds)).toBeUndefined();
-    expect(getOneToOneAgentPartnerId(agentDm, homeAgentIds)).toBe(DEV_AGENT);
-    expect(getOneToOneAgentPartnerId(invitedAgentDm, homeAgentIds)).toBe(RESEARCHER);
-    expect(getOneToOneAgentPartnerId(customAgentDm, homeAgentIds)).toBe(CUSTOM_AGENT);
-    expect(getOneToOneAgentPartnerId(groupDmWithAgent, homeAgentIds)).toBeUndefined();
-    expect(getOneToOneAgentPartnerId(groupDmWithInvitedAgent, homeAgentIds)).toBeUndefined();
-    expect(getOneToOneAgentPartnerId(selfDm, homeAgentIds)).toBeUndefined();
-    expect(getOneToOneAgentPartnerId(selfDmWithStalePartner, homeAgentIds)).toBeUndefined();
+    expect(getOneToOneAgentPartnerId(humanDm)).toBeUndefined();
+    expect(getOneToOneAgentPartnerId(invitedHumanDm)).toBeUndefined();
+    expect(getOneToOneAgentPartnerId(agentDm)).toBe(DEV_AGENT);
+    expect(getOneToOneAgentPartnerId(invitedAgentDm)).toBe(RESEARCHER);
+    expect(getOneToOneAgentPartnerId(customAgentDm)).toBe(CUSTOM_AGENT);
+    expect(getOneToOneAgentPartnerId(groupDmWithAgent)).toBeUndefined();
+    expect(getOneToOneAgentPartnerId(groupDmWithInvitedAgent)).toBeUndefined();
+    expect(getOneToOneAgentPartnerId(selfDm)).toBeUndefined();
+    expect(getOneToOneAgentPartnerId(selfDmWithStalePartner)).toBeUndefined();
   });
 
   it('merges useHomeAgents with unlisted 1:1 agent DMs and ranks live DMs ahead of room-only agents', () => {

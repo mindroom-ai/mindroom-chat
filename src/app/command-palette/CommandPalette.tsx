@@ -192,6 +192,7 @@ const buildStartChatSection = (
       id: `start-chat:${person.userId}`,
       kind: 'start-chat',
       userId: person.userId,
+      isAgent: person.isAgent,
       displayName: person.displayName,
       avatarUrl: person.avatarUrl,
     },

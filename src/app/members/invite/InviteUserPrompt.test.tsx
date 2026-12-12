@@ -1,16 +1,28 @@
+import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
+import { DiscoverableMindroomAgentsFeature } from '../../computer/useDiscoverableMindroomAgents';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Avatar, Text } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RoomEvent, RoomMemberEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  RoomEvent,
+  RoomMemberEvent,
+  RoomStateEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 
 import { ClientSessions } from '../../computer/clientSessions';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from '../../matrix/protocol/routerBinding';
 import {
   userDirectoryCacheAtom,
   type ServerUserDirectoryUser,
@@ -108,6 +120,7 @@ type MockMatrixClient = Pick<
   MatrixClient,
   | 'baseUrl'
   | 'getUserId'
+  | 'getAccessToken'
   | 'getSafeUserId'
   | 'getHomeserverUrl'
   | 'mxcUrlToHttp'
@@ -182,6 +195,7 @@ const makeMx = (getRoom: (roomId: string) => Room | null) => {
   const client: MockMatrixClient & { emit: typeof emit } = {
     baseUrl: 'https://example.org',
     getUserId: () => '@me:example.org',
+    getAccessToken: () => 'test',
     getSafeUserId: vi.fn(() => '@me:example.org'),
     getHomeserverUrl: vi.fn(() => 'https://example.org'),
     mxcUrlToHttp: vi.fn((mxcUrl: string) => `https://example.org/media/${mxcUrl}`),
@@ -216,8 +230,10 @@ const makeMx = (getRoom: (roomId: string) => Room | null) => {
 };
 
 const makeRoom = (mx: MockMatrixClient, options: RoomOptions = {}) => {
+  const roomId = '!room:example.org';
   const state = {
     members: [...(options.members ?? [])] as MockMember[],
+    trustEvents: [] as MatrixEvent[],
     membersLoaded: options.membersLoaded ?? true,
     powerLevels: options.powerLevels ?? defaultPowerLevels(),
     joinedCount: options.joinedCount ?? 2,
@@ -229,7 +245,13 @@ const makeRoom = (mx: MockMatrixClient, options: RoomOptions = {}) => {
     : undefined;
   const roomListeners = new Map<string, Set<EventListener>>();
   return {
-    roomId: '!room:example.org',
+    roomId,
+    myUserId: mx.getSafeUserId(),
+    currentState: {
+      roomId,
+      getStateEvents: (type: string) =>
+        state.trustEvents.filter((event) => event.getType() === type),
+    },
     name: options.name ?? 'Design Review',
     client: mx,
     state,
@@ -294,6 +316,9 @@ const renderPrompt = (options: RenderOptions = {}) => {
   store.set(userDirectoryCacheAtom, options.cache ?? readyCache());
   const requestClose = options.requestClose ?? vi.fn();
   const queryClient = new QueryClient();
+  const disposeTrust = options.config
+    ? registerTrustClient(mx as unknown as MatrixClient)
+    : undefined;
 
   let renderer: ReactTestRenderer;
   act(() => {
@@ -303,6 +328,7 @@ const renderPrompt = (options: RenderOptions = {}) => {
           <ScreenSizeProvider value={options.screenSize ?? ScreenSize.Desktop}>
             <MatrixClientProvider value={mx as unknown as MatrixClient}>
               <ClientConfigProvider value={options.config ?? {}}>
+                {options.config && <DiscoverableMindroomAgentsFeature />}
                 <InviteUserPrompt room={room as unknown as Room} requestClose={requestClose} />
               </ClientConfigProvider>
             </MatrixClientProvider>
@@ -326,6 +352,13 @@ const renderPrompt = (options: RenderOptions = {}) => {
     );
   });
 
+  if (disposeTrust) {
+    const unmount = renderer!.unmount.bind(renderer!);
+    renderer!.unmount = () => {
+      unmount();
+      disposeTrust();
+    };
+  }
   return { renderer: renderer!, mx, room, store, requestClose };
 };
 
@@ -518,6 +551,7 @@ describe('evaluateRoomModeratorGrant & grantRoomModeratorRights', () => {
       roomId: '!r:example.org',
       isSpaceRoom: () => false,
       getVersion: () => '11',
+      getMember: () => null,
       getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
     } as unknown as Room;
 
@@ -549,6 +583,7 @@ describe('evaluateRoomModeratorGrant & grantRoomModeratorRights', () => {
       roomId: '!r:example.org',
       isSpaceRoom: () => false,
       getVersion: () => '11',
+      getMember: () => null,
       getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
     } as unknown as Room;
 
@@ -680,7 +715,7 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     expect(extractText(getRows(renderer)[0]!)).toContain('Alpha Agent');
   });
 
-  it('classifies a custom-named agent in browse and search without granting moderator rights', async () => {
+  it('classifies a departed discovery agent in browse and search and grants the role on re-invite', async () => {
     const helper = '@helper:example.org';
     const coder = '@mindroom_coder:example.org';
     const maya = '@maya:example.org';
@@ -689,6 +724,7 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     );
     const { renderer, mx, room } = renderPrompt({
       config: { mindroom: { computers: { apiUrl: 'https://deployment.example.org' } } },
+      members: [{ userId: helper, membership: 'leave' }],
       cache: readyCache([
         { userId: helper, displayName: 'Team Helper' },
         { userId: coder, displayName: 'Team Coder' },
@@ -729,8 +765,109 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     expect(getModeratorSwitch(renderer).props['aria-checked']).toBe(true);
     await clickAsync(getRowAction(getRowByText(renderer, helper)));
     expect(mx.invite).toHaveBeenCalledWith(room.roomId, helper, undefined);
-    expect(mx.sendStateEvent).not.toHaveBeenCalled();
+    expect(mx.sendStateEvent).toHaveBeenCalledWith(
+      room.roomId,
+      'm.room.power_levels',
+      expect.objectContaining({ users: expect.objectContaining({ [helper]: 50 }) }),
+      ''
+    );
     act(() => renderer.unmount());
+  });
+
+  it('grants the moderator role when re-inviting a departed prefixed agent', async () => {
+    const coder = '@mindroom_coder:example.org';
+    const { renderer, mx, room } = renderPrompt({
+      cache: readyCache([{ userId: coder, displayName: 'Coder' }]),
+      members: [{ userId: coder, membership: 'leave' }],
+    });
+    try {
+      expect(getModeratorSwitch(renderer).props['aria-checked']).toBe(true);
+      await clickAsync(getRowAction(getRowByText(renderer, coder)));
+      expect(mx.invite).toHaveBeenCalledWith(room.roomId, coder, undefined);
+      expect(mx.sendStateEvent).toHaveBeenCalledWith(
+        room.roomId,
+        'm.room.power_levels',
+        expect.objectContaining({ users: expect.objectContaining({ [coder]: 50 }) }),
+        ''
+      );
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
+  it('updates browse and search filters on anchored trust and grants moderator after the invite syncs', async () => {
+    const helper = '@helper:example.org';
+    const router = '@mindroom_router:example.org';
+    const { renderer, mx, room } = renderPrompt({
+      config: {},
+      cache: readyCache([{ userId: helper, displayName: 'Team Helper' }]),
+    });
+    const state = { room_id: room.roomId, state_key: '', sender: router };
+    const setRoster = (accounts: string[]) => {
+      const roster = new MatrixEvent({
+        ...state,
+        state_key: router,
+        type: MINDROOM_ACCOUNTS_STATE_EVENT,
+        content: { accounts },
+      });
+      room.state.trustEvents = [
+        new MatrixEvent({
+          ...state,
+          type: 'm.room.power_levels',
+          content: { users: { [router]: 100 } },
+        }),
+        new MatrixEvent({
+          ...state,
+          type: MINDROOM_ROUTER_STATE_EVENT,
+          content: { user_id: router },
+        }),
+        roster,
+      ];
+      act(() => mx.emit(RoomStateEvent.Events, roster, room.currentState));
+    };
+    const agentBadge = () =>
+      getRowByText(renderer, helper).findAllByProps({ className: 'InviteAgentTag' });
+
+    try {
+      expect(room.getMember(helper)).toBeNull();
+      setRoster([helper]);
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      click(getButtonByText(renderer, 'Agents'));
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      click(getButtonByText(renderer, 'People'));
+      expect(getRows(renderer)).toHaveLength(0);
+      typeSearch(renderer, 'Team Helper');
+      click(getButtonByText(renderer, 'Agents'));
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      setRoster([]);
+      expect(getRows(renderer)).toHaveLength(0);
+      typeSearch(renderer, '');
+      expect(getRows(renderer)).toHaveLength(0);
+      setRoster([helper]);
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      setRoster([]);
+      click(getButtonByText(renderer, 'People'));
+      expect(agentBadge()).toEqual([]);
+
+      setRoster([helper]);
+      click(getButtonByText(renderer, 'Agents'));
+      vi.mocked(mx.invite).mockImplementationOnce(async () => {
+        emitMembership(mx, room, helper, 'invite');
+        return {};
+      });
+      expect(getModeratorSwitch(renderer).props['aria-checked']).toBe(true);
+      await clickAsync(getRowAction(getRowByText(renderer, helper)));
+      expect(mx.invite).toHaveBeenCalledWith(room.roomId, helper, undefined);
+      expect(room.getMember(helper)?.membership).toBe('invite');
+      expect(mx.sendStateEvent).toHaveBeenCalledWith(
+        room.roomId,
+        'm.room.power_levels',
+        expect.objectContaining({ users: expect.objectContaining({ [helper]: 50 }) }),
+        ''
+      );
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('offers discoverable agents missing from the Matrix directory in browse and search', async () => {

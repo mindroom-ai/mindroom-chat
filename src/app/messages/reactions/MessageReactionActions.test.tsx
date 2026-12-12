@@ -3,6 +3,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ImageUsage } from '../../emoji/custom/types';
 import { ImagePack } from '../../emoji/custom/ImagePack';
+import { AuthenticatedImage } from '../../avatars/AuthenticatedImage';
+import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { MessageQuickReactions, MessageToolbarQuickReactions } from './MessageReactionActions';
 
@@ -11,15 +13,14 @@ const mx = vi.hoisted(() => ({
   getAccountData: vi.fn(),
   getUserId: () => '@alice:example.org',
   getHomeserverUrl: () => 'https://example.org',
-  mxcUrlToHttp: vi.fn(
-    () =>
-      'https://example.org/_matrix/client/v1/media/thumbnail/example.org/parrot?width=64&height=64&method=scale'
-  ),
+  getAccessToken: () => 'test-token',
+  mxcUrlToHttp: () => parrotDownload,
   on: vi.fn(),
   off: vi.fn(),
   removeListener: vi.fn(),
 }));
 
+vi.mock('../../matrix/mediaUrl', { spy: true });
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../../emoji/useImagePacks', () => imagePacks);
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
@@ -38,6 +39,7 @@ vi.mock('./ReactionViewer', () => ({ ReactionsDialog: () => null }));
 let renderer: ReactTestRenderer | undefined;
 
 const parrotMxc = 'mxc://example.org/parrot';
+const parrotDownload = 'https://example.org/_matrix/client/v1/media/download/example.org/parrot';
 const parrotPack = new ImagePack(
   '@alice:example.org',
   { images: { 'party-parrot': { url: parrotMxc } } },
@@ -51,7 +53,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('shows a lazy thumbnail for a recent custom emoji and reacts with its mxc URL', async () => {
+it('lazy-loads the original custom emoji to preserve animation and reacts with its mxc URL', async () => {
   mx.getAccountData.mockReturnValue(
     new MatrixEvent({
       type: 'io.element.recent_emoji',
@@ -78,24 +80,52 @@ it('shows a lazy thumbnail for a recent custom emoji and reacts with its mxc URL
   const image = custom!.findByType('img');
   expect(image.props.alt).toBe('party-parrot');
   expect(image.props.loading).toBe('lazy');
-  expect(image.props.src).toBe(
-    'https://example.org/_matrix/client/v1/media/thumbnail/example.org/parrot?width=64&height=64&method=scale'
-  );
-  // Request an authenticated thumbnail, not an authenticated full-size download.
-  expect(mx.mxcUrlToHttp).toHaveBeenCalledWith(
-    parrotMxc,
-    64,
-    64,
-    'scale',
-    undefined,
-    undefined,
-    true
-  );
+  expect(image.props.src).toBe(parrotDownload);
+  expect(mxcUrlToHttp).toHaveBeenCalledExactlyOnceWith(mx, parrotMxc, true);
   expect(unicode!.findAllByProps({ children: '😀' })).not.toHaveLength(0);
 
   await act(() => custom!.props.onClick());
 
   expect(onReaction).toHaveBeenCalledWith(parrotMxc, 'party-parrot');
+});
+
+it('does not fetch custom media when the narrow toolbar hides the quick reactions', async () => {
+  mx.getAccountData.mockReturnValue(
+    new MatrixEvent({ type: 'io.element.recent_emoji', content: { recent_emoji: [[parrotMxc, 5]] } })
+  );
+  imagePacks.useRelevantImagePacks.mockReturnValue([parrotPack]);
+  // Without a controlling service worker, an eager authenticated image fetches in the renderer.
+  vi.stubGlobal('navigator', { serviceWorker: {} });
+  const fetchMedia = vi.fn(async () => new Response(null, { status: 404 }));
+  vi.stubGlobal('fetch', fetchMedia);
+  const observe = vi.fn();
+  let report!: (entries: Pick<IntersectionObserverEntry, 'isIntersecting'>[]) => void;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: typeof report) {
+        report = callback;
+      }
+      observe = observe;
+      disconnect() {}
+    }
+  );
+  const rowRef = { current: { getBoundingClientRect: () => ({ width: 419 }) } as HTMLElement };
+  const strip = { closest: () => ({ parentElement: {} }) };
+  const sentinel = {};
+  await act(async () => {
+    renderer = create(
+      <MessageToolbarQuickReactions rowRef={rowRef} imagePackRooms={[]} onReaction={vi.fn()} />,
+      { createNodeMock: ({ type }) => (type === 'div' ? strip : sentinel) }
+    );
+  });
+
+  expect(renderer!.root.findByType('div').props.hidden).toBe(true);
+  expect(renderer!.root.findByType(AuthenticatedImage).props.loading).toBe('lazy');
+  expect(observe).toHaveBeenCalledExactlyOnceWith(sentinel);
+  act(() => report([{ isIntersecting: false }]));
+  expect(renderer!.root.findAllByType('img')).toHaveLength(0);
+  expect(fetchMedia).not.toHaveBeenCalled();
 });
 
 it('appends an Add Reaction button to the quick-reaction strip when onAddReaction is provided', async () => {

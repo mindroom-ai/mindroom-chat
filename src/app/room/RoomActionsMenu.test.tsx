@@ -152,6 +152,7 @@ vi.unmock('../ui/glass/GlassPrimitives');
 
 const room = {
   roomId: '!room:example.org',
+  myUserId: '@me:example.org',
   name: 'Orchard',
   isSpaceRoom: () => false,
   client: { getRoom: (roomId: string) => state.rooms[roomId] ?? null },
@@ -411,6 +412,7 @@ describe('the shared room actions', () => {
   it('offers MindRoom Settings right after Room Settings only for non-space rooms with an agent', () => {
     const agentRoom = {
       roomId: '!other:example.org',
+      myUserId: '@me:example.org',
       name: 'Workshop',
       isSpaceRoom: () => false,
       getMembers: () => [{ userId: '@mindroom_helper:example.org', membership: 'join' }],
@@ -471,6 +473,7 @@ describe('the shared room actions', () => {
     const loadMembersIfNeeded = vi.fn(() => new Promise<boolean>((r) => (resolveLoad = r)));
     const lazyRoom = {
       roomId: '!lazy:example.org',
+      myUserId: '@me:example.org',
       isSpaceRoom: () => false,
       currentState: {},
       membersLoaded: () => loaded,
@@ -498,6 +501,7 @@ describe('the shared room actions', () => {
     const earlyLoad = vi.fn(() => new Promise<boolean>((r) => (resolveEarly = r)));
     const earlyRoom = {
       roomId: '!early-close:example.org',
+      myUserId: '@me:example.org',
       isSpaceRoom: () => false,
       currentState: {},
       membersLoaded: () => earlyLoaded,
@@ -530,6 +534,7 @@ describe('the shared room actions', () => {
       const skipLoad = vi.fn(() => Promise.resolve(true));
       const candidate = {
         roomId: id,
+        myUserId: '@me:example.org',
         isSpaceRoom: () => isSpace,
         membersLoaded: () => membersLoaded,
         getMembers: () => [...initial],

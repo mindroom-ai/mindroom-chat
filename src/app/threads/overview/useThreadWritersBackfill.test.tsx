@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { act, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { Activity } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb } from '../../event-store/cache/db';
 import { putLegacyRows } from '../../event-store/cache/db/__tests__/legacyRows';
@@ -9,8 +10,15 @@ import {
   loadLatestCachedThreadEventsBatch,
   saveThreadEventsToCache,
 } from '../../event-store/cache/eventRepository';
-import { getThreadWriters } from '../../event-store/threads/threadWriters';
+import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
+import {
+  collectThreadWriterIds,
+  getThreadWriters,
+  recordThreadWriters,
+  useThreadWriters,
+} from '../../event-store/threads/threadWriters';
 import { afterNextPaint } from '../../lib/nextPaint';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
 import { registerNavigationMotion } from '../../navigation/motionState';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -28,10 +36,10 @@ vi.mock('../../event-store/cache/eventRepository', async (original) => {
 });
 vi.mock('../../event-store/engine', async (original) => {
   const engine = await original<typeof import('../../event-store/engine')>();
-  const scheduler = engine.createBackfillScheduler();
   return { ...engine, useSyncEngine: () => ({ scheduler }) };
 });
 
+const scheduler = createBackfillScheduler();
 const read = vi.mocked(loadLatestCachedThreadEventsBatch);
 const sessionId = 'writers-session';
 const roomId = '!room:example.org';
@@ -58,6 +66,7 @@ const message = (event_id: string, sender: string, origin_server_ts: number) => 
   event_id,
   sender,
   origin_server_ts,
+  unsigned: {},
   content: { msgtype: 'm.text', body: 'Hello' },
 });
 const replies = [message('$middle-reply', middleId, 2), message('$latest-reply', ownId, 3)].map(
@@ -65,6 +74,14 @@ const replies = [message('$middle-reply', middleId, 2), message('$latest-reply',
     ...event,
     content: { ...event.content, 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } },
   })
+);
+const repliesWithWake = replies.map((reply) =>
+  reply.sender === middleId
+    ? {
+        ...reply,
+        content: { ...reply.content, 'io.mindroom.silent_scheduled': true },
+      }
+    : reply
 );
 
 // Let both the scheduled start and any IndexedDB read it initiated complete.
@@ -89,10 +106,133 @@ const expectWriters = async (room: Room) => {
 };
 
 afterEach(async () => {
+  cleanup();
+  setKnownMindroomAgents(ownId, new Set());
   read.mockReset();
   vi.restoreAllMocks();
   vi.useRealTimers();
   await deleteCacheStoreDb(sessionId);
+});
+
+it.each(['IndexedDB', '/relations'])(
+  'rebuilds completed People writers from %s on trust grant and revocation',
+  async (source) => {
+    const options = optionsFor([rootId]);
+    const { room, mx } = options;
+    options.fetchMissing = source === '/relations';
+    const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: repliesWithWake });
+    if (options.fetchMissing) {
+      room.addKnownEvent(new MatrixEvent(message(rootId, ownId, 1)));
+      options.onApplyThreadRelations = ({ rootId, events, relationSnapshotComplete }) => {
+        recordThreadWriters(
+          room,
+          rootId,
+          collectThreadWriterIds(events, rootId, room),
+          relationSnapshotComplete === true
+        );
+      };
+    } else {
+      await saveThreadEventsToCache(sessionId, roomId, rootId, repliesWithWake);
+    }
+    renderHook(() => useThreadWritersBackfill(options));
+    const first = renderHook(() => useThreadWriters(room));
+    const second = renderHook(() => useThreadWriters(room));
+    const expectComplete = (senderIds: string[]) =>
+      waitFor(() => {
+        expect(first.result.current.get(rootId)).toEqual({ senderIds, complete: true });
+        expect(second.result.current).toBe(first.result.current);
+      });
+    await expectComplete([ownId, middleId]);
+
+    act(() => setKnownMindroomAgents(ownId, new Set([middleId])));
+    expect(first.result.current.size).toBe(0);
+    expect(second.result.current.size).toBe(0);
+    await expectComplete([ownId]);
+
+    act(() => setKnownMindroomAgents(ownId, new Set()));
+    await expectComplete([ownId, middleId]);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(relations).toHaveBeenCalledTimes(options.fetchMissing ? 3 : 0);
+  }
+);
+
+it('does not reuse or apply a /relations request started under old trust', async () => {
+  const options = { ...optionsFor([rootId]), fetchMissing: true };
+  const { room, mx, onApplyThreadRelations } = options;
+  room.addKnownEvent(new MatrixEvent(message(rootId, ownId, 1)));
+  let finishOld!: (page: Awaited<ReturnType<typeof mx.fetchRelations>>) => void;
+  const old = new Promise<Awaited<ReturnType<typeof mx.fetchRelations>>>((resolve) => {
+    finishOld = resolve;
+  });
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockReturnValueOnce(old)
+    .mockResolvedValue({ chunk: repliesWithWake });
+  renderHook(() => useThreadWritersBackfill(options));
+  await vi.waitFor(() => expect(relations).toHaveBeenCalledOnce());
+
+  act(() => setKnownMindroomAgents(ownId, new Set([middleId])));
+  await vi.waitFor(() => expect(onApplyThreadRelations).toHaveBeenCalledOnce());
+  expect(relations).toHaveBeenCalledTimes(2);
+  expect(relations.mock.calls[0]?.[4]?.abortSignal?.aborted).toBe(true);
+  await act(async () => finishOld({ chunk: [] }));
+  expect(onApplyThreadRelations).toHaveBeenCalledOnce();
+});
+
+it('retries a queued writer backfill when Compact is hidden and revealed', async () => {
+  const runningIds = ['$running-1', '$running-2'];
+  const ids = [...runningIds, rootId];
+  const options = { ...optionsFor(ids), fetchMissing: true };
+  const { room, mx } = options;
+  ids.forEach((id) => room.addKnownEvent(new MatrixEvent(message(id, ownId, 1))));
+  options.onApplyThreadRelations = ({ rootId, events, relationSnapshotComplete }) => {
+    recordThreadWriters(
+      room,
+      rootId,
+      collectThreadWriterIds(events, rootId, room),
+      relationSnapshotComplete === true
+    );
+  };
+  let finishInFlight!: (page: Awaited<ReturnType<typeof mx.fetchRelations>>) => void;
+  const inFlight = new Promise<Awaited<ReturnType<typeof mx.fetchRelations>>>((resolve) => {
+    finishInFlight = resolve;
+  });
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockReturnValueOnce(inFlight)
+    .mockReturnValueOnce(inFlight)
+    .mockImplementation(async (_roomId, id) => ({ chunk: id === rootId ? replies : [] }));
+  function Backfill() {
+    useThreadWritersBackfill(options);
+    return null;
+  }
+  const tree = (mode: 'visible' | 'hidden') => (
+    <Activity mode={mode}>
+      <Backfill />
+    </Activity>
+  );
+  const view = render(tree('visible'));
+  const queuedJob = () => scheduler.pendingJobs().find((job) => job.threadId === rootId);
+  try {
+    await waitFor(() => {
+      expect(queuedJob()).toBeDefined();
+      expect(relations.mock.calls.map(([, id]) => id)).toEqual(runningIds);
+    });
+    const queued = queuedJob();
+    view.rerender(tree('hidden'));
+    expect(queued?.signal.aborted).toBe(true);
+    expect(queuedJob()).toBeUndefined();
+
+    // Reveal before the cancelled requests' promise handlers can run.
+    view.rerender(tree('visible'));
+    const retry = queuedJob();
+    await expect(queued?.promise).rejects.toMatchObject({ name: 'AbortError' });
+    expect(retry).toBeDefined();
+  } finally {
+    await act(async () => finishInFlight({ chunk: [] }));
+  }
+  await expectWriters(room);
+  expect(relations.mock.calls.filter(([, id]) => id === rootId)).toHaveLength(1);
 });
 
 it.each(['empty', 'partial'] as const)(

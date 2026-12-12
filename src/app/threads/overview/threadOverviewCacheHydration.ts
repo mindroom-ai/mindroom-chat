@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   getThreadSummaryInfosFromEventSources,
@@ -412,6 +413,7 @@ export const useThreadOverviewCacheHydration = ({
     coverageMap: cachedThreadCoverageMap,
     compactRootPreviewAttemptCountsRef,
     inheritedRootIdsRef,
+    trustVersion,
     applyUpdates,
   } = cachedMetadata;
   const preferImmediatePublicationRef = useRef(false);
@@ -475,6 +477,8 @@ export const useThreadOverviewCacheHydration = ({
 
     const controller = new AbortController();
     const { signal } = controller;
+    // Pending raw reads can be shared, but derived values and retry bookkeeping cannot.
+    const isObsolete = () => signal.aborted || getAgentTrustVersion(room.roomId) !== trustVersion;
     let hasBufferedUpdates = false;
     let publicationTimer: ReturnType<typeof setTimeout> | undefined;
     let finishPublicationWait: (() => void) | undefined;
@@ -496,7 +500,7 @@ export const useThreadOverviewCacheHydration = ({
         let cachedPages: (CachedThreadEventPage | undefined)[] | undefined;
         try {
           await waitForInteractionIdle(signal);
-          if (signal.aborted) return;
+          if (isObsolete()) return;
           // Share raw reads per root, even when a restart shifts the batch boundaries.
           const missingIds = batchIds.filter((rootId) => !pendingReads.has(readKey(rootId)));
           if (missingIds.length > 0) {
@@ -538,7 +542,7 @@ export const useThreadOverviewCacheHydration = ({
           publicationTimer = undefined;
           finishPublicationWait = undefined;
         }
-        if (signal.aborted) return;
+        if (isObsolete()) return;
         if (!cachedPages) break;
         const pages = cachedPages;
         const mapper = await mapCachedPagesForOverview(
@@ -546,7 +550,7 @@ export const useThreadOverviewCacheHydration = ({
           room,
           pages.flatMap((page) => page ?? [])
         );
-        if (signal.aborted) return;
+        if (isObsolete()) return;
         attemptedRootIds.push(...batchIds);
         batchIds.forEach((rootId, index) => {
           const cachedPage = pages[index];
@@ -588,7 +592,7 @@ export const useThreadOverviewCacheHydration = ({
         )
           break;
       }
-      if (signal.aborted) return;
+      if (isObsolete()) return;
 
       attemptedRootIds.forEach((rootId) => {
         inheritedRootIdsRef.current.delete(rootId);
@@ -651,6 +655,7 @@ export const useThreadOverviewCacheHydration = ({
     showCompactRoomView,
     threadId,
     threadRecordMap,
+    trustVersion,
   ]);
 };
 

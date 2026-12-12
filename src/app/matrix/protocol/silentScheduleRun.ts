@@ -1,7 +1,6 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
-import { isRoomBoundAgent } from './agentRoomState';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export const SILENT_SCHEDULE_RUN_EVENT_TYPE = 'io.mindroom.scheduled.run';
@@ -18,12 +17,18 @@ const isScheduleCarrier = (type: unknown): boolean =>
   type === SILENT_SCHEDULE_TRIGGER_EVENT_TYPE ||
   type === 'io.mindroom.route';
 
+/** Retain possible wakes before discovery grants trust, without hiding them. */
+export const isSilentScheduledWakeCandidate = (event: MatrixEvent): boolean =>
+  event.getStateKey() === undefined &&
+  isScheduleCarrier(event.getType()) &&
+  (hasSilentMarker(event.getWireContent()) || hasSilentMarker(event.getContent()));
+
 // History can omit room_id. Trust the owning room's account, never another signed-in client.
 const isScheduleSender = (sender: unknown, roomId: unknown, room?: Room): boolean =>
   typeof sender === 'string' &&
   !!room &&
   (roomId === undefined || roomId === room.roomId) &&
-  (isMindroomAgentUserIdForViewer(sender, room.myUserId) || isRoomBoundAgent(room, sender));
+  isTrustedMindroomAgent(sender, room.myUserId, room);
 
 export const isSilentScheduledRawEvent = (
   event: {

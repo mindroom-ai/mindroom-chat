@@ -28,13 +28,12 @@ export type ThreadRoomItem = SpaceRoomItem & {
 };
 
 type MDirect = Record<string, unknown>;
-const EMPTY_AGENT_IDS: ReadonlySet<string> = new Set();
 export const getThreadRoomKind = (
   room: Room,
   isDirect: boolean,
   mDirect?: MDirect
 ): ThreadRoomItem['kind'] =>
-  !isDirect ? 'room' : getOneToOneAgentPartnerId(room, EMPTY_AGENT_IDS, mDirect) ? 'agent-dm' : 'dm';
+  !isDirect ? 'room' : getOneToOneAgentPartnerId(room, mDirect) ? 'agent-dm' : 'dm';
 
 type Parents = ReadonlyMap<string, ReadonlySet<string>>;
 const displayName = (room: Room) => revealDirectionControls(room.name || room.roomId);

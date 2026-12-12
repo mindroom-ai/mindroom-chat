@@ -4,7 +4,7 @@ import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
-import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
@@ -77,13 +77,14 @@ export function timelineFindEntries({
     const edited = getEditedEvent(id, event, timelineSet);
     const content = getLatestMessageContent(event, edited);
     const sender = event.getSender() ?? '';
+    const room = roomFor(event);
+    const fromAgent = isTrustedMindroomAgent(sender, room.myUserId, room);
     const showSender =
       !!alwaysShowSender ||
       !context.collapse ||
-      !!getAiRunInfo(content) ||
-      (isMindroomAgentUserId(sender) && !!getReplyTiming(event.getTs(), content, edited));
+      (fromAgent && (!!getAiRunInfo(content) || !!getReplyTiming(event.getTs(), content, edited)));
     const senderName = showSender
-      ? (getMemberDisplayName(roomFor(event), sender) ?? getMxIdLocalPart(sender) ?? sender)
+      ? (getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender)
       : undefined;
     const echo = voiceEchoes.get(id);
     let voiceTranscript: string | undefined;

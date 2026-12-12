@@ -10,6 +10,8 @@ export const MessageBase = style({
   outline: 'none',
 });
 
+const senderTargetPx = 44;
+
 /**
  * Tight wrapper around the sender name and timestamp at the start of the header row so hover
  * toolbar placement measures only the occupied header width. The sender button reserves its touch
@@ -22,11 +24,23 @@ export const SenderLine = style({
 globalStyle(`${SenderLine} button`, {
   '@media': {
     '(pointer: coarse)': {
-      minBlockSize: 44,
-      minInlineSize: 44,
+      minBlockSize: senderTargetPx,
+      minInlineSize: senderTargetPx,
       alignItems: 'center',
     },
   },
+});
+
+/** Reserve touch targets when timing unfolds, without squeezing a short, fitted header. */
+export const ReadingTime = style({
+  maxInlineSize: `max(80px, calc(100% - ${2 * senderTargetPx}px - 2 * ${config.space.S200}))`,
+});
+globalStyle(`${ReadingTime} time`, {
+  maxInlineSize: '100%',
+  minInlineSize: 0,
+  whiteSpace: 'normal',
+  flexWrap: 'wrap',
+  overflowWrap: 'anywhere',
 });
 
 /** Subtle compact timestamp in the empty avatar column of a hovered follow-up row. */
@@ -136,9 +150,8 @@ export const MessageOptionsBaseCollapsed = style({
 });
 
 /**
- * Bubble and Compact rows keep the pill floating cleanly above the row (6 px into the top padding,
- * matching main's -36 px for the old 42 px pill) so own bubbles, own avatars, and narrow Compact
- * sender timestamps stay unobstructed.
+ * Phone reading, Bubble and Compact rows keep the pill above their header and content rather
+ * than trying to fit it beside the sender and time.
  */
 export const MessageOptionsBaseAbove = style({
   insetBlockStart: toRem(-26),
@@ -222,6 +235,12 @@ export const MessageToolbarTime = style({
   fontVariantNumeric: 'tabular-nums',
   whiteSpace: 'nowrap',
   paddingInline: config.space.S100,
+});
+
+/** A phone follow-up's time is in its menu, not competing with the toolbar actions for space. */
+export const MessageMenuTime = style({
+  padding: `${config.space.S100} ${config.space.S200}`,
+  fontVariantNumeric: 'tabular-nums',
 });
 
 /** Hairline vertical divider between sections of the message toolbar. */
