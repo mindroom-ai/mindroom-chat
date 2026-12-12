@@ -1,4 +1,5 @@
 import type { IEvent, Room } from 'matrix-js-sdk';
+import { isPollStartEventType } from '../../polls/pollProtocol';
 import { isRecord } from '../../../lib/isRecord';
 import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
@@ -45,7 +46,9 @@ export const isRawStandaloneRootCandidate = (
     content['io.mindroom.conversation'] !== true &&
     !content[CALL_ROW_KEY];
   return (
-    ((raw.type === 'm.room.message' && !unmarkedNotice) || raw.type === 'm.room.encrypted') &&
+    ((raw.type === 'm.room.message' && !unmarkedNotice) ||
+      raw.type === 'm.room.encrypted' ||
+      isPollStartEventType(raw.type)) &&
     !isSilentScheduledRawEvent(raw, room) &&
     !raw.unsigned?.redacted_because &&
     !hasBundledThreadReplies(raw.unsigned) &&

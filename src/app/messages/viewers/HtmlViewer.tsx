@@ -21,10 +21,12 @@ function HtmlAttachmentFrame({
   doc,
   title,
   requestClose,
+  embedded,
 }: {
   doc: string;
   title: string;
   requestClose: () => void;
+  embedded?: boolean;
 }) {
   const { t } = useTranslation();
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -41,13 +43,17 @@ function HtmlAttachmentFrame({
       const frame = frameRef.current;
       if (!frame || event.source !== frame.contentWindow || event.origin !== 'null') return;
       if (event.data?.type === CANVAS_ESCAPE_MESSAGE) setEscaped(true);
-      if (event.data?.type === HTML_ATTACHMENT_CLOSE_MESSAGE && document.activeElement === frame) {
+      if (
+        !embedded &&
+        event.data?.type === HTML_ATTACHMENT_CLOSE_MESSAGE &&
+        document.activeElement === frame
+      ) {
         requestClose();
       }
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [requestClose]);
+  }, [embedded, requestClose]);
 
   return escaped ? (
     <div className={css.Escape}>
@@ -75,7 +81,8 @@ function HtmlAttachmentPage({
   name,
   text,
   requestClose,
-}: Pick<TextAttachmentSourceProps, 'name' | 'text' | 'requestClose'>) {
+  embedded,
+}: Pick<TextAttachmentSourceProps, 'name' | 'text' | 'requestClose' | 'embedded'>) {
   const config = useOptionalClientConfig();
   const libraries = config?.mindroom?.canvas?.libraries === true;
   const remote = config?.mindroom?.canvas?.remoteAssets === true;
@@ -85,7 +92,15 @@ function HtmlAttachmentPage({
     return { doc: document, key: canvasDocumentKey(document) };
   }, [libraries, remote, text, title]);
 
-  return <HtmlAttachmentFrame key={key} doc={doc} title={title} requestClose={requestClose} />;
+  return (
+    <HtmlAttachmentFrame
+      key={key}
+      doc={doc}
+      title={title}
+      requestClose={requestClose}
+      embedded={embedded}
+    />
+  );
 }
 
 export function HtmlViewer(props: TextAttachmentSourceProps) {
@@ -103,6 +118,7 @@ export function HtmlViewer(props: TextAttachmentSourceProps) {
           name={props.name}
           text={props.text}
           requestClose={props.requestClose}
+          embedded={props.embedded}
         />
       }
       renderedAction={

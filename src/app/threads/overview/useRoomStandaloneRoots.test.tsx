@@ -30,6 +30,19 @@ import {
   waitFor,
 } from './useRoomStandaloneRoots.test.shared';
 
+const ROOT_FILTER = {
+  room: {
+    timeline: {
+      types: [
+        'm.room.message',
+        'm.room.encrypted',
+        'org.matrix.msc3381.poll.start',
+        'm.poll.start',
+      ],
+    },
+  },
+};
+
 it('resumes the committed offline cursor, uses a wire filter, and does not persist discovered pages', async () => {
   const { request, options, room } = setup();
   room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
@@ -42,9 +55,7 @@ it('resumes the committed offline cursor, uses a wire filter, and does not persi
   await loadRoomStandaloneRoots(options);
   expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'more', 'last']);
   expect(request.mock.calls[0]?.slice(2, 4)).toEqual([200, Direction.Backward]);
-  expect(request.mock.calls[0]?.[4]?.getDefinition()).toEqual({
-    room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
-  });
+  expect(request.mock.calls[0]?.[4]?.getDefinition()).toEqual(ROOT_FILTER);
   expect(getRoomStandaloneRoots(room)).toHaveLength(615);
   expect(await loadLatestCachedRoomEvents(sessionId, roomId, 1_000)).toMatchObject({
     beforeToken: 'edge',
@@ -200,9 +211,7 @@ it.each([
       });
       expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
       expect(request).toHaveBeenCalledOnce();
-      expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual({
-        room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
-      });
+      expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual(ROOT_FILTER);
       await act(async () => {
         window.dispatchEvent(new Event('online'));
       });
@@ -312,9 +321,7 @@ it.each(['error', 'space'] as const)(
         '$older',
       ]);
       expect(request.mock.lastCall?.[1]).toBe('recovered-edge');
-      expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual({
-        room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
-      });
+      expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual(ROOT_FILTER);
     } finally {
       control.stop();
       release();

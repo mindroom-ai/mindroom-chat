@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type ReactNode,
+  type ContextType,
   Suspense,
   useCallback,
   useEffect,
@@ -15,6 +16,7 @@ import { useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box } from 'folds';
+import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoom } from '../matrix/hooks/useRoom';
@@ -98,6 +100,11 @@ import { useCanvasOpenRequest } from '../canvas/useCanvasOpenRequest';
 import { ChatUiActionContext, useChatUiActions } from '../ui-actions/ChatUiActionProvider';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import type { RoomViewHeaderProps } from './RoomViewHeader';
+import { AttachmentDockContext } from '../messages/viewers/attachmentDock';
+import { AttachmentViewer } from '../messages/viewers/AttachmentViewer';
+import { DockAttachmentButton, ViewerOverlay } from '../messages/content/FileContent';
+import { AttachmentSidePanel } from './AttachmentSidePanel';
+import { useAttachmentTabs } from './useAttachmentTabs';
 import { RoomView } from './RoomView';
 import {
   isConfirmedMatrixEventId,
@@ -137,9 +144,12 @@ import { lazyPart } from '../lib/lazyPart';
 import { PluginSidePanel } from './PluginSidePanel';
 import { MessageLinkCards } from './MessageLinkCards';
 import { usePluginPanel } from './usePluginPanel';
+import { RoomFilesPanelPart, useRoomFilesPanel } from './files/useRoomFilesPanel';
+import { filesText } from './files/strings';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAlive } from '../lib/hooks/useAlive';
 import {
+  attachmentsWidthStorageKey,
   callTranscriptWidthStorageKey,
   callWidthStorageKey,
   computerWidthStorageKey,
@@ -448,6 +458,14 @@ function RoomContent() {
   const transcript = useTranscriptPanel(roomId);
   const subagents = useSubagentsPanel(roomId);
   const workflowPanel = useWorkflowRunPanel(roomId);
+  const filesPanel = useRoomFilesPanel(roomId);
+
+  const dockEnabled = !mobile && !crossRoomFork;
+  const attachments = useAttachmentTabs(client, ownUserId, room, !mobile);
+  const { activeTab, dock, poppedOut } = attachments;
+  const attachmentsOpen = !!activeTab;
+  const attachmentLabel = t('sharedUi.attachmentViewer.attachments');
+  const closeAttachmentsLabel = t('sharedUi.attachmentViewer.closeAll');
 
   const pluginClientConfig = usePluginClientConfig();
   const pluginPanels = usePluginSidePanels(registeredPlugins, pluginClientConfig);
@@ -469,7 +487,9 @@ function RoomContent() {
       callInSidePanel ||
       transcript.open ||
       subagents.open ||
-      workflowPanel.open,
+      workflowPanel.open ||
+      filesPanel.open ||
+      attachmentsOpen,
     { beside: membersOpen && !membersOverPage, close: closeMembers }
   );
 
@@ -504,8 +524,7 @@ function RoomContent() {
   };
 
   // One side panel at a time (useRoomPanels), the first open one of these. Opening one closes the
-  // others, except that the members stay open behind the call or its live transcript and show
-  // again when it closes.
+  // others, except that members and attachments wait behind a call or its live transcript.
   const panels: PanelEntry[] = [
     {
       id: 'computer',
@@ -663,6 +682,66 @@ function RoomContent() {
         </ResizablePanel>
       ),
     },
+    {
+      id: 'files',
+      open: filesPanel.open,
+      show: filesPanel.show,
+      close: filesPanel.close,
+      label: filesText.title,
+      covers: mobile,
+      render: () => (
+        <ResizablePanel
+          side="end"
+          storageKey={pluginPanelWidthStorageKey(ownUserId, 'room-files')}
+          defaultWidth={CALL_DEFAULT_WIDTH}
+          minContentWidth={CONVERSATION_MIN_WIDTH}
+          maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
+          passthrough={mobile}
+          resizeLabel={filesText.resize}
+          collapseLabel={filesText.close}
+          onCollapse={filesPanel.close}
+          testId="resizable-room-files-panel"
+        >
+          <Suspense fallback={null}>
+            <RoomFilesPanelPart key={roomId} room={room} onClose={filesPanel.close} />
+          </Suspense>
+        </ResizablePanel>
+      ),
+    },
+    {
+      id: 'attachments',
+      open: attachmentsOpen,
+      close: attachments.clearAll,
+      label: attachmentLabel,
+      yieldsTo: ['call', 'transcript'],
+      covers: mobile,
+      render: () =>
+        activeTab && (
+          <ResizablePanel
+            side="end"
+            storageKey={attachmentsWidthStorageKey(ownUserId)}
+            defaultWidth={560}
+            minContentWidth={CONVERSATION_MIN_WIDTH}
+            maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
+            passthrough={mobile}
+            resizeLabel={t('sharedUi.attachmentViewer.resize')}
+            collapseLabel={closeAttachmentsLabel}
+            onCollapse={attachments.clearAll}
+            testId="resizable-attachments-panel"
+          >
+            <AttachmentSidePanel
+              tabs={attachments.tabs}
+              activeTab={activeTab}
+              folded={folded}
+              onSelect={attachments.select}
+              onCloseTab={attachments.closeTab}
+              onModeChange={attachments.setMode}
+              onPopOut={attachments.popOutActive}
+              onCloseAll={attachments.clearAll}
+            />
+          </ResizablePanel>
+        ),
+    },
     ...pluginPanels.map((panel): PanelEntry => ({
       id: panel.id,
       open: pluginPanel?.id === panel.id,
@@ -723,16 +802,18 @@ function RoomContent() {
       covers: false,
       render: () =>
         secondId && (
-          <SecondThreadPanel
-            room={room}
-            threadId={secondId}
-            autoFocus={secondFocus}
-            onClose={closeSecond}
-            onGone={(hadFocus) => {
-              secondHadFocus.current = hadFocus;
-            }}
-            widthKey={secondThreadWidthStorageKey(ownUserId)}
-          />
+          <AttachmentDockContext value={attachmentDock}>
+            <SecondThreadPanel
+              room={room}
+              threadId={secondId}
+              autoFocus={secondFocus}
+              onClose={closeSecond}
+              onGone={(hadFocus) => {
+                secondHadFocus.current = hadFocus;
+              }}
+              widthKey={secondThreadWidthStorageKey(ownUserId)}
+            />
+          </AttachmentDockContext>
         ),
     },
   ];
@@ -817,8 +898,30 @@ function RoomContent() {
     threadId,
     mobile,
     pluginPanels,
+    dock,
+    dockEnabled,
   });
   const alive = useAlive();
+  const handleDock = useCallback<NonNullable<ContextType<typeof AttachmentDockContext>>['dock']>(
+    (descriptor, mode) => {
+      const owner = descriptor.source.owner;
+      if (
+        !alive() ||
+        !now.current.dockEnabled ||
+        now.current.dock !== dock ||
+        owner?.roomId !== roomId ||
+        owner.redacted ||
+        !isJoinedRoom(room)
+      )
+        return;
+      request('attachments', () => dock(descriptor, mode));
+    },
+    [alive, dock, now, request, room, roomId]
+  );
+  const attachmentDock = useMemo(
+    () => (dockEnabled ? { dock: handleDock, roomId } : undefined),
+    [dockEnabled, handleDock, roomId]
+  );
   // Beside the conversation the shown panel has a frame, which fills the room with it or folds it
   // to a tab at the room's edge. Phones show the panel over the conversation, with no frame; the
   // members, a list their header button already shows and hides, have none either. A panel that
@@ -1321,6 +1424,7 @@ function RoomContent() {
     openCanvasId,
     onCanvasOpen,
     onCanvasClose: closeCanvas,
+    filesPanelRoomId: roomId,
     shownPanel: folded ? undefined : shown?.id,
     onPanelToggle,
     pluginPanels,
@@ -1335,14 +1439,23 @@ function RoomContent() {
   // The panel shown, keyed by which it is: opening or closing one moves it in or out, and one
   // taking another's place changes width without closing first. It holds the plugin panel controls
   // of the room it shows in, so one still moving out after a room switch acts on no other room.
+  // A retiring attachments panel may animate its chrome away in this room only.
+  const attachmentSlotKey = `attachments:${ownUserId}\0${roomId}`;
   const sidePanel = usePanelSlot(
     shown && (
-      <PanelFrameProvider key={shown.id} value={frame}>
+      <PanelFrameProvider
+        key={shown.id === 'attachments' ? attachmentSlotKey : shown.id}
+        value={frame}
+      >
         <PluginPanelControlsContext value={pluginPanelControls}>
           {shown.render()}
         </PluginPanelControlsContext>
       </PanelFrameProvider>
-    )
+    ),
+    false,
+    (key) =>
+      !key.startsWith('attachments:') ||
+      (!mobile && key === attachmentSlotKey && isJoinedRoom(room))
   );
 
   const wasBehindPanelRef = useRef(false);
@@ -1394,26 +1507,46 @@ function RoomContent() {
                 <RoomMessageAnnouncer room={room} threadId={secondShown} myUserId={ownUserId} />
               )}
               <MessageLinkCards roomId={room.roomId}>
-                <RoomView
-                  room={room}
-                  eventId={eventId}
-                  threadId={routedThreadId}
-                  forkAt={sameRoomForkAt}
-                  crossRoomFork={crossRoomFork}
-                  onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
-                  focusEventInRoom={focusEventInRoom}
-                  entryKey={entryKey}
-                  entryPushed={entryPushed}
-                  entryReturned={entryReturned}
-                  hasMindroomAgents={hasMindroomAgents}
-                  isAgentDm={isAgentDm}
-                  joinRequestCount={joinRequestCount}
-                  onThreadLoadError={onThreadLoadError}
-                  besideWhileSecond={!!secondShown}
-                  {...headerPanels}
-                />
+                <AttachmentDockContext value={attachmentDock}>
+                  <RoomView
+                    room={room}
+                    eventId={eventId}
+                    threadId={routedThreadId}
+                    forkAt={sameRoomForkAt}
+                    crossRoomFork={crossRoomFork}
+                    onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
+                    focusEventInRoom={focusEventInRoom}
+                    entryKey={entryKey}
+                    entryPushed={entryPushed}
+                    entryReturned={entryReturned}
+                    hasMindroomAgents={hasMindroomAgents}
+                    isAgentDm={isAgentDm}
+                    joinRequestCount={joinRequestCount}
+                    onThreadLoadError={onThreadLoadError}
+                    besideWhileSecond={!!secondShown}
+                    {...headerPanels}
+                  />
+                </AttachmentDockContext>
               </MessageLinkCards>
             </Box>
+            {poppedOut && (
+              <AttachmentDockContext value={attachmentDock}>
+                <ViewerOverlay
+                  focusDialog
+                  label={poppedOut.descriptor.name}
+                  onClose={attachments.closePoppedOut}
+                >
+                  <AttachmentViewer
+                    key={poppedOut.id}
+                    descriptor={poppedOut.descriptor}
+                    mode={poppedOut.mode}
+                    onModeChange={(mode) => attachments.setMode(poppedOut.descriptor.key, mode)}
+                    requestClose={attachments.closePoppedOut}
+                    headerActions={<DockAttachmentButton descriptor={poppedOut.descriptor} />}
+                  />
+                </ViewerOverlay>
+              </AttachmentDockContext>
+            )}
             <RoomPanelEdgeSwipeContext value={mobile && behindPanel}>
               {sidePanel && (
                 <div
