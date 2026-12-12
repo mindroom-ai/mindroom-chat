@@ -1,3 +1,4 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -42,6 +43,7 @@ type AllThreadCardRowProps = Pick<
   | 'onOpenMenu'
 > & {
   entry: CrossRoomThreadIndexEntry;
+  cachedRoot?: MatrixEvent;
   roomItem: SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>;
   onRoomMounted?: (roomId: string) => () => void;
   showRoomBadge: boolean;
@@ -56,6 +58,7 @@ type AllThreadCardRowProps = Pick<
 
 export const AllThreadCardRow = memo(function AllThreadCardRow({
   entry,
+  cachedRoot,
   ignoredFilter,
   freeText,
   roomItem,
@@ -121,7 +124,9 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
             },
           }
         : threadRecord;
-    const rootEvent = getThreadRootCandidate(room, entry.threadRootId);
+    const rootEvent = getThreadRootCandidate(room, entry.threadRootId) ?? (
+      !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined
+    );
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,
@@ -151,6 +156,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     };
   }, [
     entry.threadRootId,
+    cachedRoot,
     trustVersion,
     i18n.language,
     metaVersion,

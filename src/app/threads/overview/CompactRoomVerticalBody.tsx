@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
-import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { type ScrollAnchorSnapshot, type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import * as css from './CompactRoomView.css';
@@ -55,6 +55,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   focusScope?: string;
   filterBarShown?: boolean;
   indexPending?: boolean;
+  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
   unreachable?: boolean;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
@@ -85,6 +86,7 @@ export function CompactRoomVerticalBody({
   focusScope,
   filterBarShown = false,
   indexPending,
+  onViewport,
   unreachable,
   menuProtectedId,
   pinError,
@@ -154,6 +156,7 @@ export function CompactRoomVerticalBody({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
     passive: variant === 'room' ? passivePeek : undefined,
+    onViewport: passive ? undefined : onViewport,
   });
 
   // A link followed to the mounted list (a pin's) places its card once the card shows, as a mount
@@ -199,6 +202,7 @@ export function CompactRoomVerticalBody({
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
       tabIndex={-1}
+      style={onViewport && !blocks.placeReady ? { visibility: 'hidden' } : undefined}
     >
       {focusSnapshot}
       <CompactCardList

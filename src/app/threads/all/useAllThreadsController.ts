@@ -50,6 +50,8 @@ import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
+import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
+import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 
@@ -63,9 +65,11 @@ const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
 
 export function useAllThreadsController(scope: AllThreadsScope) {
   const scopeKey = getAllThreadsScopeKey(scope);
+  const global = scope.kind === 'all';
   const spaceId = scope.kind === 'space' ? scope.space.roomId : undefined;
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
+  const scrollMemory = getSpaceThreadsScrollMemory(mx);
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
@@ -82,7 +86,6 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     visibleIds,
     parents,
     hasMindroomAgents,
-    threadListsSettled,
     metaVersion,
     standalone,
   } = useAllThreadsRooms(scope, paused);
@@ -149,12 +152,24 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const searchMemberVersion = hydrateForSearch ? threadMembers.loadedMembersVersion : 0;
   const searchMetaVersion = hydrateForSearch ? metaVersion : 0;
 
-  const mergedEntries = useMemo(
+  const liveEntries = useMemo(
     () =>
       measureDeepTracePhase('spaceThreads.collect', () =>
-        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById, ignoredUsersSet)
+        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById, global ? undefined : ignoredUsersSet)
       ),
-    [ignoredUsersSet, indexSnapshot.entries, roomById, standalone]
+    [global, ignoredUsersSet, indexSnapshot.entries, roomById, standalone]
+  );
+  const checkpoint = useAllThreadsCheckpoint({
+    mx, roomById, live: liveEntries, indexed: indexSnapshot.entries, paused, global,
+    scrollMemory, scopeKey, roomsVersion: metaVersion,
+  });
+  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !paused && checkpoint.ready,
+    global ? 'all-threads' : 'foreground', checkpoint.priority);
+  const mergedEntries = useMemo(() =>
+    global && ignoredUsersSet.size
+      ? checkpoint.entries.filter((entry) => !entry.rootSenderId || !ignoredUsersSet.has(entry.rootSenderId))
+      : checkpoint.entries,
+    [checkpoint.entries, global, ignoredUsersSet],
   );
   const triggers = useAllRoomTriggers(!paused);
   const snoozeNow = useSnoozeNow(
@@ -327,6 +342,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   );
 
   const isSettled =
+    checkpoint.ready &&
     indexSnapshot.bootstrapped &&
     threadListsSettled &&
     orderedRoomIds.every((id) => standalone.has(id));
@@ -392,6 +408,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     searchResetKey,
     handleOpenThread,
     handleThreadCreated,
-    scrollMemory: getSpaceThreadsScrollMemory(mx),
+    scrollMemory,
+    checkpoint,
   };
 }

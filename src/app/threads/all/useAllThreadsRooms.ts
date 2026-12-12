@@ -36,7 +36,6 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
-import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
   buildRoomCatalog,
@@ -86,7 +85,6 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     [conversationRooms]
   );
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
-  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !passive);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
   const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
@@ -356,7 +354,6 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     visibleIds,
     parents,
     hasMindroomAgents,
-    threadListsSettled,
     metaVersion,
     standalone,
   };

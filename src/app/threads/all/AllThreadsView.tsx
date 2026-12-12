@@ -64,6 +64,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
+    checkpoint,
   } = useAllThreadsController(scope);
   const pageRef = useRef<HTMLDivElement>(null);
   const find = useThreadListFind({
@@ -234,6 +235,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           showLoading={showLoading}
           emptyKey={emptyKey}
           scrollMemory={scrollMemory}
+          cachedRoots={checkpoint.roots}
+          onViewport={checkpoint.onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}
         />

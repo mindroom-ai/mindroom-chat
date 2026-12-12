@@ -1,3 +1,4 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
 import type { ComponentProps } from 'react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
@@ -21,7 +22,7 @@ import type {
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { CompactThreadListShell } from '../overview/CompactThreadListShell';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { ScrollAnchorSnapshot, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
@@ -89,6 +90,8 @@ export type AllThreadsListProps = {
   scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
   isSettled: boolean;
+  cachedRoots?: ReadonlyMap<string, MatrixEvent>;
+  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   onOpenThread: (roomId: string, threadRootId: string) => void;
@@ -122,6 +125,8 @@ export function AllThreadsList({
   scrollMemory,
   scrollMemoryKey,
   isSettled,
+  cachedRoots,
+  onViewport,
   filterScopeKey = '',
   ignoredFilter,
   onOpenThread,
@@ -256,7 +261,8 @@ export function AllThreadsList({
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}
       memory={scrollMemory}
-      indexPending={!isSettled}
+      indexPending={!isSettled && !onViewport}
+      onViewport={onViewport}
       pinError={pinError}
       passive={passive}
       notice={notice}
@@ -272,6 +278,7 @@ export function AllThreadsList({
           <AllThreadCardRow
             key={entry.key}
             entry={entry}
+            cachedRoot={cachedRoots?.get(entry.key)}
             freeText={freeText}
             ignoredFilter={ignoredFilter}
             roomItem={roomItem}

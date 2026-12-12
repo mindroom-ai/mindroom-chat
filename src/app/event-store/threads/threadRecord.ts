@@ -384,6 +384,18 @@ const getThreadResolverUserId = (
   return typeof userId === 'string' && userId.trim().length > 0 ? userId.trim() : undefined;
 };
 
+export const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
+  const isResolved = resolution?.isResolved ?? false;
+  const snooze = parseThreadSnooze(resolution?.tags?.[SNOOZED_TAG] as TagMetadata | undefined);
+  return {
+    isResolved,
+    resolvedByUserId: isResolved ? getThreadResolverUserId(resolution) : undefined,
+    tags: getThreadStatusTags(resolution),
+    snoozedUntilTs: snooze?.untilTs,
+    snoozedAtTs: snooze?.setAtTs,
+  };
+};
+
 const buildDefaultThreadCacheCoverage = (
   thread: ReturnType<Room['getThread']>,
   expectedReplyCount: number | undefined
@@ -556,10 +568,6 @@ export const buildThreadRecord = ({
       );
     }
   }
-  const isResolved = threadResolution?.isResolved ?? false;
-  const snooze = parseThreadSnooze(
-    threadResolution?.tags?.[SNOOZED_TAG] as TagMetadata | undefined
-  );
   const isStreaming = providedIsStreaming ?? getThreadStreamingState(room, threadRootId);
   let pendingReplyEvents: MatrixEvent[];
   if (context) {
@@ -621,8 +629,7 @@ export const buildThreadRecord = ({
     status: {
       isKnownThreadRoot,
       replyCount: recordReplyCount ?? 0,
-      isResolved,
-      resolvedByUserId: isResolved ? getThreadResolverUserId(threadResolution) : undefined,
+      ...getThreadResolutionStatus(threadResolution),
       isUnread,
       isStreaming,
       hasPendingSend,
@@ -631,9 +638,6 @@ export const buildThreadRecord = ({
       nextScheduledTs: resolvedNextScheduledTs,
       cronDescription: resolvedCronDescription,
       lastActivityTs,
-      tags: getThreadStatusTags(threadResolution),
-      snoozedUntilTs: snooze?.untilTs,
-      snoozedAtTs: snooze?.setAtTs,
     },
     cache: cacheCoverage ?? buildDefaultThreadCacheCoverage(thread, recordReplyCount),
     absoluteIndex: absoluteIndex ?? 0,

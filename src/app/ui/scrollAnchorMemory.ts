@@ -122,6 +122,8 @@ type ScrollAnchorMemoryOptions = {
   /** Optional handoff for a window that waits for the first write. */
   progress?: { placed?: boolean; left?: boolean; onWrite?: () => void };
   getRowId?: RowKey;
+  /** Read the actual visible rows as the reader scrolls or the list resizes. */
+  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
 };
 
 /**
@@ -142,6 +144,7 @@ export function useScrollAnchorMemory({
   passive,
   progress,
   getRowId = getAnchorKey,
+  onViewport,
 }: ScrollAnchorMemoryOptions): (place: ScrollAnchorSnapshot) => void {
   const restoreRef = useRef<RestoreState>(undefined);
   const [restarts, setRestarts] = useState(0);
@@ -216,6 +219,29 @@ export function useScrollAnchorMemory({
       view.removeEventListener('scroll', handleScroll);
     };
   }, [contentRef, getRowId, memory, memoryKey, passive, progress, ready, restarts, scrollRef]);
+
+  useLayoutEffect(() => {
+    const view = scrollRef.current;
+    if (!onViewport || !view || !ready || passive) return undefined;
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (view.clientHeight > 0) onViewport(captureScrollAnchors(view, getRowId));
+      });
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(view);
+    if (contentRef.current) observer.observe(contentRef.current);
+    view.addEventListener('scroll', schedule, { passive: true });
+    schedule();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      view.removeEventListener('scroll', schedule);
+    };
+  }, [contentRef, getRowId, onViewport, passive, ready, scrollRef]);
 
   const saveAndReset = useCallback(
     (view: HTMLElement | null) => {

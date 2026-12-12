@@ -34,7 +34,7 @@ function recordFrames(selector: string) {
   Object.assign(window, { reopenFrames: frames });
   const sample = () => {
     const list = document.querySelector(selector);
-    if (list) {
+    if (list && getComputedStyle(list).visibility === 'visible') {
       const { top, bottom } = list.getBoundingClientRect();
       const cards = [...list.querySelectorAll<HTMLElement>('[data-thread-root-id]')].filter(
         (card) => {

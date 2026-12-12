@@ -1,3 +1,4 @@
+import { THREAD_CATALOGUE_LIMIT } from '../../event-store/cache/eventRepository';
 import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
 import {
   getRoomThreadSchedules,
@@ -21,7 +22,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
 
-export const MAX_CROSS_ROOM_INDEX_ENTRIES = 5000;
+export const MAX_CROSS_ROOM_INDEX_ENTRIES = THREAD_CATALOGUE_LIMIT;
 export const CROSS_ROOM_INDEX_EVICTION_SLACK = 250;
 const KEY_SEPARATOR = '\u0000';
 

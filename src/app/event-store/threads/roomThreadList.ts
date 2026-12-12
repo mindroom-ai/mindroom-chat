@@ -309,6 +309,13 @@ export const roomThreadListIsComplete = (room: Room): boolean => {
 export const roomThreadListIsListed = (room: Room): boolean =>
   listedRooms.has(room) && roomThreadListIsComplete(room);
 
+/** Only the server's list, not threads discovered in sync, local history, or a failed listing. */
+export const isServerListedThreadRoot = (room: Room, id: string) =>
+  !!room.threadsTimelineSets?.[0]?.findEventById(id);
+
+export const hasCompleteServerThreadList = (room: Room) =>
+  Thread.hasServerSideListSupport && !!getAllThreadsLiveTimeline(room) && roomThreadListIsListed(room);
+
 const loadRoomThreadsOnce = async (
   room: Room,
   load: RoomThreadListLoad,
@@ -321,7 +328,7 @@ const loadRoomThreadsOnce = async (
     if (!shouldContinue() || signal?.aborted) return;
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
-    for (;;) {
+    while (!listedRooms.has(room)) {
       try {
         await room.fetchRoomThreads();
         break;
