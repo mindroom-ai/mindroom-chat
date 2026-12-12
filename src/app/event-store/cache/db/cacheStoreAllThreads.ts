@@ -42,6 +42,8 @@ export type AllThreadsPresentation = {
   unread: boolean;
   involved: boolean;
   forUser: boolean;
+  /** A missing reply that proves involvement, or attribution from the named trusted agent. */
+  replyParticipation?: { eventId: string; agentId?: string };
   latestTs?: number;
   latestSender?: string;
   people: string[];
@@ -137,6 +139,13 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       unread: p.unread,
       involved: p.involved,
       forUser: p.forUser,
+      replyParticipation:
+        isRecord(p.replyParticipation) &&
+        isEventId(p.replyParticipation.eventId) &&
+        p.replyParticipation.eventId !== id &&
+        (p.replyParticipation.agentId === undefined || isUserId(p.replyParticipation.agentId))
+          ? { eventId: p.replyParticipation.eventId, agentId: p.replyParticipation.agentId }
+          : undefined,
       rootTs: isNonnegative(p.rootTs) ? p.rootTs : undefined,
       latestTs: isNonnegative(p.latestTs) ? p.latestTs : undefined,
       rootSender: isUserId(p.rootSender) ? p.rootSender : undefined,
@@ -220,6 +229,7 @@ export const allThreadsFactReferences = (
   (!!titleId && has(titleId)) ||
   waitingIds?.some(has) === true ||
   editIds?.some(has) === true ||
+  (!!presentation?.replyParticipation && has(presentation.replyParticipation.eventId)) ||
   (!!presentation?.rootEdit && has(presentation.rootEdit.eventId)) ||
   (!!presentation?.replyEdit && has(presentation.replyEdit.eventId)) ||
   (!!presentation?.title?.eventId && has(presentation.title.eventId)) ||

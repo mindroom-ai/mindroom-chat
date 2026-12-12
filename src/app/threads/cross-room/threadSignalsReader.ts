@@ -56,7 +56,14 @@ export const createThreadSignalsReader = (
     read: (room, entry, userId, now, local) => {
       const resolvedTs = entry.isResolved ? (entry.resolvedTs ?? Infinity) : undefined;
       const readSignals = () => {
-        const read = readThreadSignals(room, entry.threadRootId, userId, now, resolvedTs, local);
+        const read = readThreadSignals(
+          room,
+          entry.threadRootId,
+          userId,
+          now,
+          resolvedTs,
+          local && { ...local, repliesRead: !entry.isUnread }
+        );
         // A question asks whoever the agent talks with, not a viewer outside the thread.
         const { pendingQuestion: _theirs, ...others } = read;
         return entry.isInvolved ? read : others;

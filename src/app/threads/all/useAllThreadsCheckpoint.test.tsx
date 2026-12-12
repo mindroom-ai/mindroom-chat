@@ -12,6 +12,9 @@ import {
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
   loadAllThreadsCheckpoint,
+  loadCachedEventsAcrossRoomScopes,
+  loadCachedRoomEvent,
+  loadCachedThreadRootsForRoom,
   deleteRoomEventsFromCache,
   saveRoomEventsToCache,
   saveAllThreadsFacts,
@@ -24,15 +27,20 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import * as windowReader from './allThreadsCheckpointWindow';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 
 vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
   performLegacyDbWipe: vi.fn(async () => undefined),
 }));
-vi.mock('../../event-store/engine/engineContext', () => ({
-  useOptionalSyncEngine: () => ({ sessionId: 'orchard-snapshot' }),
-}));
+vi.mock('../../event-store/engine/engineContext', async () => {
+  const { createEnginePersistFacade } =
+    await import('../../event-store/engine/enginePersistFacade');
+  const sessionId = 'orchard-snapshot';
+  const engine = { sessionId, persist: createEnginePersistFacade({ sessionId }) };
+  return { useOptionalSyncEngine: () => engine };
+});
 const SESSION = 'orchard-snapshot';
 const ORCHARD = '!orchard:example.org';
 const GARDEN = '!garden:example.org';
@@ -348,4 +356,52 @@ it('settles the initial handoff when optional viewport hydration rejects', async
   render(setup().page(false));
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('empty'));
   expect(read).toHaveBeenCalledOnce();
+});
+
+const liveBench = (room: Room) => {
+  const event = new MatrixEvent({
+    room_id: room.roomId,
+    event_id: '$bench',
+    origin_server_ts: 10,
+    sender: ME,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Orchard bench' },
+  });
+  room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  return buildCrossRoomThreadIndexEntry({ room, threadRootId: '$bench', currentUserId: ME })!;
+};
+
+it('shows existing live cards on the first frame of a warm remount', async () => {
+  const { page, frames, roomById } = setup();
+  const { unmount } = render(page(false));
+  await screen.findByText('empty');
+  unmount();
+  frames.length = 0;
+  render(page(false, [liveBench(roomById.get(ORCHARD)!)]));
+  expect(frames[0]).toBe('Orchard bench');
+});
+
+it('persists a visible standalone root without giving single-room restore a fake thread', async () => {
+  const { page, roomById, reportViewport } = setup();
+  const live = liveBench(roomById.get(ORCHARD)!);
+  render(page(false, [live]));
+  await screen.findByText('Orchard bench');
+  await waitFor(async () => {
+    const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+    expect(facts.get(ORCHARD)?.[0]?.id).toBe('$bench');
+  });
+  act(() => reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] }));
+  await waitFor(async () => {
+    expect(
+      (await loadCachedEventsAcrossRoomScopes(SESSION, ORCHARD, ['$bench'])).has('$bench')
+    ).toBe(true);
+  });
+  const coldRoom = setup().roomById.get(ORCHARD)!;
+  const roots = await loadCachedThreadRootsForRoom(SESSION, ORCHARD);
+  restoreCachedRoomThreads(
+    coldRoom,
+    roots.map(({ rootEvent }) => ({ rootEvent: new MatrixEvent(rootEvent) }))
+  );
+  expect(coldRoom.getThreads()).toEqual([]);
+  expect(await loadCachedRoomEvent(SESSION, ORCHARD, '$bench')).toBeDefined();
 });

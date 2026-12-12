@@ -174,6 +174,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     scrollMemory,
     scopeKey,
     roomsVersion: metaVersion,
+    memberVersion: threadMembers.loadedMembersVersion,
   });
   const threadListsSettled = useJoinedRoomThreadLists(
     true,

@@ -246,6 +246,8 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
 };
 
 export type LocalThreadSignalEvents = {
+  /** Reconciled read state for a detached window without a live SDK thread. */
+  repliesRead?: boolean;
   root?: MatrixEvent;
   reply?: MatrixEvent;
   waiting?: MatrixEvent[];
@@ -387,7 +389,9 @@ export const readThreadSignals = (
     : undefined;
   const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
   const isUnread = ({ event }: Shown) =>
-    thread ? isReplyUnread(thread, userId, event, readState) : event.getSender() !== userId;
+    thread
+      ? isReplyUnread(thread, userId, event, readState)
+      : local?.repliesRead !== true && event.getSender() !== userId;
   const unread = counted.filter(isUnread);
   const newest = newestReply(counted);
   const otherCounted = counted.filter(({ event }) => {

@@ -75,8 +75,13 @@ export const useJoinedRoomThreadLists = (
       if (background && shouldPauseBackgroundListing()) {
         await waitForInteractionIdle(visit.signal, shouldPauseBackgroundListing);
       }
-      let room = queue.shift();
-      while (room && !needsList(room)) room = queue.shift();
+      const next = () => {
+        if (!breadthFirst) return queue.shift();
+        const i = queue.findIndex(roomThreadListHasFirstPage);
+        return i < 0 ? undefined : queue.splice(i, 1)[0];
+      };
+      let room = next();
+      while (room && !needsList(room)) room = next();
       if (!room || visit.signal.aborted) return;
       // Without `allPages`, only the first page: this consumer leaves once it arrives, and the
       // room view, when it is open too, keeps paging through the rest.
@@ -104,11 +109,13 @@ export const useJoinedRoomThreadLists = (
     };
     const run = async () => {
       if (breadthFirst) {
-        const retries = new Set<Room>();
         const firstPages = waiting.filter((room) => !roomThreadListHasFirstPage(room));
         const firstNext = async (): Promise<void> => {
           const room = firstPages.shift();
-          if (!room || visit.signal.aborted) return;
+          if (visit.signal.aborted) return;
+          // A retry keeps its lane and its original backoff. Once all first pages have a lane,
+          // the free lanes can go deeper in healthy rooms without joining or waking that retry.
+          if (!room) return listNext(waiting);
           const page = new AbortController();
           const abort = () => page.abort();
           visit.signal.addEventListener('abort', abort, { once: true });
@@ -118,25 +125,18 @@ export const useJoinedRoomThreadLists = (
               new Promise<void>((resolve) =>
                 page.signal.addEventListener('abort', () => resolve(), { once: true })
               ),
-              loadRoomThreads(room, abort, page.signal, {
-                onFirstPageRetry: () => {
-                  retries.add(room);
-                  abort();
-                },
-              }),
+              loadRoomThreads(room, abort, page.signal),
             ]);
           } catch {
             // A failed first page does not prevent the other rooms from getting their turn.
           } finally {
             visit.signal.removeEventListener('abort', abort);
           }
-          if (!retries.has(room) && !roomThreadListHasFirstPage(room) && !visit.signal.aborted)
-            listed.add(room.roomId);
+          if (!roomThreadListHasFirstPage(room) && !visit.signal.aborted) listed.add(room.roomId);
           await firstNext();
         };
         await Promise.all(Array.from({ length: PARALLEL_ROOMS }, firstNext));
-        // A retry can wait indefinitely offline. Let healthy rooms take the depth lanes first.
-        waiting.sort((a, b) => Number(retries.has(a)) - Number(retries.has(b)));
+        return;
       }
       await Promise.all(
         Array.from({ length: background ? 1 : PARALLEL_ROOMS }, () => listNext(waiting))
