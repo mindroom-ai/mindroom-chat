@@ -144,6 +144,13 @@ test('the navigation panel keeps its scroll position across thread and room open
     await expectNavScrollRestored(page, before);
   });
 
+  await test.step('Home tabs share the sticky controls, not their scroll offsets', async () => {
+    const before = await settledNavScrollTop(page);
+    await panel.getByRole('tab', { name: 'DMs' }).click();
+    await panel.getByRole('tab', { name: 'Rooms' }).click();
+    await expectNavScrollRestored(page, before);
+  });
+
   await test.step('mobile thread opens return to the same navigation position', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/home/');
