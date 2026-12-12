@@ -48,7 +48,10 @@ const getInvalidationChannel = (): BroadcastChannel | undefined => {
       invalidationChannel = new BroadcastChannel('mindroom-cache-eviction-proof');
       invalidationChannel.onmessage = ({ data }: MessageEvent<Invalidation | null>) => {
         if (data?.all === true) sessions.forEach(invalidate);
-        else if (typeof data?.sessionId === 'string') invalidate(sessionFor(data.sessionId));
+        else if (typeof data?.sessionId === 'string') {
+          const existing = sessions.get(data.sessionId);
+          if (existing) invalidate(existing);
+        }
       };
     } catch {
       // Cross-tab invalidation is best effort when the channel is unavailable.
@@ -56,6 +59,12 @@ const getInvalidationChannel = (): BroadcastChannel | undefined => {
   }
   return invalidationChannel;
 };
+const closeInvalidationChannel = (): void => {
+  invalidationChannel?.close();
+  invalidationChannel = undefined;
+};
+import.meta.hot?.dispose(closeInvalidationChannel);
+
 const broadcastInvalidation = (message: Invalidation): void => {
   try {
     getInvalidationChannel()?.postMessage(message);
@@ -104,13 +113,20 @@ export const noteEvictionAttachmentMutation = (db: IDBDatabase, external = true)
   const session = currentSession(db);
   if (!session) return;
   session.attachmentRevision += 1;
-  if (external) invalidateEvictionProof(session.id);
+  if (external) invalidate(session);
+  // An eviction pass accounts for its own commits, but sibling tabs may hold proofs.
+  broadcastInvalidation({ sessionId: session.id });
 };
 
 /** Subtract a conservative upper bound on protected bytes lost, for this connection only. */
-export const noteEvictionBytesFreed = (db: IDBDatabase | undefined, freedBytes: number): void => {
+export const noteEvictionBytesFreed = (
+  db: IDBDatabase | undefined,
+  freedBytes: number,
+  attachmentsChanged = false
+): void => {
   const session = db && currentSession(db);
   if (!session || !(freedBytes > 0)) return;
+  if (attachmentsChanged) session.attachmentRevision += 1;
   broadcastInvalidation({ sessionId: session.id });
   session.revision += 1;
   const { proof } = session;
@@ -140,8 +156,10 @@ export const beginEvictionProof = (sessionId: string, db: IDBDatabase) => {
   const { revision } = session;
   const volatileOnlyRoomIds = new Set<string>();
   session.planning = volatileOnlyRoomIds;
-  const current = () => session.db === db && session.revision === revision;
+  const connected = () => session.db === db;
+  const current = () => connected() && session.revision === revision;
   return {
+    connected,
     current,
     volatileOnlyRoomIds,
     install: (data: Omit<Proof, 'db' | 'revision' | 'volatileOnlyRoomIds'>) => {
@@ -198,8 +216,7 @@ export const holdEvictionOpenStamp = (sessionId: string, roomId: string): (() =>
 };
 
 export const resetEvictionProofsForTests = (): void => {
-  invalidationChannel?.close();
-  invalidationChannel = undefined;
+  closeInvalidationChannel();
   for (const session of sessions.values()) {
     revoke(session);
     delete session.db;

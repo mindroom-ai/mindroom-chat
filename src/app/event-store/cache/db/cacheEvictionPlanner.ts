@@ -63,14 +63,14 @@ export const planEviction = async (
   sessionId: string,
   db: IDBDatabase,
   volatileOnlyRoomIds: Set<string>,
-  planCurrent: () => boolean
+  passCurrent: () => boolean
 ) => {
   const revision = getAttachmentRevision(db);
   const ledger = await readStoreRows<CachedRoomLedgerRecord>(
     db,
     ROOM_LEDGER_STORE,
     (row) => row.roomId,
-    planCurrent
+    passCurrent
   );
   const lastOpened = new Map<string, number>();
   await scanIndexKeyPages(
@@ -84,7 +84,7 @@ export const planEviction = async (
       }
     },
     true,
-    planCurrent
+    passCurrent
   );
   const now = Date.now();
   const durable = new Set(ledger.filter(({ pinned }) => pinned).map(({ roomId }) => roomId));
@@ -173,10 +173,10 @@ export const planEviction = async (
       for (const candidate of planned) if (candidate) candidates.push(candidate);
     },
     false,
-    planCurrent
+    passCurrent
   );
   if (
-    planCurrent() &&
+    passCurrent() &&
     (persisted || totals.count) &&
     (stamp === undefined ||
       persisted?.totalBytes !== totals.totalBytes ||
@@ -185,7 +185,6 @@ export const planEviction = async (
     await repairAttachmentBytesSummary(db, totals, revision, stamp);
   return {
     candidates,
-    revision,
     bytes: textBytes + totals.totalBytes,
     attachmentBytes: totals.totalBytes,
     ledger,
@@ -202,7 +201,7 @@ export const readRoomEvictionOrder = async (
   sessionId: string,
   db: IDBDatabase,
   plan: Plan,
-  planCurrent: () => boolean
+  passCurrent: () => boolean
 ): Promise<string[]> => {
   const activity = new Map(plan.ledger.map((row) => [row.roomId, row.lastActivityTs]));
   const ids = new Set(activity.keys());
@@ -215,7 +214,7 @@ export const readRoomEvictionOrder = async (
       for (const { key } of page) ids.add(key as string);
     },
     true,
-    planCurrent
+    passCurrent
   );
   return [...ids]
     .filter((id) => !plan.durable.has(id) && !isRoomInUse(sessionId, id))
@@ -233,21 +232,18 @@ export const reclaimOptionalMedia = async (
   plan: Plan,
   budget: number,
   target: number,
-  planCurrent: () => boolean
+  passCurrent: () => boolean
 ) => {
   let bytesAfter = plan.bytes;
   let totalFreed = 0;
   const evictedMxcUris: string[] = [];
   let replan = false;
-  let revision = plan.revision;
-  const current = () => planCurrent() && getAttachmentRevision(db) === revision;
   for (
     let offset = 0;
     offset < plan.candidates.length && bytesAfter > target;
     offset += EVICTION_BATCH_SIZE
   ) {
-    // A same-size replacement can share the indexed timestamp. Don't use the old plan for it.
-    if (!current()) break;
+    if (!passCurrent()) break;
     const txn = db.transaction([...MEDIA_STORES, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
     const done = transactionComplete(txn);
     const blobs = txn.objectStore(ATTACHMENTS_STORE);
@@ -278,7 +274,7 @@ export const reclaimOptionalMedia = async (
         offset,
         offset + EVICTION_BATCH_SIZE
       )) {
-        if (bytesAfter - freed <= target || !current()) break;
+        if (bytesAfter - freed <= target || !passCurrent()) break;
         // eslint-disable-next-line no-await-in-loop
         const [cached, owners] = await Promise.all([
           requestResult<CachedAttachmentRecord | undefined>(blobs.get(mxcUri)),
@@ -287,6 +283,7 @@ export const reclaimOptionalMedia = async (
           ),
         ]);
         if (!cached || cached.essential || owners.some((row) => row.essential)) continue;
+        // A candidate identifies a key and its eviction order, not a specific body revision.
         if (cached.lastAccessedAt !== lastAccessedAt || cached.byteLength !== byteLength) {
           replan = true;
           continue;
@@ -298,8 +295,8 @@ export const reclaimOptionalMedia = async (
           replan = true;
           continue;
         }
-        // The ledger or budget may have changed while this batch waited for its stores.
-        if (!current()) break;
+        // The lease, connection or budget can change while requests are in flight.
+        if (!passCurrent()) break;
         blobs.delete(mxcUri);
         if (!isScaledPictureKey(mxcUri))
           owners.forEach((row) => refs.put({ ...row, byteLength: 0, status: 'missing' }));
@@ -324,11 +321,7 @@ export const reclaimOptionalMedia = async (
     const { freed, count } = batch;
     bytesAfter -= freed;
     totalFreed += freed;
-    if (count > 0) {
-      const unchanged = getAttachmentRevision(db) === revision;
-      noteEvictionAttachmentMutation(db, false);
-      if (unchanged) revision = getAttachmentRevision(db);
-    }
+    if (count > 0) noteEvictionAttachmentMutation(db, false);
     if (offset + EVICTION_BATCH_SIZE < plan.candidates.length && bytesAfter > target) {
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();

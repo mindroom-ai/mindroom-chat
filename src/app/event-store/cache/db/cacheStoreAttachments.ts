@@ -361,8 +361,8 @@ const pruneAttachmentBytes = async (
     transaction.addEventListener(
       'complete',
       () => {
-        noteEvictionAttachmentMutation(transaction.db, eligibilityChanged);
-        if (!eligibilityChanged) noteEvictionBytesFreed(transaction.db, freedBytes);
+        if (eligibilityChanged) noteEvictionAttachmentMutation(transaction.db);
+        else noteEvictionBytesFreed(transaction.db, freedBytes, true);
       },
       { capture: true, once: true }
     );

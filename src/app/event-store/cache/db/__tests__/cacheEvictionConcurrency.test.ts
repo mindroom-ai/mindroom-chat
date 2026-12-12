@@ -3,9 +3,9 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import * as store from '../index';
-import { getEvictionProof } from '../cacheEvictionProof';
 import { adjustAttachmentBytesSummary } from '../cacheStoreAttachmentBytes';
 import { createLedgerTracker } from '../cacheStoreLedger';
+import * as cacheStorePages from '../cacheStorePages';
 import { requestResult, transactionComplete } from '../cacheStorePages';
 import { scaledPictureKey } from '../cacheStoreScaledPictures';
 import {
@@ -238,31 +238,36 @@ it('reclaims optional media despite a missing stamp and quota errors on accounti
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 200 });
 });
 
-it('invalidates a zero-transaction pressure proof when another tab clears its room', async () => {
-  const roomId = 'protected-room';
-  await store.putCachedAttachment(session, attachment(roomId), { roomId });
-  await store.noteRoomOpened(session, roomId);
-  store.__setCacheStoreByteBudgetForTests(1000);
-  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+it('reclaims cold media even when the focused room saves an attachment during planning', async () => {
+  const cold = attachment('cold');
+  const roomId = 'focused-room';
+  await store.putCachedAttachment(session, cold, { roomId: 'cold-room' });
+  await store.runCacheEvictionIfOverBudget(session);
+  store.setEvictionProtectedRoomIds([roomId]);
+  store.__setCacheStoreByteBudgetForTests(1500);
 
-  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
-  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
-  expect(transaction).not.toHaveBeenCalled();
+  const scan = cacheStorePages.scanIndexKeyPages;
+  let writes = 0;
+  // Commit after each media scan, before the planner can start reclaiming its candidates.
+  vi.spyOn(cacheStorePages, 'scanIndexKeyPages').mockImplementation(async (...args) => {
+    await scan(...args);
+    const [, stores, index] = args;
+    if (index !== ATTACHMENTS_BY_ACCESS_BYTES_INDEX) return;
+    if (!stores.includes(ATTACHMENT_REFERENCES_STORE)) return;
+    expect(await store.putCachedAttachment(session, attachment('focused', 1000), { roomId })).toBe(
+      'committed'
+    );
+    writes += 1;
+  });
 
-  // A second module instance has its own connections, leases and proof state, like another tab.
-  vi.resetModules();
-  const otherTab = await import('../index');
-  try {
-    expect(await otherTab.clearRoomCachedContent(session, roomId)).toBe(2000);
-    await vi.waitFor(() => expect(getEvictionProof(session)).toBeUndefined());
-    expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
-      bytesBefore: 0,
-      bytesAfter: 0,
-      underPressure: false,
-    });
-  } finally {
-    otherTab.__resetEvictionForTests();
-  }
+  const result = await store.runCacheEvictionIfOverBudget(session);
+  expect(writes).toBeGreaterThan(0);
+  expect(result).toMatchObject({
+    bytesAfter: 1000,
+    evictedMxcUris: [cold.mxcUri],
+    evictedRoomIds: [],
+    underPressure: false,
+  });
 });
 
 it('preserves optional media when a second connection shrinks a scaled picture before the batch', async () => {
