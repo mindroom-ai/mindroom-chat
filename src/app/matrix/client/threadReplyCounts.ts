@@ -226,7 +226,12 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
       if (redaction.status || !event.isRelation(THREAD_RELATION_TYPE.name)) return;
       const thread = event.threadRootId ? room.getThread(event.threadRootId) : null;
       if (!thread || event.getId() === thread.id) return;
-      thread.serverThreadSummary = withoutRedactedReply(thread.serverThreadSummary, event);
+      const previous = thread.serverThreadSummary;
+      const server = withoutRedactedReply(previous, event);
+      // A count adjusted for the viewer's redacted reply cannot reconfirm their participation.
+      if (server && server !== previous && event.getSender() === room.myUserId)
+        server.current_user_participated = false;
+      thread.serverThreadSummary = server;
       new Set([thread.rootEvent, room.findEventById(thread.id)]).forEach(
         (root) => root && removeRedactedReplyFromSummary(root, event)
       );

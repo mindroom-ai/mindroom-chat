@@ -25,10 +25,8 @@ import {
   buildVisibleThreadReplyCountMap,
   getPreferredVisibleThreadReplyEvents,
   getThreadParticipantSenderId,
-  getThreadReplyEventsForRoot,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
-  hasLoadedEveryThreadReply,
 } from './threadUtils';
 import { EMPTY_THREAD_SCHEDULED_STATUS, type ThreadScheduledStatus } from './threadScheduledStatus';
 import {
@@ -623,18 +621,14 @@ export const buildThreadRecord = ({
     visibleReplyEvents,
     pendingReplyEvents
   );
-  // The server counts title notices as participation. Once history is complete, check every
-  // direct reply, including non-visible contributions such as tool approval responses.
   const currentUserParticipated =
     !!currentUserId &&
-    (hasLoadedEveryThreadReply(thread)
-      ? getThreadReplyEventsForRoot(thread?.events ?? [], threadRootId).some(
-          (event) =>
-            !event.isRedacted?.() &&
-            !event.isRedaction?.() &&
-            getThreadParticipantSenderId(event) === currentUserId
-        )
-      : currentUserTookPart(resolvedThreadRootEvent, evidence?.preview?.threadBundle));
+    currentUserTookPart(
+      currentUserId,
+      thread,
+      resolvedThreadRootEvent,
+      evidence?.preview?.threadBundle
+    );
 
   return {
     roomId: room.roomId,

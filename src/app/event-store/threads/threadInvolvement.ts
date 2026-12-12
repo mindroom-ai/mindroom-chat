@@ -165,7 +165,8 @@ export const resolveThreadInvolvement = ({
     hasAgentPostForUser(input) ||
     (!!userId &&
       (bundledPreviews?.source
-        ? room.myUserId === userId && currentUserTookPart(rootEvent, bundledPreviews.source)
+        ? room.myUserId === userId &&
+          currentUserTookPart(userId, thread, rootEvent, bundledPreviews.source)
         : thread?.hasCurrentUserParticipated === true && thread.client?.getUserId?.() === userId));
   return { isInvolved, isForUser, pendingOwnFirstReplyTs };
 };

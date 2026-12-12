@@ -3,12 +3,18 @@
  * room's threads at all (the picker's list), and which threads a selection keeps.
  */
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import {
   isTrustedMindroomAgent,
   type RoomTrustContext,
 } from '../../matrix/protocol/agentTrustStore';
 import type { ThreadRecord } from './types';
 import { getRootThreadBundle, type ThreadBundleEvidence } from './threadBundledPreviews';
+import {
+  getThreadParticipantSenderId,
+  getThreadReplyEventsForRoot,
+  hasLoadedEveryThreadReply,
+} from './threadUtils';
 
 /** The distinct senders of a thread: its root's sender first, then everyone who replied. */
 export const collectThreadPeopleIds = (
@@ -23,18 +29,25 @@ export const collectThreadPeopleIds = (
   return [...people];
 };
 
-/**
- * Whether the server says the current user wrote in the thread: its bundled `m.thread`
- * aggregation on the root carries `current_user_participated`, worked out for the requesting user.
- * The aggregation names no other writer but the newest reply's sender.
- */
+/** Complete history supersedes the viewer's bundled participation, which can include titles. */
 export const currentUserTookPart = (
+  userId: string,
+  thread: Thread | null | undefined,
   rootEvent: MatrixEvent | undefined,
   selected?: ThreadBundleEvidence
 ): boolean => {
-  const thread = (selected ? selected.bundle : getRootThreadBundle(rootEvent)) as
+  if (thread && hasLoadedEveryThreadReply(thread)) {
+    // Direct replies include non-visible contributions such as tool approval responses.
+    return getThreadReplyEventsForRoot(thread.events, thread.id).some(
+      (event) =>
+        !event.isRedacted?.() &&
+        !event.isRedaction?.() &&
+        getThreadParticipantSenderId(event) === userId
+    );
+  }
+  const bundle = (selected ? selected.bundle : getRootThreadBundle(rootEvent)) as
     { current_user_participated?: unknown } | undefined;
-  return thread?.current_user_participated === true;
+  return bundle?.current_user_participated === true;
 };
 
 /**

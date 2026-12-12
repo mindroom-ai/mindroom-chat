@@ -1092,7 +1092,10 @@ it.each(['only own reply', 'another own reply survives', 'server-only participat
     const bundle = { count: 4, latest_event: survivor.event, current_user_participated: true };
     event.setUnsigned({ 'm.relations': { 'm.thread': bundle } });
     await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, removed.event, survivor.event]);
-    await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+    await saveLocation({
+      scrollTop: 0,
+      anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }],
+    });
     await room.addLiveEvents([event, removed, survivor], { addToState: false, fromCache: true });
     room.processListedThreadRoots([event], true, [event.event]);
     const stop = keepThreadReplyCounts(warm.mx);
