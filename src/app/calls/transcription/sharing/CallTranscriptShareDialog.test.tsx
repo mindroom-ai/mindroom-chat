@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { Provider } from 'jotai';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MatrixClientProvider } from '../../../matrix/hooks/useMatrixClient';
+import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
+import { uploadLongTextSidecar } from '../../../matrix/send/longTextSidecarUpload';
+import CallTranscriptShareDialog from './CallTranscriptShareDialog';
+import { ExcerptPreview } from './ExcerptPreview';
+import { FIRST, SECOND, SOURCE, makeClient, makeRoom, transcript } from './testFixtures';
+
+vi.mock('../../../matrix/hooks/useMediaAuthentication', () => ({
+  useMediaAuthentication: () => false,
+}));
+vi.mock('../../../ui/Modal500', () => ({
+  Modal500: ({ children, closeDisabled }: { children: ReactNode; closeDisabled: boolean }) => (
+    <div role="dialog" data-close-disabled={String(closeDisabled)}>
+      {children}
+    </div>
+  ),
+}));
+vi.mock('../../../matrix/send/longTextSidecarUpload');
+const upload = vi.mocked(uploadLongTextSidecar);
+beforeEach(() => upload.mockReset());
+afterEach(cleanup);
+
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
+const click = (name: string | RegExp) => fireEvent.click(button(name));
+const turn = (number: number) =>
+  screen.getByRole<HTMLInputElement>('checkbox', { name: new RegExp(`^Turn ${number}:`) });
+const previews = () => Array.from(document.querySelectorAll('[data-call-excerpt-preview]'));
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+const setup = (data = { ...transcript, moreTurns: 2 }) => {
+  const mx = makeClient();
+  const source = makeRoom(mx, SOURCE, 'Source room');
+  makeRoom(mx, FIRST, 'First destination');
+  makeRoom(mx, SECOND, 'Second destination');
+  const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$excerpt' });
+  const requestClose = vi.fn();
+  const dialog = (client = mx) => (
+    <Provider>
+      <MatrixClientProvider value={client}>
+        <CallTranscriptShareDialog
+          sourceRoom={source}
+          transcript={data}
+          requestClose={requestClose}
+        />
+      </MatrixClientProvider>
+    </Provider>
+  );
+  return { ...render(dialog()), send, requestClose, dialog };
+};
+
+it('edits a split by turn index, holds the exact review until confirmation, and retries only the failed excerpt', async () => {
+  const { send } = setup();
+  expect(
+    screen.getAllByRole<HTMLInputElement>('checkbox').every((checkbox) => checkbox.checked)
+  ).toBe(true);
+  expect(screen.getByText('2 more turns are not available to share.')).toBeTruthy();
+  expect(button('Review excerpts').disabled).toBe(true);
+  click('Clear');
+  fireEvent.click(turn(1));
+  fireEvent.click(turn(3), { shiftKey: true });
+  expect(turn(2).checked).toBe(true);
+  expect(turn(4).checked).toBe(false);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Plan' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Intro note (optional)' }), {
+    target: { value: 'For review.' },
+  });
+  click('First destination');
+  click('Add excerpt');
+  expect(turn(1).checked).toBe(false);
+  expect(button('Review excerpts').disabled).toBe(true);
+  click('Select unassigned turns');
+  expect(turn(1).checked).toBe(false);
+  expect(turn(4).checked).toBe(true);
+  click('Second destination');
+  fireEvent.click(screen.getByRole('tab', { name: 'Plan' }));
+  expect(turn(2).checked).toBe(true);
+  expect(button('First destination').getAttribute('aria-pressed')).toBe('true');
+  const composePreview = previews()[0]?.innerHTML;
+  click('Review excerpts');
+  expect(screen.getByRole('heading', { name: 'Destination: First destination' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Destination: Second destination' })).toBeTruthy();
+  expect(previews()).toHaveLength(2);
+  expect(previews()[0]?.innerHTML).toBe(composePreview);
+  expect(previews()[0]?.textContent).toContain('For review.');
+  expect(previews()[0]?.textContent).not.toContain('Closing point');
+  expect(previews()[1]?.textContent).toContain('Closing point');
+  expect(send).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+
+  const first = deferred<{ event_id: string }>();
+  send.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('Network busy'));
+  click('Confirm and share');
+  expect(screen.getByRole('dialog').getAttribute('data-close-disabled')).toBe('true');
+  expect(button('Close').disabled).toBe(true);
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => first.resolve({ event_id: '$first' }));
+  expect(screen.getByText('Sent')).toBeTruthy();
+  expect(screen.getByText('Could not send the excerpt. You can retry it.')).toBeTruthy();
+  expect(button('Close').disabled).toBe(false);
+  expect(send.mock.calls.map(([id]) => id)).toEqual([FIRST, SECOND]);
+  expect(send.mock.calls[0]?.[1]).toMatchObject({ formatted_body: composePreview });
+  await act(async () => {
+    click('Retry failed');
+  });
+  expect(screen.getAllByText('Sent')).toHaveLength(2);
+  expect(send.mock.calls.map(([id]) => id)).toEqual([FIRST, SECOND, SECOND]);
+  expect(send.mock.calls[1]?.[1]).toBe(send.mock.calls[2]?.[1]);
+  expect(screen.queryByRole('button', { name: 'Open room' })).toBeNull();
+});
+
+it('discloses oversized text, uploads only after confirmation, and abandons delivery on a client change', async () => {
+  const data = {
+    ...transcript,
+    moreTurns: 0,
+    turns: [
+      { ...transcript.turns[0]!, text: `${'A'.repeat(MAX_EVENT_CONTENT_BYTES)} final words` },
+    ],
+  };
+  const { dialog, rerender, requestClose, send } = setup(data);
+  expect(screen.getByText(/full text attached/)).toBeTruthy();
+  expect(previews()[0]?.textContent).toContain('final words');
+  expect(screen.getByText(/A{10}.*…$/).textContent).not.toContain('final words');
+  click('First destination');
+  click('Review excerpts');
+  expect(screen.getByText(/full text attached/)).toBeTruthy();
+  expect(upload).not.toHaveBeenCalled();
+  const pending = deferred<Record<string, unknown>>();
+  upload.mockReturnValueOnce(pending.promise);
+  click('Confirm and share');
+  expect(upload).toHaveBeenCalledTimes(1);
+  rerender(dialog(makeClient()));
+  expect(requestClose).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve({ msgtype: 'm.file', body: 'Preview' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('renders the canonical HTML without changing it or navigating preview links', () => {
+  const formatted = '<p>Documentation: <a href="https://example.org/guide">Guide</a></p>';
+  render(
+    <ExcerptPreview
+      content={{
+        msgtype: 'm.text',
+        body: 'Documentation: Guide',
+        format: 'org.matrix.custom.html',
+        formatted_body: formatted,
+        'm.mentions': {},
+      }}
+    />
+  );
+  expect(previews()[0]?.innerHTML).toBe(formatted);
+  expect(fireEvent.click(screen.getByRole('link', { name: 'Guide' }))).toBe(false);
+});

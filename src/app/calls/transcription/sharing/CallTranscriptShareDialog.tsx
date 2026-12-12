@@ -1,0 +1,367 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useInRouterContext } from 'react-router-dom';
+import { Button, Text } from 'folds';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
+import type { CallTranscript } from '../../../matrix/protocol/callTranscript';
+import { useRoomNavigate } from '../../../navigation/useRoomNavigate';
+import { DialogCloseButton, SheetScrollArea } from '../../../ui/DialogChrome';
+import {
+  SheetFooter,
+  SheetRow,
+  SheetRowActionIdle,
+  SheetTitleBar,
+} from '../../../ui/DialogChrome.css';
+import { ownDirectionLine } from '../../../ui/directional';
+import { Header } from '../../../ui/glass/GlassPrimitives';
+import { Modal500 } from '../../../ui/Modal500';
+import { Segment, Segments } from '../../../ui/styles/Segmented.css';
+import { ExcerptEditor } from './ExcerptEditor';
+import { ExcerptPreview } from './ExcerptPreview';
+import { formatExcerpt, type ExcerptContent } from './formatExcerpt';
+import { useShareRooms } from './ShareRoomPicker';
+import {
+  addExcerptDraft,
+  createInitialDrafts,
+  removeExcerptDraft,
+  type ExcerptDraft,
+  type ExcerptDelivery,
+} from './segments';
+import { sendTranscriptExcerpt, ShareTargetError } from './sendExcerpt';
+import { shareStrings as s } from './strings';
+import * as css from './CallTranscriptShareDialog.css';
+
+type DialogProps = {
+  sourceRoom: Room;
+  transcript: CallTranscript;
+  opener?: HTMLButtonElement;
+  requestClose: () => void;
+};
+
+type ShareItem = {
+  id: number;
+  roomId: string;
+  roomName: string;
+  content: ExcerptContent;
+};
+
+const idle: ExcerptDelivery = { status: 'idle' };
+
+function OpenRoom({
+  roomId,
+  eventId,
+  close,
+  disabled,
+}: {
+  roomId: string;
+  eventId: string;
+  close: () => void;
+  disabled: boolean;
+}) {
+  const { navigateRoomFocusEvent } = useRoomNavigate();
+  return (
+    <Button
+      type="button"
+      className={SheetRowActionIdle}
+      size="300"
+      disabled={disabled}
+      onClick={() => {
+        close();
+        navigateRoomFocusEvent(roomId, eventId);
+      }}
+    >
+      {s.openRoom}
+    </Button>
+  );
+}
+
+function ShareDialogSession({
+  mx,
+  sourceRoom,
+  transcript,
+  opener,
+  requestClose,
+}: DialogProps & { mx: MatrixClient }) {
+  const routed = useInRouterContext();
+  const [drafts, setDrafts] = useState(() => createInitialDrafts(transcript.turns.length));
+  const nextId = useRef(2);
+  const [activeId, setActiveId] = useState(1);
+  const [review, setReview] = useState<readonly ShareItem[]>();
+  const [confirmed, setConfirmed] = useState(false);
+  const [delivery, setDelivery] = useState<Record<number, ExcerptDelivery>>({});
+  const [isSending, setIsSending] = useState(false);
+  const inFlight = useRef(false);
+  const alive = useRef(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const phaseHeading = useRef<HTMLHeadingElement>(null);
+  const baseId = useId();
+  const { rooms, sourceEncrypted } = useShareRooms(mx, sourceRoom.roomId);
+
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+    if (review) phaseHeading.current?.focus();
+  }, [review]);
+  useLayoutEffect(() => {
+    if (isSending) phaseHeading.current?.focus();
+  }, [isSending]);
+
+  const draft = drafts.find(({ id }) => id === activeId) ?? drafts[0]!;
+  const tabId = (id: number) => `${baseId}-tab-${id}`;
+  const edit = (patch: Partial<Omit<ExcerptDraft, 'id'>>) =>
+    setDrafts((previous) =>
+      previous.map((item) => (item.id === activeId ? { ...item, ...patch } : item))
+    );
+  const switchTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+    let next: ExcerptDraft | undefined;
+    switch (event.key) {
+      case 'Home':
+        next = drafts[0];
+        break;
+      case 'End':
+        next = drafts.at(-1);
+        break;
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        const step = (event.key === 'ArrowRight') !== rtl ? 1 : -1;
+        next = drafts[(index + step + drafts.length) % drafts.length];
+        break;
+      }
+      default:
+        return;
+    }
+    if (!next) return;
+    event.preventDefault();
+    setActiveId(next.id);
+    document.getElementById(tabId(next.id))?.focus();
+  };
+
+  const readyRoom = (roomId: string | null) =>
+    rooms.find((room) => room.roomId === roomId && !room.blockedByE2ee);
+  const canReview = drafts.every(
+    (item) => item.title.trim() && item.selectedIndices.size && readyRoom(item.destinationRoomId)
+  );
+  const prepareReview = () => {
+    const snapshot: ShareItem[] = [];
+    for (const item of drafts) {
+      const room = readyRoom(item.destinationRoomId);
+      if (!room || !item.title.trim() || !item.selectedIndices.size) return;
+      snapshot.push({
+        id: item.id,
+        roomId: room.roomId,
+        roomName: room.name,
+        content: formatExcerpt(sourceRoom, transcript, item),
+      });
+    }
+    setReview(snapshot);
+  };
+
+  const deliver = async (items: readonly ShareItem[]) => {
+    if (inFlight.current || items.length === 0) return;
+    inFlight.current = true;
+    setConfirmed(true);
+    setIsSending(true);
+    const update = (id: number, next: ExcerptDelivery) => {
+      if (alive.current) setDelivery((previous) => ({ ...previous, [id]: next }));
+    };
+    try {
+      for (const item of items) {
+        if (!alive.current) break;
+        update(item.id, { status: 'sending' });
+        try {
+          const eventId = await sendTranscriptExcerpt(
+            mx,
+            sourceRoom.roomId,
+            item.roomId,
+            item.content,
+            () => alive.current
+          );
+          update(item.id, { status: 'sent', eventId });
+        } catch (error) {
+          update(item.id, {
+            status: 'failed',
+            error: error instanceof ShareTargetError ? error.message : s.failed,
+          });
+        }
+      }
+    } finally {
+      inFlight.current = false;
+      if (alive.current) setIsSending(false);
+    }
+  };
+
+  const close = () => {
+    if (!inFlight.current) requestClose();
+  };
+  const failed = review?.filter(({ id }) => delivery[id]?.status === 'failed') ?? [];
+
+  return (
+    <Modal500 opener={opener} requestClose={close} closeDisabled={isSending} fillPhoneScreen>
+      <Header size="500" className={`${SheetTitleBar} ${css.Header}`}>
+        <Text as="h2" size="H5" data-dialog-title="">
+          {s.dialog}
+        </Text>
+        <DialogCloseButton label={s.close} onClick={close} disabled={isSending} />
+      </Header>
+      <SheetScrollArea scrollRef={scroll}>
+        <div className={css.Body}>
+          {!review ? (
+            <>
+              <div className={css.Controls}>
+                <div role="tablist" aria-label={s.excerpts} className={`${Segments} ${css.Tabs}`}>
+                  {drafts.map((item, index) => (
+                    <button
+                      key={item.id}
+                      id={tabId(item.id)}
+                      type="button"
+                      role="tab"
+                      aria-selected={item.id === activeId}
+                      aria-controls={`${baseId}-editor`}
+                      tabIndex={item.id === activeId ? 0 : -1}
+                      className={`${Segment} ${css.Tab}`}
+                      {...ownDirectionLine}
+                      onClick={() => setActiveId(item.id)}
+                      onKeyDown={(event) => switchTab(event, index)}
+                    >
+                      {item.title.trim() || s.excerptTitle(item.id)}
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  size="300"
+                  onClick={() => {
+                    const id = nextId.current;
+                    nextId.current += 1;
+                    setDrafts((previous) => addExcerptDraft(previous, id));
+                    setActiveId(id);
+                  }}
+                >
+                  {s.addExcerpt}
+                </Button>
+                {drafts.length > 1 && (
+                  <Button
+                    type="button"
+                    size="300"
+                    onClick={() => {
+                      const remaining = removeExcerptDraft(drafts, activeId);
+                      const next =
+                        remaining[Math.max(0, drafts.indexOf(draft) - 1)] ?? remaining[0]!;
+                      setDrafts(remaining);
+                      setActiveId(next.id);
+                      document.getElementById(tabId(next.id))?.focus();
+                    }}
+                  >
+                    {s.removeExcerpt}
+                  </Button>
+                )}
+              </div>
+              <div role="tabpanel" id={`${baseId}-editor`} aria-labelledby={tabId(activeId)}>
+                <ExcerptEditor
+                  key={activeId}
+                  mx={mx}
+                  sourceRoom={sourceRoom}
+                  transcript={transcript}
+                  drafts={drafts}
+                  draft={draft}
+                  onEdit={edit}
+                  rooms={rooms}
+                  sourceEncrypted={sourceEncrypted}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keep a tab stop for the focus trap while sending disables every button. */}
+              <h3 ref={phaseHeading} tabIndex={isSending ? 0 : -1}>
+                {s.confirmHint}
+              </h3>
+              {transcript.moreTurns !== undefined && (
+                <Text as="p" size="T200">
+                  {s.missingTurns(transcript.moreTurns)}
+                </Text>
+              )}
+              {review.map((item) => {
+                const result = delivery[item.id] ?? idle;
+                return (
+                  <section key={item.id} className={`${SheetRow} ${css.Stack}`}>
+                    <Text as="h4" size="H6">
+                      {s.destination}: <bdi>{item.roomName}</bdi>
+                    </Text>
+                    <ExcerptPreview content={item.content} />
+                    <div className={css.Controls}>
+                      <Text as="p" size="T200" role="status">
+                        {result.status === 'sending' && s.sending}
+                        {result.status === 'sent' && s.sent}
+                        {result.status === 'failed' && result.error}
+                      </Text>
+                      {result.status === 'sent' && routed && (
+                        <OpenRoom
+                          roomId={item.roomId}
+                          eventId={result.eventId}
+                          close={close}
+                          disabled={isSending}
+                        />
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
+            </>
+          )}
+        </div>
+      </SheetScrollArea>
+      <div className={`${SheetFooter} ${css.Footer}`}>
+        {review ? (
+          confirmed ? (
+            failed.length > 0 && (
+              <Button
+                type="button"
+                variant="Primary"
+                disabled={isSending}
+                onClick={() => void deliver(failed)}
+              >
+                {s.retry}
+              </Button>
+            )
+          ) : (
+            <>
+              <Button type="button" onClick={() => setReview(undefined)}>
+                {s.back}
+              </Button>
+              <Button type="button" variant="Primary" onClick={() => void deliver(review)}>
+                {s.confirm}
+              </Button>
+            </>
+          )
+        ) : (
+          <>
+            <Text as="p" size="T200">
+              {s.reviewHint}
+            </Text>
+            <Button type="button" variant="Primary" disabled={!canReview} onClick={prepareReview}>
+              {s.review}
+            </Button>
+          </>
+        )}
+      </div>
+    </Modal500>
+  );
+}
+
+export default function CallTranscriptShareDialog(props: DialogProps) {
+  const mx = useMatrixClient();
+  const [originalClient] = useState(mx);
+  const { requestClose } = props;
+  useEffect(() => {
+    if (mx !== originalClient) requestClose();
+  }, [mx, originalClient, requestClose]);
+  if (mx !== originalClient) return null;
+  return <ShareDialogSession key={props.sourceRoom.roomId} mx={mx} {...props} />;
+}

@@ -1,0 +1,101 @@
+import { MatrixEvent } from 'matrix-js-sdk';
+import { describe, expect, it, vi } from 'vitest';
+import { listShareRooms } from './roomCandidates';
+import {
+  FIRST,
+  ME,
+  SECOND,
+  SOURCE,
+  encryptRoom,
+  makeClient,
+  makeRoom,
+  seedState,
+} from './testFixtures';
+
+describe('share destinations', () => {
+  it('filters SDK spaces, emoji rooms, tombstones, archives, nonmembers, and rooms without send permission', () => {
+    const mx = makeClient();
+    const make = (id: string) => makeRoom(mx, `!${id}:example.org`, id);
+    const source = makeRoom(mx, SOURCE, 'Current source');
+    const space = make('space');
+    seedState(space, 'm.room.create', { type: 'm.space' });
+    const sdkSpace = make('sdk-space');
+    vi.spyOn(sdkSpace, 'isSpaceRoom').mockReturnValue(true);
+    const emoji = make('emoji');
+    seedState(emoji, 'm.room.create', { type: 'io.mindroom.emoji' });
+    const replaced = make('replaced');
+    seedState(replaced, 'm.room.tombstone', { replacement_room: SOURCE });
+    const invited = make('invited');
+    invited.updateMyMembership('invite');
+    const readOnly = make('read-only');
+    seedState(readOnly, 'm.room.power_levels', { events: { 'm.room.message': 40 } });
+    const archive = make('archived');
+    vi.spyOn(archive, 'getAccountData').mockReturnValue(
+      new MatrixEvent({ content: { archived: true } })
+    );
+    const ids = [source, space, sdkSpace, emoji, replaced, invited, readOnly, archive].map(
+      ({ roomId }) => roomId
+    );
+    expect(
+      listShareRooms(
+        mx,
+        [...ids, '!missing:example.org'],
+        new Set(),
+        [],
+        ME,
+        { roomId: SOURCE, encrypted: false },
+        ''
+      )
+    ).toEqual([
+      {
+        roomId: SOURCE,
+        name: 'Current source',
+        direct: false,
+        encrypted: false,
+        blockedByE2ee: false,
+        isSourceRoom: true,
+      },
+    ]);
+  });
+
+  it('sorts by visit then activity, marks DMs and E2EE, and searches by name without changing policy', () => {
+    const mx = makeClient();
+    const source = makeRoom(mx, SOURCE, 'Source');
+    const recent = makeRoom(mx, FIRST, 'Other team');
+    const dm = makeRoom(mx, SECOND, 'Team contact');
+    encryptRoom(source);
+    encryptRoom(dm);
+    vi.spyOn(source, 'getLastActiveTimestamp').mockReturnValue(5);
+    vi.spyOn(dm, 'getLastActiveTimestamp').mockReturnValue(10);
+    const list = (query: string) =>
+      listShareRooms(
+        mx,
+        [SOURCE, FIRST, SECOND, FIRST],
+        new Set([SECOND]),
+        [FIRST],
+        ME,
+        { roomId: SOURCE, encrypted: true },
+        query
+      );
+    expect(list('').map(({ roomId }) => roomId)).toEqual([FIRST, SECOND, SOURCE]);
+    expect(list(' TEAM ')).toEqual([
+      {
+        roomId: recent.roomId,
+        name: recent.name,
+        direct: false,
+        encrypted: false,
+        blockedByE2ee: true,
+        isSourceRoom: false,
+      },
+      {
+        roomId: dm.roomId,
+        name: dm.name,
+        direct: true,
+        encrypted: true,
+        blockedByE2ee: false,
+        isSourceRoom: false,
+      },
+    ]);
+    expect(list('missing')).toEqual([]);
+  });
+});

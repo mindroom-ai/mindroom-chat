@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { getMemberDisplayName } from '../../../matrix/room';
+import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
+import { excerptSpeakerResolver, formatExcerpt, needsLongTextSidecar } from './formatExcerpt';
+import {
+  AGENT,
+  ME,
+  SOURCE,
+  addSpeaker,
+  makeClient,
+  makeRoom,
+  seedState,
+  transcript,
+} from './testFixtures';
+
+const draft = { title: 'Call excerpt', note: '', selectedIndices: new Set([2, 0, 1]) };
+
+describe('excerpt formatting', () => {
+  it('names speakers without duplicate-name disambiguators and renders a single canonical payload', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    addSpeaker(room, AGENT, 'Reader');
+    expect(getMemberDisplayName(room, ME)).toContain(ME);
+    const result = formatExcerpt(room, transcript, draft);
+    expect(result).toEqual({
+      msgtype: 'm.text',
+      body: '### Call excerpt\n\nCall duration: 2 min\n\n**Reader (0:00):** Opening point\n\n**Reader:** Follow-up detail\n\n**Reader (1:00):** Discussion point',
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<h3>Call excerpt</h3>\n<p>Call duration: 2 min</p>\n<p><strong>Reader (0:00):</strong> Opening point</p>\n<p><strong>Reader:</strong> Follow-up detail</p>\n<p><strong>Reader (1:00):</strong> Discussion point</p>',
+      'm.mentions': {},
+    });
+  });
+
+  it('scrubs source metadata, standalone identifiers and permalinks from all editable and spoken content', () => {
+    const room = makeRoom(makeClient(), '!opaqueSource', 'Private planning room');
+    seedState(room, 'm.room.canonical_alias', {
+      alias: '#build:example.org',
+      alt_aliases: ['#extra:example.org'],
+    });
+    addSpeaker(room, AGENT, 'Helper @extra:example.org');
+    const words =
+      'Ask (@extra:example.org), !other:server.test, #build:example.org, #extra:example.org, !opaqueSource or https://matrix.to/#/%40reader%3Aexample.org from Private planning room. Email work_call+notes@example.org.';
+    const result = formatExcerpt(
+      room,
+      { ...transcript, turns: [{ sender: AGENT, text: words }] },
+      {
+        title: 'From Private planning room',
+        note: 'Follow up with @another:[::1]:8448',
+        selectedIndices: new Set([0]),
+      }
+    );
+    for (const value of [result.body, result.formatted_body]) {
+      expect(value).not.toMatch(/Private planning room|!opaqueSource|[@!#][\w-]+:|matrix\.to/);
+      expect(value).toContain('work_call+notes@example.org');
+      expect(value).toContain('Helper');
+      expect(value).toContain('redacted');
+    }
+  });
+
+  it('removes hidden name disguises and falls back to a localpart, never a full ID', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private room');
+    addSpeaker(room, AGENT, '\u200b@someone:example.org');
+    const speaker = excerptSpeakerResolver(room);
+    expect(speaker(AGENT)).toBe('mindroom_helper');
+    expect(speaker('@former:example.org')).toBe('former');
+  });
+
+  it('treats HTML, markup and link syntax in notes, titles, names and speech as literal text', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private room');
+    addSpeaker(room, AGENT, '*Helper* <b>');
+    const result = formatExcerpt(
+      room,
+      {
+        durationSeconds: 7,
+        turns: [{ sender: AGENT, text: '**bold**\n<img src=x onerror=alert(1)>\n- item\n$$x$$' }],
+      },
+      {
+        title: '# <i>Title</i>',
+        note: '[click](javascript:alert(1)) &lt;b&gt;',
+        selectedIndices: new Set([0]),
+      }
+    );
+    expect(result.formatted_body).not.toMatch(/<(?:img|script|i|b|a|ul)\b|data-mx-maths/);
+    expect(result.formatted_body).toContain('<h3># &lt;i&gt;Title&lt;/i&gt;</h3>');
+    expect(result.formatted_body).toContain('<strong>*Helper* &lt;b&gt;:</strong> **bold**');
+    expect(result.formatted_body).toContain('[click](javascript:alert(1))');
+    expect(result.formatted_body).toContain('&amp;lt;b&amp;gt;');
+    expect(result.formatted_body).toContain('- item');
+  });
+
+  it('keeps full speech and indicates when the serialized event needs a sidecar', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private room');
+    expect(needsLongTextSidecar(formatExcerpt(room, transcript, draft))).toBe(false);
+    const text = `${'é'.repeat(MAX_EVENT_CONTENT_BYTES / 4)} final words`;
+    const full = formatExcerpt(room, { ...transcript, turns: [{ sender: ME, text }] }, draft);
+    expect(full.body).toContain(text);
+    expect(full.formatted_body).toContain(text);
+    expect(needsLongTextSidecar(full)).toBe(true);
+  });
+});
