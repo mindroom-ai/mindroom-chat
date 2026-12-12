@@ -18,6 +18,7 @@ import {
   visibleAttachmentFilename,
 } from '../../messages/content/MsgTypeRenderers';
 import { MessageEditor } from '../../messages/edit/MessageEditor';
+import type { MessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { MessageCopyLinkItem } from '../../messages/Message';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
@@ -42,8 +43,7 @@ export const renderAttachmentSendContent = ({
   template,
   pasteAttachments,
   renderedEvents,
-  editing,
-  onEditDone,
+  editDraft,
 }: {
   group: CompleteAttachmentSend;
   room: Room;
@@ -51,8 +51,7 @@ export const renderAttachmentSendContent = ({
   template: ComponentProps<typeof RenderMessageContent>;
   pasteAttachments: TimelineMessageData['pasteAttachments'];
   renderedEvents?: MatrixEvent[];
-  editing: boolean;
-  onEditDone: () => void;
+  editDraft?: MessageEditDraft;
 }) => {
   const captionId = group.caption?.getId() ?? '';
   const pastes = pasteAttachments?.byCaption.get(captionId);
@@ -94,7 +93,7 @@ export const renderAttachmentSendContent = ({
   const caption = group.caption ? members.pop() : undefined;
   const blocks: (typeof members)[] = [];
   const inline = (id: string) =>
-    !editing && captionShowsHiddenPaste(pasteAttachments, captionId, id);
+    !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
   for (const file of members) {
     const last = blocks.at(-1);
     if (last?.[0]?.content.msgtype === 'm.image' && file.content.msgtype === 'm.image')
@@ -136,7 +135,11 @@ export const renderAttachmentSendContent = ({
   const captionBody = () => {
     if (!caption) return null;
     const { event, id, content, edit, body } = caption;
-    if (editing) return <MessageEditor room={room} mEvent={event} onDone={onEditDone} />;
+    if (editDraft) {
+      return (
+        <MessageEditor room={room} mEvent={event} onDone={editDraft.onDone} draft={editDraft} />
+      );
+    }
     if (pastes) return body(true);
     const mode = getCollapsibleMessageMode(id, content, NO_LIVE_EXPANSIONS);
     return (
@@ -160,9 +163,11 @@ export const renderAttachmentSendContent = ({
             {captionBody()}
           </PasteAttachmentsContext>
           {caption.editWarning}
-          {!editing && !template.readOnly && caption.sendState.status === EventStatus.NOT_SENT && (
-            <FailedSendActions room={room} event={caption.sendState} />
-          )}
+          {!editDraft &&
+            !template.readOnly &&
+            caption.sendState.status === EventStatus.NOT_SENT && (
+              <FailedSendActions room={room} event={caption.sendState} />
+            )}
         </div>
       )}
       {blocks.map((block) =>

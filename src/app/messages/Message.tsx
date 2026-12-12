@@ -72,6 +72,7 @@ import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
 import { MessageEditor } from './edit/MessageEditor';
+import type { MessageEditDraft } from './edit/useMessageEditDraft';
 import { MessageBugReportItem, useCanReportMessageBug } from '../bug-reports/MessageBugReportItem';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -575,6 +576,7 @@ export type MessageProps = MessageSubject &
   MessageAppearance & {
     /** Shows the inline editor in place of the body. */
     edit?: boolean;
+    editDraft?: MessageEditDraft;
     /** The caption's event and shown content for text actions; the caller draws its editor. */
     inlineCaption?: { event: MatrixEvent; content: Record<string, unknown> };
     onEditId?: (eventId: string | undefined) => void;
@@ -915,6 +917,7 @@ export function Message({
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
+  editDraft,
   inlineCaption,
   onEditId,
   canDelete = false,
@@ -1294,7 +1297,12 @@ export function Message({
       <>
         {reply}
         {onEditId && edit && !inlineCaption ? (
-          <MessageEditor room={room} mEvent={mEvent} onDone={() => onEditId(undefined)} />
+          <MessageEditor
+            room={room}
+            mEvent={mEvent}
+            onDone={editDraft?.onDone ?? (() => onEditId(undefined))}
+            draft={editDraft}
+          />
         ) : (
           children
         )}

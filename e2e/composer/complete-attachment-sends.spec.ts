@@ -306,6 +306,50 @@ test('the grouped row copies the full long caption from its toolbar and menu', a
   await expect.poll(clipboard).toBe(caption);
 });
 
+for (const surface of ['room', 'thread'] as const) {
+  test(`Find keeps an unsaved grouped caption edit in the ${surface} timeline`, async ({
+    page,
+  }) => {
+    const inThread = surface === 'thread';
+    const world = await setup(page, `edit_${surface}`, inThread ? 'compact' : 'classic', inThread);
+    const footer = footerOf(page, surface);
+    const caption = 'Draft agenda';
+    const file = 'agenda.txt';
+    await sendFiles(page, footer, [textFile(file)], caption);
+    const anchor = await eventByBody(world, file);
+    const captionEvent = await eventByBody(world, caption);
+    const row = rowOf(page, anchor.event_id);
+    await expect(row.getByText(caption, { exact: true })).toBeVisible();
+    await editorOf(footer).press('ArrowUp');
+    const editor = page.getByRole('textbox', { name: 'Edit Message', exact: true });
+    await expect(row.getByRole('textbox', { name: 'Edit Message', exact: true })).toBeFocused();
+    const updated = 'Revised draft agenda';
+    await editor.press('ControlOrMeta+A');
+    await page.keyboard.insertText(updated);
+
+    await editor.press('ControlOrMeta+f');
+    const find = page.getByRole('search', { name: 'Find in conversation', exact: true });
+    const box = find.getByRole('searchbox');
+    await expect(box).toBeFocused();
+    await box.fill(file);
+    await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
+    await expect(rowOf(page, captionEvent.event_id).getByRole('textbox')).toHaveText(updated);
+    await expect(box).toBeFocused();
+    await box.press('Escape');
+
+    await expect(find).toHaveCount(0);
+    await expect(row.getByRole('textbox', { name: 'Edit Message', exact: true })).toHaveText(
+      updated
+    );
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    const edit = await eventByBody(world, `* ${updated}`);
+    expect(edit.content['m.relates_to']).toMatchObject({
+      rel_type: 'm.replace',
+      event_id: captionEvent.event_id,
+    });
+  });
+}
+
 test('forking at a grouped send keeps all its parts but not the later reply', async ({ page }) => {
   const world = await setup(page, 'fork', 'compact', true);
   const thread = footerOf(page, 'thread');

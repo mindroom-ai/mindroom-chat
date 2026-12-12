@@ -75,6 +75,7 @@ import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
+import { useMessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { CollapsibleMessage, CollapsibleMessageStateProvider } from '../CollapsibleMessage';
 import {
@@ -474,7 +475,7 @@ export const useTimelineMessageFeature = ({
   const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const [editingEventId, setEditingEventId] = useState<string>();
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
   const internalExpansionState = useTimelineExpansionState();
   const { liveExpansion, manualExpansionState, expandAll, toggleExpandAll } =
     expansionState ?? internalExpansionState;
@@ -523,7 +524,7 @@ export const useTimelineMessageFeature = ({
       evt.preventDefault();
       setEditingEventId(targetId);
     },
-    [editor, findLatestEditableEvent]
+    [editor, findLatestEditableEvent, setEditingEventId]
   );
   useKeyDown(window, editLatestOnArrowUp);
 
@@ -876,8 +877,7 @@ export const useTimelineMessageFeature = ({
           template: contentProps,
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
-          editing,
-          onEditDone: () => setEditingEventId(undefined),
+          editDraft: editing ? editDraft : undefined,
         });
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (
@@ -966,6 +966,7 @@ export const useTimelineMessageFeature = ({
             embedded={Boolean(shelved)}
             highlight={highlighted}
             edit={editable && editing ? true : undefined}
+            editDraft={editable && editing ? editDraft : undefined}
             inlineCaption={attachmentContent?.caption}
             onEditId={editable ? setEditingEventId : undefined}
             canDelete={canDelete}
@@ -1115,6 +1116,7 @@ export const useTimelineMessageFeature = ({
       canSendRedaction,
       consumeLiveExpansion,
       dateFormatString,
+      editDraft,
       editingEventId,
       forkDestRoom,
       forkTargetRoom,
@@ -1144,6 +1146,7 @@ export const useTimelineMessageFeature = ({
       roomStateModifiedAt,
       roomStateVersion,
       client,
+      setEditingEventId,
       showThreadRepliesInRoom,
       startFork,
       threadId,
