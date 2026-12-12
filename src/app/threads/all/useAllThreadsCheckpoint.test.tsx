@@ -14,11 +14,15 @@ import {
 } from 'matrix-js-sdk';
 import { Activity, useLayoutEffect } from 'react';
 import { createStore, Provider } from 'jotai';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
-import { ALL_THREADS_SCOPE } from './roomCatalog';
+import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
+import { useAllThreadsController } from './useAllThreadsController';
+import { roomThreadFilterAtomFamily } from '../overview/roomThreadFilterState';
 import {
   decrypted,
   enableEncryption,
@@ -179,6 +183,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false) => {
   );
   return {
     mx,
+    store,
     page,
     frames,
     roomById,
@@ -218,6 +223,9 @@ const savedIds = async (id: string) =>
     .get(id)
     ?.map(({ id }) => id)
     .sort();
+
+const savedRow = async () =>
+  (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
@@ -380,6 +388,44 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
+it('subtracts a redacted sync reply before the retained count boundary', async () => {
+  const warm = setup();
+  const room = warm.roomById.get(ORCHARD)!;
+  const stop = keepThreadReplyCounts(warm.mx);
+  try {
+    const event = root();
+    const lastListed = reply('$listed', 150, 'Use the clay pot');
+    event.setUnsigned({ 'm.relations': { 'm.thread': { count: 50, latest_event: lastListed.event } } });
+    room.processListedThreadRoots([event], true, [event.event]);
+    const thread = room.getThread('$root')!;
+    const view = render(warm.page(false, [liveEntry(room)]));
+    const card = await screen.findByText('Plant the lavender');
+    expect(card.dataset.badge).toBe('50');
+    const a = reply('$a', 200, 'First new reply');
+    const b = reply('$b', 300, 'Second new reply');
+    for (const [event, count] of [[a, 51], [b, 52]] as const) {
+      // eslint-disable-next-line no-await-in-loop
+      await room.addLiveEvents([event], { addToState: false });
+      view.rerender(warm.page(false, [liveEntry(room)]));
+      expect(card.dataset.badge).toBe(String(count));
+    }
+    await waitFor(async () => expect((await savedRow())?.replyCount).toBe(52));
+    await room.addLiveEvents([
+      new MatrixEvent({ ...a.event, event_id: '$redaction', type: 'm.room.redaction', redacts: '$a', content: {} }),
+    ], { addToState: false });
+    view.rerender(warm.page(false, [liveEntry(room)]));
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(thread.length).toBe(51);
+    expect(card.dataset).toMatchObject({ badge: '51', preview: 'Second new reply' });
+    await waitFor(async () => expect((await savedRow())?.replyCount).toBe(51));
+    view.unmount();
+    render(setup().page(false));
+    expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('51');
+  } finally {
+    stop();
+  }
+});
+
 it.each(['with the same server summary', 'after restart from cache'] as const)(
   'advances a paginated count past a redacted latest reply %s',
   async (mode) => {
@@ -398,8 +444,6 @@ it.each(['with the same server summary', 'after restart from cache'] as const)(
       });
     event.setUnsigned({ 'm.relations': { 'm.thread': { count: 50, latest_event: latest.event } } });
     await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, older.event, latest.event]);
-    const savedRow = async () =>
-      (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
     const card = () => screen.getByText('Plant the lavender').dataset;
     const warm = setup();
     const room = warm.roomById.get(ORCHARD)!;
@@ -706,6 +750,49 @@ it.each(['new', 'restored'] as const)(
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Orchard bench'));
   }
 );
+
+it('keeps the older surviving listed preview over a stale bundled reply, live and offline', async () => {
+  const warm = setup();
+  const room = warm.roomById.get(ORCHARD)!;
+  const event = root();
+  const removed = reply('$removed', 300, 'Use the wooden planter');
+  const survivor = reply('$survivor', 200, 'Use the clay pot');
+  const bundle = (count: number, latest: MatrixEvent) => ({
+    'm.relations': {
+      'm.thread': { count, latest_event: latest.event, 'io.mindroom.latest_reply': latest.event },
+    },
+  });
+  event.setUnsigned(bundle(4, removed));
+  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, removed.event]);
+  await room.addLiveEvents([event], { addToState: false, fromCache: true });
+  const view = render(warm.page(false, [liveEntry(room)]));
+  expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
+    badge: '4', preview: 'Use the wooden planter',
+  });
+  await waitFor(async () => expect((await savedRow())?.replyId).toBe('$removed'));
+  // The server is the only witness: the removed reply and its redaction never entered sync.
+  const refreshed = { ...event.event, unsigned: bundle(1, survivor) };
+  const mapped = warm.mx.getEventMapper()(refreshed);
+  room.processListedThreadRoots([mapped], true, [refreshed]);
+  view.rerender(warm.page(false, [liveEntry(room)]));
+  const assertCard = (card: HTMLElement) => expect.soft(card.dataset).toMatchObject({
+    badge: '1', preview: 'Use the clay pot',
+  });
+  assertCard(screen.getByText('Plant the lavender'));
+  expect.soft(warm.entry(ORCHARD)?.lastActivityTs).toBe(200);
+  act(() => warm.reportViewport({
+    scrollTop: 0,
+    anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, '$root'), offset: 0 }],
+  }));
+  await waitFor(async () => expect((await savedRow())?.replyCount).toBe(1));
+  expect.soft(await savedRow()).toMatchObject({ replyId: '$survivor', activity: 200 });
+  view.unmount();
+  const cold = setup();
+  render(cold.page(false));
+  assertCard(await screen.findByText('Plant the lavender'));
+  expect(cold.roomById.get(ORCHARD)?.getThread('$root')).toBeFalsy();
+  expect.soft(cold.entry(ORCHARD)?.lastActivityTs).toBe(200);
+});
 
 it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
   'keeps a confirmed 4→1 badge after %s',
@@ -1151,6 +1238,68 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
       expect(screen.getByRole('status').textContent).toBe(key);
     }
     expect(mx.http.authedRequest).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
+  'uses available keys for offscreen encrypted participation (%s)',
+  async (mode) => {
+    const { mx, store, roomById } = setup();
+    const room = roomById.get(ORCHARD)!;
+    enableEncryption(room);
+    // Keep refresh waiting for the network; this test observes the ordinary offline controller.
+    roomById.forEach((room) => vi.spyOn(room, 'fetchRoomThreads').mockImplementation(() => new Promise(() => {})));
+    const alice = '@alice:example.org';
+    const event = decrypted(root());
+    const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
+    const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
+    await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [{
+      id: '$root', indexed: true, activity: 300, senderId: event.getSender(), rootTs: 100,
+      replyId: '$detail', unread: false,
+    }]);
+    const filter = {
+      ...createDefaultThreadFilterState(),
+      ...(mode === 'people' && { people: [alice] }),
+      ...((mode === 'from' || mode === 'negated from') && {
+        fromTerms: [{ state: mode === 'from' ? 'include' as const : 'exclude' as const, value: 'alice' }],
+      }),
+      ...(mode === 'for me' && { forMe: true }),
+    };
+    const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+    store.set(filterAtom, filter);
+    vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      const source = event.getId() === '$detail' ? detail : new MatrixEvent(root().event);
+      event['setClearData']({ clearEvent: { type: source.getType(), content: source.getContent() } });
+    });
+    const Results = () => {
+      const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
+      return <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>{result.orderedKeys.length}</output>;
+    };
+    const view = render(
+      <Provider store={store}>
+        <MemoryRouter>
+          <QueryClientProvider client={new QueryClient()}>
+            <MatrixClientProvider value={mx}><Results /></MatrixClientProvider>
+          </QueryClientProvider>
+        </MemoryRouter>
+      </Provider>
+    );
+    try {
+      const status = screen.getByRole('status');
+      await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
+      if (mode === 'unfiltered') expect(decrypt).not.toHaveBeenCalled();
+      else {
+        await waitFor(() => expect(status.textContent).toBe(mode === 'negated from' ? '0' : '1'));
+        expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+      }
+      expect(room.getThread('$root')).toBeFalsy();
+      expect(JSON.stringify(await savedRow())).not.toMatch(/Grow mint here|presentation|search/);
+    } finally {
+      view.unmount();
+      store.set(filterAtom, null);
+    }
   }
 );
 
