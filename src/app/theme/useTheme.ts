@@ -4,7 +4,7 @@ import { type Settings, settingsAtom } from '../preferences/settings';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
 import { DARK_THEME_NAMES, LIGHT_THEME_NAMES, type ThemeName } from '../preferences/themeNames';
-import * as palettes from './colors.css';
+import { pageColors, themeClasses } from './colors.css';
 import { roundedRadii } from './config.css';
 
 /** Whether a theme is a light or a dark one; picks the system default and the code colors. */
@@ -35,8 +35,8 @@ const defineTheme = (name: ThemeName, kind: ThemeKind): Theme => {
     name,
     id,
     kind,
-    pageColor: palettes.pageColors[name],
-    classNames: [id, palettes[`${name}Theme`], prismScheme, roundedRadii],
+    pageColor: pageColors[name],
+    classNames: [id, themeClasses[name], prismScheme, roundedRadii],
   };
 };
 
