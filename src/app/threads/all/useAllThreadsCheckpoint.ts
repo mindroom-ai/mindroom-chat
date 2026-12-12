@@ -33,7 +33,6 @@ import {
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
-import { roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
@@ -127,11 +126,10 @@ export function useAllThreadsCheckpoint({
     !!visit.locationLease &&
     isCacheStoreWriteLeaseCurrent(visit.locationLease) &&
     [...roomById.values()].some((room) => visit.rooms.get(room.roomId)?.room !== room);
-  const showLive =
-    live.length > 0 && (visit.warm || [...roomById.values()].every(roomThreadListIsListed));
-  const ready = !needsRead || !!visit.placement || showLive;
+  // Even a complete background listing has not restored the first visit's viewport.
+  const ready = !needsRead || !!visit.placement || (visit.warm && live.length > 0);
   const userId = mx.getSafeUserId();
-  const current = useLatestRef({ roomById, paused, showLive });
+  const current = useLatestRef({ roomById, paused });
   const subscribe = useCallback(
     (notify: () => void) =>
       sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
@@ -177,11 +175,7 @@ export function useAllThreadsCheckpoint({
       if (!visit.placement && window) {
         const priority = [...new Set(window.anchors.map(({ roomId }) => roomId))];
         const placement = { priority, coldPosition: false };
-        if (
-          !visit.warm &&
-          !current.current.showLive &&
-          priority.some((id) => visit.rooms.get(id)?.snapshot.read().size)
-        ) {
+        if (!visit.warm && priority.some((id) => visit.rooms.get(id)?.snapshot.read().size)) {
           if (window.columns) {
             placement.coldPosition = seedCompactColumnsPosition(
               scrollMemory,
@@ -211,7 +205,7 @@ export function useAllThreadsCheckpoint({
     return () => {
       cancelled = true;
     };
-  }, [current, mx, needsRead, paused, roomById, scopeKey, scrollMemory, sessionId, visit]);
+  }, [mx, needsRead, paused, roomById, scopeKey, scrollMemory, sessionId, visit]);
 
   // The live index stays live-only. Reconcile once before the ordinary filters and workflow reader.
   const merged = useMemo(() => {

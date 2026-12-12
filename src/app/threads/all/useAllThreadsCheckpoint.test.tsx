@@ -20,6 +20,7 @@ import {
   saveAllThreadsFacts,
   saveAllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
+import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -379,6 +380,33 @@ it('shows existing live cards on the first frame of a warm remount', async () =>
   frames.length = 0;
   render(page(false, [liveBench(roomById.get(ORCHARD)!)]));
   expect(frames[0]).toBe('Orchard bench');
+});
+
+it('restores the saved position on a fresh client whose background listing has finished', async () => {
+  const { page, frames, roomById, scrollMemory } = setup();
+  const live = liveBench(roomById.get(ORCHARD)!);
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    fact(live.threadRootId, 'Orchard bench'),
+  ]);
+  await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), {
+    scrollTop: 600,
+    anchors: [{ roomId: ORCHARD, rootId: live.threadRootId, offset: 12 }],
+  });
+  await Promise.all(
+    [...roomById.values()].map(async (room) => {
+      vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+      await loadRoomThreads(room);
+      expect(roomThreadListIsListed(room)).toBe(true);
+    })
+  );
+
+  render(page(false, [live]));
+  await screen.findByText('Orchard bench');
+  expect(scrollMemory.get('all')).toEqual({
+    scrollTop: 600,
+    anchors: [{ key: live.key, offset: 12 }],
+  });
+  expect(frames[0]).toBe('restoring');
 });
 
 it('persists a visible standalone root without giving single-room restore a fake thread', async () => {
