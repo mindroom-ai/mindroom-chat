@@ -93,10 +93,21 @@ function needsAnchor(tokens: Selector[]): boolean {
   );
 }
 
+function hasNthChildArgument(tokens: Selector[], inHas = false): boolean {
+  return tokens.some(
+    (token) =>
+      token.type === SelectorType.Pseudo &&
+      ((inHas && isNthChild(token.name)) ||
+        selectorBranches(token).some((branch) =>
+          hasNthChildArgument(branch, inHas || token.name === 'has')
+        ))
+  );
+}
+
 function invalidSubjects(selectors: string): string[] {
   if (!HAS.test(selectors)) return [];
   return parse(selectors)
-    .filter(needsAnchor)
+    .filter((tokens) => needsAnchor(tokens) || hasNthChildArgument(tokens))
     .map((tokens) => stringify([tokens]));
 }
 
@@ -165,6 +176,15 @@ it('allows positive subjects, document roots, and :has() on the subject itself',
         'html:has(.p) body, :has(.p) > :is(.x, [data-x]), :has(.p) > :where(.x, #y)'
     )
   ).toEqual([]);
+});
+
+it('rejects child indexing inside :has(), even in nested selector lists', () => {
+  const invalid = [
+    '.bar:has(> .actions > :nth-child(3))',
+    ':is(.bar:has(> .actions > :not(:nth-last-child(3)))) > .control',
+  ];
+  const valid = ['.bar:has(> .folded[data-job-three-actions])', '.bar:nth-child(3):has(> .folded)'];
+  expect(invalidSubjects([...invalid, ...valid].join(', '))).toEqual(invalid);
 });
 
 it('checks each sibling compound after :has() even when the final subject is anchored', () => {
@@ -287,7 +307,7 @@ it('reads conditional rules and uses the expanded local class for &', () => {
   ).toEqual(['sample.css: :has(.p) svg']);
 });
 
-it('keeps broad subjects out of the shared :has() invalidation set', async () => {
+it('keeps shared CSS selectors safe for :has() invalidation', async () => {
   const styles = import.meta.glob('/src/**/*.css.ts');
   const staticFiles = Object.keys(import.meta.glob('/src/**/*.css'));
   const rootDir = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -343,6 +363,7 @@ it('keeps broad subjects out of the shared :has() invalidation set', async () =>
     'Blink shares one :has() invalidation set across the document. ' +
       'Anchor the subject and sibling compounds after :has() with a class, ID, or attribute. ' +
       'Keep :has() out of @scope params and enclosing selectors, and away from ' +
-      '::first-letter and ::first-line subjects.'
+      '::first-letter and ::first-line subjects. ' +
+      'In WebKit, :nth-child() or :nth-last-child() inside :has() can make unrelated DOM mutations quadratic.'
   ).toEqual([]);
 }, 60_000);
