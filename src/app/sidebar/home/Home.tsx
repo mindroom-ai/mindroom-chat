@@ -172,12 +172,15 @@ type HomeBrowsingState = {
 };
 
 // Browsing outlives panel unmounts, but is never written to disk or shared with another client.
-const homeBrowsingAtoms = new WeakMap<MatrixClient, PrimitiveAtom<HomeBrowsingState>>();
-const homeBrowsingAtom = (client: MatrixClient) => {
-  const state =
-    homeBrowsingAtoms.get(client) ??
-    atom<HomeBrowsingState>({ tab: 'rooms', filters: { dms: '', agents: '' } });
-  homeBrowsingAtoms.set(client, state);
+const homeBrowsingAtoms = new WeakMap<
+  MatrixClient,
+  { userId: string; state: PrimitiveAtom<HomeBrowsingState> }
+>();
+const homeBrowsingAtom = (client: MatrixClient, userId: string) => {
+  const saved = homeBrowsingAtoms.get(client);
+  if (saved?.userId === userId) return saved.state;
+  const state = atom<HomeBrowsingState>({ tab: 'rooms', filters: { dms: '', agents: '' } });
+  homeBrowsingAtoms.set(client, { userId, state });
   return state;
 };
 
@@ -327,7 +330,9 @@ function HomeNavigation({ userId }: { userId: string }) {
     : createSelected
       ? 'rooms'
       : undefined;
-  const [{ tab: savedTab, filters, destination }, setBrowsing] = useAtom(homeBrowsingAtom(client));
+  const [{ tab: savedTab, filters, destination }, setBrowsing] = useAtom(
+    homeBrowsingAtom(client, userId)
+  );
   const navigated =
     !destination ||
     destination.routeKey !== routeKey ||

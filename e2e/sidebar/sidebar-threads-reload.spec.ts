@@ -128,8 +128,10 @@ test('startup finds Live and resolved threads without opening their room', async
   await card(activeTitle).click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Thread options' });
   const roomPin = menu.getByRole('menuitem', { name: 'Pin thread', exact: true });
+  const sidebarUnpin = menu.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true });
   await expect(roomPin).toBeVisible();
-  await menu.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true }).click();
+  await expect(sidebarUnpin).toBeVisible();
+  await sidebarUnpin.click();
   await expect(menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
   await expect(roomPin).toBeVisible();
 });
