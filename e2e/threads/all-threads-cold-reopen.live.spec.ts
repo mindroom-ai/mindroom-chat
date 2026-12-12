@@ -27,8 +27,7 @@ type Frame = {
   badges: string[];
   sections: string[];
   offset: number;
-  geometry: [top: number, bottom: number, width: number];
-  ancestors?: unknown[];
+  width: number;
   scrollTop: number;
 };
 
@@ -39,32 +38,6 @@ function recordFrames(selector: string) {
   const counts: { text: string; label: string; width: number }[] = [];
   Object.assign(window, { reopenFrames: frames, reopenCounts: counts });
 
-  const writes: unknown[] = [];
-  Object.assign(window, { reopenWrites: writes });
-  const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-  if (native?.set && native.get)
-    Object.defineProperty(Element.prototype, 'scrollTop', {
-      ...native,
-      set(this: Element, to: number) {
-        const from: unknown = native.get!.call(this);
-        native.set!.call(this, to);
-        if (from !== to && this.matches('[data-space-threads-list]')) {
-          const { top, bottom, width } = this.getBoundingClientRect();
-          writes.push({
-            from,
-            to,
-            actual: this.scrollTop,
-            top,
-            bottom,
-            width,
-            height: this.scrollHeight,
-            active: !this.closest('[aria-hidden="true"]'),
-            time: performance.now(),
-            stack: new Error().stack?.split('\n').slice(0, 4),
-          });
-        }
-      },
-    });
   const sample = () => {
     const count = document.querySelector<HTMLElement>(
       '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-thread-count]'
@@ -90,29 +63,7 @@ function recordFrames(selector: string) {
         }
       );
       if (cards.length) {
-        const ancestors = [];
-        if (width < 100) {
-          for (let el: Element | null = list; el && el !== document.body; el = el.parentElement) {
-            const style = getComputedStyle(el);
-            ancestors.push({
-              tag: el.tagName,
-              cls: el.className,
-              w: el.getBoundingClientRect().width,
-              flex: style.flex,
-              display: style.display,
-              padding: style.paddingInline,
-              position: style.position,
-              siblings: [...(el.parentElement?.children ?? [])].map((sibling) => [
-                sibling.className,
-                sibling.getBoundingClientRect().width,
-                getComputedStyle(sibling).display,
-              ]),
-            });
-          }
-        }
         const frame = {
-          ...(ancestors.length && { ancestors }),
-          geometry: [top, bottom, width] as Frame['geometry'],
           count: list.getAttribute('data-compact-card-count'),
           keys: cards.map((card) => card.dataset.threadRootId!),
           cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
@@ -128,6 +79,7 @@ function recordFrames(selector: string) {
             (section) => `${section.getAttribute('data-compact-section')}:${section.textContent}`
           ),
           scrollTop: Math.round(list.scrollTop),
+          width: Math.round(width),
           offset: Math.round(cards[0]!.getBoundingClientRect().top - top),
         };
         if (JSON.stringify(frame) !== JSON.stringify(frames.at(-1))) frames.push(frame);
@@ -312,9 +264,9 @@ test(
       expect(first.sections).toEqual(warm.sections);
       expect(Math.abs(first.offset - warm.offset)).toBeLessThanOrEqual(2);
       const target = warm.keys[3]!;
-      const targetCard = cold.locator(`${LIST} [data-thread-root-id="${target}"]`);
-      const tap = (await targetCard.boundingBox())!;
-      await cold.touchscreen.tap(tap.x + tap.width / 2, tap.y + tap.height / 2);
+      // Touch the visible frame without Playwright's locator auto-scroll.
+      const card = (await cold.locator(`${LIST} [data-thread-root-id="${target}"]`).boundingBox())!;
+      await cold.touchscreen.tap(card.x + card.width / 2, card.y + card.height / 2);
       await expect(cold.locator('[data-thread-context-root-title]')).toHaveText(
         fixtures.get(target)!.title
       );
@@ -334,19 +286,10 @@ test(
       const beforeRefresh = await readFrames(cold);
       const returned = beforeRefresh.at(-1)!;
       await test.info().attach('offline-return', {
-        body: JSON.stringify(
-          {
-            returned,
-            beforeRefresh,
-            writes: await cold.evaluate(
-              () => (window as unknown as { reopenWrites: unknown[] }).reopenWrites
-            ),
-          },
-          null,
-          2
-        ),
+        body: JSON.stringify(beforeRefresh, null, 2),
         contentType: 'application/json',
       });
+      expect(beforeRefresh.map(({ width }) => width)).toEqual(beforeRefresh.map(() => first.width));
       expect(returned.keys).toEqual(first.keys);
       expect(Math.abs(returned.offset - first.offset)).toBeLessThanOrEqual(2);
       const replied = cold.waitForResponse(

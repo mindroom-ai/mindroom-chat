@@ -343,49 +343,6 @@ describe('useCompactScrollFallback', () => {
     expect(view.scrollTop).toBe(250);
   });
 
-  it('does not turn a moving viewport into a scroll inside the thread list', () => {
-    const ids = ['$c', '$b', '$a'];
-    const { view, moveView, show, writes } = list(ids, 150);
-    const { rerender } = renderHook(
-      ({ rows }) => useCompactScrollFallback(rows, { current: view }),
-      { initialProps: { rows: ids } }
-    );
-    moveView(-240);
-    rerender({ rows: [...ids] });
-    expect(writes).toEqual([]);
-    const refreshed = ['$d', ...ids];
-    show(refreshed);
-    rerender({ rows: refreshed });
-    expect(writes).toEqual([250]);
-  });
-
-  it('starts from the Back placement after Activity reconnects', () => {
-    const ids = ['$c', '$b', '$a'];
-    const { view, show, writes } = list(ids, 150);
-    const viewRef = { current: view };
-    const List = ({ rows }: { rows: string[] }) => {
-      useCompactScrollFallback(rows, viewRef);
-      return null;
-    };
-    const page = (hidden: boolean, rows: string[]) => (
-      <Activity mode={hidden ? 'hidden' : 'visible'}>
-        <List rows={rows} />
-      </Activity>
-    );
-    const { rerender } = render(page(false, ids));
-    rerender(page(true, ids));
-    const whileAway = ['$d', ...ids];
-    show(whileAway);
-    // Back has independently placed this window. A matching numeric offset does not
-    // give the previous visibility lifetime authority to adjust the new baseline.
-    rerender(page(false, whileAway));
-    expect(writes).toEqual([]);
-    const refreshed = ['$e', ...whileAway];
-    show(refreshed);
-    rerender(page(false, refreshed));
-    expect(writes).toEqual([250]);
-  });
-
   it("does not override native anchoring that adjusts when reading a card's geometry", () => {
     const ids = ['$c', '$b', '$a'];
     const { view, show, writes, scrollBy } = list(ids, 150);

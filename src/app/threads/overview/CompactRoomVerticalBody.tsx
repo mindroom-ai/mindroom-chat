@@ -107,6 +107,7 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
 
+  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);
@@ -162,8 +163,6 @@ export function CompactRoomVerticalBody({
     onViewport: passive ? undefined : onViewport,
     viewportRevision: onViewport ? records : undefined,
   });
-  // Read the new baseline after the virtual window and Back have restored their position.
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
 
   // A link followed to the mounted list (a pin's) places its card once the card shows, as a mount
   // with that request does; the one the list mounted with had that mount. A replaced entry (a

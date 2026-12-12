@@ -17,6 +17,8 @@ import { SCROLL_HEADER_HEIGHT_PROPERTY, scrollHeaderHeight } from './scrollHeade
 const pageNavRowInset = createVar();
 
 export const PageMain = style({
+  // Reclaim the page's width as soon as a parked landmark becomes active.
+  transitionProperty: 'none',
   position: 'relative',
   display: 'flex',
   flex: '1 1 0',
