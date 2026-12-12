@@ -177,6 +177,7 @@ export const refreshLatestThreadSlice = async (
   if (!currentThread) return undefined;
   const threadTimelineSet = currentThread.getUnfilteredTimelineSet();
   let paginatedWindow: EventTimeline | undefined;
+  let pageFailed = false;
   for (let iteration = 0; iteration < MAX_THREAD_FETCH_ITERATIONS; iteration += 1) {
     if (shouldAbortRefresh()) return undefined;
 
@@ -185,13 +186,19 @@ export const refreshLatestThreadSlice = async (
     const firstTimeline = linkedTimelines[0];
     if (!firstTimeline?.getPaginationToken(Direction.Backward)) break;
 
+    const signal = mx.getBackgroundAbortSignal?.();
     const [err, didPaginate] = await to(
       mx.paginateEventTimeline(firstTimeline, {
         backwards: true,
         limit: THREAD_BATCH_SIZE,
       })
     );
-    if (err) break;
+    if (signal?.aborted) return undefined;
+    if (err) {
+      paginatedWindow = undefined;
+      pageFailed = true;
+      break;
+    }
     paginatedWindow = live;
     if (didPaginate === false) break;
   }
@@ -202,11 +209,13 @@ export const refreshLatestThreadSlice = async (
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const live = threadTimelineSet.getLiveTimeline();
   const firstThreadTimeline = getLinkedTimelines(live)[0];
-  const backwardToken = readSdkBackwardToken(
+  const sdkBackwardToken = readSdkBackwardToken(
     currentThread,
     firstThreadTimeline,
     paginatedWindow === live
   );
+  // A failed page can clear the token even on an initialized window.
+  const backwardToken = pageFailed && sdkBackwardToken === null ? undefined : sdkBackwardToken;
   const snapshotComplete =
     backwardToken !== undefined &&
     isCompleteFetchedThreadSnapshot(

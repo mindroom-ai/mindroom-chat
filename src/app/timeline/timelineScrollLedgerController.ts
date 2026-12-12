@@ -406,7 +406,8 @@ export const useTimelineScrollLedgerController = ({
       before.closedBreakKeys !== closedBreakKeys)
   ) {
     const el = prev.scrollElement;
-    const baseOffset = prev.scrollOffset ?? el?.scrollTop ?? 0;
+    const baseOffset =
+      asInternals(prev)?._unseenLiveOffset?.() ?? prev.scrollOffset ?? el?.scrollTop ?? 0;
     const firstIndex = prev.getVirtualItemForOffset(baseOffset)?.index ?? 0;
     historyPlan = planThreadHistoryAnchor({
       before,

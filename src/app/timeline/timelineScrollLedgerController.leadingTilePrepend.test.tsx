@@ -20,6 +20,7 @@ import {
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
 import { useVirtualPaginator } from './useVirtualPaginator';
+import { asInternals } from './widthReflowAnchor';
 
 const ROW_HEIGHT = 100;
 const THREAD_LOAD_OLDER_PX = 40;
@@ -307,6 +308,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     return {
       scrollElement,
       flushKeys,
+      getVirtualizer: () => virtualizer,
       getTile,
       getTileY,
       onAttach,
@@ -479,6 +481,34 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     view.scrollElement.dispatchEvent(new Event('scroll'));
     await view.flushKeys(initialKeys);
     expect(view.readCachedSize('$answer')).toBe(ROW_HEIGHT + 54);
+  });
+
+  it.each([false, true])('uses the reconciled fold offset (active hold: %s)', async (held) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    if (held) setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+    const keys = ['$thread-root', '$progress', '$answer', '$reader', ...rangeKeys('$tail-', 20)];
+    const view = await mountTimeline({ initialKeys: keys, initialScrollTop: 150, thread: true });
+    const virtualizer = view.getVirtualizer();
+    const core = asInternals(virtualizer)!;
+    if (held) {
+      view.scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: 20 }));
+      core.applyScrollAdjustment?.(20);
+      expect(readVirtualizerHoldOffset(virtualizer)).toBe(20);
+    }
+    expect(virtualizer.scrollOffset).toBe(held ? 170 : 150);
+    view.scrollElement.scrollTop = 185; // Still unseen by the scroll observer.
+    expect(core._unseenLiveOffset?.()).toBe(held ? null : 185);
+    const readAnchor = vi.spyOn(virtualizer, 'getVirtualItemForOffset');
+
+    await view.flushKeys(keys, {
+      fold: ['$progress'],
+      onCommit: () => {
+        expect(readAnchor).toHaveBeenNthCalledWith(1, held ? 170 : 185);
+        expect(virtualizer.scrollOffset).toBe(held ? 70 : 85);
+        expect(view.scrollElement.scrollTop).toBe(held ? 185 : 85);
+      },
+    });
+    readAnchor.mockRestore();
   });
 
   it('keeps the reheadered final answer as the fallback anchor', async () => {

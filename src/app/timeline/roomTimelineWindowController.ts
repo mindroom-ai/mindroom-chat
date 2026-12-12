@@ -37,11 +37,16 @@ export const showThreadLoadOlderMessages = (o: {
   if (backwardBoundaryConfirmed) return false;
   if (loadError) return o.history.hasOlderCachedPages;
   if (o.token !== null) return true;
-  const expectedReplyCount = getAuthoritativeCachedThreadReplyCount({
+  const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
     rootEvent: o.liveRoot,
     cachedRootEvent: o.cachedRoot,
-    expectedReplyCount: cacheCoverage?.expectedReplyCount ?? o.thread?.length,
+    expectedReplyCount: cacheCoverage?.expectedReplyCount,
   });
+  const threadLength = o.thread?.length;
+  const expectedReplyCount =
+    threadLength === undefined
+      ? knownReplyCount
+      : Math.max(knownReplyCount ?? threadLength, threadLength);
   if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
   return (
     hasMoreCachedBack ||

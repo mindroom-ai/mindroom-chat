@@ -1,4 +1,4 @@
-import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient, type Thread } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadCachedAttachment,
@@ -19,6 +19,7 @@ import {
   createThreadFirstPaintGate,
   getTailLongTextSources,
   THREAD_FIRST_PAINT_CAP_MS,
+  threadSeedHasGap,
   warmThreadContentCache,
 } from './threadOpenFirstPaint';
 
@@ -74,6 +75,27 @@ beforeEach(() => {
   vi.mocked(downloadCachedAttachment).mockReset();
 });
 afterEach(() => vi.useRealTimers());
+
+describe('threadSeedHasGap', () => {
+  it('detects missing replies when the bundled root count lags the thread length', () => {
+    const mx = createClient({ baseUrl: 'https://example.org' });
+    const room = new Room('!room:example.org', mx, '@user:example.org');
+    const rootEvent = new MatrixEvent({
+      event_id: '$root',
+      unsigned: { 'm.relations': { 'm.thread': { count: 1 } } },
+    });
+    vi.spyOn(room, 'getThread').mockReturnValue({
+      rootEvent,
+      events: [],
+      length: 2,
+      initialEventsFetched: false,
+      getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
+    } as unknown as Thread);
+
+    expect(threadSeedHasGap(room, '$root', [reply(1)])).toBe(true);
+    expect(threadSeedHasGap(room, '$root', [reply(1), reply(2)])).toBe(false);
+  });
+});
 
 describe('getTailLongTextSources', () => {
   it('reads the long texts of the last ten rows only', () => {

@@ -403,12 +403,7 @@ for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
   test(`${mode} opens without a phantom older boundary @webkit`, async ({ page }) => {
     const f = await seed(0);
     const matchesRelations = threadRelations(f.root);
-    let interceptedHistory: Promise<void> | undefined;
     if (mode === 'error' || mode === 'targeted') {
-      let fulfilled!: () => void;
-      interceptedHistory = new Promise<void>((resolve) => {
-        fulfilled = resolve;
-      });
       await hideOlderEvents(page, f.question);
       await page.route(
         matchesRelations,
@@ -420,19 +415,20 @@ for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
                 ? { errcode: 'M_FORBIDDEN', error: 'Placeholder history error' }
                 : { chunk: [] },
           });
-          fulfilled();
         })
       );
     }
     await login(page, f);
     const historyResponse =
-      mode === 'complete'
+      mode !== 'empty'
         ? page
             .waitForResponse(
-              (response) => response.ok() && matchesRelations(new URL(response.url()))
+              (response) =>
+                matchesRelations(new URL(response.url())) &&
+                (mode === 'error' ? response.status() === 403 : response.ok())
             )
             .then((response) => response.finished())
-        : interceptedHistory;
+        : undefined;
     // A known-empty thread can settle without fetching relations.
     await Promise.all([
       historyResponse,
@@ -446,12 +442,16 @@ for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
     ]);
     const visibleRow = row(page, mode === 'empty' ? f.empty : f.readerReply);
     await expect(visibleRow).toBeVisible();
+    if (mode === 'complete') await expect(row(page, f.question)).toBeVisible();
     await settlePaint(page);
     if (mode === 'targeted') await expect(visibleRow).toBeInViewport();
     if (mode === 'error') await expect(row(page, f.question)).toHaveCount(0);
     await expect(boundary(page)).toHaveCount(0);
   });
 }
+
+type LiveFrame = { type: string; content?: { reply?: string; seq?: number } };
+type LiveSync = { rooms?: { join?: Record<string, { ephemeral?: { events?: LiveFrame[] } }> } };
 
 test('live traffic follows the edge, not UI proximity @webkit', async ({ page }) => {
   const f = await seed(3);
@@ -490,8 +490,21 @@ test('live traffic follows the edge, not UI proximity @webkit', async ({ page })
     await readScroll(page, { gap });
     const old = latest;
     // A neighbor's frame must not give this viewport permission to follow an edit or rewrap.
-    // eslint-disable-next-line no-await-in-loop
-    const frame = await fetch(
+    const frameReceived = page
+      .waitForResponse(async (response) => {
+        if (!new URL(response.url()).pathname.endsWith('/sync') || !response.ok()) return false;
+        const sync = (await response.json().catch(() => undefined)) as LiveSync | undefined;
+        return (
+          sync?.rooms?.join?.[f.room]?.ephemeral?.events?.some(
+            (event) =>
+              event.type === 'io.mindroom.live' &&
+              event.content?.reply === otherReply &&
+              event.content?.seq === gap
+          ) === true
+        );
+      })
+      .then((response) => response.finished());
+    const sendFrame = fetch(
       `${homeserver}/_matrix/client/unstable/org.matrix.msc2477/rooms/${encodeURIComponent(f.room)}/ephemeral/io.mindroom.live/placeholder-${gap}`,
       {
         method: 'PUT',
@@ -514,18 +527,26 @@ test('live traffic follows the edge, not UI proximity @webkit', async ({ page })
         }),
       }
     );
+    // eslint-disable-next-line no-await-in-loop
+    const [frame] = await Promise.all([sendFrame, frameReceived]);
     expect(frame.ok).toBe(true);
     // eslint-disable-next-line no-await-in-loop
     await typing(true);
     // eslint-disable-next-line no-await-in-loop
     await expect(page.getByRole('status').filter({ hasText: 'is typing' })).toBeVisible();
     // eslint-disable-next-line no-await-in-loop
+    await settlePaint(page);
+    // eslint-disable-next-line no-await-in-loop
     await edit(old, `Placeholder longer edit ${gap}`);
     // eslint-disable-next-line no-await-in-loop
     await expect(row(page, old)).toContainText(`Placeholder longer edit ${gap}`);
     // eslint-disable-next-line no-await-in-loop
+    await settlePaint(page);
+    // eslint-disable-next-line no-await-in-loop
+    expect((await readScroll(page)).gap).toBeGreaterThanOrEqual(gap - 2);
     // Leave the edited answer visible: a new agent reply in the same turn would fold the
     // old answer out and physically clamp the bottom, unrelated to follow ownership.
+    // eslint-disable-next-line no-await-in-loop
     await f.human({ body: `Placeholder next question ${gap}`, ...relation(f.root) });
     // eslint-disable-next-line no-await-in-loop
     latest = await f.bot({ body: `Placeholder arrival ${gap}`, ...relation(f.root) });

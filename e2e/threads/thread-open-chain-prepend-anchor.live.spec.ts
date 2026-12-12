@@ -263,6 +263,8 @@ test.describe('thread open chain keeps an unpinned reader in place', { tag: '@we
       await expect(firstReply).toBeInViewport({ ratio: 1 });
       const replies = await Promise.all([readReply(firstReply), readReply(secondReply)]);
       await chip.click();
+      await expect(chip).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Loading...', exact: true })).toBeDisabled();
       return replies;
     });
     await waitForWholeThread(page);

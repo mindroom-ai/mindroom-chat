@@ -41,6 +41,15 @@ export const threadSeedHasGap = (
   coverage?: ThreadCacheCoverage
 ): boolean => {
   const thread = room.getThread(threadId);
+  const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
+    rootEvent: thread?.rootEvent ?? room.findEventById(threadId),
+    expectedReplyCount: coverage?.expectedReplyCount,
+  });
+  const threadLength = thread?.length;
+  const expectedReplyCount =
+    threadLength === undefined
+      ? knownReplyCount
+      : Math.max(knownReplyCount ?? threadLength, threadLength);
   return hasUnloadedOlderThreadSlice({
     coverage,
     loadedReplyCount: countLoadedThreadReplies(
@@ -48,10 +57,7 @@ export const threadSeedHasGap = (
       seed,
       thread ? getThreadTimelineEvents(thread) : []
     ),
-    expectedReplyCount: getAuthoritativeCachedThreadReplyCount({
-      rootEvent: thread?.rootEvent ?? room.findEventById(threadId),
-      expectedReplyCount: coverage?.expectedReplyCount ?? thread?.length,
-    }),
+    expectedReplyCount,
     firstPageLoaded: !!thread && hasLoadedFirstThreadPage(thread),
     loadError: false,
     targetedOpen: false,

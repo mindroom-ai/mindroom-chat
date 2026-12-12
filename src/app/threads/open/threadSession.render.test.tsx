@@ -276,9 +276,9 @@ it.each([
         return;
       }
       expect(view.showsOlder()).toBe(false);
-      exhausted.setPaginationToken('stale-cursor', Direction.Backward);
+      exhausted.setPaginationToken('restored-cursor', Direction.Backward);
       view.switchTo('$root');
-      expect(view.showsOlder()).toBe(false);
+      expect(view.showsOlder()).toBe(!failed);
 
       await act(async () => room.resetLiveTimeline('limited-sync-back', 'limited-sync-forward'));
       if (failed) {

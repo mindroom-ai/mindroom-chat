@@ -256,14 +256,29 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       confirmBackwardRecovery: (thread) => {
         const { threadId } = routeRef.current;
         if (!threadId || runtimeRef.current?.room.getThread(threadId) !== thread) return;
-        const start = readBackwardStart(thread);
-        if (typeof start?.getPaginationToken(Direction.Backward) !== 'string') return;
+        const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
+        const start = getFirstLinkedTimeline(live, Direction.Backward);
+        if (typeof start.getPaginationToken(Direction.Backward) !== 'string') return;
+        const hasForwardGap = !!live.getPaginationToken(Direction.Forward);
         // The active sync-gap owner calls this only after cursor conversion succeeds.
         publish((current) => {
           const failed = current.history.failedBackward;
           return !failed || failed.start === start
             ? current
-            : { ...current, history: { ...current.history, failedBackward: undefined } };
+            : {
+                ...current,
+                open: {
+                  ...current.open,
+                  sdkReady: true,
+                  latestPending: hasForwardGap ? current.open.latestPending : false,
+                },
+                timelineRevision: current.timelineRevision + 1,
+                history: {
+                  ...current.history,
+                  failedBackward: undefined,
+                  tailLoaded: hasForwardGap ? current.history.tailLoaded : true,
+                },
+              };
         });
       },
       observeLiveTail: (threadId) => {
@@ -686,9 +701,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         : current
     );
   }, [backwardStart, confirmedBackwardStart]);
+  const hasSdkBackwardCursor =
+    typeof backwardStart?.getPaginationToken(Direction.Backward) === 'string';
   const backwardBoundaryConfirmed =
-    confirmedBackwardStart === null ||
-    confirmedBackwardStart === backwardStart ||
+    (!hasSdkBackwardCursor &&
+      (confirmedBackwardStart === null || confirmedBackwardStart === backwardStart)) ||
     (!!completeCacheRoomWindow &&
       completeCacheRoomWindow === runtimeRef.current?.room.getLiveTimeline());
   return {

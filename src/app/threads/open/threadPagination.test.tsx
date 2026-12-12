@@ -244,6 +244,45 @@ describe('thread pagination request ownership', () => {
     }
   );
 
+  it.each([
+    ['failed open', 'older', 0],
+    ['failed open without a cursor', null, 0],
+    ['network error', 'older', 1],
+  ] as const)(
+    'does not confirm SDK exhaustion from a cached start after %s',
+    async (_, cursor, calls) => {
+      const f = fixture([], calls === 0);
+      f.useNetwork();
+      const live = f.room.getLiveTimeline();
+      live.setPaginationToken(cursor, Direction.Backward);
+      f.paginate.mockRejectedValueOnce(new Error('Offline'));
+      const cached = {
+        ...page('$cached-start'),
+        cachedPage: { events: [], hasMoreBefore: false, beforeToken: null },
+        hasMoreCachedBack: false,
+      };
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
+      const commit = vi.spyOn(f.current().commands, 'commitPage');
+      try {
+        await act(async () => {
+          expect(await f.current().paginateBackForFind()).toBe(true);
+        });
+        expect(f.paginate).toHaveBeenCalledTimes(calls);
+        expect(live.getPaginationToken(Direction.Backward)).toBe(cursor);
+        expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+          kind: 'back-cache',
+          events: cached.events,
+          hasMoreCachedBack: false,
+          hasOlderCachedPages: false,
+          confirmedBackwardStart: undefined,
+        });
+        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+      } finally {
+        f.unmount();
+      }
+    }
+  );
+
   it('keeps cache-only history retryable after a storage read failure', async () => {
     const cached = page('$retried-cache');
     vi.mocked(loadThreadCachedPaginationSnapshot)
@@ -451,6 +490,40 @@ describe('thread pagination request ownership', () => {
 
 // These contracts distinguish stale UI publication from already-accepted SDK/cache work.
 describe('pagination boundaries and commit ordering', () => {
+  it('persists but does not commit a page across a live window swap while quiescent', async () => {
+    const f = fixture();
+    f.useNetwork();
+    const timelineSet = f.room.getUnfilteredTimelineSet();
+    const live = timelineSet.getLiveTimeline();
+    f.paginate.mockImplementationOnce(async () => {
+      live.setPaginationToken(null, Direction.Backward);
+      return false;
+    });
+    vi.mocked(waitForScrollQuiescence).mockImplementationOnce(async () => {
+      timelineSet.resetLiveTimeline();
+    });
+    const commit = vi.spyOn(f.current().commands, 'commitPage');
+    try {
+      await act(async () => {
+        expect(await f.current().paginateBackForFind()).toBe(false);
+      });
+      expect(timelineSet.getLiveTimeline()).not.toBe(live);
+      expect(f.paginate).toHaveBeenCalledExactlyOnceWith(
+        live,
+        expect.objectContaining({ backwards: true })
+      );
+      expect(f.runtime.beginCacheWrite()).toHaveBeenCalledExactlyOnceWith(
+        '$a',
+        f.thread.events,
+        f.thread.rootEvent,
+        null
+      );
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      f.unmount();
+    }
+  });
+
   it('scopes a reused thread ID to its room before any cache-token mutation', async () => {
     const oldPage = deferred<Page>();
     const nextPage = deferred<Page>();

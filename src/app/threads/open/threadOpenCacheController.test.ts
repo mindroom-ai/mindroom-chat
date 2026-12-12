@@ -143,4 +143,53 @@ describe('refreshLatestThreadSlice', () => {
     expect(paginateEventTimeline).not.toHaveBeenCalled();
     expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
   });
+
+  it('discards a page that loses its backward token during background cancellation', async () => {
+    const { mx, room, timeline, paginateEventTimeline } = setup('token-last-page');
+    const controller = new AbortController();
+    Object.assign(mx, { getBackgroundAbortSignal: () => controller.signal });
+    paginateEventTimeline.mockImplementationOnce(async () => {
+      timeline.setPaginationToken(null, Direction.Backward);
+      controller.abort();
+      return false;
+    });
+    const persistThreadEventCache = vi.fn();
+
+    const result = await refreshLatestThreadSlice(
+      { mx, room, persistThreadEventCache, shouldAbortRefresh: () => false },
+      THREAD_ID
+    );
+
+    expect(result).toBeUndefined();
+    expect(persistThreadEventCache).not.toHaveBeenCalled();
+  });
+
+  it('does not confirm exhaustion when a later page clears the token and fails', async () => {
+    const { mx, room, timeline, rootEvent, replyEvent, paginateEventTimeline } = setup('older');
+    paginateEventTimeline.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+      timeline.setPaginationToken(null, Direction.Backward);
+      throw new Error('Placeholder page failed');
+    });
+    const persistThreadEventCache = vi.fn();
+
+    const result = await refreshLatestThreadSlice(
+      { mx, room, persistThreadEventCache, shouldAbortRefresh: () => false },
+      THREAD_ID
+    );
+
+    expect(paginateEventTimeline).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({
+      events: [replyEvent],
+      hasMoreCachedBack: undefined,
+      confirmedBackwardStart: undefined,
+    });
+    expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      undefined,
+      true,
+      false
+    );
+  });
 });

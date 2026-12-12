@@ -338,6 +338,64 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(onBootstrap.mock.calls).toEqual([[{ kind: 'root-ready' }]]);
   });
 
+  it.each(['live cursor', 'initialized', 'initialized during open'] as const)(
+    'only publishes offline root readiness without a live cursor (%s)',
+    async (mode) => {
+      const hasCursor = mode === 'live cursor';
+      const root = makeEvent('$root', {
+        isThreadRoot: true,
+        ts: 1,
+        unsigned: hasCursor ? { 'm.relations': { 'm.thread': { count: 0 } } } : undefined,
+      });
+      const timeline = {
+        getEvents: () => [],
+        getNeighbouringTimeline: () => null,
+        getPaginationToken: (direction: Direction) =>
+          hasCursor && direction === Direction.Backward ? 'older' : null,
+      };
+      const thread = {
+        id: '$root',
+        rootEvent: root,
+        events: [],
+        length: 0,
+        initialEventsFetched: mode !== 'initialized during open',
+        async initialize() {
+          this.initialEventsFetched = true;
+        },
+        getUnfilteredTimelineSet: () => ({
+          getLiveTimeline: () => timeline,
+          getTimelines: () => [timeline],
+        }),
+      };
+      const room = makeRoom({ liveEvents: [root], threads: [thread] });
+      const mx = {
+        paginateEventTimeline: vi.fn().mockRejectedValue(new Error('Offline')),
+        fetchRelations: vi.fn().mockRejectedValue(new Error('Offline')),
+      };
+      const onBootstrap = vi.fn();
+
+      expect(
+        await runThreadOpenSdkBootstrap({
+          debugTraceId: undefined,
+          isMounted: () => true,
+          mx: mx as never,
+          room: room as never,
+          threadId: '$root',
+          persistThreadEventCache: vi.fn(),
+          pinThreadToBottomOnOpen: vi.fn(),
+          setSupplementalThreadEvents: vi.fn(),
+          onBootstrap,
+          shouldScrollToLatestOnOpen: true,
+        })
+      ).toBe(false);
+      expect(mx.paginateEventTimeline).toHaveBeenCalledOnce();
+      expect(mx.fetchRelations).toHaveBeenCalledTimes(hasCursor ? 0 : 1);
+      expect(onBootstrap).toHaveBeenCalledExactlyOnceWith({
+        kind: hasCursor ? 'load-error' : 'root-ready',
+      });
+    }
+  );
+
   it.each([undefined, 'older'])(
     'keeps a successful fallback reply after the initial request fails (next batch: %s)',
     async (next_batch) => {

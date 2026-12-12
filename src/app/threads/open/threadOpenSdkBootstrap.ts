@@ -106,13 +106,23 @@ export const runThreadOpenSdkBootstrap = async ({
 
   let threadModel = room.getThread(threadId);
   const root = getThreadRootCandidate(room, threadId, threadModel ?? null);
+  const hasSdkBackwardCursor = () => {
+    const live = threadModel?.getUnfilteredTimelineSet().getLiveTimeline();
+    const cursor = live && getLinkedTimelines(live)[0]?.getPaginationToken(Direction.Backward);
+    return typeof cursor === 'string';
+  };
   const noKnownRootReplies = () =>
-    !!root && hasNoKnownReplies(room, threadModel, root) && !missingKnownReplies();
+    !!root &&
+    hasNoKnownReplies(room, threadModel, root) &&
+    !hasSdkBackwardCursor() &&
+    !missingKnownReplies();
   const knownEmptyRoot = () =>
     !!root && getKnownThreadReplyCount(root) === 0 && noKnownRootReplies();
-  // A saved detached root can open offline on its own. Without an explicit zero count it
-  // still needs server discovery, but a failed lookup does not make that saved root an error.
-  const usableDetachedRoot = () => !!room.getKnownEvent?.(threadId) && noKnownRootReplies();
+  // A saved root or initialized standalone thread can open offline without proving emptiness.
+  const usableOfflineRoot = () =>
+    (!!room.getKnownEvent?.(threadId) ||
+      (!!threadModel && hasLoadedFirstThreadPage(threadModel))) &&
+    noKnownRootReplies();
   const newRoot =
     !threadModel &&
     !missingKnownReplies() &&
@@ -121,7 +131,9 @@ export const runThreadOpenSdkBootstrap = async ({
       : undefined;
   if (newRoot) threadModel = createInitializedThreadForRoot(room, newRoot);
   const empty = knownEmptyRoot();
-  if (newRoot || empty || usableDetachedRoot()) {
+  let publishedRootReady = false;
+  if (newRoot || empty || usableOfflineRoot()) {
+    publishedRootReady = true;
     onBootstrap(empty ? { kind: 'root-ready', empty: true } : { kind: 'root-ready' });
     logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root', {
       threadId,
@@ -226,8 +238,6 @@ export const runThreadOpenSdkBootstrap = async ({
         !firstPageLoaded &&
         !hasCompleteCache() &&
         missingKnownReplies()));
-  const usableOfflineRoot = () =>
-    usableDetachedRoot() || (hasLoadedFirstThreadPage(threadModel) && noKnownRootReplies());
   let firstPageFailed = false;
   let paginated = false;
   if (firstPageRequested) {
@@ -268,7 +278,9 @@ export const runThreadOpenSdkBootstrap = async ({
       return false;
     }
     if (relErr || (firstPageFailed && !relData?.chunk)) {
-      if (!usableOfflineRoot()) onBootstrap({ kind: 'load-error' });
+      if (usableOfflineRoot()) {
+        if (!publishedRootReady) onBootstrap({ kind: 'root-ready' });
+      } else onBootstrap({ kind: 'load-error' });
       return false;
     }
     if (relData?.chunk) {

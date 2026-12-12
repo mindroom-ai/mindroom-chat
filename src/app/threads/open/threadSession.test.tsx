@@ -1033,6 +1033,83 @@ describe('thread session opening', () => {
     expect(view.session.snapshot.open.editResetEpoch).toBe(4);
     view.unmount();
   });
+
+  it('offers older history when the root bundle is behind the SDK reply count', () => {
+    const fixture = openFixture();
+    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 1 } } });
+    Object.assign(fixture.thread, { length: 2 });
+
+    expect(
+      showThreadLoadOlderMessages({
+        history: {
+          backwardBoundaryConfirmed: false,
+          loadError: false,
+          hasMoreCachedBack: false,
+          hasOlderCachedPages: false,
+          tailLoaded: false,
+          initialBackwardLoading: false,
+        },
+        token: null,
+        liveRoot: fixture.root,
+        thread: fixture.runtime.room.getThread('$a'),
+        loadedReplyCount: 1,
+        targetedOpen: false,
+      })
+    ).toBe(true);
+  });
+
+  it.each([false, true])(
+    'restores SDK readiness after a converted sync gap without pinning (forward gap: %s)',
+    async (hasForwardGap) => {
+      vi.mocked(loadThreadCachedSnapshot).mockReset().mockResolvedValue(undefined);
+      const fixture = openFixture();
+      Object.assign(fixture.thread, { initialEventsFetched: true, length: 1 });
+      fixture.bootstrap.mockRejectedValue(new Error('Offline'));
+      const { room, viewport } = fixture.runtime;
+      const view = renderOpen(fixture.runtime, { roomId: room.roomId, threadId: '$a' });
+      try {
+        await act(async () => undefined);
+        expect(view.session.snapshot.open).toMatchObject({ loadError: true, sdkReady: false });
+        expect(view.session.snapshot.history.tailLoaded).toBe(false);
+        const revision = view.session.snapshot.timelineRevision;
+        const timelineSet = room.getUnfilteredTimelineSet();
+        timelineSet.resetLiveTimeline('converted:older');
+        if (hasForwardGap)
+          timelineSet.getLiveTimeline().setPaginationToken('newer', Direction.Forward);
+
+        act(() => view.session.commands.confirmBackwardRecovery(room.getThread('$a')!));
+
+        expect(view.session.snapshot.open).toMatchObject({ loadError: false, sdkReady: true });
+        expect(view.session.snapshot.history.tailLoaded).toBe(!hasForwardGap);
+        expect(view.session.snapshot.timelineRevision).toBe(revision + 1);
+        expect(viewport.requestLatestPin).not.toHaveBeenCalled();
+      } finally {
+        view.unmount();
+      }
+    }
+  );
+
+  it('reopens the boundary when the same window gains a live backward cursor', async () => {
+    vi.mocked(loadThreadCachedSnapshot).mockReset().mockResolvedValue(undefined);
+    const fixture = openFixture();
+    const view = renderOpen(fixture.runtime, {
+      roomId: fixture.runtime.room.roomId,
+      threadId: '$a',
+    });
+    try {
+      await act(async () => undefined);
+      expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+
+      act(() => {
+        fixture.timeline.setPaginationToken('older', Direction.Backward);
+        view.session.commands.notifyEventsChanged();
+      });
+
+      expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
 });
 
 describe('thread session first paint', () => {

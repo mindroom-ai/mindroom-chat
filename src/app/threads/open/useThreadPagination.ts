@@ -182,13 +182,19 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               ? getLinkedTimelines(timelineSet.getLiveTimeline())[0]
               : undefined;
             const beforeToken = cached.cachedPage.beforeToken;
+            const liveSdkCursor = cachedTimeline?.getPaginationToken(Direction.Backward);
+            const canUpdateSdkCursor = !current.loadError && typeof liveSdkCursor !== 'string';
             const backwardBoundaryConfirmed =
-              !!thread && hasLoadedFirstThreadPage(thread) && beforeToken === null;
-            if (cachedTimeline && (typeof beforeToken === 'string' || backwardBoundaryConfirmed)) {
-              cachedTimeline.setPaginationToken(
-                cached.cachedPage.beforeToken ?? null,
-                Direction.Backward
-              );
+              canUpdateSdkCursor &&
+              !!thread &&
+              hasLoadedFirstThreadPage(thread) &&
+              beforeToken === null;
+            if (
+              cachedTimeline &&
+              canUpdateSdkCursor &&
+              (typeof beforeToken === 'string' || backwardBoundaryConfirmed)
+            ) {
+              cachedTimeline.setPaginationToken(beforeToken ?? null, Direction.Backward);
             }
             await viewport.waitForQuiescence(request);
             if (!stillCurrent()) return false;
@@ -215,8 +221,9 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         await viewport.waitForQuiescence(request);
         if (!stillCurrent()) return false;
         const live = timelineSet!.getLiveTimeline();
+        if (live !== paginatedWindow) return false;
         first = getLinkedTimelines(live)[0]!;
-        const token = readSdkBackwardToken(thread, first, paginatedWindow === live);
+        const token = readSdkBackwardToken(thread, first, true);
         let hasMoreCachedBack = current.threadHasMoreCachedBack;
         reconcileThreadBackwardPagination(first, token, (value) => {
           hasMoreCachedBack = value;
