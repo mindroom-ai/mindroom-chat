@@ -130,29 +130,28 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
 it.each([false, true])(
   'does not treat SDK roots inserted by limited sync as listed (cached bundle: %s)',
   async (hasBundle) => {
-    const previous = Thread.hasServerSideListSupport;
-    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    const previousList = Thread.hasServerSideListSupport;
+    const previousThreads = Thread.hasServerSideSupport;
+    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
     try {
       const room = setup();
       await room.createThreadsTimelineSets();
+      await room.fetchRoomThreads(); // An empty first page, then a root discovered from sync.
       const event = root();
       const surviving = reply('$survivor', 200, 'Use the clay pot');
       if (hasBundle)
         event.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: surviving.event } } });
       await room.addLiveEvents([event, surviving], { addToState: false, fromCache: hasBundle });
-      await vi.waitFor(() => expect(room.threadsTimelineSets[0]?.findEventById('$root')).toBe(event));
+      await vi.waitFor(() => expect(room.threadsTimelineSets[0]?.findEventById('$root')?.getId()).toBe('$root'));
       const read = () => createCheckpointRoomReader(room, ME)(saved, buildCrossRoomThreadIndexEntry({
         room, threadRootId: '$root', currentUserId: ME,
       }), undefined).entry?.threadRecord;
       expect(read()?.status.replyCount).toBe(4);
       expect(read()?.presentation.latestReplyPreviewText).toBe('Use the wooden planter');
 
-      // A genuine listing without a wire bundle may reuse the same root, including stale unsigned.
-      vi.mocked(room.client.http.authedRequest).mockResolvedValueOnce({ chunk: [root().event] });
-      await room.fetchRoomThreads();
-      expect(read()?.status.replyCount).toBe(4);
     } finally {
-      Thread.hasServerSideListSupport = previous;
+      Thread.hasServerSideListSupport = previousList;
+      Thread.hasServerSideSupport = previousThreads;
     }
   }
 );

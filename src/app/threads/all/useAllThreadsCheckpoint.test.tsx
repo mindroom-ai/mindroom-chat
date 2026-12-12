@@ -31,6 +31,8 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import * as windowReader from './allThreadsCheckpointWindow';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
+import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 
 vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
   performLegacyDbWipe: vi.fn(async () => undefined),
@@ -47,7 +49,7 @@ const ORCHARD = '!orchard:example.org';
 const GARDEN = '!garden:example.org';
 const ME = '@grower:example.org';
 
-const setup = (paused = false) => {
+const setup = (paused = false, freeText = '') => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
@@ -69,10 +71,21 @@ const setup = (paused = false) => {
       scrollMemory,
       scopeKey: 'all',
       roomsVersion: 0,
+      searchRoomIds: freeText.trim() ? new Set([ORCHARD]) : undefined,
     });
     reportViewport = onViewport;
+    const matched = freeText
+      ? filterAndSortMultiRoomThreads({
+          entries,
+          roomsById: new Map([...roomById].map(([id, room]) => [id, { name: room.name, room }])),
+          allowedRoomIds: new Set([ORCHARD]),
+          filterState: { ...createDefaultThreadFilterState(), freeText },
+          hasMindroomAgents: false,
+          snoozeNow: Date.now(),
+        }).orderedKeys
+      : [];
     const contents = ready
-      ? entries.map(({ summaryText }) => summaryText).join(',') || 'empty'
+      ? (freeText ? matched.join(',') : entries.map(({ summaryText }) => summaryText).join(',')) || 'empty'
       : 'restoring';
     useLayoutEffect(() => {
       frames.push(contents);
@@ -88,7 +101,7 @@ const setup = (paused = false) => {
       return pendingQuestion ? [pendingQuestion.eventId] : [];
     });
     return (
-      <output data-local-roots={roots?.size ?? 0} data-waiting={waiting.join(',')}>
+      <output data-local-roots={roots?.size ?? 0} data-waiting={waiting.join(',')} data-count={matched.length}>
         {contents}
       </output>
     );
@@ -102,6 +115,7 @@ const setup = (paused = false) => {
     </>
   );
   return {
+    mx,
     page,
     frames,
     roomById,
@@ -467,3 +481,56 @@ it('persists a visible standalone root without giving single-room restore a fake
   expect(coldRoom.getThreads()).toEqual([]);
   expect(await loadCachedRoomEvent(SESSION, ORCHARD, '$bench')).toBeDefined();
 });
+
+
+it.each(['offline', 'missing keys', 'unfiltered'] as const)(
+  'opens offscreen encrypted search with the ordinary matcher (%s)',
+  async (mode) => {
+    const { mx, page, roomById, reportViewport } = setup(false, mode === 'unfiltered' ? '' : 'lavender');
+    const room = roomById.get(ORCHARD)!;
+    room.currentState.setStateEvents([new MatrixEvent({
+      room_id: ORCHARD, event_id: '$encryption', sender: ME, type: 'm.room.encryption', state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    })]);
+    const root = (eventId: string) => ({
+      room_id: ORCHARD, event_id: eventId, origin_server_ts: 10, sender: ME,
+      type: 'm.room.encrypted', content: { ciphertext: eventId },
+    });
+    const first = '$bench';
+    const offscreen = '$lavender';
+    await saveRoomEventsToCache(SESSION, ORCHARD, [root(first), root(offscreen)]);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [first, offscreen].map((id) => ({
+      id, indexed: false, activity: 10, senderId: ME, unread: false, rootTs: 10,
+    })));
+    await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), {
+      scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: first, offset: 0 }],
+    });
+    const giveKey = (event: MatrixEvent) => event['setClearData']({
+      clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: event.getId() === offscreen ? 'Lavender by the path' : 'Orchard bench' } },
+    });
+    vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      if (event.getId() === first || mode !== 'missing keys') giveKey(event);
+    });
+    const { rerender } = render(page(false));
+    if (mode === 'unfiltered') {
+      await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Orchard bench'));
+      expect(decrypt.mock.calls.map(([event]) => event.getId())).toEqual([first]);
+    } else if (mode === 'missing keys') {
+      await screen.findByText('empty');
+      expect(screen.getByRole('status').dataset.count).toBe('0');
+      const event = new MatrixEvent(root(offscreen));
+      giveKey(event);
+      room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+      rerender(page(false, [buildCrossRoomThreadIndexEntry({ room, threadRootId: offscreen, currentUserId: ME })!]));
+      expect(screen.getByRole('status').dataset.count).toBe('1');
+    } else {
+      const key = getCrossRoomThreadIndexKey(ORCHARD, offscreen);
+      expect((await screen.findByText(key)).dataset.count).toBe('1');
+      act(() => reportViewport({ scrollTop: 100, anchors: [{ key, offset: 0 }] }));
+      act(() => reportViewport({ scrollTop: 110, anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, first), offset: 0 }] }));
+      expect(screen.getByRole('status').textContent).toBe(key);
+    }
+    expect(mx.http.authedRequest).not.toHaveBeenCalled();
+  }
+);
