@@ -176,7 +176,9 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
           expect(instance!.range).toEqual({ startIndex: 60, endIndex: 60 });
           expect(instance!.getVirtualItems().at(-1)?.index).toBeGreaterThan(baseWindow.at(-1)!);
           expect(firstThreadWindowEventIndex(instance!, 0)).toBe(firstEvent);
-          act(() => vi.advanceTimersByTime(150));
+          act(() => {
+            vi.advanceTimersByTime(150);
+          });
           expect(instance!.getVirtualItems().map((item) => item.index)).toEqual(baseWindow);
           expect(instance!.options.rangeExtractor).toBe(extractor);
         } finally {

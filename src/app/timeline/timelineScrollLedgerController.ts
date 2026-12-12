@@ -17,7 +17,6 @@ import {
   useVirtualizer,
   type Range,
   type ReactVirtualizer,
-  type ScrollDirection,
   type VirtualItem,
   type Virtualizer,
 } from '@tanstack/react-virtual';
@@ -163,7 +162,11 @@ export const useTimelineScrollLedgerController = ({
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
   const resettingView = viewKeyRef.current !== viewKey;
-  const projector = useMemo(() => createThreadScrollProjector(), [viewKey]);
+  const projector = useMemo(() => {
+    // A different list can reuse this scroller but must not inherit motion samples.
+    void viewKey;
+    return createThreadScrollProjector();
+  }, [viewKey]);
   const [, setCommitTick] = useState(0);
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
@@ -383,21 +386,6 @@ export const useTimelineScrollLedgerController = ({
     previousOptions.getItemKey(0) === getItemKey(0) &&
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
   const flushScrolledRowsRef = useRef<() => void>(undefined);
-  const onExternalScroll = (
-    offset: number,
-    moving: boolean,
-    timeMs: number,
-    direction: ScrollDirection | null
-  ) => {
-    const tx = rowReportRef.current;
-    tx.measureScrolledRows = moving && (tx.held || tx.activePass > 0);
-    const admitRows = tx.measureScrolledRows && !tx.windowMoved;
-    if (admitRows) tx.windowMoved = true;
-    const projectionChanged = threadId
-      ? projector.sample(offset, timeMs, direction, virtualizerRef.current.scrollRect?.height ?? 0)
-      : false;
-    return admitRows || projectionChanged;
-  };
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
@@ -407,7 +395,21 @@ export const useTimelineScrollLedgerController = ({
       ? { anchorTo: reflowRebuild ? 'start' : 'end', scrollEndThreshold: -1, anchorSkipLeading }
       : {}),
     rangeExtractor,
-    onExternalScroll,
+    onExternalScroll(offset, moving, timeMs, direction) {
+      const tx = rowReportRef.current;
+      tx.measureScrolledRows = moving && (tx.held || tx.activePass > 0);
+      const admitRows = tx.measureScrolledRows && !tx.windowMoved;
+      if (admitRows) tx.windowMoved = true;
+      const projectionChanged = threadId
+        ? projector.sample(
+            offset,
+            timeMs,
+            direction,
+            virtualizerRef.current.scrollRect?.height ?? 0
+          )
+        : false;
+      return admitRows || projectionChanged;
+    },
     onChange: (_instance, sync) => {
       const tx = rowReportRef.current;
       if (!sync || !tx.measureScrolledRows) return;

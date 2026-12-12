@@ -1,6 +1,7 @@
-import { type Range, type ScrollDirection, type Virtualizer } from '@tanstack/react-virtual';
+import { type Range, type Virtualizer } from '@tanstack/react-virtual';
 
 type TimelineVirtualizer = Virtualizer<HTMLDivElement, Element>;
+type ScrollDirection = NonNullable<TimelineVirtualizer['scrollDirection']>;
 
 const projectionGrowth = (height: number, projectionPx: number) => {
   const base = 2 * height;

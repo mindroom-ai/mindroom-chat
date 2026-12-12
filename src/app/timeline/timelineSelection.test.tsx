@@ -475,7 +475,9 @@ it('pauses a held edge drag until older rows prepend, then extends without point
   frame(); // Finish extending into the current first row, then wait for the next page.
   expect(selection().focusNode).toBe(text('row-0'));
   // The raw-offset sampler can still be waiting for scroll quiet, unrelated to selection.
-  act(() => vi.advanceTimersByTime(150));
+  void act(() => {
+    vi.advanceTimersByTime(150);
+  });
   expect(vi.getTimerCount()).toBe(0);
   frame();
   expect(vi.getTimerCount()).toBe(0);
