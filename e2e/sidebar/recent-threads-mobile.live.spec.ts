@@ -25,6 +25,7 @@ import {
   createPrivateSpace,
   createThreadFixture,
   seedRoomOverviewState,
+  sendStateEvent,
   setAccountData,
   type ThreadFixture,
 } from '../helpers/matrix';
@@ -444,6 +445,36 @@ test.describe('persistent thread navigation', () => {
           await room.click({ trial: true });
         });
       }
+
+      await test.step('rooms remain reachable after the last scoped Live thread is resolved', async () => {
+        await page.evaluate(() => localStorage.setItem('i18nextLng', 'de'));
+        await page.reload();
+        await expect(liveResizeHandle(page)).toBeAttached();
+        await Promise.all(
+          fixtures
+            .slice(0, 2)
+            .map(({ roomId, rootId }) =>
+              sendStateEvent(
+                homeserver,
+                session.accessToken,
+                roomId,
+                'com.mindroom.thread.tags',
+                JSON.stringify([rootId, 'resolved']),
+                { set_by: session.userId, set_at: new Date().toISOString() }
+              )
+            )
+        );
+        await expect(page.getByTestId('thread-nav-list')).toHaveText(
+          'Hier gibt es keine aktiven Threads.'
+        );
+        await expect(liveResizeHandle(page)).toHaveCount(0);
+        await dock(page).getByRole('link', { name: 'Anderswo gefragt 1', exact: true }).click({
+          trial: true,
+        });
+        await room.click({ trial: true });
+        await expect(room).toBeInViewport({ ratio: 0.9 });
+        await page.evaluate(() => localStorage.setItem('i18nextLng', 'en'));
+      });
 
       await test.step('compact folds do not take taps from their neighbours', async () => {
         await page.setViewportSize({ width: 390, height: 844 });
