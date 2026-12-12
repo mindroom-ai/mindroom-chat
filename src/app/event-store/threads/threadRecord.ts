@@ -87,7 +87,6 @@ export type ThreadCardEvidence = {
   indexed?: boolean;
   replyCount?: number;
   exactReplyCount?: number;
-  confirmedCount?: true;
   people?: readonly string[];
   participants?: readonly string[];
   unread?: boolean;
@@ -488,9 +487,24 @@ export const buildThreadRecord = ({
     serverCounted || (fallbackReplyCount === undefined && fallbackMessageCount === undefined)
       ? undefined
       : Math.max(fallbackReplyCount ?? 0, fallbackMessageCount ?? 0);
+  let pendingReplyEvents: MatrixEvent[];
+  if (context) {
+    if (context.pendingByThread === undefined) {
+      context.pendingByThread = getPendingThreadEventsByThread(room) ?? null;
+    }
+    pendingReplyEvents = context.pendingByThread?.get(threadRootId) ?? EMPTY_PENDING_EVENTS;
+  } else {
+    pendingReplyEvents = getPendingThreadEvents(room, threadRootId);
+  }
   let recordReplyCount: number | undefined;
   if (evidence?.exactReplyCount !== undefined) {
-    recordReplyCount = evidence.exactReplyCount + pendingThreadReplyCount(thread);
+    // Chronological rooms keep pending thread replies outside the SDK's thread timeline.
+    recordReplyCount =
+      evidence.exactReplyCount +
+      Math.max(
+        pendingThreadReplyCount(thread),
+        pendingReplyEvents.filter(isPendingLocalEchoEvent).length
+      );
   } else if (serverCounted) {
     const serverReplyCount = getVisibleThreadMessageCount(thread, undefined, visibleReplyEvents);
     recordReplyCount = serverReplyCount > 0 || zeroReplyThreadRoot ? serverReplyCount : undefined;
@@ -536,10 +550,7 @@ export const buildThreadRecord = ({
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
-    exactMessageCount:
-      evidence?.exactReplyCount !== undefined || evidence?.confirmedCount
-        ? recordReplyCount
-        : undefined,
+    exactMessageCount: evidence?.exactReplyCount === undefined ? undefined : recordReplyCount,
     minimumMessageCount: evidence?.replyCount,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
@@ -601,15 +612,6 @@ export const buildThreadRecord = ({
     }
   }
   const isStreaming = providedIsStreaming ?? getThreadStreamingState(room, threadRootId);
-  let pendingReplyEvents: MatrixEvent[];
-  if (context) {
-    if (context.pendingByThread === undefined) {
-      context.pendingByThread = getPendingThreadEventsByThread(room) ?? null;
-    }
-    pendingReplyEvents = context.pendingByThread?.get(threadRootId) ?? EMPTY_PENDING_EVENTS;
-  } else {
-    pendingReplyEvents = getPendingThreadEvents(room, threadRootId);
-  }
   const hasPendingSend = getThreadPendingSend(
     resolvedThreadRootEvent,
     visibleReplyEvents,

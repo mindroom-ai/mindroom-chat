@@ -11,6 +11,7 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { watchRoomThreads } from '../watchRoomThreads';
+import { isThreadSummaryEvent } from '../protocol/threadSummary';
 
 // Saved sync, limited sync and cache hydration can replay replies the root bundle already
 // counts. Reconcile unopened threads against that bundle; leave opened threads to the SDK.
@@ -45,20 +46,58 @@ const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): 
 export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
   (thread as unknown as ThreadReplyCounter | undefined | null)?.pendingReplyCount ?? 0;
 
-/** A real list reply count plus confirmed replies newer than that observation. */
-export const getListedReplyEvidence = (thread: Thread | null | undefined) => {
+export type ThreadReplyPoint = { eventId: string; ts: number };
+type ConfirmedReplies = { count: number; through?: ThreadReplyPoint };
+export const threadReplyPoint = (event?: MatrixEvent): ThreadReplyPoint | undefined => {
+  const eventId = event?.getId();
+  return event && eventId ? { eventId, ts: event.getTs() } : undefined;
+};
+export const latestThreadReplyPoint = (events: MatrixEvent[], through?: ThreadReplyPoint) =>
+  events.reduce(
+    (last, event) => (event.getTs() >= (last?.ts ?? -Infinity) ? threadReplyPoint(event) : last),
+    through
+  );
+
+/** An actual listing or a retained count, advanced only by confirmed replies past its boundary. */
+export const reconcileThreadReplyCount = (
+  thread: Thread | null | undefined,
+  retained?: ConfirmedReplies,
+  previousListing?: ThreadSummary
+) => {
   const listed = thread?.listedThreadSummary;
-  if (!thread || !listed || !Number.isSafeInteger(listed.count) || listed.count < 0) return;
-  const latest = listed.latest_event;
-  const current = readSummary(thread.rootEvent);
-  // A newer bundle with replies we have not seen can outdate the listing. Never lower from it.
-  if (current && (!latest || current.latest_event.origin_server_ts > latest.origin_server_ts))
-    return;
-  const sent = confirmedReplies(thread);
-  if (!latest && listed.count > 0 && sent.length) return;
+  if (!listed && !retained) return undefined;
+  const latest = listed?.latest_event;
+  const listedReply =
+    latest?.event_id && Number.isFinite(latest.origin_server_ts)
+      ? { eventId: latest.event_id, ts: latest.origin_server_ts }
+      : undefined;
+  const sent = thread
+    ? confirmedReplies(thread).filter((event) => !isThreadSummaryEvent(event))
+    : [];
+  const summary =
+    listed &&
+    Number.isSafeInteger(listed.count) &&
+    listed.count >= 0 &&
+    (listedReply || listed.count === 0 || !sent.length)
+      ? { count: listed.count, through: listedReply }
+      : undefined;
+  // Replaying a shorter timeline under the same listing cannot undo replies already counted.
+  const base = (listed !== previousListing ? summary : undefined) ?? retained ?? summary;
+  if (!base) return undefined;
+  const { through } = base;
+  const at = through ? sent.findIndex((event) => event.getId() === through.eventId) : -1;
+  const newer = through
+    ? sent.filter(
+        (event, i) =>
+          event.getTs() > through.ts || (at !== -1 && i > at && event.getTs() === through.ts)
+      )
+    : base.count === 0
+      ? sent
+      : [];
   return {
-    count: listed.count + (latest ? countRepliesAfterSummary(sent, listed) : sent.length),
-    replyId: latest?.event_id,
+    count: base.count + newer.length,
+    through: latestThreadReplyPoint(newer, through),
+    listedReply,
   };
 };
 

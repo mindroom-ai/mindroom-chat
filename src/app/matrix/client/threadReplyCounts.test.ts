@@ -20,7 +20,7 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { buildThreadRecord, getThreadReplyCount } from '../../event-store/threads/threadRecord';
-import { getListedReplyEvidence, keepThreadReplyCounts } from './threadReplyCounts';
+import { keepThreadReplyCounts, reconcileThreadReplyCount } from './threadReplyCounts';
 import { defined } from '../../../test/utils/defined';
 
 const roomId = '!room:example.org';
@@ -483,7 +483,12 @@ it('reconciles lists without a latest event and excludes redacted and pending re
   pending.status = EventStatus.SENDING;
   vi.spyOn(thread, 'events', 'get').mockReturnValue([root, one, redacted, pending]);
   Object.assign(thread, { listedThreadSummary: { count: 0 }, pendingReplyCount: 1 });
-  expect(getListedReplyEvidence(thread)?.count).toBe(1);
+  const retained = reconcileThreadReplyCount(thread);
+  expect(retained?.count).toBe(1);
+  const sameListing = thread.listedThreadSummary;
+  expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
+  vi.spyOn(thread, 'events', 'get').mockReturnValueOnce([root]);
+  expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
   expect(
     buildThreadRecord({ room, threadRootId: rootId, evidence: { exactReplyCount: 1 } })
   ).toMatchObject({
@@ -491,8 +496,8 @@ it('reconciles lists without a latest event and excludes redacted and pending re
     presentation: { messageCount: 2 },
   });
   Object.assign(thread, { listedThreadSummary: { count: 2 } });
-  expect(getListedReplyEvidence(thread)).toBeUndefined();
+  expect(reconcileThreadReplyCount(thread)).toBeUndefined();
   Object.assign(thread, { listedThreadSummary: { count: 0 } });
   root.setUnsigned(summarizedRoot([reply(1)]).unsigned);
-  expect(getListedReplyEvidence(thread)).toBeUndefined();
+  expect(reconcileThreadReplyCount(thread)?.count).toBe(1);
 });

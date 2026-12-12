@@ -9,6 +9,7 @@ import {
   KnownMembership,
   MatrixEvent,
   Room,
+  RoomEvent,
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { Activity, useLayoutEffect } from 'react';
@@ -28,6 +29,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
+import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import {
   resetCacheStoreForTesting,
   deleteCacheStoreDb,
@@ -494,7 +496,10 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
     );
     if (after === 'unrelated listing') act(invalidate);
     else {
-      await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+      await saveLocation({
+        scrollTop: 0,
+        anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }],
+      });
       await saveRoomEventsToCache(SESSION, ORCHARD, [
         { ...event.event, unsigned: bundle(4) },
         survivor.event,
@@ -518,7 +523,9 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
       const showLive = () => reopened.rerender(cold.page(false, [liveEntry(coldRoom)]));
       showLive();
       expect(screen.getByText('Planters').dataset.badge).toBe('1');
-      await coldRoom.addLiveEvents([reply('$new', 400, 'Move to the window')], { addToState: false });
+      await coldRoom.addLiveEvents([reply('$new', 400, 'Move to the window')], {
+        addToState: false,
+      });
       showLive();
       expect(screen.getByText('Planters').dataset.badge).toBe('2');
       await waitFor(async () => {
@@ -528,12 +535,19 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
       const pending = reply('~water', 500, 'Water the pot');
       pending.setStatus(EventStatus.SENDING);
       pending.setTxnId('water');
+      coldRoom.on(RoomEvent.LocalEchoUpdated, trackPendingThreadEvent);
       act(() => coldRoom.addPendingEvent(pending, 'water'));
       showLive();
       expect(screen.getByText('Planters').dataset.badge).toBe('3');
-      act(() => coldRoom.updatePendingEvent(pending, EventStatus.CANCELLED));
+      act(() => {
+        coldRoom.updatePendingEvent(pending, EventStatus.NOT_SENT);
+        coldRoom.updatePendingEvent(pending, EventStatus.CANCELLED);
+      });
       showLive();
       expect(screen.getByText('Planters').dataset.badge).toBe('2');
+      reopened.unmount();
+      render(setup().page(false));
+      expect((await screen.findByText('Planters')).dataset.badge).toBe('2');
       return;
     }
     expect((await screen.findByText('Planters')).dataset.badge).toBe('1');
@@ -579,24 +593,45 @@ it.each(['wire timestamp', 'legacy undated pointer'] as const)(
 
     const next = start();
     const room = next.roomById.get(ORCHARD)!;
-    await room.addLiveEvents([decrypted(root()), decrypted(newer)], { addToState: false });
-    room.getThread('$root')!.getUnfilteredTimelineSet().getLiveTimeline()
+    const earlier = decrypted(reply('$earlier', 200, 'Check the pots'));
+    await room.addLiveEvents([decrypted(root()), earlier], { addToState: false });
+    room
+      .getThread('$root')!
+      .getUnfilteredTimelineSet()
+      .getLiveTimeline()
       .setPaginationToken('limited', Direction.Backward);
     const nextPage = render(next.page(false, [liveEntry(room)]));
-    await waitFor(() => expect(screen.getByRole('status').dataset).toMatchObject({
-      preview: 'Set out the garden trays',
-      unread: 'true',
-    }));
-    await waitFor(async () => expect(await loadFact()).toMatchObject({ replyId: '$newer', replyTs: 400 }));
+    if (mode === 'wire timestamp') {
+      await waitFor(async () =>
+        expect(await loadFact()).toMatchObject({
+          replyId: '$opaque',
+          replyTs: 300,
+          rootTs: 100,
+        })
+      );
+    }
+    await room.addLiveEvents([decrypted(newer)], { addToState: false });
+    nextPage.rerender(next.page(false, [liveEntry(room)]));
+    await waitFor(() =>
+      expect(screen.getByRole('status').dataset).toMatchObject({
+        preview: 'Set out the garden trays',
+        unread: 'true',
+      })
+    );
+    await waitFor(async () =>
+      expect(await loadFact()).toMatchObject({ replyId: '$newer', replyTs: 400 })
+    );
     expect(JSON.stringify(await loadFact())).not.toMatch(/garden trays|wooden box|presentation/i);
     nextPage.unmount();
 
     render(start('garden trays').page(false));
-    await waitFor(() => expect(screen.getByRole('status').dataset).toMatchObject({
-      count: '1',
-      preview: 'Set out the garden trays',
-      unread: 'true',
-    }));
+    await waitFor(() =>
+      expect(screen.getByRole('status').dataset).toMatchObject({
+        count: '1',
+        preview: 'Set out the garden trays',
+        unread: 'true',
+      })
+    );
   }
 );
 

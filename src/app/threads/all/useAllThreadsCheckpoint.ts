@@ -245,7 +245,11 @@ export function useAllThreadsCheckpoint({
         let cached = projections.get(fact);
         if (!cached || cached.live !== live || cached.restored !== local) {
           read ??= createCheckpointRoomReader(room, userId, statusMap);
-          cached = { live, restored: local, result: read(fact, live, local) };
+          cached = {
+            live,
+            restored: local,
+            result: read(fact, live, local, visit.captured.get(fact)?.summary),
+          };
           projections.set(fact, cached);
         }
         const { entry, local: hydrated, removed: gone } = cached.result;
@@ -337,7 +341,7 @@ export function useAllThreadsCheckpoint({
       const ids = parseCrossRoomThreadIndexKey(key);
       if (ids) drop(ids.roomId, ids.threadRootId);
     });
-    // Capture only live observations. A restored/merged row never becomes its own evidence.
+    // A new live observation triggers capture; save the facts selected by its projection.
     const { live, memberVersion, userId } = current.current;
     const now = Date.now();
     for (const entry of live) {
@@ -376,7 +380,8 @@ export function useAllThreadsCheckpoint({
             waitingIds.push(id);
         }
       }
-      fact.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
+      if (waitingIds.some(Boolean))
+        fact.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
       if (allThreadsFactReferences(fact, (id) => isKnownRedactedEventId(room, id))) continue;
       // A displaced event cannot come back as a waiting pointer or a detached preview.
       const retained = row?.local;

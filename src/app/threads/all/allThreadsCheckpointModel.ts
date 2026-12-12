@@ -35,7 +35,11 @@ import {
   getBundledThreadPreviews,
   getThreadPreviewRevisionTs,
 } from '../../event-store/threads/threadBundledPreviews';
-import { getListedReplyEvidence } from '../../matrix/client/threadReplyCounts';
+import {
+  latestThreadReplyPoint,
+  reconcileThreadReplyCount,
+  threadReplyPoint,
+} from '../../matrix/client/threadReplyCounts';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import {
   getPreferredVisibleThreadReplyEvents,
@@ -58,26 +62,39 @@ import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/th
 const replyEvidence = (
   thread: Thread | null | undefined,
   live?: CrossRoomThreadIndexEntry,
-  fact?: AllThreadsFact
+  fact?: AllThreadsFact,
+  previousListing?: Thread['listedThreadSummary']
 ) => {
   const complete =
     thread?.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward) ===
       null && hasLoadedEveryThreadReply(thread);
-  const summary = complete ? undefined : getListedReplyEvidence(thread);
-  const exactCount = complete
-    ? getPreferredVisibleThreadReplyEvents(thread).filter((event) => event.status === null).length
-    : summary?.count;
+  const point = fact?.confirmedCount;
+  const retained =
+    point && fact?.replyCount !== undefined
+      ? { count: fact.replyCount, through: point === true ? undefined : point }
+      : undefined;
+  const summary = complete
+    ? undefined
+    : reconcileThreadReplyCount(thread, retained, previousListing);
+  const confirmed = complete
+    ? getPreferredVisibleThreadReplyEvents(thread).filter((event) => event.status === null)
+    : undefined;
+  const exactCount = confirmed?.length ?? summary?.count;
+  const through = confirmed ? latestThreadReplyPoint(confirmed) : summary?.through;
+  const fallbackReply = summary?.listedReply ?? threadReplyPoint(getThreadSummaryReply(thread));
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
-    summary?.replyId ||
+    summary?.listedReply?.eventId ||
     live?.threadRecord.presentation.replySource?.eventId ||
-    getThreadSummaryReply(thread)?.getId();
+    fallbackReply?.eventId;
   const decreased =
     exactCount !== undefined && exactCount < (fact?.replyCount ?? (fact?.replyId ? 1 : 0));
   const partial = !complete && exactCount !== 0;
   return {
     exactCount,
+    through,
     replyId,
+    fallbackReply,
     complete,
     decreased,
     superseded: exactCount === 0 || ((complete || decreased) && fact?.replyId !== replyId),
@@ -93,28 +110,39 @@ type CheckpointProjection = {
   evidence?: ReplyEvidence;
 };
 
-// Absence or a weaker observation never displaces a pointer whose event is outside the window.
+// An absent or weaker observation cannot displace a pointer. A dated event beats an undated one.
 const keepsPointer = (
   id?: string,
   ts?: number,
   candidateId?: string,
   candidateTs?: number,
   sameIdOrder = 0
-) =>
-  !!id &&
-  (!candidateId || (candidateId === id ? sameIdOrder < 0 : (candidateTs ?? 0) < (ts ?? Infinity)));
+) => {
+  if (!id || !candidateId) return !!id;
+  if (candidateId === id && sameIdOrder !== 0) return sameIdOrder < 0;
+  return candidateTs === undefined || (ts !== undefined && candidateTs < ts);
+};
+
+type ReplyPointer = Pick<AllThreadsFact, 'replyId' | 'replyTs' | 'replyEdit'>;
+const presentationReply = (
+  p: CrossRoomThreadIndexEntry['threadRecord']['presentation'] | undefined
+): ReplyPointer => ({
+  replyId: p?.replySource?.eventId,
+  replyTs: p?.latestReplyTs,
+  replyEdit: p?.replySource?.edit,
+});
 
 const keepsReply = (
   fact: AllThreadsFact | undefined,
-  p: CrossRoomThreadIndexEntry['threadRecord']['presentation'] | undefined,
+  { replyId, replyTs, replyEdit }: ReplyPointer,
   local?: MatrixEvent
 ) =>
   keepsPointer(
     fact?.replyId,
     fact?.replyTs ?? (local && getThreadPreviewRevisionTs(local)),
-    p?.replySource?.eventId,
-    p?.latestReplyTs,
-    compareReplacementRevision(p?.replySource?.edit, fact?.replyEdit)
+    replyId,
+    replyTs,
+    compareReplacementRevision(replyEdit, fact?.replyEdit)
   );
 
 const ownEncryptedReplyId = (room: Room, rootId: string, event?: MatrixEvent) => {
@@ -221,22 +249,20 @@ export function checkpointFact(
     local?.title?.isEncrypted() ||
     p.replySource?.encrypted;
   const evidence = projection?.evidence ?? replyEvidence(thread, entry, cached);
-  const { complete, exactCount, replyId, superseded } = evidence;
+  const { complete, exactCount, through, fallbackReply, superseded } = evidence;
   const saved = cached?.presentation;
   const hasReplies = exactCount !== 0;
   const title = p.summaryInfo;
+  const reply = presentationReply(p);
   const pointer: AllThreadsFact = {
     id,
     indexed,
     activity: displayed.lastActivityTs,
-    replyId: hasReplies ? p.replySource?.eventId : undefined,
-    replyTs: hasReplies ? p.latestReplyTs : undefined,
-    replyEdit: hasReplies ? p.replySource?.edit : undefined,
     rootEdit: p.rootEdit,
     titleId: title?.eventId,
     titleTs: title?.eventTs,
     titleEditId: title?.replacingEventId,
-    confirmedCount: exactCount !== undefined ? true : cached?.confirmedCount,
+    confirmedCount: exactCount !== undefined ? (through ?? true) : undefined,
     replyCount: exactCount ?? status.replyCount,
     senderId: displayed.rootSenderId ?? cached?.senderId,
     rootTs: displayed.rootTs ?? cached?.rootTs,
@@ -244,7 +270,11 @@ export function checkpointFact(
   };
   if (encrypted) {
     const { senderId, unread } = pointer;
-    const keepReply = !superseded && keepsReply(cached, p, local?.reply);
+    const candidateReply = reply.replyId
+      ? reply
+      : { replyId: fallbackReply?.eventId, replyTs: fallbackReply?.ts };
+    const chosenReply =
+      !superseded && keepsReply(cached, candidateReply, local?.reply) ? cached : candidateReply;
     const titleTs =
       cached?.titleTs ?? (local?.title && getThreadSummaryEventInfo(local.title)?.eventTs);
     const keepTitle = keepsPointer(
@@ -255,7 +285,7 @@ export function checkpointFact(
       (title?.eventTs ?? 0) - (titleTs ?? 0)
     );
     const oldRootEdit = cached?.rootEdit;
-    const selectedReplyId = keepReply ? cached?.replyId : (pointer.replyId ?? replyId);
+    const showReply = hasReplies && chosenReply?.replyId !== title?.eventId;
     // The sender and direct thread relation are visible on the encrypted envelope. Never copy
     // `isInvolved` or `isForUser` here: either can depend on a decrypted mention or agent relay.
     const ownReply = (event?: MatrixEvent) => ownEncryptedReplyId(room, id, event);
@@ -269,13 +299,13 @@ export function checkpointFact(
     const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
     return {
       ...pointer,
-      replyId: hasReplies && selectedReplyId !== title?.eventId ? selectedReplyId : undefined,
+      replyId: showReply ? chosenReply?.replyId : undefined,
       ownReplyId,
-      replyTs: keepReply ? cached?.replyTs : pointer.replyTs,
+      replyTs: showReply ? chosenReply?.replyTs : undefined,
       titleId: keepTitle ? cached?.titleId : title?.eventId,
       titleTs: keepTitle ? cached?.titleTs : title?.eventTs,
       rootEdit: compareReplacementRevision(p.rootEdit, oldRootEdit) < 0 ? oldRootEdit : p.rootEdit,
-      replyEdit: keepReply ? cached?.replyEdit : pointer.replyEdit,
+      replyEdit: showReply ? chosenReply?.replyEdit : undefined,
       titleEditId: keepTitle ? cached?.titleEditId : title?.replacingEventId,
       replyCount:
         root || !indexed || exactCount !== undefined || cached?.replyCount !== undefined
@@ -291,6 +321,7 @@ export function checkpointFact(
   }
   return {
     ...pointer,
+    ...(hasReplies && reply),
     presentation: {
       ...plaintextParticipation(room, root, evidence, cached, local, thread),
       latestSender: p.lastSenderId,
@@ -298,7 +329,7 @@ export function checkpointFact(
       participants: p.participantIds,
       title,
       root: p.rootPreviewText,
-      preview: pointer.replyId ? p.latestReplyPreviewText : undefined,
+      preview: hasReplies && reply.replyId ? p.latestReplyPreviewText : undefined,
       senderName:
         (p.lastSenderId ? getMemberDisplayName(room, p.lastSenderId) : undefined) ??
         (p.lastSenderId === saved?.latestSender ? saved?.senderName : undefined) ??
@@ -321,11 +352,12 @@ export const createCheckpointRoomReader = (
   return (
     fact: AllThreadsFact,
     live: CrossRoomThreadIndexEntry | undefined,
-    restored: AllThreadsLocalEvents | undefined
+    restored: AllThreadsLocalEvents | undefined,
+    previousListing?: Thread['listedThreadSummary']
   ): CheckpointProjection => {
     const id = fact.id;
     const thread = room.getThread(id);
-    const evidence = replyEvidence(thread, live, fact);
+    const evidence = replyEvidence(thread, live, fact, previousListing);
     const { complete, exactCount, decreased, superseded } = evidence;
     const listed = getThreadListRoot(room, id);
     const liveRoot = getThreadRootCandidate(room, id) ?? listed;
@@ -352,7 +384,7 @@ export const createCheckpointRoomReader = (
     const rootSender = root?.getSender() ?? live?.rootSenderId ?? fact.senderId;
     const rootTs = root?.getTs() ?? live?.rootTs ?? fact.rootTs;
     if (!saved && (!rootSender || (fact.unread === undefined && !live && !root)))
-      return { entry: live };
+      return { entry: live, evidence };
 
     const current = live?.threadRecord.presentation;
     const cachedReply = !superseded ? permitted(restored?.reply) : undefined;
@@ -387,7 +419,7 @@ export const createCheckpointRoomReader = (
     const hasLiveReply =
       superseded ||
       (current?.latestReplyTs !== undefined &&
-        !keepsReply(fact, current, cachedReply) &&
+        !keepsReply(fact, presentationReply(current), cachedReply) &&
         current.latestReplyTs >= (fact.unreadReplyTs ?? 0));
     const read = () => {
       if (
@@ -438,7 +470,6 @@ export const createCheckpointRoomReader = (
         rootTs,
         unread,
         exactReplyCount: exactCount,
-        confirmedCount: fact.confirmedCount,
         replyCount: fact.replyCount,
         indexed: fact.indexed,
         activity: decreased ? undefined : fact.activity,

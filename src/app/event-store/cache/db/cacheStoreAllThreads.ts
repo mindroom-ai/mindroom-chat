@@ -1,5 +1,6 @@
 import type { ColumnViewport } from '../../../ui/scrollAnchorMemory';
 import type { ReplacementRevision } from '../../../matrix/eventRevision';
+import type { ThreadReplyPoint } from '../../../matrix/client/threadReplyCounts';
 import type { ThreadSummaryInfo } from '../../../matrix/protocol/threadSummary';
 import { isRecord } from '../../../lib/isRecord';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
@@ -40,8 +41,8 @@ type AllThreadsPointer = {
   replyEdit?: ReplacementRevision;
   titleEditId?: string;
   replyCount?: number;
-  /** The count came from a listing or complete history, not from a title or partial sync. */
-  confirmedCount?: true;
+  /** Latest counted wire reply, or true when the confirmed count is undated. */
+  confirmedCount?: ThreadReplyPoint | true;
   /** Wire sender and read facts only, never decrypted presentation. */
   senderId?: string;
   rootTs?: number;
@@ -95,7 +96,7 @@ const title = (value: unknown): ThreadSummaryInfo | undefined =>
       }
     : undefined;
 
-const replacement = (value: unknown): ReplacementRevision | undefined =>
+const datedEvent = (value: unknown) =>
   isRecord(value) && isEventId(value.eventId) && isNonnegative(value.ts)
     ? { eventId: value.eventId, ts: value.ts }
     : undefined;
@@ -112,8 +113,9 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     return undefined;
   const { id, indexed, activity, presentation: p, replyCount, senderId, rootTs, unread } = raw;
   const waitingIds = eventIds(raw.waitingIds, 2);
-  const rootEdit = replacement(raw.rootEdit);
-  const replyEdit = replacement(raw.replyEdit);
+  const rootEdit = datedEvent(raw.rootEdit);
+  const replyEdit = datedEvent(raw.replyEdit);
+  const confirmedCount = raw.confirmedCount === true ? true : datedEvent(raw.confirmedCount);
   const pointer: AllThreadsPointer = {
     id,
     indexed,
@@ -132,7 +134,7 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     ...(replyEdit && { replyEdit }),
     ...(isEventId(raw.titleEditId) && { titleEditId: raw.titleEditId }),
     ...(isNonnegative(replyCount) && { replyCount }),
-    ...(isNonnegative(replyCount) && raw.confirmedCount === true && { confirmedCount: true }),
+    ...(isNonnegative(replyCount) && confirmedCount && { confirmedCount }),
     ...(isUserId(senderId) && { senderId }),
     ...(isNonnegative(rootTs) && { rootTs }),
     ...(typeof unread === 'boolean' && { unread }),
@@ -228,6 +230,7 @@ const factEventIds = ({
   waitingIds,
   rootEdit,
   replyEdit,
+  confirmedCount,
   titleEditId,
   presentation,
 }: AllThreadsFact) =>
@@ -239,6 +242,7 @@ const factEventIds = ({
     ...(waitingIds ?? []),
     rootEdit?.eventId,
     replyEdit?.eventId,
+    typeof confirmedCount === 'object' ? confirmedCount.eventId : undefined,
     titleEditId,
     presentation?.replyParticipation?.eventId,
     presentation?.title?.eventId,
