@@ -565,7 +565,10 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const hasEdit =
     !!repl || msgRelCount > 0 || typeRelCount > 0 || !!syncedEdit || bundledEdit !== undefined;
   const resolvedEdit = hasEdit ? getEditedEvent(id ?? '', event, timelineSet) : undefined;
-  const base: ContentRecord = resolvedEdit ? getLatestMessageContent(event, resolvedEdit) : raw;
+  const isPoll = isPollStartEventType(type);
+  // An unreadable applied edit can mask the original poll in the SDK's getContent().
+  const base: ContentRecord =
+    resolvedEdit || (isPoll && repl) ? getLatestMessageContent(event, resolvedEdit) : raw;
   const longTextSource = hasLongTextTag(base) ? getLongTextSource(base) : undefined;
   const hydratedContent = cachedSidecar(longTextSource);
   const content: ContentRecord = hydratedContent
@@ -582,7 +585,6 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
   const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
   const hasSummary = hasThreadSummary(content);
-  const isPoll = isPollStartEventType(type);
   const poll =
     isPoll && !redacted && !decryptionFailed ? parsePollStartContent(content) : undefined;
   pollState ??= poll ? readPollState(rels, id, poll) : OPEN_POLL;

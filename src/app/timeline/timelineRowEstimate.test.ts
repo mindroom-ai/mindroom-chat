@@ -1,5 +1,6 @@
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import {
+  createClient,
   MatrixClient,
   MatrixEvent,
   Room,
@@ -246,6 +247,30 @@ describe('native poll row estimation', () => {
     expect(continuedH(poll, opts)).toBe(254 + 24 + 42 + 7 + 9 + 18);
     redact(edit, '$redact-edit');
     expect(continuedH(poll, opts)).toBe(254);
+  });
+
+  it('keeps the original poll height until an applied bundled edit decrypts', async () => {
+    const type = 'm.poll.start';
+    const original = ev({ type, content: buildPollStartContent(pollDraft(10), type) });
+    const editContent = buildPollEditContent(type, '$e', pollDraft());
+    const encryptedEdit = ev({
+      type: 'm.room.encrypted',
+      id: '$edit',
+      ts: BASE_TS + 1_000,
+      content: { ciphertext: 'sample', 'm.relates_to': editContent['m.relates_to'] },
+    });
+    const client = createClient({ baseUrl: 'https://example.org', userId: USER });
+    const poll = client.getEventMapper({ decrypt: false })({
+      ...original.event,
+      unsigned: { 'm.relations': { 'm.replace': encryptedEdit.event } },
+    });
+
+    expect(poll.getContent()).toEqual({});
+    expect(continuedH(poll)).toBe(continuedH(original));
+    await poll.replacingEvent()!.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: { type, content: editContent } }),
+    } as never);
+    expect(continuedH(poll)).toBe(254);
   });
 
   it('estimates an unavailable warning or a single line until a poll is readable', async () => {
