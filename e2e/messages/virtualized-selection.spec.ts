@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -37,6 +38,9 @@ const seed = async () => {
     body: 'Long thread selection',
   });
   for (let i = 1; i <= REPLIES; i += 1) {
+    // Avoid timestamp ties, which the timeline breaks by event ID, not send order.
+    // eslint-disable-next-line no-await-in-loop
+    await delay(5);
     const lines = [
       `${before} text`,
       label(i),
@@ -90,10 +94,10 @@ const hit = async (row: Locator, word: string) => {
   return point;
 };
 
-const expectWholeThread = async (page: Page, timeout?: number) => {
+const expectWholeThread = async (page: Page) => {
   const expected = Array.from({ length: REPLIES }, (_, i) => label(i + 1));
   await expect
-    .poll(async () => (await selection(page)).match(/SelectionMarker\d{3}/g), { timeout })
+    .poll(async () => (await selection(page)).match(/SelectionMarker\d{3}/g))
     .toEqual(expected);
 };
 
@@ -221,9 +225,24 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
           .toBeGreaterThan(120);
       });
       // The pointer stays at the edge through multiple virtual windows and until release.
-      await expectWholeThread(page, 30_000);
+      await expect
+        .poll(
+          () =>
+            scroller.evaluate(
+              (el, towardsEnd) =>
+                towardsEnd ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop,
+              down
+            ),
+          { timeout: 30_000 }
+        )
+        .toBeLessThanOrEqual(2);
+      await expectWholeThread(page);
       await page.mouse.up();
       await expectWholeThread(page);
+      const startRow = down ? first : last;
+      expect(
+        await startRow.evaluate((row) => row.contains(document.getSelection()?.anchorNode ?? null))
+      ).toBe(true);
       const text = await selection(page);
       expect(normalize(await copiedText(page))).toBe(normalize(text));
     });

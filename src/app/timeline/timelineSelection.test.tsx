@@ -195,11 +195,22 @@ it.each([false, true])(
 
     // At pointerdown the browser hasn't changed its selection. A control could preserve it
     // for the entire press; neither case should mount a bridge between the two rows.
-    act(() => pointerdown(text('row-140')));
+    const pressed = text('row-140');
+    act(() => pointerdown(pressed));
     expect(tile('row-70')).toBeNull();
     expect(selection().anchorNode).toBe(previous);
     act(() => window.dispatchEvent(new Event('pointerup')));
     expect(selection().anchorNode).toBe(previous);
+
+    // Once the browser establishes the new anchor, a fast scroll can bridge the new drag
+    // without waiting for selectionchange.
+    act(() => {
+      pointerdown(pressed);
+      selection().collapse(pressed, 0);
+      scrollTo(90);
+    });
+    expect(tile('row-115')).not.toBeNull();
+    expect(tile('row-2')).toBeNull();
   }
 );
 

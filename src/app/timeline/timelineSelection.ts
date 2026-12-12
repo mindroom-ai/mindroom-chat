@@ -88,7 +88,7 @@ const liveEndpoints = (
   list: CommittedList,
   selection: Selection | null,
   stabilizeBoundaries = false
-): Endpoints | undefined => {
+) => {
   if (!selection?.rangeCount) return undefined;
   const { anchorNode, focusNode, anchorOffset, focusOffset, isCollapsed } = selection;
   const bound = selection.getRangeAt(0);
@@ -96,7 +96,6 @@ const liveEndpoints = (
     !isCollapsed && bound.endContainer === anchorNode && bound.endOffset === anchorOffset;
   const nativeAnchor = resolveEndpoint(list, anchorNode, anchorOffset, backwards);
   const nativeFocus = resolveEndpoint(list, focusNode, focusOffset, !isCollapsed && !backwards);
-  if (!nativeAnchor || !nativeFocus) return undefined;
 
   // A boundary on the list itself stays before siblings inserted at its child offset.
   // Move it inside the selected tile before React can insert rows there, without reversing it.
@@ -104,6 +103,8 @@ const liveEndpoints = (
     stabilizeBoundaries &&
     anchorNode &&
     focusNode &&
+    nativeAnchor &&
+    nativeFocus &&
     (nativeAnchor.tileBoundary || nativeFocus.tileBoundary)
   ) {
     selection.setBaseAndExtent(
@@ -113,7 +114,7 @@ const liveEndpoints = (
       nativeFocus.tileBoundary?.offset ?? focusOffset
     );
   }
-  return { anchor: nativeAnchor.key, focus: nativeFocus.key };
+  return { anchor: nativeAnchor?.key, focus: nativeFocus?.key };
 };
 
 const selectionPins = (
@@ -121,12 +122,16 @@ const selectionPins = (
   drag: Drag | undefined,
   stabilizeBoundaries = false
 ) => {
-  const native = liveEndpoints(list, list.inner.ownerDocument.getSelection(), stabilizeBoundaries);
+  const { anchor, focus } =
+    liveEndpoints(list, list.inner.ownerDocument.getSelection(), stabilizeBoundaries) ?? {};
   // Pointerdown precedes the browser's new caret. Keep an unrelated selection pinned as-is
   // (a control can leave it intact), but do not bridge it to the newly pressed row.
-  const dragging = !!drag && (!native || drag.extending || native.anchor === drag.anchor);
-  const pinned = dragging ? { anchor: drag.anchor, focus: native?.focus ?? drag.anchor } : native;
-  return { pinned, dragging };
+  if (drag && (anchor === undefined || drag.extending || anchor === drag.anchor)) {
+    const focusKey = anchor === undefined ? drag.anchor : (focus ?? drag.anchor);
+    return { pinned: { anchor: drag.anchor, focus: focusKey }, dragging: true };
+  }
+  const pinned = anchor !== undefined && focus !== undefined ? { anchor, focus } : undefined;
+  return { pinned, dragging: false };
 };
 
 const resolveBounds = (
@@ -147,6 +152,11 @@ const extendSelectionAtPoint = (
   y: number
 ) => {
   const doc = list.inner.ownerDocument;
+  const hit = doc.elementFromPoint(x, y);
+  // A hit on padding can make WebKit return a caret in a distant, pinned row.
+  if (!list.inner.contains(hit) || hit === list.inner) return;
+  const hitKey = resolveEndpoint(list, hit)?.key;
+  if (hitKey === undefined) return;
   const caret = doc.caretPositionFromPoint?.(x, y);
   const range = caret ? undefined : doc.caretRangeFromPoint?.(x, y);
   const node = caret?.offsetNode ?? range?.startContainer;
@@ -155,7 +165,7 @@ const extendSelectionAtPoint = (
     node &&
     node !== list.inner &&
     list.inner.contains(node) &&
-    resolveEndpoint(list, node) &&
+    resolveEndpoint(list, node, offset)?.key === hitKey &&
     (node !== selection.focusNode || offset !== selection.focusOffset)
   ) {
     selection.extend(node, offset);
@@ -279,8 +289,7 @@ export const useTimelineSelectionRange = ({
       const active = drag.current;
       const selection = doc.getSelection();
       if (!list || !active || !selection || selection.isCollapsed) return undefined;
-      const native = liveEndpoints(list, selection);
-      if (!native || (!active.extending && native.anchor !== active.anchor)) return undefined;
+      if (liveEndpoints(list, selection)?.anchor !== active.anchor) return undefined;
       return { list, selection };
     });
     let shiftCaret: { node: Node; offset: number; target: Key } | undefined;
