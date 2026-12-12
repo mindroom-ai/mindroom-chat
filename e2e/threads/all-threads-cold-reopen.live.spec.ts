@@ -26,6 +26,7 @@ type Frame = {
   sections: string[];
   offset: number;
   scrollTop: number;
+  placement: string | null;
 };
 
 // Record browser frames, not polling samples. A count and a card in the same frame are the
@@ -51,6 +52,7 @@ function recordFrames(selector: string) {
           sections: [...list.querySelectorAll('[data-compact-section]')].map(
             (section) => `${section.getAttribute('data-compact-section')}:${section.textContent}`
           ),
+          placement: list.getAttribute('data-checkpoint-position'),
           scrollTop: Math.round(list.scrollTop),
           offset: Math.round(cards[0]!.getBoundingClientRect().top - top),
         };
@@ -63,7 +65,7 @@ function recordFrames(selector: string) {
 }
 
 const readFrames = (page: Page) =>
-  page.evaluate(() => (window as Window & { reopenFrames: Frame[] }).reopenFrames);
+  page.evaluate(() => (window as unknown as { reopenFrames: Frame[] }).reopenFrames);
 
 const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
@@ -170,7 +172,7 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     const first = (await readFrames(cold))[0]!;
     await shot(cold, 'cold');
     await test.info().attach('first-frame', { body: JSON.stringify({ warm, first }, null, 2), contentType: 'application/json' });
-    expect(first.scrollTop, `saved offset near ${warm.scrollTop}`).toBeGreaterThan(2000);
+    expect(first.scrollTop, `saved offset near ${warm.scrollTop} (placement ${first.placement})`).toBeGreaterThan(2000);
     expect(first.count).toBe(warm.count);
     expect(first.keys).toEqual(warm.keys);
     expect(first.cards).toEqual(warm.cards);

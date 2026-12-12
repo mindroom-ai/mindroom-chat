@@ -205,6 +205,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         )}
 
         <AllThreadsList
+          key={checkpoint.coldPosition ? 'cold-position' : scopeKey}
           findListRef={find.listRef}
           freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer } from 'react';
-import { MatrixEventEvent, RoomEvent, RoomStateEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { type IEvent, MatrixEventEvent, RoomEvent, RoomStateEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   ALL_THREADS_LOCATION_ROOM,
   THREAD_CATALOGUE_LIMIT,
@@ -32,6 +32,7 @@ const NO_PRIORITY: readonly string[] = [];
 const createCheckpointVisit = () => ({
   loaded: new Set<Room>(),
   restored: false,
+  coldPosition: false,
   cleared: new Set<string>(),
   held: new Map<string, Map<string, AllThreadsFact>>(),
   removed: new Map<string, Set<string>>(),
@@ -72,7 +73,8 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
     const load = async () => {
       const { facts, location } = await loadAllThreadsCheckpoint(sessionId, waiting.map(({ roomId }) => roomId));
       if (cancelled) return;
-      const saved = scrollMemory.get(scopeKey);
+      const memory = scrollMemory.get(scopeKey);
+      const saved = memory?.anchors.length ? memory : undefined;
       const window = saved ? checkpointLocation(saved) : location;
       const roots = window && await readCheckpointWindow(mx, sessionId, roomById, window.anchors, (id, root) => facts.get(id)?.find((fact) => fact.id === root));
       if (cancelled) return;
@@ -87,6 +89,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
         visit.priority = [...new Set(window.anchors.map(({ roomId }) => roomId))];
         if (!saved && window.anchors.some(({ roomId }) => visit.held.has(roomId))) {
           scrollMemory.set(scopeKey, scrollSnapshot(window, roomById));
+          visit.coldPosition = window.scrollTop > 0;
         }
       }
       roots?.forEach((events, key) => {
@@ -233,7 +236,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       }, CHECKPOINT_INTERVAL_MS);
     }
     const { roomById: rooms } = current.current;
-    const readers = new Map<Room, ReturnType<typeof createPreferLiveEventMapper>>();
+    const readers = new Map<Room, (raw: IEvent) => MatrixEvent>();
     const missing = location.anchors.filter(({ roomId, rootId }) => {
       const room = rooms.get(roomId);
       if (!room || visit.cleared.has(roomId)) return false;
@@ -266,7 +269,8 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
   return { entries: merged.entries, ready, priority: visit.priority,
     roots: sessionId ? visit.roots : undefined,
     restored: visit.held.size > 0,
+    coldPosition: visit.coldPosition,
     onListed: sessionId ? refresh : undefined,
-    onViewport: sessionId ? onViewport : undefined,
+    onViewport: sessionId && ready ? onViewport : undefined,
   };
 }

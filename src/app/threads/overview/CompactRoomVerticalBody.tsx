@@ -200,6 +200,7 @@ export function CompactRoomVerticalBody({
       data-space-threads-list={variant === 'page' ? 'true' : undefined}
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
+      data-checkpoint-position={onViewport ? `${memory.get(scopeKey)?.scrollTop ?? "none"}/${blocks.placeReady}/${blocks.progress.placed}` : undefined}
       data-cards-pending={!blocks.extentComplete || undefined}
       tabIndex={-1}
       style={onViewport && !blocks.placeReady ? { visibility: 'hidden' } : undefined}
