@@ -1,0 +1,16 @@
+export const mediaEditStrings = {
+  caption: 'Caption',
+  captionPlaceholder: 'Add a caption',
+  replaceImage: 'Replace image',
+  replaceFile: 'Replace file',
+  revert: 'Revert',
+  replacement: 'Replacement',
+  spoiler: 'Spoiler',
+  failed: 'Could not save the media edit. Try again.',
+  captionTooLong: 'The caption is too long to save. Shorten it and try again.',
+  targetUnavailable: 'This message is no longer available to edit.',
+  invalidSource: 'The attachment has no valid media source.',
+  preparationFailed: 'Could not prepare the replacement file. Try again.',
+  encryptionFailed: 'Could not encrypt the replacement file. Try again.',
+  invalidUpload: 'The replacement upload did not return a valid media source. Try again.',
+} as const;

@@ -63,8 +63,8 @@ import { MessageLayout, settingsAtom, type Settings } from '../../preferences/se
 import { composerReplyDraftAtom } from '../../composer/roomInputDrafts';
 import { ConversationViewContext } from '../../navigation/conversationView';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
+import { canEditMessageEvent as canEditEvent } from '../../messages/edit/canEditMessageEvent';
 import {
-  canEditEvent,
   getEditedEvent,
   getEventReactions,
   getLatestMessageContent,
