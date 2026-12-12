@@ -20,7 +20,7 @@ import {
 } from '../../event-store/threads/threadUtils';
 import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import { supersedesLiveEvent, isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { compareReplacementRevision, supersedesLiveEvent, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import {
   getCrossRoomThreadIndexKey,
@@ -201,9 +201,13 @@ export const readCheckpointWindow = async (
 
 const previewPointers = (fact: AllThreadsFact) =>
   [
-    ['root', fact.id],
-    ['reply', fact.replyId],
-    ['title', fact.titleId],
+    ['root', fact.id, fact.rootEdit ?? fact.presentation?.rootEdit],
+    ['reply', fact.replyId, fact.replyEdit ?? fact.presentation?.replyEdit],
+    ['title', fact.titleId, (fact.titleEditId && fact.titleTs !== undefined)
+      ? { eventId: fact.titleEditId, ts: fact.titleTs }
+      : fact.presentation?.title?.replacingEventId && fact.presentation.title.eventTs !== undefined
+        ? { eventId: fact.presentation.title.replacingEventId, ts: fact.presentation.title.eventTs }
+        : undefined],
   ] as const;
 
 export const storeWindow = (
@@ -327,15 +331,17 @@ export const reportCheckpointViewport = async (
       title: undefined,
     };
     const needed = previewPointers(row.fact).some(
-      ([field, id]) =>
+      ([field, id, revision]) =>
         id &&
-        ![row.local?.[field], live[field], thread?.findEventById(id)].some(
-          (event) =>
-            event?.getId() === id &&
-            !isUnreadableYet(event) &&
-            !event.isRedacted() &&
-            (!encrypted || event.isEncrypted())
-        )
+        ![row.local?.[field], live[field], thread?.findEventById(id)].some((event) => {
+          if (event?.getId() !== id || isUnreadableYet(event) || event.isRedacted() ||
+            (encrypted && !event.isEncrypted())) return false;
+          if (!revision) return true;
+          const edit = event.replacingEvent();
+          const eventId = edit?.getId();
+          return !!edit && !!eventId && !isUnreadableYet(edit) &&
+            compareReplacementRevision({ eventId, ts: edit.getTs() }, revision) >= 0;
+        })
     );
     if (needed) {
       snapshot.pending.add(rootId);

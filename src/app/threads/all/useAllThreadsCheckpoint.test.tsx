@@ -517,7 +517,9 @@ it.each(['reply', 'edit'])('keeps the newer encrypted %s across saved sync, scro
   ]);
   await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
   const { unmount, rerender } = render(page(false, [live]));
-  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter'));
+  await waitFor(() => expect(screen.getByRole('status').dataset).toMatchObject({
+    preview: 'Use the lavender planter', badge: '4',
+  }));
   await waitFor(async () => {
     const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
     expect(row?.rootTs).toBe(100); // Wait for the live observation to be saved.

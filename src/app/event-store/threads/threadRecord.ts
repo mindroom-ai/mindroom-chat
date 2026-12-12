@@ -539,6 +539,7 @@ export const buildThreadRecord = ({
     exactMessageCount: evidence?.exactReplyCount !== undefined || evidence?.confirmedCount
       ? recordReplyCount
       : undefined,
+    minimumMessageCount: evidence?.replyCount,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
     evidence: evidence?.preview,

@@ -186,6 +186,7 @@ type ResolveThreadPresentationSnapshotOptions = {
   fallbackLatestReplyPreviewText?: string;
   fallbackMessageCount?: number;
   exactMessageCount?: number;
+  minimumMessageCount?: number;
   fallbackParticipantIds?: string[];
   preferredRootPreviewText?: string;
   preferredSummaryInfo?: ThreadSummaryInfo;
@@ -210,6 +211,7 @@ export const resolveThreadPresentationSnapshot = ({
   fallbackLastSenderId,
   fallbackMessageCount,
   exactMessageCount,
+  minimumMessageCount = 0,
   fallbackParticipantIds,
   visibleReplyEvents,
   fallbackLatestReplyTs,
@@ -439,7 +441,8 @@ export const resolveThreadPresentationSnapshot = ({
         typeof primary.summaryInfo?.messageCount === 'number'
           ? primary.summaryInfo.messageCount
           : 0,
-        visibleCount
+        visibleCount,
+        minimumMessageCount
       ),
   };
 };
