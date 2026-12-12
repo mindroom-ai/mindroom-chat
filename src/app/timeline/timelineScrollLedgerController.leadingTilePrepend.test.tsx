@@ -16,12 +16,13 @@ import {
   ROOM_INTRO_KEY,
   THREAD_LOAD_OLDER_KEY,
 } from './roomTimelineRows';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import {
+  applyVirtualizerScrollAdjustment,
+  readUnseenLiveOffset,
   readVirtualizerHoldOffset,
-  useTimelineScrollLedgerController,
-} from './timelineScrollLedgerController';
+} from './virtualizerPort';
 import { useVirtualPaginator } from './useVirtualPaginator';
-import { asInternals } from './widthReflowAnchor';
 
 const ROW_HEIGHT = 100;
 const THREAD_LOAD_OLDER_PX = 40;
@@ -482,15 +483,14 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     const keys = ['$thread-root', '$progress', '$answer', '$reader', ...rangeKeys('$tail-', 20)];
     const view = await mountTimeline({ initialKeys: keys, initialScrollTop: 150, thread: true });
     const virtualizer = view.getVirtualizer();
-    const core = asInternals(virtualizer)!;
     if (held) {
       view.scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: 20 }));
-      core.applyScrollAdjustment?.(20);
+      applyVirtualizerScrollAdjustment(virtualizer, 20);
       expect(readVirtualizerHoldOffset(virtualizer)).toBe(20);
     }
     expect(virtualizer.scrollOffset).toBe(held ? 170 : 150);
     view.scrollElement.scrollTop = 185; // Still unseen by the scroll observer.
-    expect(core._unseenLiveOffset?.()).toBe(held ? null : 185);
+    expect(readUnseenLiveOffset(virtualizer)).toBe(held ? null : 185);
     const readAnchor = vi.spyOn(virtualizer, 'getVirtualItemForOffset');
 
     await view.flushKeys(keys, {

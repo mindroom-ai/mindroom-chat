@@ -17,7 +17,7 @@ import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
-import { readVirtualizerHoldOffset } from './widthReflowAnchor';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 
 type Options = RoomFocusScrollControllerOptions;
 

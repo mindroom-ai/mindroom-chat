@@ -83,10 +83,10 @@ import { useFlickStop, useGestureBottomPins, useTimelineScrollElement } from './
 import type { ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
-  clearVirtualizerHoldOffset,
   useTimelineScrollLedgerController,
   type WidthReflowControl,
 } from './timelineScrollLedgerController';
+import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { useHeldRowsLayout } from './timelineLiveEnd';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';

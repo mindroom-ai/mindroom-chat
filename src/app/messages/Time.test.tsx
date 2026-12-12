@@ -10,6 +10,12 @@ vi.mock('react-i18next', async () => {
 });
 vi.mock('./Time.css', () => ({
   ReplyTime: 'ReplyTime',
+  ReadingPlainTime: 'ReadingPlainTime',
+  ReadingStamp: 'ReadingStamp',
+  ReadingDate: 'ReadingDate',
+  ReadingClock: 'ReadingClock',
+  ReadingReplyTime: 'ReadingReplyTime',
+  ReadingTimePart: 'ReadingTimePart',
   Fold: 'Fold',
   FoldText: 'FoldText',
   Live: 'Live',
@@ -42,6 +48,18 @@ describe('Time', () => {
     expect(time.title).toBe('5 Mar 2026 10:04:12');
     expect(time.tabIndex).toBe(-1);
     expect(folded(container)).toEqual([]);
+  });
+
+  it.each([
+    [4, 'Yesterday'],
+    [2, 'Monday, 2 March 2026'],
+  ])('keeps the date and clock separate in a phone header (March %i)', (day, date) => {
+    const ts = new Date(2026, 2, day, 10, 4).getTime();
+    const { container } = render(
+      <Time ts={ts} stacked hour24Clock dateFormatString="dddd, D MMMM YYYY" />
+    );
+    expect(timeOf(container).querySelector('.ReadingDate')?.textContent).toBe(`${date} `);
+    expect(timeOf(container).querySelector('.ReadingClock')?.textContent).toBe('10:04');
   });
 
   it('shows the duration after the start of a finished reply, with the rest folded', () => {
@@ -102,18 +120,19 @@ describe('Time', () => {
     expect(folded(container)).toEqual([]);
   });
 
-  it('counts a streaming reply up every second, ending now', () => {
+  it.each([false, true])('counts a streaming reply up every second (stacked=%s)', (stacked) => {
     vi.setSystemTime(START + 134_000);
     const timing = { startTs: START, streaming: true, revisionTs: START + 60_000 };
-    const { container } = render(<Time ts={START} timing={timing} hour24Clock />);
+    const { container } = render(<Time ts={START} timing={timing} stacked={stacked} hour24Clock />);
     const time = timeOf(container);
     expect(container.querySelector('[data-reply-time-live]')).not.toBeNull();
-    expect(time.textContent).toBe('10:04\u00a0–\u00a0now\u00a0·\u00a02m\u00a014s');
+    const separator = stacked ? ' ' : '\u00a0·\u00a0';
+    expect(time.textContent).toBe(`10:04\u00a0–\u00a0now${separator}2m\u00a014s`);
     expect(time.title).toContain('Still streaming');
     act(() => {
       vi.advanceTimersByTime(1_000);
     });
-    expect(time.textContent).toBe('10:04\u00a0–\u00a0now\u00a0·\u00a02m\u00a015s');
+    expect(time.textContent).toBe(`10:04\u00a0–\u00a0now${separator}2m\u00a015s`);
     expect(time.title).toContain('Duration 2m\u00a015s');
   });
 

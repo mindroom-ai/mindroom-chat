@@ -277,11 +277,36 @@ const checkPhone = async (page: Page, data: Seed, engine: string, testInfo: Test
     await setLook(page, scheme);
     // eslint-disable-next-line no-await-in-loop
     await openThread(page, data);
-    // A tap on the badge shows the full model name; a tap elsewhere hides it.
+    // A tap near the edge of the badge shows the full name; a tap elsewhere hides it.
     // eslint-disable-next-line no-await-in-loop
     const badge = await lastBadge(page);
     // eslint-disable-next-line no-await-in-loop
-    await badge.tap();
+    await expect(badge).toHaveText(MODEL_NAME);
+    // eslint-disable-next-line no-await-in-loop
+    const targets = await badge.evaluate((node) => {
+      const sender = node.parentElement?.querySelector('button[data-find-searchable="sender"]');
+      const senderLabel = sender?.firstElementChild?.getBoundingClientRect();
+      const modelLabel = node.firstElementChild?.getBoundingClientRect();
+      const body = node.closest('[data-message-id]')?.querySelector('[data-message-fold]');
+      if (!sender || !senderLabel || !modelLabel || !body) throw new Error('Incomplete header');
+      const x = modelLabel.left + 12;
+      const senderY = senderLabel.top + senderLabel.height / 2 - 10;
+      const modelY = modelLabel.top + modelLabel.height / 2 + 10;
+      const bodyHit = document.elementFromPoint(x, body.getBoundingClientRect().top + 1);
+      return {
+        x,
+        senderY,
+        modelY,
+        senderHit: sender.contains(document.elementFromPoint(x, senderY)),
+        modelHit: node.contains(document.elementFromPoint(x, modelY)),
+        headerCoversBody: node.contains(bodyHit) || sender.contains(bodyHit),
+      };
+    });
+    expect(targets.senderHit, 'the upper tap still hits the sender').toBe(true);
+    expect(targets.modelHit, 'the lower tap still hits the model').toBe(true);
+    expect(targets.headerCoversBody, 'neither button covers the body').toBe(false);
+    // eslint-disable-next-line no-await-in-loop
+    await page.touchscreen.tap(targets.x, targets.modelY);
     const tip = page.getByRole('tooltip').filter({ hasText: MODEL_NAME });
     // eslint-disable-next-line no-await-in-loop
     await expect(tip).toBeVisible();
@@ -293,6 +318,15 @@ const checkPhone = async (page: Page, data: Seed, engine: string, testInfo: Test
     await page.getByRole('heading', { level: 1 }).tap();
     // eslint-disable-next-line no-await-in-loop
     await expect(tip).toHaveCount(0);
+    // eslint-disable-next-line no-await-in-loop
+    await page.touchscreen.tap(targets.x, targets.senderY);
+    const profile = page.getByRole('dialog', { name: 'Helper', exact: true });
+    // eslint-disable-next-line no-await-in-loop
+    await expect(profile).toBeVisible();
+    // eslint-disable-next-line no-await-in-loop
+    await page.keyboard.press('Escape');
+    // eslint-disable-next-line no-await-in-loop
+    await expect(profile).toBeHidden();
   }
 };
 

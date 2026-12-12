@@ -1,27 +1,30 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReactVirtualizer } from '@tanstack/react-virtual';
-import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
 import type { BottomFollowOwner } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { onNextFrame } from '../lib/nextPaint';
 import { readTopInset } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS, SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import {
-  asInternals,
-  bottomOffset,
+  applyVirtualizerScrollAdjustment,
   canWriteScroll,
+  clearPendingVirtualizerAnchor,
+  hasAnySmoothScrollPhase,
+  markItemSizeCacheInvalidated,
+  readVirtualizerHoldOffset,
+  readVirtualizerMeasurements,
+} from './virtualizerPort';
+import {
+  bottomOffset,
   captureWidthReflowSession,
   COLLAPSED_MESSAGE_SELECTOR,
   evictOffscreenItemSizes,
   findVisibleBlockInRow,
   findWidthReflowRow,
-  hasSmoothScroll,
-  invalidateVirtualizerMeasurements,
   isPendingClickAnchorValid,
   measureUnshiftedListLayout,
   pinsTop,
-  readVirtualizerHoldOffset,
   solveWidthReflowElementOffset,
   solveWidthReflowOffset,
   TOP_EDGE_TOLERANCE_PX,
@@ -173,7 +176,7 @@ export const useWidthReflowAnchor = ({
         !previous.inner.isConnected ||
         clientWidth !== previous.clientWidth ||
         scrollTop <= 0 ||
-        hasSmoothScroll(v) ||
+        hasAnySmoothScrollPhase(v) ||
         clampedBelow(scroll, previous.scrollTop)
       )
         return;
@@ -228,7 +231,7 @@ export const useWidthReflowAnchor = ({
       const v = virtualizerRef.current;
       const previous = committed.current;
       if (!v || previous?.scroll !== scroll) return;
-      if (hasSmoothScroll(v)) {
+      if (hasAnySmoothScrollPhase(v)) {
         reset();
         return;
       }
@@ -245,8 +248,7 @@ export const useWidthReflowAnchor = ({
           holdOffset: readVirtualizerHoldOffset(v),
           wasNearBottom:
             control?.readWasNearBottom?.() ??
-            bottomFollow?.isFollowing(previous, latestAtTopRef.current) ??
-            isAtLatestEdge(previous, latestAtTopRef.current),
+            bottomFollow?.isFollowing(previous, latestAtTopRef.current),
           listTop: committedListTopRef.current,
           headerInset: readTopInset(scroll),
         });
@@ -260,12 +262,12 @@ export const useWidthReflowAnchor = ({
       cancelSettle.current = afterTwoFrames(() => {
         cancelSettle.current = undefined;
         const session = sessionRef.current;
-        if (!session || scroll.clientWidth <= 0 || hasSmoothScroll(v)) {
+        if (!session || scroll.clientWidth <= 0 || hasAnySmoothScrollPhase(v)) {
           reset();
           return;
         }
         const evicted = evictOffscreenItemSizes(v.itemSizeCache, v.elementsCache);
-        if (evicted > 0) invalidateVirtualizerMeasurements(asInternals(v)!);
+        if (evicted > 0) markItemSizeCacheInvalidated(v);
         session.settled = true;
         const pinnedTop = pinsTop(session, latestAtTopRef.current);
         const liveEndNeedsCorrection = () => {
@@ -304,7 +306,7 @@ export const useWidthReflowAnchor = ({
   const widthChangedInRender =
     previous?.scroll === scroll && widthChangedFrom(previous?.clientWidth ?? 0, clientWidth);
   // Capture before setOptions can re-estimate unmeasured rows at the new width.
-  if (resettingView || hasSmoothScroll(virtualizerRef.current)) {
+  if (resettingView || hasAnySmoothScrollPhase(virtualizerRef.current)) {
     reset();
     clearBlock();
   } else if (scroll && widthChangedInRender) ensure(scroll);
@@ -314,15 +316,14 @@ export const useWidthReflowAnchor = ({
     if (!session || !scroll) return undefined;
     if (pinsTop(session, latestAtTop)) v.scrollOffset = 0;
     else if (session.kind === 'row') {
-      const internal = asInternals(v)!;
       const offset = solveWidthReflowOffset(
         session,
-        internal.getMeasurements?.() ?? v.measurementsCache,
+        readVirtualizerMeasurements(v),
         committedListTopRef.current
       );
       if (offset !== undefined) {
         v.scrollOffset = offset;
-        internal.pendingScrollAnchor = null;
+        clearPendingVirtualizerAnchor(v);
       }
     } else if (session.settled || (widthChangedInRender && canResizeList)) {
       v.scrollOffset =
@@ -344,7 +345,7 @@ export const useWidthReflowAnchor = ({
     if (
       !resettingView &&
       !sessionRef.current &&
-      !hasSmoothScroll(v) &&
+      !hasAnySmoothScrollPhase(v) &&
       previous?.scroll === scroll &&
       widthChangedFrom(previous.clientWidth, committedWidth)
     )
@@ -422,13 +423,12 @@ export const useWidthReflowAnchor = ({
       target = layout?.maxScroll ?? (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     }
     if (target !== undefined) {
-      const internal = asInternals(v);
       if (!writable) {
         // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
         v.scrollOffset = logicalTop;
         if (layout) {
           const delta = Math.min(layout.maxScroll, target) - logicalTop;
-          if (Math.abs(delta) > 0.01 && internal?.applyScrollAdjustment?.(delta)) requestCommit();
+          if (Math.abs(delta) > 0.01 && applyVirtualizerScrollAdjustment(v, delta)) requestCommit();
         }
       } else {
         v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;

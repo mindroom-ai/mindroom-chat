@@ -47,6 +47,8 @@ export {
   revokeRoomCacheStoreWrites,
   subscribeCacheStoreRevocation,
   isCacheStoreWriteLeaseCurrent,
+  readSessionCachedByteBreakdown,
+  readSessionTotalCachedBytes,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
 
@@ -101,19 +103,16 @@ export {
 
 export { readLedgerSnapshot, readRoomTextBytes } from './cacheStoreLedger';
 export {
-  readSessionCachedByteBreakdown,
-  readSessionTotalCachedBytes,
-} from './cacheStoreAttachmentBytes';
-
-export {
   runCacheEvictionIfOverBudget,
   clearRoomCachedContent,
   maybeScheduleEvictionCheck,
+  __resetEvictionForTests,
+} from './cacheEviction';
+export {
   setEvictionProtectedRoomIds,
   getEvictionProtectedRoomIds,
   setEvictionDownloadingRoomIds,
-  __resetEvictionForTests,
-} from './cacheEviction';
+} from './cacheEvictionProof';
 
 export { EVICTION_TARGET_UTILIZATION, EVICTION_RECENT_OPEN_WINDOW_MS } from './cacheStoreSchema';
 

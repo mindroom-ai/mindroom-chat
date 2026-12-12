@@ -10,6 +10,7 @@ import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
 import type { IgnoredThreadEntry } from '../../preferences/roamingIgnoredThreads';
 import { getPendingThreadEvents } from '../cache/pendingThreadEvents';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
+import { isVisibleThreadTextMessageEventType } from './threadUtils';
 import type { ThreadRecord } from './types';
 
 const matchesName = (body: string, name: string): boolean => {
@@ -47,7 +48,7 @@ const canWake = (room: Room, event: MatrixEvent): boolean => {
   const id = event.getId();
   const type = event.getType();
   return (
-    (type === 'm.room.message' || type === 'm.sticker' || type === 'm.room.encrypted') &&
+    (isVisibleThreadTextMessageEventType(type) || type === 'm.sticker') &&
     !event.isState() &&
     !event.isRedacted() &&
     !event.isDecryptionFailure() &&

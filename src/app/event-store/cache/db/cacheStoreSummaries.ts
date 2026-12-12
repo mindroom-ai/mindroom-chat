@@ -53,7 +53,10 @@ export const saveCachedThreadSummaries = async (
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
       const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
-      records.forEach((record) => store.put(record));
+      const start = store.getKey(records[0]!.cacheKey);
+      start.onsuccess = () => {
+        if (isCacheStoreWriteLeaseCurrent(lease)) records.forEach((record) => store.put(record));
+      };
 
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);

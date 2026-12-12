@@ -51,6 +51,37 @@ const pluginCommand = (name: string): EnabledSlashCommand => ({
 });
 
 describe('useCommands with plugin commands', () => {
+  it('omits /poll when this composer cannot create polls', () => {
+    const { result } = renderHook(() => useCommands(room, catalog));
+    expect(result.current.poll).toBeUndefined();
+  });
+
+  it('runs /poll with a trimmed initial question through the composer callback', async () => {
+    const onCreatePoll = vi.fn();
+    const { result } = renderHook(() => useCommands(room, catalog, undefined, onCreatePoll));
+
+    expect(result.current.poll).toMatchObject({
+      name: 'poll',
+      source: 'app',
+    });
+    await result.current.poll?.run?.('  Where should we meet?  ');
+    expect(onCreatePoll).toHaveBeenCalledExactlyOnceWith('Where should we meet?');
+  });
+
+  it('keeps the app poll command ahead of plugin and MindRoom commands', async () => {
+    const pollPlugin = pluginCommand('poll');
+    plugins.commands = [pollPlugin];
+    catalog = [
+      { name: 'poll', syntax: '/poll <question>', builtin: false, description: 'MindRoom poll' },
+    ];
+    const onCreatePoll = vi.fn();
+    const { result } = renderHook(() => useCommands(room, catalog, undefined, onCreatePoll));
+
+    await result.current.poll?.run?.('Question');
+    expect(onCreatePoll).toHaveBeenCalledExactlyOnceWith('Question');
+    expect(pollPlugin.run).not.toHaveBeenCalled();
+  });
+
   it("offers a plugin's command in the command menu and runs it with the room and its arguments", async () => {
     const greet = pluginCommand('greet');
     plugins.commands = [greet];

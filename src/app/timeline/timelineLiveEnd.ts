@@ -17,7 +17,6 @@ import {
   type BottomFollowOwner,
   type ScrollToBottomState,
 } from './bottomFollowOwner';
-import { asInternals } from './widthReflowAnchor';
 import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
@@ -28,13 +27,16 @@ import type {
 } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
+import type {
+  TimelineScrollLedgerController,
+  WidthReflowControl,
+} from './timelineScrollLedgerController';
 import {
   clearVirtualizerHoldOffset,
   hasPendingVirtualizerAnchor,
+  readLiveClassificationOffset,
   readVirtualizerHoldOffset,
-  type TimelineScrollLedgerController,
-  type WidthReflowControl,
-} from './timelineScrollLedgerController';
+} from './virtualizerPort';
 
 /** How near the end a held list will have a reader counts as there (rows measure in whole px). */
 const AT_HELD_LIST_END_PX = 2;
@@ -91,6 +93,7 @@ export type HeldRowsLayoutLedger = Pick<
   'unrenderedRowMove' | 'unrenderedRewrap' | 'unrenderedInRowReport' | 'virtualInnerRef'
 > & {
   rowReportHoldActive?: () => boolean;
+  rowReportWindowMoved?: () => boolean;
   virtualizer: Pick<TimelineScrollLedgerController['virtualizer'], 'measurementsCache'> & {
     getTotalSize: () => number;
     getVirtualItems: () => VirtualItem[];
@@ -116,9 +119,9 @@ export type HeldRowsLayout = {
 };
 
 /**
- * Holds the list height and mounted row set during a ResizeObserver row-report commit so the
- * scroll content does not resize inside the RO loop (avoiding WebKit undelivered-notification
- * errors) and exposes any net growth via `heldEndSpacer` outside `contentRef`.
+ * Holds the list height during a ResizeObserver row-report commit to avoid WebKit
+ * undelivered-notification errors. Stationary passes also defer newly admitted rows;
+ * a moving viewport needs those rows even while the sizer is still held.
  */
 export const useHeldRowsLayout = ({
   ledger,
@@ -152,7 +155,7 @@ export const useHeldRowsLayout = ({
   const mountedRowKeysRef = useRef<ReadonlySet<VirtualItem['key']>>(undefined);
   const mountedRowKeys = mountedRowKeysRef.current;
   const virtualItems =
-    deferRowReport && mountedRowKeys
+    deferRowReport && !ledger.rowReportWindowMoved?.() && mountedRowKeys
       ? windowItems.filter((item) => mountedRowKeys.has(item.key))
       : windowItems;
   useLayoutEffect(() => {
@@ -531,8 +534,7 @@ export const useTimelineLiveEnd = ({
       const max = scrollHeight - clientHeight;
       // A list/footer shrink or core's correction can move scrollTop away from its previous
       // value without reader intent. A same-layout scroll away has no such explanation.
-      const internal = asInternals(latestRef.current.virtualizer);
-      const ownedWrite = internal?._liveClassificationOffset?.() === null;
+      const ownedWrite = readLiveClassificationOffset(latestRef.current.virtualizer) === null;
       const pendingShrink =
         !atTop &&
         pinned &&

@@ -6,6 +6,7 @@ import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installStatusBarTapScroll } from '../native/statusBarTapScroll';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15';
 const ROW_HEIGHT = 60;
@@ -144,13 +145,13 @@ describe('status-bar tap end-to-end with real virtualizer', () => {
       scrollElement.scrollTop = 5900;
       scrollElement.dispatchEvent(new Event('scroll'));
       getVirtualizer().resizeItem(10, ROW_HEIGHT + 350);
-      expect((getVirtualizer() as unknown as { _holdOffset: number })._holdOffset).toBe(350);
+      expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(350);
 
       // Tap the iOS status bar mid-flick: jump to 0, mount row 0, and discard _holdOffset.
       document.elementFromPoint = () => deepRow;
       window.dispatchEvent(new Event('statusTap'));
       expect(scrollElement.scrollTop).toBe(0);
-      expect((getVirtualizer() as unknown as { _holdOffset: number })._holdOffset).toBe(0);
+      expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
       expect(scrollElement.querySelector('[data-row-index="0"]')).not.toBeNull();
 
       // End the touch/flick-stop and let all quiescence timers run: must stay at 0, not 350.

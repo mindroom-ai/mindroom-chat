@@ -1,3 +1,4 @@
+import { readPollQuestionText } from '../polls/pollProtocol';
 import { MsgType } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { TFunction } from 'i18next';
@@ -362,6 +363,9 @@ const resolvePreview = (
   // A canvas request's body is the fallback for other Matrix clients; Chat names the canvas.
   const canvasTitle = readCanvasNoticeTitle(previewContent);
   if (canvasTitle) return { text: canvasTitle, localization: undefined };
+
+  const question = readPollQuestionText(previewContent);
+  if (question) return { text: tidy(question), localization: undefined };
 
   const { body } = previewContent;
   if (typeof body === 'string') {

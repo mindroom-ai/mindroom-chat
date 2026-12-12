@@ -4921,7 +4921,7 @@ index 10477ca13..23871db75 100644
      this.accumulateAccountData(syncResponse);
      this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..50d4ea5 100644
+index 3299c62..72f6b1c 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -4933,7 +4933,7 @@ index 3299c62..50d4ea5 100644
  import { Filter } from "./filter.js";
  import { EventTimeline } from "./models/event-timeline.js";
  import { logger } from "./logger.js";
-@@ -41,17 +41,37 @@ import { BeaconEvent } from "./models/beacon.js";
+@@ -41,17 +41,59 @@ import { BeaconEvent } from "./models/beacon.js";
  import { UNREAD_THREAD_NOTIFICATIONS } from "./@types/sync.js";
  import { Feature, ServerSupport } from "./feature.js";
  import { KnownMembership } from "./@types/membership.js";
@@ -4953,7 +4953,29 @@ index 3299c62..50d4ea5 100644
 +
 +// Leave time for a frame between batches of cached rooms.
 +const CACHE_REPLAY_SLICE_MS = 12;
-+const yieldToMain = () => typeof globalThis.scheduler?.yield === "function" ? globalThis.scheduler.yield() : sleep(0);
++const yieldToMain = () => {
++  if (typeof globalThis.scheduler?.yield === "function") return globalThis.scheduler.yield();
++  if (typeof window === "undefined" || typeof MessageChannel !== "function") return sleep(0);
++
++  return new Promise(resolve => {
++    let channel;
++    const finish = () => {
++      clearTimeout(timer);
++      channel?.port1.close();
++      channel?.port2.close();
++      resolve();
++    };
++    try {
++      channel = new MessageChannel();
++      channel.port1.onmessage = finish;
++      channel.port2.postMessage(null);
++    } catch {
++      // The timer still yields if the channel cannot be used.
++    }
++    // Delay the fallback to leave room for frames, but still resume if WebKit drops the port message.
++    const timer = setTimeout(finish, CACHE_REPLAY_SLICE_MS);
++  });
++};
 +
 +// A response whose to-device messages the crypto layer cannot take is requested
 +// again this many times, after 1, 2, 4, ... 32 seconds (about a minute in total),
@@ -4971,7 +4993,7 @@ index 3299c62..50d4ea5 100644
  export let SyncState = /*#__PURE__*/function (SyncState) {
    /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
     * times and are still failing. Or when we enounter a hard error like the
-@@ -127,26 +147,33 @@ export class SyncApi {
+@@ -127,26 +169,33 @@ export class SyncApi {
      // additional data (eg. error object for failed sync)
      _defineProperty(this, "catchingUp", false);
      _defineProperty(this, "running", false);
@@ -5006,7 +5028,7 @@ index 3299c62..50d4ea5 100644
          return this.getPushRules(); // try again
        }
      });
-@@ -183,7 +210,9 @@ export class SyncApi {
+@@ -183,7 +232,9 @@ export class SyncApi {
          if (!this.opts.filter) {
            this.opts.filter = this.buildDefaultFilter();
          }
@@ -5017,7 +5039,7 @@ index 3299c62..50d4ea5 100644
        }
      });
      _defineProperty(this, "storeClientOptions", async () => {
-@@ -197,6 +226,7 @@ export class SyncApi {
+@@ -197,6 +248,7 @@ export class SyncApi {
        }
      });
      _defineProperty(this, "getFilter", async () => {
@@ -5025,7 +5047,7 @@ index 3299c62..50d4ea5 100644
        this.syncOpts.logger.debug("Getting filter...");
        let filter;
        if (this.opts.filter) {
-@@ -206,8 +236,9 @@ export class SyncApi {
+@@ -206,8 +258,9 @@ export class SyncApi {
        }
        let filterId;
        try {
@@ -5036,7 +5058,7 @@ index 3299c62..50d4ea5 100644
          this.syncOpts.logger.error("Getting filter failed", err);
          if (this.shouldAbortSync(err)) return {};
          // wait for saved sync to complete before doing anything else,
-@@ -222,6 +253,8 @@ export class SyncApi {
+@@ -222,6 +275,8 @@ export class SyncApi {
        };
      });
      _defineProperty(this, "savedSyncPromise", void 0);
@@ -5045,7 +5067,7 @@ index 3299c62..50d4ea5 100644
      /**
       * Event handler for the 'online' event
       * This event is generally unreliable and precise behaviour
-@@ -530,17 +563,27 @@ export class SyncApi {
+@@ -530,17 +585,27 @@ export class SyncApi {
    getSyncStateData() {
      return this.syncStateData ?? null;
    }
@@ -5074,7 +5096,7 @@ index 3299c62..50d4ea5 100644
    }
    shouldAbortSync(error) {
      if (error.errcode === "M_UNKNOWN_TOKEN") {
-@@ -554,10 +597,28 @@ export class SyncApi {
+@@ -554,10 +619,28 @@ export class SyncApi {
      }
      return false;
    }
@@ -5103,7 +5125,7 @@ index 3299c62..50d4ea5 100644
      this.running = true;
      this.abortController = new AbortController();
      globalThis.window?.addEventListener?.("online", this.onOnline, false);
-@@ -565,23 +626,11 @@ export class SyncApi {
+@@ -565,23 +648,11 @@ export class SyncApi {
        // no push rules for guests, no access to POST filter for guests.
        return this.doSync({});
      }
@@ -5132,7 +5154,7 @@ index 3299c62..50d4ea5 100644
  
      // We need to do one-off checks before we can begin the /sync loop.
      // These are:
-@@ -595,14 +644,17 @@ export class SyncApi {
+@@ -595,14 +666,17 @@ export class SyncApi {
      // take a while so if we set it going now, we can wait for it
      // to finish while we process our saved sync data.
      await this.getPushRules();
@@ -5151,7 +5173,7 @@ index 3299c62..50d4ea5 100644
  
      // reset the notifications timeline to prepare it to paginate from
      // the current point in time.
-@@ -623,11 +675,16 @@ export class SyncApi {
+@@ -623,11 +697,16 @@ export class SyncApi {
          firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
        }
  
@@ -5168,7 +5190,7 @@ index 3299c62..50d4ea5 100644
      }
  
      // Now wait for the saved sync to finish...
-@@ -644,6 +701,7 @@ export class SyncApi {
+@@ -644,6 +723,7 @@ export class SyncApi {
     */
    stop() {
      this.syncOpts.logger.debug("SyncApi.stop");
@@ -5176,7 +5198,7 @@ index 3299c62..50d4ea5 100644
      // It is necessary to check for the existance of
      // globalThis.window AND globalThis.window.removeEventListener.
      // Some platforms (e.g. React Native) register globalThis.window,
-@@ -655,6 +713,10 @@ export class SyncApi {
+@@ -655,6 +735,10 @@ export class SyncApi {
        clearTimeout(this.keepAliveTimer);
        this.keepAliveTimer = undefined;
      }
@@ -5187,7 +5209,7 @@ index 3299c62..50d4ea5 100644
    }
  
    /**
-@@ -674,7 +736,7 @@ export class SyncApi {
+@@ -674,7 +758,7 @@ export class SyncApi {
     * @param savedSync - a saved sync that was persisted by a store. This
     * should have been acquired via client.store.getSavedSync().
     */
@@ -5196,7 +5218,7 @@ index 3299c62..50d4ea5 100644
      this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
      const nextSyncToken = savedSync.nextBatch;
  
-@@ -695,10 +757,16 @@ export class SyncApi {
+@@ -695,10 +779,16 @@ export class SyncApi {
        }
      };
      try {
@@ -5214,7 +5236,7 @@ index 3299c62..50d4ea5 100644
      this.updateSyncState(SyncState.Prepared, syncEventData);
    }
  
-@@ -737,6 +805,15 @@ export class SyncApi {
+@@ -737,6 +827,15 @@ export class SyncApi {
        try {
          await this.processSyncResponse(syncEventData, data);
        } catch (e) {
@@ -5230,7 +5252,7 @@ index 3299c62..50d4ea5 100644
          // log the exception with stack if we have it, else fall back
          // to the plain description
          this.syncOpts.logger.error("Caught /sync error", e);
-@@ -773,11 +850,7 @@ export class SyncApi {
+@@ -773,11 +872,7 @@ export class SyncApi {
      }
      if (!this.running) {
        this.syncOpts.logger.debug("Sync no longer running: exiting.");
@@ -5243,7 +5265,7 @@ index 3299c62..50d4ea5 100644
      }
    }
    doSyncRequest(syncOptions, syncToken) {
-@@ -846,11 +919,7 @@ export class SyncApi {
+@@ -846,11 +941,7 @@ export class SyncApi {
    async onSyncError(err) {
      if (!this.running) {
        this.syncOpts.logger.debug("Sync no longer running: exiting");
@@ -5256,7 +5278,7 @@ index 3299c62..50d4ea5 100644
        return true; // abort
      }
      this.syncOpts.logger.error("/sync error %s", err);
-@@ -873,7 +942,14 @@ export class SyncApi {
+@@ -873,7 +964,14 @@ export class SyncApi {
      this.updateSyncState(this.failedSyncCount >= FAILED_SYNC_ERROR_THRESHOLD ? SyncState.Error : SyncState.Reconnecting, {
        error: err
      });
@@ -5272,7 +5294,7 @@ index 3299c62..50d4ea5 100644
  
      // Only emit CATCHUP if we detected a connectivity error: if we didn't,
      // it's quite likely the sync will fail again for the same reason and we
-@@ -887,6 +963,54 @@ export class SyncApi {
+@@ -887,6 +985,54 @@ export class SyncApi {
      return false;
    }
  
@@ -5327,7 +5349,7 @@ index 3299c62..50d4ea5 100644
    /**
     * Process data returned from a sync response and propagate it
     * into the model objects
-@@ -894,9 +1018,27 @@ export class SyncApi {
+@@ -894,9 +1040,27 @@ export class SyncApi {
     * @param syncEventData - Object containing sync tokens associated with this sync
     * @param data - The response from /sync
     */
@@ -5356,7 +5378,7 @@ index 3299c62..50d4ea5 100644
      // data looks like:
      // {
      //    next_batch: $token,
-@@ -1009,25 +1151,8 @@ export class SyncApi {
+@@ -1009,25 +1173,8 @@ export class SyncApi {
        }
      }
  
@@ -5384,7 +5406,7 @@ index 3299c62..50d4ea5 100644
      if (toDeviceEvents.length === 0) {
        // no more to-device events: we can stop polling with a short timeout.
        this.catchingUp = false;
-@@ -1075,7 +1200,7 @@ export class SyncApi {
+@@ -1075,7 +1222,7 @@ export class SyncApi {
      }));
  
      // Handle joins
@@ -5393,7 +5415,7 @@ index 3299c62..50d4ea5 100644
        const room = joinObj.room;
        const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
        const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1084,7 +1209,9 @@ export class SyncApi {
+@@ -1084,7 +1231,9 @@ export class SyncApi {
        // room::decryptCriticalEvent is in charge of decrypting all the events
        // required for a client to function properly
        const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -5404,7 +5426,7 @@ index 3299c62..50d4ea5 100644
        const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
        const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1120,6 +1247,10 @@ export class SyncApi {
+@@ -1120,6 +1269,10 @@ export class SyncApi {
          }
        }
        const unreadThreadNotifications = joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName];
@@ -5415,7 +5437,7 @@ index 3299c62..50d4ea5 100644
        if (unreadThreadNotifications) {
          // This mirrors the logic above for rooms: take the *total* notification count from
          // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1199,7 +1330,7 @@ export class SyncApi {
+@@ -1199,7 +1352,7 @@ export class SyncApi {
        if (this.syncOpts.cryptoCallbacks) {
          for (const e of eventsFormingFinalState) {
            if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -5424,7 +5446,7 @@ index 3299c62..50d4ea5 100644
            }
          }
        }
-@@ -1208,8 +1339,10 @@ export class SyncApi {
+@@ -1208,8 +1361,10 @@ export class SyncApi {
        // events we need them immediately, so we handle them here. Specifically, consumers
        // (e.g. Element Web) expect state events to be unencrypted upon receipt.
        for (const ev of timelineEvents.filter(ev => ev.isState())) {
@@ -5435,7 +5457,7 @@ index 3299c62..50d4ea5 100644
        try {
          if ("org.matrix.msc4222.state_after" in joinObj) {
            await this.injectRoomEvents(room, undefined, stateAfterEvents, timelineEvents, syncEventData.fromCache);
-@@ -1220,6 +1353,7 @@ export class SyncApi {
+@@ -1220,6 +1375,7 @@ export class SyncApi {
          this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
        }
  
@@ -5443,7 +5465,7 @@ index 3299c62..50d4ea5 100644
        // set summary after processing events,
        // because it will trigger a name calculation
        // which needs the room state to be up to date
-@@ -1252,12 +1386,10 @@ export class SyncApi {
+@@ -1252,12 +1408,10 @@ export class SyncApi {
        // this fires a couple of times for some events. (eg state events are in the timeline and the state)
        // should this get a sync section as an additional event emission param (e, syncSection))?
        stateEvents.forEach(emitEvent);
@@ -5460,7 +5482,7 @@ index 3299c62..50d4ea5 100644
        ephemeralEvents.forEach(emitEvent);
        accountDataEvents.forEach(emitEvent);
        stickyEvents.filter(stickyEvent =>
-@@ -1269,7 +1401,22 @@ export class SyncApi {
+@@ -1269,7 +1423,22 @@ export class SyncApi {
        // And decrypt all events after the recorded read receipt to ensure an accurate
        // notification count
        room.decryptCriticalEvents();
@@ -5484,7 +5506,7 @@ index 3299c62..50d4ea5 100644
  
      // Handle leaves (e.g. kicked rooms)
      await Promise.all(leaveRooms.map(async leaveObj => {
-@@ -1357,6 +1504,8 @@ export class SyncApi {
+@@ -1357,6 +1526,8 @@ export class SyncApi {
      }
      if (!this.connectionReturnedResolvers) {
        this.connectionReturnedResolvers = Promise.withResolvers();
@@ -5493,7 +5515,7 @@ index 3299c62..50d4ea5 100644
      }
      return this.connectionReturnedResolvers.promise;
    }
-@@ -1371,17 +1520,10 @@ export class SyncApi {
+@@ -1371,17 +1542,10 @@ export class SyncApi {
     * @param connDidFail - True if a connectivity failure has been detected. Optional.
     */
    pokeKeepAlive(connDidFail = false) {
@@ -5514,7 +5536,7 @@ index 3299c62..50d4ea5 100644
        clearTimeout(this.keepAliveTimer);
        if (this.connectionReturnedResolvers) {
          this.connectionReturnedResolvers.resolve(connDidFail);
-@@ -1394,12 +1536,15 @@ export class SyncApi {
+@@ -1394,12 +1558,15 @@ export class SyncApi {
      // data
      {
        prefix: "",
@@ -9985,7 +10007,7 @@ index 8870bed4a..da9b4f18d 100644
          this.accumulateAccountData(syncResponse);
          this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..a6c4fe7 100644
+index 6ff02fb..b778d28 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -10013,7 +10035,7 @@ index 6ff02fb..a6c4fe7 100644
  import { type ISavedSync } from "./store/index.ts";
  import { EventType } from "./@types/event.ts";
  import { type IPushRules } from "./@types/PushRules.ts";
-@@ -71,12 +72,32 @@ import { KnownMembership } from "./@types/membership.ts";
+@@ -71,12 +72,53 @@ import { KnownMembership } from "./@types/membership.ts";
  // to keep open the connection. This constant is *ADDED* to the timeout= value
  // to determine the max time we're willing to wait.
  const BUFFER_PERIOD_MS = 80 * 1000;
@@ -10026,8 +10048,29 @@ index 6ff02fb..a6c4fe7 100644
  
 +// Leave time for a frame between batches of cached rooms.
 +const CACHE_REPLAY_SLICE_MS = 12;
-+const yieldToMain = (): Promise<void> =>
-+    typeof globalThis.scheduler?.yield === "function" ? globalThis.scheduler.yield() : sleep(0);
++const yieldToMain = (): Promise<void> => {
++    if (typeof globalThis.scheduler?.yield === "function") return globalThis.scheduler.yield();
++    if (typeof window === "undefined" || typeof MessageChannel !== "function") return sleep(0);
++
++    return new Promise((resolve) => {
++        let channel: MessageChannel | undefined;
++        const finish = (): void => {
++            clearTimeout(timer);
++            channel?.port1.close();
++            channel?.port2.close();
++            resolve();
++        };
++        try {
++            channel = new MessageChannel();
++            channel.port1.onmessage = finish;
++            channel.port2.postMessage(null);
++        } catch {
++            // The timer still yields if the channel cannot be used.
++        }
++        // Delay the fallback to leave room for frames, but still resume if WebKit drops the port message.
++        const timer = setTimeout(finish, CACHE_REPLAY_SLICE_MS);
++    });
++};
 +
 +// A response whose to-device messages the crypto layer cannot take is requested
 +// again this many times, after 1, 2, 4, ... 32 seconds (about a minute in total),
@@ -10046,7 +10089,7 @@ index 6ff02fb..a6c4fe7 100644
  export enum SyncState {
      /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
       * times and are still failing. Or when we enounter a hard error like the
-@@ -211,10 +232,12 @@ export class SyncApi {
+@@ -211,10 +253,12 @@ export class SyncApi {
      private syncStateData?: ISyncStateData; // additional data (eg. error object for failed sync)
      private catchingUp = false;
      private running = false;
@@ -10059,7 +10102,7 @@ index 6ff02fb..a6c4fe7 100644
      private presence?: SetPresence;
  
      /**
-@@ -579,15 +602,22 @@ export class SyncApi {
+@@ -579,15 +623,22 @@ export class SyncApi {
          return this.syncStateData ?? null;
      }
  
@@ -10083,7 +10126,7 @@ index 6ff02fb..a6c4fe7 100644
      }
  
      private shouldAbortSync(error: MatrixError): boolean {
-@@ -602,19 +632,23 @@ export class SyncApi {
+@@ -602,19 +653,23 @@ export class SyncApi {
      }
  
      private getPushRules = async (): Promise<void> => {
@@ -10108,7 +10151,7 @@ index 6ff02fb..a6c4fe7 100644
              return this.getPushRules(); // try again
          }
      };
-@@ -654,9 +688,13 @@ export class SyncApi {
+@@ -654,9 +709,13 @@ export class SyncApi {
              if (!this.opts.filter) {
                  this.opts.filter = this.buildDefaultFilter();
              }
@@ -10123,7 +10166,7 @@ index 6ff02fb..a6c4fe7 100644
              );
          }
      };
-@@ -676,6 +714,7 @@ export class SyncApi {
+@@ -676,6 +735,7 @@ export class SyncApi {
          filterId?: string;
          filter?: Filter;
      }> => {
@@ -10131,7 +10174,7 @@ index 6ff02fb..a6c4fe7 100644
          this.syncOpts.logger.debug("Getting filter...");
          let filter: Filter;
          if (this.opts.filter) {
-@@ -686,8 +725,13 @@ export class SyncApi {
+@@ -686,8 +746,13 @@ export class SyncApi {
  
          let filterId: string;
          try {
@@ -10146,7 +10189,7 @@ index 6ff02fb..a6c4fe7 100644
              this.syncOpts.logger.error("Getting filter failed", err);
              if (this.shouldAbortSync(<MatrixError>err)) return {};
              // wait for saved sync to complete before doing anything else,
-@@ -700,11 +744,36 @@ export class SyncApi {
+@@ -700,11 +765,36 @@ export class SyncApi {
      };
  
      private savedSyncPromise?: Promise<void>;
@@ -10183,7 +10226,7 @@ index 6ff02fb..a6c4fe7 100644
          this.running = true;
          this.abortController = new AbortController();
  
-@@ -715,26 +784,11 @@ export class SyncApi {
+@@ -715,26 +805,11 @@ export class SyncApi {
              return this.doSync({});
          }
  
@@ -10215,7 +10258,7 @@ index 6ff02fb..a6c4fe7 100644
  
          // We need to do one-off checks before we can begin the /sync loop.
          // These are:
-@@ -748,12 +802,15 @@ export class SyncApi {
+@@ -748,12 +823,15 @@ export class SyncApi {
          // take a while so if we set it going now, we can wait for it
          // to finish while we process our saved sync data.
          await this.getPushRules();
@@ -10232,7 +10275,7 @@ index 6ff02fb..a6c4fe7 100644
  
          // reset the notifications timeline to prepare it to paginate from
          // the current point in time.
-@@ -776,9 +833,14 @@ export class SyncApi {
+@@ -776,9 +854,14 @@ export class SyncApi {
                  firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
              }
  
@@ -10247,7 +10290,7 @@ index 6ff02fb..a6c4fe7 100644
          }
  
          // Now wait for the saved sync to finish...
-@@ -793,6 +855,7 @@ export class SyncApi {
+@@ -793,6 +876,7 @@ export class SyncApi {
       */
      public stop(): void {
          this.syncOpts.logger.debug("SyncApi.stop");
@@ -10255,7 +10298,7 @@ index 6ff02fb..a6c4fe7 100644
          // It is necessary to check for the existance of
          // globalThis.window AND globalThis.window.removeEventListener.
          // Some platforms (e.g. React Native) register globalThis.window,
-@@ -804,6 +867,10 @@ export class SyncApi {
+@@ -804,6 +888,10 @@ export class SyncApi {
              clearTimeout(this.keepAliveTimer);
              this.keepAliveTimer = undefined;
          }
@@ -10266,7 +10309,7 @@ index 6ff02fb..a6c4fe7 100644
      }
  
      /**
-@@ -823,7 +890,7 @@ export class SyncApi {
+@@ -823,7 +911,7 @@ export class SyncApi {
       * @param savedSync - a saved sync that was persisted by a store. This
       * should have been acquired via client.store.getSavedSync().
       */
@@ -10275,7 +10318,7 @@ index 6ff02fb..a6c4fe7 100644
          this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
  
          const nextSyncToken = savedSync.nextBatch;
-@@ -847,11 +914,16 @@ export class SyncApi {
+@@ -847,11 +935,16 @@ export class SyncApi {
          };
  
          try {
@@ -10293,7 +10336,7 @@ index 6ff02fb..a6c4fe7 100644
          this.updateSyncState(SyncState.Prepared, syncEventData);
      }
  
-@@ -893,6 +965,18 @@ export class SyncApi {
+@@ -893,6 +986,18 @@ export class SyncApi {
              try {
                  await this.processSyncResponse(syncEventData, data);
              } catch (e) {
@@ -10312,7 +10355,7 @@ index 6ff02fb..a6c4fe7 100644
                  // log the exception with stack if we have it, else fall back
                  // to the plain description
                  this.syncOpts.logger.error("Caught /sync error", e);
-@@ -931,11 +1015,7 @@ export class SyncApi {
+@@ -931,11 +1036,7 @@ export class SyncApi {
  
          if (!this.running) {
              this.syncOpts.logger.debug("Sync no longer running: exiting.");
@@ -10325,7 +10368,7 @@ index 6ff02fb..a6c4fe7 100644
          }
      }
  
-@@ -1014,11 +1094,7 @@ export class SyncApi {
+@@ -1014,11 +1115,7 @@ export class SyncApi {
      private async onSyncError(err: MatrixError): Promise<boolean> {
          if (!this.running) {
              this.syncOpts.logger.debug("Sync no longer running: exiting");
@@ -10338,7 +10381,7 @@ index 6ff02fb..a6c4fe7 100644
              return true; // abort
          }
  
-@@ -1048,7 +1124,14 @@ export class SyncApi {
+@@ -1048,7 +1145,14 @@ export class SyncApi {
              { error: err },
          );
  
@@ -10354,7 +10397,7 @@ index 6ff02fb..a6c4fe7 100644
  
          // Only emit CATCHUP if we detected a connectivity error: if we didn't,
          // it's quite likely the sync will fail again for the same reason and we
-@@ -1062,6 +1145,47 @@ export class SyncApi {
+@@ -1062,6 +1166,47 @@ export class SyncApi {
          return false;
      }
  
@@ -10402,7 +10445,7 @@ index 6ff02fb..a6c4fe7 100644
      /**
       * Process data returned from a sync response and propagate it
       * into the model objects
-@@ -1069,9 +1193,35 @@ export class SyncApi {
+@@ -1069,9 +1214,35 @@ export class SyncApi {
       * @param syncEventData - Object containing sync tokens associated with this sync
       * @param data - The response from /sync
       */
@@ -10439,7 +10482,7 @@ index 6ff02fb..a6c4fe7 100644
          // data looks like:
          // {
          //    next_batch: $token,
-@@ -1187,27 +1337,8 @@ export class SyncApi {
+@@ -1187,27 +1358,8 @@ export class SyncApi {
              }
          }
  
@@ -10469,7 +10512,7 @@ index 6ff02fb..a6c4fe7 100644
  
          if (toDeviceEvents.length === 0) {
              // no more to-device events: we can stop polling with a short timeout.
-@@ -1262,8 +1393,8 @@ export class SyncApi {
+@@ -1262,8 +1414,8 @@ export class SyncApi {
          );
  
          // Handle joins
@@ -10480,7 +10523,7 @@ index 6ff02fb..a6c4fe7 100644
                  const room = joinObj.room;
                  const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
                  const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1272,7 +1403,9 @@ export class SyncApi {
+@@ -1272,7 +1424,9 @@ export class SyncApi {
                  // room::decryptCriticalEvent is in charge of decrypting all the events
                  // required for a client to function properly
                  const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -10491,7 +10534,7 @@ index 6ff02fb..a6c4fe7 100644
                  const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
                  const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1320,6 +1453,13 @@ export class SyncApi {
+@@ -1320,6 +1474,13 @@ export class SyncApi {
  
                  const unreadThreadNotifications =
                      joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName!];
@@ -10505,7 +10548,7 @@ index 6ff02fb..a6c4fe7 100644
                  if (unreadThreadNotifications) {
                      // This mirrors the logic above for rooms: take the *total* notification count from
                      // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1417,7 +1557,7 @@ export class SyncApi {
+@@ -1417,7 +1578,7 @@ export class SyncApi {
                  if (this.syncOpts.cryptoCallbacks) {
                      for (const e of eventsFormingFinalState) {
                          if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -10514,7 +10557,7 @@ index 6ff02fb..a6c4fe7 100644
                          }
                      }
                  }
-@@ -1426,9 +1566,11 @@ export class SyncApi {
+@@ -1426,9 +1587,11 @@ export class SyncApi {
                  // events we need them immediately, so we handle them here. Specifically, consumers
                  // (e.g. Element Web) expect state events to be unencrypted upon receipt.
                  for (const ev of timelineEvents.filter((ev) => ev.isState())) {
@@ -10526,7 +10569,7 @@ index 6ff02fb..a6c4fe7 100644
                  try {
                      if ("org.matrix.msc4222.state_after" in joinObj) {
                          await this.injectRoomEvents(
-@@ -1451,6 +1593,7 @@ export class SyncApi {
+@@ -1451,6 +1614,7 @@ export class SyncApi {
                      this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
                  }
  
@@ -10534,7 +10577,7 @@ index 6ff02fb..a6c4fe7 100644
                  // set summary after processing events,
                  // because it will trigger a name calculation
                  // which needs the room state to be up to date
-@@ -1488,15 +1631,10 @@ export class SyncApi {
+@@ -1488,15 +1652,10 @@ export class SyncApi {
                  // this fires a couple of times for some events. (eg state events are in the timeline and the state)
                  // should this get a sync section as an additional event emission param (e, syncSection))?
                  stateEvents.forEach(emitEvent);
@@ -10554,7 +10597,7 @@ index 6ff02fb..a6c4fe7 100644
                  ephemeralEvents.forEach(emitEvent);
                  accountDataEvents.forEach(emitEvent);
                  stickyEvents
-@@ -1512,8 +1650,22 @@ export class SyncApi {
+@@ -1512,8 +1671,22 @@ export class SyncApi {
                  // And decrypt all events after the recorded read receipt to ensure an accurate
                  // notification count
                  room.decryptCriticalEvents();
@@ -10579,7 +10622,7 @@ index 6ff02fb..a6c4fe7 100644
  
          // Handle leaves (e.g. kicked rooms)
          await Promise.all(
-@@ -1606,6 +1758,8 @@ export class SyncApi {
+@@ -1606,6 +1779,8 @@ export class SyncApi {
          }
          if (!this.connectionReturnedResolvers) {
              this.connectionReturnedResolvers = Promise.withResolvers();
@@ -10588,7 +10631,7 @@ index 6ff02fb..a6c4fe7 100644
          }
          return this.connectionReturnedResolvers.promise;
      }
-@@ -1620,18 +1774,10 @@ export class SyncApi {
+@@ -1620,18 +1795,10 @@ export class SyncApi {
       * @param connDidFail - True if a connectivity failure has been detected. Optional.
       */
      private pokeKeepAlive(connDidFail = false): void {
@@ -10609,7 +10652,7 @@ index 6ff02fb..a6c4fe7 100644
              clearTimeout(this.keepAliveTimer);
              if (this.connectionReturnedResolvers) {
                  this.connectionReturnedResolvers.resolve(connDidFail);
-@@ -1647,7 +1793,7 @@ export class SyncApi {
+@@ -1647,7 +1814,7 @@ export class SyncApi {
                  undefined, // data
                  {
                      prefix: "",
@@ -10618,7 +10661,7 @@ index 6ff02fb..a6c4fe7 100644
                      abortSignal: this.abortController?.signal,
                  },
              )
-@@ -1656,7 +1802,10 @@ export class SyncApi {
+@@ -1656,7 +1823,10 @@ export class SyncApi {
                      success();
                  },
                  (err) => {

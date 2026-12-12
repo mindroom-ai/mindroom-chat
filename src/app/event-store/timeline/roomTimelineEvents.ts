@@ -6,7 +6,8 @@ import {
   reactionOrEditEvent,
 } from '../../matrix/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
-import { isThreadReplyEvent } from '../threads/threadUtils';
+import { isPollRelationEventType } from '../polls/pollProtocol';
+import { THREAD_MESSAGE_EVENT_TYPES, isThreadReplyEvent } from '../threads/threadUtils';
 import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
@@ -27,8 +28,7 @@ export type TimelineEventEntry = {
 
 const KNOWN_EVENT_TYPES = new Set<string>([
   // Messages and stickers (spec: Instant Messaging module), including their encrypted form.
-  MessageEvent.RoomMessageEncrypted,
-  MessageEvent.RoomMessage,
+  ...THREAD_MESSAGE_EVENT_TYPES,
   MessageEvent.Sticker,
   MINDROOM_TOOL_APPROVAL_EVENT,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
@@ -56,6 +56,7 @@ export const isRenderableEvent = (
     return false;
   }
   const type = mEvent.getType();
+  if (isPollRelationEventType(type)) return false;
   // Thread audits have their own reference history, not normal reply or Classic-room rows.
   if (type === SILENT_SCHEDULE_RUN_EVENT_TYPE)
     return !threadId && silentRunTargets(mEvent).length === 0 && !!readSilentRun(mEvent);

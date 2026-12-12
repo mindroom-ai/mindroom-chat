@@ -144,6 +144,8 @@ import { lazyPart } from '../lib/lazyPart';
 import { PluginSidePanel } from './PluginSidePanel';
 import { MessageLinkCards } from './MessageLinkCards';
 import { usePluginPanel } from './usePluginPanel';
+import { RoomFilesPanelPart, useRoomFilesPanel } from './files/useRoomFilesPanel';
+import { filesText } from './files/strings';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAlive } from '../lib/hooks/useAlive';
 import {
@@ -456,6 +458,7 @@ function RoomContent() {
   const transcript = useTranscriptPanel(roomId);
   const subagents = useSubagentsPanel(roomId);
   const workflowPanel = useWorkflowRunPanel(roomId);
+  const filesPanel = useRoomFilesPanel(roomId);
 
   const dockEnabled = !mobile && !crossRoomFork;
   const attachments = useAttachmentTabs(client, ownUserId, room, !mobile);
@@ -485,6 +488,7 @@ function RoomContent() {
       transcript.open ||
       subagents.open ||
       workflowPanel.open ||
+      filesPanel.open ||
       attachmentsOpen,
     { beside: membersOpen && !membersOverPage, close: closeMembers }
   );
@@ -674,6 +678,32 @@ function RoomContent() {
                 readOnly={isForkDraft}
               />
             )}
+          </Suspense>
+        </ResizablePanel>
+      ),
+    },
+    {
+      id: 'files',
+      open: filesPanel.open,
+      show: filesPanel.show,
+      close: filesPanel.close,
+      label: filesText.title,
+      covers: mobile,
+      render: () => (
+        <ResizablePanel
+          side="end"
+          storageKey={pluginPanelWidthStorageKey(ownUserId, 'room-files')}
+          defaultWidth={CALL_DEFAULT_WIDTH}
+          minContentWidth={CONVERSATION_MIN_WIDTH}
+          maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
+          passthrough={mobile}
+          resizeLabel={filesText.resize}
+          collapseLabel={filesText.close}
+          onCollapse={filesPanel.close}
+          testId="resizable-room-files-panel"
+        >
+          <Suspense fallback={null}>
+            <RoomFilesPanelPart key={roomId} room={room} onClose={filesPanel.close} />
           </Suspense>
         </ResizablePanel>
       ),
@@ -1394,6 +1424,7 @@ function RoomContent() {
     openCanvasId,
     onCanvasOpen,
     onCanvasClose: closeCanvas,
+    filesPanelRoomId: roomId,
     shownPanel: folded ? undefined : shown?.id,
     onPanelToggle,
     pluginPanels,

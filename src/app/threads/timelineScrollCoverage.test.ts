@@ -1,9 +1,20 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { Virtualizer, type VirtualizerOptions } from '@tanstack/react-virtual';
+import {
+  _resetIOSDetectionForTests,
+  Virtualizer,
+  type VirtualizerOptions,
+} from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
 import { useTimelineScrollLedgerController } from '../timeline/timelineScrollLedgerController';
+import { readVirtualizerHoldOffset } from '../timeline/virtualizerPort';
+import { appendMeasuredRow, scrollGeometry } from '../timeline/test-utils/virtualizerScrollFixture';
+import {
+  createThreadScrollProjector,
+  firstThreadWindowEventIndex,
+  threadScrollRange,
+} from '../timeline/threadScrollRange';
 
 vi.mock('@tanstack/react-virtual', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-virtual')>();
@@ -144,6 +155,42 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         const extractor = instance!.options.rangeExtractor;
         act(() => renderer!.update(React.createElement(Harness, { threadId: '$thread' })));
         expect(instance!.options.rangeExtractor).toBe(extractor);
+        // Two rapid scrolls stay in the same 3,000 px row. The second still extends the
+        // projected range, without moving the first event used by the paginator.
+        const baseWindow = instance!.getVirtualItems().map((item) => item.index);
+        const firstEvent = firstThreadWindowEventIndex(instance!, 0);
+        const range = { ...instance!.range!, count: sizes.length, overscan: 10, lanes: 1 };
+        const forward = threadScrollRange(range, instance!, false, 100_000);
+        const backward = threadScrollRange(range, instance!, false, -100_000);
+        // At most 7H ahead and exactly 1H behind for reversal, even at extreme velocity.
+        expect([forward[0], forward.at(-1)]).toEqual([54, 103]);
+        expect([backward[0], backward.at(-1)]).toEqual([18, 67]);
+        let now = 100;
+        const clock = vi.spyOn(window.performance, 'now').mockImplementation(() => now);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+          act(() => {
+            root.scrollTop = 6_050;
+            root.dispatchEvent(new Event('scroll'));
+          });
+          expect(instance!.getVirtualItems().map((item) => item.index)).toEqual(baseWindow);
+          act(() => {
+            now += 16;
+            root.scrollTop = 7_600;
+            root.dispatchEvent(new Event('scroll'));
+          });
+          expect(instance!.range).toEqual({ startIndex: 60, endIndex: 60 });
+          expect(instance!.getVirtualItems().at(-1)?.index).toBeGreaterThan(baseWindow.at(-1)!);
+          expect(firstThreadWindowEventIndex(instance!, 0)).toBe(firstEvent);
+          act(() => {
+            vi.advanceTimersByTime(150);
+          });
+          expect(instance!.getVirtualItems().map((item) => item.index)).toEqual(baseWindow);
+          expect(instance!.options.rangeExtractor).toBe(extractor);
+        } finally {
+          vi.useRealTimers();
+          clock.mockRestore();
+        }
         // Growing the last buffered row pushes its neighbor out without changing visible rows.
         expect(instance!.getVirtualItems().at(-1)?.index).toBe(73);
         await act(async () => {
@@ -175,6 +222,198 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         vi.unstubAllGlobals();
       }
       expect(observers.size).toBe(0);
+    }
+  );
+
+  it.each([
+    {
+      name: 'single shrink at the true start',
+      sizes: [25],
+      offset: 0,
+      older: false,
+      held: 0,
+      released: 0,
+      settledTop: 0,
+    },
+    {
+      name: 'multiple shrinks at the true start',
+      sizes: Array<number>(7).fill(35),
+      offset: 0,
+      older: false,
+      held: 0,
+      released: 0,
+      settledTop: 0,
+    },
+    {
+      name: 'partial clamp before the true start',
+      sizes: [25],
+      offset: 20,
+      older: false,
+      held: -20,
+      released: 0,
+      settledTop: 0,
+    },
+    {
+      name: 'top with an older page available',
+      sizes: [25],
+      offset: 0,
+      older: true,
+      held: 0,
+      released: 0,
+      settledTop: 0,
+    },
+    {
+      name: 'paginated top after 40 cold shrinks, followed by a 50-row prepend',
+      sizes: Array<number>(40).fill(80),
+      offset: 0,
+      older: true,
+      held: 0,
+      released: 0,
+      settledTop: 0,
+      prependCount: 50,
+    },
+    {
+      name: 'mid-thread',
+      sizes: [25],
+      offset: 800,
+      older: false,
+      held: -75,
+      released: 0,
+      settledTop: 725,
+    },
+  ])(
+    'handles Android touch measurement holds: $name',
+    async ({ sizes, offset, older, held, released, settledTop, prependCount }) => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+      });
+      const userAgent = vi
+        .spyOn(navigator, 'userAgent', 'get')
+        .mockReturnValue(
+          'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+        );
+      const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux armv8l');
+      _resetIOSDetectionForTests();
+      let keys = Array.from({ length: 100 }, (_, index) => index);
+      let measuredCorrection = 0;
+      const { element, writes, scrollTo } = scrollGeometry(
+        () => keys.length * 100 + measuredCorrection,
+        600
+      );
+      let instance: Virtualizer<HTMLDivElement, Element>;
+      let measureElement: (node: Element | null) => void;
+      let rowZeroTop: number | undefined;
+      const getScrollElement = () => element;
+      const estimateSize = () => 100;
+      const leading = prependCount ? 1 : 0;
+      const Harness = ({ rows }: { rows: number[] }) => {
+        const getItemKey = React.useCallback((index: number) => rows[index]!, [rows]);
+        const controller = useTimelineScrollLedgerController({
+          estimateSize,
+          getItemKey,
+          getScrollElement,
+          itemCount: rows.length,
+          anchorSkipLeading: leading,
+          roomId: '!room:example.org',
+          threadId: '$thread',
+          canLoadOlder: older,
+        });
+        instance = controller.virtualizer;
+        measureElement = controller.measureElement;
+        const rowZero = instance.getVirtualItems().find(({ index }) => index === 0);
+        rowZeroTop = rowZero && rowZero.start - element.scrollTop;
+        return null;
+      };
+      const move = (top: number) => {
+        element.scrollTop = top;
+        element.dispatchEvent(new Event('scroll'));
+      };
+      const expectCovered = () => {
+        let coveredThrough = element.scrollTop;
+        const bottom = coveredThrough + element.clientHeight;
+        for (const { start, end } of instance!.getVirtualItems()) {
+          if (end <= coveredThrough) continue;
+          expect(start).toBeLessThanOrEqual(coveredThrough);
+          coveredThrough = end;
+          if (coveredThrough >= bottom) break;
+        }
+        expect(coveredThrough).toBeGreaterThanOrEqual(bottom);
+      };
+      let renderer: ReturnType<typeof create> | undefined;
+      try {
+        act(() => {
+          renderer = create(React.createElement(Harness, { rows: keys }));
+        });
+        act(() => {
+          move(6000); // Initial write readback.
+          vi.advanceTimersByTime(150);
+        });
+        scrollTo.mockClear();
+        const approach = prependCount ? 4800 : 800;
+        await act(async () => {
+          element.dispatchEvent(new Event('touchstart'));
+          move(approach);
+          sizes.forEach((size, index) =>
+            measureElement!(appendMeasuredRow(element, leading + index, size))
+          );
+          await Promise.resolve(); // The controller batches cold rows mounted during a scroll.
+        });
+        const coldHold = sizes.reduce((sum, size) => sum + size - 100, 0);
+        measuredCorrection = coldHold;
+        expect(readVirtualizerHoldOffset(instance!)).toBe(coldHold);
+        expect(instance!).toHaveProperty('_externalScrollHold', true);
+        expect(writes()).toEqual([]);
+
+        const sameRange = offset <= 20 && sizes.length === 1 && !older;
+        if (sameRange) act(() => move(80)); // The layout offset is 5, in the same range as 0.
+        const before = instance!.range;
+        if (offset !== approach) act(() => move(offset));
+        if (sameRange) expect(instance!.range).toEqual(before);
+        expect(readVirtualizerHoldOffset(instance!)).toBe(held);
+        expect(instance!.scrollOffset).toBe(offset + held);
+        expect(rowZeroTop).toBeCloseTo(-offset - held);
+        expect(writes()).toEqual([]);
+        if (prependCount) expectCovered();
+
+        act(() => {
+          vi.advanceTimersByTime(150);
+        });
+        expect(instance!.isScrolling).toBe(false);
+        expect(readVirtualizerHoldOffset(instance!)).toBe(held); // Still touching.
+        expect(writes()).toEqual([]);
+
+        act(() => {
+          window.dispatchEvent(new Event('touchend'));
+          vi.advanceTimersByTime(150);
+        });
+        expect(readVirtualizerHoldOffset(instance!)).toBe(released);
+        expect(instance!).toHaveProperty('_externalScrollHold', false);
+        expect(element.scrollTop).toBe(settledTop);
+        expect(rowZeroTop).toBeCloseTo(-settledTop - released);
+        expect(writes()).toEqual(offset === settledTop ? [] : [settledTop]);
+
+        if (prependCount) {
+          expectCovered();
+          const firstMessageTop = () =>
+            instance!.getVirtualItems().find(({ key }) => key === 1)!.start - element.scrollTop;
+          const readerTop = firstMessageTop();
+          expect(readerTop).toBe(100);
+          // Leave the leading control (key 0) in place; the first real message must anchor.
+          keys = [0, ...Array.from({ length: prependCount }, (_, i) => -(i + 1)), ...keys.slice(1)];
+          act(() => renderer!.update(React.createElement(Harness, { rows: keys })));
+          expect(readVirtualizerHoldOffset(instance!)).toBe(0);
+          expect(element.scrollTop).toBe(5_000);
+          expect(firstMessageTop()).toBe(readerTop);
+          expectCovered();
+        }
+      } finally {
+        act(() => renderer?.unmount());
+        element.remove();
+        vi.useRealTimers();
+        userAgent.mockRestore();
+        platform.mockRestore();
+        _resetIOSDetectionForTests();
+      }
     }
   );
 
@@ -234,4 +473,22 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
     expect(end!.indexes.at(-1)).toBe(sizes.length - 1);
     expect(end!.after).toBe(0);
   });
+});
+
+it('derives projection from delivery, acceleration and commit cost, and resets on reversal', () => {
+  const projector = createThreadScrollProjector();
+  projector.sample(10_000, 100, 'backward', 600);
+  expect(projector.distance()).toBe(0);
+  projector.committed(108);
+  projector.sample(9_000, 116, 'backward', 600);
+  expect(projector.distance()).toBe(-1_500);
+  projector.committed(132);
+  projector.sample(7_000, 132, 'backward', 600);
+  expect(projector.distance()).toBe(-6_000);
+  expect(projector.sample(7_500, 148, 'forward', 600)).toBe(true);
+  expect(projector.distance()).toBe(0);
+  projector.sample(9_500, 164, 'forward', 600);
+  expect(projector.distance()).toBe(4_000);
+  expect(projector.sample(9_500, 314, null, 600)).toBe(true);
+  expect(projector.distance()).toBe(0);
 });

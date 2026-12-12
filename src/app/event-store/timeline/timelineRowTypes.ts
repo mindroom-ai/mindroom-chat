@@ -1,4 +1,5 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { POLL_START_EVENT_TYPES, isPollRelationEventType } from '../polls/pollProtocol';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { readSilentRun } from '../../matrix/protocol/silentScheduleRun';
 import { reactionOrEditEvent } from '../../matrix/room';
@@ -19,8 +20,12 @@ export const NOTICE_STATE_EVENT_TYPES: ReadonlySet<string> = new Set([
   'm.room.avatar',
 ]);
 
-const MESSAGE_KINDS: ReadonlyMap<string, TimelineMessageKind> = new Map([
+const MESSAGE_KINDS: ReadonlyMap<string, TimelineMessageKind> = new Map<
+  string,
+  TimelineMessageKind
+>([
   ['m.room.message', 'message'],
+  ...POLL_START_EVENT_TYPES.map((type) => [type, 'message'] as const),
   [MINDROOM_TOOL_APPROVAL_EVENT, 'approval'],
   ['m.sticker', 'sticker'],
   ['m.room.encrypted', 'encrypted'],
@@ -32,6 +37,7 @@ export const getTimelineMessageKind = (eventType: string): TimelineMessageKind |
 
 /** Edits, reactions, redactions and unsupported event types have no timeline row. */
 export const isRowlessTimelineEvent = (event: MatrixEvent): boolean =>
+  isPollRelationEventType(event.getType()) ||
   reactionOrEditEvent(event) ||
   !!event.isRedaction?.() ||
   (event.getStateKey() !== undefined

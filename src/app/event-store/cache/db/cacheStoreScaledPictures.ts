@@ -4,7 +4,12 @@ import {
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
 } from './cacheStoreDb';
-import { adjustAttachmentBytesSummary } from './cacheStoreAttachmentBytes';
+import { noteEvictionAttachmentMutation } from './cacheEvictionProof';
+import {
+  adjustAttachmentBytesSummary,
+  writeAttachmentBytesStamp,
+} from './cacheStoreAttachmentBytes';
+import { requestResult } from './cacheStorePages';
 import {
   ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
   ATTACHMENT_REFERENCES_STORE,
@@ -41,12 +46,6 @@ export type ScaledPictureOwner = {
   revisionTs: number;
   revisionId?: string;
 };
-
-const requestResult = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
 
 export const loadCachedScaledPicture = async (
   sessionId: string,
@@ -98,14 +97,16 @@ export const putCachedScaledPicture = async (
       ) as Promise<CachedAttachmentReferenceRecord[]>,
       requestResult(blobs.get(key)) as Promise<CachedAttachmentRecord | undefined>,
     ]);
-    const owned = references.some(
-      (row) =>
-        row.roomId === owner.roomId &&
-        row.eventId === owner.eventId &&
-        row.revisionTs === owner.revisionTs &&
-        (row.revisionId ?? '') === (owner.revisionId ?? '') &&
-        !row.redacted
-    );
+    const owned =
+      isCacheStoreWriteLeaseCurrent(writeLease) &&
+      references.some(
+        (row) =>
+          row.roomId === owner.roomId &&
+          row.eventId === owner.eventId &&
+          row.revisionTs === owner.revisionTs &&
+          (row.revisionId ?? '') === (owner.revisionId ?? '') &&
+          !row.redacted
+      );
     if (owned) {
       const now = Date.now();
       blobs.put({
@@ -117,13 +118,17 @@ export const putCachedScaledPicture = async (
         storedAt: now,
         lastAccessedAt: now,
       } satisfies CachedAttachmentRecord);
-      adjustAttachmentBytesSummary(
-        blobs,
-        input.bytes.byteLength - (previous?.byteLength ?? 0),
-        previous ? 0 : 1
-      );
+      // Even a same-size replacement can move the record across index pages.
+      if (previous?.byteLength === input.bytes.byteLength) writeAttachmentBytesStamp(blobs);
+      else
+        adjustAttachmentBytesSummary(
+          blobs,
+          input.bytes.byteLength - (previous?.byteLength ?? 0),
+          previous ? 0 : 1
+        );
     }
     await done;
+    if (owned) noteEvictionAttachmentMutation(db);
     return owned;
   } catch (error) {
     if (isCacheStoreWriteLeaseCurrent(writeLease)) reportCacheWriteError('attachment.save', error);

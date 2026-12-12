@@ -39,12 +39,8 @@ import {
 } from '../matrix/room';
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
+import { countWrappedLines } from '../lib/textWrap';
 import { inSameDay } from '../lib/time';
-import {
-  estimateThreadEventRowHeight,
-  THREAD_ROW_LINE_PX as LINE_PX,
-  THREAD_ROW_MAX_ESTIMATED_LINES as MAX_LINES,
-} from '../event-store/threads/threadRenderUtils';
 import {
   getTimelineMessageKind,
   MEDIA_MAX_SIZE,
@@ -65,6 +61,9 @@ import { genuineReplyEventId, startsAuthorGroup } from './timelineRowFold';
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
  * SenderLine 22/44 px, ModelBadge 94/114 px, CodeBlock 16-line collapse, ScrollableTable, folds). */
 const COL = { wrap: 48, minWrap: 24, chromePx: 80, charPx: 8, fold: 9, gap: 0.4 } as const;
+const LINE_PX = 22;
+const MAX_LINES = 240;
+const BODY_SCAN_CHARS = 16_384;
 const CODE = { wrap: 80, collapseLines: 16, collapsedPx: 270, linePx: 19.5 } as const;
 const CODE_HEAD = { collapsed: { fine: 36, coarse: 53 }, open: { fine: 52, coarse: 71 } } as const;
 const TABLE = { cellWrap: 44, rowPx: 17, narrowWrap: 55, wideCols: 3, ctrlPx: 66 } as const;
@@ -83,6 +82,15 @@ const PTR = {
 export const columnWrapCharsForWidth = (w: number | undefined): number =>
   w && w > 0 ? Math.max(COL.minWrap, Math.floor((w - COL.chromePx) / COL.charPx)) : COL.wrap;
 
+export const resolveTimelineLayoutMetrics = (
+  scrollWidth: number | undefined,
+  phone: boolean
+): { coarsePointer: boolean; wrapChars: number } => ({
+  coarsePointer:
+    phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches),
+  wrapChars: columnWrapCharsForWidth(scrollWidth || (phone ? 390 : 960)),
+});
+
 const NO_PREVIEWS: readonly [] = [];
 
 const CODE_BLOCK = /<pre\b[^>]*>([\s\S]*?)<\/pre>/gi;
@@ -100,13 +108,12 @@ const recordOf = (v: unknown) => (isRecord(v) ? v : undefined);
 const keysOf = (obj: ContentRecord | undefined) => (obj ? Object.keys(obj).length : 0);
 const sameItems = (a: readonly unknown[], b: readonly unknown[]) => a.every((v, i) => v === b[i]);
 
-const wrappedLines = (text: string, wrap: number = COL.wrap): number =>
-  text.split('\n').reduce((n, r) => (r.trim() ? n + Math.ceil(r.trim().length / wrap) : n), 0);
-
-const blocksPx = (extraPx: number, text: string, blocks: number, wrap: number, blankLines = 0) =>
-  Math.round(
-    extraPx + (wrappedLines(text, wrap) + blankLines + Math.max(0, blocks - 1) * COL.gap) * LINE_PX
-  );
+const plainBodyPx = (text: string, wrap: number, inFull: boolean): number => {
+  const maxLines = inFull ? MAX_LINES : COL.fold;
+  const lines =
+    text.length > BODY_SCAN_CHARS ? maxLines : countWrappedLines(text, wrap, { maxLines });
+  return lines * LINE_PX;
+};
 
 const countRuns = (n: number, splitAt: (i: number) => boolean): number => {
   let runs = 1;
@@ -116,14 +123,12 @@ const countRuns = (n: number, splitAt: (i: number) => boolean): number => {
 
 const estimateCodeBlockPx = (plainCode: string, wrap: number, coarse: boolean): number => {
   const ptr = coarse ? 'coarse' : 'fine';
-  const lines = plainCode.replace(/\n$/, '').split('\n');
-  let logical = 0;
-  for (const line of lines) {
-    logical += Math.max(1, Math.ceil(line.length / CODE.wrap));
-    if (logical > CODE.collapseLines) return CODE_HEAD.collapsed[ptr] + CODE.collapsedPx;
-  }
-  const codeWrap = Math.max(COL.minWrap, wrap - 2);
-  const rendered = lines.reduce((n, line) => n + Math.max(1, Math.ceil(line.length / codeWrap)), 0);
+  const trimmed = plainCode.replace(/\n$/, '');
+  if (
+    countWrappedLines(trimmed, CODE.wrap, { maxLines: CODE.collapseLines + 1 }) > CODE.collapseLines
+  )
+    return CODE_HEAD.collapsed[ptr] + CODE.collapsedPx;
+  const rendered = countWrappedLines(trimmed, Math.max(COL.minWrap, wrap - 2));
   return CODE_HEAD.open[ptr] + rendered * CODE.linePx;
 };
 
@@ -135,7 +140,10 @@ const estimateTablePx = (tableHtml: string, wrap: number): number => {
     let rowLines = 1;
     for (const cell of (row[1] ?? '').matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)) {
       cols += 1;
-      rowLines = Math.max(rowLines, wrappedLines(stripHtml(cell[1] ?? ''), TABLE.cellWrap));
+      rowLines = Math.max(
+        rowLines,
+        countWrappedLines(stripHtml(cell[1] ?? ''), TABLE.cellWrap, { trim: true })
+      );
     }
     maxCols = Math.max(maxCols, cols);
     px += TABLE.rowPx + rowLines * LINE_PX;
@@ -161,7 +169,13 @@ const estimateRichHtmlPx = (html: string, wrap: number, coarse: boolean): number
   if (extraPx === 0 && !text.trim()) return 0;
   const blankBrs = prose.match(/<br\s*\/?>\s*(?=<br\s*\/?>)/gi)?.length ?? 0;
   const blocks = (prose.match(/<(p|ul|ol|table|blockquote|h[1-6])\b/gi)?.length ?? 0) + extraBlocks;
-  return blocksPx(extraPx, text, blocks, wrap, blankBrs);
+  return Math.round(
+    extraPx +
+      (countWrappedLines(text, wrap, { trim: true }) +
+        blankBrs +
+        Math.max(0, blocks - 1) * COL.gap) *
+        LINE_PX
+  );
 };
 
 const customHtml = (c: unknown): string | undefined => {
@@ -170,12 +184,6 @@ const customHtml = (c: unknown): string | undefined => {
   const stripped =
     fb && /<mx-reply\b/i.test(fb) && /<\/mx-reply>/i.test(fb) ? fb.replace(MX_REPLY, '') : fb;
   return stripped && stripped.trim() ? stripped : undefined;
-};
-
-/** Height of custom HTML before folding; undefined when `formatted_body` is absent or empty. */
-export const estimateFormattedBodyPx = (c: unknown, wrap: number = COL.wrap, coarse = false) => {
-  const html = customHtml(c);
-  return html ? estimateRichHtmlPx(html, wrap, coarse) || undefined : undefined;
 };
 
 const hasLongTextTag = (c: ContentRecord) =>
@@ -210,8 +218,7 @@ const estimateToolWorkPx = (
   content: ContentRecord,
   html: string | undefined,
   body: string,
-  { wrapChars: wrap, coarse, showToolCalls, expandAll }: Layout,
-  plainPx: (text: string) => number
+  { wrapChars: wrap, coarse, showToolCalls, expandAll }: Layout
 ): number | undefined => {
   const foldsFinished = isFinishedAgentReply(content) && !expandAll;
   const r = hasReasoning(content);
@@ -242,6 +249,7 @@ const estimateToolWorkPx = (
     return controls(runs) + fragPx(cleaned);
   }
   if (!body.includes(TOOL_ICON)) return undefined;
+  const plainPx = (text: string) => plainBodyPx(trimReplyFromBody(text), wrap, true);
   const lines = body.split('\n');
   const idxs = lines.flatMap((l, i) => (TOOL_REF_TEXT.test(l) ? [i] : []));
   if (idxs.length === 0) return undefined;
@@ -274,50 +282,60 @@ export type MessageRowEstimateOptions = {
   matchMessageLink?: (url: string) => MessageLinkCard | undefined;
 };
 
-const priceMessageRow = (
-  event: MatrixEvent,
-  content: ContentRecord,
-  layout: Layout,
-  hasSidecar: boolean,
-  previewPx: number,
-  isAgent: boolean,
-  q?: { total: number; shown: number }
-): number => {
+type RowPricingFacts = {
+  event: MatrixEvent;
+  content: ContentRecord;
+  layout: Layout;
+  hasSidecar: boolean;
+  previewPx: number;
+  isAgent: boolean;
+  isSummaryMarker: boolean;
+  hasSummary: boolean;
+  question?: { total: number; shown: number };
+};
+
+const priceMessageRow = ({
+  event,
+  content,
+  layout,
+  hasSidecar,
+  previewPx,
+  isAgent,
+  isSummaryMarker,
+  hasSummary,
+  question,
+}: RowPricingFacts): number => {
   const relation = event.getRelation()?.rel_type;
   if (relation === RelationType.Replace || relation === RelationType.Annotation) return 0;
   const { compact, wrapChars: wrap, coarse, expandAll } = layout;
   const base = compact ? ROW.compact : ROW.base;
-  if (getThreadSummaryInfo(content)?.summaryText) return base + LINE_PX;
+  if (isSummaryMarker) return base + LINE_PX;
+  const alwaysExpanded = isAgent || hasSummary;
+  const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
   const mediaPx = estimateMediaPx(content, event.getType());
-  const textH = (src: ContentRecord, showsInFull?: boolean) =>
-    estimateThreadEventRowHeight(event, { compact, wrapChars: wrap, content: src, showsInFull });
-  if (mediaPx !== undefined) return Math.max(textH(content), base + mediaPx);
+  if (mediaPx !== undefined)
+    return base + Math.max(plainBodyPx(body, wrap, alwaysExpanded), mediaPx);
   const workflow = isAgent ? parseWorkflowRunCard(content) : null;
   if (workflow) return isLiveWorkflowRunStatus(workflow.status) ? 140 : 52;
-  const alwaysExpanded = isAgent || hasThreadSummary(content);
   const inFull = alwaysExpanded || (hasSidecar && expandAll);
-  const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
-  const rawHtml = customHtml(content);
   const html =
-    rawHtml ??
+    customHtml(content) ??
     (alwaysExpanded && body ? formatMarkdownTextBodyAsHtml(body) || undefined : undefined);
-  const plainPx = (text: string, src?: ContentRecord) =>
-    Math.max(0, textH(src ?? { msgtype: 'm.text', body: text }, inFull) - base);
-
   let innerPx =
-    (isAgent ? estimateToolWorkPx(content, html, body, layout, plainPx) : undefined) ??
+    (isAgent ? estimateToolWorkPx(content, html, body, layout) : undefined) ??
     (isAgent && hasReasoning(content) ? ROW.work : 0) +
-      ((html ? estimateRichHtmlPx(html, wrap, coarse) || undefined : undefined) ??
-        plainPx(body, content));
+      ((html && estimateRichHtmlPx(html, wrap, coarse)) || plainBodyPx(body, wrap, inFull));
 
-  if (q) {
+  if (question) {
     const hasFb =
       body.includes(INTERACTIVE_INSTRUCTION_TEXT) || !!html?.includes(INTERACTIVE_INSTRUCTION_TEXT);
-    const minCard = QUESTION.chromePx + q.shown * QUESTION.optionPx;
+    const minCard = QUESTION.chromePx + question.shown * QUESTION.optionPx;
     innerPx = hasFb
       ? Math.max(
           minCard,
-          innerPx + q.shown * QUESTION.fallbackDeltaPx - (q.total - q.shown) * LINE_PX
+          innerPx +
+            question.shown * QUESTION.fallbackDeltaPx -
+            (question.total - question.shown) * LINE_PX
         )
       : innerPx + minCard;
   }
@@ -437,18 +455,30 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const q = isAgent ? readInteractiveQuestion(content, event.getOriginalContent?.()) : undefined;
   const answered = !!q && isAnswered(q);
   const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
+  const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
+  const hasSummary = hasThreadSummary(content);
   const previewUrls =
     urlPreviewCacheOwner &&
     type !== 'm.sticker' &&
     hasMessageBodyUrlHint(content) &&
-    !hasThreadSummary(content) &&
+    !hasSummary &&
     !(isAgent && readReplyPhase(content) === 'live')
       ? getTextMessagePreviewUrls(content).filter((url) => !matchMessageLink?.(url))
       : NO_PREVIEWS;
   const previewRaws = cachedPreviews(previewUrls);
   const previewPx = estimateUrlPreviewRowPx(previewUrls, previewRaws, wrapChars * COL.charPx);
   const layout: Layout = { compact, wrapChars, coarse, showToolCalls, expandAll };
-  const px = priceMessageRow(event, content, layout, !!longTextSource, previewPx, isAgent, qCounts);
+  const px = priceMessageRow({
+    event,
+    content,
+    layout,
+    hasSidecar: !!longTextSource,
+    previewPx,
+    isAgent,
+    isSummaryMarker,
+    hasSummary,
+    question: qCounts,
+  });
   const aiRun = getAiRunInfo(content);
   const entry: RowEstimate = {
     trustedAgent: isAgent,
@@ -464,15 +494,11 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     px,
     ownRun: !!aiRun || (isAgent && !!getStreamStatusFromContent(content)),
     hasModelBadge: !!aiRun && !!getAiRunCompactModelLabel(aiRun),
-    isSummaryMarker: !!getThreadSummaryInfo(content)?.summaryText,
+    isSummaryMarker,
   };
   rowEstimates.set(event, entry);
   return entry;
 };
-
-/** A message row's height without an author header; edits and reactions stay at zero. */
-export const estimateMessageRowHeight = (event: MatrixEvent, opts: MessageRowEstimateOptions) =>
-  resolveRowEstimate(event, opts).px;
 
 /** A thread row: body height plus reply quote, non-compact author header, ModelBadge floor, and day divider. */
 export const estimateThreadRowHeight = (

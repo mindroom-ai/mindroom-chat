@@ -13,13 +13,18 @@ import {
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_STORE,
   ATTACHMENTS_STORE,
+  CACHE_STORE_DB_VERSION,
+  EMBEDDED_EVENTS_STORE,
   EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_STORE,
+  META_BY_ROOM_OPENED_INDEX,
   META_STORE,
   ROOM_LEDGER_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
+  buildMetaKey,
   type CachedEventRecord,
+  type CachedMetaRecord,
 } from '../cacheStoreSchema';
 
 const SESSION_ID = 'schema-upgrade-session';
@@ -45,7 +50,17 @@ const seedVersionThreeDatabase = async (version = 3): Promise<CachedEventRecord>
     const db = request.result;
     const events = db.createObjectStore(EVENTS_STORE, { keyPath: 'cacheKey' });
     events.createIndex(EVENTS_BY_SCOPE_TS_INDEX, ['roomId', 'scope', 'ts', 'eventId']);
-    db.createObjectStore(META_STORE, { keyPath: 'metaKey' });
+    const meta = db.createObjectStore(META_STORE, { keyPath: 'metaKey' });
+    if (version === 7) {
+      db.createObjectStore(EMBEDDED_EVENTS_STORE);
+      meta.put({
+        metaKey: buildMetaKey(seededEvent.roomId, '$thread'),
+        roomId: seededEvent.roomId,
+        scope: '$thread',
+        lastOpenedTs: 123,
+        updatedAt: 123,
+      } satisfies CachedMetaRecord);
+    }
     const ledger = db.createObjectStore(ROOM_LEDGER_STORE, { keyPath: 'roomId' });
     const summaries = db.createObjectStore(THREAD_SUMMARIES_STORE, { keyPath: 'cacheKey' });
     summaries.createIndex(THREAD_SUMMARIES_BY_ROOM_INDEX, 'roomId');
@@ -108,7 +123,7 @@ describe('cacheStore attachment schema', () => {
     resetCacheStoreForTesting();
   });
 
-  it.each([3, 4, 5])(
+  it.each([3, 4, 5, 7])(
     'adds indexes without replacing version-%s retained content',
     async (version) => {
       const seededEvent = await seedVersionThreeDatabase(version);
@@ -123,7 +138,7 @@ describe('cacheStore attachment schema', () => {
       const transaction = db?.transaction([EVENTS_STORE, ATTACHMENT_REFERENCES_STORE], 'readonly');
       const eventRequest = transaction?.objectStore(EVENTS_STORE).get(seededEvent.cacheKey);
       const references = transaction?.objectStore(ATTACHMENT_REFERENCES_STORE);
-      expect(db?.version).toBe(7);
+      expect(db?.version).toBe(CACHE_STORE_DB_VERSION);
       expect(
         db
           ?.transaction(ATTACHMENTS_STORE)
@@ -146,6 +161,18 @@ describe('cacheStore attachment schema', () => {
         body: 'preserved',
         msgtype: 'm.text',
       });
+      if (version === 7) {
+        const request = db!
+          .transaction(META_STORE)
+          .objectStore(META_STORE)
+          .index(META_BY_ROOM_OPENED_INDEX)
+          .getKey([seededEvent.roomId, 123]);
+        const indexedThread = await new Promise<IDBValidKey | undefined>((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        expect(indexedThread).toBe(buildMetaKey(seededEvent.roomId, '$thread'));
+      }
       if (version >= 4) {
         const mxcUri = 'mxc://example.org/shared-body';
         const attachment = await loadCachedAttachment(SESSION_ID, mxcUri);

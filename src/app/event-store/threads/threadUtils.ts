@@ -3,6 +3,7 @@ import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { MessageEvent, StateEvent } from '../../matrix/types/room';
+import { POLL_START_EVENT_TYPES } from '../polls/pollProtocol';
 import { getLatestMessageContent } from '../../matrix/room';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
@@ -39,10 +40,12 @@ export type VisibleThreadEventCollectionLike = {
   initialEventsFetched?: boolean;
 };
 
-const VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES = new Set<string>([
+export const THREAD_MESSAGE_EVENT_TYPES = [
   MessageEvent.RoomMessage,
   MessageEvent.RoomMessageEncrypted,
-]);
+  ...POLL_START_EVENT_TYPES,
+] as const;
+const VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES = new Set<string>(THREAD_MESSAGE_EVENT_TYPES);
 
 const VISIBLE_THREAD_REPLY_EVENT_TYPES = new Set<string>([
   ...VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES,
@@ -79,9 +82,9 @@ export const isThreadReplyEvent = (eventId: string, threadRootId?: string): bool
 /**
  * @returns true if the Matrix event TYPE is a renderable message envelope.
  *
- * NOTE: this gates on event TYPE (`m.room.message` / `m.room.encrypted`), NOT
- * on `content.msgtype`. Voice (`m.audio` + `m.voice`), image, video, file,
- * emote, location, and custom MindRoom msgtypes all pass — they are normal
+ * NOTE: this gates on event TYPE (`m.room.message`, `m.room.encrypted`, or a
+ * poll start), NOT on `content.msgtype`. Voice (`m.audio` + `m.voice`), image,
+ * video, file, emote, location, and custom MindRoom msgtypes all pass as normal
  * `m.room.message` envelopes. The "TextMessage" suffix in this function name
  * is historical and misleading; do NOT introduce a `content.msgtype` allowlist
  * here. See ISSUE-088 for the regression that motivated this clarification.

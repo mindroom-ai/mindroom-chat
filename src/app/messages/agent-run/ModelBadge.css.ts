@@ -91,10 +91,23 @@ export const Label = style({
   textAlign: 'center',
 });
 
-/** Beside the sender, keep the same touch height but only one line of model text. */
+/** In the reading header, the model takes one line directly under the sender. */
 export const InlineBadge = style([
   Badge,
-  { minInlineSize: 0, maxInlineSize: toRem(120), alignItems: 'center' },
+  {
+    gridArea: '2 / 1',
+    justifySelf: 'start',
+    alignSelf: 'stretch',
+    maxInlineSize: `min(100%, ${toRem(120)})`,
+    selectors: { '&&': { minBlockSize: 0, justifyContent: 'start', alignItems: 'start' } },
+    '@media': {
+      '(pointer: coarse)': {
+        // Use the empty reading row gap (layout.css.ts), never the message body.
+        marginBlockEnd: `calc(-1 * ${config.space.S200})`,
+        paddingBlockEnd: config.space.S200,
+      },
+    },
+  },
 ]);
 
 export const InlineLabel = style([

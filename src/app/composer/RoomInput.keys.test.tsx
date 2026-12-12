@@ -59,6 +59,10 @@ const state = vi.hoisted(() => ({
 vi.mock('./aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
 vi.mock('./aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
 
+vi.mock('./polls/CreatePollDialog', () => ({
+  CreatePollDialog: ({ threadId }: { threadId?: string }) => <div data-open-poll-for={threadId} />,
+}));
+
 vi.mock('./PendingSubmissionPane', () => ({ PendingSubmissionPane: () => null }));
 
 vi.mock('folds', () => {
@@ -341,7 +345,58 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 
 importBeforeTests(() => import('./RoomInput'));
 
+const findPollButton = () =>
+  renderer?.root
+    .findAllByType(ComposerIconButton)
+    .find((button) => button.props.label === 'Create poll');
+
 describe('composer', () => {
+  it('opens the thread poll editor and hides creation for an unconfirmed root', async () => {
+    const store = createStore();
+    const room = {
+      roomId: '!room:example.org',
+      name: 'Room',
+      findEventById: () => undefined,
+    } as unknown as Room;
+    await mountComposer([], { store, room, threadId: '$poll-thread:example.org' });
+    const button = findPollButton();
+    expect(button).toBeDefined();
+    await act(async () => {
+      button?.props.onPress();
+    });
+    expect(
+      renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
+    ).toHaveLength(1);
+    await mountComposer([], { store, room, threadId: '~pending-thread' });
+    expect(findPollButton()).toBeUndefined();
+    expect(
+      renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
+    ).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    'clears only the reply consumed by a poll send (changed: %s)',
+    async (changed) => {
+      const store = createStore();
+      const roomId = '!room:example.org';
+      const atom = roomIdToReplyDraftAtomFamily(roomId);
+      const replyDraft = { eventId: '$original', userId: '@author:example.org', body: 'Original' };
+      const next = { ...replyDraft, eventId: '$next' };
+      store.set(atom, replyDraft);
+      await mountComposer([], { store });
+      await act(async () => findPollButton()?.props.onPress());
+      const { CreatePollDialog } = await import('./polls/CreatePollDialog');
+      const onReplyConsumed = renderer!.root.findByType(CreatePollDialog).props
+        .onReplyConsumed as React.ComponentProps<typeof CreatePollDialog>['onReplyConsumed'];
+      expect(onReplyConsumed).toBeDefined();
+      act(() => {
+        if (changed) store.set(atom, next);
+        onReplyConsumed?.({ roomId, replyDraft });
+      });
+      expect(store.get(atom)).toEqual(changed ? next : undefined);
+    }
+  );
+
   describe('the mid-turn mode of a text message', () => {
     const text = [{ type: 'paragraph', children: [{ text: 'Tide times?' }] }];
     const sentMode = () =>

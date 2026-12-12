@@ -1,8 +1,9 @@
 import { keyframes, style } from '@vanilla-extract/css';
-import { color } from 'folds';
+import { color, config, toRem } from 'folds';
 import { motion } from '../ui/styles/Motion.css';
 import { transition } from '../ui/styles/transition';
-import { MessageBase } from './styles.css';
+import { InlineBadge } from './agent-run/ModelBadge.css';
+import { MessageBase, ReadingSenderLine } from './styles.css';
 
 /** An agent reply's time: its start and duration, which unfolds its finish and exact duration. */
 export const ReplyTime = style({
@@ -11,6 +12,64 @@ export const ReplyTime = style({
   whiteSpace: 'nowrap',
   cursor: 'default',
   borderRadius: '4px',
+});
+
+export const ReadingPlainTime = style({
+  gridArea: '1 / 2',
+  display: 'flex',
+  justifyContent: 'end',
+  minInlineSize: 0,
+  position: 'relative',
+  insetBlockStart: toRem(2),
+  selectors: {
+    [`${ReadingSenderLine}:has(> ${InlineBadge}) &`]: {
+      alignSelf: 'end',
+      insetBlockStart: 0,
+      lineHeight: config.lineHeight.T400,
+    },
+  },
+});
+
+/** Give the clock its full width before fitting the date into what's left. */
+export const ReadingStamp = style({
+  display: 'flex',
+  alignItems: 'center',
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+});
+
+export const ReadingDate = style({
+  minInlineSize: 0,
+  overflow: 'hidden',
+  whiteSpace: 'nowrap',
+  textOverflow: 'ellipsis',
+  marginInlineEnd: toRem(4),
+});
+
+export const ReadingClock = style({ flexShrink: 0, whiteSpace: 'nowrap' });
+
+/** The clock and duration stay one tappable time, aligned with the sender and model rows. */
+export const ReadingReplyTime = style({
+  display: 'grid',
+  gridArea: '1 / 2 / span 2',
+  gridTemplateRows: 'subgrid',
+  alignSelf: 'stretch',
+  minInlineSize: 0,
+  lineHeight: toRem(12),
+});
+
+export const ReadingTimePart = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'end',
+  justifySelf: 'end',
+  alignItems: 'center',
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+  alignSelf: 'start',
+  selectors: {
+    '&[data-reply-time-part="clock"]': { alignSelf: 'end', lineHeight: config.lineHeight.T400 },
+  },
 });
 
 /**
