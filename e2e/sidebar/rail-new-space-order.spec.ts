@@ -94,7 +94,9 @@ test('a newly joined space stays last in Home and can be pinned at the end of th
   );
 });
 
-test('a newly joined space stays last in Home and can be pinned at the end of the rail (WebKit)', async ({ baseURL }) => {
+test('a newly joined space stays last in Home and can be pinned at the end of the rail (WebKit)', async ({
+  baseURL,
+}) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(180_000);
   await onWebKitPage({ viewport: { width: 1280, height: 800 }, baseURL }, (page) =>

@@ -39,10 +39,7 @@ describe('the rail shortcut projection', () => {
     const folder = { id: 'f1', name: 'Work', content: ['!a'] };
     const isJoinedSpace = joined('!a', '!b', '!c');
     expect(getPinnedSidebarItems({ saved: [], isJoinedSpace })).toEqual([]);
-    expect(getPinnedSidebarItems({ saved: ['!c', folder], isJoinedSpace })).toEqual([
-      '!c',
-      folder,
-    ]);
+    expect(getPinnedSidebarItems({ saved: ['!c', folder], isJoinedSpace })).toEqual(['!c', folder]);
     expect(getSidebarSpaceOrder(['!c', folder], ['!a', '!b', '!c'], isJoinedSpace)).toEqual([
       '!c',
       '!a',

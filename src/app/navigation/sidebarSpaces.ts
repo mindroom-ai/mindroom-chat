@@ -142,9 +142,7 @@ export const useOrderedSidebarSpaces = () => {
     () =>
       sortSpacesByAge(
         client,
-        [...joinedSpaces.keys()].filter(
-          (roomId) => (parentsByRoom.get(roomId)?.size ?? 0) === 0
-        )
+        [...joinedSpaces.keys()].filter((roomId) => (parentsByRoom.get(roomId)?.size ?? 0) === 0)
       ),
     [client, joinedSpaces, parentsByRoom]
   );

@@ -6,10 +6,7 @@ import { useLocation } from 'react-router-dom';
 import { historyPageOf, isSpaceThreadsPage } from '../../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
 import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
-import {
-  addTagFilter,
-  removeTagFilter,
-} from '../../event-store/threads/roomThreadOverviewModel';
+import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
@@ -255,9 +252,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           appWide={outsideView || scope.kind === 'all'}
           showLoading={showLoading}
           emptyKey={
-            outsideView && isSettled && displayKeys.length === 0
-              ? 'outside-needs-you'
-              : emptyKey
+            outsideView && isSettled && displayKeys.length === 0 ? 'outside-needs-you' : emptyKey
           }
           scrollMemory={scrollMemory}
           scrollMemoryKey={scopeKey}

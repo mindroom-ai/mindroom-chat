@@ -222,12 +222,7 @@ function SpaceTab({ space, selected, onSelect, drag, hint, onMove }: SpaceTabPro
         </SidebarItem>
       </div>
       <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={220}>
-        <SpaceTabMenu
-          space={space}
-          spaceRooms={spaceRooms}
-          dialogs={dialogs}
-          onClose={closeMenu}
-        />
+        <SpaceTabMenu space={space} spaceRooms={spaceRooms} dialogs={dialogs} onClose={closeMenu} />
       </SidebarContextMenu>
       {dialogs.dialog}
     </>

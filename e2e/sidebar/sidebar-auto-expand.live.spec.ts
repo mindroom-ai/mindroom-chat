@@ -33,17 +33,11 @@ test('section icons reopen navigation; All Threads and account actions leave it 
   });
   // The rail's Threads and Explore Community buttons, which this spec selects, are off until
   // the account turns them on.
-  await setAccountData(
-    homeserver,
-    session.accessToken,
-    session.userId,
-    'io.mindroom.settings',
-    {
-      showThreadsInSidebar: true,
-      showExploreInSidebar: true,
-      showCreateSpaceInSidebar: true,
-    }
-  );
+  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.settings', {
+    showThreadsInSidebar: true,
+    showExploreInSidebar: true,
+    showCreateSpaceInSidebar: true,
+  });
   await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', {
     sidebar: [spaceId],
   });

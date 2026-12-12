@@ -272,10 +272,7 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     expect(result).toEqual({ items: [folder, BRAVO], changed: false });
     expect(mx.setAccountData).not.toHaveBeenCalled();
     expect(onEmptyFolder).not.toHaveBeenCalled();
-    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual([
-      folder,
-      BRAVO,
-    ]);
+    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual([folder, BRAVO]);
   });
 
   it('moves the first space of a multi-child folder to the end when dropped onto its own folder header as make-child', () => {
@@ -424,13 +421,14 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     let echoPin!: () => void;
     const setAccountData = vi
       .fn()
-      .mockImplementationOnce((_type, content: Record<string, unknown>) =>
-        new Promise((resolve) => {
-          echoPin = () => {
-            stored = content;
-            resolve({});
-          };
-        })
+      .mockImplementationOnce(
+        (_type, content: Record<string, unknown>) =>
+          new Promise((resolve) => {
+            echoPin = () => {
+              stored = content;
+              resolve({});
+            };
+          })
       )
       .mockResolvedValueOnce({});
     const mx = {

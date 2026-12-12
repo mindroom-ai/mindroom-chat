@@ -255,9 +255,7 @@ const checkDesktop = async (browser: Browser, engine: string, language?: string)
 
   // An English sub-space header reads left to right in Arabic too.
   const designText = sectionName(page, designId).getByText(DESIGN, { exact: true });
-  expect(await designText.evaluate((element) => getComputedStyle(element).direction)).toBe(
-    'ltr'
-  );
+  expect(await designText.evaluate((element) => getComputedStyle(element).direction)).toBe('ltr');
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/subspace-sections-${engine}-${language ?? 'en'}.png` });
   }
@@ -266,10 +264,7 @@ const checkDesktop = async (browser: Browser, engine: string, language?: string)
   await sectionButton(page, researchId).click();
   await expect(sectionButton(page, researchId)).toHaveAttribute('aria-expanded', 'false');
   await expect(sectionName(page, researchId).locator('[data-unread]')).toHaveCount(1);
-  await expect(sectionName(page, researchId)).toHaveAttribute(
-    'aria-label',
-    new RegExp(RESEARCH)
-  );
+  await expect(sectionName(page, researchId)).toHaveAttribute('aria-label', new RegExp(RESEARCH));
   await sectionButton(page, designId).click();
   await expect(sectionButton(page, designId)).toHaveAttribute('aria-expanded', 'false');
   await expect(sectionName(page, designId).locator('[data-unread]')).toHaveCount(0);

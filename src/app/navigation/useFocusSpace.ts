@@ -67,8 +67,7 @@ export function getFocusedSpacePath({
     if (!id || !joinedRoomIds.includes(id) || !client.getRoom(id)) return undefined;
     const eventId = routeSegment(pathname, ROUTE_PARAM_SEGMENT.eventId) || undefined;
     if (eventId && !isEventId(eventId)) return undefined;
-    if (getSpaceSearchRooms(client, spaceId, [id], directs, parents).length === 0)
-      return undefined;
+    if (getSpaceSearchRooms(client, spaceId, [id], directs, parents).length === 0) return undefined;
     return { id, eventId };
   };
 
@@ -99,9 +98,7 @@ export function getFocusedSpacePath({
   if (
     last &&
     isSpacePath(last.pathname) &&
-    (matchPath(SPACE_PATH, last.pathname) ||
-      spacePage(last.pathname) ||
-      scopedRoom(last.pathname))
+    (matchPath(SPACE_PATH, last.pathname) || spacePage(last.pathname) || scopedRoom(last.pathname))
   ) {
     return joinPathComponent(last);
   }

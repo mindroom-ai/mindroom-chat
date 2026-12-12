@@ -76,9 +76,7 @@ test('a space is created from the rail and filled from its lobby', async ({ page
     defined(new URL(page.url()).pathname.split('/')[1], 'a space ID in the URL')
   );
   expect(spaceId.startsWith('!')).toBe(true);
-  const railTile = page
-    .getByRole('group', { name: 'Spaces' })
-    .locator(`[data-id="${spaceId}"]`);
+  const railTile = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
   await expect(railTile).toHaveCount(0);
   await pinFocusedSpace(page);
   await expect(railTile).toBeVisible();
@@ -193,9 +191,7 @@ test('a member opens a shared space from a link and joins its rooms from the lob
   await expect(reading.getByRole('button', { name: 'Open Room' })).toBeVisible({
     timeout: 30_000,
   });
-  const shortcut = page
-    .getByRole('group', { name: 'Spaces' })
-    .locator(`[data-id="${spaceId}"]`);
+  const shortcut = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
   await expect(shortcut).toHaveCount(0);
   await pinFocusedSpace(page);
   await expect(shortcut).toBeVisible();
@@ -220,9 +216,7 @@ test('an invited member accepts a space invite and lands in its lobby', async ({
   await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(spaceId)}/lobby/?$`), {
     timeout: 30_000,
   });
-  const shortcut = page
-    .getByRole('group', { name: 'Spaces' })
-    .locator(`[data-id="${spaceId}"]`);
+  const shortcut = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
   await expect(shortcut).toHaveCount(0);
   await pinFocusedSpace(page);
   await expect(shortcut).toBeVisible();

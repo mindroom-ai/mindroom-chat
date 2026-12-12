@@ -93,7 +93,9 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
         variant="Surface"
         fill={checked ? 'Soft' : 'None'}
         style={
-          indent > 0 ? { paddingInlineStart: `calc(${config.space.S200} + ${indent}px)` } : undefined
+          indent > 0
+            ? { paddingInlineStart: `calc(${config.space.S200} + ${indent}px)` }
+            : undefined
         }
         before={
           room ? (

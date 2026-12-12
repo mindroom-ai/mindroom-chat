@@ -110,9 +110,7 @@ export function HomeRecentThreads() {
     });
   }, [archived, ignoredThreads, index.entries, mx]);
   // Renewed when a snooze ends, so its thread is listed again then, as in the sidebar.
-  const now = useSnoozeNow(
-    useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible])
-  );
+  const now = useSnoozeNow(useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible]));
   const entries = useMemo(
     () =>
       visible

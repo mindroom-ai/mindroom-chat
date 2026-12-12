@@ -51,13 +51,9 @@ for (const mobile of [false, true]) {
         name: `Sidebar space ${suffix}`,
       });
       await addRoomToSpace(homeserver, session.accessToken, spaceId, roomId);
-      await setAccountData(
-        homeserver,
-        session.accessToken,
-        session.userId,
-        'io.mindroom.spaces',
-        { sidebar: [spaceId] }
-      );
+      await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', {
+        sidebar: [spaceId],
+      });
       await loginWithPassword(page, { homeserver, ...session });
       await page.goto('/home/');
       await waitForLoggedInShell(page);

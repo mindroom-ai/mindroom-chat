@@ -370,15 +370,9 @@ test.describe('with the service worker', () => {
       initial_state: [{ type: 'm.room.avatar', state_key: '', content: { url: picture } }],
     });
 
-    await setAccountData(
-      getHomeserver(),
-      viewer.accessToken,
-      viewer.userId,
-      'io.mindroom.spaces',
-      {
-        sidebar: [spaceId],
-      }
-    );
+    await setAccountData(getHomeserver(), viewer.accessToken, viewer.userId, 'io.mindroom.spaces', {
+      sidebar: [spaceId],
+    });
     await loginWithPassword(page, {
       homeserver: getHomeserver(),
       username: viewer.username,

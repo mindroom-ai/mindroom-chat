@@ -249,9 +249,11 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
       // it (`[data-cover-notice]`): it opens on release then. A notice that stays on the page
       // leaves it as wide as it is.
       const railOnly = (slotRef.current?.childElementCount ?? 0) === 0;
-      const hasCoverNotice = [pageNoticeSlotAtom, bottomNoticeSlotAtom, composerNoticeSlotAtom].some(
-        (slot) => store.get(slot)?.querySelector('[data-cover-notice]') != null
-      );
+      const hasCoverNotice = [
+        pageNoticeSlotAtom,
+        bottomNoticeSlotAtom,
+        composerNoticeSlotAtom,
+      ].some((slot) => store.get(slot)?.querySelector('[data-cover-notice]') != null);
       if (railOnly && hasCoverNotice) {
         setPeeking(false);
         return null;

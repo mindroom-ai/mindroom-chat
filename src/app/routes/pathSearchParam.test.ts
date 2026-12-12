@@ -32,10 +32,7 @@ describe('getRoomSearchParams', () => {
 
 describe('outside Needs you search parameters', () => {
   it("opens the focused space's existing All threads path", () => {
-    const url = new URL(
-      getOutsideNeedsYouPath('!space:example.org'),
-      'https://chat.example.org'
-    );
+    const url = new URL(getOutsideNeedsYouPath('!space:example.org'), 'https://chat.example.org');
     expect(decodeURIComponent(url.pathname)).toBe('/!space:example.org/threads');
     expect(getSpaceThreadsSearchParams(url.searchParams)).toEqual({ needsYouOutside: true });
   });

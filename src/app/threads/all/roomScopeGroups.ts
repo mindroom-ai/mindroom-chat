@@ -96,7 +96,9 @@ export const buildRoomScopeGroups = ({
     return option;
   };
   const spaces: ScopeOption[] = attachSpaceSectionNodes(sections).map(buildSpace);
-  const groups = SCOPE_GROUP_IDS.map((id) => add<ScopeCategory>({ id, kind: 'group', children: [] }));
+  const groups = SCOPE_GROUP_IDS.map((id) =>
+    add<ScopeCategory>({ id, kind: 'group', children: [] })
+  );
   const [unspaced, directs, agents] = groups;
   const sortedRooms = [...rooms].sort((a, b) => a.name.localeCompare(b.name));
   sortedRooms.forEach((item) => {
