@@ -19,6 +19,7 @@ import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import { clearNavScrollMemory } from '../../ui/nav/navScrollMemory';
+import { getThreadNavScrollMemory } from '../../sidebar/threads/threadNavScrollMemory';
 import { clearRoomViewModeStore } from '../../navigation/roomViewMode';
 import { clearToolCallOverrides } from '../../messages/toolCallVisibility';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
@@ -369,6 +370,8 @@ describe('MindRoom session cleanup', () => {
   it('clears MindRoom UI, native, and in-memory state', () => {
     const removeItem = vi.fn();
     vi.stubGlobal('localStorage', { removeItem });
+    const aliceThreadScroll = getThreadNavScrollMemory('@alice:example.com');
+    const bobThreadScroll = getThreadNavScrollMemory('@bob:example.com');
 
     void clearUserUiState('@alice:example.com');
     clearSessionUiState('session-a');
@@ -381,6 +384,8 @@ describe('MindRoom session cleanup', () => {
     expect(vi.mocked(clearNavScrollMemory)).toHaveBeenCalledWith(
       '@alice:example.com'
     );
+    expect(getThreadNavScrollMemory('@alice:example.com')).not.toBe(aliceThreadScroll);
+    expect(getThreadNavScrollMemory('@bob:example.com')).toBe(bobThreadScroll);
     expect(removeItem).toHaveBeenCalledWith('crossRoomThreadFilters:@alice:example.com');
     expect(vi.mocked(clearQuickCaptureRoomStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearRecentThreadsStore)).toHaveBeenCalledWith('@alice:example.com');

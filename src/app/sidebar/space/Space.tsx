@@ -277,6 +277,7 @@ export function Space() {
   const threadsSelected = useMatch(SPACE_THREADS_PATH) !== null &&
     !getSpaceThreadsSearchParams(searchParams).needsYouOutside;
   const listScrollRef = useRef<HTMLDivElement>(null);
+  const chromeRef = useRef<HTMLDivElement>(null);
   useNavScrollPosition(makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId), listScrollRef);
 
   const parents = useJoinedParentSpaces(space.roomId).flatMap(
@@ -316,7 +317,7 @@ export function Space() {
   return (
     <PageNav label={title}>
       <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
-      <NavCategory className={TopNavCategory}>
+      <NavCategory ref={chromeRef} className={TopNavCategory}>
         {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
         <SpacePageLink
           icon={Icons.Thread}
@@ -343,7 +344,7 @@ export function Space() {
           </SortableRoomGroup>
         </Box>
       </PageNavContent>
-      <LiveThreadsDock spaceId={space.roomId} />
+      <LiveThreadsDock spaceId={space.roomId} chromeRef={chromeRef} />
     </PageNav>
   );
 }

@@ -11,7 +11,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   makeRecentThreadsAtom,
   type RecentThreadItem,
@@ -19,6 +19,7 @@ import {
 import { RecentThreadEntry } from './RecentThreadEntry';
 import { RECENTLY_OPENED_NAV_CATEGORY_ID } from './recentlyOpenedCategory';
 import { ResizableThreadNavPanel } from './ResizableThreadNavPanel';
+import { getThreadNavScrollMemory } from './threadNavScrollMemory';
 import * as css from './threadNav.css';
 
 export const DEFAULT_RECENTLY_OPENED_THREAD_LIMIT = 10;
@@ -31,11 +32,6 @@ type RecentlyOpenedNavCategoryProps = {
   limit?: number;
 };
 
-// The list unmounts with its navigation panel on every phone thread open, a
-// switch between Home, Direct Messages and spaces, and a collapse, so its
-// position lives here, per account.
-const recentlyOpenedScrollMemory: ScrollAnchorMemory = new Map();
-
 type RecentlyOpenedListProps = {
   entries: VisibleRecentThreadItem[];
   userId: string;
@@ -47,8 +43,8 @@ function RecentlyOpenedList({ entries, userId }: RecentlyOpenedListProps) {
   const contentRef = useRef<HTMLDivElement>(null);
   // Opening a thread moves its row to the top, so restore by the rows in view.
   useScrollAnchorMemory({
-    memory: recentlyOpenedScrollMemory,
-    memoryKey: userId,
+    memory: getThreadNavScrollMemory(userId),
+    memoryKey: 'recently-opened',
     scrollRef,
     contentRef,
     ready: entries.length > 0,

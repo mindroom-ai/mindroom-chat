@@ -216,6 +216,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const tabsId = useId();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const peopleScrollRef = useRef<HTMLDivElement>(null);
+  const chromeRef = useRef<HTMLDivElement>(null);
   const [revealKey, setRevealKey] = useState<string>();
   useNavToActivePathMapper('home', true);
   const notificationPreferences = useRoomsNotificationPreferencesContext();
@@ -346,7 +347,7 @@ function HomeNavigation({ userId }: { userId: string }) {
       )}
       {addRoomsMenu.popover}
       <HomeHeader roomIds={allMarkReadRoomIds} sort={tab === 'rooms' && hasUnspacedRooms ? roomOrder : undefined} />
-      <NavCategory className={homeSectionsCss.TopNavCategory}>
+      <NavCategory ref={chromeRef} className={homeSectionsCss.TopNavCategory}>
         {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
         <NavItem radii="400" variant="Background">
           <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
@@ -419,7 +420,7 @@ function HomeNavigation({ userId }: { userId: string }) {
           </HomeRoomsPanel>
         )}
       </div>
-      <LiveThreadsDock />
+      <LiveThreadsDock chromeRef={chromeRef} />
     </PageNav>
   );
 }

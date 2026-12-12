@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type RefObject } from 'react';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -8,7 +8,7 @@ import { ResizableThreadNavPanel } from './ResizableThreadNavPanel';
 import { THREAD_NAV_CATEGORY_ID, ThreadNavCategory } from './ThreadNavCategory';
 
 /** A footer of PageNav, outside its room/space list scroll and drag targets. */
-export function LiveThreadsDock({ spaceId }: { spaceId?: string }) {
+export function LiveThreadsDock({ spaceId, chromeRef }: { spaceId?: string; chromeRef: RefObject<HTMLElement | null> }) {
   const { t } = useTranslation();
   const userId = useMatrixClient().getSafeUserId();
   const listId = useId();
@@ -26,6 +26,7 @@ export function LiveThreadsDock({ spaceId }: { spaceId?: string }) {
       resizeLabel={t('threadNav.live.resize')}
       panelTestId="live-threads-dock"
       resizeTestId="live-threads-resize-handle"
+      chromeRef={chromeRef}
     >
       <ThreadNavCategory
         userId={userId}

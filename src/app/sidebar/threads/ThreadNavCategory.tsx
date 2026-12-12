@@ -15,17 +15,16 @@ import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { makeNavCategoryId, type ClosedNavCategoriesAction } from '../../ui/nav/closedNavCategories';
-import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { buildLiveThreadDockRows, type SidebarThreadSectionId } from './threadNavCategoryUtils';
 import { ThreadNavItem } from './ThreadNavItem';
+import { getThreadNavScrollMemory } from './threadNavScrollMemory';
 import * as css from './threadNav.css';
 
 export const THREAD_NAV_CATEGORY_ID = makeNavCategoryId('mindroom', 'threads');
 /** Preserve existing folds when switching layouts. */
 export const threadNavSectionCategoryId = (id: SidebarThreadSectionId): string =>
   makeNavCategoryId('mindroom', 'threads', id);
-
-const liveScrollMemory: ScrollAnchorMemory = new Map();
 
 function HeaderToggle({
   label,
@@ -105,8 +104,8 @@ export function ThreadNavCategory({
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   useScrollAnchorMemory({
-    memory: liveScrollMemory,
-    memoryKey: JSON.stringify([userId, spaceId, grouped, involvedOnly, closed]),
+    memory: getThreadNavScrollMemory(userId),
+    memoryKey: JSON.stringify([spaceId, grouped, involvedOnly, closed]),
     scrollRef,
     contentRef,
     ready: !closed && flat.length > 0,
