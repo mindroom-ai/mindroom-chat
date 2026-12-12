@@ -182,7 +182,14 @@ export const useCompactScrollFallback = (
     layoutRef.current = readAnchorLayout(view, elements);
     rowsInViewRef.current =
       view.scrollTop > 0 && elements.length > 0
-        ? rowsInView(view, layoutRef.current, viewTop, rows, sectionRowKey, getRowId)
+        ? rowsInView(
+            view,
+            layoutRef.current,
+            view.getBoundingClientRect().top,
+            rows,
+            sectionRowKey,
+            getRowId
+          )
         : undefined;
   });
   // The reader's own scrolling moves the rows; the next commit compares from there.
