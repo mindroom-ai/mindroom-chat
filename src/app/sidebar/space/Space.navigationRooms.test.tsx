@@ -672,14 +672,20 @@ describe('Space navigation', () => {
     )!;
     const name = spaceNameButton('Design Team');
 
-    act(() => chevron.props.onClick({ currentTarget: { getAttribute: () => categoryId } }));
+    act(() => {
+      chevron.props.onClick({ currentTarget: { getAttribute: () => categoryId } });
+    });
     expect(store.get(closedAtom).has(categoryId)).toBe(true);
     expect(focusRoute.navigate).not.toHaveBeenCalled();
     expect(name.props['aria-expanded']).toBeUndefined();
 
-    act(() => name.props.onClick({ defaultPrevented: true }));
+    act(() => {
+      name.props.onClick({ defaultPrevented: true });
+    });
     expect(focusRoute.navigate).not.toHaveBeenCalled();
-    act(() => name.props.onClick({ defaultPrevented: false }));
+    act(() => {
+      name.props.onClick({ defaultPrevented: false });
+    });
     expect(focusRoute.navigate).toHaveBeenLastCalledWith(
       getSpaceRoomPath(design, designReview)
     );
@@ -688,7 +694,9 @@ describe('Space navigation', () => {
     // On a phone the same action opens the new space's list rather than jumping into a room.
     screen.size = 'Mobile';
     rerender();
-    act(() => spaceNameButton('Design Team').props.onClick({ defaultPrevented: false }));
+    act(() => {
+      spaceNameButton('Design Team').props.onClick({ defaultPrevented: false });
+    });
     expect(focusRoute.navigate).toHaveBeenLastCalledWith(getSpacePath(design));
     expect(store.get(closedAtom).has(categoryId)).toBe(true);
   });

@@ -775,7 +775,9 @@ describe('Home', () => {
 
   const selectTab = (renderer: ReactTestRenderer, id: string) => {
     const tab = renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
-    act(() => tab.props.onClick());
+    act(() => {
+      tab.props.onClick();
+    });
   };
 
   const findFields = (renderer: ReactTestRenderer) =>
@@ -791,9 +793,16 @@ describe('Home', () => {
     const { renderer, store } = renderHome(['!room:example.org']);
     const tab = (id: string) => renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
     const field = () => renderer.root.findByType('input');
-    const type = (value: string) =>
-      act(() => field().props.onChange({ currentTarget: { value } }));
-    const show = (id: string) => act(() => tab(id).props.onClick());
+    const type = (value: string) => {
+      act(() => {
+        field().props.onChange({ currentTarget: { value } });
+      });
+    };
+    const show = (id: string) => {
+      act(() => {
+        tab(id).props.onClick();
+      });
+    };
 
     expect(tab('rooms').props['aria-selected']).toBe(true);
     expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
@@ -1674,9 +1683,9 @@ describe('Home', () => {
   it('isolates filters on a live account switch', () => {
     const { renderer, store } = renderHome(['!room:example.org']);
     selectTab(renderer, 'agents');
-    act(() =>
-      renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'dev' } })
-    );
+    act(() => {
+      renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'dev' } });
+    });
     homeState.userId = '@bob:example.org';
     act(() =>
       renderer.update(React.createElement(Provider, { store }, React.createElement(Home)))

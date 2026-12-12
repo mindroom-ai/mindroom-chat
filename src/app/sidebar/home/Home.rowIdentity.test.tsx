@@ -306,7 +306,9 @@ describe('Home direct sections', () => {
   const inSection = (attr: 'data-direct-rooms' | 'data-agent-rooms'): unknown => {
     const tabId = attr === 'data-direct-rooms' ? 'dms' : 'agents';
     const tab = renderer!.root.findByProps({ 'data-home-tab': tabId });
-    act(() => tab.props.onClick());
+    act(() => {
+      tab.props.onClick();
+    });
     return renderer!.root.findAll(
       (node) => typeof node.type === 'string' && attr in node.props
     )[0]?.props[attr];

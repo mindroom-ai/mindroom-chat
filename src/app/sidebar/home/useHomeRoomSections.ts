@@ -269,7 +269,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
         },
       ];
     });
-  }, [bridgeVersion, sectionTree, joinedSpaces, closedCategories, selectedRoomId]);
+  }, [bridgeVersion, sectionTree, joinedSpaces, closedCategories]);
 
   const shortcutRoomIds = useMemo(
     () =>

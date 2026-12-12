@@ -217,7 +217,7 @@ describe('LiveThreadsDock', () => {
         React.createElement(
           MemoryRouter,
           { initialEntries: ['/'] },
-          React.createElement(LiveThreadsDock, { spaceId }),
+          React.createElement(LiveThreadsDock, { spaceId, chromeRef: React.createRef<HTMLElement>() }),
           React.createElement(CurrentLocation)
         )
       )
