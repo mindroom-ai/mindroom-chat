@@ -1,6 +1,5 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { NavAction } from '../../ui/nav/NavItem.css';
 import { ListNavigation, roomFill, roomNotch } from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
@@ -30,7 +29,7 @@ export const RoomRow = style({
     },
   },
 });
-globalStyle(`${ListNavigation} ${RoomRow} > ${NavAction}:focus-visible`, {
+globalStyle(`${ListNavigation} ${RoomRow} > a:focus-visible`, {
   outline: '2px solid transparent',
   outlineOffset: '-2px',
 });

@@ -191,7 +191,7 @@ export function HomeRoomsPane({
               const createHere = kind === 'spaces' && canCreateSpace;
               if (!nodes.length && !createHere) return null;
               return (
-                <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
+                <NavCategory key={id}>
                   <HomeSectionHeader
                     label={
                       kind === 'spaces'
