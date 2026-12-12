@@ -2473,6 +2473,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Agent actions"
+  },
   "commandPalette": {
     "state": {
       "on": "On",
@@ -2503,6 +2506,9 @@
     "actions": {
       "goActivity": "Go to Activity",
       "goActivityDescription": "Mentions, replies and what waits for you",
+      "goAgentActions": "Go to agent actions",
+      "goAgentActionsDescription": "Review tool calls and other agent actions across rooms",
+      "goAgentActionsKeywords": "audit, log, history, tool calls, agent activity, external writes",
       "openCurrentRoomMindroomSettings": "Open MindRoom Room Settings",
       "openCurrentRoomMindroomSettingsDescription": "Open MindRoom settings for {{room}}"
     },

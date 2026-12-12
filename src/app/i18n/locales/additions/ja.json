@@ -2383,6 +2383,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "エージェントの操作"
+  },
   "commandPalette": {
     "state": {
       "on": "オン",
@@ -2413,6 +2416,9 @@
     "actions": {
       "goActivity": "アクティビティに移動",
       "goActivityDescription": "メンション、返信、あなたの対応を待っている項目",
+      "goAgentActions": "エージェントの操作を表示",
+      "goAgentActionsDescription": "各ルームでのツール呼び出しやエージェントのその他の操作を確認",
+      "goAgentActionsKeywords": "監査、ログ、履歴、ツール呼び出し、エージェントの活動、外部システムへの書き込み",
       "openCurrentRoomMindroomSettings": "MindRoomのルーム設定を開く",
       "openCurrentRoomMindroomSettingsDescription": "{{room}}のMindRoom設定を開く"
     },

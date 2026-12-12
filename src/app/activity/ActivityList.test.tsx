@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -32,6 +33,7 @@ const NAMES: Record<string, string> = {
 };
 
 const mocks = vi.hoisted(() => ({
+  auditAvailable: false,
   plugins: [] as RegisteredPlugin[],
   roots: new Map<string, unknown>(),
   answerApproval: vi.fn(),
@@ -53,6 +55,9 @@ const mocks = vi.hoisted(() => ({
   >(),
 }));
 
+vi.mock('../agent-audit/useAgentAudit', () => ({
+  useAgentAuditAvailable: () => mocks.auditAvailable,
+}));
 vi.mock('../plugins/registry', () => ({ registeredPlugins: mocks.plugins }));
 
 vi.mock('./activityActions', () => ({
@@ -206,8 +211,9 @@ const renderList = (
   result: ActivityRowsResult,
   bootstrapped = true,
   config: ClientConfig = {},
-  variant: 'page' | 'sheet' = 'page',
-  initialPath = '/home/'
+  variant: ComponentProps<typeof ActivityList>['variant'] = 'page',
+  initialPath = '/home/',
+  callbacks?: Pick<ComponentProps<typeof ActivityList>, 'onClose' | 'onNavigate'>
 ) => {
   const store = createStore();
   // As `ActivityRowsFeature` publishes them: the rows say whether the index was still loading.
@@ -218,7 +224,7 @@ const renderList = (
       <ClientConfigProvider value={config}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
           <MemoryRouter initialEntries={[initialPath]}>
-            <ActivityList variant={variant} />
+            <ActivityList variant={variant} {...callbacks} />
             <CurrentPath />
           </MemoryRouter>
         </ScreenSizeProvider>
@@ -272,6 +278,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  mocks.auditAvailable = false;
   mocks.plugins.splice(0);
   mocks.roots.clear();
 });
@@ -309,6 +316,46 @@ const greetingRow = (key: string, sender: string) =>
   });
 
 describe('ActivityList', () => {
+  it.each(['popover', 'page', 'sheet'] as const)(
+    'shows the available Agent actions link outside the tabs even when empty or on Saved (%s)',
+    (variant) => {
+      mocks.auditAvailable = true;
+      renderList({ rows: [], hiddenAutomations: 0 }, true, {}, variant);
+      const link = () => screen.getByRole('link', { name: 'Agent actions' });
+      expect(link().getAttribute('href')).toBe('/audit/');
+      expect(screen.getByRole('tablist').contains(link())).toBe(false);
+      fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+      expect(screen.getByText('This room is no longer available.')).toBeTruthy();
+      expect(link()).toBeTruthy();
+    }
+  );
+
+  it('hides Agent actions when the audit endpoint is unavailable', () => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 });
+    expect(screen.queryByRole('link', { name: 'Agent actions' })).toBeNull();
+  });
+
+  it('opens the audit page and only closes the popover, without marking Activity read', () => {
+    mocks.auditAvailable = true;
+    const onClose = vi.fn();
+    const onNavigate = vi.fn();
+    renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'popover', '/home/', {
+      onClose,
+      onNavigate,
+    });
+    const all = screen.getByRole('tab', { name: 'All' });
+    expect(all.textContent).toBe('All3');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Agent actions' }));
+    expect(screen.getByRole('status', { name: 'Current path' }).textContent).toBe('/audit/');
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(all.textContent).toBe('All3');
+    expect(mocks.markActivityRowsRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+    expect(mocks.markActivityRowsRead).toHaveBeenCalledExactlyOnceWith(mx, ROWS, false);
+  });
+
   it('fades a row that left where it stood while the rows under it close the gap', () => {
     const motion = standInForListMotion();
     try {

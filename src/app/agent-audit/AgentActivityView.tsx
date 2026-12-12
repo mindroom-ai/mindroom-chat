@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Spinner, Text } from 'folds';
 import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
+import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -84,6 +85,7 @@ export function AgentActivityView() {
 
 function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAuditOrigin> }) {
   const mx = useMatrixClient();
+  const { t } = useTranslation();
   const rooms = useRoomOptions();
   const language = useAppLanguageCode();
   const dateTime = useMemo(
@@ -124,7 +126,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           ? s.empty
           : undefined;
   return (
-    <section aria-label={s.activity} className={css.Activity}>
+    <section className={css.Activity}>
       <AgentActivityFilters
         origins={origin.origins}
         origin={origin.selectedOrigin}
@@ -146,7 +148,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
       {feed.items.length > 0 && (
         // Keep list semantics in Safari VoiceOver when list-style is none.
         // eslint-disable-next-line jsx-a11y/no-redundant-roles
-        <ul role="list" aria-label={s.results} className={css.List}>
+        <ul role="list" aria-label={t('agentAudit.title')} className={css.List}>
           {feed.items.map((action) => (
             <li key={action.action_id}>
               <button

@@ -2383,6 +2383,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "智能体操作"
+  },
   "commandPalette": {
     "state": {
       "on": "开",
@@ -2413,6 +2416,9 @@
     "actions": {
       "goActivity": "前往动态",
       "goActivityDescription": "提及、回复和等待你处理的事项",
+      "goAgentActions": "前往智能体操作",
+      "goAgentActionsDescription": "查看各房间中的工具调用及智能体的其他操作",
+      "goAgentActionsKeywords": "审计，日志，历史记录，工具调用，智能体活动，写入外部系统",
       "openCurrentRoomMindroomSettings": "打开 MindRoom 房间设置",
       "openCurrentRoomMindroomSettingsDescription": "打开 {{room}} 的 MindRoom 设置"
     },

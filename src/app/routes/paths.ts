@@ -42,6 +42,7 @@ export const ACTIVITY_ROOM_PATH = '/activity/:roomIdOrAlias/:eventId?/';
 export const SETTINGS_PATH = '/settings/:page?/';
 export const CANVASES_PATH = '/canvases/';
 export const USAGE_PATH = '/usage/';
+export const AUDIT_PATH = '/audit/';
 /** A client plugin's root, and its pages under it (src/app/plugins/pluginPages.tsx). */
 export const PLUGIN_ROOT_PATH = '/p/:pluginId/';
 export const PLUGIN_PAGE_PATH = `${PLUGIN_ROOT_PATH}*`;

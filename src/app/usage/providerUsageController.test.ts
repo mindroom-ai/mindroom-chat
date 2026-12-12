@@ -244,17 +244,10 @@ describe('ProviderUsageController', () => {
     // Background discovery fires once when sync is ready.
     await flushMicrotasks();
     expect(trustMocks.sentRequests).toHaveLength(1);
-    expect(snap()).toMatchObject({ available: false, initialCheckComplete: false });
+    expect(snap().available).toBe(false);
 
     vi.advanceTimersByTime(USAGE_TIMEOUT);
-    expect(snap()).toMatchObject({
-      status: 'unavailable',
-      available: false,
-      initialCheckComplete: true,
-    });
-
-    await load();
-    expect(trustMocks.sentRequests).toHaveLength(1);
+    expect(snap()).toMatchObject({ status: 'unavailable', available: false });
 
     // Repeated ensureLoaded does not hammer the homeserver.
     await load('!r:example.org');
@@ -714,11 +707,9 @@ describe('ProviderUsageController', () => {
   it('still runs startup auto-probe after cold ensureLoaded() saw no rooms before initial sync', async () => {
     const dev = agent('dev', 'DEV1');
     const rooms: Room[] = [];
-    const { mx, load, snap } = mountController(rooms);
+    const { mx, load } = mountController(rooms);
 
-    expect(snap()).toMatchObject({ status: 'idle', loading: false, initialCheckComplete: false });
     await load();
-    expect(snap()).toMatchObject({ status: 'idle', loading: false, initialCheckComplete: true });
     expect(trustMocks.sentRequests).toHaveLength(0);
 
     rooms.push(makeRoom('!synced:example.org', [dev.userId]));

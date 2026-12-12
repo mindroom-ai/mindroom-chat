@@ -9,8 +9,10 @@ import {
 } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { Button, Icon, Icons, Spinner, Text } from 'folds';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { IconListSearch } from '@tabler/icons-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
@@ -18,7 +20,12 @@ import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getViewedPlace } from '../navigation/viewedPlace';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
-import { getActivityInvitesPath, getActivityRoomPath, withSearchParam } from '../routes/pathUtils';
+import {
+  getActivityInvitesPath,
+  getActivityRoomPath,
+  getAuditPath,
+  withSearchParam,
+} from '../routes/pathUtils';
 import { useListMotion } from '../ui/listMotion';
 import {
   activityDay,
@@ -58,6 +65,8 @@ type ActivityListProps = {
   variant: 'popover' | 'page' | 'sheet';
   /** Called after the list opened a thread, a room or the invite list, so a popover or sheet can close. */
   onNavigate?: () => void;
+  /** Closes a popover or sheet without opening the Activity navigation panel. */
+  onClose?: () => void;
   /** Opens the Activity page; offered by the popover. */
   onExpand?: () => void;
 };
@@ -72,10 +81,11 @@ const rowPath = (roomSegment: string, row: ActivityRow): string =>
  * Activity's list: tabs, the Unread switch and Mark all read, then the rows, what waits for an
  * answer first and the rest under day dividers, and how many automation runs it leaves out.
  */
-export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProps) {
+export function ActivityList({ variant, onNavigate, onClose, onExpand }: ActivityListProps) {
   const result = useActivityRows();
   const { rows, hiddenAutomations, loading = false } = result;
   const { t } = useTranslation();
+  const auditAvailable = useAgentAuditAvailable();
   const [view, setView] = useState<ActivityView>('all');
   const tab = view === 'saved' ? 'all' : view;
   const mx = useMatrixClient();
@@ -238,6 +248,23 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
         onExpand={onExpand}
       />
       <ActivityListTabs tab={view} unreadByTab={unreadByTab} onSelectTab={setView} />
+      {auditAvailable && (
+        <Link
+          className={css.AuditLink}
+          to={getAuditPath()}
+          onClick={(event) => {
+            if (event.defaultPrevented || event.button !== 0) return;
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            onClose?.();
+          }}
+        >
+          <IconListSearch size={18} aria-hidden="true" />
+          <Text as="span" size="T300" className={css.Grow}>
+            {t('agentAudit.title')}
+          </Text>
+          <Icon size="100" src={Icons.ChevronRight} aria-hidden="true" data-directional />
+        </Link>
+      )}
       {view === 'saved' ? (
         <SavedList onNavigate={onNavigate} />
       ) : (

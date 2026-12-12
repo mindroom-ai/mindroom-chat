@@ -2833,6 +2833,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "إجراءات الوكلاء"
+  },
   "commandPalette": {
     "state": {
       "on": "تشغيل",
@@ -2863,6 +2866,9 @@
     "actions": {
       "goActivity": "الانتقال إلى النشاط",
       "goActivityDescription": "الإشارات والردود وما ينتظرك",
+      "goAgentActions": "انتقل إلى إجراءات الوكلاء",
+      "goAgentActionsDescription": "راجع استدعاءات الأدوات وإجراءات الوكلاء الأخرى في مختلف الغرف",
+      "goAgentActionsKeywords": "تدقيق، سجل، تاريخ، استدعاءات الأدوات، نشاط الوكلاء، تعديلات في أنظمة خارجية",
       "openCurrentRoomMindroomSettings": "فتح إعدادات MindRoom للغرفة",
       "openCurrentRoomMindroomSettingsDescription": "فتح إعدادات MindRoom لـ ⁨{{room}}⁩"
     },

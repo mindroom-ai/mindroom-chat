@@ -103,7 +103,7 @@ export const useAgentAuditOrigin = () => {
   const { urls, pending, unavailable } = useComputerApiUrls();
   const origins = directOrigins(urls);
   const client = useQueryClient();
-  // When the sidebar found a reachable server, open it by default without probing again here.
+  // When the Activity list found a reachable server, open it by default without probing again here.
   const defaultOrigin =
     origins.find((origin) => client.getQueryData(availabilityKey(mx, userId, origin)) === true) ??
     origins[0];

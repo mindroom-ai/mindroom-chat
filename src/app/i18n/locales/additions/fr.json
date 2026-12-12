@@ -2563,6 +2563,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Actions des agents"
+  },
   "commandPalette": {
     "state": {
       "on": "Activé",
@@ -2593,6 +2596,9 @@
     "actions": {
       "goActivity": "Aller à l’activité",
       "goActivityDescription": "Mentions, réponses et ce qui vous attend",
+      "goAgentActions": "Accéder aux actions des agents",
+      "goAgentActionsDescription": "Consultez les appels d’outils et les autres actions des agents dans les différents salons",
+      "goAgentActionsKeywords": "audit, journal, historique, appels d’outils, activité des agents, modifications de systèmes externes",
       "openCurrentRoomMindroomSettings": "Ouvrir les paramètres MindRoom de la salle",
       "openCurrentRoomMindroomSettingsDescription": "Ouvrir les paramètres MindRoom pour {{room}}"
     },
