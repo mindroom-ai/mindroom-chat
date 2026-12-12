@@ -3,9 +3,20 @@ import {
   type MatrixEvent,
   ReceiptType,
   type Room,
-  type Thread,
   threadIdForReceipt,
 } from 'matrix-js-sdk';
+
+// getReadReceiptForUserId merges the room's main and unthreaded receipts, and
+// getLastUnthreadedReceiptFor lacks the event ID. The SDK's internal RoomReceipts
+// index used by hasUserReadEvent keeps both positions, each with a real and a synthetic entry.
+type SdkReceipt = { eventId: string; receiptType: string };
+type SdkReceiptsByUser = { data?: ReadonlyMap<string, { real?: SdkReceipt }> };
+type SdkRoom = {
+  roomReceipts?: {
+    unthreadedReceipts?: SdkReceiptsByUser;
+    threadedReceipts?: { data?: ReadonlyMap<string, SdkReceiptsByUser> };
+  };
+};
 
 /** Joined members whose public receipt reached the event, not just those who posted after it. */
 export const getJoinedEventReaders = (
@@ -17,16 +28,24 @@ export const getJoinedEventReaders = (
   if (!eventId) return [];
   const sender = event.getSender();
   const threadId = threadIdForReceipt(event);
-  const thread = threadId === MAIN_ROOM_TIMELINE ? null : room.getThread(threadId);
+  const timeline = threadId === MAIN_ROOM_TIMELINE ? room : room.getThread(threadId);
 
-  // hasUserReadEvent counts synthetic receipts too. Check how far the real one reached.
-  // The room stores both main and unthreaded receipts, but only unthreaded ones span threads.
-  const hasPublicReceipt = (context: Room | Thread, userId: string): boolean => {
-    const receipt = context.getReadReceiptForUserId(userId, true, ReceiptType.Read);
-    if (!receipt || (receipt.data.thread_id && receipt.data.thread_id !== threadId)) return false;
-    return (
-      receipt.eventId === eventId || (room.compareEventOrdering(receipt.eventId, eventId) ?? -1) > 0
-    );
+  const { roomReceipts } = room as unknown as SdkRoom;
+  const reachesEvent = (id: string): boolean =>
+    id === eventId || (room.compareEventOrdering(id, eventId) ?? -1) > 0;
+
+  const hasPublicReceipt = (userId: string): boolean => {
+    const receipt = timeline?.getReadReceiptForUserId(userId, true, ReceiptType.Read);
+    if (receipt && reachesEvent(receipt.eventId)) return true;
+
+    // A thread also admits unthreaded receipts. For the main timeline, check whichever
+    // position the room getter did not return.
+    const other =
+      timeline === room && receipt && !receipt.data.thread_id
+        ? roomReceipts?.threadedReceipts?.data?.get(MAIN_ROOM_TIMELINE)
+        : roomReceipts?.unthreadedReceipts;
+    const real = other?.data?.get(userId)?.real;
+    return real?.receiptType === ReceiptType.Read && reachesEvent(real.eventId);
   };
 
   return room
@@ -37,7 +56,7 @@ export const getJoinedEventReaders = (
         userId !== myUserId &&
         userId !== sender &&
         room.hasUserReadEvent(userId, eventId) &&
-        ((thread && hasPublicReceipt(thread, userId)) || hasPublicReceipt(room, userId))
+        hasPublicReceipt(userId)
     );
 };
 

@@ -72,6 +72,42 @@ it('counts receipts at or past a reply in its own thread and unthreaded receipts
   expect(getEventReadersById(room, '$reply', ME)).toEqual([AVERY, OTHER]);
 });
 
+it('keeps unthreaded and main-only read positions independent as they advance', async () => {
+  const room = makeRoom();
+  const root = message('$root', 1);
+  const reply = message('$reply', 2, '$root');
+  const next = message('$next', 3, '$root');
+  const main = message('$main', 4);
+  await room.addLiveEvents([root, main], { addToState: false });
+  room.createThread('$root', root, [reply, next], false);
+
+  room.addReceipt(synthesizeReceipt(AVERY, reply, ReceiptType.Read, true));
+  expect(getEventReadersById(room, '$reply', ME)).toEqual([AVERY]);
+
+  room.addReceipt(synthesizeReceipt(AVERY, main, ReceiptType.Read));
+  expect(room.getReadReceiptForUserId(AVERY, true)?.eventId).toBe('$main');
+  expect(room.hasUserReadEvent(AVERY, '$reply')).toBe(true);
+  expect(getEventReadersById(room, '$reply', ME)).toEqual([AVERY]);
+  expect(getEventReadersById(room, '$main', ME)).toEqual([AVERY]);
+
+  // A later local echo cannot advance the real unthreaded receipt.
+  room.addLocalEchoReceipt(AVERY, next, ReceiptType.Read, true);
+  expect(room.hasUserReadEvent(AVERY, '$next')).toBe(true);
+  expect(getEventReadersById(room, '$next', ME)).toEqual([]);
+  expect(getEventReadersById(room, '$reply', ME)).toEqual([AVERY]);
+
+  // Now a newer unthreaded receipt names a reply before the main message.
+  room.addReceipt(
+    new MatrixEvent({
+      type: 'm.receipt',
+      content: { $next: { 'm.read': { [AVERY]: { ts: 5 } } } },
+    })
+  );
+  expect(room.getReadReceiptForUserId(AVERY, true)?.eventId).toBe('$next');
+  expect(getEventReadersById(room, '$next', ME)).toEqual([AVERY]);
+  expect(getEventReadersById(room, '$main', ME)).toEqual([AVERY]);
+});
+
 it('lists nobody for an unknown event or one without an ID', () => {
   const room = makeRoom();
   expect(getEventReadersById(room, '$missing', ME)).toEqual([]);
