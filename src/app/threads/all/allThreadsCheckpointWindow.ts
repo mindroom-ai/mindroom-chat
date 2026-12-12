@@ -1,4 +1,5 @@
 import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { combineAbortSignals } from '../../lib/combineAbortSignals';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
@@ -155,11 +156,11 @@ export const readCheckpointWindow = async (
     hydrateCachedEvents({ room, events: valid });
     // The window retains only readable copies. Unlike Home it has no subsequent key listener.
     const batchLife = new AbortController();
-    const copies = valid.flatMap((event) => [
-      event,
-      ...(event.replacingEvent() ? [event.replacingEvent()!] : []),
-    ]);
-    await decryptDetachedEvents(mx, copies, batchLife.signal);
+    const copies = valid.flatMap((event) => {
+      const edit = event.replacingEvent();
+      return edit ? [event, edit] : [event];
+    });
+    await decryptDetachedEvents(mx, copies, combineAbortSignals(signal, batchLife.signal).signal);
     batchLife.abort();
     const events = new Map<string, MatrixEvent>();
     for (const event of valid)

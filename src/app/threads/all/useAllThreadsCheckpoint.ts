@@ -396,7 +396,7 @@ export function useAllThreadsCheckpoint({
       if (catalogue.length > THREAD_CATALOGUE_LIMIT) {
         const visible = new Set(anchors);
         const rank = ({ key, row }: Candidate) =>
-          visible.has(key) ? Infinity : row!.fact.activity;
+          visible.has(key) ? Infinity : (row?.fact.activity ?? 0);
         const ranked = catalogue.filter(({ row }) => row).sort((a, b) => rank(b) - rank(a));
         excess = new Set(ranked.slice(THREAD_CATALOGUE_LIMIT));
       }
@@ -407,6 +407,7 @@ export function useAllThreadsCheckpoint({
         const rows = snapshot.read();
         const previous = rows.get(id);
         const next = excess?.has(candidate) ? undefined : candidate.row;
+        if (previous === next) continue;
         if (next) rows.set(id, next);
         else rows.delete(id);
         if (previous?.fact !== next?.fact) visit.dirty.add(roomId);
