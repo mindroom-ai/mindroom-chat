@@ -575,8 +575,8 @@ export type MessageProps = MessageSubject &
   MessageAppearance & {
     /** Shows the inline editor in place of the body. */
     edit?: boolean;
-    /** An inline caption owned by this row; the caller draws its editor alongside the files. */
-    editTarget?: MatrixEvent;
+    /** The caption's event and shown content for text actions; the caller draws its editor. */
+    inlineCaption?: { event: MatrixEvent; content: Record<string, unknown> };
     onEditId?: (eventId: string | undefined) => void;
     onUserClick?: MouseEventHandler<HTMLButtonElement>;
     onUsernameClick?: MouseEventHandler<HTMLButtonElement>;
@@ -620,6 +620,7 @@ type MessageMenuContentProps = Pick<
   | 'onReactionToggle'
 > & {
   content: Record<string, unknown>;
+  copyOriginalContent: Record<string, unknown>;
   resolvedLongTextContent?: Record<string, unknown>;
   longTextSource?: LongTextSource;
   longTextLoading: boolean;
@@ -743,7 +744,7 @@ function MessageMenuContent(props: MessageMenuContentProps) {
           <MessageCopyTextItem
             key="copy-text"
             content={content}
-            originalContent={mEvent.getContent()}
+            originalContent={props.copyOriginalContent}
             resolvedContent={props.resolvedLongTextContent}
             toolRows={props.toolRows}
             loading={props.longTextLoading}
@@ -914,7 +915,7 @@ export function Message({
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
-  editTarget,
+  inlineCaption,
   onEditId,
   canDelete = false,
   canSendReaction = false,
@@ -1092,10 +1093,15 @@ export function Message({
   const senderId = mEvent.getSender() ?? '';
   const confirmed = isConfirmedMatrixEventId(eventId);
   const trustVersion = useAgentTrustVersion(room.roomId);
+  const textEvent = inlineCaption?.event ?? mEvent;
   const content = useMemo(() => {
     void trustVersion;
-    return resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>();
-  }, [mEvent, resolvedMessageContent, trustVersion]);
+    return (
+      inlineCaption?.content ??
+      resolvedMessageContent ??
+      textEvent.getContent<Record<string, unknown>>()
+    );
+  }, [inlineCaption?.content, resolvedMessageContent, textEvent, trustVersion]);
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
   const {
@@ -1103,7 +1109,7 @@ export function Message({
     longTextSource,
     resolvedLongTextContent,
     longTextLoading,
-  } = useMessageControls(content, !!menuAnchor, mEvent);
+  } = useMessageControls(content, !!menuAnchor, textEvent);
   const aiRunInfo = grouped ? undefined : runInfo;
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
@@ -1113,8 +1119,8 @@ export function Message({
       ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   // The sender edits their own confirmed text messages, long texts included.
-  const canEdit = !!onEditId && confirmed && canEditEvent(client, editTarget ?? mEvent);
-  const startEdit = () => onEditId?.(editTarget?.getId() ?? eventId);
+  const canEdit = !!onEditId && confirmed && canEditEvent(client, textEvent);
+  const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
   const dismissMenu = () => setMenuAnchor(undefined);
   const menuSide = menuAnchor ? popOutSide(menuAnchor) : 'Bottom';
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
@@ -1287,7 +1293,7 @@ export function Message({
     const body = (
       <>
         {reply}
-        {onEditId && edit && !editTarget ? (
+        {onEditId && edit && !inlineCaption ? (
           <MessageEditor room={room} mEvent={mEvent} onDone={() => onEditId(undefined)} />
         ) : (
           children
@@ -1343,6 +1349,7 @@ export function Message({
             room={room}
             mEvent={mEvent}
             content={content}
+            copyOriginalContent={textEvent.getContent()}
             resolvedLongTextContent={resolvedLongTextContent}
             longTextSource={longTextSource}
             longTextLoading={longTextLoading}
@@ -1470,7 +1477,7 @@ export function Message({
             {canCopyText && (
               <MessageToolbarCopyButton
                 content={content}
-                originalContent={mEvent.getContent<Record<string, unknown>>()}
+                originalContent={textEvent.getContent<Record<string, unknown>>()}
                 longTextSource={longTextSource}
                 toolRows={toolRows}
               />

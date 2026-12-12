@@ -7,6 +7,9 @@ type BuildThreadBadgeViewModelFromRecordOptions = {
   eventThreadRootId?: string;
 };
 
+export const displayThreadReplyCount = (record: ThreadRecord): number =>
+  Math.max(0, record.status.replyCount - (record.foldedAttachmentReplies ?? 0));
+
 export const buildThreadBadgeViewModelFromRecord = ({
   record,
   activeThreadId,
@@ -23,7 +26,7 @@ export const buildThreadBadgeViewModelFromRecord = ({
     },
     summaryInfo: record.presentation.summaryInfo,
     recentThreadSummaryText: record.presentation.recentThreadSummaryText,
-    replyCount: Math.max(0, record.status.replyCount - (record.foldedAttachmentReplies ?? 0)),
+    replyCount: displayThreadReplyCount(record),
     participantIds:
       record.presentation.replyParticipantIds.length > 0
         ? record.presentation.replyParticipantIds

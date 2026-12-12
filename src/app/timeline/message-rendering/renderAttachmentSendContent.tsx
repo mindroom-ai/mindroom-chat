@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react';
 import { Box, Text } from 'folds';
-import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import { EventStatus, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { CompleteAttachmentSend } from '../../event-store/timeline/completeAttachmentSends';
 import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../../matrix/room';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
@@ -12,10 +12,12 @@ import {
   visibleAttachmentFilename,
 } from '../../messages/content/MsgTypeRenderers';
 import { MessageEditor } from '../../messages/edit/MessageEditor';
+import { FailedSendActions } from '../../messages/FailedSendActions';
 import { MessageCopyLinkItem } from '../../messages/Message';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { revealDirectionControls } from '../../ui/directional';
 import { CollapsibleMessage } from '../CollapsibleMessage';
+import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {
   getCollapsibleMessageMeasurementKey,
   getCollapsibleMessageMode,
@@ -56,6 +58,7 @@ export const renderAttachmentSendContent = ({
       (root && root !== id ? room.getThread(root)?.timelineSet : undefined) ?? timelineSet;
     const edit = getEditedEvent(id, event, memberSet);
     const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
+    const sendState = getSendStateEvent(event, edit);
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
     const body = (hydrateLongText: boolean) => (
       <RenderMessageContent
@@ -68,12 +71,14 @@ export const renderAttachmentSendContent = ({
         threadId={root && root !== id ? root : template.threadId}
         getContent={(() => content) as <T>() => T}
         edited={!!edit || !!event.replacingEvent()}
+        pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}
+        failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
         wrapFileCaption={undefined}
         wrapTextBody={undefined}
       />
     );
-    return { event, id, content, body, edit };
+    return { event, id, content, body, edit, sendState };
   });
   const caption = group.caption ? members.pop() : undefined;
   const blocks: (typeof members)[] = [];
@@ -133,7 +138,7 @@ export const renderAttachmentSendContent = ({
       </CollapsibleMessage>
     );
   };
-  return (
+  const node = (
     <div className={css.content}>
       {caption && (
         <div>
@@ -142,6 +147,9 @@ export const renderAttachmentSendContent = ({
           >
             {captionBody()}
           </PasteAttachmentsContext>
+          {!editing && !template.readOnly && caption.sendState.status === EventStatus.NOT_SENT && (
+            <FailedSendActions room={room} event={caption.sendState} />
+          )}
         </div>
       )}
       {blocks.map((block) =>
@@ -155,4 +163,5 @@ export const renderAttachmentSendContent = ({
       )}
     </div>
   );
+  return { node, caption };
 };

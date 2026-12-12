@@ -108,7 +108,7 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No Tuwunel at ${HOMESERVER}`);
 });
 
-test('a new upload-root thread shows its caption and ordered files, then counts only the answer', async ({
+test('a new upload-root thread shows its caption and ordered files, then counts only answers', async ({
   page,
 }) => {
   const world = await setup(page, 'root', 'compact');
@@ -136,6 +136,7 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
   const card = cardOf(page, root.event_id);
   await closeThread(page);
   await expect(card).toContainText(caption);
+  await expect(card.getByText('No replies yet', { exact: true })).toBeVisible();
   await expect(card.getByTitle(/\d+ msgs?/i)).toHaveCount(0);
   await card.click();
 
@@ -148,6 +149,20 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
   await expect(rowOf(page, answer.event_id)).toContainText('The crossing is approved');
   await closeThread(page);
   await expect(card.getByTitle('1 msg')).toBeVisible();
+
+  await card.click();
+  await send(thread, 'The maps are ready');
+  const middle = await eventByBody(world, 'The maps are ready');
+  await expect(rowOf(page, middle.event_id)).toBeVisible();
+  const answerRow = rowOf(page, answer.event_id);
+  await answerRow.hover();
+  await answerRow.getByRole('button', { name: 'Reply', exact: true }).click();
+  await send(thread, 'Thanks for checking the crossing');
+  const quote = await eventByBody(world, 'Thanks for checking the crossing');
+  await closeThread(page);
+  await seedRoomOverviewState({ page, ...world, viewMode: 'classic' });
+  const chip = rowOf(page, quote.event_id).locator(`[data-thread-root-id="${root.event_id}"]`);
+  await expect(chip).toHaveText('3 replies');
 });
 
 test('media-only sends are one reply in an existing thread, with the member deep link still available', async ({
@@ -191,12 +206,34 @@ test('Classic keeps grouped caption editing and falls back to separate rows afte
   await expect(copyFileLink(row, 'appendix.txt')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Download agenda.txt', exact: true })).toBeVisible();
 
+  const updated = 'Updated meeting packet';
+  let rejectEdit = true;
+  await page.route('**/send/m.room.message/**', async (route) => {
+    const content = route.request().postDataJSON() as { 'm.new_content'?: { body?: string } };
+    if (!rejectEdit || content['m.new_content']?.body !== updated) return route.continue();
+    await route.fulfill({ status: 403, json: { errcode: 'M_FORBIDDEN', error: 'Edit refused' } });
+  });
   await editorOf(footer).press('ArrowUp');
-  const editor = row.locator('[contenteditable="true"]');
+  const editor = row.getByRole('textbox', { name: 'Edit Message', exact: true });
+  await expect(editor).toBeFocused();
   await expect(editor).toHaveText('Meeting packet');
-  await editor.fill('Updated meeting packet');
+  await editor.press('ControlOrMeta+A');
+  await page.keyboard.insertText(updated);
   await row.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(row).toContainText('Updated meeting packet');
+  await expect(row.getByRole('alert')).toBeVisible();
+  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(row).toContainText(updated);
+  await expect(row.locator('[data-failed-send-icon]')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+
+  rejectEdit = false;
+  await row.getByRole('button', { name: 'Retry', exact: true }).click();
+  const confirmedEdit = await eventByBody(world, `* ${updated}`);
+  expect(confirmedEdit.content['m.relates_to']).toMatchObject({
+    rel_type: 'm.replace',
+    event_id: caption.event_id,
+  });
+  await expect(row.locator('[data-failed-send-icon]')).toHaveCount(0);
 
   await redactEvent(
     HOMESERVER,
@@ -205,7 +242,33 @@ test('Classic keeps grouped caption editing and falls back to separate rows afte
     second.event_id,
     'Removed appendix'
   );
-  await expect(rowOf(page, caption.event_id)).toContainText('Updated meeting packet');
+  await expect(rowOf(page, caption.event_id)).toContainText(updated);
   await expect(row.getByText('agenda.txt', { exact: true })).toBeVisible();
-  await expect(row).not.toContainText('Updated meeting packet');
+  await expect(row).not.toContainText(updated);
+});
+
+test('the grouped row copies the full long caption from its toolbar and menu', async ({
+  context,
+  page,
+  browserName,
+}) => {
+  await context.grantPermissions(
+    browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read']
+  );
+  const world = await setup(page, 'copy', 'classic');
+  const caption = `${'Long caption '.repeat(4000)}The end of the caption`;
+  await sendFiles(page, footerOf(page, 'room'), [textFile('report.txt')], caption);
+  const file = await eventByBody(world, 'report.txt');
+  const row = rowOf(page, file.event_id);
+  await expect(row).toContainText('Long caption');
+  await expect(row.getByRole('button', { name: 'Show full message', exact: true })).toBeVisible();
+
+  await row.hover();
+  await row.getByRole('button', { name: 'Copy Text', exact: true }).click();
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(clipboard).toBe(caption);
+  await row.getByRole('button', { name: 'More Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Copy Text', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Copy Text', exact: true })).toHaveCount(0);
+  await expect.poll(clipboard).toBe(caption);
 });

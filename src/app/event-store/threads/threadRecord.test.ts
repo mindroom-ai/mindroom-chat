@@ -162,6 +162,7 @@ describe('buildThreadRecord', () => {
       type: 'm.room.message',
       room_id: '!room:server',
       sender: '@sender:server',
+      origin_server_ts: 1500,
       content: {
         msgtype: 'm.text',
         body: 'The notes',
@@ -177,14 +178,16 @@ describe('buildThreadRecord', () => {
       },
     });
     const loaded = [root, caption];
-    const thread = makeSdkThread(root, loaded, 1);
+    const thread = Object.assign(makeSdkThread(root, loaded, 1), { replyToEvent: caption });
     const room = makeRoom({ rootEvent: root, thread });
-    const build = () => buildThreadRecord({ room, threadRootId: '$root' });
+    const build = (fallbackLatestReplyPreviewText?: string) =>
+      buildThreadRecord({ room, threadRootId: '$root', fallbackLatestReplyPreviewText });
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,
       status: { replyCount: 1 },
       presentation: { rootPreviewText: 'The notes', latestReplyPreviewText: undefined },
     });
+    expect(build('The notes').presentation.latestReplyPreviewText).toBeUndefined();
     loaded.push(...makeReplies(1));
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,

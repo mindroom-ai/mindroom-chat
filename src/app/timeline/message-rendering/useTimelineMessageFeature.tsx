@@ -108,6 +108,7 @@ import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
+import { displayThreadReplyCount } from '../../threads/threadBadgeViewModel';
 import { canPinRoomEvents } from '../../event-store/threads/threadPinning';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
@@ -666,8 +667,7 @@ export const useTimelineMessageFeature = ({
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
-      const editTarget = attachmentSend?.caption;
-      const editing = editingEventId === (editTarget?.getId() ?? eventId);
+      const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
@@ -821,6 +821,11 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
+      const replyThreadId = event.threadRootId;
+      const replyThreadRecord =
+        !threadId && replyEventId && replyThreadId
+          ? data.threadRecordMap.get(replyThreadId)
+          : undefined;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -861,6 +866,18 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
       };
+      const attachmentContent =
+        attachmentSend &&
+        renderAttachmentSendContent({
+          group: attachmentSend,
+          room: eventRoom,
+          timelineSet,
+          template: contentProps,
+          pasteAttachments: data.pasteAttachments,
+          renderedEvents,
+          editing,
+          onEditDone: () => setEditingEventId(undefined),
+        });
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (
         <PasteAttachmentsContext
@@ -942,7 +959,7 @@ export const useTimelineMessageFeature = ({
             embedded={Boolean(shelved)}
             highlight={highlighted}
             edit={editable && editing ? true : undefined}
-            editTarget={editTarget}
+            inlineCaption={attachmentContent?.caption}
             onEditId={editable ? setEditingEventId : undefined}
             canDelete={canDelete}
             canSendReaction={canSendReaction}
@@ -954,7 +971,12 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
-                  threadRootId={event.threadRootId}
+                  threadRootId={replyThreadId}
+                  threadReplyCount={
+                    replyThreadRecord?.foldedAttachmentReplies
+                      ? displayThreadReplyCount(replyThreadRecord)
+                      : undefined
+                  }
                   timelineSet={timelineSet}
                   hideThreadIndicator={!!threadId}
                   data-event-id={replyEventId}
@@ -1043,22 +1065,12 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {attachmentSend
-                ? renderAttachmentSendContent({
-                    group: attachmentSend,
-                    room: eventRoom,
-                    timelineSet,
-                    template: contentProps,
-                    pasteAttachments: data.pasteAttachments,
-                    renderedEvents,
-                    editing,
-                    onEditDone: () => setEditingEventId(undefined),
-                  })
-                : shelved
+              {attachmentContent?.node ??
+                (shelved
                   ? shelved.receipt
                   : foldCaptionOnly || foldTextBody || inlinePastes
                     ? renderContent(true)
-                    : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
+                    : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent)))}
               {voiceTranscript}
               {cards && <ReplyCards cards={cards} />}
               {isAgentReply &&
