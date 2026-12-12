@@ -957,10 +957,12 @@ it.each(['normal', 'quota error on stamp'] as const)(
       return transaction(names, mode, options);
     });
     try {
-      await readTotalCachedBytes(reader);
+      // The caller receives its scanned total, but the repair must not persist it.
+      expect(await readTotalCachedBytes(reader)).toBe(1000);
       expect(replacement).toBeDefined();
       await replacement;
-      expect(await readTotalCachedBytes(reader)).toBe(4000);
+      const blobs = reader.transaction(ATTACHMENTS_STORE).objectStore(ATTACHMENTS_STORE);
+      expect(await requestResult<unknown>(blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY))).toBeUndefined();
       expect(await readTotalCachedBytes(reader)).toBe(4000);
     } finally {
       txnSpy.mockRestore();

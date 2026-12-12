@@ -21,11 +21,12 @@ export const transactionComplete = (txn: IDBTransaction): Promise<void> =>
 export const readStoreRows = async <T>(
   db: IDBDatabase,
   store: string,
-  keyOf: (row: T) => string
+  keyOf: (row: T) => string,
+  shouldContinue?: () => boolean
 ): Promise<T[]> => {
   const rows: T[] = [];
   let range: IDBKeyRange | undefined;
-  for (;;) {
+  while (shouldContinue?.() ?? true) {
     const txn = db.transaction(store, 'readonly');
     // eslint-disable-next-line no-await-in-loop
     const [, page] = await Promise.all([
@@ -33,11 +34,12 @@ export const readStoreRows = async <T>(
       requestResult<T[]>(txn.objectStore(store).getAll(range, PAGE_SIZE)),
     ]);
     rows.push(...page);
-    if (page.length < PAGE_SIZE) return rows;
+    if (page.length < PAGE_SIZE) break;
     range = IDBKeyRange.lowerBound(keyOf(page[page.length - 1]!), true);
     // eslint-disable-next-line no-await-in-loop
     await yieldMacrotask();
   }
+  return rows;
 };
 
 type IndexKey = { key: IDBValidKey; primaryKey: IDBValidKey };
@@ -47,10 +49,11 @@ export const scanIndexKeyPages = async (
   stores: readonly string[],
   index: string,
   visit: (txn: IDBTransaction, page: readonly IndexKey[]) => void | Promise<void>,
-  unique = false
+  unique = false,
+  shouldContinue?: () => boolean
 ): Promise<void> => {
   let after: IndexKey | undefined;
-  for (;;) {
+  while (shouldContinue?.() ?? true) {
     const txn = db.transaction([...stores], 'readonly');
     const done = transactionComplete(txn);
     const req = txn
@@ -66,7 +69,7 @@ export const scanIndexKeyPages = async (
       req.onsuccess = () => {
         const cursor = req.result;
         if (cursor) {
-          // The access index is not unique. Resume within equal (access time, size) keys.
+          // Resume within equal index keys without revisiting their earlier primary keys.
           if (!unique && after && indexedDB.cmp(cursor.key, after.key) === 0) {
             const order = indexedDB.cmp(cursor.primaryKey, after.primaryKey);
             if (order < 0) {

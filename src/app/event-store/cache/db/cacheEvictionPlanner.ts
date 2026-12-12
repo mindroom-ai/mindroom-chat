@@ -30,7 +30,6 @@ import {
   type CachedAttachmentBytesSummaryRecord,
   type CachedAttachmentRecord,
   type CachedAttachmentReferenceRecord,
-  type CachedMetaRecord,
   type CachedRoomLedgerRecord,
 } from './cacheStoreSchema';
 
@@ -62,19 +61,30 @@ export const readRoomProtection = async (txn: IDBTransaction, roomId: string): P
 export const planEviction = async (
   sessionId: string,
   db: IDBDatabase,
-  volatileOnlyRoomIds: Set<string>
+  volatileOnlyRoomIds: Set<string>,
+  planCurrent: () => boolean
 ) => {
   const revision = getAttachmentRevision(db);
   const ledger = await readStoreRows<CachedRoomLedgerRecord>(
     db,
     ROOM_LEDGER_STORE,
-    (row) => row.roomId
+    (row) => row.roomId,
+    planCurrent
   );
   const lastOpened = new Map<string, number>();
-  const meta = await readStoreRows<CachedMetaRecord>(db, META_STORE, (row) => row.metaKey);
-  for (const { roomId, lastOpenedTs = 0 } of meta) {
-    if (lastOpenedTs > (lastOpened.get(roomId) ?? 0)) lastOpened.set(roomId, lastOpenedTs);
-  }
+  await scanIndexKeyPages(
+    db,
+    [META_STORE],
+    META_BY_ROOM_OPENED_INDEX,
+    (_txn, page) => {
+      for (const { key } of page) {
+        const [roomId, lastOpenedTs] = key as [string, number];
+        if (lastOpenedTs > (lastOpened.get(roomId) ?? 0)) lastOpened.set(roomId, lastOpenedTs);
+      }
+    },
+    true,
+    planCurrent
+  );
   const now = Date.now();
   const durable = new Set(ledger.filter(({ pinned }) => pinned).map(({ roomId }) => roomId));
   let earliestExpiry = Infinity;
@@ -162,15 +172,22 @@ export const planEviction = async (
       ]);
       stamp = scannedStamp;
       for (const candidate of planned) if (candidate) candidates.push(candidate);
-    }
+    },
+    false,
+    planCurrent
   );
-  if (persisted?.totalBytes !== totals.totalBytes || persisted.count !== totals.count) {
-    // An empty store needs no summary, and a no-op plan needs no write unless the summary drifted.
-    if (persisted || totals.count) await repairAttachmentBytesSummary(db, totals, revision, stamp);
-  }
+  if (
+    planCurrent() &&
+    (persisted || totals.count) &&
+    (stamp === undefined ||
+      persisted?.totalBytes !== totals.totalBytes ||
+      persisted.count !== totals.count)
+  )
+    await repairAttachmentBytesSummary(db, totals, revision, stamp);
   return {
     candidates,
     revision,
+    stamp,
     bytes: textBytes + totals.totalBytes,
     ledger,
     lastOpened,
@@ -186,7 +203,8 @@ type Plan = Awaited<ReturnType<typeof planEviction>>;
 export const readRoomEvictionOrder = async (
   sessionId: string,
   db: IDBDatabase,
-  plan: Plan
+  plan: Plan,
+  planCurrent: () => boolean
 ): Promise<string[]> => {
   const activity = new Map(plan.ledger.map((row) => [row.roomId, row.lastActivityTs]));
   const ids = new Set(activity.keys());
@@ -198,7 +216,8 @@ export const readRoomEvictionOrder = async (
     (_txn, page) => {
       for (const { key } of page) ids.add(key as string);
     },
-    true
+    true,
+    planCurrent
   );
   return [...ids]
     .filter((id) => !plan.durable.has(id) && !isRoomInUse(sessionId, id))
@@ -221,6 +240,7 @@ export const reclaimOptionalMedia = async (
   const evictedMxcUris: string[] = [];
   let replan = false;
   let revision = plan.revision;
+  let stamp = plan.stamp;
   const current = () => planCurrent() && getAttachmentRevision(db) === revision;
   for (
     let offset = 0;
@@ -244,6 +264,10 @@ export const reclaimOptionalMedia = async (
       return protection;
     };
     const write = async () => {
+      // Other tabs don't update our in-memory revision. Check the byte total's witness
+      // under the write lock, including when quota dropped a previous batch's stamp.
+      const currentStamp = await readAttachmentBytesStamp(blobs);
+      if (stamp === undefined || currentStamp !== stamp) return undefined;
       let freed = 0;
       let count = 0;
       for (const { mxcUri, lastAccessedAt, byteLength } of plan.candidates.slice(
@@ -279,8 +303,7 @@ export const reclaimOptionalMedia = async (
         count += 1;
         evictedMxcUris.push(mxcUri);
       }
-      adjustAttachmentBytesSummary(blobs, -freed, -count);
-      return freed;
+      return { freed, count, nextStamp: adjustAttachmentBytesSummary(blobs, -freed, -count) };
     };
     const guardedWrite = write().catch((error: unknown) => {
       try {
@@ -291,9 +314,15 @@ export const reclaimOptionalMedia = async (
       throw error;
     });
     // eslint-disable-next-line no-await-in-loop
-    const [, freed] = await Promise.all([done, guardedWrite]);
+    const [, batch] = await Promise.all([done, guardedWrite]);
+    if (!batch) {
+      replan = true;
+      break;
+    }
+    const { freed, count, nextStamp } = batch;
     bytesAfter -= freed;
-    if (freed > 0) {
+    if (count > 0) {
+      stamp = nextStamp;
       const unchanged = getAttachmentRevision(db) === revision;
       noteEvictionAttachmentMutation(db, false);
       if (unchanged) revision = getAttachmentRevision(db);

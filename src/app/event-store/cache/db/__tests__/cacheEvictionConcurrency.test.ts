@@ -3,8 +3,10 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import * as store from '../index';
+import { adjustAttachmentBytesSummary } from '../cacheStoreAttachmentBytes';
 import { createLedgerTracker } from '../cacheStoreLedger';
-import { transactionComplete } from '../cacheStorePages';
+import { requestResult, transactionComplete } from '../cacheStorePages';
+import { scaledPictureKey } from '../cacheStoreScaledPictures';
 import { ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ROOM_SCOPE } from '../cacheStoreSchema';
 
 const { ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE, META_STORE, ROOM_LEDGER_STORE } = store;
@@ -170,6 +172,55 @@ it('preserves optional media when a text-only deletion gets the write lock first
   expect(await store.loadCachedAttachment(session, blob.mxcUri)).toBeDefined();
 });
 
+it('preserves optional media when a second connection shrinks a scaled picture before the batch', async () => {
+  const blob = attachment('optional');
+  await store.putCachedAttachment(session, blob, { roomId: 'media-room' });
+  const reader = (await store.openCacheStore(session))!;
+  const scaled = {
+    ...attachment('picture', 4000),
+    mxcUri: scaledPictureKey('mxc://test/picture'),
+    byteLength: 4000,
+    essential: false,
+    storedAt: 1,
+    lastAccessedAt: 1,
+  } satisfies store.CachedAttachmentRecord;
+  const seed = reader.transaction(ATTACHMENTS_STORE, 'readwrite');
+  seed.objectStore(ATTACHMENTS_STORE).put(scaled);
+  await transactionComplete(seed);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 6000 });
+  store.__setCacheStoreByteBudgetForTests(3500);
+
+  const writer = await requestResult(indexedDB.open(reader.name));
+  const transaction = reader.transaction.bind(reader);
+  let replacement: Promise<void> | undefined;
+  vi.spyOn(reader, 'transaction').mockImplementation((names, mode, options) => {
+    if (!replacement && mode === 'readwrite' && Array.isArray(names) && names.length === 4) {
+      // The plan saw 6000 bytes. Give the other tab the write lock before the media batch.
+      const tx = writer.transaction(ATTACHMENTS_STORE, 'readwrite');
+      replacement = transactionComplete(tx);
+      const blobs = tx.objectStore(ATTACHMENTS_STORE);
+      blobs.put({ ...scaled, bytes: new ArrayBuffer(500), byteLength: 500, lastAccessedAt: 2 });
+      adjustAttachmentBytesSummary(blobs, -3500, 0);
+    }
+    return transaction(names, mode, options);
+  });
+  try {
+    const result = await store.runCacheEvictionIfOverBudget(session);
+    expect(replacement).toBeDefined();
+    await replacement;
+    expect(await store.loadCachedAttachment(session, blob.mxcUri)).toBeDefined();
+    expect(result).toEqual({
+      bytesBefore: 6000,
+      bytesAfter: 2500,
+      evictedMxcUris: [],
+      evictedRoomIds: [],
+      underPressure: false,
+    });
+  } finally {
+    writer.close();
+  }
+});
+
 it('keeps tracking volatile protection when an older eviction finishes', async () => {
   const roomId = 'volatile-room';
   const blob = attachment(roomId);
@@ -288,7 +339,7 @@ it('does not resurrect a room when a save queues behind its guarded clear', asyn
   expect(await saveThread(roomId, '$fresh', 3)).toBe(true);
 });
 
-it('bounds guarded recency reads for repeated media batches in a room with many thread snapshots', async () => {
+it('plans and guards media eviction without reading thread snapshots for recency', async () => {
   const roomId = 'large-cold-room';
   const db = (await store.openCacheStore(session))!;
   await new Promise<void>((resolve, reject) => {
@@ -340,9 +391,10 @@ it('bounds guarded recency reads for repeated media batches in a room with many 
   const result = await store.runCacheEvictionIfOverBudget(session);
   expect(result.evictedMxcUris).toHaveLength(160);
   expect(result.evictedRoomIds).toEqual([]);
-  expect
-    .soft(metaReads.mock.contexts.filter((source) => isGuard(source as IDBObjectStore)))
-    .toHaveLength(0);
+  const metaRowReads = metaReads.mock.contexts.filter(
+    (source) => (source as IDBObjectStore).name === META_STORE
+  );
+  expect.soft(metaRowReads).toHaveLength(0);
   const guards = keys.mock.contexts
     .map((context) => (context as IDBIndex).objectStore)
     .filter(isGuard);

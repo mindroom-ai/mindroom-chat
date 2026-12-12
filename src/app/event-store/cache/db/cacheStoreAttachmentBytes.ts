@@ -12,6 +12,7 @@ import {
 } from './cacheStoreSchema';
 
 type TxnSummaryState = {
+  stamp: string;
   byteDelta: number;
   countDelta: number;
   deletedKeys: Set<string>;
@@ -81,8 +82,10 @@ const putQuotaSafe = <T extends { mxcUri: string }>(
   }
 };
 
-export const writeAttachmentBytesStamp = (blobs: IDBObjectStore): void => {
-  putQuotaSafe(blobs, { mxcUri: ATTACHMENT_BYTES_STAMP_KEY, stamp: randomUuid() });
+export const writeAttachmentBytesStamp = (blobs: IDBObjectStore): string => {
+  const stamp = randomUuid();
+  putQuotaSafe(blobs, { mxcUri: ATTACHMENT_BYTES_STAMP_KEY, stamp });
+  return stamp;
 };
 
 const getStamp = (value: unknown): string | undefined => {
@@ -112,17 +115,18 @@ const putSummaryQuotaSafe = (
  * Coalesces attachment byte/count deltas inside the caller's readwrite transaction on
  * `attachments`. Leaves a missing summary absent so the first admission seeds it lazily;
  * `deletedKey` prevents double-subtracting concurrent prunes of one shared key.
+ * The returned stamp must be checked against the store before reuse: quota can drop it.
  */
 export const adjustAttachmentBytesSummary = (
   blobs: IDBObjectStore,
   byteDelta: number,
   countDelta: number,
   deletedKey?: string
-): void => {
+): string | undefined => {
   if (byteDelta === 0 && countDelta === 0) return;
   const existing = summaryStateByTransaction.get(blobs.transaction);
-  if (deletedKey !== undefined && existing?.deletedKeys.has(deletedKey)) return;
   if (existing) {
+    if (deletedKey !== undefined && existing.deletedKeys.has(deletedKey)) return existing.stamp;
     if (deletedKey !== undefined) existing.deletedKeys.add(deletedKey);
     existing.byteDelta += byteDelta;
     existing.countDelta += countDelta;
@@ -136,17 +140,17 @@ export const adjustAttachmentBytesSummary = (
         }
       );
     }
-    return;
+    return existing.stamp;
   }
   const state: TxnSummaryState = {
+    // A second connection must see size/count changes even if there's no summary yet.
+    stamp: writeAttachmentBytesStamp(blobs),
     byteDelta,
     countDelta,
     deletedKeys: deletedKey !== undefined ? new Set([deletedKey]) : new Set(),
     base: undefined,
   };
   summaryStateByTransaction.set(blobs.transaction, state);
-  // A second connection must see size/count changes even if there's no summary yet.
-  writeAttachmentBytesStamp(blobs);
   const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
   summaryRequest.onsuccess = () => {
     const summary: unknown = summaryRequest.result;
@@ -164,6 +168,7 @@ export const adjustAttachmentBytesSummary = (
       }
     );
   };
+  return state.stamp;
 };
 
 const sumLedgerBytes = (rows: readonly CachedRoomLedgerRecord[]): number =>

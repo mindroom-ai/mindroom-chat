@@ -111,7 +111,7 @@ const applyUpgrade = (db: IDBDatabase, transaction: IDBTransaction, oldVersion: 
   if (!attachments.indexNames.contains(ATTACHMENTS_BY_ACCESS_BYTES_INDEX)) {
     attachments.createIndex(ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ['lastAccessedAt', 'byteLength']);
   }
-  if (oldVersion < 9) writeAttachmentBytesStamp(attachments);
+  if (oldVersion < 8) writeAttachmentBytesStamp(attachments);
   const references = transaction.objectStore(ATTACHMENT_REFERENCES_STORE);
   if (!references.indexNames.contains(ATTACHMENT_REFERENCES_BY_OWNER_INDEX)) {
     references.createIndex(ATTACHMENT_REFERENCES_BY_OWNER_INDEX, ['roomId', 'eventId']);

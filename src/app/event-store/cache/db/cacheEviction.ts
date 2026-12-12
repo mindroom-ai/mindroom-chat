@@ -240,11 +240,16 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
       };
     const planCurrent = () =>
       leaseCurrent() && proof.current() && budget === getCacheStoreByteBudget();
-    const plan = await planEviction(sessionId, db, proof.volatileOnlyRoomIds);
+    const plan = await planEviction(sessionId, db, proof.volatileOnlyRoomIds, planCurrent);
+    const stillCurrent = planCurrent();
     const media =
-      plan.bytes > budget && planCurrent()
+      plan.bytes > budget && stillCurrent
         ? await reclaimOptionalMedia(sessionId, db, plan, target, planCurrent)
-        : { bytesAfter: plan.bytes, evictedMxcUris: [], replan: false };
+        : {
+            bytesAfter: stillCurrent ? plan.bytes : bytesBefore,
+            evictedMxcUris: [],
+            replan: false,
+          };
     let { bytesAfter } = media;
     const evictedRoomIds: string[] = [];
     // If protected bytes alone exceed the budget, clearing other rooms cannot end pressure.
@@ -255,7 +260,7 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
       !media.replan
     ) {
       let estimated = false;
-      for (const roomId of await readRoomEvictionOrder(sessionId, db, plan)) {
+      for (const roomId of await readRoomEvictionOrder(sessionId, db, plan, planCurrent)) {
         if (!planCurrent() || bytesAfter <= target) break;
         // eslint-disable-next-line no-await-in-loop
         const freed = await clearRoom(db, sessionId, roomId, planCurrent);
@@ -283,7 +288,8 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
     const dirty =
       leaseCurrent() &&
       (!proof.current() ||
-        (result.underPressure && (media.replan || plan.earliestExpiry <= now)) ||
+        media.replan ||
+        (result.underPressure && plan.earliestExpiry <= now) ||
         budget !== getCacheStoreByteBudget());
     if (!dirty && plan.totalProtectedBytes > budget)
       proof.install({
@@ -315,21 +321,27 @@ export const runCacheEvictionIfOverBudget = (sessionId: string): Promise<Evictio
   const proof = getEvictionProof(sessionId);
   if (proof) return Promise.resolve(proof);
   const lease = captureCacheStoreWriteLease(sessionId);
-  const eviction = evictUntilUnderBudget(lease)
-    .then(async ({ result, dirty }) => {
-      if (!dirty || !isCacheStoreWriteLeaseCurrent(lease)) return result;
-      // Coalesce mid-pass eligibility changes into one follow-up, not one per caller or mutation.
-      const next = (await evictUntilUnderBudget(lease)).result;
-      return {
-        ...next,
-        bytesBefore: result.bytesBefore,
-        evictedMxcUris: [...result.evictedMxcUris, ...next.evictedMxcUris],
-        evictedRoomIds: [...result.evictedRoomIds, ...next.evictedRoomIds],
-      };
-    })
-    .finally(() => {
-      if (runningEvictions.get(sessionId)?.promise === eviction) runningEvictions.delete(sessionId);
-    });
+  const eviction = (async () => {
+    let result = emptyResult();
+    // Coalesce mid-pass invalidations into one follow-up, not one per caller or mutation.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const { result: next, dirty } = await evictUntilUnderBudget(lease);
+      result =
+        attempt === 0
+          ? next
+          : {
+              ...next,
+              bytesBefore: result.bytesBefore,
+              evictedMxcUris: [...result.evictedMxcUris, ...next.evictedMxcUris],
+              evictedRoomIds: [...result.evictedRoomIds, ...next.evictedRoomIds],
+            };
+      if (!dirty || !isCacheStoreWriteLeaseCurrent(lease)) break;
+    }
+    return result;
+  })().finally(() => {
+    if (runningEvictions.get(sessionId)?.promise === eviction) runningEvictions.delete(sessionId);
+  });
   runningEvictions.set(sessionId, { lease, promise: eviction });
   return eviction;
 };
