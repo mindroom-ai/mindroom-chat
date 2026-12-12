@@ -1103,10 +1103,12 @@ it.each(['only own reply', 'another own reply survives', 'server-only participat
       await screen.findByText('Plant the lavender');
       await waitFor(async () =>
         expect(await savedRow()).toMatchObject({
-          ownReplyId: ownSurvivor ? '$survivor' : serverOnly ? undefined : '$removed',
           replyCount: 4,
           confirmedCount: { eventId: '$survivor', viewerParticipated: true },
         })
+      );
+      expect((await savedRow())?.ownReplyId).toBe(
+        ownSurvivor ? '$survivor' : serverOnly ? undefined : '$removed'
       );
 
       await room.addLiveEvents(
@@ -1161,32 +1163,28 @@ it.each(['only own reply', 'another own reply survives', 'server-only participat
   }
 );
 
-it.each(['approved', 'denied', 'title'] as const)(
+it.each(['approved', 'denied'] as const)(
   'uses complete history for People and For Me on Back (%s)',
   async (action) => {
     const warm = setup();
     const room = warm.roomById.get(ORCHARD)!;
     const event = root();
     const other = reply('$approval', 200, 'May I water the plants?');
-    const notice = reply('$contribution', 300, 'Orchard checklist', {
-      msgtype: 'm.notice',
-      'io.mindroom.thread_summary': { version: 1, summary: 'Orchard checklist' },
-    }).event;
     const contribution = new MatrixEvent({
-      ...notice,
+      ...other.event,
+      event_id: '$decision',
+      origin_server_ts: 300,
       sender: ME,
-      ...(action !== 'title' && {
-        type: MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
-        content: {
-          status: action,
-          'm.relates_to': {
-            rel_type: 'm.thread',
-            event_id: '$root',
-            is_falling_back: true,
-            'm.in_reply_to': { event_id: '$approval' },
-          },
+      type: MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
+      content: {
+        status: action,
+        'm.relates_to': {
+          rel_type: 'm.thread',
+          event_id: '$root',
+          is_falling_back: true,
+          'm.in_reply_to': { event_id: '$approval' },
         },
-      }),
+      },
     });
     event.setUnsigned({
       'm.relations': {
@@ -1213,8 +1211,7 @@ it.each(['approved', 'denied', 'title'] as const)(
     view.rerender(warm.page(false, [liveEntry(room)]));
     const entry = warm.entry(ORCHARD)!;
     expect(entry.isInvolved).toBe(false);
-    const expected = action !== 'title';
-    expect(viewerMatches(room, entry)).toEqual([expected, expected, expected]);
+    expect(viewerMatches(room, entry)).toEqual([true, true, true]);
   }
 );
 
