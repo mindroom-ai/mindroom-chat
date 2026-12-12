@@ -100,6 +100,8 @@ function ShareDialogSession({
   const scroll = useRef<HTMLDivElement>(null);
   const phaseHeading = useRef<HTMLHeadingElement>(null);
   const baseId = useId();
+  const tabId = (id: number) => `${baseId}-tab-${id}`;
+  const activeTabId = tabId(activeId);
   const { rooms, sourceEncrypted } = useShareRooms(mx, sourceRoom.roomId);
 
   useLayoutEffect(() => {
@@ -111,14 +113,18 @@ function ShareDialogSession({
   useLayoutEffect(() => {
     if (phase.kind === 'deliver') return;
     if (scroll.current) scroll.current.scrollTop = 0;
-    if (phase.kind === 'confirm') phaseHeading.current?.focus();
-  }, [phase.kind]);
+    if (phase.kind === 'confirm') {
+      phaseHeading.current?.focus();
+    } else {
+      const activeTab = document.getElementById(activeTabId);
+      activeTab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [phase.kind, activeTabId]);
   useLayoutEffect(() => {
     if (isSending) phaseHeading.current?.focus();
   }, [isSending]);
 
   const draft = drafts.find(({ id }) => id === activeId) ?? drafts[0]!;
-  const tabId = (id: number) => `${baseId}-tab-${id}`;
   const edit = (patch: Partial<Omit<ExcerptDraft, 'id'>>) =>
     setDrafts((previous) =>
       previous.map((item) => (item.id === activeId ? { ...item, ...patch } : item))
@@ -272,7 +278,7 @@ function ShareDialogSession({
       <SheetScrollArea scrollRef={scroll}>
         <div className={css.Body}>
           {phase.kind === 'edit' ? (
-            <div role="tabpanel" id={`${baseId}-editor`} aria-labelledby={tabId(activeId)}>
+            <div role="tabpanel" id={`${baseId}-editor`} aria-labelledby={activeTabId}>
               <ExcerptEditor
                 key={activeId}
                 mx={mx}

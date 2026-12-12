@@ -24,6 +24,7 @@ export const TabBar = style([
   Controls,
   {
     flexShrink: 0,
+    minInlineSize: 0,
     paddingBlock: config.space.S200,
     paddingInline: config.space.S400,
     borderBlockEnd: `${config.borderWidth.B300} solid color-mix(in srgb, ${color.Surface.ContainerLine} 60%, transparent)`,
@@ -33,12 +34,15 @@ export const TabBar = style([
 export const Footer = style([Controls, { justifyContent: 'space-between' }]);
 
 export const Tabs = style({
-  flexWrap: 'wrap',
+  flexWrap: 'nowrap',
+  overflowX: 'auto',
+  minInlineSize: 0,
   maxInlineSize: '100%',
-  rowGap: config.space.S100,
+  scrollbarWidth: 'thin',
 });
 
 export const Tab = style({
+  flexShrink: 0,
   maxInlineSize: '12rem',
   textOverflow: 'ellipsis',
   overflow: 'hidden',
