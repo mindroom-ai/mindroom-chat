@@ -1414,7 +1414,10 @@ export function Message({
 
     const collapsedTime =
       !showHeader && rowActive && (!reading || grouped) ? (
-        <div className={css.CollapsedTime} style={reading ? { justifyContent: 'start' } : undefined}>
+        <div
+          className={css.CollapsedTime}
+          style={reading ? { justifyContent: 'start' } : undefined}
+        >
           <Time
             ts={mEvent.getTs()}
             compact
