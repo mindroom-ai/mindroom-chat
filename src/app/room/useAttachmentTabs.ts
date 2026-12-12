@@ -23,7 +23,7 @@ let nextId = 0;
 
 const keyOf = (tab: DockedTab) => tab.descriptor.key;
 // State is in LRU order (active last); keep the tab strip in insertion order.
-const displayOrder = (tabs: DockedTab[]) => tabs.toSorted((a, b) => a.id - b.id);
+const displayOrder = (tabs: DockedTab[]) => [...tabs].sort((a, b) => a.id - b.id);
 const activate = (tabs: DockedTab[], tab: DockedTab) => [
   ...tabs.filter((item) => keyOf(item) !== keyOf(tab)),
   tab,
