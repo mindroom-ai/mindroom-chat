@@ -707,7 +707,12 @@ export const useTimelineMessageFeature = ({
         const markers = [{ eventId, node: quietMarker }, ...later];
         const inRun = markers.length > 1;
         return (
-          <MessageAside key={eventId} data-message-item={row.index} spaced>
+          <MessageAside
+            key={eventId}
+            data-message-item={row.index}
+            messageLayout={messageLayout}
+            spaced
+          >
             <div
               style={inRun ? quietRunStyle : undefined}
               data-quiet-marker-run={inRun ? 'true' : undefined}
@@ -733,7 +738,12 @@ export const useTimelineMessageFeature = ({
       // of them: its row shows that history, which lists its own receipt, instead of the card too.
       if (kind === 'approval' && historyRecords && historyRecords.length > 0) {
         return (
-          <MessageAside key={eventId} data-message-id={eventId} data-message-item={row.index}>
+          <MessageAside
+            key={eventId}
+            data-message-id={eventId}
+            data-message-item={row.index}
+            messageLayout={messageLayout}
+          >
             <ApprovalHistory records={historyRecords} />
           </MessageAside>
         );
@@ -1011,14 +1021,13 @@ export const useTimelineMessageFeature = ({
             </div>
           </Message>
           {historyRecords && historyRecords.length > 0 && (
-            <MessageAside>
+            <MessageAside messageLayout={messageLayout}>
               <ApprovalHistory records={historyRecords} />
             </MessageAside>
           )}
           {showFailedActions && (
-            // Lined up with the message body it belongs to, past the avatar column; under an own
-            // bubble, which sits on the end side, with the bubble's end.
-            <MessageAside end={bubbles}>
+            // Lined up with the message body it belongs to; under an own bubble, with its end.
+            <MessageAside end={bubbles} messageLayout={messageLayout}>
               <FailedSendActions
                 room={room}
                 event={sendState}
@@ -1098,6 +1107,7 @@ export const useTimelineMessageFeature = ({
           row,
           group: shelf,
           room,
+          messageLayout,
           threadId,
           forkPrefixEventIds: data.forkPrefixEventIds,
           renderedEvents: renderedEventsRef.current,

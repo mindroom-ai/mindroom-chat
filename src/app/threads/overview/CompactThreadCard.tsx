@@ -38,6 +38,7 @@ export type CompactThreadCardProps = {
   otherMatchingParticipants?: string[];
   onClick: (threadRootId: string, summaryText?: string) => void;
   onOpenBeside?: () => void;
+  pinned?: boolean;
   /**
    * Shown in the card under the thread's summary, with controls of its own, such as a call's row:
    * the card then holds the button that opens the thread, beside it.
@@ -117,6 +118,7 @@ function CompactThreadCardBase({
   viewModel,
   onClick,
   onOpenBeside,
+  pinned,
   attachment,
   badges,
   roomName,
@@ -136,6 +138,7 @@ function CompactThreadCardBase({
     titleText,
     displayTitleText,
     previewText,
+    isPlainHookAlert,
     messageCount,
     messageCountLabel,
     messageCountText,
@@ -218,6 +221,7 @@ function CompactThreadCardBase({
   // dot, so no card reserves a leading gutter that most of them never use.
   const cardClassName = [
     css.Card,
+    isPlainHookAlert && !pinned && !attachment && css.AlertCard,
     isResolved && css.CardResolved,
     snoozedText && css.CardSnoozed,
     restingLater && css.CardLater,
@@ -339,6 +343,7 @@ function CompactThreadCardBase({
               key={tagName}
               name={tagName}
               label={highlightMatchText(tagName, terms)}
+              variant="card"
             />
           ))}
           {tags.length > maxTags && (

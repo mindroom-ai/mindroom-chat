@@ -577,6 +577,21 @@ test('groups adjacent matches, but keeps singletons and reveals a linked member'
     await anchor.press('Shift+F10');
     await expect(page.getByRole('menu')).toHaveCount(0);
     await shot(page, 'plugin-group');
+
+    const viewport = page.viewportSize()!;
+    await anchor.blur();
+    await page.mouse.move(0, 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const phoneBody = anchor.locator('[data-reading-body]');
+    await expect(phoneBody).toBeVisible();
+    await expect(phoneBody.locator('time')).toHaveCount(0);
+    await anchor.focus();
+    await expect(phoneBody.locator('time')).toBeVisible();
+    await expect(anchor.locator('[data-message-toolbar]')).toHaveCount(0);
+    await anchor.press('Shift+F10');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await page.setViewportSize(viewport);
+
     await navigateInPage(
       page,
       `/home/${encodeURIComponent(roomId)}/${encodeURIComponent(tail)}/?threadId=${encodeURIComponent(rootId)}`

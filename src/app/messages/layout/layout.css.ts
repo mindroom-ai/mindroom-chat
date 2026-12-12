@@ -81,6 +81,26 @@ export const LayoutContent = style({
   flexBasis: 0,
 });
 
+/** On a phone the body takes both columns. Follow-ups start directly in that full-width track. */
+export const ReadingLayout = style({
+  selectors: {
+    '&&': {
+      display: 'grid',
+      gridTemplateColumns: `${toRem(MESSAGE_AVATAR_WIDTH_PX)} minmax(0, 1fr)`,
+      alignItems: 'center',
+      rowGap: config.space.S200,
+    },
+  },
+});
+
+export const ReadingContent = style({ display: 'contents' });
+export const ModernBody = style({
+  display: 'contents',
+  selectors: {
+    [`${ReadingLayout} &`]: { display: 'block', gridColumn: '1 / -1', minInlineSize: 0 },
+  },
+});
+
 // The foldable body of a message row: the wrapper the timeline marks with `data-message-fold`.
 globalStyle('[data-message-fold]', {
   display: 'flex',

@@ -12,6 +12,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
+import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
+import { HOOK_SOURCE_KEY } from '../../matrix/protocol/todoPoke';
+import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import { useCompactThreadCardViewModels } from './compactThreadCardViewModel';
 
 const state = vi.hoisted(() => ({
@@ -117,6 +120,61 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+it('only compacts a positively identified hook root until its first reply or enrichment', () => {
+  const unanswered = record('$a', 0);
+  unanswered.presentation.latestReplyPreviewText = undefined;
+  unanswered.presentation.replyParticipantIds = [];
+  const neighbor = record('$b');
+  let root: MatrixEvent | undefined;
+  vi.spyOn(room, 'findEventById').mockImplementation((id) => (id === '$a' ? root : undefined));
+  const harness = mount(room, [unanswered, neighbor]);
+  const ordinary = harness.models;
+  const updateRoot = (markers: Record<string, unknown>) => {
+    root = new MatrixEvent({
+      room_id: room.roomId,
+      event_id: '$a',
+      origin_server_ts: 1000,
+      sender: '@alice:server',
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'A check completed', ...markers },
+    });
+    harness.update([unanswered, neighbor]);
+  };
+  expect(ordinary[0]?.isPlainHookAlert).toBeUndefined();
+  updateRoot({});
+  expect(harness.models[0]).toBe(ordinary[0]);
+  updateRoot({ [SOURCE_KIND_KEY]: 'scheduled', [HOOK_SOURCE_KEY]: 'monitor' });
+  expect(harness.models[0]).toBe(ordinary[0]);
+  updateRoot({ [SOURCE_KIND_KEY]: 'hook', [HOOK_SOURCE_KEY]: true });
+  expect(harness.models[0]).toBe(ordinary[0]);
+  updateRoot({
+    [SOURCE_KIND_KEY]: 'hook',
+    [HOOK_SOURCE_KEY]: 'comment',
+    [ORIGINAL_SENDER_KEY]: { name: 'Taylor' },
+  });
+  expect(harness.models[0]).toBe(ordinary[0]);
+  updateRoot({ [SOURCE_KIND_KEY]: 'hook', [HOOK_SOURCE_KEY]: 'monitor' });
+  const plain = harness.models;
+  expect(plain[0]?.isPlainHookAlert).toBe(true);
+  expect(plain[1]).toBe(ordinary[1]);
+  harness.update([unanswered, neighbor]);
+  expect(harness.models).toBe(plain);
+
+  const enriched = [
+    { ...unanswered, status: { ...unanswered.status, replyCount: 1 } },
+    { ...unanswered, status: { ...unanswered.status, scheduledTaskCount: 1 } },
+    { ...unanswered, status: { ...unanswered.status, tags: ['review'] } },
+    { ...unanswered, presentation: { ...unanswered.presentation, summaryText: 'Check report' } },
+    record('$a', 1),
+  ];
+  enriched.forEach((value) => {
+    harness.update([value, neighbor]);
+    expect(harness.models[0]?.isPlainHookAlert).toBeUndefined();
+    expect(harness.models[1]).toBe(ordinary[1]);
+  });
+  harness.unmount();
 });
 
 describe('compact card formatting work', () => {

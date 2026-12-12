@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import { MOBILE_MAX_WIDTH, TABLET_MAX_WIDTH } from '../screenBreakpoints';
 
 /** Layout classes the app switches between; the values are what tests and logs see. */
 export type ScreenSize = 'Desktop' | 'Mobile' | 'Tablet';
@@ -11,10 +12,7 @@ export const ScreenSize: Readonly<Record<ScreenSize, ScreenSize>> = {
   Tablet: 'Tablet',
 };
 
-const MOBILE_MAX_WIDTH = 750;
-const TABLET_MAX_WIDTH = 1124;
-
-/** Mobile up to 750px wide, Tablet up to 1124px, Desktop beyond. */
+/** Classifies the viewport at the shared layout breakpoints. */
 export const getScreenSize = (width: number): ScreenSize => {
   if (width > TABLET_MAX_WIDTH) return ScreenSize.Desktop;
   if (width > MOBILE_MAX_WIDTH) return ScreenSize.Tablet;
