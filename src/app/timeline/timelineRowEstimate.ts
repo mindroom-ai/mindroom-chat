@@ -53,14 +53,26 @@ import {
   MINDROOM_TOOL_REF_TEXT_REG as TOOL_REF_TEXT,
 } from '../messages/html/blocks';
 import { getTextMessagePreviewUrls, hasMessageBodyUrlHint } from '../messages/content/bodyUrls';
+import { MESSAGE_AVATAR_WIDTH_PX, MESSAGE_LAYOUT_GAP_PX } from '../messages/layout/config';
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
 import { genuineReplyEventId, startsAuthorGroup } from './timelineRowFold';
 
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
- * SenderLine 22/44 px, ModelBadge 94/114 px, CodeBlock 16-line collapse, ScrollableTable, folds). */
-const COL = { wrap: 48, minWrap: 24, chromePx: 80, charPx: 8, fold: 9, gap: 0.4 } as const;
+ * SenderLine 22/44 px, ModelBadge 94/114 px, ReadingLayout stacked header 64/68 px,
+ * CodeBlock 16-line collapse, ScrollableTable, folds). */
+const COLUMN_CHROME_PX = 80;
+const COL = {
+  wrap: 48,
+  minWrap: 24,
+  chromePx: COLUMN_CHROME_PX,
+  // ReadingLayout's body spans the avatar column and its gap.
+  readingChromePx: COLUMN_CHROME_PX - (MESSAGE_AVATAR_WIDTH_PX + MESSAGE_LAYOUT_GAP_PX),
+  charPx: 8,
+  fold: 9,
+  gap: 0.4,
+} as const;
 const LINE_PX = 22;
 const MAX_LINES = 240;
 const BODY_SCAN_CHARS = 16_384;
@@ -73,22 +85,31 @@ export const DAY_DIVIDER_ESTIMATE_PX = 34;
 const EXTRA = { state: 28, badge: 31, file: 56, media: 240 } as const;
 const PTR = {
   header: { fine: 38, coarse: 60 },
+  // MessageBase's 16 px top margin, the 40/44 px header row, and the 8 px ReadingLayout row gap.
+  readingHeader: { fine: 64, coarse: 68 },
   authorMin: { fine: 68, coarse: 90 },
   modelMin: { fine: 94, coarse: 114 },
   toolCog: { fine: 26, coarse: 36 },
 } as const;
 
 /** Characters per wrapped line for a timeline scroll container width; falls back to 48. */
-export const columnWrapCharsForWidth = (w: number | undefined): number =>
-  w && w > 0 ? Math.max(COL.minWrap, Math.floor((w - COL.chromePx) / COL.charPx)) : COL.wrap;
+export const columnWrapCharsForWidth = (
+  columnWidth: number | undefined,
+  options?: { readingLayout?: boolean }
+): number => {
+  if (!columnWidth || columnWidth <= 0) return COL.wrap;
+  const chromePx = options?.readingLayout ? COL.readingChromePx : COL.chromePx;
+  return Math.max(COL.minWrap, Math.floor((columnWidth - chromePx) / COL.charPx));
+};
 
 export const resolveTimelineLayoutMetrics = (
   scrollWidth: number | undefined,
-  phone: boolean
+  phone: boolean,
+  options?: { readingLayout?: boolean }
 ): { coarsePointer: boolean; wrapChars: number } => ({
   coarsePointer:
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches),
-  wrapChars: columnWrapCharsForWidth(scrollWidth || (phone ? 390 : 960)),
+  wrapChars: columnWrapCharsForWidth(scrollWidth || (phone ? 390 : 960), options),
 });
 
 const NO_PREVIEWS: readonly [] = [];
@@ -272,6 +293,7 @@ const estimateToolWorkPx = (
 
 export type MessageRowEstimateOptions = {
   compact: boolean;
+  readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
   showToolCalls?: boolean;
@@ -514,6 +536,8 @@ export const estimateThreadRowHeight = (
   if (opts.compact || entry.isSummaryMarker || (!startsAuthorGroup(above, event) && !entry.ownRun))
     return bodyPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
+  // The full-width body sits below the header; the inline model badge doesn't add height.
+  if (opts.readingLayout) return bodyPx + PTR.readingHeader[ptr] + dayPx;
   const minPx = (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr];
   return Math.max(minPx, bodyPx + PTR.header[ptr]) + dayPx;
 };
