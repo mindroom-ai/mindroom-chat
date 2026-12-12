@@ -295,13 +295,16 @@ test('the thread minimap scrubs to one stop for a complete attachment send', asy
   const rail = page.getByTestId('timeline-minimap').getByRole('slider');
   // Root, existing reply, grouped send, then six later replies that fill the viewport.
   await expect(rail).toHaveAttribute('aria-valuemax', '8');
-  const box = (await rail.boundingBox())!;
-  const x = box.x + box.width / 2;
-  await page.mouse.move(x, box.y + box.height - 1);
+  // Selection can move the rail. Read the rendered stripe's position before each move.
+  const moveToStripe = async (index: number) => {
+    const box = (await rail.locator('[data-minimap-strip]').nth(index).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  await moveToStripe(7);
   await page.mouse.down();
   try {
     await expect(anchor.getByText(caption, { exact: true })).not.toBeInViewport();
-    await page.mouse.move(x, box.y + (2 / 8) * box.height);
+    await moveToStripe(2);
     await expect(rail).toHaveAttribute('aria-valuetext', caption);
     await expect(anchor.getByText(caption, { exact: true })).toBeInViewport();
     await expect(rowOf(page, captionEvent.event_id)).toHaveCount(0);
