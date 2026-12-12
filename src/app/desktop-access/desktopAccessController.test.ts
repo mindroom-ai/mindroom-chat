@@ -452,6 +452,7 @@ describe('pairAgentOnThisMac', () => {
       mockMx,
       ELIGIBLE_OFFER.controller,
       expect.objectContaining({
+        agentName: 'general',
         multiComputer: true,
         label: 'Studio Mac',
         hostname: 'studio.local',
@@ -498,6 +499,7 @@ describe('pairAgentOnThisMac', () => {
       mockMx,
       ELIGIBLE_OFFER.controller,
       {
+        agentName: 'general',
         token: 'pair-token-xyz',
         verification: 'ABCD1234EFGH5678',
         deviceId: 'HELPER_DEV',
@@ -993,12 +995,13 @@ describe('disconnectAgentFromThisMac', () => {
     const mock = createMockBridge(makeSnapshot());
     olmMocks.disconnectAgentPairing.mockRejectedValue(new Error('Agent offline'));
 
-    await disconnectAgentFromThisMac(
+    const outcome = await disconnectAgentFromThisMac(
       mockMx,
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       '@mindroom_general:example.org',
       'general'
     );
+    expect(outcome).toBe('local-only');
 
     expect(mock.desktopAccess.removeController).toHaveBeenCalledWith(
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
@@ -1035,7 +1038,7 @@ describe('disconnectAgentFromThisMac', () => {
       computers: [remoteTarget, localTarget],
     });
 
-    await disconnect();
+    await expect(disconnect()).resolves.toBe('disconnected');
 
     expect(desktopAccess.status).toHaveBeenCalledBefore(vi.mocked(desktopAccess.removeController));
     expect(desktopAccess.removeController).toHaveBeenCalledBefore(
@@ -1056,7 +1059,7 @@ describe('disconnectAgentFromThisMac', () => {
     const { desktopAccess } = createMockBridge(makeSnapshot());
     olmMocks.disconnectAgentComputer.mockRejectedValueOnce(new Error('Agent offline'));
 
-    await disconnect(localTarget);
+    await expect(disconnect(localTarget)).resolves.toBe('local-only');
 
     expect(desktopAccess.removeController).toHaveBeenCalledBefore(olmMocks.disconnectAgentComputer);
     expect(olmMocks.disconnectAgentComputer).toHaveBeenCalledExactlyOnceWith(
@@ -1080,7 +1083,7 @@ describe('disconnectAgentFromThisMac', () => {
       createMockBridge(makeSnapshot());
       olmMocks.listAgentPairedComputers.mockResolvedValueOnce(reply);
 
-      await disconnect();
+      await expect(disconnect()).resolves.toBe(reply.ok ? 'disconnected' : 'local-only');
 
       expect(olmMocks.disconnectAgentComputer).not.toHaveBeenCalled();
       expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
@@ -1091,7 +1094,7 @@ describe('disconnectAgentFromThisMac', () => {
     createMockBridge(makeSnapshot());
     olmMocks.agentSupportsMultipleComputers.mockReturnValue(true);
 
-    await disconnect();
+    await expect(disconnect()).resolves.toBe('local-only');
 
     expect(olmMocks.listAgentPairedComputers).toHaveBeenCalledTimes(1);
     expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
@@ -1128,7 +1131,7 @@ describe('disconnectAgentFromThisMac', () => {
     );
     expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
 
-    await renameAgentComputerPairing(mockMx, agentId, 'general', remoteTarget, '   ');
+    await renameAgentComputerPairing(mockMx, agentId, 'general', remoteTarget, null);
     expect(olmMocks.renameAgentComputer).toHaveBeenCalledExactlyOnceWith(
       mockMx,
       agentId,

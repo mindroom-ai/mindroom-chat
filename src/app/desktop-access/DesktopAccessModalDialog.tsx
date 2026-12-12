@@ -35,6 +35,7 @@ import {
 } from './desktopAccessController';
 import {
   controllerNeedsReconnectForFullAccess,
+  desktopDisconnectCleanupWarning,
   extractAgentName,
   findPairedController,
   resolveMemberDisplayName,
@@ -323,24 +324,21 @@ export function DesktopAccessModal({
 
   const disconnectLocal = () => {
     if (!activeAgent || !pairedController || !rosterAgentName) return;
-    void runMutation(
-      'disconnect',
-      () =>
-        disconnectAgentFromThisMac(
-          mx,
-          pairedController.controller_key,
-          activeAgent.userId,
-          rosterAgentName,
-          localComputer
-        ),
-      () => {
-        setJustPaired(false);
-        refreshRoster();
-      }
-    );
+    void runMutation('disconnect', async () => {
+      const outcome = await disconnectAgentFromThisMac(
+        mx,
+        pairedController.controller_key,
+        activeAgent.userId,
+        rosterAgentName,
+        localComputer
+      );
+      setJustPaired(false);
+      refreshRoster();
+      if (outcome === 'local-only') setError(desktopDisconnectCleanupWarning(dt));
+    });
   };
 
-  const renderRoster = (relayBusy = false) =>
+  const renderRoster = (relayBusy = false, onForgotten?: (deviceId: string) => void) =>
     activeAgent &&
     rosterAgentName &&
     computers && (
@@ -348,6 +346,7 @@ export function DesktopAccessModal({
         key={activeAgent.userId}
         computers={computers}
         localDeviceId={localDeviceId}
+        hasLocalController={Boolean(pairedController)}
         disabled={busy || relayBusy}
         onRename={(computer, label) =>
           runMutation(
@@ -363,7 +362,10 @@ export function DesktopAccessModal({
             void runMutation(
               'roster',
               () => forgetRemoteAgentComputer(mx, activeAgent.userId, rosterAgentName, computer),
-              refreshRoster
+              () => {
+                refreshRoster();
+                onForgotten?.(computer.device_id);
+              }
             );
         }}
       />
@@ -529,7 +531,8 @@ export function DesktopAccessModal({
         busy={busy}
         progressText={progressText}
         error={error}
-        roster={hasOtherComputer && renderRoster()}
+        roster={computers?.length ? renderRoster() : undefined}
+        hasOtherComputer={hasOtherComputer}
         onPair={() => void runPair('full')}
         onLimits={openLimits}
         onClose={handleClose}

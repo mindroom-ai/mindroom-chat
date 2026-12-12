@@ -1121,9 +1121,11 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Pairing this Mac adds it alongside the computers already paired. They stay connected.",
+        "cleanupUnconfirmed": "Access to this Mac was removed, but the agent did not confirm removal from its paired list.",
         "empty": "No paired computers listed.",
         "forget": "Forget",
         "forgetHint": "Forgetting a computer removes it from this agent’s paired list without changing settings on that computer.",
+        "invalidName": "Use printable characters only (up to 128 characters).",
         "name": "Computer name",
         "pairAnother": "Pair another Mac",
         "rename": "Rename",

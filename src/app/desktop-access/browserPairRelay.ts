@@ -33,7 +33,7 @@ import {
 const MAC_ANSWER_TIMEOUT_MS = 10 * 60_000;
 
 export type RelayPairState =
-  | { phase: 'requesting_offer' | 'confirming' | 'paired' }
+  | { phase: 'requesting_offer' | 'confirming' }
   /** `sasCode`: the six digits the Mac shows too. */
   | { phase: 'awaiting_mac'; sasCode: string };
 
@@ -114,7 +114,7 @@ export const relayPairToMac = async (
   agentName: string,
   onState?: (state: RelayPairState) => void,
   signal?: AbortSignal
-): Promise<{ deviceId: string; deviceEd25519: string }> => {
+): Promise<{ deviceId: string; deviceEd25519: string; multiComputer: boolean }> => {
   const ownership = await requireOwnedAgent(mx, agentUserId, { forceRefresh: true, signal });
   const { userId, deviceId: ownDeviceId, name } = await thisDevice(mx);
   const mac: OlmTarget = { userId, deviceId: targetMacDevice.device_id };
@@ -161,6 +161,7 @@ export const relayPairToMac = async (
   if (!result.ok) throw new Error(result.error);
   onState?.({ phase: 'confirming' });
   const claimed = {
+    agentName: offer.agent_name,
     token: offer.code,
     verification: result.verification,
     deviceId: result.device_id,
@@ -181,6 +182,9 @@ export const relayPairToMac = async (
     ...(confirmed.ok ? {} : { error: confirmed.error }),
   });
   if (!confirmed.ok) throw new Error(confirmed.error);
-  onState?.({ phase: 'paired' });
-  return { deviceId: result.device_id, deviceEd25519: result.device_ed25519 };
+  return {
+    deviceId: claimed.deviceId,
+    deviceEd25519: claimed.deviceEd25519,
+    multiComputer: claimed.multiComputer,
+  };
 };

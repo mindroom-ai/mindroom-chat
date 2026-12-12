@@ -27,7 +27,8 @@ import type {
   MacDeviceEntry,
 } from './desktopPairingProtocol';
 import type { listAgentPairedComputers } from './desktopOlmTransport';
-import type { RelayPairState } from './browserPairRelay';
+import type { relayPairToMac } from './browserPairRelay';
+import type { disconnectAgentFromThisMac } from './desktopAccessController';
 import type { IncomingPairInvite } from './macPairInvite';
 
 const mocks = vi.hoisted(() => ({
@@ -35,12 +36,12 @@ const mocks = vi.hoisted(() => ({
   shellListeners: new Set<(event: DesktopShellEvent) => void>(),
   mx: undefined as unknown as MatrixClient,
   pairAgentOnThisMac: vi.fn(),
-  disconnectAgentFromThisMac: vi.fn(),
+  disconnectAgentFromThisMac: vi.fn<typeof disconnectAgentFromThisMac>(),
   listAgentPairedComputers: vi.fn<typeof listAgentPairedComputers>(),
   forgetRemoteAgentComputer: vi.fn(),
   renameAgentComputerPairing: vi.fn(),
   macDevices: [] as MacDeviceEntry[],
-  relayPairToMac: vi.fn(),
+  relayPairToMac: vi.fn<typeof relayPairToMac>(),
   approveIncomingPairInvite: vi.fn(),
   declineIncomingPairInvite: vi.fn(),
   downloadUrl: 'https://github.com/mindroom-ai/mindroom-chat/releases',
@@ -946,7 +947,7 @@ describe('DesktopAccessModal', () => {
       publishSnapshot(full);
       return { ok: true, value: full };
     });
-    mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
+    mocks.disconnectAgentFromThisMac.mockResolvedValueOnce('disconnected');
     mocks.mx = makeRoomClient([]);
 
     const store = createStore();
@@ -1104,19 +1105,12 @@ describe('DesktopAccessModal', () => {
 
     let finishRelay!: () => void;
     mocks.relayPairToMac.mockImplementation(
-      async (
-        _mx: MatrixClient,
-        _mac: MacDeviceEntry,
-        _agentUserId: string,
-        _agentName: string,
-        onState?: (state: RelayPairState) => void
-      ) => {
+      async (_mx, _mac, _agentUserId, _agentName, onState) => {
         onState?.({ phase: 'awaiting_mac', sasCode: '482913' });
         await new Promise<void>((resolve) => {
           finishRelay = resolve;
         });
-        onState?.({ phase: 'paired' });
-        return { deviceId: 'HELPER1', deviceEd25519: 'ED1' };
+        return { deviceId: 'HELPER1', deviceEd25519: 'ED1', multiComputer: false };
       }
     );
 
@@ -1373,7 +1367,7 @@ describe('DesktopAccessModal', () => {
       ],
     });
     makeDesktopAccessMock(paired);
-    mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
+    mocks.disconnectAgentFromThisMac.mockResolvedValueOnce('disconnected');
     mocks.mx = makeRoomClient([]);
 
     const store = createStore();
@@ -1723,24 +1717,15 @@ describe('DesktopAccessModal ownership', () => {
         makeDesktopAccessMock(makeSnapshot());
       } else {
         mocks.macDevices = [{ device_id: 'MAC1', label: 'Test Mac', updated_at: 1000 }];
-        mocks.relayPairToMac.mockImplementation(
-          async (
-            _mx: MatrixClient,
-            _mac: MacDeviceEntry,
-            _id: string,
-            _name: string,
-            onState: (state: RelayPairState) => void,
-            signal: AbortSignal
-          ) => {
-            relaySignal = signal;
-            onState({ phase: 'awaiting_mac', sasCode: '123456' });
-            await new Promise<void>((resolve) => {
-              finishRelay = resolve;
-              signal.addEventListener('abort', () => resolve(), { once: true });
-            });
-            if (!signal.aborted) onState({ phase: 'paired' });
-          }
-        );
+        mocks.relayPairToMac.mockImplementation(async (_mx, _mac, _id, _name, onState, signal) => {
+          relaySignal = signal;
+          onState?.({ phase: 'awaiting_mac', sasCode: '123456' });
+          await new Promise<void>((resolve) => {
+            finishRelay = resolve;
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { deviceId: 'HELPER1', deviceEd25519: 'ED1', multiComputer: false };
+        });
       }
       openHosted(() => hostedListing());
       await act(() => vi.advanceTimersByTimeAsync(0));
@@ -2027,7 +2012,7 @@ describe('DesktopAccessModal ownership', () => {
       };
       const snapshot = makeSnapshot({ controllers: [controller], userId: viewerUserId });
       const access = makeDesktopAccessMock(snapshot);
-      mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
+      mocks.disconnectAgentFromThisMac.mockResolvedValueOnce('disconnected');
       listing = () =>
         Response.json({ connections: [{ namespace: 'ab12cd34', client_name: 'Studio Mac' }] });
       open();
@@ -2307,9 +2292,10 @@ describe('paired computers in the Desktop Access modal', () => {
       .mockResolvedValueOnce(roster(local, cleared, spare))
       .mockResolvedValueOnce(roster(local, cleared))
       .mockResolvedValueOnce(roster(cleared));
-    mocks.disconnectAgentFromThisMac.mockImplementationOnce(async () =>
-      publishSnapshot(makeSnapshot())
-    );
+    mocks.disconnectAgentFromThisMac.mockImplementationOnce(async () => {
+      publishSnapshot(makeSnapshot());
+      return 'disconnected';
+    });
     open();
 
     const region = await findRoster();
@@ -2321,8 +2307,17 @@ describe('paired computers in the Desktop Access modal', () => {
     fireEvent.click(renameTravel());
     const input = screen.getByRole('textbox', { name: 'Computer name' });
     expect(input).toHaveProperty('value', 'Travel Mac');
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.change(input, { target: { value: '👩‍💻 Work Mac' } });
+    expect(within(region).getByRole('alert').textContent).toContain('Use printable characters');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(save).toHaveProperty('disabled', true);
+    fireEvent.submit(save.closest('form')!);
+    expect(mocks.renameAgentComputerPairing).not.toHaveBeenCalled();
+
     fireEvent.change(input, { target: { value: '  ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(within(region).queryByRole('alert')).toBeNull();
+    fireEvent.click(save);
     await waitFor(() => expect(screen.queryByText('Travel Mac')).toBeNull());
     expect(mocks.renameAgentComputerPairing).toHaveBeenCalledExactlyOnceWith(
       mocks.mx,
@@ -2355,6 +2350,67 @@ describe('paired computers in the Desktop Access modal', () => {
       local
     );
     expect(within(await findRoster()).getByText('travel.local')).toBeTruthy();
+  });
+
+  it('lets This Mac finish forgetting its only row after local revocation without an agent reply', async () => {
+    makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce(roster(local))
+      .mockResolvedValueOnce(roster(local))
+      .mockResolvedValueOnce(roster());
+    mocks.disconnectAgentFromThisMac.mockImplementationOnce(async () => {
+      publishSnapshot(makeSnapshot());
+      return 'local-only';
+    });
+    open();
+
+    fireEvent.click(within(await findRoster()).getByRole('button', { name: 'Disconnect' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Access to this Mac was removed, but the agent did not confirm removal from its paired list.'
+    );
+    const region = await findRoster();
+    expect(within(region).getByText('This Mac')).toBeTruthy();
+    expect(screen.queryByText(/Pairing this Mac adds it alongside/)).toBeNull();
+    const forget = within(region).getByRole('button', { name: 'Forget' });
+    fireEvent.click(forget);
+
+    await waitFor(() => expect(screen.queryByText('Paired computers')).toBeNull());
+    expect(mocks.disconnectAgentFromThisMac).toHaveBeenCalledOnce();
+    expect(mocks.forgetRemoteAgentComputer).toHaveBeenCalledExactlyOnceWith(
+      mocks.mx,
+      agent.userId,
+      'code',
+      local
+    );
+  });
+
+  it('clears browser pairing success only when forgetting the helper that just paired', async () => {
+    mocks.macDevices = [{ device_id: 'CHAT_MAC', label: 'Studio', updated_at: 1 }];
+    mocks.relayPairToMac.mockResolvedValueOnce({
+      deviceId: local.device_id,
+      deviceEd25519: 'helper-signing-key',
+      multiComputer: true,
+    });
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce(roster(travel))
+      .mockResolvedValueOnce(roster(travel, local))
+      .mockResolvedValueOnce(roster(local))
+      .mockResolvedValueOnce(roster());
+    open();
+    await findRoster();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Studio' }));
+    const heading = 'code is now paired with Studio.';
+    expect(await screen.findByText(heading)).toBeTruthy();
+    expect(await within(await findRoster()).findByText('Studio')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Forget', description: /^Travel Mac / }));
+    await waitFor(() => expect(screen.queryByText('Travel Mac')).toBeNull());
+    expect(screen.getByText(heading)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Forget', description: /^Studio / }));
+    await waitFor(() => expect(screen.queryByText('Paired computers')).toBeNull());
+    expect(screen.queryByText(heading)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   });
 
   it('lets a browser without a registered Mac forget a remote pairing', async () => {

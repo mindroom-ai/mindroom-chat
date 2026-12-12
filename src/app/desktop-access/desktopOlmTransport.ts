@@ -29,6 +29,7 @@ import {
   DESKTOP_SETUP_REQUEST_EVENT,
   createPairingNonce,
   desktopPairingMetadata,
+  normalizeDesktopComputerLabel,
   parseDesktopComputersResult,
   parseDesktopDeviceUpdateConfirmed,
   parseDesktopDisconnectConfirmed,
@@ -45,11 +46,13 @@ import {
 } from './desktopPairingProtocol';
 
 const REPLY_TIMEOUT_MS = 30_000;
+const DEFAULT_LABEL_ROSTER_TIMEOUT_MS = 3_000;
 
 /** A device to reach: its owner and ID, and its signing key when the caller pinned one. */
 export type OlmTarget = { userId: string; deviceId: string; ed25519?: string };
 export type AgentSetupOfferResult = { offer: DesktopSetupOffer; controller: PinnedDevice };
 export type ClaimedHelperDevice = {
+  agentName: string;
   token: string;
   verification: string;
   deviceId: string;
@@ -300,6 +303,28 @@ export const confirmAgentPairing = async (
     deviceId: controller.device_id,
     ed25519: controller.ed25519,
   };
+  const metadata = desktopPairingMetadata(claimed);
+  if (claimed.multiComputer && metadata.label !== undefined) {
+    // The backend prefers incoming labels. Supply a default only for a known new computer,
+    // so an existing custom label (including a cleared label) survives a new confirmation.
+    const roster = await listAgentPairedComputers(
+      mx,
+      controller.user_id,
+      claimed.agentName,
+      signal,
+      DEFAULT_LABEL_ROSTER_TIMEOUT_MS
+    ).catch(() => null);
+    signal?.throwIfAborted();
+    if (
+      !roster?.ok ||
+      roster.computers.some(
+        ({ device_id, device_user_id }) =>
+          device_id === claimed.deviceId && device_user_id === mx.getUserId()
+      )
+    ) {
+      delete metadata.label;
+    }
+  }
   const content = {
     v: 1,
     nonce: createPairingNonce(),
@@ -308,7 +333,7 @@ export const confirmAgentPairing = async (
     device_id: claimed.deviceId,
     device_ed25519: claimed.deviceEd25519,
     ...(claimed.multiComputer === true ? { multi_computer: true } : {}),
-    ...desktopPairingMetadata(claimed),
+    ...metadata,
   };
   const { reply } = await exchangeOverOlm(
     mx,
@@ -437,18 +462,21 @@ export const disconnectAgentComputer = (
     timeoutMs
   );
 
-export const renameAgentComputer = (
+export const renameAgentComputer = async (
   mx: MatrixClient,
   agentUserId: string,
   agentName: string,
   { device_id, pairing_ref }: DesktopComputerTarget,
   label: string | null,
   signal?: AbortSignal
-): Promise<DesktopDeviceUpdateConfirmed> =>
-  askRoster(
+): Promise<DesktopDeviceUpdateConfirmed> => {
+  const normalized = normalizeDesktopComputerLabel(label);
+  if (normalized === undefined) throw new Error('Computer name must be short, printable text.');
+  return askRoster(
     mx,
     agentUserId,
     rosterEvents.rename,
-    { v: 1, agent_name: agentName, device_id, pairing_ref, label },
+    { v: 1, agent_name: agentName, device_id, pairing_ref, label: normalized },
     signal
   );
+};

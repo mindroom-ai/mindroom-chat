@@ -1121,9 +1121,11 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Dieser Mac kommt zu den bereits gekoppelten Computern hinzu. Diese bleiben verbunden.",
+        "cleanupUnconfirmed": "Der Zugriff auf diesen Mac wurde entzogen, aber der Agent hat nicht bestätigt, dass er ihn aus seiner Liste gekoppelter Computer entfernt hat.",
         "empty": "Keine gekoppelten Computer in der Liste.",
         "forget": "Entfernen",
         "forgetHint": "Der Computer wird aus der Kopplungsliste dieses Agenten entfernt. Seine Einstellungen bleiben unverändert.",
+        "invalidName": "Verwende nur druckbare Zeichen (bis zu 128 Zeichen).",
         "name": "Computername",
         "pairAnother": "Weiteren Mac koppeln",
         "rename": "Umbenennen",

@@ -1121,9 +1121,11 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Deze Mac wordt toegevoegd aan de bestaande gekoppelde computers. Die blijven verbonden.",
+        "cleanupUnconfirmed": "Toegang tot deze Mac is ingetrokken, maar de agent heeft niet bevestigd dat deze uit de lijst met gekoppelde computers is verwijderd.",
         "empty": "Geen gekoppelde computers in de lijst.",
         "forget": "Vergeten",
         "forgetHint": "Een computer vergeten verwijdert deze uit de lijst van deze agent zonder de instellingen op die computer te wijzigen.",
+        "invalidName": "Gebruik alleen afdrukbare tekens (maximaal 128).",
         "name": "Computernaam",
         "pairAnother": "Een andere Mac koppelen",
         "rename": "Naam wijzigen",

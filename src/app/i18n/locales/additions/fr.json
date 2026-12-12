@@ -1141,9 +1141,11 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Ce Mac s’ajoute aux ordinateurs déjà associés. Ils restent connectés.",
+        "cleanupUnconfirmed": "L’accès à ce Mac a été révoqué, mais l’agent n’a pas confirmé son retrait de la liste des ordinateurs associés.",
         "empty": "Aucun ordinateur associé dans la liste.",
         "forget": "Oublier",
         "forgetHint": "Oublier un ordinateur le retire de la liste de cet agent sans modifier ses réglages.",
+        "invalidName": "Utilisez uniquement des caractères imprimables (128 au maximum).",
         "name": "Nom de l’ordinateur",
         "pairAnother": "Associer un autre Mac",
         "rename": "Renommer",

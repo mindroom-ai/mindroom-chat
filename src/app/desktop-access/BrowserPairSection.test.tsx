@@ -25,8 +25,7 @@ it('pauses roster management during relay, refreshes it on success and can pair 
   mocks.relay.mockImplementationOnce(async (_mx, _device, _id, _name, onState) => {
     onState?.({ phase: 'awaiting_mac', sasCode: '765432' });
     await pending;
-    onState?.({ phase: 'paired' });
-    return { deviceId: 'HELPER_STUDIO', deviceEd25519: 'key' };
+    return { deviceId: 'HELPER_STUDIO', deviceEd25519: 'key', multiComputer: true };
   });
   const onPaired = vi.fn();
   render(
@@ -55,4 +54,27 @@ it('pauses roster management during relay, refreshes it on success and can pair 
   fireEvent.click(screen.getByRole('button', { name: 'Pair another Mac' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Travel Mac' }));
   expect(screen.getByRole('button', { name: 'Send to Travel Mac' })).toBeTruthy();
+});
+
+it('offers only Done after a legacy relay even when another Mac is registered', async () => {
+  mocks.relay.mockResolvedValueOnce({
+    deviceId: 'HELPER_STUDIO',
+    deviceEd25519: 'key',
+    multiComputer: false,
+  });
+  const onClose = vi.fn();
+  render(
+    <BrowserPairSection
+      mx={{} as MatrixClient}
+      agent={{ userId: '@mindroom_code:example.org', agentName: 'code', displayName: 'Code' }}
+      onClose={onClose}
+      onRelayTargetChange={vi.fn()}
+    />
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Send to Studio Mac' }));
+  const done = await screen.findByRole('button', { name: 'Done' });
+  expect(screen.queryByRole('button', { name: 'Pair another Mac' })).toBeNull();
+  fireEvent.click(done);
+  expect(onClose).toHaveBeenCalledOnce();
 });

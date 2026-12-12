@@ -19,6 +19,8 @@ import type {
 } from '../lib/desktopBridge';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import {
+  DESKTOP_COMPUTERS_REQUEST_EVENT,
+  DESKTOP_COMPUTERS_RESULT_EVENT,
   DESKTOP_MAC_DEVICES_ACCOUNT_DATA,
   DESKTOP_PAIRING_CONFIRMED_EVENT,
   DESKTOP_PAIRING_CONFIRM_EVENT,
@@ -621,7 +623,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       }
       const store = createStore();
 
-      // Agent responds to setup_request.v1 and pairing_confirm.v1 over Olm.
+      // The agent answers a roster probe before Chat supplies a default label.
       agent.mx.on(ClientEvent.ReceivedToDeviceMessage, (payload: ReceivedToDeviceMessage) => {
         const { message } = payload;
         if (message.type === DESKTOP_SETUP_REQUEST_EVENT) {
@@ -652,6 +654,41 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
               senderVerified: false,
             },
           });
+        } else if (message.type === DESKTOP_COMPUTERS_REQUEST_EVENT) {
+          expect(exhausted).toBe(false);
+          browser.emitToDevice({
+            message: {
+              type: DESKTOP_COMPUTERS_RESULT_EVENT,
+              sender: agentDevice.userId,
+              content: {
+                v: 1,
+                nonce: message.content.nonce,
+                agent_name: agentName,
+                ok: true,
+                multi_computer: true,
+                computers: partial
+                  ? [
+                      {
+                        device_id: 'HELPER_DEV',
+                        device_user_id: macDevice.userId,
+                        pairing_ref: 'existing-studio',
+                        paired_at_ms: 1,
+                        updated_at_ms: 2,
+                        label: 'Renamed Studio',
+                        hostname: 'studio.local',
+                        platform: 'darwin',
+                      },
+                    ]
+                  : [],
+              },
+            },
+            encryptionInfo: {
+              sender: agentDevice.userId,
+              senderDevice: AGENT_DEVICE.deviceId,
+              senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
+              senderVerified: false,
+            },
+          });
         } else if (message.type === DESKTOP_PAIRING_CONFIRM_EVENT) {
           expect(message.content.token).toBe('relay-code-42');
           expect(message.content.device_id).toBe('HELPER_DEV');
@@ -662,10 +699,11 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
           } else {
             expect(message.content).toMatchObject({
               multi_computer: true,
-              label: 'Studio Mac',
               hostname: 'studio.local',
               platform: 'darwin',
             });
+            if (partial) expect(message.content).not.toHaveProperty('label');
+            else expect(message.content).toHaveProperty('label', 'Studio Mac');
           }
           browser.emitToDevice({
             message: {
@@ -731,6 +769,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       expect(relayResult).toMatchObject({
         deviceId: 'HELPER_DEV',
         deviceEd25519: 'ed-helper',
+        multiComputer: !exhausted,
       });
       expect(macSnapshot).toBeDefined();
       if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(hostedAgent ? 4 : 6);
@@ -761,7 +800,6 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         'requesting_offer',
         'awaiting_mac',
         'confirming',
-        'paired',
       ]);
 
       unmount();

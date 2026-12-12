@@ -1141,9 +1141,11 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Este Mac será adicionado aos computadores já emparelhados. Eles permanecerão conectados.",
+        "cleanupUnconfirmed": "O acesso a este Mac foi revogado, mas o agente não confirmou a remoção da sua lista de computadores emparelhados.",
         "empty": "Não há computadores emparelhados na lista.",
         "forget": "Esquecer",
         "forgetHint": "Esquecer um computador remove-o da lista de emparelhamento deste agente sem alterar as configurações desse computador.",
+        "invalidName": "Use apenas caracteres imprimíveis (até 128).",
         "name": "Nome do computador",
         "pairAnother": "Emparelhar outro Mac",
         "rename": "Renomear",

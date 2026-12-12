@@ -1121,9 +1121,11 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Bu Mac, önceden eşleştirilmiş bilgisayarlara eklenir. Diğerlerinin bağlantısı kesilmez.",
+        "cleanupUnconfirmed": "Bu Mac’e erişim kaldırıldı, ancak aracı bu Mac’in eşleştirilmiş bilgisayarlar listesinden çıkarıldığını doğrulamadı.",
         "empty": "Listede eşleştirilmiş bilgisayar yok.",
         "forget": "Unut",
         "forgetHint": "Bir bilgisayarı unutmak, o bilgisayarın ayarlarını değiştirmeden onu bu ajanın eşleştirme listesinden kaldırır.",
+        "invalidName": "Yalnızca yazdırılabilir karakterler kullanın (en fazla 128).",
         "name": "Bilgisayar adı",
         "pairAnother": "Başka bir Mac eşleştir",
         "rename": "Yeniden adlandır",

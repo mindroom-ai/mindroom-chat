@@ -115,7 +115,7 @@ const strings = <K extends string>(
   return found;
 };
 
-export const DESKTOP_COMPUTER_LABEL_LIMIT = 128;
+const DESKTOP_COMPUTER_LABEL_LIMIT = 128;
 const METADATA_KEYS = ['label', 'hostname', 'platform'] as const;
 
 /** Omit unknown metadata and bound values from the OS or the registered Mac picker. */
@@ -140,6 +140,12 @@ const metadataText = (raw: unknown, limit = DESKTOP_COMPUTER_LABEL_LIMIT): strin
   typeof raw === 'string' && [...raw].length <= limit && isPrintable(raw) && raw.trim()
     ? raw.trim()
     : undefined;
+
+/** Prepare an editable label for the wire: blank clears it, undefined means invalid. */
+export const normalizeDesktopComputerLabel = (label: string | null): string | null | undefined => {
+  const value = label?.trim();
+  return value ? metadataText(value) : null;
+};
 
 const parseOptionalMetadata = (content: Fields): OptionalPairingMetadata | null => {
   const result: OptionalPairingMetadata = {};

@@ -14,6 +14,7 @@ import {
   controllerKeyOf,
   createPairingNonce,
   derivePairInviteSas,
+  normalizeDesktopComputerLabel,
   parseDesktopComputersRequest,
   parseDesktopComputersResult,
   parseDesktopDeviceUpdateConfirmed,
@@ -544,5 +545,16 @@ describe('multi-computer pairing wire formats', () => {
     expect(parseDesktopDisconnectConfirmedV2(success)).toBeNull();
     expect(parseDesktopDeviceUpdateConfirmed(failure)).toEqual(failure);
     expect(parseDesktopDeviceUpdateConfirmed({ ...failure, code: false })).toBeNull();
+  });
+
+  it('validates editable labels with the same printable and Unicode length rules as the wire', () => {
+    expect(normalizeDesktopComputerLabel('  ')).toBeNull();
+    expect(normalizeDesktopComputerLabel(null)).toBeNull();
+    expect(normalizeDesktopComputerLabel('👩‍💻 Work Mac')).toBeUndefined();
+    expect(normalizeDesktopComputerLabel('A\u00a0B')).toBeUndefined();
+    expect(normalizeDesktopComputerLabel('😀'.repeat(129))).toBeUndefined();
+    const label = '😀'.repeat(128);
+    expect(normalizeDesktopComputerLabel(` ${label} `)).toBe(label);
+    expect(parseDesktopDeviceUpdateRequest({ ...request, ...target, label })?.label).toBe(label);
   });
 });

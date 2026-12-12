@@ -8,12 +8,15 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
+  DESKTOP_COMPUTERS_REQUEST_EVENT,
+  DESKTOP_COMPUTERS_RESULT_EVENT,
   DESKTOP_DISCONNECT_CONFIRMED_EVENT,
   DESKTOP_DISCONNECT_REQUEST_EVENT,
   DESKTOP_PAIRING_CONFIRMED_EVENT,
   DESKTOP_PAIRING_CONFIRM_EVENT,
   DESKTOP_SETUP_OFFER_EVENT,
   DESKTOP_SETUP_REQUEST_EVENT,
+  parseDesktopPairingConfirm,
   type DesktopPairedComputer,
 } from './desktopPairingProtocol';
 import {
@@ -386,12 +389,12 @@ describe('desktopOlmTransport', () => {
           ed25519: AGENT_DEVICE.ed25519,
         },
         {
+          agentName: 'general',
           token: 'offer-token-1',
           verification: 'ABCD1234EFGH5678',
           deviceId: 'HELPER_DEV',
           deviceEd25519: 'helper-ed',
           multiComputer,
-          label: '  Studio  ',
           hostname: '  ',
           platform: 'darwin',
         },
@@ -434,12 +437,94 @@ describe('desktopOlmTransport', () => {
         verification: 'ABCD1234EFGH5678',
         device_id: 'HELPER_DEV',
         device_ed25519: 'helper-ed',
-        label: 'Studio',
         platform: 'darwin',
         ...(multiComputer ? { multi_computer: true } : {}),
       });
     }
   );
+
+  it.each([
+    { scenario: 'new computer', oldLabel: undefined, expectedLabel: 'Studio' },
+    { scenario: 'custom label', oldLabel: 'My work Mac', expectedLabel: 'My work Mac' },
+    { scenario: 'cleared label', oldLabel: null, expectedLabel: null },
+    { scenario: 'roster unavailable', oldLabel: 'My work Mac', expectedLabel: 'My work Mac' },
+  ])(
+    'only sends a pairing label as a default: $scenario',
+    async ({ scenario, oldLabel, expectedLabel }) => {
+      const env = createMockMatrix([AGENT_DEVICE]);
+      const row = {
+        device_id: 'HELPER_DEV',
+        device_user_id: env.mx.getUserId(),
+        pairing_ref: 'existing-ref',
+        paired_at_ms: 1,
+        updated_at_ms: 2,
+        hostname: null,
+        platform: null,
+        label: oldLabel,
+      };
+      let savedLabel: string | null | undefined;
+      const respond = (type: string, content: Record<string, unknown>) =>
+        env.emitToDevice({
+          message: { type, sender: AGENT_USER, content },
+          encryptionInfo: {
+            sender: AGENT_USER,
+            senderDevice: AGENT_DEVICE.deviceId,
+            senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
+            senderVerified: false,
+          },
+        });
+      env.onSent(({ eventType, payload }) => {
+        const reply = { v: 1, nonce: payload.nonce, agent_name: 'general' };
+        if (eventType === DESKTOP_COMPUTERS_REQUEST_EVENT) {
+          expect(payload.agent_name).toBe('general');
+          respond(DESKTOP_COMPUTERS_RESULT_EVENT, {
+            ...reply,
+            ...(scenario === 'roster unavailable'
+              ? { ok: false, error: 'Roster unavailable' }
+              : { ok: true, multi_computer: true, computers: oldLabel === undefined ? [] : [row] }),
+          });
+        } else if (eventType === DESKTOP_PAIRING_CONFIRM_EVENT) {
+          const confirm = parseDesktopPairingConfirm(payload);
+          expect(confirm?.label).toBe(oldLabel === undefined ? 'Studio' : undefined);
+          expect(confirm).toMatchObject({ multi_computer: true, hostname: 'studio.local' });
+          // Backend PR 5064's upsert prefers the confirm label to the stored one.
+          savedLabel = confirm?.label ?? oldLabel;
+          respond(DESKTOP_PAIRING_CONFIRMED_EVENT, { ...reply, ok: true });
+        }
+      });
+      const reply = await confirmAgentPairing(
+        env.mx,
+        { user_id: AGENT_USER, device_id: AGENT_DEVICE.deviceId, ed25519: AGENT_DEVICE.ed25519 },
+        {
+          agentName: 'general',
+          token: 'offer-token-1',
+          verification: 'ABCD1234EFGH5678',
+          deviceId: 'HELPER_DEV',
+          deviceEd25519: 'helper-ed',
+          multiComputer: true,
+          label: '  Studio  ',
+          hostname: 'studio.local',
+        },
+        undefined,
+        500
+      );
+      expect(reply.ok).toBe(true);
+      expect(savedLabel).toBe(expectedLabel);
+      expect(env.sent.map((packet) => packet.eventType)).toEqual([
+        DESKTOP_COMPUTERS_REQUEST_EVENT,
+        DESKTOP_PAIRING_CONFIRM_EVENT,
+      ]);
+    }
+  );
+
+  it('rejects a non-printable rename before sending a request', async () => {
+    const env = createMockMatrix([AGENT_DEVICE]);
+    const target = { device_id: 'HELPER_DEV', pairing_ref: 'target-ref' };
+    await expect(
+      renameAgentComputer(env.mx, AGENT_USER, 'general', target, '👩‍💻 Work Mac')
+    ).rejects.toThrow('printable');
+    expect(env.sent).toHaveLength(0);
+  });
 
   it('lists, clears a label, and disconnects one exact pairing over authenticated Olm', async () => {
     const env = createMockMatrix([AGENT_DEVICE, UNSIGNED_AGENT_DEVICE]);
@@ -495,7 +580,7 @@ describe('desktopOlmTransport', () => {
     const list = () => listAgentPairedComputers(env.mx, AGENT_USER, 'general', undefined, 500);
     expect(await list()).toMatchObject({ ok: true, computers: [first, second] });
     expect(agentSupportsMultipleComputers(env.mx, AGENT_USER)).toBe(true);
-    expect((await renameAgentComputer(env.mx, AGENT_USER, 'general', first, null)).ok).toBe(true);
+    expect((await renameAgentComputer(env.mx, AGENT_USER, 'general', first, '  ')).ok).toBe(true);
     expect(await list()).toMatchObject({
       ok: true,
       computers: [{ ...first, label: null }, second],

@@ -439,6 +439,7 @@ export const pairAgentOnThisMac = async (
         mx,
         controller,
         {
+          agentName: offer.agent_name,
           token: offer.code,
           verification,
           deviceId,
@@ -457,7 +458,7 @@ export const pairAgentOnThisMac = async (
 
 /**
  * Takes an agent's access to this Mac away. The helper drops the controller first, which is what
- * ends the access; telling the agent to forget the helper is a courtesy an offline agent may miss.
+ * ends the access. Report local-only when removal from the agent's list could not be confirmed.
  */
 export const disconnectAgentFromThisMac = async (
   mx: MatrixClient,
@@ -465,7 +466,7 @@ export const disconnectAgentFromThisMac = async (
   agentUserId: string,
   agentName: string,
   knownTarget?: DesktopComputerTarget
-): Promise<void> => {
+): Promise<'disconnected' | 'local-only'> => {
   const access = requireDesktopAccess();
   const accountKey = requireDesktopAccountKey(mx);
   const before =
@@ -491,15 +492,17 @@ export const disconnectAgentFromThisMac = async (
       : null;
   if (roster?.ok) target = roster.computers.find((computer) => computer.device_id === deviceId);
   if (target) {
-    await forgetRemoteAgentComputer(mx, agentUserId, roster?.agent_name ?? agentName, target).catch(
-      () => undefined
+    return forgetRemoteAgentComputer(mx, agentUserId, roster?.agent_name ?? agentName, target).then(
+      () => 'disconnected',
+      () => 'local-only'
     );
-    return;
   }
+  if (roster?.ok && (deviceId || roster.computers.length === 0)) return 'disconnected';
   // A valid error response also proves the agent knows the roster protocol.
-  if (roster || knownTarget || agentSupportsMultipleComputers(mx, agentUserId)) return;
-  await disconnectAgentPairing(mx, agentUserId, agentName, undefined, MANAGEMENT_TIMEOUT_MS).catch(
-    () => undefined
+  if (roster || knownTarget || agentSupportsMultipleComputers(mx, agentUserId)) return 'local-only';
+  return disconnectAgentPairing(mx, agentUserId, agentName, undefined, MANAGEMENT_TIMEOUT_MS).then(
+    (reply) => (reply.ok ? 'disconnected' : 'local-only'),
+    () => 'local-only'
   );
 };
 
@@ -528,13 +531,7 @@ export const renameAgentComputerPairing = async (
   target: DesktopComputerTarget,
   label: string | null
 ): Promise<void> => {
-  const result = await renameAgentComputer(
-    mx,
-    agentUserId,
-    agentName,
-    target,
-    label?.trim() || null
-  );
+  const result = await renameAgentComputer(mx, agentUserId, agentName, target, label);
   if (!result.ok) throw new Error(result.error);
 };
 

@@ -1141,9 +1141,11 @@
     "desktopAccess": {
       "computers": {
         "addNote": "Al vincular este Mac, se añade a los ordenadores ya vinculados. Estos seguirán conectados.",
+        "cleanupUnconfirmed": "Se ha revocado el acceso a este Mac, pero el agente no ha confirmado que lo haya eliminado de su lista de ordenadores vinculados.",
         "empty": "No hay ordenadores vinculados en la lista.",
         "forget": "Olvidar",
         "forgetHint": "Al olvidar un ordenador, se elimina de la lista de este agente sin cambiar la configuración de ese ordenador.",
+        "invalidName": "Usa solo caracteres imprimibles (hasta 128).",
         "name": "Nombre del ordenador",
         "pairAnother": "Vincular otro Mac",
         "rename": "Cambiar nombre",

@@ -19,6 +19,7 @@ import type {
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache, requireOwnedAgent } from './agentOwnership';
+import type { disconnectAgentFromThisMac } from './desktopAccessController';
 
 const mocks = vi.hoisted(() => ({
   shellListeners: new Set<(event: DesktopShellEvent) => void>(),
@@ -28,7 +29,7 @@ const mocks = vi.hoisted(() => ({
     getAccessToken: () => 'matrix-token',
     getOpenIdToken: async () => ({ access_token: 'openid-token' }),
   } as unknown as MatrixClient,
-  disconnectAgentFromThisMac: vi.fn(),
+  disconnectAgentFromThisMac: vi.fn<typeof disconnectAgentFromThisMac>(),
   copyToClipboard: vi.fn(async () => true),
 }));
 
@@ -617,7 +618,7 @@ describe('ThisMacSettingsPage', () => {
   it('renders paired agents with Full Access and Restricted badges, permissions row, running shell handles with Stop, and Revoke All Access', async () => {
     const snapshot = makeSnapshot();
     const access = installDesktopAccess(snapshot);
-    mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(snapshot);
+    mocks.disconnectAgentFromThisMac.mockResolvedValueOnce('disconnected');
     const store = createStore();
 
     render(
@@ -756,10 +757,11 @@ describe('ThisMacSettingsPage', () => {
       },
     });
     let finishNotice!: () => void;
-    mocks.disconnectAgentFromThisMac.mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        finishNotice = resolve;
-      })
+    mocks.disconnectAgentFromThisMac.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishNotice = () => resolve('local-only');
+        })
     );
     render(
       <Provider store={createStore()}>
@@ -787,6 +789,7 @@ describe('ThisMacSettingsPage', () => {
       )
     );
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.getByText(/Access to this Mac was removed, but the agent/)).toBeTruthy();
     expect(access.status).toHaveBeenCalledTimes(1);
   });
 

@@ -1,9 +1,12 @@
 import { useId, useState, type ComponentProps } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Input, Text } from 'folds';
+import { Box, Button, Input, Text, color } from 'folds';
 import { InsetField } from '../ui/DialogChrome.css';
 import { useDesktopT } from './desktopAccessHelpers';
-import { DESKTOP_COMPUTER_LABEL_LIMIT, type DesktopPairedComputer } from './desktopPairingProtocol';
+import {
+  normalizeDesktopComputerLabel,
+  type DesktopPairedComputer,
+} from './desktopPairingProtocol';
 import * as css from './desktopAccess.css';
 
 const focusName = (input: HTMLInputElement | null) => input?.focus();
@@ -14,12 +17,14 @@ const ComputerAction = (props: ComponentProps<typeof Button>) => (
 export function PairedComputersSection({
   computers,
   localDeviceId,
+  hasLocalController,
   disabled,
   onRename,
   onRemove,
 }: {
   computers: DesktopPairedComputer[];
   localDeviceId?: string | null;
+  hasLocalController: boolean;
   disabled: boolean;
   onRename: (computer: DesktopPairedComputer, label: string | null) => Promise<boolean>;
   onRemove: (computer: DesktopPairedComputer) => void;
@@ -28,7 +33,9 @@ export function PairedComputersSection({
   const id = useId();
   const heading = `${id}-heading`;
   const hint = `${id}-hint`;
+  const validationId = `${id}-validation`;
   const [edit, setEdit] = useState<{ ref: string; value: string }>();
+  const editedLabel = normalizeDesktopComputerLabel(edit?.value ?? null);
   return (
     <Box as="section" direction="Column" gap="200" aria-labelledby={heading}>
       <Text as="h3" size="H5" id={heading}>
@@ -50,6 +57,7 @@ export function PairedComputersSection({
             );
             const nameId = `${id}-name-${index}`;
             const isLocal = deviceId === localDeviceId;
+            const disconnectsLocally = isLocal && hasLocalController;
             return (
               <li key={ref} className={css.PermissionItem}>
                 <Box direction="Column" gap="100" className={css.PairedComputerText}>
@@ -85,8 +93,8 @@ export function PairedComputersSection({
                     className={css.PairedComputerText}
                     onSubmit={(event) => {
                       event.preventDefault();
-                      if (disabled || edit.value.length > DESKTOP_COMPUTER_LABEL_LIMIT) return;
-                      void onRename(computer, edit.value.trim() || null).then((ok) => {
+                      if (disabled || editedLabel === undefined) return;
+                      void onRename(computer, editedLabel).then((ok) => {
                         if (ok) setEdit(undefined);
                       });
                     }}
@@ -97,17 +105,32 @@ export function PairedComputersSection({
                       dir="auto"
                       size="300"
                       value={edit.value}
-                      maxLength={DESKTOP_COMPUTER_LABEL_LIMIT}
                       disabled={disabled}
                       aria-label={dt('featureUi.desktopAccess.computers.name', 'Computer name')}
-                      aria-describedby={nameId}
+                      aria-invalid={editedLabel === undefined}
+                      aria-describedby={
+                        editedLabel === undefined ? `${nameId} ${validationId}` : nameId
+                      }
                       onChange={(event) => setEdit({ ref, value: event.target.value })}
                     />
+                    {editedLabel === undefined && (
+                      <Text
+                        id={validationId}
+                        size="T200"
+                        role="alert"
+                        style={{ color: color.Critical.Main }}
+                      >
+                        {dt(
+                          'featureUi.desktopAccess.computers.invalidName',
+                          'Use printable characters only (up to 128 characters).'
+                        )}
+                      </Text>
+                    )}
                     <Box gap="100" wrap="Wrap">
                       <ComputerAction
                         type="submit"
                         variant="Primary"
-                        disabled={disabled || edit.value.length > DESKTOP_COMPUTER_LABEL_LIMIT}
+                        disabled={disabled || editedLabel === undefined}
                       >
                         {dt('featureUi.desktopAccess.browserControl.save', 'Save')}
                       </ComputerAction>
@@ -133,10 +156,10 @@ export function PairedComputersSection({
                       variant="Critical"
                       fill="None"
                       disabled={disabled}
-                      aria-describedby={isLocal ? nameId : `${nameId} ${hint}`}
+                      aria-describedby={disconnectsLocally ? nameId : `${nameId} ${hint}`}
                       onClick={() => onRemove(computer)}
                     >
-                      {isLocal
+                      {disconnectsLocally
                         ? dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')
                         : dt('featureUi.desktopAccess.computers.forget', 'Forget')}
                     </ComputerAction>
@@ -147,7 +170,9 @@ export function PairedComputersSection({
           })}
         </ul>
       )}
-      {computers.some((computer) => computer.device_id !== localDeviceId) && (
+      {computers.some(
+        (computer) => !hasLocalController || computer.device_id !== localDeviceId
+      ) && (
         <Text size="T200" priority="300" id={hint}>
           {dt(
             'featureUi.desktopAccess.computers.forgetHint',

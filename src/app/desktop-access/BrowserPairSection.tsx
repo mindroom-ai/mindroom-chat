@@ -15,13 +15,16 @@ import * as css from './desktopAccess.css';
 type BrowserPairSectionProps = {
   mx: MatrixClient;
   agent: RoomMindroomAgent;
-  renderRoster?: (relayBusy: boolean) => ReactNode;
+  renderRoster?: (relayBusy: boolean, onForgotten: (deviceId: string) => void) => ReactNode;
   rosterBusy?: boolean;
   rosterError?: string | null;
   onPaired?: () => void;
   onRelayTargetChange: (agent: RoomMindroomAgent | undefined) => void;
   onClose: () => void;
 };
+
+type BrowserPairState =
+  RelayPairState | { phase: 'paired'; deviceId: string; multiComputer: boolean };
 
 /** Browser-to-Mac pairing relay (with 6-digit SAS verification) or Mac app download prompt. */
 export function BrowserPairSection({
@@ -40,7 +43,7 @@ export function BrowserPairSection({
 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>();
   const [relayMac, setRelayMac] = useState<MacDeviceEntry>();
-  const [relayState, setRelayState] = useState<RelayPairState | null>(null);
+  const [relayState, setRelayState] = useState<BrowserPairState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>();
   const abortRef = useRef<AbortController | null>(null);
@@ -61,6 +64,12 @@ export function BrowserPairSection({
     onClose();
   };
 
+  const resetRelay = () => {
+    setRelayMac(undefined);
+    setRelayState(null);
+    onRelayTargetChange(undefined);
+  };
+
   const handleSendToMac = async () => {
     if (!selectedMac) return;
     abortRef.current?.abort();
@@ -71,7 +80,7 @@ export function BrowserPairSection({
     setError(null);
     setRelayState({ phase: 'requesting_offer' });
     try {
-      await relayPairToMac(
+      const { deviceId, multiComputer } = await relayPairToMac(
         mx,
         selectedMac,
         agent.userId,
@@ -80,19 +89,23 @@ export function BrowserPairSection({
         controller.signal
       );
       if (controller.signal.aborted) return;
+      setRelayState({ phase: 'paired', deviceId, multiComputer });
       onPaired?.();
     } catch (cause) {
       if (controller.signal.aborted) return;
-      onRelayTargetChange(undefined);
-      setRelayMac(undefined);
-      setRelayState(null);
+      resetRelay();
       setError(errorMessage(cause));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
   };
 
-  const roster = renderRoster?.(relayState !== null && relayState.phase !== 'paired');
+  const roster = renderRoster?.(
+    relayState !== null && relayState.phase !== 'paired',
+    (deviceId) => {
+      if (relayState?.phase === 'paired' && relayState.deviceId === deviceId) resetRelay();
+    }
+  );
   const failure = (error ?? rosterError) && (
     <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
       {error ?? rosterError}
@@ -302,25 +315,22 @@ export function BrowserPairSection({
       <div className={css.ModalFooter}>
         {relayState?.phase === 'paired' ? (
           <>
-            {macDevices.some((device) => device.device_id !== selectedMac.device_id) && (
-              <Button
-                type="button"
-                size="400"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                disabled={rosterBusy}
-                onClick={() => {
-                  setRelayMac(undefined);
-                  setRelayState(null);
-                  onRelayTargetChange(undefined);
-                }}
-              >
-                <Text size="B400">
-                  {dt('featureUi.desktopAccess.computers.pairAnother', 'Pair another Mac')}
-                </Text>
-              </Button>
-            )}
+            {relayState.multiComputer &&
+              macDevices.some((device) => device.device_id !== selectedMac.device_id) && (
+                <Button
+                  type="button"
+                  size="400"
+                  radii="300"
+                  variant="Secondary"
+                  fill="Soft"
+                  disabled={rosterBusy}
+                  onClick={resetRelay}
+                >
+                  <Text size="B400">
+                    {dt('featureUi.desktopAccess.computers.pairAnother', 'Pair another Mac')}
+                  </Text>
+                </Button>
+              )}
             <Button
               type="button"
               size="400"

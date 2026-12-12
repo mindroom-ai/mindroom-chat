@@ -441,6 +441,7 @@ export function DesktopAccessConsent({
   progressText,
   error,
   roster,
+  hasOtherComputer,
   onPair,
   onLimits,
   onClose,
@@ -450,6 +451,7 @@ export function DesktopAccessConsent({
   progressText: string | null;
   error: string | null;
   roster?: ReactNode;
+  hasOtherComputer?: boolean;
   onPair: () => void;
   onLimits: () => void;
   onClose: () => void;
@@ -459,17 +461,15 @@ export function DesktopAccessConsent({
     <>
       <div className={css.ModalBody}>
         <FullAccessDisclosure agent={agent} />
-        {roster && (
-          <>
-            <Text size="T300" priority="300">
-              {dt(
-                'featureUi.desktopAccess.computers.addNote',
-                'Pairing this Mac adds it alongside the computers already paired. They stay connected.'
-              )}
-            </Text>
-            {roster}
-          </>
+        {hasOtherComputer && (
+          <Text size="T300" priority="300">
+            {dt(
+              'featureUi.desktopAccess.computers.addNote',
+              'Pairing this Mac adds it alongside the computers already paired. They stay connected.'
+            )}
+          </Text>
         )}
+        {roster}
         <Progress message={progressText} />
         <Failure message={error} />
       </div>

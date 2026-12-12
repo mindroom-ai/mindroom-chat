@@ -39,6 +39,12 @@ export const useDesktopT = () => {
 
 export type DesktopT = ReturnType<typeof useDesktopT>;
 
+export const desktopDisconnectCleanupWarning = (dt: DesktopT) =>
+  dt(
+    'featureUi.desktopAccess.computers.cleanupUnconfirmed',
+    'Access to this Mac was removed, but the agent did not confirm removal from its paired list.'
+  );
+
 /** Derives the MindRoom agent name from a Matrix user ID (stripping the `mindroom_` prefix). */
 export const extractAgentName = (userId: string): string => {
   const localpart = getMxIdLocalPart(userId) ?? userId;
