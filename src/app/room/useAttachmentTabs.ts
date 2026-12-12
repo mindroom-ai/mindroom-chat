@@ -13,34 +13,32 @@ import type { AttachmentDescriptor, AttachmentMode } from '../messages/viewers/a
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 
 export const MAX_DOCKED_TABS = 12;
-export type DockedTab = { id: string; descriptor: AttachmentDescriptor; mode?: AttachmentMode };
+export type DockedTab = { id: number; descriptor: AttachmentDescriptor; mode?: AttachmentMode };
 type TabState = {
   tabs: DockedTab[];
-  activeKey: string | undefined;
   poppedOut: DockedTab | undefined;
 };
-const empty = (): TabState => ({ tabs: [], activeKey: undefined, poppedOut: undefined });
+const empty = (): TabState => ({ tabs: [], poppedOut: undefined });
 let nextId = 0;
 
 const keyOf = (tab: DockedTab) => tab.descriptor.key;
-// Keep state in LRU order, but never move a button in the tab strip when it is selected.
-const displayOrder = (tabs: DockedTab[]) => tabs.toSorted((a, b) => Number(a.id) - Number(b.id));
+// State is in LRU order (active last); keep the tab strip in insertion order.
+const displayOrder = (tabs: DockedTab[]) => tabs.toSorted((a, b) => a.id - b.id);
 const activate = (tabs: DockedTab[], tab: DockedTab) => [
   ...tabs.filter((item) => keyOf(item) !== keyOf(tab)),
   tab,
 ];
 
 function removeTabs(state: TabState, remove: (tab: DockedTab) => boolean): TabState {
+  const active = state.tabs.at(-1);
   const tabs = state.tabs.filter((tab) => !remove(tab));
-  if (tabs.length === state.tabs.length) return state;
-  if (tabs.some((tab) => keyOf(tab) === state.activeKey)) return { ...state, tabs };
+  if (!active || tabs.length === state.tabs.length) return state;
+  if (tabs.at(-1) === active) return { ...state, tabs };
   const ordered = displayOrder(tabs);
-  const closedId = state.tabs.at(-1)?.id;
-  const adjacent = ordered.find((tab) => Number(tab.id) > Number(closedId)) ?? ordered.at(-1);
+  const adjacent = ordered.find((tab) => tab.id > active.id) ?? ordered.at(-1);
   return {
     ...state,
     tabs: adjacent ? activate(tabs, adjacent) : tabs,
-    activeKey: adjacent && keyOf(adjacent),
   };
 }
 
@@ -52,8 +50,10 @@ export function useAttachmentTabs(
 ) {
   const [state, update] = useViewScopedState(enabled ? `${ownUserId}\0${room.roomId}` : '', empty);
   const clearAll = useCallback(() => update(empty), [update]);
-  const evictEvent = useCallback(
-    (eventId: string) =>
+
+  useLayoutEffect(() => {
+    if (!enabled) return undefined;
+    const evictEvent = (eventId: string) =>
       update((current) => {
         const matches = ({ descriptor }: DockedTab) => {
           const { owner } = descriptor.source;
@@ -61,12 +61,7 @@ export function useAttachmentTabs(
         };
         const tabs = removeTabs(current, matches);
         return tabs.poppedOut && matches(tabs.poppedOut) ? { ...tabs, poppedOut: undefined } : tabs;
-      }),
-    [update]
-  );
-
-  useLayoutEffect(() => {
-    if (!enabled) return undefined;
+      });
     const onBeforeRedaction = (event: MatrixEvent) => {
       const id = event.getId();
       if (id) evictEvent(id);
@@ -96,12 +91,12 @@ export function useAttachmentTabs(
       room.removeListener(RoomEvent.Redaction, onRedaction);
       room.removeListener(RoomEvent.MyMembership, onMembership);
     };
-  }, [clearAll, client, enabled, evictEvent, room]);
+  }, [clearAll, client, enabled, room, update]);
 
   const dock = useCallback(
     (descriptor: AttachmentDescriptor, mode?: AttachmentMode) => {
       if (!enabled) return;
-      const id = String(++nextId);
+      const id = ++nextId;
       update((current) => {
         const { key } = descriptor;
         const popped = current.poppedOut?.descriptor.key === key ? current.poppedOut : undefined;
@@ -111,7 +106,6 @@ export function useAttachmentTabs(
           : { id, descriptor, mode };
         return {
           tabs: activate(current.tabs, tab).slice(-MAX_DOCKED_TABS),
-          activeKey: key,
           poppedOut: popped ? undefined : current.poppedOut,
         };
       });
@@ -126,11 +120,10 @@ export function useAttachmentTabs(
     poppedOut: state.poppedOut,
     dock,
     clearAll,
-    evictEvent,
     select: (key: string) =>
       update((current) => {
         const tab = current.tabs.find((candidate) => keyOf(candidate) === key);
-        return tab ? { ...current, tabs: activate(current.tabs, tab), activeKey: key } : current;
+        return tab ? { ...current, tabs: activate(current.tabs, tab) } : current;
       }),
     closeTab: (key: string) =>
       update((current) => removeTabs(current, (tab) => keyOf(tab) === key)),

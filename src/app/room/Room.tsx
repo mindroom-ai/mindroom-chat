@@ -876,7 +876,6 @@ function RoomContent() {
     (descriptor, mode) => {
       const owner = descriptor.source.owner;
       if (
-        !dockEnabled ||
         !alive() ||
         !now.current.dockEnabled ||
         now.current.dock !== dock ||
@@ -887,7 +886,7 @@ function RoomContent() {
         return;
       request('attachments', () => dock(descriptor, mode));
     },
-    [alive, dock, dockEnabled, now, request, room, roomId]
+    [alive, dock, now, request, room, roomId]
   );
   const attachmentDock = useMemo(
     () => (dockEnabled ? { dock: handleDock, roomId } : undefined),

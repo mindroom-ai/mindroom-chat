@@ -86,7 +86,6 @@ type ViewerOverlayProps = {
   focusDialog?: boolean;
   /** The opener can lose focus while disabled during the download. */
   returnFocusTo?: RefObject<HTMLButtonElement | null>;
-  returnFocus?: boolean;
   children: ReactNode;
 };
 
@@ -119,14 +118,12 @@ export function ViewerOverlay({
   onClose,
   focusDialog = false,
   returnFocusTo,
-  returnFocus = true,
   children,
 }: ViewerOverlayProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // FocusTrap reads its options at mount. The return target is resolved on deactivation,
   // so a dock click can suppress focus restoration in the same commit that opens the panel.
-  const shouldReturnFocus = useRef(returnFocus);
-  shouldReturnFocus.current = returnFocus;
+  const shouldReturnFocus = useRef(true);
   const closeForDock = () => {
     shouldReturnFocus.current = false;
     onClose();
@@ -136,7 +133,6 @@ export function ViewerOverlay({
     initialFocus: focusDialog ? () => dialogRef.current ?? false : false,
     delayInitialFocus: !focusDialog,
     onDeactivate: onClose,
-    returnFocusOnDeactivate: returnFocus,
     setReturnFocus: (previous) => {
       if (!shouldReturnFocus.current) return false;
       const opener = returnFocusTo?.current;

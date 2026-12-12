@@ -35,7 +35,7 @@ export function AttachmentSidePanel({
   const id = useId();
   const panelId = `${id}-document`;
   const tabId = (tab: DockedTab) => `attachment-tab-${tab.id}`;
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const buttons = useRef(new Map<number, HTMLButtonElement>());
   const closing = usePanelPresence()?.phase === 'exit';
   const popOutLabel = t('sharedUi.attachmentViewer.popOut');
   const closeLabel = t('sharedUi.attachmentViewer.closeAll');
