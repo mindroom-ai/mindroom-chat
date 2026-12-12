@@ -169,13 +169,15 @@ export const runThreadOpenSdkBootstrap = async ({
           backwardToken
         );
       }
-      reconcileThreadBackwardPagination(undefined, backwardToken, (hasMoreCachedBack) =>
-        onBootstrap({
-          kind: 'backward-availability',
-          hasMoreCachedBack,
-          confirmedBackwardStart: backwardToken === null ? null : undefined,
-        })
-      );
+      if (mappedEvents.length > 0 || backwardToken === null) {
+        reconcileThreadBackwardPagination(undefined, backwardToken, (hasMoreCachedBack) =>
+          onBootstrap({
+            kind: 'backward-availability',
+            hasMoreCachedBack,
+            confirmedBackwardStart: backwardToken === null ? null : undefined,
+          })
+        );
+      }
       if (mappedEvents.length) {
         logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-relations-fallback', {
           mappedCount: mappedEvents.length,

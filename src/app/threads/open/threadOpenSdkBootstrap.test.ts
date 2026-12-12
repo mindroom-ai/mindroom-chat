@@ -227,6 +227,36 @@ describe('runThreadOpenSdkBootstrap', () => {
     }
   );
 
+  it('does not publish backward availability or exhaustion for an empty nonterminal no-model relations page', async () => {
+    const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
+    const room = makeRoom({ liveEvents: [root], threads: [] });
+    const mx = {
+      getEventTimeline: vi.fn().mockResolvedValue(null),
+      fetchRelations: vi.fn().mockResolvedValue({ chunk: [], next_batch: 'older' }),
+      getEventMapper: () => vi.fn(),
+    };
+    const persistThreadEventCache = vi.fn();
+    const setSupplementalThreadEvents = vi.fn();
+    const onBootstrap = vi.fn();
+
+    const result = await runThreadOpenSdkBootstrap(
+      makeOptions(mx, room, {
+        missingKnownReplies: () => true,
+        persistThreadEventCache,
+        setSupplementalThreadEvents,
+        onBootstrap,
+      })
+    );
+
+    expect(result).toBe(true);
+    expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
+    expect(persistThreadEventCache).not.toHaveBeenCalled();
+    expect(reconcileThreadBackwardPagination).not.toHaveBeenCalled();
+    expect(onBootstrap).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'backward-availability' })
+    );
+  });
+
   it.each(['context', 'missing-thread-relations', 'empty-thread-relations'])(
     'stops after cancellation during %s without mapping or publishing fetched events',
     async (phase) => {

@@ -210,8 +210,11 @@ export const positionThreadForPrepend = async (page: Page) => {
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   const readPosition = () =>
     page.locator('[data-e2e-scroller="1"]').evaluate((scroller) => {
+      const scrollerTop = scroller.getBoundingClientRect().top;
       const rows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-index]')).filter(
-        (row) => row.querySelector('[data-message-id]') !== null
+        (row) =>
+          row.querySelector('[data-message-id]') !== null &&
+          row.getBoundingClientRect().bottom > scrollerTop
       );
       return {
         top: scroller.scrollTop,
