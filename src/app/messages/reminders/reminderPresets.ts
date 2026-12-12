@@ -9,7 +9,7 @@ export const PRESET_IDS = [
 export type ReminderPresetId = (typeof PRESET_IDS)[number];
 
 export const isRelativePreset = (id: ReminderPresetId): id is keyof typeof relativeMinutes =>
-  id !== 'tomorrow' && id !== 'nextMonday';
+  id in relativeMinutes;
 
 export function reminderPresetTime(id: ReminderPresetId, now: Date): Date {
   if (isRelativePreset(id)) return new Date(now.getTime() + relativeMinutes[id] * 60_000);

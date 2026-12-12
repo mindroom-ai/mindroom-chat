@@ -3,13 +3,10 @@ import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { revealDirectionControls } from '../../ui/directional';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
-import type { SavedMessage } from '../../messages/saved/savedMessages';
+import type { MessageReference } from '../useOpenMessage';
 import { savedListStrings as strings } from './strings';
 
-export function useSavedRow(
-  room: Room,
-  item: Pick<SavedMessage, 'event_id'> & { thread_root_id?: string | null }
-) {
+export function useSavedRow(room: Room, item: MessageReference) {
   const threadId = item.thread_root_id;
   const timeline =
     (threadId && room.getThread(threadId)?.timelineSet) || room.getUnfilteredTimelineSet();
