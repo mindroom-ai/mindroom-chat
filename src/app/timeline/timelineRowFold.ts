@@ -377,3 +377,24 @@ export const foldTimelineRowContexts = ({
   endQuietRun();
   return contexts;
 };
+
+/** Pinned selections can add sparse rows to the window; do not walk the gaps between runs. */
+export const foldMountedTimelineRowContexts = (
+  options: FoldOptions
+): Map<number, TimelineRowContext> => {
+  const { indexes } = options;
+  const contexts = new Map<number, TimelineRowContext>();
+  let start = 0;
+  for (let i = 1; i <= indexes.length; i += 1) {
+    if (i < indexes.length && indexes[i] === indexes[i - 1]! + 1) continue;
+    if (start === 0 && i === indexes.length) return foldTimelineRowContexts(options);
+    const run = indexes.slice(start, i);
+    const folded = foldTimelineRowContexts({ ...options, indexes: run });
+    for (const index of run) {
+      const context = folded.get(index);
+      if (context) contexts.set(index, context);
+    }
+    start = i;
+  }
+  return contexts;
+};

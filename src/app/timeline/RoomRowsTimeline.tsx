@@ -571,6 +571,7 @@ export function RoomRowsTimeline({
     threadId: undefined,
     pinThreadLeadingItem: false,
     anchorSkipLeading: roomLeadingOffset,
+    minSelectableIndex: roomLeadingOffset,
     canLoadOlder: !latestAtTop && showRoomBackSentinel,
     automaticFill: roomSurfaceShown ? { geometryReader: automaticFill.geometryReader } : undefined,
     startAligned: compactCards,
@@ -607,6 +608,12 @@ export function RoomRowsTimeline({
     roomRowsRef,
     activeTimelineRange,
     activeRangeRef,
+    getPinnedRange: () => {
+      const pinned = list.ledger.getPinnedSelectionRange();
+      if (!pinned) return undefined;
+      const offset = activeRangeRef.current.start - roomLeadingOffsetRef.current;
+      return { start: pinned.start + offset, end: pinned.end + offset };
+    },
     loadedRangeOfRef,
     firstRoomTimelineRef,
     lastRoomTimelineRef,

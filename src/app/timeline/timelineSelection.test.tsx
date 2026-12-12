@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+import { useCallback, useRef } from 'react';
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mergeSelectionIntoRange } from './timelineSelection';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
+
+const visible = { startIndex: 4, endIndex: 5 };
+const base = [3, 4, 5, 6];
+
+describe('mergeSelectionIntoRange', () => {
+  it.each([
+    { base, pinned: undefined, drag: false, min: 0, expected: base },
+    { base, pinned: { start: 0, end: 1 }, drag: false, min: 0, expected: [0, ...base] },
+    { base, pinned: { start: 0, end: 2 }, drag: true, min: 1, expected: [1, 2, ...base] },
+    {
+      base: [0, ...base],
+      pinned: { start: 1, end: 2 },
+      drag: true,
+      min: 1,
+      expected: [0, 1, 2, ...base],
+    },
+    { base, pinned: { start: 8, end: 9 }, drag: true, min: 0, expected: [...base, 7, 8] },
+    { base, pinned: { start: 90, end: 92 }, drag: false, min: 0, expected: [...base, 90, 91] },
+    {
+      base: [6, 5, 4, 3, 3],
+      pinned: { start: 5, end: 8 },
+      drag: false,
+      min: 0,
+      expected: [...base, 7],
+    },
+  ])(
+    'merges $pinned with drag=$drag, min=$min and base=$base',
+    ({ base: indexes, pinned, drag, min, expected }) => {
+      expect(mergeSelectionIntoRange(indexes, visible, pinned, drag, min)).toEqual(expected);
+    }
+  );
+});
+
+const rowKeys = (prefix: string, count: number) =>
+  Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
+const pointerdown = (node: Node, shiftKey = false) => {
+  const event = new MouseEvent('pointerdown', { bubbles: true, shiftKey, button: 0 });
+  Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+  node.dispatchEvent(event);
+};
+const notifySelection = () => document.dispatchEvent(new Event('selectionchange'));
+const selection = () => document.getSelection()!;
+
+afterEach(() => {
+  cleanup();
+  selection().removeAllRanges();
+  document.body.replaceChildren();
+});
+
+const mount = (thread = false) => {
+  const scroll = document.createElement('div');
+  Object.defineProperties(scroll, {
+    offsetWidth: { value: 600 },
+    offsetHeight: { value: 400 },
+    clientHeight: { value: 400 },
+    scrollHeight: { get: () => keys.length * 100 },
+  });
+  document.body.append(scroll);
+  const paginateBack = vi.fn(async () => undefined);
+  const getScrollElement = () => scroll;
+  const original = rowKeys('row', 160);
+  let keys = thread ? ['load', ...original] : original;
+  let ledger: ReturnType<typeof useTimelineScrollLedgerController> | undefined;
+  const getLedger = () => ledger!;
+  scroll.scrollTo = (options?: ScrollToOptions | number) => {
+    if (typeof options === 'object') scroll.scrollTop = options.top ?? scroll.scrollTop;
+  };
+  function Timeline({ rows }: { rows: string[] }) {
+    const getItemKey = useCallback((index: number) => rows[index]!, [rows]);
+    const controller = useTimelineScrollLedgerController({
+      estimateSize: () => 100,
+      getItemKey,
+      getScrollElement,
+      itemCount: rows.length,
+      roomId: 'room',
+      threadId: thread ? 'thread' : undefined,
+      pinThreadLeadingItem: thread,
+      anchorSkipLeading: thread ? 1 : 0,
+    });
+    ledger = controller;
+    useThreadAutoPaginateBack({
+      scrollElement: scroll,
+      virtualizerRef: useRef(controller.virtualizer),
+      threadId: thread ? 'thread' : undefined,
+      paginatingBack: false,
+      showLoadOlder: true,
+      hasUserScrollIntent: true,
+      leadingOffset: thread ? 1 : 0,
+      paginateBack,
+    });
+    return (
+      <>
+        <div ref={controller.virtualInnerRef} data-list="">
+          {controller.virtualizer.getVirtualItems().map(({ index, key }) => (
+            <div data-index={index} data-key={key} key={key}>
+              <span>{key}</span>
+            </div>
+          ))}
+        </div>
+        <div data-slate-editor="">composer</div>
+      </>
+    );
+  }
+  const { rerender } = render(<Timeline rows={keys} />, { container: scroll });
+  return {
+    scrollTo: (index: number) => {
+      scroll.scrollTop = index * 100;
+      scroll.dispatchEvent(new Event('scroll'));
+    },
+    tile: (key: string) => scroll.querySelector(`[data-key="${key}"]`),
+    text: (key: string) => scroll.querySelector(`[data-key="${key}"] span`)!.firstChild!,
+    list: () => scroll.querySelector('[data-list]')!,
+    composer: () => scroll.querySelector('[data-slate-editor]')!,
+    prepend: () => {
+      const added = rowKeys('prepended', 50);
+      keys = thread ? ['load', ...added, ...original] : [...added, ...original];
+      rerender(<Timeline rows={keys} />);
+    },
+    getLedger,
+    paginateBack,
+  };
+};
+
+it('keeps native DOM endpoints by key across a 50-row prepend and ignores them for thread back-pagination', () => {
+  const { text, tile, scrollTo, prepend, getLedger, paginateBack } = mount(true);
+  const anchor = text('row-1');
+  const focus = text('row-3');
+  act(() => {
+    selection().setBaseAndExtent(anchor, 0, focus, 5);
+    notifySelection();
+  });
+  const selected = selection().toString();
+  paginateBack.mockClear();
+  act(() => scrollTo(140));
+  act(() => scrollTo(141)); // The pinned row is now the first mounted event at both offsets.
+  expect(paginateBack).not.toHaveBeenCalled();
+  expect(tile('row-2')).not.toBeNull();
+  expect(tile('row-70')).toBeNull();
+  expect(selection().toString()).toBe(selected);
+  prepend();
+  expect(tile('row-1')?.getAttribute('data-index')).toBe('52');
+  expect(selection().anchorNode).toBe(anchor);
+  expect(selection().focusNode).toBe(focus);
+  expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 52, end: 55 });
+  act(() => scrollTo(2));
+  act(() => scrollTo(3));
+  expect(paginateBack).toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'preserves a caret through a fast scroll and Shift-click (browser collapses: %s)',
+  (collapses) => {
+    const { text, tile, scrollTo, getLedger } = mount();
+    const anchor = text('row-2');
+    act(() => {
+      selection().collapse(anchor, 1);
+      scrollTo(90); // No selectionchange yet.
+    });
+    expect(selection().anchorNode).toBe(anchor);
+    expect(tile('row-45')).toBeNull();
+    const focus = text('row-90');
+    act(() => pointerdown(focus, true));
+    expect(tile('row-45')).not.toBeNull(); // Bridged before the browser handles Shift+click.
+    act(() => {
+      if (collapses) selection().collapse(focus, 4);
+      else selection().extend(focus, 4);
+      window.dispatchEvent(new Event('pointerup'));
+      scrollTo(140);
+    });
+    expect(selection().focusNode).toBe(focus);
+    expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 2, end: 91 });
+    expect(tile('row-45')).not.toBeNull();
+    expect(tile('row-110')).toBeNull();
+  }
+);
+
+it('resolves boundary endpoints and only invalidates the cached range when the pinned keys change', () => {
+  const { list, tile, text, scrollTo, composer, getLedger } = mount();
+  const boundary = list();
+  act(() => {
+    selection().setBaseAndExtent(boundary, 1, boundary, 3); // rows 1 and 2
+    notifySelection();
+  });
+  const extract = getLedger().virtualizer.options.rangeExtractor;
+  act(() => {
+    selection().setBaseAndExtent(text('row-1'), 1, text('row-2'), 3);
+    notifySelection();
+  });
+  expect(getLedger().virtualizer.options.rangeExtractor).toBe(extract);
+  act(() => scrollTo(90));
+  expect(tile('row-1')).not.toBeNull();
+  expect(tile('row-2')).not.toBeNull();
+  expect(tile('row-3')).toBeNull();
+  act(() => pointerdown(composer()));
+  expect(tile('row-1')).not.toBeNull();
+  act(() => {
+    selection().collapse(composer().firstChild, 0);
+    notifySelection();
+  });
+  expect(tile('row-1')).toBeNull();
+  expect(tile('row-2')).toBeNull();
+});

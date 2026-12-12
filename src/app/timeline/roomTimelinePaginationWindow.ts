@@ -17,6 +17,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import type { Virtualizer } from '@tanstack/react-virtual';
+import { firstThreadWindowEventIndex } from './threadScrollRange';
 import { useVirtualPaginator, type ItemRange } from './useVirtualPaginator';
 import { useLiveEventRemove } from '../event-store/timeline/roomLiveEventArrive';
 import {
@@ -241,6 +242,7 @@ export const useRoomWindowPaginator = (o: {
   roomRowsRef: MutableRefObject<MatrixEvent[]>;
   activeTimelineRange: ItemRange;
   activeRangeRef: MutableRefObject<ItemRange>;
+  getPinnedRange?: () => ItemRange | undefined;
   /** The loaded rows that a window of the room's rows stands for. */
   loadedRangeOfRef: MutableRefObject<(rowRange: ItemRange) => ItemRange>;
   firstRoomTimelineRef: MutableRefObject<EventTimeline | undefined>;
@@ -356,6 +358,7 @@ export const useRoomWindowPaginator = (o: {
     [suppressFocusPaginationRef]
   );
   const paginator = useVirtualPaginator({
+    getPinnedRange: o.getPinnedRange,
     count: o.roomRows.length,
     range: o.activeTimelineRange,
     onRangeChange: handleRoomRangeChange,
@@ -402,7 +405,7 @@ export const useThreadAutoPaginateBack = ({
   ...state
 }: {
   scrollElement: HTMLElement | null;
-  virtualizerRef: MutableRefObject<Pick<Virtualizer<HTMLDivElement, Element>, 'getVirtualItems'>>;
+  virtualizerRef: MutableRefObject<Virtualizer<HTMLDivElement, Element>>;
   threadId: string | undefined;
   paginatingBack: boolean;
   showLoadOlder: boolean;
@@ -417,12 +420,10 @@ export const useThreadAutoPaginateBack = ({
     const checkTop = () => {
       const current = autoPaginateRef.current;
       const offset = current.leadingOffset ?? 0;
-      const firstEventItem = virtualizerRef.current
-        .getVirtualItems()
-        .find((item) => item.index >= offset);
+
       const shouldPaginate = shouldAutoPaginateThreadBack({
         threadId: current.threadId,
-        firstRenderedIndex: firstEventItem ? firstEventItem.index - offset : undefined,
+        firstRenderedIndex: firstThreadWindowEventIndex(virtualizerRef.current, offset),
         paginatingBack: current.paginatingBack,
         showLoadOlder: current.showLoadOlder,
         hasUserScrollIntent: current.hasUserScrollIntent,
