@@ -1,0 +1,193 @@
+import { useId, useRef, useState, type FormEvent } from 'react';
+import { Box, Button, Chip, Input, Text } from 'folds';
+import { useTranslation } from 'react-i18next';
+import type { MindroomTransport } from '../../computer/mindroomTransport';
+import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
+import * as chrome from '../../ui/DialogChrome.css';
+import { Header } from '../../ui/glass/GlassPrimitives';
+import { Modal500 } from '../../ui/Modal500';
+import { reminderPatch, type ReminderPublic, type ReminderReference } from './api';
+import {
+  formatDateTimeLocalValue,
+  formatReminderTime,
+  isRelativePreset,
+  parseDateTimeLocalValue,
+  PRESET_IDS,
+  reminderPresetTime,
+  type ReminderPresetId,
+} from './reminderPresets';
+import { reminderErrorText, reminderStrings as strings } from './strings';
+import { useCreateReminder, useUpdateReminder } from './useReminders';
+import * as css from './RemindMeDialog.css';
+
+type RemindMeDialogProps = {
+  route: MindroomTransport;
+  opener?: HTMLElement;
+  onClose: () => void;
+} & ({ mode: 'create'; reference: ReminderReference } | { mode: 'edit'; reminder: ReminderPublic });
+
+export function RemindMeDialog(props: RemindMeDialogProps) {
+  const { route, opener, onClose } = props;
+  const { i18n } = useTranslation();
+  const original = props.mode === 'edit' ? props.reminder : undefined;
+  const initialTime = original ? formatDateTimeLocalValue(new Date(original.due_at)) : '';
+  const [time, setTime] = useState(initialTime);
+  const [preset, setPreset] = useState<ReminderPresetId>();
+  const initialNote = original?.note ?? '';
+  const [note, setNote] = useState(initialNote);
+  const [timeError, setTimeError] = useState<string>();
+  const create = useCreateReminder(route);
+  const update = useUpdateReminder(route);
+  const { available, mutation } = original ? update : create;
+  const submitting = useRef(false);
+  const timeId = useId();
+  const previewId = useId();
+  const timeErrorId = useId();
+  const changedTime = !original || time !== initialTime || !!preset;
+  const parsed = changedTime ? parseDateTimeLocalValue(time) : new Date(original.due_at);
+  const iso = parsed?.toISOString();
+  const noteChange = note !== initialNote ? note || null : undefined;
+  const patch = original
+    ? reminderPatch(original, { due_at: changedTime ? iso : undefined, note: noteChange })
+    : undefined;
+  const noChange =
+    !!patch && patch.note === undefined && patch.due_at === undefined && !(changedTime && !parsed);
+  const locked = mutation.isPending || mutation.isSuccess || !available;
+  const close = () => {
+    if (!submitting.current) onClose();
+  };
+  const selectPreset = (id: ReminderPresetId) => {
+    setPreset(id);
+    setTime(formatDateTimeLocalValue(reminderPresetTime(id, new Date())));
+    setTimeError(undefined);
+  };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submitting.current || locked || noChange) return;
+    const now = new Date();
+    const due = preset && isRelativePreset(preset) ? reminderPresetTime(preset, now) : parsed;
+    if (!due || (changedTime && due.getTime() - now.getTime() < 30_000)) {
+      setTimeError(due ? strings.tooSoon : strings.timeInvalid);
+      return;
+    }
+    setTimeError(undefined);
+    submitting.current = true;
+    try {
+      const due_at = due.toISOString();
+      if (props.mode === 'edit') {
+        await update.mutation.mutateAsync({
+          original: props.reminder,
+          changes: {
+            due_at: changedTime ? due_at : undefined,
+            note: noteChange,
+          },
+        });
+      } else {
+        await create.mutation.mutateAsync({ ...props.reference, due_at, note: note || undefined });
+      }
+    } catch {
+      // Render the mutation's typed error below, never the response's text.
+    } finally {
+      submitting.current = false;
+    }
+  };
+  const title = original ? strings.edit : strings.create;
+  const shownTime = mutation.data ? new Date(mutation.data.due_at) : parsed;
+  return (
+    <Modal500
+      requestClose={close}
+      opener={opener}
+      closeDisabled={mutation.isPending}
+      narrow
+      fitContent
+    >
+      <Header size="500" className={chrome.SheetTitleBar}>
+        <Box grow="Yes">
+          <Text as="h2" size="H4" data-dialog-title="">
+            {title}
+          </Text>
+        </Box>
+        <DialogCloseButton
+          label={strings.close}
+          aria-disabled={mutation.isPending}
+          onClick={close}
+        />
+      </Header>
+      <form className={css.Form} onSubmit={(event) => void submit(event)} noValidate>
+        <SheetScrollArea>
+          <div className={css.Fields}>
+            <div className={css.Presets} role="group" aria-label={strings.presetsLabel}>
+              {PRESET_IDS.map((id) => (
+                <Chip
+                  key={id}
+                  type="button"
+                  radii="Pill"
+                  variant={preset === id ? 'Primary' : 'Background'}
+                  disabled={locked}
+                  aria-pressed={preset === id}
+                  onClick={() => selectPreset(id)}
+                >
+                  <Text size="T200">{strings.presets[id]}</Text>
+                </Chip>
+              ))}
+            </div>
+            <Text as="label" htmlFor={timeId} size="T200">
+              {strings.time}
+            </Text>
+            <Input
+              id={timeId}
+              type="datetime-local"
+              size="400"
+              className={chrome.InsetField}
+              value={time}
+              disabled={locked}
+              aria-invalid={!!timeError}
+              aria-describedby={timeError ? timeErrorId : shownTime ? previewId : undefined}
+              onChange={(event) => {
+                setTime(event.target.value);
+                setPreset(undefined);
+                setTimeError(undefined);
+              }}
+            />
+            {shownTime && (
+              <Text id={previewId} size="T200" priority="300" dir="auto">
+                {formatReminderTime(shownTime, i18n.language)}
+              </Text>
+            )}
+            {timeError && (
+              <Text id={timeErrorId} size="T200" role="alert">
+                {timeError}
+              </Text>
+            )}
+            <Input
+              size="400"
+              className={chrome.InsetField}
+              dir="auto"
+              maxLength={500}
+              aria-label={strings.note}
+              placeholder={strings.note}
+              value={note}
+              disabled={locked}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </div>
+        </SheetScrollArea>
+        <div className={chrome.SheetFooter}>
+          <Box direction="Column" gap="200">
+            <Text size="T200" role="status" className={css.Confirmation}>
+              {mutation.isSuccess ? (original ? strings.updated : strings.created) : null}
+            </Text>
+            {mutation.error && (
+              <Text size="T200" role="alert">
+                {reminderErrorText(mutation.error)}
+              </Text>
+            )}
+            <Button type="submit" variant="Primary" disabled={locked || noChange}>
+              <Text size="B300">{mutation.isPending ? strings.saving : strings.save}</Text>
+            </Button>
+          </Box>
+        </div>
+      </form>
+    </Modal500>
+  );
+}

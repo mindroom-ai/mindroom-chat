@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { ClientEvent } from 'matrix-js-sdk';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ClientEvent, EventStatus } from 'matrix-js-sdk';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,10 +12,13 @@ import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUt
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
+import { matrixRoute } from './reminders/__tests__/fixtures';
+import { useRemindersTransport } from './reminders/useRemindersTransport';
 import type { MessageProps } from './Message';
 import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './styles.css';
 
 vi.unmock('../ui/glass/GlassPrimitives');
+vi.mock('./reminders/useRemindersTransport', () => ({ useRemindersTransport: vi.fn() }));
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
@@ -71,13 +75,16 @@ const mountMessage = async (
       'collapse' | 'embedded' | 'messageLayout' | 'canSendReaction' | 'canReplyInThread'
     >
   >,
-  eventFields?: Record<string, unknown>
+  eventFields?: Record<string, unknown>,
+  queryClient?: QueryClient,
+  eventStatus?: EventStatus
 ) => {
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
   const onReactionToggle = vi.fn();
   const content = { msgtype: 'm.text', body: 'plain reply' };
   const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
+  if (eventStatus) mEvent.setStatus(eventStatus);
   const message = (canvas: boolean, edit = false) => (
     <Message
       edit={edit}
@@ -100,7 +107,15 @@ const mountMessage = async (
     </Message>
   );
   const { rerender } = render(message(withCanvas), {
-    wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
+    wrapper: ({ children }) => (
+      <MatrixClientProvider value={mx}>
+        {queryClient ? (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ) : (
+          children
+        )}
+      </MatrixClientProvider>
+    ),
   });
   return {
     mx,
@@ -215,6 +230,59 @@ describe('Message toolbar on a phone', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
+
+  it('probes only when the menu opens, opens Remind me, and returns focus to the phone toolbar', async () => {
+    allowMenuFocus();
+    const { route, send } = matrixRoute();
+    send.mockResolvedValue(new Response(null, { status: 200 }));
+    vi.mocked(useRemindersTransport).mockClear().mockReturnValue(route);
+    const { text } = await mountMessage(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new QueryClient()
+    );
+    expect(useRemindersTransport).not.toHaveBeenCalled();
+    await press(text, 'touch', row());
+    expect(send).not.toHaveBeenCalled();
+    const opener = screen.getByRole('button', { name: 'More Options' });
+    await press(opener, 'touch', opener);
+    fireEvent.click(await screen.findByText('Remind me', { exact: true }));
+    const dialog = screen.getByRole('dialog', { name: 'Remind me' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    await press(opener, 'touch', opener);
+    expect(screen.getByText('Remind me', { exact: true })).toBeTruthy();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [{ event_id: '~local' }, undefined],
+    [{ unsigned: { redacted_because: {} } }, undefined],
+    [undefined, EventStatus.SENDING],
+  ] as const)(
+    'does not discover reminders for an unconfirmed or redacted event %#',
+    async (fields, status) => {
+      allowMenuFocus();
+      vi.mocked(useRemindersTransport).mockClear();
+      const { text } = await mountMessage(
+        false,
+        undefined,
+        undefined,
+        undefined,
+        fields,
+        new QueryClient(),
+        status
+      );
+      await press(text, 'touch', row());
+      fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+      expect(screen.queryByText('Remind me', { exact: true })).toBeNull();
+      expect(useRemindersTransport).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
     { event_id: '~local' },

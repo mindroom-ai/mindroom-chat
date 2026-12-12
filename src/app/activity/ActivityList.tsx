@@ -1,12 +1,14 @@
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { useAtom, useAtomValue } from 'jotai';
 import { Button, Icon, Icons, Spinner, Text } from 'folds';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -19,6 +21,9 @@ import { getViewedPlace } from '../navigation/viewedPlace';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
 import { getActivityInvitesPath, getActivityRoomPath, withSearchParam } from '../routes/pathUtils';
+import type { MindroomTransport } from '../computer/mindroomTransport';
+import { useRemindersAvailability, useRemindersList } from '../messages/reminders/useReminders';
+import { useRemindersTransport } from '../messages/reminders/useRemindersTransport';
 import { useListMotion } from '../ui/listMotion';
 import {
   activityDay,
@@ -35,8 +40,10 @@ import {
   ACTIVITY_TABS,
   ActivityListHeader,
   ActivityListTabs,
+  isSupplementalView,
   type ActivityView,
 } from './ActivityListChrome';
+import { RemindersList } from './reminders/RemindersList';
 import { SavedList } from './saved/SavedList';
 import { ActivityRowItem } from './ActivityRowItem';
 import { ActivityInvitesRow, INVITES_GATHERED_FROM } from './ActivityInvitesRow';
@@ -72,12 +79,39 @@ const rowPath = (roomSegment: string, row: ActivityRow): string =>
  * Activity's list: tabs, the Unread switch and Mark all read, then the rows, what waits for an
  * answer first and the rest under day dividers, and how many automation runs it leaves out.
  */
-export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProps) {
+export function ActivityList(props: ActivityListProps) {
+  return useContext(QueryClientContext) ? (
+    <ActivityListWithReminders {...props} />
+  ) : (
+    <ActivityListContent {...props} />
+  );
+}
+
+function ActivityListWithReminders(props: ActivityListProps) {
+  const transport = useRemindersTransport();
+  const availability = useRemindersAvailability(transport);
+  const route = availability === 'available' ? transport : undefined;
+  const { items } = useRemindersList(route, 'pending');
+  return <ActivityListContent {...props} route={route} pendingRemindersCount={items?.length} />;
+}
+
+function ActivityListContent({
+  variant,
+  onNavigate,
+  onExpand,
+  route,
+  pendingRemindersCount,
+}: ActivityListProps & {
+  route?: MindroomTransport;
+  pendingRemindersCount?: number;
+}) {
   const result = useActivityRows();
   const { rows, hiddenAutomations, loading = false } = result;
   const { t } = useTranslation();
   const [view, setView] = useState<ActivityView>('all');
-  const tab = view === 'saved' ? 'all' : view;
+  const activeView = view === 'reminders' && !route ? 'all' : view;
+  if (activeView !== view) setView(activeView);
+  const tab = isSupplementalView(activeView) ? 'all' : activeView;
   const mx = useMatrixClient();
   const navigate = useNavigate();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
@@ -112,7 +146,7 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // The window over the ordinary rows belongs to one filter: a tab or Unread change, automation
   // runs shown or hidden, and the loaded index each start it again at one page, from the first
   // render on. The last two come with the rows, which arrive a commit after their switch.
-  const filterKey = `${view}:${unreadOnly}:${result.showAutomations}:${loading}`;
+  const filterKey = `${activeView}:${unreadOnly}:${result.showAutomations}:${loading}`;
   const [paged, setPaged] = useState({ filterKey, limit: PAGE_SIZE });
   if (paged.filterKey !== filterKey) setPaged({ filterKey, limit: PAGE_SIZE });
   const limit = paged.filterKey === filterKey ? paged.limit : PAGE_SIZE;
@@ -151,7 +185,7 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // Senders are named from the member lists, which a room the user has not opened lacks.
   const namesVersion = useLoadedRoomMembers(
     mx,
-    view === 'saved'
+    isSupplementalView(activeView)
       ? []
       : visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
   );
@@ -231,14 +265,22 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
     <div className={css.List} data-activity-list={variant}>
       <ActivityListHeader
         variant={variant}
-        view={view}
+        view={activeView}
         unreadOnly={unreadOnly}
         onUnreadOnlyChange={setUnreadOnly}
         onMarkAllRead={() => void markActivityRowsRead(mx, rows, hideActivity)}
         onExpand={onExpand}
       />
-      <ActivityListTabs tab={view} unreadByTab={unreadByTab} onSelectTab={setView} />
-      {view === 'saved' ? (
+      <ActivityListTabs
+        tab={activeView}
+        unreadByTab={unreadByTab}
+        onSelectTab={setView}
+        remindersAvailable={!!route}
+        pendingRemindersCount={pendingRemindersCount}
+      />
+      {activeView === 'reminders' && route ? (
+        <RemindersList key={route.key} route={route} onNavigate={onNavigate} />
+      ) : activeView === 'saved' ? (
         <SavedList onNavigate={onNavigate} />
       ) : (
         <>

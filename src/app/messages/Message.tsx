@@ -101,6 +101,9 @@ import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspecti
 import * as css from './styles.css';
 import * as copyCss from './MessageCopyActions.css';
 import * as stateCss from './roomStateChange.css';
+import type { MindroomTransport } from '../computer/mindroomTransport';
+import { MessageRemindItem } from './reminders/MessageRemindItem';
+import { RemindMeDialog } from './reminders/RemindMeDialog';
 import { MessageSaveItem } from './saved/MessageSaveItem';
 import { SavedIndicator } from './saved/SavedIndicator';
 import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
@@ -611,6 +614,7 @@ type MessageMenuContentProps = Pick<
   imagePackRooms: Room[];
   onOpenAiRun?: () => void;
   onForward: () => void;
+  onRemind: (route: MindroomTransport) => void;
   onAddReaction: () => void;
   onEdit: () => void;
   onClose: () => void;
@@ -703,6 +707,9 @@ function MessageMenuContent(props: MessageMenuContentProps) {
             }}
             onClose={onClose}
           />
+        ),
+        confirmed && !mEvent.status && !mEvent.isRedacted() && (
+          <MessageRemindItem key="remind" onOpen={props.onRemind} />
         ),
         getForwardSource(room, mEvent) && (
           <MenuEntry
@@ -935,6 +942,7 @@ export function Message({
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const menuOpener = useRef<HTMLElement>(undefined);
   const [forwardOpen, setForwardOpen] = useState(false);
+  const [remindOpen, setRemindOpen] = useState<MindroomTransport>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
   // The menu's entries keep the dialogs they open: the menu hides while one is open rather than
   // stay open behind it, and the entry closes the menu with its dialog.
@@ -1055,7 +1063,8 @@ export function Message({
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
   const rowActive =
-    !edit && (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor || forwardOpen);
+    !edit &&
+    (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor || forwardOpen || !!remindOpen);
   const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
@@ -1098,6 +1107,13 @@ export function Message({
   const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
   const startEdit = () => onEditId?.(eventId);
   const dismissMenu = () => setMenuAnchor(undefined);
+  const restoreMenuOpener = () => {
+    setFocusInside(true);
+    requestAnimationFrame(() => {
+      const opener = menuOpener.current;
+      (opener?.isConnected ? opener : baseRef.current)?.focus({ preventScroll: true });
+    });
+  };
   const menuSide = menuAnchor ? popOutSide(menuAnchor) : 'Bottom';
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
   // A right click opens the message's menu where the pointer is. A menu key has no press before
@@ -1330,6 +1346,10 @@ export function Message({
               dismissMenu();
               setForwardOpen(true);
             }}
+            onRemind={(route) => {
+              dismissMenu();
+              setRemindOpen(route);
+            }}
             onReactionToggle={onReactionToggle}
             onAddReaction={() => {
               setEmojiAnchor(menuAnchor);
@@ -1561,12 +1581,24 @@ export function Message({
             event={mEvent}
             opener={menuOpener.current}
             onClose={() => {
-              setFocusInside(true);
               setForwardOpen(false);
-              requestAnimationFrame(() => {
-                const opener = menuOpener.current;
-                (opener?.isConnected ? opener : baseRef.current)?.focus({ preventScroll: true });
-              });
+              restoreMenuOpener();
+            }}
+          />
+        )}
+        {remindOpen && (
+          <RemindMeDialog
+            mode="create"
+            route={remindOpen}
+            reference={{
+              room_id: room.roomId,
+              event_id: eventId,
+              thread_root_id: mEvent.threadRootId === eventId ? undefined : mEvent.threadRootId,
+            }}
+            opener={menuOpener.current}
+            onClose={() => {
+              setRemindOpen(undefined);
+              restoreMenuOpener();
             }}
           />
         )}

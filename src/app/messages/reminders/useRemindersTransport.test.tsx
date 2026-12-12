@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+  directMindroomTransport,
+  mindroomTransport,
+  type MindroomTransport,
+} from '../../computer/mindroomTransport';
+import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
+import { useRoomMindroomServerMap } from '../../computer/useRoomMindroomServer';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { makeUiRoom } from '../../ui-actions/testUtils';
+import { useRemindersTransport } from './useRemindersTransport';
+
+vi.mock('../../computer/useComputerApiUrl', () => ({ useComputerApiUrls: vi.fn() }));
+vi.mock('../../computer/useRoomMindroomServer', () => ({ useRoomMindroomServerMap: vi.fn() }));
+afterEach(cleanup);
+
+function fixture(urls: string[]) {
+  const { mx } = makeUiRoom();
+  const client = new QueryClient();
+  const map = new Map<string, MindroomTransport>();
+  vi.mocked(useComputerApiUrls).mockReturnValue({
+    urls,
+    pending: false,
+    unavailable: false,
+    discovered: false,
+  });
+  vi.mocked(useRoomMindroomServerMap).mockReturnValue(map);
+  const render = () =>
+    renderHook(useRemindersTransport, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <MatrixClientProvider value={mx}>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </MatrixClientProvider>
+      ),
+    });
+  const add = (roomId: string, directOrigin?: string) => {
+    const route = mindroomTransport(mx, { directOrigin, matrix: { scope: 'room', roomId } });
+    map.set(roomId, route);
+    return route;
+  };
+  return { mx, render, add };
+}
+
+it('uses the configured direct backend when no hybrid matches, even in a human-only room', () => {
+  const origin = 'https://backend.example.org';
+  const { mx, render, add } = fixture([origin, 'https://other.example.org']);
+  add('!a:x', 'https://other.example.org');
+  expect(render().result.current).toBe(directMindroomTransport(mx, origin));
+});
+
+it('prefers the matching hybrid route with the lexically first room id', () => {
+  const origin = 'https://backend.example.org';
+  const { add, render } = fixture([origin]);
+  add('!z:x', origin);
+  add('!a:x', 'https://other.example.org');
+  const hybrid = add('!b:x', origin);
+  expect(render().result.current).toBe(hybrid);
+});
+
+it('chooses the first Matrix-capable route when no direct URL exists', () => {
+  const { add, render } = fixture([]);
+  add('!z:x');
+  const first = add('!a:x');
+  expect(render().result.current).toBe(first);
+});

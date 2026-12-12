@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { markClientClosed } from '../../matrix/client/closeClient';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { makeUiRoom } from '../../ui-actions/testUtils';
+import { matrixRoute, reminder } from './__tests__/fixtures';
+import {
+  useCreateReminder,
+  useRemindersAvailability,
+  useRemindersList,
+  useUpdateReminder,
+} from './useReminders';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function fixture(provider = true) {
+  const { mx } = makeUiRoom();
+  const client = new QueryClient();
+  const { route, send } = matrixRoute();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <MatrixClientProvider value={mx}>
+      {provider ? <QueryClientProvider client={client}>{children}</QueryClientProvider> : children}
+    </MatrixClientProvider>
+  );
+  return { mx, client, route, send, wrapper };
+}
+
+it.each([403, 404, 405])(
+  'shares and caches an unsupported %i probe with no retry or console noise',
+  async (status) => {
+    const { route, send, wrapper, client } = fixture();
+    const logger = vi.spyOn(console, 'error');
+    send.mockResolvedValue(new Response(null, { status }));
+    const first = renderHook(() => useRemindersAvailability(route), { wrapper });
+    const second = renderHook(() => useRemindersAvailability(route), { wrapper });
+    await waitFor(() => expect(first.result.current).toBe('unsupported'));
+    expect(second.result.current).toBe('unsupported');
+    first.unmount();
+    second.unmount();
+    expect(renderHook(() => useRemindersAvailability(route), { wrapper }).result.current).toBe(
+      'unsupported'
+    );
+    expect(client.getQueryCache().getAll()[0]?.state.status).toBe('success');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(logger).not.toHaveBeenCalled();
+  }
+);
+
+it('rechecks a 503 at 30 seconds, then stops polling on success', async () => {
+  vi.useFakeTimers();
+  const { route, send, wrapper, client } = fixture();
+  send
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  const { result } = renderHook(() => useRemindersAvailability(route), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(29_999));
+  expect(client.getQueryCache().getAll()[0]?.state).toMatchObject({
+    status: 'error',
+    error: { kind: 'unavailable' },
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(result.current).toBe('available');
+  await act(() => vi.advanceTimersByTimeAsync(90_000));
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('aborts in-flight probes and lists on close, removes cached route queries and leaves shared transport alone', async () => {
+  const { mx, route, send, wrapper, client } = fixture();
+  const dispose = vi.spyOn(route, 'dispose');
+  const unrelated = new QueryClient();
+  const signals: AbortSignal[] = [];
+  send.mockImplementation(
+    (_path, init) =>
+      new Promise((_resolve, reject) => {
+        if (!init?.signal) throw new Error('Expected an abort signal');
+        signals.push(init.signal);
+        init.signal.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      })
+  );
+  client.setQueryData(['not-reminders'], 'keep');
+  unrelated.setQueryData(['reminders', 0], 'keep');
+  const mounted = renderHook(
+    () => ({ probe: useRemindersAvailability(route), list: useRemindersList(route, 'pending') }),
+    { wrapper }
+  );
+  await waitFor(() => expect(signals).toHaveLength(2));
+  act(() => markClientClosed(mx));
+  expect(signals.every((signal) => signal.aborted)).toBe(true);
+  expect(client.getQueriesData({ queryKey: ['reminders'] })).toEqual([]);
+  expect(client.getQueryData(['not-reminders'])).toBe('keep');
+  expect(unrelated.getQueryData(['reminders', 0])).toBe('keep');
+  expect(dispose).not.toHaveBeenCalled();
+  mounted.rerender();
+  expect(mounted.result.current.probe).toBeUndefined();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('keeps all reminder hooks safe without a QueryClientProvider', async () => {
+  const { route, send, wrapper } = fixture(false);
+  const { result } = renderHook(
+    () => ({
+      probe: useRemindersAvailability(route),
+      list: useRemindersList(route, 'pending'),
+      create: useCreateReminder(route),
+    }),
+    { wrapper }
+  );
+  expect(result.current.probe).toBeUndefined();
+  expect(result.current.list).toMatchObject({
+    isLoading: false,
+    items: undefined,
+    hasNextPage: false,
+  });
+  expect(result.current.create.available).toBe(false);
+  await act(async () => {
+    const { room_id, event_id, due_at } = reminder;
+    await expect(
+      result.current.create.mutation.mutateAsync({ room_id, event_id, due_at })
+    ).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+  });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  new Response(null, { status: 404 }),
+  new MindroomServerError('Lost reply', 0, undefined, { outcomeUnknown: true }),
+])('refreshes only the routed account lists on a failed update %#', async (failure) => {
+  const { route, send, wrapper, client } = fixture();
+  send.mockImplementation(async (_path, init) => {
+    if (init?.method === 'PATCH') {
+      if (failure instanceof Error) throw failure;
+      return failure;
+    }
+    return Response.json({ items: [reminder], next_cursor: null });
+  });
+  const { result } = renderHook(
+    () => ({ list: useRemindersList(route, 'pending'), update: useUpdateReminder(route) }),
+    { wrapper }
+  );
+  await waitFor(() => expect(result.current.list.items).toEqual([reminder]));
+  const scoped = client.getQueryCache().findAll({ queryKey: ['reminders'] })[0]?.queryKey;
+  const otherKey = ['reminders', 'another-client', route.key, 'list', 'pending'];
+  client.setQueryData(otherKey, []);
+  await act(async () => {
+    await expect(
+      result.current.update.mutation.mutateAsync({ original: reminder, changes: { note: null } })
+    ).rejects.toMatchObject({
+      kind: failure instanceof Error ? 'outcome_unknown' : 'not_found',
+    });
+  });
+  expect(scoped?.slice(2)).toEqual([route.key, 'list', 'pending']);
+  expect(client.getQueryState(otherKey)?.isInvalidated).toBe(false);
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'PATCH', 'GET']);
+});

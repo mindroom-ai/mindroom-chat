@@ -1502,6 +1502,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
     expect(inspectMenu(prefix)).toEqual({
       kinds: ['group', 'line', 'group', 'line', 'group'],
       groups: [
+        // No query provider here: the new Remind me action must not affect existing items.
         { label: undefined, items: ['Save for later', 'Forward'] },
         {
           label: 'Copy & Fork',
