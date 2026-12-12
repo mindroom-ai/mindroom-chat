@@ -218,38 +218,35 @@ it.each([false, true])(
   }
 );
 
-it.each([true, false])(
-  'keeps rows selected on release outside the list (above: %s)',
-  (above) => {
-    const { text, tile, banner, composer, scrollTo, getLedger } = mount(above);
-    act(() => scrollTo(above ? 140 : 0));
-    const startKey = above ? 'row-140' : 'row-2';
-    const anchor = text(startKey);
-    const focus = (above ? banner() : composer()).firstChild!;
-    act(() => {
-      pointerdown(anchor);
-      selection().setBaseAndExtent(anchor, 2, focus, 3);
-      scrollTo(above ? 0 : 140);
-    });
-    const selected = selection().toString();
-    expect(selected).toContain('row-70');
-    act(() => {
-      window.dispatchEvent(new Event('pointerup'));
-    });
-    expect(getLedger().getPinnedSelectionRange()).toEqual(
-      above ? { start: 1, end: 142 } : { start: 2, end: 160 }
-    );
-    expect(selection().anchorNode).toBe(anchor);
-    expect(selection().focusNode).toBe(focus);
-    expect(selection().toString()).toBe(selected);
+it.each([true, false])('keeps rows selected on release outside the list (above: %s)', (above) => {
+  const { text, tile, banner, composer, scrollTo, getLedger } = mount(above);
+  act(() => scrollTo(above ? 140 : 0));
+  const startKey = above ? 'row-140' : 'row-2';
+  const anchor = text(startKey);
+  const focus = (above ? banner() : composer()).firstChild!;
+  act(() => {
+    pointerdown(anchor);
+    selection().setBaseAndExtent(anchor, 2, focus, 3);
+    scrollTo(above ? 0 : 140);
+  });
+  const selected = selection().toString();
+  expect(selected).toContain('row-70');
+  act(() => {
+    window.dispatchEvent(new Event('pointerup'));
+  });
+  expect(getLedger().getPinnedSelectionRange()).toEqual(
+    above ? { start: 1, end: 142 } : { start: 2, end: 160 }
+  );
+  expect(selection().anchorNode).toBe(anchor);
+  expect(selection().focusNode).toBe(focus);
+  expect(selection().toString()).toBe(selected);
 
-    act(() => {
-      selection().collapse(focus, 0);
-      notifySelection();
-    });
-    expect(tile(startKey)).toBeNull();
-  }
-);
+  act(() => {
+    selection().collapse(focus, 0);
+    notifySelection();
+  });
+  expect(tile(startKey)).toBeNull();
+});
 
 it.each([false, true])(
   'keeps the native text and direction when scrolling above list-level endpoints (backwards: %s)',
