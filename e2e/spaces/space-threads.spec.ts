@@ -548,11 +548,9 @@ test.describe.serial('Space Threads overview', () => {
       if (isPhone) await backButton.tap();
       else await backButton.click();
 
-      await expect(threadsPage).toHaveAttribute(
-        'data-space-threads-page',
-        workspace.spaceId,
-        { timeout: 20_000 }
-      );
+      await expect(threadsPage).toHaveAttribute('data-space-threads-page', workspace.spaceId, {
+        timeout: 20_000,
+      });
       await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 20_000 });
       await expect(
         page.locator(
