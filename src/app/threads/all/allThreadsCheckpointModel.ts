@@ -423,9 +423,7 @@ export const createCheckpointRoomReader = (
     const current = live?.threadRecord.presentation;
     const cachedReply = !superseded ? permitted(restored?.reply) : undefined;
     const threadBundle = threadBundleForCheckpoint(root, thread, evidence);
-    const summaryReply = threadBundle
-      ? threadBundle.sdkReply
-      : getThreadSummaryReply(thread);
+    const summaryReply = threadBundle ? threadBundle.sdkReply : getThreadSummaryReply(thread);
     const liveReply =
       cachedReply &&
       (thread?.findEventById(cachedReply.getId()!) ??
