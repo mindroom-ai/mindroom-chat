@@ -86,10 +86,7 @@ export const useAgentAuditFeed = (
   filters: AgentActionFilters
 ) => {
   const client = useQueryClient();
-  const { filters: normalized, error: filterError } = useMemo(
-    () => normalizeFilters(filters),
-    [filters]
-  );
+  const { filters: normalized, error: filterError } = normalizeFilters(filters);
   const queryKey = ['agent-audit', 'list', transport?.key, userId, normalized] as const;
   const enabled = Boolean(transport && userId && normalized);
   const query = useInfiniteQuery({
@@ -111,20 +108,19 @@ export const useAgentAuditFeed = (
     query.isFetchNextPageError &&
     query.error instanceof AgentAuditError &&
     query.error.failure.kind === 'bad_cursor';
+  const hasNextPage = query.hasNextPage && !badCursor;
   const refresh = () => client.resetQueries({ queryKey, exact: true });
   return {
     items,
     filterError,
     error: query.error,
-    hasNextPage: query.hasNextPage && !badCursor,
+    hasNextPage,
     isLoading: query.isLoading,
     isPaused: query.isPaused,
     isFetching: query.isFetching,
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: () =>
-      !badCursor && !query.isFetching && query.hasNextPage
-        ? query.fetchNextPage({ cancelRefetch: false })
-        : undefined,
+      hasNextPage && !query.isFetching ? query.fetchNextPage({ cancelRefetch: false }) : undefined,
     canRefresh: enabled,
     refresh,
   };

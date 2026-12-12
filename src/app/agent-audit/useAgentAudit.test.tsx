@@ -53,28 +53,24 @@ describe('audit origin selection', () => {
   it('distinguishes discovery states and excludes non-direct origins', () => {
     mocks.urls = { urls: [], pending: true, unavailable: false };
     vi.stubGlobal('location', new URL('https://chat.example.test'));
-    try {
-      const { result, rerender } = renderHook(useAgentAuditOrigin, { wrapper: wrapOrigin() });
-      expect(result.current).toMatchObject({ status: 'pending', transport: undefined });
-      mocks.urls = { urls: [], pending: false, unavailable: true };
-      rerender();
-      expect(result.current).toMatchObject({ status: 'unavailable', transport: undefined });
-      mocks.urls = { urls: [], pending: false, unavailable: false };
-      rerender();
-      expect(result.current.status).toBe('no_direct');
-      mocks.urls = { ...mocks.urls, urls: ['http://mixed.example.test'] };
-      rerender();
-      expect(result.current).toMatchObject({ status: 'no_direct', origins: [] });
-      mocks.urls = { ...mocks.urls, urls: [originA, 'http://mixed.example.test'] };
-      rerender();
-      expect(result.current).toMatchObject({
-        status: 'ready',
-        origins: [originA],
-        transport: { key: originA },
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const { result, rerender } = renderHook(useAgentAuditOrigin, { wrapper: wrapOrigin() });
+    expect(result.current).toMatchObject({ status: 'pending', transport: undefined });
+    mocks.urls = { urls: [], pending: false, unavailable: true };
+    rerender();
+    expect(result.current).toMatchObject({ status: 'unavailable', transport: undefined });
+    mocks.urls = { urls: [], pending: false, unavailable: false };
+    rerender();
+    expect(result.current.status).toBe('no_direct');
+    mocks.urls = { ...mocks.urls, urls: ['http://mixed.example.test'] };
+    rerender();
+    expect(result.current).toMatchObject({ status: 'no_direct', origins: [] });
+    mocks.urls = { ...mocks.urls, urls: [originA, 'http://mixed.example.test'] };
+    rerender();
+    expect(result.current).toMatchObject({
+      status: 'ready',
+      origins: [originA],
+      transport: { key: originA },
+    });
   });
 
   it('changes transport on selection and resets selection when discovery changes', () => {
