@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -102,8 +103,9 @@ function processStartId(pid: number): string | undefined {
 // Undefined means stopped; null means ambiguous. Never delete on ambiguous evidence.
 function markerPid(file: string): number | null | undefined {
   try {
-    const record = readJson(file) as { pid?: unknown; startId?: unknown } | null;
-    if (!validPid(record?.pid)) return null;
+    const record = readJson(file) as { pid?: unknown; host?: unknown; startId?: unknown } | null;
+    // Neither a PID probe nor a process start ID says anything about an owner on another host.
+    if (!validPid(record?.pid) || !record.host || record.host !== hostname()) return null;
     const { pid, startId } = record;
     if (!pidIsLive(pid)) return undefined;
     if (startId === undefined) return pid;
@@ -126,7 +128,10 @@ export function runningProfilePid(dir: string): number | null | undefined {
     if (running !== undefined) return running;
     const stopping = markerPid(path.join(dir, 'stopping.json'));
     if (stopping !== undefined) return stopping;
-    const pid = Number(/-(\d+)$/.exec(fs.readlinkSync(path.join(dir, 'SingletonLock')))?.[1]);
+    const [, host, rawPid] =
+      /^(.+)-(\d+)$/.exec(fs.readlinkSync(path.join(dir, 'SingletonLock'))) ?? [];
+    if (!host || host !== hostname()) return null;
+    const pid = Number(rawPid);
     return validPid(pid) ? (pidIsLive(pid) ? pid : undefined) : null;
   } catch (error) {
     return missing(error) ? undefined : null;
@@ -142,7 +147,10 @@ export function markProfileRunning(dir: string, protectShutdown: boolean): () =>
     fs.rmSync(stopping, { force: true });
   }
   const startId = protectShutdown ? processStartId(process.pid) : undefined;
-  atomicWrite(file, JSON.stringify({ pid: process.pid, startedAt: Date.now(), startId }));
+  atomicWrite(
+    file,
+    JSON.stringify({ pid: process.pid, host: hostname(), startedAt: Date.now(), startId })
+  );
   return () => {
     // Electron releases SingletonLock before flushing Chromium's cookies and DOM storage.
     // Move the owner record atomically so other instances can see it until this process exits.

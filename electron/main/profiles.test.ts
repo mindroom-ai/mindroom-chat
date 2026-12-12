@@ -15,6 +15,7 @@ import {
   markProfileRunning,
   profileCommand,
   QUIT_PROFILE,
+  runningProfilePid,
   selectedProfile,
   validProfileId,
 } from './profiles';
@@ -143,16 +144,46 @@ it('uses both ownership markers, treating malformed or unreadable evidence as ru
   expect(isProfileRunning(dir)).toBe(false);
   const marker = path.join(dir, 'running.json');
   const singleton = path.join(dir, 'SingletonLock');
-  fs.writeFileSync(marker, JSON.stringify({ pid: deadPid, startedAt: 0 }));
+  fs.writeFileSync(marker, JSON.stringify({ pid: deadPid, host: os.hostname(), startedAt: 0 }));
   expect(isProfileRunning(dir)).toBe(false);
-  fs.symlinkSync(`test-host-${process.pid}`, singleton);
-  expect(isProfileRunning(dir)).toBe(true);
+  fs.symlinkSync(`${os.hostname()}-${deadPid}`, singleton);
+  expect(isProfileRunning(dir)).toBe(false);
+  fs.unlinkSync(singleton);
+  fs.symlinkSync(`${os.hostname()}-${process.pid}`, singleton);
+  expect(runningProfilePid(dir)).toBe(process.pid);
   fs.unlinkSync(singleton);
   fs.writeFileSync(singleton, 'not a symlink');
   expect(isProfileRunning(dir)).toBe(true);
   fs.unlinkSync(singleton);
   fs.writeFileSync(marker, '{}');
   expect(isProfileRunning(dir)).toBe(true);
+});
+
+it.each(['SingletonLock', 'running.json', 'stopping.json'])(
+  'protects a profile with a foreign %s even when the PID is absent locally',
+  (file) => {
+    add(record('work'));
+    const dir = registry.profileDir('work');
+    fs.mkdirSync(dir);
+    const owner = path.join(dir, file);
+    const foreignHost = `other-host-${os.hostname()}`;
+    if (file === 'SingletonLock') fs.symlinkSync(`${foreignHost}-${deadPid}`, owner);
+    else fs.writeFileSync(owner, JSON.stringify({ pid: deadPid, host: foreignHost, startedAt: 0 }));
+    const session = path.join(dir, 'Cookies');
+    fs.writeFileSync(session, 'session');
+
+    expect(registry.remove('work', 'default', vi.fn())).toBe('PROFILE_RUNNING');
+    expect(runningProfilePid(dir)).toBeNull();
+    expect(fs.readFileSync(session, 'utf8')).toBe('session');
+    expect(registry.read().profiles).toContainEqual(record('work'));
+  }
+);
+
+it('treats a marker with an unverifiable host as ambiguous', () => {
+  const dir = registry.profileDir('work');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'stopping.json'), JSON.stringify({ pid: deadPid, startedAt: 0 }));
+  expect(runningProfilePid(dir)).toBeNull();
 });
 
 it('enforces strict containment and protects active, primary, running and symlinked profiles', () => {
@@ -179,7 +210,7 @@ it('protects profile data after Chromium releases its lock but while the PID is 
   const dir = registry.profileDir('work');
   const finish = markProfileRunning(dir, true);
   const singleton = path.join(dir, 'SingletonLock');
-  fs.symlinkSync(`test-host-${process.pid}`, singleton);
+  fs.symlinkSync(`${os.hostname()}-${process.pid}`, singleton);
   const session = path.join(dir, 'Cookies');
   fs.writeFileSync(session, 'session');
 
@@ -208,17 +239,17 @@ it('allows relaunch and deletion after a stopped profile PID is reused', () => {
   const finish = markProfileRunning(dir, true);
   finish();
   const stopping = path.join(dir, 'stopping.json');
-  const { pid, startedAt, startId } = JSON.parse(fs.readFileSync(stopping, 'utf8')) as {
+  const owner = JSON.parse(fs.readFileSync(stopping, 'utf8')) as {
     pid: number;
-    startedAt: number;
+    host: string;
     startId: string;
   };
-  expect(pid).toBe(process.pid);
-  expect(startId).toMatch(/^(darwin|linux):.+$/);
+  expect(owner).toMatchObject({ pid: process.pid, host: os.hostname() });
+  expect(owner.startId).toMatch(/^(darwin|linux):.+$/);
 
   // The PID still answers a liveness probe, but belongs to a different process creation.
   const reusePid = () =>
-    fs.writeFileSync(stopping, JSON.stringify({ pid, startedAt, startId: `${startId}-old` }));
+    fs.writeFileSync(stopping, JSON.stringify({ ...owner, startId: `${owner.startId}-old` }));
   reusePid();
   expect(isProfileRunning(dir)).toBe(false);
   const stopNewOwner = markProfileRunning(dir, true);
