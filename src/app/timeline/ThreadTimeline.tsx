@@ -102,7 +102,7 @@ import {
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
-import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
+import { isTimelineRowHidden, pasteFileOwnsRow, threadTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
@@ -901,9 +901,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
-    return timelineRowSizing({
+    return threadTimelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
-      threadId,
       compactLayout: env.compactLayout,
       threadEvents,
       hasThreadLoadOlder: showThreadLoadOlder,
@@ -932,7 +931,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     silentRuns,
     threadEvents,
     threadHiddenIds,
-    threadId,
     turnFolds.view,
     wrapChars,
   ]);

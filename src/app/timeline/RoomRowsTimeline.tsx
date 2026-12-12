@@ -65,7 +65,7 @@ import {
   useRoomRowWindow,
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
-import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
+import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
@@ -507,7 +507,7 @@ export function RoomRowsTimeline({
     void threadIndex.threadRecordMap;
     void membershipFolds.view;
     void rowDataRevision;
-    return timelineRowSizing({
+    return roomTimelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
       compactLayout: env.compactLayout,
       showThreadRepliesInRoom,

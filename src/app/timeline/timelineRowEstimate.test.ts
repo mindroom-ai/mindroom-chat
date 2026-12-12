@@ -13,7 +13,6 @@ import { INTERACTIVE_INSTRUCTION_TEXT } from '../matrix/protocol/interactiveQues
 import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
 import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../matrix/protocol/transcribingPlaceholder';
-import { estimateThreadEventRowHeight } from '../event-store/threads/threadRenderUtils';
 import { buildCanvasResponseContent } from '../messages/canvas/canvasMessages';
 import { fetchUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import {
@@ -201,14 +200,63 @@ describe('formatted HTML body estimation', () => {
 
 describe('message row estimation', () => {
   it('handles plain text, edits, reactions, human 9-line fold vs full agent replies, and media', () => {
+    const short = ev({ id: '$short', content: text('hello') });
+    expect(continuedH(short)).toBe(8 + 22);
+    expect(threadH(short, undefined, { compact: true })).toBe(6 + 22);
+
     const plain = ev({ content: text('one\ntwo\nthree') });
-    expect(continuedH(plain)).toBe(estimateThreadEventRowHeight(plain, { compact: false }));
+    expect(continuedH(plain)).toBe(8 + 3 * 22);
     expect(threadH(editEv('$ed', '$e', text('a')))).toBe(0);
     expect(threadH(rx('$rx', '$e', '👍'))).toBe(0);
 
+    expect(continuedH(ev({ id: '$long-human', content: text('x'.repeat(2000)) }))).toBe(8 + 9 * 22);
     const twenty = seq(20, (i) => `line ${i + 1}`);
     expect(continuedH(ev({ content: text(twenty) }))).toBe(8 + 9 * 22);
     expect(continuedH(agentEv('$a20', text(twenty)))).toBe(8 + 20 * 22);
+    const foreignAgent = ev({
+      id: '$foreign-agent',
+      sender: '@mindroom_dev:elsewhere.org',
+      content: text(twenty),
+    });
+    expect(continuedH(foreignAgent)).toBe(8 + 9 * 22);
+
+    const sixtyFive = seq(65, (i) => `Step ${i + 1}: verify Service X`);
+    expect(continuedH(agentEv('$a65', text(sixtyFive)))).toBe(8 + 65 * 22);
+
+    const longAgentBody = seq(
+      120,
+      (i) => `Item ${i + 1}: Service X passed verification check with nominal latency.`
+    );
+    expect(longAgentBody.length).toBeGreaterThan(4096);
+    expect(
+      continuedH(agentEv('$a-long', text(longAgentBody)), { compact: false, wrapChars: 38 })
+    ).toBe(8 + 240 * 22);
+
+    const summaryText = 'Service X rollout summary\n'.repeat(4);
+    const summaryMarker = ev({
+      id: '$summary-marker',
+      content: {
+        body: summaryText,
+        msgtype: 'm.notice',
+        [THREAD_SUMMARY_METADATA_KEY]: { version: 1, summary: summaryText, message_count: 21 },
+      },
+    });
+    expect(threadH(summaryMarker)).toBe(8 + 22);
+
+    const legacySummary = ev({
+      id: '$legacy-summary',
+      content: text(
+        seq(10, (i) => `answer line ${i}`),
+        { [THREAD_SUMMARY_METADATA_KEY]: true }
+      ),
+    });
+    expect(continuedH(legacySummary)).toBe(8 + 10 * 22);
+
+    const hugeLegacy = ev({
+      id: '$huge-legacy',
+      content: text('x\n'.repeat(10_000), { [THREAD_SUMMARY_METADATA_KEY]: true }),
+    });
+    expect(continuedH(hugeLegacy)).toBe(8 + 240 * 22);
 
     const sixty = html(
       `<ul>${seq(60, (i) => `<li>Item ${i + 1}: verify Service X</li>`, '')}</ul>`,
@@ -392,12 +440,31 @@ describe('message row estimation', () => {
     const inReply = { 'm.relates_to': { 'm.in_reply_to': { event_id: '$target' } } };
 
     const genuine = agentEv('$rh', html(fbHtml, fbBody, inReply), BASE_TS + 2000);
-    expect(estimateThreadEventRowHeight(genuine, { compact: false })).toBe(8 + 22);
+    expect(threadH(genuine, agentEv('$target', text('hi'), BASE_TS + 1000))).toBe(8 + 22);
     expect(threadH(genuine, other)).toBe(8 + 22 + 24 + 38);
     expect(threadH(genuine, target)).toBe(68);
 
     const bodyOnly = agentEv('$rp', text(fbBody, inReply), BASE_TS + 3000);
     expect(threadH(bodyOnly, other)).toBe(8 + 22 + 24 + 38);
+
+    const nestedReply = '> <@a:example.org> one\n\n> <@b:example.org> two\n\nanswer';
+    expect(continuedH(ev({ id: '$nested-plain', content: text(nestedReply) }))).toBe(8 + 3 * 22);
+    expect(
+      continuedH(
+        ev({
+          id: '$nested-media',
+          content: { msgtype: 'm.image', body: nestedReply, info: { w: 100, h: 40 } },
+        })
+      )
+    ).toBe(8 + 3 * 22);
+    const toolWithReplyTail = agentEv(
+      '$tool-reply-tail',
+      html('<p>fallback</p>', 'Checking.\n🔧 `shell` [1]\n> <@a:example.org> one\n\nanswer', {
+        'io.mindroom.ai_run': AI_RUN,
+        'io.mindroom.stream_status': 'completed',
+      })
+    );
+    expect(threadH(toolWithReplyTail)).toBe(8 + 28 + 22 + 38);
 
     const threadFb = agentEv(
       '$rt',
@@ -492,7 +559,7 @@ describe('row estimate reuse and edit awareness', () => {
     expect(continuedH(reply)).toBe(8 + 12 * 22);
 
     redact(reply, '$redaction');
-    expect(continuedH(reply)).toBe(estimateThreadEventRowHeight(reply, { compact: false }));
+    expect(continuedH(reply)).toBe(8 + 22);
     expect(continuedH(reply)).not.toBe(8 + 12 * 22);
   });
 
