@@ -230,6 +230,14 @@ const parseAbnormal = (raw: string | null): AbnormalSession | undefined => {
     return undefined;
   }
 };
+
+export const readAbnormalFlightRecorderSession = (storage = getSafeLocalStorage()) => {
+  const abnormal = parseAbnormal(read(storage, FLIGHT_RECORDER_ABNORMAL_KEY).value);
+  if (!abnormal) return null;
+  const { sessionId, startedAt, detectedAt } = abnormal;
+  return { sessionId, startedAt, detectedAt };
+};
+
 const serialize = (value: FlightRecorderSession | AbnormalSession): string | undefined => {
   const serializable = {
     ...value,
