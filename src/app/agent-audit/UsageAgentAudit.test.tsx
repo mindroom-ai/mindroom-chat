@@ -12,6 +12,7 @@ import { action, page, roomId, userId } from './agentAudit.test.shared';
 
 const serverA = 'https://audit.example.test';
 const serverB = 'https://second-audit.example.test';
+const serverC = 'https://third-audit.example.test';
 const mocks = vi.hoisted(() => ({
   send: vi.fn<(path: string, origin: string) => Promise<Response>>(),
   urls: [] as string[],
@@ -231,6 +232,17 @@ it('does not send applied or pending filters to a new origin after server discov
 
     fireEvent.change(search, { target: { value: 'pending draft' } });
     mocks.urls = [serverB, serverA];
+    rerender();
+    expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
+      'value',
+      serverA
+    );
+    expect(screen.getByRole('searchbox', { name: 'Search activity' })).toHaveProperty(
+      'value',
+      'pending draft'
+    );
+
+    mocks.urls = [serverB, serverC];
     rerender();
     expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
       'value',
