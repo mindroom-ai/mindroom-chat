@@ -354,5 +354,6 @@ export const useTimelineSelectionRange = ({
     const list = committed.current;
     return list && resolveBounds(list.indexes, selectionPins(list, drag.current).pinned);
   }, []);
-  return { mergeRange, getPinnedSelectionRange };
+  const isSelectionDragging = useCallback(() => drag.current !== undefined, []);
+  return { mergeRange, getPinnedSelectionRange, isSelectionDragging };
 };

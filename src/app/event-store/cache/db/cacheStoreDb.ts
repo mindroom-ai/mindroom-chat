@@ -1,5 +1,13 @@
 import { getSessionScopedStorageKey } from '../../../matrix/session/sessions';
 import {
+  forgetEvictionConnection,
+  invalidateEvictionProof,
+  registerEvictionConnection,
+  resetEvictionProofsForTests,
+  revokeAllEvictionSessions,
+  revokeEvictionSession,
+} from './cacheEvictionProof';
+import {
   ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_STORE,
@@ -11,6 +19,7 @@ import {
   EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_BY_ROOM_EVENT_INDEX,
   EVENTS_STORE,
+  META_BY_ROOM_OPENED_INDEX,
   META_STORE,
   MINDROOM_CACHE_DB_BASE_NAME,
   PRE_V7_ROWS_KEY,
@@ -19,6 +28,12 @@ import {
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
 } from './cacheStoreSchema';
+import {
+  readCachedByteBreakdown,
+  readTotalCachedBytes,
+  writeAttachmentBytesStamp,
+  type CachedByteBreakdown,
+} from './cacheStoreAttachmentBytes';
 import { performLegacyDbWipe } from './cacheStoreLegacyWipe';
 import {
   traceCacheStoreClose,
@@ -97,6 +112,7 @@ const applyUpgrade = (db: IDBDatabase, transaction: IDBTransaction, oldVersion: 
   if (!attachments.indexNames.contains(ATTACHMENTS_BY_ACCESS_BYTES_INDEX)) {
     attachments.createIndex(ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ['lastAccessedAt', 'byteLength']);
   }
+  if (oldVersion < 8) writeAttachmentBytesStamp(attachments);
   const references = transaction.objectStore(ATTACHMENT_REFERENCES_STORE);
   if (!references.indexNames.contains(ATTACHMENT_REFERENCES_BY_OWNER_INDEX)) {
     references.createIndex(ATTACHMENT_REFERENCES_BY_OWNER_INDEX, ['roomId', 'eventId']);
@@ -109,6 +125,11 @@ const applyUpgrade = (db: IDBDatabase, transaction: IDBTransaction, oldVersion: 
   }
   if (!db.objectStoreNames.contains(META_STORE)) {
     db.createObjectStore(META_STORE, { keyPath: 'metaKey' });
+  }
+  const meta = transaction.objectStore(META_STORE);
+  if (!meta.indexNames.contains(META_BY_ROOM_OPENED_INDEX)) {
+    // The browser indexes existing open stamps; rows without a timestamp are excluded.
+    meta.createIndex(META_BY_ROOM_OPENED_INDEX, ['roomId', 'lastOpenedTs']);
   }
   const events = transaction.objectStore(EVENTS_STORE);
   if (!events.indexNames.contains(EVENTS_BY_ROOM_EVENT_INDEX)) {
@@ -187,9 +208,11 @@ export const openCacheStore = (
         return;
       }
 
+      registerEvictionConnection(sessionId, db);
       const stopTracing = traceCacheTransactions(db);
       stopTracingByConnection.set(db, stopTracing);
       const invalidateConnection = (versionChange: boolean) => {
+        forgetEvictionConnection(db);
         stopTracing();
         traceCacheStoreClose(versionChange);
         if (dbPromiseByName.get(dbName) === dbPromise) dbPromiseByName.delete(dbName);
@@ -234,6 +257,18 @@ export const openCacheStore = (
   return dbPromise;
 };
 
+export const readSessionCachedByteBreakdown = async (
+  sessionId: string
+): Promise<CachedByteBreakdown | null> => {
+  const db = await openCacheStore(sessionId);
+  return db ? readCachedByteBreakdown(db) : null;
+};
+
+export const readSessionTotalCachedBytes = async (sessionId: string): Promise<number> => {
+  const db = await openCacheStore(sessionId);
+  return db ? readTotalCachedBytes(db) : 0;
+};
+
 export const deleteCacheStoreDb = async (sessionId: string): Promise<void> => {
   revokeCacheStoreWrites(sessionId);
   if (typeof indexedDB === 'undefined') return;
@@ -241,8 +276,11 @@ export const deleteCacheStoreDb = async (sessionId: string): Promise<void> => {
   const dbName = getCacheStoreDbName(sessionId);
   const currentDb = await dbPromiseByName.get(dbName)?.catch(() => undefined);
   // Closing it here fires no close event, so its trace stops here too.
-  if (currentDb) stopTracingByConnection.get(currentDb)?.();
-  currentDb?.close();
+  if (currentDb) {
+    stopTracingByConnection.get(currentDb)?.();
+    forgetEvictionConnection(currentDb);
+    currentDb.close();
+  }
   dbPromiseByName.delete(dbName);
   await deleteIndexedDb(dbName);
 };
@@ -296,22 +334,34 @@ export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): bool
     (writeGenerationByRoom.get(roomLeaseKey(lease.sessionId, lease.roomId)) ?? 0) ===
       lease.roomGeneration);
 
-export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): void => {
+/** An eviction pass already accounts for the room it clears; don't dirty its own plan. */
+export const revokeRoomCacheStoreWritesForEviction = (sessionId: string, roomId: string): void => {
   const key = roomLeaseKey(sessionId, roomId);
   writeGenerationByRoom.set(key, (writeGenerationByRoom.get(key) ?? 0) + 1);
   revocationListeners.get(sessionId)?.forEach((listener) => listener(roomId));
 };
 
+export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): void => {
+  invalidateEvictionProof(sessionId);
+  revokeRoomCacheStoreWritesForEviction(sessionId, roomId);
+};
+
 export const revokeCacheStoreWrites = (sessionId: string): void => {
+  revokeEvictionSession(sessionId);
   writeGenerationBySession.set(sessionId, (writeGenerationBySession.get(sessionId) ?? 0) + 1);
   revocationListeners.get(sessionId)?.forEach((listener) => listener());
 };
 
-export const revokeAllCacheStoreWrites = (): void => {
+const revokeAllWriteLeases = (): void => {
   writeGenerationBySession.forEach((generation, sessionId) => {
     writeGenerationBySession.set(sessionId, generation + 1);
   });
   revocationListeners.forEach((listeners) => listeners.forEach((listener) => listener()));
+};
+
+export const revokeAllCacheStoreWrites = (): void => {
+  revokeAllEvictionSessions();
+  revokeAllWriteLeases();
 };
 
 /**
@@ -319,7 +369,8 @@ export const revokeAllCacheStoreWrites = (): void => {
  * `openCacheStore` re-opens against a fresh `IDBFactory`.
  */
 export const resetCacheStoreForTesting = (): void => {
-  revokeAllCacheStoreWrites();
+  resetEvictionProofsForTests();
+  revokeAllWriteLeases();
   revocationListeners.clear();
   dbPromiseByName.clear();
   writeGenerationBySession.clear();

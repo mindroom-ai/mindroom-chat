@@ -353,6 +353,7 @@ describe('useHeldRowsLayout', () => {
 
     let rowMove = false;
     let inRowReport = false;
+    let windowMoved = false;
     let totalSize = 500;
     let windowItems: VirtualItem[] = [
       makeVirtualItem(0, 100),
@@ -365,6 +366,7 @@ describe('useHeldRowsLayout', () => {
       unrenderedRowMove: () => rowMove,
       unrenderedRewrap: () => false,
       unrenderedInRowReport: () => inRowReport,
+      rowReportWindowMoved: () => windowMoved,
       virtualInnerRef: { current: inner },
       virtualizer: {
         getTotalSize,
@@ -439,6 +441,9 @@ describe('useHeldRowsLayout', () => {
         ];
         windowItems = [...measurementsCache, makeVirtualItem(3, 720)];
       } else if (commitIndex === 1) {
+        // Scroll into the new window while the same row-report hold still owns the sizer.
+        windowMoved = true;
+      } else if (commitIndex === 2) {
         rowMove = false;
         inRowReport = false;
         totalSize = 620;
@@ -462,6 +467,13 @@ describe('useHeldRowsLayout', () => {
         listHeightHeld: true,
         heldEndSpacer: 120,
         keys: [0, 1, 2],
+        totalSizeCalls: 0,
+      },
+      {
+        listHeight: 500,
+        listHeightHeld: true,
+        heldEndSpacer: 120,
+        keys: [0, 1, 2, 3],
         totalSizeCalls: 0,
       },
       {

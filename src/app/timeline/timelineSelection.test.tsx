@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { useCallback, useRef } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
 import { mergeSelectionIntoRange } from './timelineSelection';
-import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import {
+  readVirtualizerHoldOffset,
+  useTimelineScrollLedgerController,
+} from './timelineScrollLedgerController';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 
 const visible = { startIndex: 4, endIndex: 5 };
@@ -41,8 +44,13 @@ describe('mergeSelectionIntoRange', () => {
 const rowKeys = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
 const pointerdown = (node: Node, shiftKey = false) => {
-  const event = new MouseEvent('pointerdown', { bubbles: true, shiftKey, button: 0 });
-  Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+  const event = new PointerEvent('pointerdown', {
+    bubbles: true,
+    shiftKey,
+    button: 0,
+    pointerType: 'mouse',
+    pointerId: 1,
+  });
   node.dispatchEvent(event);
 };
 const notifySelection = () => {
@@ -421,14 +429,18 @@ it.each([true, false])(
   }
 );
 
-it('pauses a held edge drag until older rows prepend, then extends without pointermove', ({
-  onTestFinished,
-}) => {
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+const checkHeldEdgeDragPrepend = (
+  timing: 'immediate' | 'paused',
+  { onTestFinished }: TestContext
+) => {
+  vi.useFakeTimers({
+    toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'],
+  });
   onTestFinished(() => {
     vi.useRealTimers();
   });
-  const { scroll, list, text, scrollTo, prepend, paginateBack } = mount(true);
+  const { scroll, list, text, scrollTo, prepend, paginateBack, getLedger } = mount(true);
+  const { virtualizer } = getLedger();
   scroll.style.scrollPaddingTop = '100px';
   scroll.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
   list().getBoundingClientRect = () => new DOMRect(0, -scroll.scrollTop, 600, scroll.scrollHeight);
@@ -459,27 +471,43 @@ it('pauses a held edge drag until older rows prepend, then extends without point
     });
   const anchor = text('row-2');
   act(() => {
-    scrollTo(0.12); // Start 12 px from the upper scroll limit.
+    scrollTo(3);
     paginateBack.mockClear();
     pointerdown(anchor);
     selection().setBaseAndExtent(anchor, 2, text('row-1'), 1);
     const move = new MouseEvent('pointermove', { buttons: 1, clientX: 30, clientY: 104 });
     Object.defineProperty(move, 'pointerType', { value: 'mouse' });
     window.dispatchEvent(move);
+    scrollTo(1.12);
+    expect(virtualizer.scrollDirection).toBe('backward');
+    expect(virtualizer.itemSizeCache.has('row-0')).toBe(false);
+    virtualizer.resizeItem(1, 0); // A cold row above the fold shrinks during the upward drag.
+    expect(virtualizer.itemSizeCache.get('row-0')).toBe(0);
+    expect(readVirtualizerHoldOffset(virtualizer)).toBe(0);
+    expect(scroll.scrollTop).toBeCloseTo(12);
   });
   frame();
   expect(scroll.scrollTop).toBe(0);
   expect(paginateBack).toHaveBeenCalled();
   frame(); // Finish extending into the current first row, then wait for the next page.
   expect(selection().focusNode).toBe(text('row-0'));
-  expect(vi.getTimerCount()).toBe(0);
-  frame();
-  expect(vi.getTimerCount()).toBe(0);
+  if (timing === 'paused') {
+    // The raw-offset sampler can still be waiting for scroll quiet, unrelated to selection.
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    frame();
+    expect(vi.getTimerCount()).toBe(0);
+  } else {
+    expect(virtualizer.isScrolling).toBe(true);
+  }
 
   prepend();
+  expect(readVirtualizerHoldOffset(virtualizer)).toBe(0);
   const restored = scroll.scrollTop;
   expect(restored).toBeGreaterThan(0);
-  expect(vi.getTimerCount()).toBe(1);
+  // The next frame can also settle the timeline's prepend measurements.
   frame();
   expect(scroll.scrollTop).toBeLessThan(restored);
   frame();
@@ -487,7 +515,12 @@ it('pauses a held edge drag until older rows prepend, then extends without point
   expect(selection().focusNode).toBe(text('prepended-49'));
   expect(selection().toString()).toContain('row-0');
   expect(selection().toString()).toContain('prepended-49');
-});
+};
+
+it.for(['immediate', 'paused'] as const)(
+  'extends a held edge drag after a cold measurement and %s prepend, without pointermove',
+  checkHeldEdgeDragPrepend
+);
 
 it.each([false, true])(
   'keeps the native text and direction when scrolling above list-level endpoints (backwards: %s)',
