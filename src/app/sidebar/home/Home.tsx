@@ -64,7 +64,7 @@ import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteS
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
-import { isLiveThreadDockNavigation } from '../../routes/roomNavigateState';
+import { shouldPreserveHomeRoomsScroll } from '../../routes/roomNavigateState';
 import { THREADS_PATH } from '../../routes/paths';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
@@ -195,7 +195,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { key: routeKey, state: routeState } = useLocation();
-  const fromLiveDock = isLiveThreadDockNavigation(routeState);
+  const preserveRoomsScroll = shouldPreserveHomeRoomsScroll(routeState);
   const tabsId = useId();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const peopleScrollRef = useRef<HTMLDivElement>(null);
@@ -268,7 +268,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   useLayoutEffect(() => {
     if (!navigated) return;
     if (selectedTab) {
-      const keepPosition = selectedTab === 'rooms' && savedTab === 'rooms' && fromLiveDock;
+      const keepPosition = selectedTab === 'rooms' && savedTab === 'rooms' && preserveRoomsScroll;
       setRevealKey(keepPosition ? undefined : routeKey);
     }
     // A navigation (including the palette reopening the same URL) supersedes a query that
@@ -299,9 +299,9 @@ function HomeNavigation({ userId }: { userId: string }) {
   }, [
     agents,
     filters,
-    fromLiveDock,
     humanDms,
     navigated,
+    preserveRoomsScroll,
     routeKey,
     savedTab,
     selectedRoomId,
@@ -310,24 +310,13 @@ function HomeNavigation({ userId }: { userId: string }) {
     tab,
   ]);
   useNavScrollPosition(makeNavScrollMemoryKey(userId, `home-${tab}`), peopleScrollRef);
-  const [roomsInset, setRoomsInset] = useState(0);
-  useLayoutEffect(() => {
-    const chrome = chromeRef.current;
-    if (tab !== 'rooms' || !chrome) return undefined;
-    const measure = () => setRoomsInset(chrome.offsetHeight);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(chrome);
-    return () => observer.disconnect();
-  }, [tab]);
+  // The sticky chrome takes up the same space before the list and in the visible viewport.
+  // Its height cancels out when aligning a row below it, so saved offsets stay list-relative.
   const virtualizer = useNavVirtualizer(makeNavScrollMemoryKey(userId, 'home'), {
     getScrollElement: () => listScrollRef.current,
     count: listedRoomIds.length,
     getItemKey: (index) => listedRoomIds[index] ?? index,
     estimateSize: () => ROOM_ROW_HEIGHT,
-    scrollMargin: roomsInset,
-    scrollPaddingStart: roomsInset,
     overscan: 10,
   });
   useEffect(() => {

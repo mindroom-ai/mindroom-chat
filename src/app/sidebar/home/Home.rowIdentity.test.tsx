@@ -134,15 +134,10 @@ vi.mock('../../ui/nav/navScrollMemory', () => ({
   // Every row is on screen.
   useNavVirtualizer: (
     _key: string,
-    {
-      count,
-      getItemKey,
-      scrollMargin,
-    }: { count: number; getItemKey?: (index: number) => unknown; scrollMargin: number }
+    { count, getItemKey }: { count: number; getItemKey?: (index: number) => unknown }
   ) => {
     virtualizerKeys.keyOf = getItemKey;
     return {
-      options: { scrollMargin },
       getTotalSize: () => count * 36,
       getVirtualItems: () =>
         Array.from({ length: count }, (_, index) => ({ index, key: index, start: index * 36 })),

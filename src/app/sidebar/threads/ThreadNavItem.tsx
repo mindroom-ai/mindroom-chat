@@ -13,7 +13,7 @@ import { requestCachedThreadRoot, saveThreadRoot } from '../../event-store/sdk/c
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
-import { liveThreadDockNavigateState } from '../../routes/roomNavigateState';
+import { preserveHomeRoomsScrollState } from '../../routes/roomNavigateState';
 import { usePinnedEventIds as useRoomPinnedEvents } from '../../event-store/threads/useThreadPinning';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
@@ -81,7 +81,7 @@ export const ThreadNavItem = memo(
     const { t } = useTranslation();
     const mx = useMatrixClient();
     const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry, {
-      state: liveThreadDockNavigateState,
+      state: preserveHomeRoomsScrollState,
     });
     const [pinHovered, setPinHovered] = useState(false);
     const engine = useSyncEngine();

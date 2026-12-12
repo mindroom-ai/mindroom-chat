@@ -17,11 +17,11 @@ const roomThreadExitTargetMemory = new Map<string, RoomThreadExitTarget>();
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-/** Opening from the dock leaves the independent Rooms list where it was. */
-export const liveThreadDockNavigateState = { fromLiveThreadDock: true } as const;
+/** Opening from the dock or restoring Home's last page leaves the Rooms list where it was. */
+export const preserveHomeRoomsScrollState = { preserveHomeRoomsScroll: true } as const;
 
-export const isLiveThreadDockNavigation = (state: unknown): boolean =>
-  isRecord(state) && state.fromLiveThreadDock === true;
+export const shouldPreserveHomeRoomsScroll = (state: unknown): boolean =>
+  isRecord(state) && state.preserveHomeRoomsScroll === true;
 
 const getHistoryEntryKey = (historyState: unknown): string | undefined => {
   if (!isRecord(historyState)) return undefined;

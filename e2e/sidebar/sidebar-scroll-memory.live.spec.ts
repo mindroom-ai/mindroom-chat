@@ -47,11 +47,11 @@ const settledNavScrollTop = (page: Page) =>
   });
 
 const expectNavScrollRestored = async (page: Page, before: number) => {
-  const isRestored = async () => Math.abs((await navScrollTop(page)) - before) <= 1;
-  await expect.poll(isRestored).toBe(true);
+  const distanceFromSavedOffset = async () => Math.abs((await navScrollTop(page)) - before);
+  await expect.poll(distanceFromSavedOffset).toBeLessThanOrEqual(1);
   // A late reset after the first restored frame is the reported failure.
   await page.waitForTimeout(500);
-  expect(await isRestored()).toBe(true);
+  expect(await distanceFromSavedOffset()).toBeLessThanOrEqual(1);
 };
 
 test('the navigation panel keeps its scroll position across thread and room opens', async ({
