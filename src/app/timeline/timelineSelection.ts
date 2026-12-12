@@ -199,20 +199,27 @@ const selectionEdgeScroll = (
     const offset = Math.max(0, y - bottom + edge) - Math.max(0, top + edge - y);
     const delta = Math.max(-edge, Math.min(edge, offset)) * 0.75;
     const current = scroll.scrollTop;
+    if (delta && previousTop === current) {
+      // The previous scroll has landed and the virtualizer has mounted the rows under the
+      // pointer. Stay inside the list: WebKit can snap back to the anchor over footer padding.
+      const rows = active.list.inner.getBoundingClientRect();
+      const firstY = Math.max(top, rows.top) + 1;
+      const lastY = Math.min(bottom, rows.bottom) - 1;
+      if (firstY <= lastY) {
+        extendSelectionAtPoint(
+          active.list,
+          active.selection,
+          x,
+          Math.max(firstY, Math.min(y, lastY))
+        );
+      }
+    }
     const next = Math.max(0, Math.min(current + delta, scroll.scrollHeight - scroll.clientHeight));
     if (!delta || next === current) return stop();
     // Do not add to any native autoscroll already moving the viewport.
     if (previousTop === undefined || current === previousTop) {
       scroll.scrollTop = next;
       if (scroll.scrollTop === current) return stop();
-      // A scrollTop write slides new text under a stationary pointer without moving its
-      // native focus. Hit-test in the readable band and extend from the browser's anchor.
-      extendSelectionAtPoint(
-        active.list,
-        active.selection,
-        x,
-        Math.max(top + 1, Math.min(y, bottom - 1))
-      );
     }
     previousTop = scroll.scrollTop;
     pending = win.requestAnimationFrame(tick);
