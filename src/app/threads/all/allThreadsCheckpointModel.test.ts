@@ -56,6 +56,13 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
   ).toBe('Plant the lavender');
 });
 
+it('reuses the live record when the checkpoint adds no evidence', () => {
+  const room = setup();
+  const live = listRoot(room, root(), reply('$reply', 200, 'Use the clay pot'));
+  const fact = checkpointFact(room, live, true);
+  expect(createCheckpointRoomReader(room, ME)(fact, live, undefined).entry).toBe(live);
+});
+
 it.each([false, true])(
   'does not treat SDK roots inserted by limited sync as listed (cached bundle: %s)',
   async (hasBundle) => {

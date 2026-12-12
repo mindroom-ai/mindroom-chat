@@ -91,7 +91,7 @@ const rootEdit = (fact?: AllThreadsFact) => fact?.rootEdit ?? fact?.presentation
 
 // Absence or a weaker observation never displaces a pointer whose event is outside the window.
 const keepsPointer = (id?: string, ts?: number, candidateId?: string, candidateTs?: number, sameIdOrder = 0) =>
-  !!id && (!candidateId || (candidateId === id ? sameIdOrder < 0 : (candidateTs ?? 0) <= (ts ?? Infinity)));
+  !!id && (!candidateId || (candidateId === id ? sameIdOrder < 0 : (candidateTs ?? 0) < (ts ?? Infinity)));
 
 const keepsReply = (fact: AllThreadsFact | undefined, p: CrossRoomThreadIndexEntry['threadRecord']['presentation'] | undefined, local?: MatrixEvent) =>
   keepsPointer(fact?.replyId, replyTs(fact) ?? (local && getThreadPreviewRevisionTs(local)),

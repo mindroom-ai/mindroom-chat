@@ -46,6 +46,27 @@ it.each(['readable', 'without its key'] as const)(
   }
 );
 
+it('keeps the selected encrypted title when a weaker title replays before or outside the window', () => {
+  const title = (id: string, ts: number, body: string) => decrypted(reply(id, ts, body, {
+    msgtype: 'm.notice', 'io.mindroom.thread_summary': { version: 1, summary: body },
+  }));
+  const old = setup();
+  enableEncryption(old);
+  const newer = title('$new-title', 300, 'Planters');
+  const fact = checkpointFact(old, listRoot(old, decrypted(root()), newer), true);
+  const room = setup();
+  enableEncryption(room);
+  const live = listRoot(room, decrypted(root()), title('$old-title', 200, 'Old plan'));
+  const read = createCheckpointRoomReader(room, ME);
+  for (const local of [{ title: newer }, undefined]) {
+    const projection = read(fact, live, local);
+    if (local) expect(projection.entry?.summaryText).toBe('Planters');
+    const saved = checkpointFact(room, live, true, fact, local, projection);
+    expect(saved).toMatchObject({ titleId: '$new-title', titleTs: 300 });
+    expect(JSON.stringify(saved)).not.toMatch(/Planters|presentation|search/);
+  }
+});
+
 it.each(['own reply', 'mention'] as const)(
   'reopens an encrypted thread by another user in For Me from a decrypted %s',
   (kind) => {
