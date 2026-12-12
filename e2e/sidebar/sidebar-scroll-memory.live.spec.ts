@@ -241,6 +241,29 @@ test('the navigation panel keeps its scroll position across thread and room open
     await seedRoomOverviewState({ page, roomId: classic.roomId, userId: session.userId });
   });
 
+  await test.step('the Home rail reveals its saved room after a reload in another space', async () => {
+    await parkRoomsAtEnd();
+    const index = FILLER_ROOM_COUNT - 5;
+    const link = roomLink(index);
+    await expect(link).toBeInViewport();
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`/home/${encodeURIComponent(roomIds[index]!)}/?$`));
+    const savedHomeUrl = page.url();
+
+    const spaceRoom = panel.getByRole('link', {
+      name: `Zz nav scroll ${runTag} space room`,
+      exact: true,
+    });
+    await page.locator(`button[data-id="${spaceId}"]`).click();
+    await expect(spaceRoom).toBeVisible();
+    await page.reload();
+    await expect(spaceRoom).toBeVisible();
+
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(page).toHaveURL(savedHomeUrl);
+    await expect(link).toBeInViewport();
+  });
+
   await test.step('mobile thread opens return to the same navigation position', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/home/');
