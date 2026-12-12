@@ -1,0 +1,181 @@
+import { expect, test, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  createPrivateRoom,
+  joinRoom,
+  registerAgentAccount,
+  sendRoomMessage,
+  sendStateEvent,
+} from '../helpers/matrix';
+
+const LIST = 'main [data-space-threads-list]';
+const SHOTS = process.env.ALL_THREADS_REOPEN_SHOTS;
+const PASSWORD = 'synthetic-thread-reopen';
+const REPLIES = [37, 34];
+const TOTAL = REPLIES.reduce((sum, size) => sum + size + 1, 0);
+
+type Frame = {
+  count: string | null;
+  keys: string[];
+  cards: string[];
+  sections: string[];
+  offset: number;
+};
+
+// Record browser frames, not polling samples. A count and a card in the same frame are the
+// first usable list even if later responses rapidly hide an incomplete first paint.
+function recordFrames(selector: string) {
+  const frames: Frame[] = [];
+  Object.assign(window, { reopenFrames: frames });
+  const sample = () => {
+    const list = document.querySelector(selector);
+    if (list) {
+      const { top, bottom } = list.getBoundingClientRect();
+      const cards = [...list.querySelectorAll<HTMLElement>('[data-thread-root-id]')].filter(
+        (card) => {
+          const rect = card.getBoundingClientRect();
+          return rect.height > 0 && rect.bottom > top && rect.top < bottom;
+        }
+      );
+      if (cards.length) {
+        const frame = {
+          count: list.getAttribute('data-compact-card-count'),
+          keys: cards.map((card) => card.dataset.threadRootId!),
+          cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
+          sections: [...list.querySelectorAll('[data-compact-section]')].map(
+            (section) => `${section.getAttribute('data-compact-section')}:${section.textContent}`
+          ),
+          offset: Math.round(cards[0]!.getBoundingClientRect().top - top),
+        };
+        if (JSON.stringify(frame) !== JSON.stringify(frames.at(-1))) frames.push(frame);
+      }
+    }
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+}
+
+const readFrames = (page: Page) =>
+  page.evaluate(() => (window as Window & { reopenFrames: Frame[] }).reopenFrames);
+
+const shot = async (page: Page, name: string) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+test.use({
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+  reducedMotion: 'reduce',
+  serviceWorkers: 'block',
+});
+
+test('phone: All threads cold reopens at the last usable frame before Matrix responds', async ({
+  page,
+  context,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  test.setTimeout(180_000);
+  const reader = await registerDisposableUser(`reopen_reader_${Date.now().toString(36)}`, PASSWORD);
+  const agent = await registerAgentAccount(HOMESERVER, 'orchard');
+  const fixtures = new Map<string, { roomId: string; title: string }>();
+  const send = (roomId: string, body: string, rootId?: string) =>
+    sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+      msgtype: 'm.text',
+      body,
+      ...(rootId && {
+        'm.relates_to': {
+          rel_type: 'm.thread',
+          event_id: rootId,
+          is_falling_back: true,
+          'm.in_reply_to': { event_id: rootId },
+        },
+      }),
+    });
+  const rooms = await Promise.all(
+    REPLIES.map(async (size, roomIndex) => {
+      const roomName = ['Orchard Workshop', 'Meadow Workshop'][roomIndex]!;
+      const roomId = await createPrivateRoom(HOMESERVER, reader.accessToken, { name: roomName, invite: [agent.userId] });
+      await joinRoom(HOMESERVER, agent.accessToken, roomId);
+      await Promise.all(
+        Array.from({ length: size }, async (_, index) => {
+          const title = `${roomName}: seed tray ${index + 1}`;
+          const rootId = await send(roomId, title);
+          fixtures.set(rootId, { roomId, title });
+          await send(roomId, `Label the garden stakes for row ${index + 1}.`, rootId);
+          await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'com.mindroom.thread.tags', JSON.stringify([rootId, 'planting']), { set_by: reader.userId, set_at: new Date().toISOString() });
+        })
+      );
+      const title = `${roomName}: check the potting bench`;
+      fixtures.set(await send(roomId, title), { roomId, title });
+      return roomId;
+    })
+  );
+
+  await page.addInitScript((userId) => {
+    localStorage.setItem(`compactRoomSections:${userId}`, JSON.stringify({ v: 3, on: true, folded: [] }));
+  }, reader.userId);
+  await page.goto('/threads/');
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await expect(page).toHaveURL(/\/threads\//);
+  const list = page.locator(LIST);
+  await expect(list).toHaveAttribute('data-compact-card-count', String(TOTAL), { timeout: 60_000 });
+  await expect(list.locator('[data-compact-section]').first()).toBeVisible();
+  await page.evaluate(recordFrames, LIST);
+  await list.evaluate((view) => { view.scrollTop = 2500; });
+  await expect.poll(async () => (await readFrames(page)).at(-1)?.cards[0]).toContain('planting');
+  // Includes SDK sync-store's normal save delay and the continuous viewport checkpoint.
+  await page.waitForTimeout(2_000);
+  const warm = (await readFrames(page)).at(-1)!;
+  expect(warm.keys.length).toBeGreaterThan(1);
+  await shot(page, 'warm');
+  await page.close();
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await context.route((url) => url.origin === HOMESERVER && url.pathname.startsWith('/_matrix/'), async (route) => {
+    await held;
+    await route.continue().catch(() => undefined);
+  });
+  try {
+    const cold = await context.newPage();
+    await cold.addInitScript(recordFrames, LIST);
+    await cold.goto('/threads/');
+    await expect.poll(async () => (await readFrames(cold)).length, { timeout: 15_000 }).toBeGreaterThan(0);
+    const first = (await readFrames(cold))[0]!;
+    await shot(cold, 'cold');
+    expect(first.count).toBe(warm.count);
+    expect(first.keys).toEqual(warm.keys);
+    expect(first.cards).toEqual(warm.cards);
+    expect(first.sections).toEqual(warm.sections);
+    expect(Math.abs(first.offset - warm.offset)).toBeLessThanOrEqual(2);
+    const target = warm.keys[1]!;
+    await cold.locator(`[data-thread-root-id="${target}"]`).tap();
+    await expect(cold.locator('[data-thread-context-root-title]')).toHaveText(fixtures.get(target)!.title);
+    await shot(cold, 'offline-thread');
+    await cold.locator('[data-thread-context-banner]').getByRole('button', { name: 'Back' }).tap();
+    await expect(cold).toHaveURL(/\/threads\//);
+    const replied = cold.waitForResponse((response) => response.url().includes('/threads?') && response.ok());
+    release();
+    await replied;
+    await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL));
+    await cold.waitForTimeout(2_000);
+    const frames = await readFrames(cold);
+    await test.info().attach('frame-transitions', { body: JSON.stringify({ warm, frames }, null, 2), contentType: 'application/json' });
+    expect([...new Set(frames.map(({ count }) => count))]).toEqual([warm.count]);
+    expect(frames.at(-1)?.keys).toEqual(warm.keys);
+    await shot(cold, 'unchanged-refresh');
+    await send(rooms[0]!, 'New orchard notebook for tomorrow');
+    await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL + 1));
+    await cold.locator(LIST).evaluate((view) => { view.scrollTop = 0; });
+    await expect(cold.getByText('New orchard notebook for tomorrow', { exact: true })).toBeVisible();
+    await shot(cold, 'changed-refresh');
+  } finally {
+    release();
+  }
+});
