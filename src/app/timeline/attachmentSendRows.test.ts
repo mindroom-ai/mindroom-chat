@@ -1,6 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
-import { attachmentSendRows } from './attachmentSendRows';
+import { describe, expect, it, vi } from 'vitest';
+import { attachmentSendRows, hiddenBeforeAttachmentSendFolding } from './attachmentSendRows';
 
 const makeSend = (threaded: boolean) => {
   const events = [0, 1].map(
@@ -58,5 +58,24 @@ describe('attachmentSendRows', () => {
     expect(
       attachmentSendRows({ rows, keepsRow: (event) => event === anchor }).hiddenEventIds.size
     ).toBe(1);
+  });
+});
+
+describe('hiddenBeforeAttachmentSendFolding', () => {
+  it('hides grouped members, keeps anchors, and defers other rows to paste visibility', () => {
+    const [anchor, member] = makeSend(false);
+    const paste = new MatrixEvent({ event_id: '$paste', type: 'm.room.message' });
+    const idless = new MatrixEvent({ type: 'm.room.message' });
+    const isHiddenWithPastes = vi.fn((event: MatrixEvent) => event === paste || event === anchor);
+    const isHidden = hiddenBeforeAttachmentSendFolding(
+      attachmentSendRows({ rows: [anchor, member, paste, idless] }),
+      isHiddenWithPastes
+    );
+
+    expect(isHidden(anchor)).toBe(false);
+    expect(isHidden(member)).toBe(true);
+    expect(isHidden(paste)).toBe(true);
+    expect(isHidden(idless)).toBe(false);
+    expect(isHiddenWithPastes.mock.calls).toEqual([[paste], [idless]]);
   });
 });

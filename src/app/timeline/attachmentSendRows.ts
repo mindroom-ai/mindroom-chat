@@ -17,6 +17,13 @@ export const EMPTY_ATTACHMENT_SEND_ROWS: AttachmentSendRows = {
   hiddenEventIds: new Set(),
 };
 
+export const hiddenBeforeAttachmentSendFolding =
+  (sends: AttachmentSendRows, isHiddenWithPastes: (event: MatrixEvent) => boolean) =>
+  (event: MatrixEvent): boolean => {
+    const id = event.getId() ?? '';
+    return sends.hiddenEventIds.has(id) || (!sends.byAnchor.has(id) && isHiddenWithPastes(event));
+  };
+
 /** Room views that draw only roots can use children already available in the SDK thread. */
 export const loadedAttachmentSendChildren = (room: Room, anchor: MatrixEvent) => {
   const id = anchor.getId();

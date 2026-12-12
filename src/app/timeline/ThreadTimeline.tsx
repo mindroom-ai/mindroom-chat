@@ -68,6 +68,7 @@ import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import {
   attachmentSendRows,
   EMPTY_ATTACHMENT_SEND_ROWS,
+  hiddenBeforeAttachmentSendFolding,
   ownsAttachmentSendRow,
 } from './attachmentSendRows';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
@@ -710,14 +711,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents,
     voiceTranscripts,
   ]);
-  const isHiddenBeforeFolding = useCallback(
-    (event: MatrixEvent) => {
-      const id = event.getId() ?? '';
-      return (
-        attachmentSends.hiddenEventIds.has(id) ||
-        (!attachmentSends.byAnchor.has(id) && isHiddenWithPastes(event))
-      );
-    },
+  const isHiddenBeforeFolding = useMemo(
+    () => hiddenBeforeAttachmentSendFolding(attachmentSends, isHiddenWithPastes),
     [attachmentSends, isHiddenWithPastes]
   );
 

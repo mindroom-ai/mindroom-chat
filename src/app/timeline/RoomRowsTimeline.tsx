@@ -33,6 +33,7 @@ import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import {
   attachmentSendRows,
   EMPTY_ATTACHMENT_SEND_ROWS,
+  hiddenBeforeAttachmentSendFolding,
   loadedAttachmentSendChildren,
   ownsAttachmentSendRow,
 } from './attachmentSendRows';
@@ -389,14 +390,8 @@ export function RoomRowsTimeline({
       timelineSetFor: timelineSetForRow,
     }),
   });
-  const isHiddenBeforeFolding = useCallback(
-    (event: MatrixEvent) => {
-      const id = event.getId() ?? '';
-      return (
-        attachmentSends.hiddenEventIds.has(id) ||
-        (!attachmentSends.byAnchor.has(id) && isHiddenWithPastes(event))
-      );
-    },
+  const isHiddenBeforeFolding = useMemo(
+    () => hiddenBeforeAttachmentSendFolding(attachmentSends, isHiddenWithPastes),
     [attachmentSends, isHiddenWithPastes]
   );
   const shelfRows = useMemo(() => {
