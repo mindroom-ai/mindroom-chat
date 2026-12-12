@@ -84,7 +84,9 @@ const settleThreadReplyCount = (thread: Thread): boolean => {
  */
 const withoutRedactedReply = (summary: ThreadSummary | undefined, reply: MatrixEvent) => {
   const latest = summary?.latest_event;
-  return summary && latest && (reply.getId() === latest.event_id || reply.getTs() <= latest.origin_server_ts)
+  return summary &&
+    latest &&
+    (reply.getId() === latest.event_id || reply.getTs() <= latest.origin_server_ts)
     ? { ...summary, count: Math.max(0, summary.count - 1) }
     : summary;
 };

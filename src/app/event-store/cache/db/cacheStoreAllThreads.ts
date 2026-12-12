@@ -279,9 +279,14 @@ const notifyRemoval = (sessionId: string) => {
 export const discardAllThreadsRoom = async (sessionId: string, roomId: string) => {
   const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
   fence.discarded = true;
-  const removal = updateMetaRecord(sessionId, roomId, ALL_THREADS_CHECKPOINT_SCOPE, (_row, store) => {
-    store.delete(buildMetaKey(roomId, ALL_THREADS_CHECKPOINT_SCOPE));
-  });
+  const removal = updateMetaRecord(
+    sessionId,
+    roomId,
+    ALL_THREADS_CHECKPOINT_SCOPE,
+    (_row, store) => {
+      store.delete(buildMetaKey(roomId, ALL_THREADS_CHECKPOINT_SCOPE));
+    }
+  );
   notifyRemoval(sessionId);
   await removal.catch(() => undefined);
 };
@@ -413,8 +418,10 @@ export const saveAllThreadsLocation = (lease: CacheStoreWriteLease, location: Al
 /** Encryption is permanent; drop an earlier plaintext catalogue even when saves are disabled. */
 export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  const row = await readMetaRecord(sessionId, roomId, ALL_THREADS_CHECKPOINT_SCOPE).catch(() => undefined);
-  if (!row?.allThreads?.facts?.some(hasPlaintext)) return;
+  const row = await readMetaRecord(sessionId, roomId, ALL_THREADS_CHECKPOINT_SCOPE).catch(
+    () => undefined
+  );
+  if (!Array.isArray(row?.allThreads?.facts) || !row.allThreads.facts.some(hasPlaintext)) return;
   await updateMetaRecord(
     sessionId,
     roomId,

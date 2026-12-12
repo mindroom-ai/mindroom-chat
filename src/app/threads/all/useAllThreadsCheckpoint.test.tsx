@@ -90,7 +90,8 @@ const setup = (paused = false, freeText = '') => {
         }).orderedKeys
       : [];
     const contents = ready
-      ? (freeText ? matched.join(',') : entries.map(({ summaryText }) => summaryText).join(',')) || 'empty'
+      ? (freeText ? matched.join(',') : entries.map(({ summaryText }) => summaryText).join(',')) ||
+        'empty'
       : 'restoring';
     useLayoutEffect(() => {
       frames.push(contents);
@@ -106,7 +107,11 @@ const setup = (paused = false, freeText = '') => {
       return pendingQuestion ? [pendingQuestion.eventId] : [];
     });
     return (
-      <output data-local-roots={roots?.size ?? 0} data-waiting={waiting.join(',')} data-count={matched.length}>
+      <output
+        data-local-roots={roots?.size ?? 0}
+        data-waiting={waiting.join(',')}
+        data-count={matched.length}
+      >
         {contents}
       </output>
     );
@@ -246,7 +251,12 @@ it.each(['visible', 'parked'] as const)(
     rerender(page(false, [live]));
     await waitFor(async () => {
       const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
-      expect(facts.get(ORCHARD)?.map(({ id }) => id).sort()).toEqual(['$gate', '$path']);
+      expect(
+        facts
+          .get(ORCHARD)
+          ?.map(({ id }) => id)
+          .sort()
+      ).toEqual(['$gate', '$path']);
     });
   }
 );
@@ -396,7 +406,9 @@ it.each(['new', 'restored'] as const)(
   'keeps a %s standalone after the SDK resets its timeline, saves it, and reopens it cold',
   async (source) => {
     if (source === 'restored')
-      await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [fact('$bench', 'Orchard bench')]);
+      await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+        fact('$bench', 'Orchard bench'),
+      ]);
     const { page, roomById } = setup();
     const room = roomById.get(ORCHARD)!;
     const live = liveBench(room);
@@ -412,7 +424,12 @@ it.each(['new', 'restored'] as const)(
     expect(screen.getByRole('status').textContent).toContain('Orchard bench');
     await waitFor(async () => {
       const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
-      expect(facts.get(ORCHARD)?.map(({ id }) => id).sort()).toEqual(['$bench', '$gate']);
+      expect(
+        facts
+          .get(ORCHARD)
+          ?.map(({ id }) => id)
+          .sort()
+      ).toEqual(['$bench', '$gate']);
     });
     unmount();
     render(setup().page(false));
@@ -488,39 +505,81 @@ it('persists a visible standalone root without giving single-room restore a fake
   expect(await loadCachedRoomEvent(SESSION, ORCHARD, '$bench')).toBeDefined();
 });
 
-
-it.each(['offline', 'missing keys', 'unfiltered'] as const)(
+it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfiltered'] as const)(
   'opens offscreen encrypted search with the ordinary matcher (%s)',
   async (mode) => {
-    const { mx, page, roomById, reportViewport } = setup(false, mode === 'unfiltered' ? '' : 'lavender');
+    const { mx, page, roomById, reportViewport } = setup(
+      false,
+      mode === 'unfiltered' ? '' : 'lavender'
+    );
     const room = roomById.get(ORCHARD)!;
-    room.currentState.setStateEvents([new MatrixEvent({
-      room_id: ORCHARD, event_id: '$encryption', sender: ME, type: 'm.room.encryption', state_key: '',
-      content: { algorithm: 'm.megolm.v1.aes-sha2' },
-    })]);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: ORCHARD,
+        event_id: '$encryption',
+        sender: ME,
+        type: 'm.room.encryption',
+        state_key: '',
+        content: { algorithm: 'm.megolm.v1.aes-sha2' },
+      }),
+    ]);
     const root = (eventId: string) => ({
-      room_id: ORCHARD, event_id: eventId, origin_server_ts: 10, sender: ME,
-      type: 'm.room.encrypted', content: { ciphertext: eventId },
+      room_id: ORCHARD,
+      event_id: eventId,
+      origin_server_ts: 10,
+      sender: ME,
+      type: 'm.room.encrypted',
+      content: { ciphertext: eventId },
     });
     const first = '$bench';
     const offscreen = '$lavender';
-    await saveRoomEventsToCache(SESSION, ORCHARD, [root(first), root(offscreen)]);
-    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [first, offscreen].map((id) => ({
-      id, indexed: false, activity: 10, senderId: ME, unread: false, rootTs: 10,
-    })));
+    const detail = mode === 'offline reply' || mode === 'offline title' ? '$detail' : undefined;
+    const relation = { rel_type: 'm.thread', event_id: offscreen };
+    await saveRoomEventsToCache(SESSION, ORCHARD, [
+      root(first),
+      root(offscreen),
+      ...(detail ? [{ ...root(detail), content: { ciphertext: detail, 'm.relates_to': relation } }] : []),
+    ]);
+    await saveAllThreadsFacts(
+      captureAllThreadsWriteLease(SESSION, ORCHARD),
+      [first, offscreen].map((id) => ({
+        id,
+        indexed: id === offscreen && !!detail,
+        replyId: id === offscreen && mode === 'offline reply' ? detail : undefined,
+        titleId: id === offscreen && mode === 'offline title' ? detail : undefined,
+        activity: 10,
+        senderId: ME,
+        unread: false,
+        rootTs: 10,
+      }))
+    );
     await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), {
-      scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: first, offset: 0 }],
+      scrollTop: 0,
+      anchors: [{ roomId: ORCHARD, rootId: first, offset: 0 }],
     });
-    const giveKey = (event: MatrixEvent) => event['setClearData']({
-      clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: event.getId() === offscreen ? 'Lavender by the path' : 'Orchard bench' } },
-    });
+    const giveKey = (event: MatrixEvent) =>
+      event['setClearData']({
+        clearEvent: {
+          type: 'm.room.message',
+          content: {
+            msgtype: detail && event.getId() === detail && mode === 'offline title' ? 'm.notice' : 'm.text',
+            body: event.getId() === (detail ?? offscreen) ? 'Lavender by the path' : 'Orchard bench',
+            ...(detail && event.getId() === detail ? { 'm.relates_to': relation } : null),
+            ...(mode === 'offline title' && event.getId() === detail
+              ? { 'io.mindroom.thread_summary': { version: 1, summary: 'Lavender by the path' } }
+              : null),
+          },
+        },
+      });
     vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
     const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
       if (event.getId() === first || mode !== 'missing keys') giveKey(event);
     });
     const { rerender } = render(page(false));
     if (mode === 'unfiltered') {
-      await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Orchard bench'));
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toContain('Orchard bench')
+      );
       expect(decrypt.mock.calls.map(([event]) => event.getId())).toEqual([first]);
     } else if (mode === 'missing keys') {
       await screen.findByText('empty');
@@ -528,19 +587,27 @@ it.each(['offline', 'missing keys', 'unfiltered'] as const)(
       const event = new MatrixEvent(root(offscreen));
       giveKey(event);
       room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
-      rerender(page(false, [buildCrossRoomThreadIndexEntry({ room, threadRootId: offscreen, currentUserId: ME })!]));
+      rerender(
+        page(false, [
+          buildCrossRoomThreadIndexEntry({ room, threadRootId: offscreen, currentUserId: ME })!,
+        ])
+      );
       expect(screen.getByRole('status').dataset.count).toBe('1');
     } else {
       const key = getCrossRoomThreadIndexKey(ORCHARD, offscreen);
       expect((await screen.findByText(key)).dataset.count).toBe('1');
       act(() => reportViewport({ scrollTop: 100, anchors: [{ key, offset: 0 }] }));
-      act(() => reportViewport({ scrollTop: 110, anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, first), offset: 0 }] }));
+      act(() =>
+        reportViewport({
+          scrollTop: 110,
+          anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, first), offset: 0 }],
+        })
+      );
       expect(screen.getByRole('status').textContent).toBe(key);
     }
     expect(mx.http.authedRequest).not.toHaveBeenCalled();
   }
 );
-
 
 it('saves during continuous updates and flushes only the dirty latest frame on departure', async () => {
   const { page, roomById } = setup();
@@ -552,7 +619,9 @@ it('saves during continuous updates and flushes only the dirty latest frame on d
   try {
     for (const id of ['$one', '$two', '$three']) {
       act(() => rerender(page(false, [liveBench(room, id, id)])));
-      act(() => vi.advanceTimersByTime(90));
+      act(() => {
+        vi.advanceTimersByTime(90);
+      });
     }
     expect((await facts())?.map(({ id }) => id)).toEqual(['$one', '$two', '$three']);
     act(() => rerender(page(false, [liveBench(room, '$last', 'Last')])));

@@ -1,4 +1,4 @@
-import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { Direction, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
@@ -54,7 +54,10 @@ import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/th
 const replyEvidence = (room: Room, id: string, live?: CrossRoomThreadIndexEntry) => {
   const thread = room.getThread(id);
   const listed = getThreadListRoot(room, id);
-  const complete = hasLoadedEveryThreadReply(thread);
+  const complete =
+    hasLoadedEveryThreadReply(thread) &&
+    thread?.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward) ===
+      null;
   const summary = getListedReplyEvidence(thread);
   const exactCount = complete ? getVisibleThreadMessageCount(thread) : summary?.count;
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
@@ -196,27 +199,34 @@ export function checkpointFact(
   const evidence = replyEvidence(room, id, entry);
   const { complete, exactCount, replyId } = evidence;
   const replyCount = exactCount ?? Math.max(previousCount(cached) ?? 0, status.replyCount);
-  const displaced = replyWasReplaced(cached, exactCount, replyId) || (complete && cached?.replyId !== replyId);
+  const displaced =
+    replyWasReplaced(cached, exactCount, replyId) || (complete && cached?.replyId !== replyId);
   const saved = cached?.presentation;
-  const keepReply = !displaced &&
+  const keepReply =
+    !displaced &&
     (!p.replySource ||
       (p.latestReplyTs ?? 0) < (saved?.latestTs ?? 0) ||
       (p.replySource.eventId === cached?.replyId &&
         compareReplacementRevision(p.replySource.edit, saved?.replyEdit) < 0));
-  const keepRoot = !!saved && (!root || isUnreadableYet(root) ||
-    compareReplacementRevision(p.rootEdit, saved.rootEdit) < 0);
+  const keepRoot =
+    !!saved &&
+    (!root || isUnreadableYet(root) || compareReplacementRevision(p.rootEdit, saved.rootEdit) < 0);
   const title = pickLatestThreadSummaryInfo(p.summaryInfo, saved?.title);
   const activity = countDecreased(cached, exactCount)
     ? entry.lastActivityTs
     : Math.max(entry.lastActivityTs, cached?.activity ?? 0);
-  const unread = entry.isUnread ||
+  const unread =
+    entry.isUnread ||
     ((!root || isUnreadableYet(root) || (indexed && !complete && keepReply)) &&
       (saved?.unread ?? cached?.unread ?? false));
   const pointer = {
     id,
     indexed,
     activity,
-    replyId: exactCount === 0 ? undefined : ((keepReply ? cached?.replyId : undefined) ?? p.replySource?.eventId),
+    replyId:
+      exactCount === 0
+        ? undefined
+        : ((keepReply ? cached?.replyId : undefined) ?? p.replySource?.eventId),
     titleId: title?.eventId,
     waitingIds:
       evidence.exactCount !== 0
@@ -252,8 +262,7 @@ export function checkpointFact(
       ownReplyId,
       titleId: pointer.titleId ?? cached?.titleId,
       editIds: editIds.length ? editIds : cached?.editIds,
-      replyCount:
-        root || !indexed || cached?.replyCount !== undefined ? replyCount : undefined,
+      replyCount: root || !indexed || cached?.replyCount !== undefined ? replyCount : undefined,
       senderId,
       rootTs: entry.rootTs ?? cached?.rootTs,
       unread: senderId ? unread : undefined,
@@ -276,15 +285,28 @@ export function checkpointFact(
       ...plaintextParticipation(room, root, evidence, cached, local, id),
       latestTs: keepReply ? (saved?.latestTs ?? p.latestReplyTs) : p.latestReplyTs,
       latestSender,
-      people: [...new Set([...(p.peopleIds ?? []), ...(mayRetainPeople ? (saved?.people ?? []) : [])])],
-      participants: [...new Set([...p.participantIds, ...(mayRetainPeople ? (saved?.participants ?? []) : [])])].slice(0, 3),
+      people: [
+        ...new Set([...(p.peopleIds ?? []), ...(mayRetainPeople ? (saved?.people ?? []) : [])]),
+      ],
+      participants: [
+        ...new Set([...p.participantIds, ...(mayRetainPeople ? (saved?.participants ?? []) : [])]),
+      ].slice(0, 3),
       title,
       root: keepRoot ? saved?.root : p.rootPreviewText,
-      preview: exactCount === 0 ? undefined : ((keepReply ? saved?.preview : undefined) ?? (p.replySource ? p.latestReplyPreviewText : undefined)),
-      senderName: (latestSender ? getMemberDisplayName(room, latestSender) : undefined) ??
-        (latestSender === saved?.latestSender ? saved?.senderName : undefined) ?? p.lastSenderDisplayName,
+      preview:
+        exactCount === 0
+          ? undefined
+          : ((keepReply ? saved?.preview : undefined) ??
+            (p.replySource ? p.latestReplyPreviewText : undefined)),
+      senderName:
+        (latestSender ? getMemberDisplayName(room, latestSender) : undefined) ??
+        (latestSender === saved?.latestSender ? saved?.senderName : undefined) ??
+        p.lastSenderDisplayName,
       rootEdit: keepRoot ? saved?.rootEdit : p.rootEdit,
-      replyEdit: exactCount === 0 ? undefined : ((keepReply ? saved?.replyEdit : undefined) ?? p.replySource?.edit),
+      replyEdit:
+        exactCount === 0
+          ? undefined
+          : ((keepReply ? saved?.replyEdit : undefined) ?? p.replySource?.edit),
     },
   };
 }
@@ -395,9 +417,10 @@ export const createCheckpointRoomReader = (
 
     const localTitle = permitted(restored?.title);
     const detachedRoot = root !== liveRoot ? localRoot : undefined;
-    const local = detachedRoot || detached || localTitle || waiting?.length
-      ? { root: detachedRoot, reply: detached, title: localTitle, waiting }
-      : undefined;
+    const local =
+      detachedRoot || detached || localTitle || waiting?.length
+        ? { root: detachedRoot, reply: detached, title: localTitle, waiting }
+        : undefined;
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: id,

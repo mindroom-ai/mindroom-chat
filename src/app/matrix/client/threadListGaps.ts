@@ -115,7 +115,11 @@ const relistSince = async (
     const loaded = roots
       .map((root) => room.getThread(root.getId() ?? ''))
       .filter((thread): thread is Thread => !!thread?.initialEventsFetched);
-    room.processListedThreadRoots(roots, false, news.map(([, event]) => event));
+    room.processListedThreadRoots(
+      roots,
+      false,
+      news.map(([, event]) => event)
+    );
     // Let every page finish before a chained relist can start.
     // eslint-disable-next-line no-await-in-loop
     const results = await Promise.allSettled(

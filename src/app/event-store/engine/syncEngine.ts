@@ -230,7 +230,10 @@ export const createSyncEngine = ({
     current,
     previous
   ) => {
-    if (matchesEnum(previous, KnownMembership.Join) && !matchesEnum(current, KnownMembership.Join)) {
+    if (
+      matchesEnum(previous, KnownMembership.Join) &&
+      !matchesEnum(current, KnownMembership.Join)
+    ) {
       void discardAllThreadsRoom(sessionId, room.roomId);
     }
     if (

@@ -110,4 +110,3 @@ export const decrypted = (event: MatrixEvent) => {
   });
   return encrypted;
 };
-
