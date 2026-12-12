@@ -95,13 +95,3 @@ export const hasUnloadedOlderThreadSlice = ({
   typeof expectedReplyCount === 'number' &&
   expectedReplyCount > 0 &&
   loadedReplyCount < expectedReplyCount;
-
-export const shouldShowThreadLoadOlderFromCoverage = ({
-  coverage,
-  sdkHasBackwardToken,
-  unloadedOlderSlice = false,
-}: {
-  coverage: ThreadCacheCoverage;
-  sdkHasBackwardToken: boolean;
-  unloadedOlderSlice?: boolean;
-}): boolean => sdkHasBackwardToken || hasThreadCacheBackwardGap(coverage) || unloadedOlderSlice;

@@ -258,6 +258,13 @@ export const getThreadReplyEventsForRoot = <T extends ThreadEventLike>(
   return replies;
 };
 
+/** Count SDK and cache seed replies once per event ID, independent of row visibility. */
+export const countLoadedThreadReplies = (
+  threadId: string,
+  seed: MatrixEvent[],
+  sdk: MatrixEvent[]
+) => getThreadReplyEventsForRoot([...seed, ...sdk], threadId).length;
+
 export const buildThreadReplyCountMap = (events: ThreadEventLike[]): Map<string, number> => {
   const counts = new Map<string, number>();
   forEachThreadReplyEvent(events, (_event, threadRootId) => {

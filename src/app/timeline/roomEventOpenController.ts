@@ -1,3 +1,4 @@
+import { requestBottomPin } from './bottomFollowOwner';
 import {
   useCallback,
   useEffect,
@@ -281,8 +282,7 @@ export const useRoomEventOpenController = (opts: {
           })
         )
       );
-      o.scrollToBottomRef.current.count += 1;
-      o.scrollToBottomRef.current.smooth = false;
+      requestBottomPin(o.scrollToBottomRef);
     },
     opts.recalibrateFilterOptsRef ?? EMPTY_REF
   );

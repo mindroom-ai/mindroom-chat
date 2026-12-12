@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import to from 'await-to-js';
-import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
+import {
+  hasLoadedFirstThreadPage,
+  readSdkBackwardToken,
+} from '../../event-store/sdk/threadBootstrapSdk';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import {
   getLinkedTimelines,
@@ -94,16 +97,16 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         return false;
       };
       try {
-        let first = thread
-          ? getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]
-          : undefined;
+        const timelineSet = thread?.getUnfilteredTimelineSet();
+        let first = timelineSet ? getLinkedTimelines(timelineSet.getLiveTimeline())[0] : undefined;
+        let paginatedWindow: typeof first;
         const serverCursor = first?.getPaginationToken(Direction.Backward);
         // A server cursor is executable without storage. Failed/offline requests
         // and cache-only history still use the persisted page below.
         let networkError: Error | null = null;
         const canLoadNetwork =
           thread && first && (serverCursor || !hasLoadedFirstThreadPage(thread));
-        if (thread && first && canLoadNetwork) {
+        if (thread && timelineSet && first && canLoadNetwork) {
           const renderedAnchor = getThreadCursorAnchor(
             findEarliestLoadedThreadReplyByCacheOrder(threadEvents, lease.threadId)?.event
           );
@@ -111,21 +114,24 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
           let cursor = serverCursor;
           do {
             if (cursor) visitedCursors.add(cursor);
+            const live = timelineSet.getLiveTimeline();
             // eslint-disable-next-line no-await-in-loop
-            [networkError] = await to(
+            const [error, didPaginate] = await to(
               Promise.resolve().then(() =>
                 mx.paginateEventTimeline(first!, { backwards: true, limit: THREAD_BATCH_SIZE })
               )
             );
+            networkError = error;
             if (networkError) break;
-            first = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]!;
+            if (cursor || didPaginate === true) paginatedWindow = live;
+            const currentLive = timelineSet.getLiveTimeline();
+            first = getLinkedTimelines(currentLive)[0]!;
             // Accepted SDK work remains durable even if navigation changed ownership.
             persistThreadEventCache(
               lease.threadId,
               getThreadTimelineEvents(thread),
               thread.rootEvent,
-              first.getPaginationToken(Direction.Backward) ??
-                (hasLoadedFirstThreadPage(thread) ? null : undefined)
+              readSdkBackwardToken(thread, first, paginatedWindow === currentLive)
             );
             if (!stillCurrent()) return false;
             const serverAnchor = getThreadCursorAnchor(
@@ -162,7 +168,6 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
           }).catch(() => undefined);
           if (!stillCurrent() || !cached) return false;
           if (cached.status === 'cache-hit') {
-            const timelineSet = thread?.getUnfilteredTimelineSet();
             const cachedTimeline = timelineSet
               ? getLinkedTimelines(timelineSet.getLiveTimeline())[0]
               : undefined;
@@ -199,9 +204,9 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         if (!stillCurrent()) return false;
         await viewport.waitForQuiescence(request);
         if (!stillCurrent()) return false;
-        const token =
-          first.getPaginationToken(Direction.Backward) ??
-          (hasLoadedFirstThreadPage(thread) ? null : undefined);
+        const live = timelineSet!.getLiveTimeline();
+        first = getLinkedTimelines(live)[0]!;
+        const token = readSdkBackwardToken(thread, first, paginatedWindow === live);
         let hasMoreCachedBack = current.threadHasMoreCachedBack;
         reconcileThreadBackwardPagination(first, token, (value) => {
           hasMoreCachedBack = value;

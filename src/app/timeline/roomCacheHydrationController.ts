@@ -1,3 +1,4 @@
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import {
   useEffect,
   type Dispatch,
@@ -14,6 +15,7 @@ import { markCacheHydrateEnd, markCacheHydrateStart } from '../event-store/cache
 import { logTimelineDebug } from '../diagnostics/timelineDebug';
 import { ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE } from '../event-store/cache/preloadSettings';
 import {
+  getEventTimeline,
   getLiveTimeline,
   type RecalibrateFilterOpts,
   type Timeline,
@@ -30,11 +32,6 @@ import {
   shouldHydrateLatestRoomCache,
 } from '../event-store/cache/eventRepository';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
-
-type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-};
 
 export const useRoomCacheHydrationController = ({
   alive,
@@ -55,8 +52,6 @@ export const useRoomCacheHydrationController = ({
   setFocusItem,
   setRoomInitialCacheHydratedKey,
   setTimeline,
-  threadId,
-  threadIdRef,
 }: {
   alive: () => boolean;
   buildInitialTimeline: () => Timeline;
@@ -78,13 +73,12 @@ export const useRoomCacheHydrationController = ({
   setFocusItem: Dispatch<SetStateAction<RoomTimelineFocusItem | undefined>>;
   setRoomInitialCacheHydratedKey: Dispatch<SetStateAction<string | undefined>>;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
-  threadId?: string;
-  threadIdRef?: MutableRefObject<string | undefined>;
 }): void => {
   useEffect(() => {
-    if (paused || threadId || eventId) return undefined;
+    if (paused || eventId) return undefined;
 
     let cancelled = false;
+    const isCurrent = () => !cancelled && alive() && roomIdRef.current === room.roomId;
     const hydrateRoomFromCache = async () => {
       const jumpAtOpen = focusItemRef.current?.eventId;
       markCacheHydrateStart('room');
@@ -92,8 +86,7 @@ export const useRoomCacheHydrationController = ({
         limit: ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE,
       });
 
-      if (cancelled || !alive() || roomIdRef.current !== room.roomId || threadIdRef?.current)
-        return;
+      if (!isCurrent()) return;
 
       const currentLinkedTimelines = getLinkedTimelines(getLiveTimeline(room));
       const loadedRoomEvents = getMainTimelineCacheEvents(room, currentLinkedTimelines);
@@ -112,8 +105,7 @@ export const useRoomCacheHydrationController = ({
         mapEvent: mapCachedEvent,
       });
 
-      if (cancelled || !alive() || roomIdRef.current !== room.roomId || threadIdRef?.current)
-        return;
+      if (!isCurrent()) return;
 
       logTimelineDebug(roomDebugTraceId, 'room-cache-hydrate-page', {
         cachedCount: hydrationSnapshot.cachedPage.events.length,
@@ -164,8 +156,7 @@ export const useRoomCacheHydrationController = ({
           showThreadRepliesInRoom: false,
         });
       }
-      if (cancelled || !alive() || roomIdRef.current !== room.roomId || threadIdRef?.current)
-        return;
+      if (!isCurrent()) return;
       if (getLiveTimeline(room) !== currentLinkedTimelines[currentLinkedTimelines.length - 1]) {
         return;
       }
@@ -209,21 +200,28 @@ export const useRoomCacheHydrationController = ({
         });
       }
 
-      if (cancelled || !alive() || roomIdRef.current !== room.roomId || threadIdRef?.current)
-        return;
-      // A newer jump owns the position in the rebuilt rows. Otherwise the current viewport
-      // decides whether to follow; the route's opening intent only applies before it mounts.
+      if (!isCurrent()) return;
+      const liveTimeline = getLiveTimeline(room);
+      const appendedTail = eventsToInsert.some((event) => {
+        const id = event.getId();
+        return id && !currentEventIds.has(id) && getEventTimeline(room, id) === liveTimeline;
+      });
+      // A newer jump owns the rebuilt rows. A prepend alone preserves the unread opening
+      // position even if the viewport fits; a true tail append can follow the current live edge.
       const jump = focusItemRef.current;
       const newerJump = jump?.eventId && jump.eventId !== jumpAtOpen ? jump : undefined;
+      const atLatestNow = isViewportAtLatestNow?.();
       const pinToLatest =
-        !newerJump && (isViewportAtLatestNow?.() ?? opensAtLatestRef?.current !== false);
+        !newerJump &&
+        (opensAtLatestRef?.current !== false
+          ? (atLatestNow ?? true)
+          : appendedTail && atLatestNow === true);
       setTimeline(buildInitialTimeline());
       if (newerJump) {
         setFocusItem({ ...newerJump, scrollTo: true });
       } else if (pinToLatest) {
         setAtBottom(true);
-        scrollToBottomRef.current.count++;
-        scrollToBottomRef.current.smooth = false;
+        requestBottomPin(scrollToBottomRef);
       }
       markCacheHydrateEnd('room');
       logTimelineDebug(roomDebugTraceId, 'room-cache-hydrate-complete', {
@@ -240,7 +238,7 @@ export const useRoomCacheHydrationController = ({
         });
       })
       .finally(() => {
-        if (!cancelled && alive() && roomIdRef.current === room.roomId && !threadIdRef?.current) {
+        if (isCurrent()) {
           setRoomInitialCacheHydratedKey(room.roomId);
         }
         // ISSUE-207 P4.3: the old preload-done bookkeeping (used to
@@ -270,7 +268,5 @@ export const useRoomCacheHydrationController = ({
     setFocusItem,
     setRoomInitialCacheHydratedKey,
     setTimeline,
-    threadId,
-    threadIdRef,
   ]);
 };

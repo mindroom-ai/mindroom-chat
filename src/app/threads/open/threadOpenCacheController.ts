@@ -24,7 +24,7 @@ import {
   isCompleteFetchedThreadSnapshot,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
-import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
+import { readSdkBackwardToken } from '../../event-store/sdk/threadBootstrapSdk';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
@@ -117,23 +117,7 @@ export const hydrateThreadFromCache = async (
     snapshotComplete,
     tailLoaded,
   });
-  if (cachedEvents.length === 0) {
-    logTimelineDebug(debugTraceId, 'thread-cache-hydrate-empty', {
-      tailLoaded,
-      threadId: expectedThreadId,
-    });
-    return {
-      ...cachedPage,
-      beforeToken,
-      cacheCoverage,
-      expectedReplyCount: authoritativeExpectedReplyCount,
-      relationSnapshotComplete: cachedRelationSnapshotComplete,
-      snapshotComplete,
-      tailLoaded,
-    };
-  }
-
-  saveThreadOpenSeedSnapshot(room, expectedThreadId, cachedEvents);
+  if (cachedEvents.length > 0) saveThreadOpenSeedSnapshot(room, expectedThreadId, cachedEvents);
   logTimelineDebug(debugTraceId, 'thread-cache-hydrate-applied', {
     appliedCount: cachedEvents.length,
     expectedReplyCount: authoritativeExpectedReplyCount ?? null,
@@ -150,15 +134,12 @@ export const hydrateThreadFromCache = async (
   // `makeReplaced`/`makeRedacted` against them (not fresh remaps)
   // for the repair to become visible. See engine/reconciler.ts.
   return {
-    ...cachedPage,
-    beforeToken,
     cacheCoverage,
-    expectedReplyCount: authoritativeExpectedReplyCount,
-    hydratedEvents: cachedEvents,
+    events: cachedPage.events,
+    hasMoreBefore: cachedPage.hasMoreBefore,
+    rootEvent: cachedPage.rootEvent,
+    hydratedEvents: cachedEvents.length > 0 ? cachedEvents : undefined,
     hydratedRootEvent: cachedRootMatrixEvent,
-    relationSnapshotComplete: cachedRelationSnapshotComplete,
-    snapshotComplete,
-    tailLoaded,
   };
 };
 export type ThreadLatestSlice = {
@@ -195,10 +176,12 @@ export const refreshLatestThreadSlice = async (
   }
   if (!currentThread) return undefined;
   const threadTimelineSet = currentThread.getUnfilteredTimelineSet();
+  let paginatedWindow: EventTimeline | undefined;
   for (let iteration = 0; iteration < MAX_THREAD_FETCH_ITERATIONS; iteration += 1) {
     if (shouldAbortRefresh()) return undefined;
 
-    const linkedTimelines = getLinkedTimelines(threadTimelineSet.getLiveTimeline());
+    const live = threadTimelineSet.getLiveTimeline();
+    const linkedTimelines = getLinkedTimelines(live);
     const firstTimeline = linkedTimelines[0];
     if (!firstTimeline?.getPaginationToken(Direction.Backward)) break;
 
@@ -208,17 +191,22 @@ export const refreshLatestThreadSlice = async (
         limit: THREAD_BATCH_SIZE,
       })
     );
-    if (err || didPaginate === false) break;
+    if (err) break;
+    paginatedWindow = live;
+    if (didPaginate === false) break;
   }
 
   if (shouldAbortRefresh()) return undefined;
 
   const allEvents = getThreadTimelineEvents(currentThread);
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
-  const firstThreadTimeline = getLinkedTimelines(threadTimelineSet.getLiveTimeline())[0];
-  const backwardToken =
-    firstThreadTimeline?.getPaginationToken(Direction.Backward) ??
-    (hasLoadedFirstThreadPage(currentThread) ? null : undefined);
+  const live = threadTimelineSet.getLiveTimeline();
+  const firstThreadTimeline = getLinkedTimelines(live)[0];
+  const backwardToken = readSdkBackwardToken(
+    currentThread,
+    firstThreadTimeline,
+    paginatedWindow === live
+  );
   const snapshotComplete =
     backwardToken !== undefined &&
     isCompleteFetchedThreadSnapshot(

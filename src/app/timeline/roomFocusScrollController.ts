@@ -18,7 +18,7 @@ import {
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
 import { isAtHeldListEnd, useThreadOpeningPin } from './timelineLiveEnd';
-import type { BottomFollowOwner } from './bottomFollowOwner';
+import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
@@ -51,18 +51,6 @@ export type RoomTimelineFocusItem = {
    * depends on its position in the rows (`getRoomFocusScrollOptions`).
    */
   offset?: number;
-};
-
-/** The shared bottom-pin request: a producer adds 1 to `count` to ask once; `smooth` animates it. */
-export type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-  /** A one-shot footer correction, distinct from a jump or a subsequent request. */
-  footerPinRequest?: {
-    count: number;
-    /** Set when issued or observed during a hold, even if no commit runs before release. */
-    deferredForHold: boolean;
-  };
 };
 
 export type RoomFocusScrollControllerOptions = {
@@ -557,18 +545,19 @@ const useBottomPinRequests = (o: Options) => {
   };
 
   useLayoutEffect(() => {
-    const { count, smooth, footerPinRequest } = o.scrollToBottomRef.current;
+    const request = o.scrollToBottomRef.current;
+    const { count, smooth } = request;
     if (count === seenCountRef.current) return undefined;
     if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) {
       seenCountRef.current = count;
       return undefined;
     }
-    if (footerPinRequest?.count === count) {
+    if (request.footerPinDeferred !== undefined) {
       if (o.ownsHeldOffset?.()) {
-        footerPinRequest.deferredForHold = true;
+        request.footerPinDeferred = true;
         return undefined;
       }
-      if (footerPinRequest.deferredForHold) {
+      if (request.footerPinDeferred) {
         const area = o.scrollRef.current;
         let active = true;
         // Core clears its hold, commits synchronously, and only then writes its banked offset.
@@ -580,7 +569,7 @@ const useBottomPinRequests = (o: Options) => {
             !o.alive() ||
             o.scrollRef.current !== area ||
             current.count !== count ||
-            current.footerPinRequest !== footerPinRequest
+            current !== request
           )
             return;
           if (!o.shouldApplyThreadBottomPin(count)) {

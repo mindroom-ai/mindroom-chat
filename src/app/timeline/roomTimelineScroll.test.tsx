@@ -1,11 +1,12 @@
-import { createElement, useEffect, useReducer, useRef } from 'react';
-import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
+import { createElement, useEffect, useReducer, useRef, useState } from 'react';
+import {
+  createBottomFollowOwner,
+  type BottomFollowOwner,
+  type ScrollToBottomState,
+} from './bottomFollowOwner';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  useRoomFocusScrollController,
-  type ScrollToBottomState,
-} from './roomFocusScrollController';
+import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import {
@@ -70,7 +71,7 @@ function OpenThread({
   scroller,
   pins,
   rows,
-  bottomFollow,
+  bottomFollow: sharedBottomFollow,
   openPending,
   followsLatest = false,
   onPort,
@@ -86,12 +87,14 @@ function OpenThread({
   onPort?.(() => {
     if (backController.requestOpenBottomPin(pins)) pinnedAtLatest();
   });
+  const [internalFollow] = useState(() => createBottomFollowOwner(() => pins.current.count));
+  const bottomFollow = sharedBottomFollow ?? internalFollow;
   const gesturePins = useGestureBottomPins({
+    bottomFollow,
     backController,
     scrollToBottomRef: pins,
     readerScrolledRef,
     onFirstGesture: rerender,
-    bottomFollow,
   });
   useRoomFocusScrollController({
     alive: () => true,
@@ -293,7 +296,9 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
   latestAtTopRef.current = latestAtTop;
   const backController = useThreadBackPaginationController();
   const readerScrolledRef = useViewScopedFlag('!room|');
+  const [bottomFollow] = useState(() => createBottomFollowOwner(() => pins.current.count));
   const gesturePins = useGestureBottomPins({
+    bottomFollow,
     backController,
     scrollToBottomRef: pins,
     readerScrolledRef,
@@ -331,6 +336,7 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
     timelineAtLiveEnd: true,
   });
   useTimelineLiveEnd({
+    bottomFollow,
     surface: 'room',
     itemCount: rows,
     virtualizer: { scrollToIndex, cancelScroll: () => undefined },

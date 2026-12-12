@@ -1,3 +1,4 @@
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import {
   useCallback,
   type Dispatch,
@@ -10,11 +11,6 @@ import type { NavigateOptions } from 'react-router-dom';
 import { getInitialTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { countsRoomRows } from './roomTimelineClassicRows';
-
-type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-};
 
 type OpenEventHandler = (
   eventId: string,
@@ -76,7 +72,7 @@ export const useRoomTimelineNavigationController = (o: RoomTimelineNavigationCon
       cur.navigateRoomThread(cur.room.roomId, cur.threadId, undefined, { replace: true });
     }
     // An instant jump: the newest rows replace the window, so there is nothing to animate.
-    scrollToBottomRef.current = { count: scrollToBottomRef.current.count + 1, smooth: false };
+    requestBottomPin(scrollToBottomRef);
     setAtBottom(true);
   }, [optsRef, scrollToBottomRef, setAtBottom]);
 

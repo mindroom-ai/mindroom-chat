@@ -203,7 +203,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
   it('does not treat a one-shot footer correction as a live-end pin', () => {
     const { scroller } = createTrackedScroller();
     const scrollToBottomRef = {
-      current: { count: 0, smooth: false, footerPinRequest: { count: 0, deferredForHold: false } },
+      current: { count: 0, smooth: false, footerPinDeferred: false },
     };
     function Harness() {
       useTimelineLiveEnd({
@@ -222,7 +222,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     scrollToBottomRef.current = {
       count: 1,
       smooth: false,
-      footerPinRequest: { count: 1, deferredForHold: false },
+      footerPinDeferred: false,
     };
     act(() => renderer.update(<Harness />));
     expect(scroller.scrollTo).not.toHaveBeenCalled();

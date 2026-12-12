@@ -12,7 +12,11 @@ import {
   isAtLatestEdge,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
-import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
+import {
+  createBottomFollowOwner,
+  type BottomFollowOwner,
+  type ScrollToBottomState,
+} from './bottomFollowOwner';
 import { asInternals } from './widthReflowAnchor';
 import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -21,7 +25,6 @@ import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import type {
   RoomFocusScrollControllerOptions,
   RoomTimelineFocusItem,
-  ScrollToBottomState,
 } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
@@ -412,12 +415,12 @@ export const useTimelineLiveEnd = ({
   // count it read without running its effects, so effect dependencies would miss that pin.
   useLayoutEffect(() => {
     if (!scrollToBottomRef) return;
-    const { count, footerPinRequest } = scrollToBottomRef.current;
+    const { count, footerPinDeferred } = scrollToBottomRef.current;
     if (count === seenCountRef.current) return;
     seenCountRef.current = count;
     // Footer requests are one-shot geometry corrections owned by the focus controller.
     pinCountRef.current =
-      footerPinRequest?.count !== count && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count)
+      footerPinDeferred === undefined && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count)
         ? count
         : undefined;
   });

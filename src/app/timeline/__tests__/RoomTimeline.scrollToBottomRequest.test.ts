@@ -28,6 +28,20 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { RoomRowsPlace } from '../roomTimelineScroll';
+import type { useTimelineFind } from '../find/useTimelineFind';
+
+const findOptions = vi.hoisted(() => ({
+  current: undefined as Parameters<typeof useTimelineFind>[0] | undefined,
+}));
+vi.mock(import('../find/useTimelineFind'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    useTimelineFind: (options: Parameters<typeof useTimelineFind>[0]) => {
+      findOptions.current = options;
+      return actual.useTimelineFind(options);
+    },
+  };
+});
 
 const makeScroll = () => {
   const listeners = new Map<string, Set<EventListener>>();
@@ -339,39 +353,56 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     act(() => renderer.unmount());
   });
 
-  it('does not move a reader who scrolled when the window is rebuilt', async () => {
-    const { RoomTimeline } = await import('../RoomTimeline');
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const room = makeRoom({ liveEvents: [makeEvent('$a', { ts: 1 }), makeEvent('$b', { ts: 2 })] });
-    const scroll = makeScroll();
-    isTimelineAtLiveEndMock.mockReturnValue(false);
-    let renderer: ReturnType<typeof create> | undefined;
-    await act(async () => {
-      renderer = create(
-        React.createElement(ControlledRoomTimeline, { room, initialViewMode: 'classic' }),
-        {
-          createNodeMock: (element) => (element.type === scrollType ? scroll.el : null),
-        }
+  it.each(['wheel', 'Find result'] as const)(
+    'does not replay an opening pin on rebuild after a %s',
+    async (gesture) => {
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const room = makeRoom({
+        liveEvents: [makeEvent('$a', { ts: 1 }), makeEvent('$b', { ts: 2 })],
+      });
+      const scroll = makeScroll();
+      isTimelineAtLiveEndMock.mockReturnValue(false);
+      let renderer: ReturnType<typeof create> | undefined;
+      await act(async () => {
+        renderer = create(
+          React.createElement(ControlledRoomTimeline, { room, initialViewMode: 'classic' }),
+          {
+            createNodeMock: (element) => (element.type === scrollType ? scroll.el : null),
+          }
+        );
+        await flushAsyncWork();
+      });
+      await act(async () => {
+        getClickableByText(renderer!, 'Jump to Latest').props.onClick();
+        await flushAsyncWork();
+      });
+      if (gesture === 'wheel') scroll.fire('wheel');
+      else {
+        act(() => {
+          findOptions.current?.scrollToEvent('$a');
+        });
+        expect(roomTimelineVirtualizerState.scrollToIndexMock).toHaveBeenCalledWith(
+          1,
+          expect.objectContaining({ align: 'center' })
+        );
+      }
+      roomTimelineVirtualizerState.scrollToIndexMock.mockClear();
+
+      // A rebuilt window moves the latest row's index; no new request was made.
+      (room.getLiveTimeline().getEvents() as unknown[]).push(makeEvent('$c', { ts: 3 }));
+      await act(async () => {
+        room.__listeners.get('Room.TimelineRefresh')?.(room);
+        await flushAsyncWork();
+      });
+
+      expect(roomTimelineVirtualizerState.scrollToIndexMock).not.toHaveBeenCalledWith(
+        expect.any(Number),
+        { align: 'end' }
       );
-      await flushAsyncWork();
-    });
-    await act(async () => {
-      getClickableByText(renderer!, 'Jump to Latest').props.onClick();
-      await flushAsyncWork();
-    });
-    scroll.fire('wheel');
-    roomTimelineVirtualizerState.scrollToIndexMock.mockClear();
-
-    // A rebuilt window moves the latest row's index; no new request was made.
-    (room.getLiveTimeline().getEvents() as unknown[]).push(makeEvent('$c', { ts: 3 }));
-    await act(async () => {
-      room.__listeners.get('Room.TimelineRefresh')?.(room);
-      await flushAsyncWork();
-    });
-
-    expect(roomTimelineVirtualizerState.scrollToIndexMock).not.toHaveBeenCalled();
-    renderer!.unmount();
-  });
+      renderer!.unmount();
+    }
+  );
 
   it('keeps the reader where they scrolled after a view switch that never commits', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');

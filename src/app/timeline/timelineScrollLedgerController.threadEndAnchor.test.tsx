@@ -7,14 +7,11 @@ import {
   readVirtualizerHoldOffset,
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
-import {
-  useRoomFocusScrollController,
-  type ScrollToBottomState,
-} from './roomFocusScrollController';
+import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
-import { createBottomFollowOwner } from './bottomFollowOwner';
+import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import {
   appendMeasuredRow,
@@ -171,6 +168,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       if (rows.length) firstRows ??= rows.map((row) => row.index);
 
       const gesturePins = useGestureBottomPins({
+        bottomFollow,
         backController,
         scrollToBottomRef: pins,
         readerScrolledRef,

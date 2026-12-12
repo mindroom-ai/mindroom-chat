@@ -1,4 +1,4 @@
-import type { BottomFollowOwner } from './bottomFollowOwner';
+import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import {
   useCallback,
   useEffect,
@@ -9,7 +9,6 @@ import {
 } from 'react';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import type { ItemRange, ScrollToElement, ScrollToItem } from './useVirtualPaginator';
-import type { ScrollToBottomState } from './roomFocusScrollController';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
@@ -229,17 +228,14 @@ export const useGestureBottomPins = ({
   onFirstGesture: () => void;
   /** Cancels any active programmatic scroll when the reader gestures in a thread. */
   onThreadTakeover?: () => void;
-  bottomFollow?: BottomFollowOwner;
+  bottomFollow: BottomFollowOwner;
 }) => {
-  // The request count when the reader last touched, scrolled or pressed a key.
-  const countAtGestureRef = useRef<number | undefined>(undefined);
   const onThreadTakeoverRef = useLatestRef(onThreadTakeover);
   const onThreadGesture = useCallback(() => {
-    bottomFollow?.disarm();
+    bottomFollow.disarm();
     onThreadTakeoverRef.current?.();
     const { count } = scrollToBottomRef.current;
     backController?.cancelOpenBottomPin(count);
-    countAtGestureRef.current = count;
     if (readerScrolledRef.current.value) return;
     readerScrolledRef.current.value = true;
     onFirstGesture();
@@ -251,17 +247,16 @@ export const useGestureBottomPins = ({
     readerScrolledRef,
     scrollToBottomRef,
   ]);
-  /** The room rows' gestures (`useTimelineLiveEnd`), which have no opening pin to end. */
+  // useTimelineLiveEnd releases the room's pin before notifying us of reader intent.
   const onRoomGesture = useCallback(() => {
-    countAtGestureRef.current = scrollToBottomRef.current.count;
     if (readerScrolledRef.current.value) return;
     readerScrolledRef.current.value = true;
     onFirstGesture();
-  }, [onFirstGesture, readerScrolledRef, scrollToBottomRef]);
+  }, [onFirstGesture, readerScrolledRef]);
   const shouldApplyBottomPin = useCallback(
     (count: number) =>
-      count !== countAtGestureRef.current && (backController?.shouldApplyBottomPin(count) ?? true),
-    [backController]
+      bottomFollow.shouldApply(count) && (backController?.shouldApplyBottomPin(count) ?? true),
+    [backController, bottomFollow]
   );
   return { onThreadGesture, onRoomGesture, shouldApplyBottomPin };
 };

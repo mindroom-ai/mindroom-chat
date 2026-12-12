@@ -4,7 +4,7 @@ import { hydrateCachedLongText } from '../../event-store/cache/attachmentReposit
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getAuthoritativeCachedThreadReplyCount } from '../../event-store/cache/threadCacheSnapshot';
 import { hasUnloadedOlderThreadSlice } from '../../event-store/cache/threadCacheCoverage';
-import { getThreadReplyEventsForRoot } from '../../event-store/threads/threadUtils';
+import { countLoadedThreadReplies } from '../../event-store/threads/threadUtils';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import {
@@ -43,10 +43,11 @@ export const threadSeedHasGap = (
   const thread = room.getThread(threadId);
   return hasUnloadedOlderThreadSlice({
     coverage,
-    loadedReplyCount: getThreadReplyEventsForRoot(
-      [...seed, ...(thread ? getThreadTimelineEvents(thread) : [])],
-      threadId
-    ).length,
+    loadedReplyCount: countLoadedThreadReplies(
+      threadId,
+      seed,
+      thread ? getThreadTimelineEvents(thread) : []
+    ),
     expectedReplyCount: getAuthoritativeCachedThreadReplyCount({
       rootEvent: thread?.rootEvent ?? room.findEventById(threadId),
       expectedReplyCount: coverage?.expectedReplyCount ?? thread?.length,

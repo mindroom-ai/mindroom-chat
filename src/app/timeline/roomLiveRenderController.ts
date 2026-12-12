@@ -53,9 +53,8 @@ import {
   markMainTimelineAsRead,
   markShownThreadRepliesAsRead,
 } from '../notifications/readReceipts';
-import type { ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomLocalEchoRefresh } from './roomLocalEchoRefresh';
-import type { BottomFollowOwner } from './bottomFollowOwner';
+import { requestBottomPin, type BottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { isNearLatestEnd } from './roomTimelineScroll';
 import { getLiveCollapsibleMessageExpandId } from './threadCollapsibleMessages';
 import { useReaderSees } from './useReaderSees';
@@ -258,11 +257,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }));
   };
 
-  const requestBottomPin = (smooth: boolean) => {
-    const request = scrollToBottomRef.current;
-    request.count += 1;
-    request.smooth = smooth;
-  };
+  const requestLivePin = (smooth: boolean) => requestBottomPin(scrollToBottomRef, smooth);
 
   const followsLatest = (area: HTMLElement | null) =>
     o.bottomFollow?.isFollowing(area, o.latestAtTopRef?.current) ??
@@ -315,10 +310,14 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       room.getThread(openThreadId)?.timelineReplay;
     const edit = isEdit(event);
     const eventId = event.getId();
+    const appendedToTail =
+      liveEvent && !!eventId && timeline?.getEvents().at(-1)?.getId() === eventId;
     const historical =
       !edit &&
       ((!!eventId && o.threadEventIndexMapRef?.current.has(eventId)) ||
-        (o.newestRenderedThreadTs !== undefined && event.getTs() < o.newestRenderedThreadTs));
+        (!appendedToTail &&
+          o.newestRenderedThreadTs !== undefined &&
+          event.getTs() < o.newestRenderedThreadTs));
     if (!edit) {
       // Context replay looks live; batch its rows, but never let it acquire a pin.
       if (!event.status && replay && (liveEvent || event.isRelation(THREAD_RELATION_TYPE.name))) {
@@ -334,7 +333,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
 
     if (atLiveEnd && !replay && !historical && followsLatest(scrollRef.current)) {
       // Streamed edits follow without an animation.
-      requestBottomPin(event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name);
+      requestLivePin(event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name);
     }
   };
 
@@ -411,7 +410,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       storeThreadSummary(event);
       repaint();
       if (atBottomRef.current && atLiveEndRef.current && followsLatest(scrollRef.current))
-        requestBottomPin(true);
+        requestLivePin(true);
       if (!isEdit(event)) readClassicReply(event);
       return;
     }
@@ -454,7 +453,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     // A filtered overview already holds every matching row, so its range stays.
     if (o.roomThreadFilterActive) repaint();
     else grow();
-    if (followsLiveEnd) requestBottomPin(true);
+    if (followsLiveEnd) requestLivePin(true);
   };
 
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
@@ -507,7 +506,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       })
     ) {
       o.bottomFollow?.arm?.('own-send');
-      requestBottomPin(true);
+      requestLivePin(true);
     }
   });
 

@@ -23,8 +23,12 @@ test.use({
   viewport: iPhone13.viewport,
   userAgent: iPhone13.userAgent,
   deviceScaleFactor: iPhone13.deviceScaleFactor,
-  isMobile: iPhone13.isMobile,
+  // Keep the phone layout and touch support. Playwright only dispatches real mouse wheels
+  // to a desktop WebKit context, and the test needs one to release the opening pin.
+  isMobile: async ({ browserName }, use) => use(browserName !== 'webkit' && iPhone13.isMobile),
   hasTouch: iPhone13.hasTouch,
+  // WebKit's service worker can fetch continuations outside the page's route barrier.
+  serviceWorkers: 'block',
 });
 
 type VisibleAnchor = {
@@ -391,7 +395,7 @@ const getAnchorDisplacement = async (
 test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
 
-  test('loading older thread messages does not jump back to the thread bottom', async ({
+  test('loading older thread messages does not jump back to the thread bottom @webkit', async ({
     page,
   }, testInfo) => {
     test.slow();

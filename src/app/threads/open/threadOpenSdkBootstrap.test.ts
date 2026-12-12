@@ -311,6 +311,34 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(room.createThread).toHaveBeenCalledOnce();
   });
 
+  it('keeps an in-timeline root with no known replies usable when both offline requests fail', async () => {
+    const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
+    const room = makeRoom({ liveEvents: [root] });
+    const onBootstrap = vi.fn();
+    const mx = {
+      getEventTimeline: vi.fn(),
+      paginateEventTimeline: vi.fn().mockRejectedValue(new Error('offline')),
+      fetchRelations: vi.fn().mockRejectedValue(new Error('offline')),
+    };
+    expect(
+      await runThreadOpenSdkBootstrap({
+        debugTraceId: undefined,
+        isMounted: () => true,
+        mx: mx as never,
+        room: room as never,
+        onBootstrap,
+        persistThreadEventCache: vi.fn(),
+        pinThreadToBottomOnOpen: vi.fn(),
+        setSupplementalThreadEvents: vi.fn(),
+        shouldScrollToLatestOnOpen: true,
+        threadId: '$root',
+      })
+    ).toBe(false);
+    expect(mx.paginateEventTimeline).toHaveBeenCalledOnce();
+    expect(mx.fetchRelations).toHaveBeenCalledOnce();
+    expect(onBootstrap.mock.calls).toEqual([[{ kind: 'root-ready' }]]);
+  });
+
   it.each([undefined, 'older'])(
     'keeps a successful fallback reply after the initial request fails (next batch: %s)',
     async (next_batch) => {

@@ -8,19 +8,10 @@ import {
 import { createPrivateRoom, loginToMatrix, sendRoomMessage } from '../helpers/matrix';
 
 /**
- * Older history that lands above a reader is folded into the offset ledger,
- * and the fold is settled with a scrollTop write once scrolling rests. A
- * wheel that arrives just before that write must still move the view: WebKit
- * cancels a wheel scroll that a scrollTop write lands on before its first
- * step. On dev, a run without any harness hit this with the wheel dispatched
- * 154 ms after the fold, the settle 1 ms later, and the view not moving at
- * all. Chromium keeps the wheel: it applies the wheel from the new offset.
- *
- * The harness pins that timing. While a fold is pending it restarts the
- * settle wait's quiet window with a scrollend, as when the reader's last
- * scroll has just ended, and keeps the timers that window arms. When the
- * wheel arrives it ends that window right after the wheel's dispatch, before
- * the wheel's first frame, unless the wait has replaced its timer by then.
+ * History landing above a reader banks a correction until WebKit's wheel quiet window ends.
+ * A real wheel arriving just as that settle timer is due must still move the viewport. Run
+ * the due timer just after dispatch, unless the core has already replaced it for the new wheel.
+ * Read the offset around the timer callback to verify that the correction actually settles.
  */
 
 const hasCredentials = !!process.env.E2E_USERNAME;
@@ -32,10 +23,13 @@ const replyHtml = (index: number): string =>
   `<pre><code>function step${index}() {\n  return ${index};\n}</code></pre>` +
   `<ul><li>first point ${index}</li><li>second point ${index}</li></ul>`;
 
-type Harness = { foldPending: boolean; margin: string; wheelWithSettleDue: boolean };
+type SettleHarness = {
+  hold: () => boolean;
+  arrivedWithSettleDue: boolean;
+  correction: number;
+};
 
-const readHarness = (page: Page): Promise<Harness> =>
-  page.evaluate(() => (window as unknown as { __wheelSettle: () => Harness }).__wheelSettle());
+type SettleWindow = Window & { __wheelSettle: SettleHarness };
 
 const installHarness = (page: Page) =>
   page.evaluate(() => {
@@ -44,82 +38,74 @@ const installHarness = (page: Page) =>
     while (!/^(auto|scroll)$/.test(window.getComputedStyle(scroller).overflowY)) {
       scroller = scroller.parentElement!;
     }
-    // Timers armed while the harness dispatches a scrollend are the settle
-    // wait's quiet window; one the wait clears has been replaced.
-    const realSetTimeout = window.setTimeout;
-    const realClearTimeout = window.clearTimeout;
-    const cleared = new Set<number | undefined>();
-    let quietTimers: Array<{ id: number; run: () => void }> = [];
-    let capturing = false;
-    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
-      const id = realSetTimeout(handler, delay, ...args);
-      if (capturing && typeof handler === 'function') {
-        quietTimers.push({ id, run: () => (handler as (...a: unknown[]) => void)(...args) });
-      }
-      return id;
-    }) as typeof window.setTimeout;
-    window.clearTimeout = ((id?: number) => {
-      cleared.add(id);
-      realClearTimeout(id);
-    }) as typeof window.clearTimeout;
-    const restartQuietWindow = () => {
-      quietTimers = [];
-      capturing = true;
-      scroller.dispatchEvent(new Event('scrollend'));
-      capturing = false;
-    };
+    const schedule = window.setTimeout;
+    const cancel = window.clearTimeout;
+    const harness: SettleHarness = {
+      arrivedWithSettleDue: false,
+      correction: 0,
+      hold() {
+        harness.arrivedWithSettleDue = false;
+        harness.correction = 0;
+        let due: { id: number; run: () => void } | undefined;
+        const capture = (pause: boolean): typeof window.setTimeout =>
+          ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+            if (delay !== 150 || typeof handler !== 'function') {
+              return schedule(handler, delay, ...args);
+            }
+            const run = () => {
+              const before = scroller.scrollTop;
+              (handler as (...a: unknown[]) => void)(...args);
+              harness.correction = Math.max(harness.correction, scroller.scrollTop - before);
+            };
+            const id = schedule(run, pause ? 60_000 : delay);
+            if (pause) due = { id, run };
+            return id;
+          }) as typeof window.setTimeout;
 
-    let armed = false;
-    let keepalive: ReturnType<typeof setInterval> | undefined;
-    let wheelWithSettleDue = false;
-    new MutationObserver(() => {
-      if (!armed || inner.style.marginTop === '') return;
-      armed = false;
-      restartQuietWindow();
-      keepalive = setInterval(restartQuietWindow, 100);
-    }).observe(inner, { attributes: true, attributeFilter: ['style'] });
-    window.addEventListener(
-      'wheel',
-      () => {
-        if (keepalive === undefined) return;
-        clearInterval(keepalive);
-        keepalive = undefined;
-        const due = quietTimers;
-        if (due.length === 0) return;
-        wheelWithSettleDue = true;
-        // A message runs after this dispatch and before the next frame.
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => {
-          due
-            .filter(({ id }) => !cleared.has(id))
-            .forEach(({ id, run }) => {
-              realClearTimeout(id);
-              run();
-            });
+        // Open the core's wheel hold without moving the reader. Pause that timer until the
+        // real wheel arrives; if the core cancels it meanwhile, there is no longer a race.
+        window.clearTimeout = (id) => {
+          if (id === due?.id) due = undefined;
+          cancel(id);
         };
-        channel.port2.postMessage(null);
+        window.setTimeout = capture(true);
+        scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
+        window.setTimeout = schedule;
+        if (!due) {
+          window.clearTimeout = cancel;
+          return false;
+        }
+
+        window.addEventListener(
+          'wheel',
+          () => {
+            harness.arrivedWithSettleDue = due !== undefined;
+            window.setTimeout = capture(false);
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => {
+              window.setTimeout = schedule;
+              window.clearTimeout = cancel;
+              if (due) {
+                cancel(due.id);
+                due.run();
+              }
+              channel.port1.close();
+              channel.port2.close();
+            };
+            channel.port2.postMessage(null);
+          },
+          { capture: true, once: true, passive: true }
+        );
+        return true;
       },
-      { capture: true, passive: true }
-    );
-    const harness = window as unknown as {
-      __wheelSettleArm: () => void;
-      __wheelSettle: () => Harness;
     };
-    harness.__wheelSettleArm = () => {
-      armed = true;
-      wheelWithSettleDue = false;
-    };
-    harness.__wheelSettle = () => ({
-      foldPending: keepalive !== undefined,
-      margin: inner.style.marginTop,
-      wheelWithSettleDue,
-    });
+    (window as unknown as SettleWindow).__wheelSettle = harness;
   });
 
-// page.route cannot see the requests WebKit's service worker makes.
+// Route interception must see continuation requests instead of a service worker.
 test.use({ serviceWorkers: 'block' });
 
-test.describe('a wheel right as a ledger settle runs', () => {
+test.describe('a wheel right as a ledger settle runs', { tag: '@webkit' }, () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test.setTimeout(240_000);
 
@@ -188,15 +174,20 @@ test.describe('a wheel right as a ledger settle runs', () => {
 
     for (let landing = 1; landing <= 2; landing += 1) {
       // eslint-disable-next-line no-await-in-loop
-      await page.evaluate(() =>
-        (window as unknown as { __wheelSettleArm: () => void }).__wheelSettleArm()
+      const before = await readViewportTop(page);
+      expect(before.eventId).not.toBe('');
+      // eslint-disable-next-line no-await-in-loop
+      const holdArmed = await page.evaluate(() =>
+        (window as unknown as SettleWindow).__wheelSettle.hold()
       );
-      // Not every page adds rows above the reader; release pages until one does.
+      expect(holdArmed, 'WebKit armed its wheel settle timer').toBe(true);
+      // Grow above the reader under the wheel hold, without a scrollTop write yet.
       // eslint-disable-next-line no-await-in-loop
       await expect
         .poll(
           async () => {
-            if ((await readHarness(page)).foldPending) return true;
+            const view = await readViewportTop(page, before.eventId);
+            if (view.threadCount > before.threadCount) return view.scrollTop === before.scrollTop;
             held.shift()?.();
             return false;
           },
@@ -204,32 +195,27 @@ test.describe('a wheel right as a ledger settle runs', () => {
         )
         .toBe(true);
       // eslint-disable-next-line no-await-in-loop
-      const before = await readViewportTop(page);
-      // eslint-disable-next-line no-await-in-loop
       await page.mouse.wheel(0, -WHEEL_PX);
-      // Rest: the fold has settled and the offset stopped moving.
-      let lastTop = Number.NaN;
+      // eslint-disable-next-line no-await-in-loop
+      const arrivedWithSettleDue = await page.evaluate(
+        () => (window as unknown as SettleWindow).__wheelSettle.arrivedWithSettleDue
+      );
+      expect(arrivedWithSettleDue, 'the wheel arrived with the settle due').toBe(true);
       // eslint-disable-next-line no-await-in-loop
       await expect
-        .poll(async () => {
-          const harness = await readHarness(page);
-          const { rowTop } = await readViewportTop(page, before.eventId);
-          const still = harness.margin === '' && rowTop === lastTop;
-          lastTop = rowTop;
-          return still;
+        .poll(
+          () => page.evaluate(() => (window as unknown as SettleWindow).__wheelSettle.correction),
+          {
+            message: 'the wheel settle wrote the held correction',
+          }
+        )
+        .toBeGreaterThan(1);
+      // eslint-disable-next-line no-await-in-loop
+      await expect
+        .poll(async () => (await readViewportTop(page, before.eventId)).rowTop - before.rowTop, {
+          message: `landing ${landing}: the wheel moved the view`,
         })
-        .toBe(true);
-      // eslint-disable-next-line no-await-in-loop
-      expect(
-        (await readHarness(page)).wheelWithSettleDue,
-        'the wheel arrived with the settle due'
-      ).toBe(true);
-      // eslint-disable-next-line no-await-in-loop
-      const after = await readViewportTop(page, before.eventId);
-      expect(
-        after.rowTop - before.rowTop,
-        `landing ${landing}: the wheel moved the view`
-      ).toBeGreaterThan(WHEEL_PX / 2);
+        .toBeGreaterThan(WHEEL_PX / 2);
     }
     while (held.length) held.shift()!();
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'thread-wheel-at-settle');
@@ -240,7 +226,7 @@ test.describe('a wheel right as a ledger settle runs', () => {
 const readViewportTop = (
   page: Page,
   eventId?: string
-): Promise<{ eventId: string; rowTop: number; scrollTop: number }> =>
+): Promise<{ eventId: string; rowTop: number; scrollTop: number; threadCount: number }> =>
   page.evaluate((id) => {
     const inner = document.querySelector<HTMLElement>('[data-thread-count]')!;
     let scroller = inner.parentElement!;
@@ -260,5 +246,6 @@ const readViewportTop = (
       eventId: row?.dataset.messageId ?? '',
       rowTop: row?.getBoundingClientRect().top ?? Number.NaN,
       scrollTop: scroller.scrollTop,
+      threadCount: Number(inner.dataset.threadCount),
     };
   }, eventId);

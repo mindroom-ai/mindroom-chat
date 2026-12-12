@@ -21,11 +21,7 @@ import {
   getNextRenderableEntryIndex,
 } from '../event-store/timeline/timelineScrollUtils';
 import { collectPriorityThreadSeedPrewarmRoots } from '../threads/open/threadBootstrap';
-import {
-  buildThreadCacheCoverage,
-  hasUnloadedOlderThreadSlice,
-  shouldShowThreadLoadOlderFromCoverage,
-} from '../event-store/cache/threadCacheCoverage';
+import { hasUnloadedOlderThreadSlice } from '../event-store/cache/threadCacheCoverage';
 
 /** Transport cursors and a count-proven missing slice are independent reasons to paginate. */
 export const showThreadLoadOlderMessages = (o: {
@@ -43,28 +39,20 @@ export const showThreadLoadOlderMessages = (o: {
     cachedRootEvent: o.cachedRoot,
     expectedReplyCount: cacheCoverage?.expectedReplyCount ?? o.thread?.length,
   });
-  if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
-  const canPaginateThreadBack = !backwardBoundaryConfirmed && !loadError && o.token !== null;
-  return shouldShowThreadLoadOlderFromCoverage({
-    coverage: buildThreadCacheCoverage({
-      eventCount: o.loadedReplyCount,
-      backwardToken: canPaginateThreadBack ? o.token : backwardBoundaryConfirmed ? null : undefined,
-      hasMoreBackward:
-        !backwardBoundaryConfirmed &&
-        (loadError ? o.history.hasOlderCachedPages : hasMoreCachedBack),
-      tailLoaded: o.history.tailLoaded,
-    }),
-    sdkHasBackwardToken: canPaginateThreadBack,
-    unloadedOlderSlice:
-      !backwardBoundaryConfirmed &&
-      hasUnloadedOlderThreadSlice({
-        ...o,
-        coverage: cacheCoverage,
-        expectedReplyCount,
-        firstPageLoaded: !!o.thread && hasLoadedFirstThreadPage(o.thread),
-        loadError,
-      }),
-  });
+  if (backwardBoundaryConfirmed || (expectedReplyCount === 0 && o.loadedReplyCount === 0))
+    return false;
+  if (loadError) return o.history.hasOlderCachedPages;
+  return (
+    o.token !== null ||
+    hasMoreCachedBack ||
+    hasUnloadedOlderThreadSlice({
+      ...o,
+      coverage: cacheCoverage,
+      expectedReplyCount,
+      firstPageLoaded: !!o.thread && hasLoadedFirstThreadPage(o.thread),
+      loadError,
+    })
+  );
 };
 
 const EMPTY_ROOT_IDS: ReadonlySet<string> = new Set();

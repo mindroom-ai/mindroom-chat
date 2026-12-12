@@ -1,3 +1,4 @@
+import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { MessageLayout } from '../preferences/settings';
@@ -277,11 +278,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     thread: threadState.thread,
     liveRoot: liveThreadRoot,
     cachedRoot: cachedThreadRoot,
-    loadedReplyCount: ownReplies.length,
+    loadedReplyCount: threadState.loadedReplyCount,
     targetedOpen: !!eventId,
   });
-  const ownRootIndex = threadEventIndexMap.get(threadId) ?? -1;
-  const threadLeadingOffset = showThreadLoadOlder && ownRootIndex < 0 ? 1 : 0;
+  const threadLoadOlderAt = showThreadLoadOlder
+    ? (threadEventIndexMap.get(threadId) ?? -1)
+    : undefined;
+  const threadLeadingOffset = threadLoadOlderAt === -1 ? 1 : 0;
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
 
@@ -942,8 +945,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadId,
       compactLayout: env.compactLayout,
       threadEvents,
-      hasThreadLoadOlder: showThreadLoadOlder,
-      ownRootIndex,
+      threadLoadOlderAt,
       turnFolds: turnFolds.view,
       silentRuns,
       hiddenIds: threadHiddenIds,
@@ -962,10 +964,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     feature.showUrlPreview,
     mx,
     pasteAttachments.byCaption,
-    ownRootIndex,
+    threadLoadOlderAt,
     rowDataRevision,
     timelineSetForRow,
-    showThreadLoadOlder,
     showToolCalls,
     silentRuns,
     threadEvents,
@@ -989,8 +990,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     foldedRowKeys: threadHiddenIds,
     closedBreakKeys,
     explicitFoldIntent: turnFolds.foldIntent,
-    inlineBoundaryKey: showThreadLoadOlder && ownRootIndex >= 0 ? threadId : undefined,
-    pinThreadLeadingItem: threadLeadingOffset > 0,
+    inlineBoundaryKey:
+      threadLoadOlderAt !== undefined && threadLoadOlderAt >= 0 ? threadId : undefined,
+    // Keep the control attached offscreen, even when it shares the first tile with the root.
+    pinThreadLeadingItem: threadLoadOlderAt === -1 || threadLoadOlderAt === 0,
     minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
@@ -1047,7 +1050,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       !canWriteScroll(virtualizerRef.current)
     )
       return;
-    scrollToBottomRef.current = { count: scrollToBottomRef.current.count + 1, smooth: false };
+    requestBottomPin(scrollToBottomRef);
   }, [atLiveEndRef, bottomFollow, scrollRef, scrollToBottomRef, virtualizerRef]);
   const scrollThreadToEnd = useCallback(
     (smooth = false) => {
@@ -1495,7 +1498,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       tiles={{
         threadId,
         threadEvents,
-        ownRootIndex,
+        threadLoadOlderAt,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine
             paginatingBack={threadPaginatingBack || initialBackwardLoading}

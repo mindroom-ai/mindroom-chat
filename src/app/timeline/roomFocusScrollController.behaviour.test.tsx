@@ -776,6 +776,7 @@ describe('bottom-pin requests', () => {
 
   it.each([
     'follow',
+    'room opening',
     'reader cancels',
     'first commit is release',
     'hold re-engages',
@@ -825,7 +826,8 @@ describe('bottom-pin requests', () => {
       function FooterHarness() {
         useRoomFocusScrollController(options);
         useTimelineLiveEnd({
-          surface: 'thread',
+          surface: result === 'room opening' ? 'room' : 'thread',
+          opensAtLatest: result === 'room opening',
           itemCount: 10,
           scrollElement: area,
           bottomFollow,
@@ -840,7 +842,7 @@ describe('bottom-pin requests', () => {
         options.scrollToBottomRef.current = {
           count: 1,
           smooth: false,
-          footerPinRequest: { count: 1, deferredForHold: result === 'first commit is release' },
+          footerPinDeferred: result === 'first commit is release',
         };
         if (result !== 'first commit is release') act(() => renderer.update(<FooterHarness />));
         expect(scrollTo).not.toHaveBeenCalled();
@@ -860,7 +862,9 @@ describe('bottom-pin requests', () => {
         expect(scrollTo).not.toHaveBeenCalled();
 
         if (result === 'reader cancels') {
-          act(() => area.dispatchEvent(new WheelEvent('wheel')));
+          act(() => {
+            area.dispatchEvent(new WheelEvent('wheel'));
+          });
           area.scrollTop = 570;
         } else if (result === 'new count') {
           // A producer can supersede the request without making a commit yet.
@@ -881,7 +885,12 @@ describe('bottom-pin requests', () => {
           expect(area.scrollTop).toBe(640);
           await Promise.resolve();
         }
-        const followed = ['follow', 'hold re-engages', 'first commit is release'].includes(result);
+        const followed = [
+          'follow',
+          'room opening',
+          'hold re-engages',
+          'first commit is release',
+        ].includes(result);
         expect(area.scrollTop).toBe(followed ? 670 : result === 'reader cancels' ? 570 : 630);
         if (result !== 'new count') act(() => renderer.update(<FooterHarness />));
         expect(scrollTo).toHaveBeenCalledTimes(followed ? 1 : 0);
@@ -900,7 +909,7 @@ describe('bottom-pin requests', () => {
     options.scrollToBottomRef.current = {
       count: 1,
       smooth: false,
-      footerPinRequest: { count: 1, deferredForHold: false },
+      footerPinDeferred: false,
     };
     act(() => renderer.update(<Harness options={options} />));
     expect(area.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 640, behavior: 'instant' });

@@ -1,3 +1,4 @@
+import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { MessageLayout } from '../preferences/settings';
@@ -689,10 +690,7 @@ export function RoomRowsTimeline({
     if (compactViewRequested) return;
     bottomFollow.arm('own-send');
     if (!atLiveEndRef.current) return handleJumpToLatest();
-    state.scrollToBottomRef.current = {
-      count: state.scrollToBottomRef.current.count + 1,
-      smooth: false,
-    };
+    requestBottomPin(state.scrollToBottomRef);
   }, [
     atLiveEndRef,
     bottomFollow,
@@ -879,7 +877,9 @@ export function RoomRowsTimeline({
     onRevealEvent: setFindResultId,
     scrollToEvent: (id) => {
       const index = roomRows.findIndex((event) => event.getId() === id);
-      return index >= 0 && scrollToItem(index, { align: 'center' });
+      if (index < 0) return false;
+      bottomFollow.disarm();
+      return scrollToItem(index, { align: 'center' });
     },
     older: {
       hasMore: canPaginateRoomBack || state.roomHasMoreCachedBack,

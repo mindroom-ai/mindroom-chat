@@ -1,4 +1,18 @@
+import type { MutableRefObject } from 'react';
 import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
+
+/** The shared pin request. Only the footer producer supplies the hold deferral flag. */
+export type ScrollToBottomState = { count: number; smooth: boolean; footerPinDeferred?: boolean };
+
+export const requestBottomPin = (
+  ref: MutableRefObject<ScrollToBottomState>,
+  smooth = false,
+  footerPinDeferred?: boolean
+): number => {
+  const count = ref.current.count + 1;
+  ref.current = { count, smooth, footerPinDeferred };
+  return count;
+};
 
 type Geometry = Parameters<typeof isAtLatestEdge>[0];
 

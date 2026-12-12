@@ -26,12 +26,12 @@ import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { getThreadCursorAnchor } from '../../event-store/cache/eventRepository';
 import { threadSeedHasGap } from './threadOpenFirstPaint';
 import { isThreadNotFoundError } from './threadBootstrap';
-import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import {
   appendThreadBootstrapRelations,
   createInitializedThreadForRoot,
   fetchThreadBootstrapRelations,
   hasLoadedFirstThreadPage,
+  readSdkBackwardToken,
 } from '../../event-store/sdk/threadBootstrapSdk';
 
 type PersistThreadEventCache = (
@@ -226,9 +226,12 @@ export const runThreadOpenSdkBootstrap = async ({
         !firstPageLoaded &&
         !hasCompleteCache() &&
         missingKnownReplies()));
+  const usableOfflineRoot = () =>
+    usableDetachedRoot() || (hasLoadedFirstThreadPage(threadModel) && noKnownRootReplies());
   let firstPageFailed = false;
+  let paginated = false;
   if (firstPageRequested) {
-    const [err] = await to(
+    const [err, didPaginate] = await to(
       Promise.resolve().then(() => mx.paginateEventTimeline(live, { backwards: true }))
     );
     if (!isMounted()) {
@@ -241,11 +244,11 @@ export const runThreadOpenSdkBootstrap = async ({
       });
       // A newly created standalone model has no SDK history to preserve. Its existing
       // relations fallback can still deliver the page, even if it is the last one.
-      if (!newRoot && !knownEmptyRoot() && !usableDetachedRoot()) {
+      if (!usableOfflineRoot()) {
         onBootstrap({ kind: 'load-error' });
         return false;
       }
-    }
+    } else paginated = didPaginate === true && live === loadedThreadTimelineSet.getLiveTimeline();
   }
 
   let firstThreadTimeline = getLinkedTimelines(loadedThreadTimelineSet.getLiveTimeline())[0];
@@ -261,7 +264,7 @@ export const runThreadOpenSdkBootstrap = async ({
       return false;
     }
     if (relErr || (firstPageFailed && !relData?.chunk)) {
-      if (!knownEmptyRoot() && !usableDetachedRoot()) onBootstrap({ kind: 'load-error' });
+      if (!usableOfflineRoot()) onBootstrap({ kind: 'load-error' });
       return false;
     }
     if (relData?.chunk) {
@@ -272,6 +275,7 @@ export const runThreadOpenSdkBootstrap = async ({
         nextBatch: relData.next_batch,
       });
       firstThreadTimeline = getLinkedTimelines(loadedThreadTimelineSet.getLiveTimeline())[0];
+      paginated = true;
       logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-empty-thread-relations-fill', {
         mappedCount: mappedEvents.length,
         nextBatchPresent: typeof relData.next_batch === 'string',
@@ -286,8 +290,7 @@ export const runThreadOpenSdkBootstrap = async ({
     sdkEventCount: getThreadTimelineEvents(threadModel).length,
     threadId,
   });
-  const token = firstThreadTimeline?.getPaginationToken(Direction.Backward);
-  const sdkBackwardToken = token ?? (hasLoadedFirstThreadPage(threadModel) ? null : undefined);
+  const sdkBackwardToken = readSdkBackwardToken(threadModel, firstThreadTimeline, paginated);
   persistThreadEventCache(
     threadId,
     getThreadTimelineEvents(threadModel),
@@ -310,26 +313,28 @@ export const runThreadOpenSdkBootstrap = async ({
 };
 
 export const reconcileCachedThreadBackwardToken = ({
-  cachedPage,
+  earliestCachedEvent,
+  backwardToken,
   firstThreadTimeline,
   threadEvents,
   threadId,
 }: {
-  cachedPage?: HydratedThreadCachePage;
+  earliestCachedEvent: Parameters<typeof getThreadCursorAnchor>[0];
+  backwardToken: string | null | undefined;
   firstThreadTimeline?: EventTimeline;
   threadEvents: MatrixEvent[];
   threadId: string;
 }): void => {
-  const cachedEarliestAnchor = getThreadCursorAnchor(cachedPage?.events[0]);
+  const cachedEarliestAnchor = getThreadCursorAnchor(earliestCachedEvent);
   const earliestThreadReply = findEarliestLoadedThreadReplyByCacheOrder(threadEvents, threadId);
   const threadTimelineAnchor = getThreadCursorAnchor(earliestThreadReply?.event);
   if (
     firstThreadTimeline &&
-    cachedPage?.beforeToken !== undefined &&
+    backwardToken !== undefined &&
     cachedEarliestAnchor &&
     (!threadTimelineAnchor ||
       compareCachedPaginationAnchors(threadTimelineAnchor, cachedEarliestAnchor) >= 0)
   ) {
-    firstThreadTimeline.setPaginationToken(cachedPage.beforeToken ?? null, Direction.Backward);
+    firstThreadTimeline.setPaginationToken(backwardToken, Direction.Backward);
   }
 };

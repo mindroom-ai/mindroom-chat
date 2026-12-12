@@ -87,14 +87,15 @@ const makeCachedPage = (
   replyRaws: Partial<IEvent>[],
   overrides: Partial<HydratedThreadCachePage> = {}
 ): HydratedThreadCachePage => ({
-  beforeToken: undefined,
-  cacheCoverage: {} as never,
+  cacheCoverage: {
+    eventCount: 0,
+    relationSnapshotComplete: false,
+    snapshotComplete: false,
+    tailLoaded: true,
+  },
   events: replyRaws,
   hasMoreBefore: false,
-  relationSnapshotComplete: false,
   rootEvent: undefined,
-  snapshotComplete: false,
-  tailLoaded: true,
   ...overrides,
 });
 
@@ -151,7 +152,12 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       roomId: '!room:example',
       threadId: THREAD_ID,
       cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 5,
+        cacheCoverage: {
+          eventCount: 0,
+          relationSnapshotComplete: false,
+          tailLoaded: true,
+          expectedReplyCount: 5,
+        },
       }),
       room,
       onRepaired,
@@ -188,7 +194,12 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       roomId: '!room:example',
       threadId: THREAD_ID,
       cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 2,
+        cacheCoverage: {
+          eventCount: 0,
+          relationSnapshotComplete: false,
+          tailLoaded: true,
+          expectedReplyCount: 2,
+        },
       }),
       room,
     });
@@ -245,7 +256,12 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       roomId: '!room:example',
       threadId: THREAD_ID,
       cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 5,
+        cacheCoverage: {
+          eventCount: 0,
+          relationSnapshotComplete: false,
+          tailLoaded: true,
+          expectedReplyCount: 5,
+        },
       }),
       room,
       persistRepair: persistRepair as never,
@@ -287,7 +303,14 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       threadId: THREAD_ID,
       cachedPage: makeCachedPage(
         [makeReplyRaw('$r3', 300), makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)],
-        { expectedReplyCount: 9 }
+        {
+          cacheCoverage: {
+            eventCount: 0,
+            relationSnapshotComplete: false,
+            tailLoaded: true,
+            expectedReplyCount: 9,
+          },
+        }
       ),
       room,
       persistRepair: persistRepair as never,
@@ -321,7 +344,12 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       roomId: '!room:example',
       threadId: THREAD_ID,
       cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 3,
+        cacheCoverage: {
+          eventCount: 0,
+          relationSnapshotComplete: false,
+          tailLoaded: true,
+          expectedReplyCount: 3,
+        },
       }),
       room,
       persistRepair: persistRepair as never,

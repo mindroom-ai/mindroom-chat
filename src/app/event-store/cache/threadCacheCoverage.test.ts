@@ -6,7 +6,6 @@ import {
   hasUsableThreadCacheSnapshot,
   hasUnloadedOlderThreadSlice,
   isCompleteThreadCacheCoverage,
-  shouldShowThreadLoadOlderFromCoverage,
 } from './threadCacheCoverage';
 
 describe('threadCacheCoverage', () => {
@@ -32,13 +31,7 @@ describe('threadCacheCoverage', () => {
       targetedOpen: false,
       ...override,
     });
-    expect(
-      shouldShowThreadLoadOlderFromCoverage({
-        coverage: buildThreadCacheCoverage({ eventCount: 8 }),
-        sdkHasBackwardToken: false,
-        unloadedOlderSlice,
-      })
-    ).toBe(wanted);
+    expect(unloadedOlderSlice).toBe(wanted);
   });
 
   it('treats a string backward token as an older-message gap', () => {
@@ -52,9 +45,6 @@ describe('threadCacheCoverage', () => {
 
     expect(hasThreadCacheBackwardGap(coverage)).toBe(true);
     expect(hasThreadCacheKnownBackwardStart(coverage)).toBe(false);
-    expect(shouldShowThreadLoadOlderFromCoverage({ coverage, sdkHasBackwardToken: false })).toBe(
-      true
-    );
   });
 
   it('treats an explicit null backward token as known room history start', () => {
@@ -139,20 +129,5 @@ describe('threadCacheCoverage', () => {
         hasLocalSnapshot: true,
       })
     ).toBe(false);
-  });
-
-  it('lets the SDK backward token show the load-older affordance even when cache coverage is closed', () => {
-    const coverage = buildThreadCacheCoverage({
-      eventCount: 2,
-      backwardToken: null,
-      hasMoreBackward: false,
-      relationSnapshotComplete: true,
-      snapshotComplete: true,
-      tailLoaded: true,
-    });
-
-    expect(shouldShowThreadLoadOlderFromCoverage({ coverage, sdkHasBackwardToken: true })).toBe(
-      true
-    );
   });
 });

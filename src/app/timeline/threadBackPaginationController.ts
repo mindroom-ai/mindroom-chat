@@ -1,10 +1,6 @@
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import { useState, type MutableRefObject } from 'react';
 import type { ThreadPaginationRequest } from '../threads/open/threadSessionTypes';
-
-type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-};
 
 /** Owns the backward request lock plus opening-pin suppression and provenance. */
 export const useThreadBackPaginationController = () => {
@@ -37,15 +33,10 @@ export const useThreadBackPaginationController = () => {
       },
       requestOpenBottomPin: (scrollToBottomRef: MutableRefObject<ScrollToBottomState>) => {
         if (suppressed) return false;
-        const nextCount = scrollToBottomRef.current.count + 1;
-        scrollToBottomRef.current = {
-          count: nextCount,
-          smooth: false,
-        };
         // Both the focus-band producer and the session completion adapter
         // register here, so a gesture can distinguish either opening request
         // from a later explicit jump or live-send count.
-        pendingOpenBottomPinCount = nextCount;
+        pendingOpenBottomPinCount = requestBottomPin(scrollToBottomRef);
         return true;
       },
       cancelOpenBottomPin: (currentCount: number) => {

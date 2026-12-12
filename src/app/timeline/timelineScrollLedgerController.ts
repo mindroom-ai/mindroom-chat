@@ -468,8 +468,10 @@ export const useTimelineScrollLedgerController = ({
   ) {
     // Core can preserve the estimated prepend while measurements above that anchor are offscreen
     // relative to the new scroll offset. Keep those deltas anchored too, not just fold evictions.
+    // Row measurement refs run before layout effects, so they need this anchor now.
     survivorAnchorKeyRef.current = survivingAnchor.key;
   }
+  // Align before this render's getVirtualItems() so the right rows mount on the first frame.
   if (replaceCoreAnchor && survivingAnchor) {
     const { key, oldStart, baseOffset, anchorOffset } = survivingAnchor;
     const anchor = internal.getMeasurements?.().find((item) => item.key === key);

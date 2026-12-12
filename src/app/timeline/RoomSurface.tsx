@@ -37,9 +37,9 @@ import { useRoomCacheHydrationController } from './roomCacheHydrationController'
 import { useRoomCachedBackState } from './useRoomCachedBackState';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 import { useRoomTimelineWindowController } from './roomTimelineWindowController';
-import type { BottomFollowOwner } from './bottomFollowOwner';
+import { type BottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
-import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
+import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import {
   useRoomEventOpenController,
   useRoomEventRouteOpenController,

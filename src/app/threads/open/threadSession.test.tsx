@@ -66,6 +66,8 @@ const openFixture = () => {
     events: [reply],
     initialEventsFetched: false,
     initialize: (): Promise<void> | undefined => undefined,
+    on: vi.fn(),
+    removeListener: vi.fn(),
     getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
   };
   // The thread lookup is stubbed to return `undefined` where the SDK says `Thread | null`.

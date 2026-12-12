@@ -224,10 +224,12 @@ const renderController = (scenario: Scenario = {}) => {
     arriveOn: (
       event: MatrixEvent,
       on: 'room' | 'thread',
-      timelineReplay?: Map<unknown, MatrixEvent[]>
+      timelineReplay?: Map<unknown, MatrixEvent[]>,
+      threadTimelineEvents: MatrixEvent[] = []
     ) => {
       if (on === 'room') liveEvents.push(event);
       const timeline = {
+        getEvents: () => (on === 'room' ? liveEvents : threadTimelineEvents),
         getTimelineSet: () => (on === 'room' ? unfilteredSet : { thread: { timelineReplay } }),
       };
       emit(RoomEvent.Timeline, event, room, false, false, { liveEvent: true, timeline });
@@ -628,8 +630,8 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(c.setSupplementalThreadEvents).toHaveBeenCalledWith(THREAD_ID, [historical]);
     expect(c.pin()).toEqual(NO_PIN);
     const live = threadReply('$new');
-    live.event.origin_server_ts = 2_001;
-    c.arriveOn(live, 'thread');
+    live.event.origin_server_ts = 2_000;
+    c.arriveOn(live, 'thread', undefined, [historical, duplicate, live]);
     expect(c.pin().count).toBe(1);
   });
 

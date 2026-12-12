@@ -120,6 +120,7 @@ const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
         },
       }
     : {};
+  let latestReplyId = '';
   for (let index = 0; index < HISTORY_EXCHANGES; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     await sendRoomMessage(homeserver, user.accessToken, roomId, {
@@ -128,7 +129,7 @@ const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
       ...relation,
     });
     // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(homeserver, agent.accessToken, roomId, {
+    latestReplyId = await sendRoomMessage(homeserver, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: longAgentBody(index),
       format: 'org.matrix.custom.html',
@@ -151,6 +152,14 @@ const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
         ...relation,
       });
     }
+  }
+  // This test starts with a reader caught up, not a Classic room opening at an unread marker.
+  if (!rootId) {
+    await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/read_markers`, {
+      method: 'POST',
+      accessToken: user.accessToken,
+      body: JSON.stringify({ 'm.fully_read': latestReplyId, 'm.read': latestReplyId }),
+    });
   }
   return { homeserver, roomId, rootId, user, agent };
 };
@@ -320,23 +329,38 @@ const bottomShows = (row: Locator): Promise<boolean> =>
  */
 const readUpAndBack = async (page: Page) => {
   const rows = page.locator('[data-thread-count], [data-testid="room-virtual-inner"]').first();
-  const box = await rows.boundingBox();
-  if (!box) throw new Error('Timeline rows missing');
-  await page.mouse.move(box.x + 400, 500);
-  for (let step = 0; step < 3; step += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    await page.mouse.wheel(0, -400);
-    // eslint-disable-next-line no-await-in-loop
-    await page.waitForTimeout(80);
-  }
-  await expect.poll(() => scrollGap(page)).toBeGreaterThan(800);
-  for (let step = 0; step < 8; step += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    await page.mouse.wheel(0, 400);
-    // eslint-disable-next-line no-await-in-loop
-    await page.waitForTimeout(80);
-  }
-  await expect.poll(() => scrollGap(page)).toBeLessThanOrEqual(2);
+  const point = await rows.evaluate((node) => {
+    let scroller = node.parentElement;
+    while (scroller && !/^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    if (!scroller) throw new Error('Timeline scroller missing');
+    const { right, top, height } = scroller.getBoundingClientRect();
+    return { x: right - 24, y: top + height / 2 };
+  });
+  await page.mouse.move(point.x, point.y);
+  // Wheel dispatch does not wait for movement. Base the next gesture on the measured gap:
+  // WebKit can merge steps, and a history/measurement commit can change the distance to travel.
+  await expect
+    .poll(
+      async () => {
+        const gap = await scrollGap(page);
+        if (gap <= 800) await page.mouse.wheel(0, -400);
+        return gap;
+      },
+      { intervals: [200] }
+    )
+    .toBeGreaterThan(800);
+  await expect
+    .poll(
+      async () => {
+        const gap = await scrollGap(page);
+        if (gap > 2) await page.mouse.wheel(0, Math.min(gap + 64, 800));
+        return gap;
+      },
+      { intervals: [200] }
+    )
+    .toBeLessThanOrEqual(2);
 };
 
 /**
@@ -438,17 +462,35 @@ for (const scenario of SCENARIOS) {
     const path = fixture.rootId
       ? `/home/${encodeURIComponent(fixture.roomId)}?threadId=${encodeURIComponent(fixture.rootId)}`
       : `/home/${encodeURIComponent(fixture.roomId)}`;
-    await page.evaluate((url) => {
-      window.history.pushState(null, '', url);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }, path);
+    if (scenario.surface === 'room') await page.goto(path);
+    else {
+      await page.evaluate((url) => {
+        window.history.pushState(null, '', url);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, path);
+    }
 
     const lastHistory = page
       .locator('[data-message-id]')
       .filter({ hasText: `Reply ${HISTORY_EXCHANGES - 1}:` })
       .first();
-    await expect(lastHistory).toBeVisible({ timeout: 60_000 });
     const jump = page.getByRole('button', { name: 'Jump to Latest' });
+    if (scenario.surface === 'room') {
+      // Position the caught-up reader for the send test; Classic's initial landing is
+      // covered separately. The wheel round trip below releases any pin this creates.
+      await expect(page.getByTestId('room-virtual-inner')).toBeVisible();
+      await expect
+        .poll(
+          async () => {
+            if (await jump.isVisible()) await jump.click();
+            else await scrollGap(page, 0);
+            return (await lastHistory.isVisible()) && (await scrollGap(page)) <= 2;
+          },
+          { timeout: 20_000 }
+        )
+        .toBe(true);
+    }
+    await expect(lastHistory).toBeVisible({ timeout: 60_000 });
     await expect.poll(() => scrollGap(page), { timeout: 20_000 }).toBeLessThanOrEqual(2);
     await expect(jump).toBeHidden();
     // Let late measurements settle, as a reader who has been here for a while.

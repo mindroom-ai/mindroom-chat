@@ -94,8 +94,6 @@ describe('room cache hydration with a restored SDK tail', () => {
           next.linkedTimelines.flatMap((part) => part.getEvents().map((e) => e.getId()!))
         );
       },
-      threadId: undefined,
-      threadIdRef: { current: undefined },
     };
     act(() => {
       renderer = create(<Harness {...props} />);
@@ -209,7 +207,10 @@ describe('room cache hydration with a restored SDK tail', () => {
     }
   );
 
-  it('does not pin an unmounted viewport whose route opened in history', async () => {
+  it.each([
+    { viewport: 'unmounted', atLatest: undefined },
+    { viewport: 'mounted and fits', atLatest: true },
+  ])('does not pin a history open on a pure cache prepend ($viewport)', async ({ atLatest }) => {
     const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: USER_ID });
     const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
     await saveRoomEventsToCache(
@@ -223,7 +224,7 @@ describe('room cache hydration with a restored SDK tail', () => {
     const view = roomView();
     const published = await openRoom(room, mx, undefined, view, {
       opensAtLatestRef: { current: false },
-      isViewportAtLatestNow: () => undefined,
+      isViewportAtLatestNow: () => atLatest,
     });
 
     expect(published).toEqual([['$older', '$latest']]);
@@ -405,8 +406,13 @@ describe('room cache hydration with a restored SDK tail', () => {
         },
       } as unknown as ReturnType<MatrixClient['getCrypto']>);
 
-      const published = await openRoom(room, mx);
+      const view = roomView();
+      const published = await openRoom(room, mx, undefined, view, {
+        opensAtLatestRef: { current: false },
+        isViewportAtLatestNow: () => true,
+      });
 
+      expect(view.scrollToBottomRef.current.count).toBe(hasLaterCachedTail ? 1 : 0);
       const expected = ['$older', '$loaded', '$encrypted'];
       if (cachedTailArrivesLive) expected.push('$stale-cache-tail');
       expected.push('$live');
