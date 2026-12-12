@@ -180,7 +180,7 @@ it('retires each detached touch target without ending contact until the last fin
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(['disconnect', 'disable sampling', 'replace', 'unmount'] as const)(
+it.each(['disconnect', 'replace', 'unmount'] as const)(
   'clears contact listeners and pending sampling on %s',
   (change) => {
     if (change === 'disconnect') simulateIOS();
@@ -195,10 +195,7 @@ it.each(['disconnect', 'disable sampling', 'replace', 'unmount'] as const)(
     expect(vi.getTimerCount()).toBe(1);
 
     if (change === 'disconnect') element.remove();
-    else if (change === 'disable sampling') {
-      v.setOptions({ ...v.options, activeOffsetSampling: false });
-      v._willUpdate();
-    } else if (change === 'replace') {
+    else if (change === 'replace') {
       const replacement = scrollGeometry(() => 5000, 600).element;
       v.setOptions({ ...v.options, getScrollElement: () => replacement });
       v._willUpdate();
@@ -210,6 +207,59 @@ it.each(['disconnect', 'disable sampling', 'replace', 'unmount'] as const)(
     expect(vi.getTimerCount()).toBe(0);
   }
 );
+
+it.each(['touchend', 'unmount'] as const)(
+  'disables sampling and releases the desktop hold, keeping listeners until %s',
+  (release) => {
+    const { element, v, move, writes } = mount();
+    const row = appendMeasuredRow(element, 10, 100);
+    const removeListener = vi.spyOn(row, 'removeEventListener');
+    row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
+    move(800);
+    v.resizeItem(0, 160);
+    expect(readVirtualizerHoldOffset(v)).toBe(60);
+    row.remove();
+
+    v.setOptions({ ...v.options, activeOffsetSampling: false });
+    v._willUpdate();
+    vi.advanceTimersToNextFrame();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(writes()).toEqual([860]);
+    expect(removeListener).not.toHaveBeenCalled();
+
+    if (release === 'touchend') row.dispatchEvent(new TouchEvent('touchend', { bubbles: true }));
+    else dispose?.();
+    expect(removeListener.mock.calls.map(([type]) => type)).toEqual(['touchend', 'touchcancel']);
+    expect(vi.getTimerCount()).toBe(0);
+  }
+);
+
+it('releases the iOS hold when sampling is disabled before touchend on a detached row', () => {
+  simulateIOS();
+  const { element, v, move, writes } = mount();
+  const row = appendMeasuredRow(element, 10, 100);
+  const removeListener = vi.spyOn(row, 'removeEventListener');
+  row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
+  move(800);
+  v.resizeItem(0, 160);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  row.remove();
+
+  v.setOptions({ ...v.options, activeOffsetSampling: false });
+  v._willUpdate();
+  vi.advanceTimersToNextFrame();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(readVirtualizerHoldOffset(v)).toBe(60); // The iOS drag is still active.
+  expect(writes()).toEqual([]);
+
+  row.dispatchEvent(new TouchEvent('touchend', { bubbles: true }));
+  vi.advanceTimersByTime(150);
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([860]);
+  expect(removeListener.mock.calls.map(([type]) => type)).toEqual(['touchend', 'touchcancel']);
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it('notifies when a stationary pointer releases a negative hold clamped at the top', () => {
   const { element, v, move, writes, onChange } = mount();
