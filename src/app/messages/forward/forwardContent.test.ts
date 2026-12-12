@@ -588,14 +588,21 @@ it.each(['', 'See <this> & more'])(
   }
 );
 
-it('drops collapsed reasoning from both representations of a media caption', () => {
+it.each([
+  ['<plan>Private draft</plan>Setup guide', captionLink],
+  ['Setup guide<plan>Private draft', captionLink],
+  [
+    '<plan>Private draft <analysis>private detail</plan>Setup guide',
+    `<plan>Private draft <analysis>private detail</plan>${captionLink}`,
+  ],
+])('drops private media caption text from both representations: %s', (body, formatted_body) => {
   const source = get({
     content: {
       msgtype: 'm.file',
       filename: 'setup.pdf',
-      body: '<plan>Private draft <analysis>private detail</plan>Setup guide',
+      body,
       format: 'org.matrix.custom.html',
-      formatted_body: `<plan>Private draft <analysis>private detail</plan>${captionLink}`,
+      formatted_body,
     },
   })!;
   expect(buildForwardContent(source, plain)).toMatchObject({

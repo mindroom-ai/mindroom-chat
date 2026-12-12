@@ -126,6 +126,39 @@ it('shows a clean, unquoted preview and lets ordinary destinations send without 
   expect(onClose).toHaveBeenCalledOnce();
 });
 
+it('does not preview raw tool markers when there is no shareable text', () => {
+  const body = '🔧 `read_file` [1]';
+  setup(false, makeUiEvent({}, { content: { msgtype: 'm.text', body } }));
+  expect(screen.getByRole('status').textContent).toMatch(/has no text that can be forwarded/);
+  expect(screen.queryByText(body)).toBeNull();
+});
+
+it('cancels a stalled attachment forward and ignores a late result', async () => {
+  const event = makeUiEvent(
+    {},
+    { content: { msgtype: 'm.image', body: 'photo.jpg', url: 'mxc://example.org/photo' } }
+  );
+  const { onClose } = setup(false, event);
+  let signal: AbortSignal | undefined;
+  let finish!: (eventId: string) => void;
+  vi.mocked(sendForward).mockImplementation((_mx, options) => {
+    signal = options.signal;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(signal?.aborted).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel forwarding' }));
+  expect(signal?.aborted).toBe(true);
+  expect(onClose).toHaveBeenCalledOnce();
+  await act(async () => finish('$late'));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
+});
+
 it('requires consent when a federated MindRoom agent joins the destination', () => {
   const { mx } = setup();
   fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));

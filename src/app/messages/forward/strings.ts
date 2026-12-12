@@ -3,6 +3,7 @@ export const forwardStrings = {
   title: 'Forward message',
   preview: 'Message to forward',
   close: 'Close',
+  cancel: 'Cancel forwarding',
   search: 'Search rooms and direct messages',
   rooms: 'Rooms',
   directs: 'Direct messages',

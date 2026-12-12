@@ -280,13 +280,16 @@ export function prepareForwardContent(
   let previewBody: string;
   if (source.kind === 'media') {
     const existingFilename = text(original.filename);
-    const html = getMediaCaption(original) ? getFormattedMessageBody(original) : undefined;
+    const mediaCaption = getMediaCaption(original);
+    const rawBody = stripReply(original, source.hasReply);
+    const plain = mediaCaption ? stripPlainBlocks(rawBody) : { body: rawBody, unclosed: false };
+    const html = mediaCaption ? getFormattedMessageBody(original) : undefined;
     const visibleHtml = html ? stripHtmlBlocks(html) : undefined;
     const formatted = html ? sanitizeComposedHtml(visibleHtml?.innerHTML ?? html) : '';
-    // If the caption had collapsed blocks, rebuild its fallback without their private text too.
-    const body = visibleHtml
-      ? fallbackFromHtml(visibleHtml) || existingFilename
-      : stripReply(original, source.hasReply);
+    // One representation can include collapsed reasoning that the other already removed.
+    const rebuild = !!visibleHtml || (!!formatted && (plain.unclosed || plain.body !== rawBody));
+    const body =
+      (rebuild ? toPlainText(htmlToEditorInput(formatted)) : plain.body) || existingFilename;
     previewBody = body;
     const hasExistingCaption =
       existingFilename.length > 0 && body.length > 0 && body !== existingFilename;

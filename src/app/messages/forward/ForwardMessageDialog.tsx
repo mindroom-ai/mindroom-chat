@@ -126,7 +126,7 @@ export function ForwardMessageDialog({
   const hydrated = longText && getCachedLongTextContent(longText, mx);
   const toolRows = isTrustedMindroomAgent(currentEvent.getSender(), mx.getUserId(), room);
   let warning: string | undefined;
-  let preview = source?.content.body;
+  let preview: string | undefined;
   try {
     if (!source) throw new ForwardError('invalidSource');
     if (!sourceEncrypted && longText && !resolved && !hydrated)
@@ -190,6 +190,15 @@ export function ForwardMessageDialog({
     !warning && !unavailableThread && !selected?.blockedReason && (!agentRoom || allowAgentTrigger)
       ? selected
       : undefined;
+  const close = () => {
+    const controller = attempt.current;
+    if (controller) {
+      attempt.current = undefined;
+      controller.abort();
+      setSending(false);
+    }
+    onClose();
+  };
   const send = async () => {
     if (attempt.current || !sendTarget) return;
     const controller = new AbortController();
@@ -212,31 +221,35 @@ export function ForwardMessageDialog({
       if (!controller.signal.aborted)
         setError(problem instanceof ForwardError ? strings[problem.code] : strings.failed);
     } finally {
-      attempt.current = undefined;
-      if (!controller.signal.aborted) setSending(false);
+      if (attempt.current === controller) {
+        attempt.current = undefined;
+        if (!controller.signal.aborted) setSending(false);
+      }
     }
   };
 
   return (
-    <Modal500 requestClose={onClose} opener={opener} closeDisabled={sending} narrow>
+    <Modal500 requestClose={close} opener={opener} narrow>
       <Header size="500" className={chrome.SheetTitleBar}>
         <Box grow="Yes">
           <Text as="h2" size="H4" data-dialog-title="">
             {strings.title}
           </Text>
         </Box>
-        <DialogCloseButton label={strings.close} disabled={sending} onClick={onClose} />
+        <DialogCloseButton label={sending ? strings.cancel : strings.close} onClick={close} />
       </Header>
       <div className={css.Fields}>
-        <Text
-          size="T200"
-          priority="300"
-          aria-label={strings.preview}
-          className={css.Preview}
-          {...ownDirectionLine}
-        >
-          {typeof preview === 'string' && revealDirectionControls(preview)}
-        </Text>
+        {preview !== undefined && (
+          <Text
+            size="T200"
+            priority="300"
+            aria-label={strings.preview}
+            className={css.Preview}
+            {...ownDirectionLine}
+          >
+            {revealDirectionControls(preview)}
+          </Text>
+        )}
         {warning && (
           <Text size="T200" role="status" className={css.Warning}>
             {warning}
