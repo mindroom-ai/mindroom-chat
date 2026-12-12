@@ -13,7 +13,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
 
-const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
+export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
   if (!event.shouldAttemptDecryption()) return;
   const crypto = mx.getCrypto();
   if (!crypto) return;

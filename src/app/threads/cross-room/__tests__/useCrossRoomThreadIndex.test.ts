@@ -6,17 +6,11 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mocked } from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import {
-  createClient,
-  Room,
-  RoomEvent,
-  RoomStateEvent,
-  MatrixEvent as StateMatrixEvent,
-} from 'matrix-js-sdk';
+import { RoomEvent, RoomStateEvent, MatrixEvent as StateMatrixEvent } from 'matrix-js-sdk';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
+import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import * as cacheDb from '../../../event-store/cache/db';
-import * as eventRepository from '../../../event-store/cache/eventRepository';
 import * as historyStack from '../../../routes/historyStack';
 import { getHomeRoomPath } from '../../../routes/pathUtils';
 import { makeRecentThreadsAtom } from '../../../event-store/threads/recentThreads';
@@ -1063,72 +1057,58 @@ describe('useCrossRoomThreadIndex', () => {
     act(() => renderer.unmount());
   });
 
-  it('restores a root and its involvement after bootstrap with no thread rows mounted', async () => {
-    const userId = '@me:example.org';
-    const roomId = '!background:example.org';
-    const fetchFn = vi.fn<typeof fetch>();
-    const client = createClient({ baseUrl: 'https://example.org', userId, fetchFn });
-    vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
-    const room = new Room(roomId, client, userId, { timelineSupport: true });
-    room.updateMyMembership('join');
-    client.store.storeRoom(room);
-    matrixClientMock.mockReturnValue(client);
-    const rootEvent = {
-      event_id: '$root',
-      room_id: roomId,
-      sender: userId,
-      type: 'm.room.message',
-      origin_server_ts: 100,
-      content: { body: 'Saved title', msgtype: 'm.text' },
-    };
-    const reply = new StateMatrixEvent({
-      ...rootEvent,
-      event_id: '$reply',
-      sender: '@helper:example.org',
-      origin_server_ts: 200,
-      content: {
-        body: 'Saved reply',
-        msgtype: 'm.text',
-        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
-      },
-    });
-    await room.addLiveEvents([reply], { fromCache: true, addToState: false });
-    const readSummaries = vi
-      .spyOn(cacheDb, 'loadCachedThreadSummaries')
-      .mockResolvedValue(new Map());
-    await ensureThreadSummaryStateLoaded('session', roomId);
-    let finishRead!: () => void;
-    const readRoots = vi.spyOn(eventRepository, 'loadCachedThreadRootsByIds').mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finishRead = () => resolve([{ rootEvent }]);
-        })
+  it('learns cached root authorship after bootstrap without installing the root', async () => {
+    const { room, threads, replies } = makeRoomWithThreadReplies('!room:example.org', 2);
+    const ids = ['$root-0', '$root-1'];
+    const adoptCachedRoot = vi.fn();
+    threads.forEach((thread, i) =>
+      Object.assign(thread, {
+        id: ids[i],
+        rootEvent: undefined,
+        adoptCachedRoot,
+        getUnfilteredTimelineSet: () => makeTimelineSet([replies[i]!]),
+      })
     );
+    room.findEventById.mockImplementation((id) => replies.find((reply) => reply.getId() === id));
+    vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockResolvedValue(new Map());
+    await ensureThreadSummaryStateLoaded('session', room.roomId);
+    const readRoots = vi.spyOn(cacheDb, 'loadCachedThreadRootsByIds').mockResolvedValue(
+      ids.map((event_id, i) => ({
+        rootEvent: { event_id, sender: i === 0 ? '@me:example.org' : '@alice:example.org' },
+      }))
+    );
+    matrixClientMock.mockReturnValue(makeClient(room));
     const store = createStore();
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
       renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
     });
-    const snapshot = () => store.get(crossRoomThreadIndexAtom);
-    const entry = () => snapshot().entries.get(getCrossRoomThreadIndexKey(roomId, '$root'));
     await flushScheduledWork();
-    expect(snapshot().bootstrapped).toBe(true);
-    expect(entry()?.isInvolved).toBe(false);
+    const entry = (id: string) =>
+      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, id));
+    expect(store.get(crossRoomThreadIndexAtom).bootstrapped).toBe(true);
     expect(readRoots).not.toHaveBeenCalled();
+    await flushScheduledWork();
+    await flushScheduledWork();
+    expect(readRoots).toHaveBeenCalledExactlyOnceWith('session', room.roomId, ids);
+    expect(entry('$root-0')).toMatchObject({
+      cachedOwnRoot: true,
+      isForUser: false,
+      isInvolved: false,
+    });
+    expect(entry('$root-1')?.cachedOwnRoot).toBeUndefined();
+    expect(adoptCachedRoot).not.toHaveBeenCalled();
+    expect(threads[0]?.rootEvent).toBeUndefined();
 
+    Object.assign(threads[0]!, {
+      rootEvent: makeEvent({ id: '$root-0', sender: '@me:example.org' }),
+    });
+    room.emit(ThreadEvent.Update, threads[0]);
     await flushScheduledWork();
-    expect(readRoots).toHaveBeenCalledExactlyOnceWith('session', roomId, ['$root']);
-    expect(entry()?.isInvolved).toBe(false);
-    await act(async () => finishRead());
-    await flushScheduledWork();
-    expect(entry()).toMatchObject({ rootPreviewText: 'Saved title', isInvolved: true });
-    expect(room.getThread('$root')?.findEventById('$reply')).toBe(reply);
-    expect(readSummaries).toHaveBeenCalledOnce();
-    expect(readRoots).toHaveBeenCalledOnce();
-    expect(fetchFn).not.toHaveBeenCalled();
+    expect(entry('$root-0')?.cachedOwnRoot).toBeUndefined();
+    expect(entry('$root-0')?.isForUser).toBe(true);
     act(() => renderer.unmount());
-    client.stopClient();
   });
 
   it('hydrates visible and active joined rooms first, two at a time across idle turns', async () => {

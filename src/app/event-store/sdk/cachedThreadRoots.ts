@@ -34,24 +34,23 @@ export const adoptCachedThreadRoot = (room: Room, rootEvent: MatrixEvent): void 
 const requestedRoots = new WeakMap<Room, { requested: Set<string>; pending: Set<string> }>();
 const inFlightReads = new WeakMap<Room, Promise<void>>();
 
-/** Look up missing roots once per page, returning the shared room read for pacing callers. */
+/** Look up missing roots once per page, batching all currently rootless SDK threads. */
 export const requestCachedThreadRoot = (
   mx: MatrixClient,
   sessionId: string,
   room: Room,
   threadId: string
-): Promise<void> | undefined => {
+): void => {
   let requests = requestedRoots.get(room);
   if (!requests) {
     requests = { requested: new Set(), pending: new Set() };
     requestedRoots.set(room, requests);
   }
   const { requested, pending } = requests;
-  if (requested.has(threadId)) return inFlightReads.get(room);
+  if (requested.has(threadId)) return;
   requested.add(threadId);
   pending.add(threadId);
-  const inFlight = inFlightReads.get(room);
-  if (inFlight) return inFlight;
+  if (inFlightReads.has(room)) return;
   const read = Promise.resolve()
     .then(async () => {
       const lookedUp = new Set<string>();
@@ -83,7 +82,6 @@ export const requestCachedThreadRoot = (
       // A cache that cannot be read leaves the row as it was; the server fills it in later.
     });
   inFlightReads.set(room, read);
-  return read;
 };
 
 /**
