@@ -23,7 +23,7 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import * as engineContext from '../../event-store/engine/engineContext';
-import { createSyncEngine } from '../../event-store/engine/syncEngine';
+import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/engine/syncEngine';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
@@ -105,7 +105,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
   const searchRoomIds = freeText.trim() ? new Set([ORCHARD]) : undefined;
   let invalidate: ((room: Room) => void) | undefined;
   let projected: readonly CrossRoomThreadIndexEntry[] = noEntries;
-  let reportViewport: ((snapshot: ScrollAnchorSnapshot) => void) | undefined;
+  let reportViewport: ((snapshot: ScrollAnchorSnapshot, departing?: boolean) => void) | undefined;
   const frames: string[] = [];
   const List = ({
     live,
@@ -204,7 +204,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     index: (entry: CrossRoomThreadIndexEntry) => indexed.set(entry.key, entry),
     entry: (roomId: string) => projected.find((entry) => entry.roomId === roomId),
     invalidate: (roomId: string) => invalidate?.(roomById.get(roomId)!),
-    reportViewport: (s: ScrollAnchorSnapshot) => reportViewport?.(s),
+    reportViewport: (s: ScrollAnchorSnapshot, departing?: boolean) => reportViewport?.(s, departing),
   };
 };
 
@@ -1746,6 +1746,33 @@ it('restores checkpoint-only cards when the same client replaces its engine', as
   } finally {
     engine.stop();
     replacement.stop();
+  }
+});
+
+it('does not capture or persist a departing viewport after stopping the mounted engine', async () => {
+  const { mx, page, roomById, reportViewport } = setup();
+  const engine = createSyncEngine({ mx });
+  vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
+  const persist = vi.spyOn(engine.persist, 'forRoom');
+  const live = liveBench(roomById.get(ORCHARD)!);
+  const { sessionId } = engine;
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(sessionId, ORCHARD), [
+    fact('$older', 'Old orchard bench'),
+  ]);
+  engine.start();
+  try {
+    const view = render(page(false));
+    await screen.findByText('Old orchard bench');
+    act(() => stopSyncEngineForClient(mx));
+    view.rerender(page(false, [live]));
+    act(() => reportViewport({ scrollTop: 20, anchors: [{ key: live.key, offset: 0 }] }, true));
+    view.unmount();
+    const { facts, location } = await loadAllThreadsCheckpoint(sessionId, [ORCHARD]);
+    expect.soft(facts.get(ORCHARD)?.map(({ id }) => id)).toEqual(['$older']);
+    expect.soft(location).toBeUndefined();
+    expect(persist).not.toHaveBeenCalled();
+  } finally {
+    engine.stop();
   }
 });
 
