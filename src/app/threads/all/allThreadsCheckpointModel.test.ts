@@ -1,4 +1,5 @@
 import { createClient, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
@@ -125,6 +126,36 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
     read(saved, undefined, { root: event }).entry?.threadRecord.presentation.rootPreviewText
   ).toBe('Plant the lavender');
 });
+
+it.each([false, true])(
+  'does not treat SDK roots inserted by limited sync as listed (cached bundle: %s)',
+  async (hasBundle) => {
+    const previous = Thread.hasServerSideListSupport;
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    try {
+      const room = setup();
+      await room.createThreadsTimelineSets();
+      const event = root();
+      const surviving = reply('$survivor', 200, 'Use the clay pot');
+      if (hasBundle)
+        event.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: surviving.event } } });
+      await room.addLiveEvents([event, surviving], { addToState: false, fromCache: hasBundle });
+      await vi.waitFor(() => expect(room.threadsTimelineSets[0]?.findEventById('$root')).toBe(event));
+      const read = () => createCheckpointRoomReader(room, ME)(saved, buildCrossRoomThreadIndexEntry({
+        room, threadRootId: '$root', currentUserId: ME,
+      }), undefined).entry?.threadRecord;
+      expect(read()?.status.replyCount).toBe(4);
+      expect(read()?.presentation.latestReplyPreviewText).toBe('Use the wooden planter');
+
+      // A genuine listing without a wire bundle may reuse the same root, including stale unsigned.
+      vi.mocked(room.client.http.authedRequest).mockResolvedValueOnce({ chunk: [root().event] });
+      await room.fetchRoomThreads();
+      expect(read()?.status.replyCount).toBe(4);
+    } finally {
+      Thread.hasServerSideListSupport = previous;
+    }
+  }
+);
 
 it('takes a server-listed decrease and replaces a promoted standalone under the same key', () => {
   const room = setup();

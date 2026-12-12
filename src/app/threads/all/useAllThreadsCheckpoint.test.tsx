@@ -47,7 +47,7 @@ const ORCHARD = '!orchard:example.org';
 const GARDEN = '!garden:example.org';
 const ME = '@grower:example.org';
 
-const setup = () => {
+const setup = (paused = false) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
@@ -64,7 +64,7 @@ const setup = () => {
       roomById,
       live,
       indexed,
-      paused: false,
+      paused,
       global: true,
       scrollMemory,
       scopeKey: 'all',
@@ -359,18 +359,52 @@ it('settles the initial handoff when optional viewport hydration rejects', async
   expect(read).toHaveBeenCalledOnce();
 });
 
-const liveBench = (room: Room) => {
+const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench') => {
   const event = new MatrixEvent({
     room_id: room.roomId,
-    event_id: '$bench',
+    event_id: eventId,
     origin_server_ts: 10,
     sender: ME,
     type: 'm.room.message',
-    content: { msgtype: 'm.text', body: 'Orchard bench' },
+    content: { msgtype: 'm.text', body: text },
   });
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
-  return buildCrossRoomThreadIndexEntry({ room, threadRootId: '$bench', currentUserId: ME })!;
+  return buildCrossRoomThreadIndexEntry({ room, threadRootId: eventId, currentUserId: ME })!;
 };
+
+it.each(['new', 'restored'] as const)(
+  'keeps a %s standalone after the SDK resets its timeline, saves it, and reopens it cold',
+  async (source) => {
+    if (source === 'restored')
+      await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [fact('$bench', 'Orchard bench')]);
+    const { page, roomById } = setup();
+    const room = roomById.get(ORCHARD)!;
+    const live = liveBench(room);
+    const { rerender, unmount } = render(page(false, [live]));
+    await screen.findByText('Orchard bench');
+    await waitFor(async () => {
+      const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+      expect(facts.get(ORCHARD)?.[0]?.id).toBe('$bench');
+    });
+    room.resetLiveTimeline('limited', null);
+    const gate = liveBench(room, '$gate', 'Garden gate');
+    rerender(page(false, [gate]));
+    expect(screen.getByRole('status').textContent).toContain('Orchard bench');
+    await waitFor(async () => {
+      const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+      expect(facts.get(ORCHARD)?.map(({ id }) => id).sort()).toEqual(['$bench', '$gate']);
+    });
+    unmount();
+    render(setup().page(false));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Orchard bench'));
+  }
+);
+
+it('does not blank a first passive pane with a usable live list', () => {
+  const { page, roomById, frames } = setup(true);
+  render(page(false, [liveBench(roomById.get(ORCHARD)!)]));
+  expect(frames).toEqual(['Orchard bench']);
+});
 
 it('shows existing live cards on the first frame of a warm remount', async () => {
   const { page, frames, roomById } = setup();
