@@ -564,6 +564,46 @@ it('keeps the original media caption below the forwarding note', () => {
   });
 });
 
+const captionLink = '<p><a href="https://example.org/setup">Setup guide</a></p>';
+
+it.each(['', 'See <this> & more'])(
+  'preserves sanitized media caption links with note %j',
+  (note) => {
+    const source = get({
+      content: {
+        msgtype: 'm.image',
+        filename: 'photo.jpg',
+        body: 'Setup guide',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<p><a href="https://example.org/setup" onclick="unsafe()">Setup guide</a></p><script>unsafe()</script>',
+      },
+    })!;
+    expect(buildForwardContent(source, { ...plain, note })).toMatchObject({
+      filename: 'photo.jpg',
+      body: note ? `${note}\n\nSetup guide` : 'Setup guide',
+      format: 'org.matrix.custom.html',
+      formatted_body: note ? `<p>See &lt;this&gt; &amp; more</p>${captionLink}` : captionLink,
+    });
+  }
+);
+
+it('drops collapsed reasoning from both representations of a media caption', () => {
+  const source = get({
+    content: {
+      msgtype: 'm.file',
+      filename: 'setup.pdf',
+      body: '<plan>Private draft <analysis>private detail</plan>Setup guide',
+      format: 'org.matrix.custom.html',
+      formatted_body: `<plan>Private draft <analysis>private detail</plan>${captionLink}`,
+    },
+  })!;
+  expect(buildForwardContent(source, plain)).toMatchObject({
+    body: 'Setup guide',
+    formatted_body: captionLink,
+  });
+});
+
 it.each([{ filename: 'photo.jpg', body: 'photo.jpg' }, { body: 'photo.jpg' }])(
   'uses only the note as the caption for uncaptioned media (%j)',
   (original) => {

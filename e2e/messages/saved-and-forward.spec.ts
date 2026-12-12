@@ -161,7 +161,7 @@ test('saves privately, opens exact messages and threads from Activity, and remov
   await popover.getByRole('button', { name: new RegExp(TOP_LEVEL) }).click();
   await expect(popover).toBeHidden();
   await expect(page).toHaveURL(
-    new RegExp(`/activity/[^/]+/${encode(top).replaceAll('.', '\\.')}/?$`)
+    new RegExp(`/activity/[^/]+/${encode(top).replaceAll('.', '\\.')}/?\\?focusEvent=1$`)
   );
   await expect(rowFor(page, top)).toBeVisible();
 

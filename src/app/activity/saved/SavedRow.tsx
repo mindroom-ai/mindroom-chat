@@ -1,12 +1,14 @@
 import { Button, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useJoinedRoom } from '../../matrix/hooks/useJoinedRoom';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import type { SavedMessage } from '../../messages/saved/savedMessages';
 import { useIsMessageSavePending } from '../../messages/saved/useSavedMessages';
+import { ROUTE_PARAM_SEGMENT, routeSegment } from '../../navigation/useRoomRouteParams';
 import { getActivityRoomPath, withSearchParam } from '../../routes/pathUtils';
+import { useActivitySelected } from '../../routes/useActivitySelected';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import * as css from '../ActivityList.css';
 import { savedListStrings as strings } from './strings';
@@ -56,10 +58,28 @@ export function SavedRow({
   const room = useJoinedRoom(mx, item.room_id);
   const pending = useIsMessageSavePending(item.event_id);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const inActivity = useActivitySelected();
   const open = () => {
-    const path = getActivityRoomPath(getCanonicalAliasOrRoomId(mx, item.room_id), item.event_id);
-    void navigate(withSearchParam(path, { threadId: item.thread_root_id }));
+    const roomSegment = getCanonicalAliasOrRoomId(mx, item.room_id);
+    const path = getActivityRoomPath(roomSegment, item.event_id);
+    const threadId = item.thread_root_id;
+    const jump = () => {
+      void navigate(
+        withSearchParam(
+          path,
+          threadId && threadId !== item.event_id ? { threadId } : { focusEvent: '1' }
+        )
+      );
+    };
     onNavigate?.();
+    if (!inActivity || routeSegment(pathname, ROUTE_PARAM_SEGMENT.eventId) !== item.event_id) {
+      jump();
+      return;
+    }
+    // As with a pinned message, clear the permalink so the timeline handles the jump again.
+    void navigate(getActivityRoomPath(roomSegment), { replace: true });
+    requestAnimationFrame(jump);
   };
   return (
     <div role="listitem" className={css.Row}>

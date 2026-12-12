@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -47,7 +47,7 @@ function setup(
 }
 
 it.each([undefined, '$thread/root'])(
-  'opens the exact message (thread: %s) and closes the surface',
+  'focuses the exact message in Compact view or opens its thread (thread: %s)',
   (threadId) => {
     const event = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Original' } });
     event.makeReplaced(
@@ -68,11 +68,26 @@ it.each([undefined, '$thread/root'])(
     const { onNavigate } = setup(event, threadId);
     fireEvent.click(screen.getByText('New preview'));
     expect(screen.getByRole('status').textContent).toBe(
-      `/activity/!room%3Aexample.org/%24request${threadId ? '?threadId=%24thread%2Froot' : ''}`
+      `/activity/!room%3Aexample.org/%24request${threadId ? '?threadId=%24thread%2Froot' : '?focusEvent=1'}`
     );
     expect(onNavigate).toHaveBeenCalledTimes(1);
   }
 );
+
+it('clears and reopens the permalink when clicking the same bookmark again', async () => {
+  const event = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Saved message' } });
+  const { onNavigate } = setup(event);
+  const row = screen.getByText('Saved message');
+  const location = screen.getByRole('status');
+  const roomPath = '/activity/!room%3Aexample.org';
+  const focusedPath = `${roomPath}/%24request?focusEvent=1`;
+  fireEvent.click(row);
+  expect(location.textContent).toContain(`${roomPath}/%24request`);
+  fireEvent.click(row);
+  expect(location.textContent).toBe(roomPath);
+  await waitFor(() => expect(location.textContent).toBe(focusedPath));
+  expect(onNavigate).toHaveBeenCalledTimes(2);
+});
 
 it.each([
   ['This room is no longer available.', (): MatrixEvent => makeUiEvent(), 'leave'],

@@ -20,6 +20,7 @@ import {
   sanitizeComposedHtml,
   sanitizeCustomHtml,
 } from '../../rich-text/sanitize';
+import { getFormattedMessageBody, getMediaCaption } from '../content/bodyUrls';
 import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
 import type { forwardStrings } from './strings';
 
@@ -278,14 +279,24 @@ export function prepareForwardContent(
   };
   let previewBody: string;
   if (source.kind === 'media') {
-    const body = stripReply(original, source.hasReply);
-    previewBody = body;
     const existingFilename = text(original.filename);
+    const html = getMediaCaption(original) ? getFormattedMessageBody(original) : undefined;
+    const visibleHtml = html ? stripHtmlBlocks(html) : undefined;
+    const formatted = html ? sanitizeComposedHtml(visibleHtml?.innerHTML ?? html) : '';
+    // If the caption had collapsed blocks, rebuild its fallback without their private text too.
+    const body = visibleHtml
+      ? fallbackFromHtml(visibleHtml) || existingFilename
+      : stripReply(original, source.hasReply);
+    previewBody = body;
     const hasExistingCaption =
       existingFilename.length > 0 && body.length > 0 && body !== existingFilename;
     const filename = existingFilename || (caption ? body : '');
     content.body = caption ? (hasExistingCaption ? `${caption}\n\n${body}` : caption) : body;
     if (filename) content.filename = filename;
+    if (hasExistingCaption && formatted) {
+      content.format = 'org.matrix.custom.html';
+      content.formatted_body = caption ? `<p>${escapeNote(caption)}</p>${formatted}` : formatted;
+    }
     content.info = allowlistedMediaInfo(original.info);
     if (
       (source.msgtype === 'm.image' || source.msgtype === 'm.video') &&
@@ -300,7 +311,7 @@ export function prepareForwardContent(
     }
     const display = source.longText && hydrated ? hydrated : original;
     let body = stripReply(display, source.hasReply);
-    let html = display.format === 'org.matrix.custom.html' ? text(display.formatted_body) : '';
+    let html = getFormattedMessageBody(display) ?? '';
     if (toolRows) {
       const plain = stripPlainBlocks(body);
       const visibleHtml = stripHtmlBlocks(html);
