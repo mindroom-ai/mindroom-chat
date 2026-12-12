@@ -65,7 +65,7 @@ type RoomSnapshot = ReturnType<typeof createAllThreadsRoomSnapshot>;
 
 const createCheckpointVisit = (sessionId: string | undefined) => ({
   rooms: new Map<string, { room: Room; snapshot: RoomSnapshot }>(),
-  placement: undefined as { priority: readonly string[]; coldPosition?: boolean } | undefined,
+  placement: undefined as { priority: readonly string[]; coldPosition: boolean } | undefined,
   viewport: undefined as AllThreadsLocation | undefined,
   locationLease: sessionId
     ? captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM)
@@ -163,7 +163,7 @@ export function useAllThreadsCheckpoint({
       storeWindow(visit.rooms, events);
       if (!visit.placement && window) {
         const priority = [...new Set(window.anchors.map(({ roomId }) => roomId))];
-        const placement: NonNullable<typeof visit.placement> = { priority };
+        const placement = { priority, coldPosition: false };
         if (priority.some((id) => visit.rooms.get(id)?.snapshot.read().size)) {
           if (window.columns) {
             placement.coldPosition = seedCompactColumnsPosition(
@@ -188,7 +188,7 @@ export function useAllThreadsCheckpoint({
           if (visit.rooms.get(room.roomId)?.room !== room)
             visit.rooms.set(room.roomId, { room, snapshot: createAllThreadsRoomSnapshot(lease) });
         });
-        visit.placement ??= { priority: NO_PRIORITY };
+        visit.placement ??= { priority: NO_PRIORITY, coldPosition: false };
         refresh();
       });
     return () => {
