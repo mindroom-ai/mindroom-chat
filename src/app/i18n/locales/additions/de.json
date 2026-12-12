@@ -1127,6 +1127,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Dieser Mac kommt zu den bereits gekoppelten Computern hinzu. Diese bleiben verbunden.",
+        "changedRetry": "Die Kopplung hat sich geändert. Prüfe die Liste der gekoppelten Computer und versuche es erneut.",
+        "cleanupUnconfirmed": "Der Zugriff auf diesen Mac wurde entzogen, aber der Agent hat nicht bestätigt, dass er ihn aus seiner Liste gekoppelter Computer entfernt hat.",
+        "empty": "Keine gekoppelten Computer in der Liste.",
+        "forget": "Entfernen",
+        "forgetHint": "Der Computer wird aus der Kopplungsliste dieses Agenten entfernt. Seine Einstellungen bleiben unverändert.",
+        "invalidName": "Verwende nur druckbare Zeichen (bis zu 128 Zeichen). Namen dürfen nicht mit „pair:“ beginnen.",
+        "loadFailed": "Gekoppelte Computer konnten nicht geladen werden.",
+        "missingThisMac": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Durch erneutes Koppeln oder Trennen wird der veraltete Eintrag entfernt, damit du die Verbindung erneut herstellen kannst.",
+        "missingThisMacLastController": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Durch erneutes Koppeln oder Trennen wird der veraltete Eintrag entfernt. Dabei werden die auf diesem Mac gespeicherten lokalen Einstellungen gelöscht.",
+        "name": "Computername",
+        "noResponse": "Der Agent hat zu den gekoppelten Computern nicht geantwortet.",
+        "pairAnother": "Weiteren Mac koppeln",
+        "pairAgain": "Diesen Mac erneut koppeln",
+        "rename": "Umbenennen",
+        "thisMac": "Dieser Mac",
+        "title": "Gekoppelte Computer"
+      },
       "actions": {
         "allowFullAccess": "Vollzugriff erlauben",
         "cancel": "Abbrechen",

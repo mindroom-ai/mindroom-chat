@@ -81,6 +81,7 @@ const makeSnapshot = (options?: {
   return withTestAccount({
     availability: options?.availability ?? 'available',
     helperRunning: options?.helperRunning ?? true,
+    accountsKnown: true,
     helperError: null,
     helperVersion: null,
     browserExtensionPeer: null,

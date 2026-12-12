@@ -1147,6 +1147,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Questo Mac si aggiungerà ai computer già abbinati, che rimarranno connessi.",
+        "changedRetry": "L’abbinamento è cambiato. Controlla l’elenco dei computer abbinati e riprova.",
+        "cleanupUnconfirmed": "L’accesso a questo Mac è stato revocato, ma l’agente non ha confermato di averlo rimosso dall’elenco dei computer abbinati.",
+        "empty": "Nessun computer abbinato nell’elenco.",
+        "forget": "Dimentica",
+        "forgetHint": "Dimenticare un computer lo rimuove dall’elenco di questo agente senza modificarne le impostazioni.",
+        "invalidName": "Usa solo caratteri stampabili (al massimo 128). I nomi non possono iniziare con «pair:».",
+        "loadFailed": "Impossibile caricare i computer associati.",
+        "missingThisMac": "Questo Mac non è più abbinato a questo agente. Se lo abbini di nuovo o lo disconnetti, la voce obsoleta viene rimossa e puoi riconnetterti.",
+        "missingThisMacLastController": "Questo Mac non è più abbinato a questo agente. Se lo abbini di nuovo o lo disconnetti, la voce obsoleta viene rimossa e le impostazioni locali salvate su questo Mac vengono cancellate.",
+        "name": "Nome del computer",
+        "noResponse": "L’agente non ha risposto in merito ai computer associati.",
+        "pairAnother": "Abbina un altro Mac",
+        "pairAgain": "Abbina di nuovo questo Mac",
+        "rename": "Rinomina",
+        "thisMac": "Questo Mac",
+        "title": "Computer abbinati"
+      },
       "actions": {
         "allowFullAccess": "Consenti accesso completo",
         "cancel": "Annulla",

@@ -238,6 +238,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const revocationId = (accountKey: string, controllerKey: string) =>
     JSON.stringify([accountKey, controllerKey]);
   const accountStorage = path.join(storagePath, 'accounts');
+  const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
+    hasAnyConsent(consent) || fs.existsSync(accountStorage);
   const getHelperSlots = () => Object.entries(latestStatus?.accounts ?? {});
   const latestSlot = (key: string): DesktopAccessHelperStatus | null =>
     latestStatus?.accounts[key] ?? null;
@@ -340,7 +342,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         Array.from(pendingRevocations.values()).find((entry) => entry.warning)?.warning?.message ??
         helperError,
       helperVersion: latestStatus?.device.helper.version ?? null,
+      hostname: latestStatus?.device.hostname ?? os.hostname(),
+      computer_name: latestStatus?.device.computer_name,
+      platform: latestStatus?.device.platform ?? platform,
       accounts,
+      accountsKnown: latestStatus !== null || !hasSavedState(consent),
       permissions,
       relaunchRequired,
       browserExtension: (helperRunning && browserExtensionStatus) || unavailableExtension,
@@ -530,9 +536,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     const stage = activeSetupAuth()?.stage;
     return clicked || stage === 'login_or_pair' || stage === 'pair_only';
   };
-
-  const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
-    hasAnyConsent(consent) || fs.existsSync(accountStorage);
 
   let automaticRecoveryBlocked = false;
   let helperConnection: Promise<DesktopBridgeClient> | undefined;

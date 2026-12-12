@@ -180,8 +180,14 @@ export type DesktopAccessHelperStatus = {
   browser?: DesktopAccessBrowserStatus;
 };
 
+export type DesktopAccessComputerInfo = {
+  hostname?: string;
+  computer_name?: string;
+  platform?: string;
+};
+
 export type DesktopAccessDeviceStatus = {
-  device: {
+  device: DesktopAccessComputerInfo & {
     helper: {
       state: string;
       version: string;
@@ -210,8 +216,10 @@ export type DesktopAccessAccountSnapshot = {
   consent: Record<string, DesktopAccessConsentRecord>;
 };
 
-export type DesktopAccessSnapshot = {
+export type DesktopAccessSnapshot = DesktopAccessComputerInfo & {
   accounts: Record<string, DesktopAccessAccountSnapshot>;
+  /** An empty account list can be temporary while the helper reconnects. */
+  accountsKnown: boolean;
   availability: DesktopAccessAvailability;
   helperRunning: boolean;
   helperError: string | null;

@@ -174,6 +174,24 @@ export const PermissionItem = style({
   flexWrap: 'wrap',
 });
 
+export const PairedComputersList = style([
+  PermissionList,
+  { listStyle: 'none', margin: 0, padding: 0 },
+]);
+
+export const ComputerRename = style({
+  selectors: {
+    '&[aria-disabled="true"]': { opacity: 0.5, cursor: 'default', pointerEvents: 'none' },
+  },
+});
+
+export const PairedComputerText = style({
+  flex: '1 1 auto',
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+  overflowWrap: 'anywhere',
+});
+
 export const SasCodeBox = style({
   display: 'flex',
   flexDirection: 'column',

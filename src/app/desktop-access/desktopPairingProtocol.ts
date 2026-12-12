@@ -1,5 +1,5 @@
 /**
- * Wire formats of Mac Computer Access pairing. The six agent events and the controller key mirror
+ * Wire formats of Mac Computer Access pairing. The agent events and the controller key mirror
  * the MindRoom backend (`src/mindroom/desktop/protocol.py`, `command_journal.py`); the three relay
  * events and the account data travel only between this account's own Chat devices.
  */
@@ -13,6 +13,13 @@ export const DESKTOP_PAIRING_CONFIRM_EVENT = 'io.mindroom.desktop.pairing_confir
 export const DESKTOP_PAIRING_CONFIRMED_EVENT = 'io.mindroom.desktop.pairing_confirmed.v1';
 export const DESKTOP_DISCONNECT_REQUEST_EVENT = 'io.mindroom.desktop.disconnect_request.v1';
 export const DESKTOP_DISCONNECT_CONFIRMED_EVENT = 'io.mindroom.desktop.disconnect_confirmed.v1';
+export const DESKTOP_COMPUTERS_REQUEST_EVENT = 'io.mindroom.desktop.computers_request.v1';
+export const DESKTOP_COMPUTERS_RESULT_EVENT = 'io.mindroom.desktop.computers_result.v1';
+export const DESKTOP_DISCONNECT_REQUEST_V2_EVENT = 'io.mindroom.desktop.disconnect_request.v2';
+export const DESKTOP_DISCONNECT_CONFIRMED_V2_EVENT = 'io.mindroom.desktop.disconnect_confirmed.v2';
+export const DESKTOP_DEVICE_UPDATE_REQUEST_EVENT = 'io.mindroom.desktop.device_update_request.v1';
+export const DESKTOP_DEVICE_UPDATE_CONFIRMED_EVENT =
+  'io.mindroom.desktop.device_update_confirmed.v1';
 export const DESKTOP_MAC_DEVICES_ACCOUNT_DATA = 'io.mindroom.desktop.mac_devices';
 export const DESKTOP_PAIR_INVITE_EVENT = 'io.mindroom.desktop.pair_invite.v1';
 export const DESKTOP_PAIR_INVITE_RESULT_EVENT = 'io.mindroom.desktop.pair_invite_result.v1';
@@ -21,18 +28,20 @@ export const DESKTOP_PAIR_INVITE_CONFIRMED_EVENT = 'io.mindroom.desktop.pair_inv
 /** One Matrix device pinned by its signing key, as the helper stores its controllers. */
 export type PinnedDevice = { user_id: string; device_id: string; ed25519: string };
 type Failed = { ok: false; error: string };
+type OptionalPairingMetadata = { label?: string; hostname?: string; platform?: string };
 
-export type DesktopAgentRequest = { v: 1; nonce: string; agent_name: string };
-export type DesktopSetupOffer = { v: 1; nonce: string; agent_name: string } & (
-  | { eligible: true; homeserver: string; user_id: string; code: string; error: null }
-  | {
-      eligible: false;
-      homeserver: string | null;
-      user_id: string | null;
-      code: null;
-      error: string;
-    }
-) & { cloudflare_access: boolean };
+export type DesktopAgentRequest<V extends 1 | 2 = 1> = { v: V; nonce: string; agent_name: string };
+export type DesktopSetupOffer = DesktopAgentRequest &
+  (
+    | { eligible: true; homeserver: string; user_id: string; code: string; error: null }
+    | {
+        eligible: false;
+        homeserver: string | null;
+        user_id: string | null;
+        code: null;
+        error: string;
+      }
+  ) & { cloudflare_access: boolean; multi_computer?: boolean };
 export type DesktopPairingConfirm = {
   v: 1;
   nonce: string;
@@ -40,8 +49,39 @@ export type DesktopPairingConfirm = {
   verification: string;
   device_id: string;
   device_ed25519: string;
-};
+  multi_computer?: boolean;
+} & OptionalPairingMetadata;
 export type DesktopAgentStatus = DesktopAgentRequest & ({ ok: true; error: null } | Failed);
+export type DesktopComputerTarget = { device_id: string; pairing_ref: string };
+export type DesktopDisconnectRequestV2 = DesktopAgentRequest<2> & DesktopComputerTarget;
+export type DesktopDeviceUpdateRequest = DesktopAgentRequest &
+  DesktopComputerTarget & { label: string | null };
+export type DesktopPairedComputer = DesktopComputerTarget & {
+  device_user_id: string;
+  paired_at_ms: number;
+  updated_at_ms: number;
+  label: string | null;
+  hostname: string | null;
+  platform: string | null;
+};
+
+/** Matrix device IDs are unique only within a user's account. */
+export const matchesDesktopComputer = (
+  computer: DesktopPairedComputer,
+  userId: string | null | undefined,
+  deviceId: string | null | undefined
+): boolean => computer.device_user_id === userId && computer.device_id === deviceId;
+
+type RosterFailure = Failed & { code?: string };
+type RosterOutcome = { ok: true; error: null } | RosterFailure;
+export type DesktopDisconnectConfirmedV2 = DesktopAgentRequest<2> & RosterOutcome;
+export type DesktopDeviceUpdateConfirmed = DesktopAgentRequest & RosterOutcome;
+export type DesktopComputersRequest = DesktopAgentRequest;
+export type DesktopComputersResult = DesktopAgentRequest &
+  (
+    | { ok: true; error: null; multi_computer: true; computers: DesktopPairedComputer[] }
+    | RosterFailure
+  );
 export type MacDeviceEntry = { device_id: string; label: string; updated_at: number };
 export type MacDevicesAccountData = { v: 1; devices: MacDeviceEntry[] };
 export type DesktopPairInvite = Omit<DesktopAgentRequest, 'v'> & {
@@ -57,7 +97,7 @@ export type DesktopPairInvite = Omit<DesktopAgentRequest, 'v'> & {
 };
 type Claimed = { device_id: string; device_ed25519: string; verification: string };
 export type DesktopPairInviteResult = { v: 1; nonce: string } & (
-  ({ ok: true; error: null } & Claimed) | Failed
+  ({ ok: true; error: null } & Claimed & OptionalPairingMetadata) | Failed
 );
 export type DesktopPairInviteConfirmed = { v: 1; nonce: string } & (
   { ok: true; error: null } | Failed
@@ -81,6 +121,56 @@ const strings = <K extends string>(
     found[key] = value;
   }
   return found;
+};
+
+const DESKTOP_COMPUTER_LABEL_LIMIT = 128;
+const METADATA_KEYS = ['label', 'hostname', 'platform'] as const;
+// The agent reserves this prefix for pairing references.
+const isReservedComputerLabel = (label: string) => /^pair:/i.test(label);
+
+/** Omit unknown metadata and bound values from the OS or the registered Mac picker. */
+export const desktopPairingMetadata = (
+  metadata: OptionalPairingMetadata
+): OptionalPairingMetadata => {
+  const result: OptionalPairingMetadata = {};
+  for (const key of METADATA_KEYS) {
+    const value = [...(metadata[key]?.trim() ?? '')]
+      .slice(0, DESKTOP_COMPUTER_LABEL_LIMIT)
+      .join('')
+      .trimEnd();
+    if (value && isPrintable(value) && (key !== 'label' || !isReservedComputerLabel(value)))
+      result[key] = value;
+  }
+  return result;
+};
+
+// As on the backend, spaces are the only printable characters in Unicode category Z.
+const isPrintable = (value: string): boolean => !/[\p{C}\p{Z}]/u.test(value.replaceAll(' ', ''));
+
+const metadataText = (raw: unknown, limit = DESKTOP_COMPUTER_LABEL_LIMIT): string | undefined =>
+  typeof raw === 'string' && [...raw].length <= limit && isPrintable(raw) && raw.trim()
+    ? raw.trim()
+    : undefined;
+
+/** Prepare an editable label for the wire: blank clears it, undefined means invalid. */
+export const normalizeDesktopComputerLabel = (label: string | null): string | null | undefined => {
+  const value = label?.trim();
+  if (!value) return null;
+  return isReservedComputerLabel(value) ? undefined : metadataText(value);
+};
+
+const parseOptionalMetadata = (
+  content: Fields,
+  invalid: 'reject' | 'omit'
+): OptionalPairingMetadata | null => {
+  const result: OptionalPairingMetadata = {};
+  for (const key of METADATA_KEYS) {
+    if (!Object.hasOwn(content, key)) continue;
+    const value = metadataText(content[key]);
+    if (value !== undefined) result[key] = value;
+    else if (invalid === 'reject') return null;
+  }
+  return result;
 };
 
 /** A plain https URL, or http on this computer: nothing may disguise the host the helper signs in to. */
@@ -116,11 +206,17 @@ const readNonce = (raw: unknown): string | null => {
 
 const nonceOf = (raw: unknown): string | null => readNonce(fields(raw));
 
-const parseAgentRequest = (raw: unknown): DesktopAgentRequest | null => {
-  const nonce = nonceOf(raw);
+const parseVersionedRequest = <V extends 1 | 2>(
+  raw: unknown,
+  v: V
+): DesktopAgentRequest<V> | null => {
+  if (!isRecord(raw) || raw.v !== v) return null;
+  const nonce = readNonce(raw);
   const named = strings(raw, { agent_name: 128 });
-  return nonce && named ? { v: 1, nonce, ...named } : null;
+  return nonce && named ? { v, nonce, ...named } : null;
 };
+
+const parseAgentRequest = (raw: unknown) => parseVersionedRequest(raw, 1);
 
 const parseAgentStatus = (raw: unknown): DesktopAgentStatus | null => {
   const request = parseAgentRequest(raw);
@@ -132,13 +228,96 @@ export const parseDesktopSetupRequest = parseAgentRequest;
 export const parseDesktopDisconnectRequest = parseAgentRequest;
 export const parseDesktopPairingConfirmed = parseAgentStatus;
 export const parseDesktopDisconnectConfirmed = parseAgentStatus;
+export const parseDesktopComputersRequest = parseAgentRequest;
+
+const TARGET_FIELDS = { device_id: 256, pairing_ref: 256 };
+
+const parseTargetedRequest = <V extends 1 | 2>(raw: unknown, v: V) => {
+  const request = parseVersionedRequest(raw, v);
+  const target = strings(raw, TARGET_FIELDS);
+  return request && target ? { ...request, ...target } : null;
+};
+
+export const parseDesktopDisconnectRequestV2 = (raw: unknown): DesktopDisconnectRequestV2 | null =>
+  parseTargetedRequest(raw, 2);
+
+export const parseDesktopDeviceUpdateRequest = (
+  raw: unknown
+): DesktopDeviceUpdateRequest | null => {
+  const request = parseTargetedRequest(raw, 1);
+  if (!request) return null;
+  const { label } = raw as Fields;
+  const parsed = label === null ? null : metadataText(label);
+  return parsed !== undefined ? { ...request, label: parsed } : null;
+};
+
+const parseRosterReply = <V extends 1 | 2>(
+  raw: unknown,
+  v: V
+): (DesktopAgentRequest<V> & RosterOutcome) | null => {
+  const request = parseVersionedRequest(raw, v);
+  if (!request) return null;
+  const content = raw as Fields;
+  const status = outcome(content);
+  if (!status) return null;
+  // PR 5064 shares the pairing status serializer, which omits null errors on the wire.
+  if (status.ok || !Object.hasOwn(content, 'code')) return { ...request, ...status };
+  const code = strings(content, { code: 128 });
+  return code ? { ...request, ...status, ...code } : null;
+};
+
+export const parseDesktopDisconnectConfirmedV2 = (
+  raw: unknown
+): DesktopDisconnectConfirmedV2 | null => parseRosterReply(raw, 2);
+
+export const parseDesktopDeviceUpdateConfirmed = (
+  raw: unknown
+): DesktopDeviceUpdateConfirmed | null => parseRosterReply(raw, 1);
+
+const parsePairedComputer = (raw: unknown): DesktopPairedComputer | null => {
+  const target = strings(raw, { ...TARGET_FIELDS, device_user_id: 512 });
+  if (!target) return null;
+  const { paired_at_ms, updated_at_ms, ...content } = raw as Fields;
+  if (
+    typeof paired_at_ms !== 'number' ||
+    !Number.isFinite(paired_at_ms) ||
+    paired_at_ms < 0 ||
+    typeof updated_at_ms !== 'number' ||
+    !Number.isFinite(updated_at_ms) ||
+    updated_at_ms < paired_at_ms
+  )
+    return null;
+  // New helpers can submit metadata directly to the backend with its own (larger) limit.
+  const [label, hostname, platform] = METADATA_KEYS.map((key) =>
+    content[key] === null ? null : metadataText(content[key], 255)
+  );
+  return label !== undefined && hostname !== undefined && platform !== undefined
+    ? { ...target, paired_at_ms, updated_at_ms, label, hostname, platform }
+    : null;
+};
+
+export const parseDesktopComputersResult = (raw: unknown): DesktopComputersResult | null => {
+  const reply = parseRosterReply(raw, 1);
+  if (!reply?.ok) return reply;
+  const { multi_computer, computers } = raw as Fields;
+  if (multi_computer !== true || !Array.isArray(computers)) return null;
+  const rows: DesktopPairedComputer[] = [];
+  for (const computer of computers as unknown[]) {
+    const row = parsePairedComputer(computer);
+    if (!row) return null;
+    rows.push(row);
+  }
+  return { ...reply, multi_computer, computers: rows };
+};
 
 export const parseDesktopSetupOffer = (raw: unknown): DesktopSetupOffer | null => {
   const request = parseAgentRequest(raw);
+  if (!request) return null;
   const content = raw as Fields;
-  const cloudflare = request && cloudflareOf(content);
-  if (!request || cloudflare === null) return null;
-  const base = { ...request, cloudflare_access: cloudflare };
+  const cloudflare = cloudflareOf(content);
+  const multi = Object.hasOwn(content, 'multi_computer') ? content.multi_computer : false;
+  if (cloudflare === null || typeof multi !== 'boolean') return null;
+  const base = { ...request, cloudflare_access: cloudflare, multi_computer: multi };
   if (content.eligible === true) {
     // An eligible offer names where the helper signs in, as whom, and its one-time code.
     const target = strings(content, { homeserver: 2048, user_id: 512, code: 256 });
@@ -161,7 +340,15 @@ const CLAIMED = { device_id: 256, device_ed25519: 256, verification: 64 };
 export const parseDesktopPairingConfirm = (raw: unknown): DesktopPairingConfirm | null => {
   const nonce = nonceOf(raw);
   const found = strings(raw, { token: 256, ...CLAIMED });
-  return nonce && found ? { v: 1, nonce, ...found } : null;
+  if (!nonce || !found) return null;
+  const content = raw as Fields;
+  const metadata = parseOptionalMetadata(content, 'reject');
+  if (!metadata) return null;
+  if (!Object.hasOwn(content, 'multi_computer')) return { v: 1, nonce, ...found, ...metadata };
+  const { multi_computer } = content;
+  return typeof multi_computer === 'boolean'
+    ? { v: 1, nonce, ...found, ...metadata, multi_computer }
+    : null;
 };
 
 export const parseMacDevicesAccountData = (raw: unknown): MacDevicesAccountData | null => {
@@ -208,7 +395,9 @@ export const parseDesktopPairInviteResult = (raw: unknown): DesktopPairInviteRes
   const confirmed = parseDesktopPairInviteConfirmed(raw);
   if (!confirmed || !confirmed.ok) return confirmed;
   const claimed = strings(raw, CLAIMED);
-  return claimed ? { ...confirmed, ...claimed } : null;
+  if (!claimed) return null;
+  // Display metadata must not hold up the relay of a valid helper claim.
+  return { ...confirmed, ...claimed, ...parseOptionalMetadata(raw as Fields, 'omit') };
 };
 
 /** A fresh 32-character nonce that ties a reply to its request. */

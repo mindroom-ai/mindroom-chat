@@ -18,8 +18,10 @@ import {
 } from './desktopAccessHelpers';
 import { registerThisMacDevice } from './browserPairRelay';
 import {
+  activeDesktopAccountKey,
   beginHelperSetup,
   completeHelperPairing,
+  localComputerMetadata,
   pairHelperWithController,
   requireDesktopAccountKey,
   requireOwnAccount,
@@ -40,6 +42,8 @@ import {
   sameHomeserver,
   type DesktopPairInvite,
 } from './desktopPairingProtocol';
+import { desktopRosterRevisionsFor } from './desktopRosterRevisions';
+import { incomingPairInviteAtom, type IncomingPairInvite } from './incomingPairInviteAtom';
 
 const isInviteAgentValid = (invite: DesktopPairInvite, viewerUserId: string): boolean =>
   invite.controller.user_id === invite.agent_user_id &&
@@ -78,8 +82,6 @@ type Store = ReturnType<typeof createStore>;
 
 /** How long the Mac waits for the browser to report the agent's answer. */
 const CONFIRM_TIMEOUT_MS = 60_000;
-
-import { incomingPairInviteAtom, type IncomingPairInvite } from './incomingPairInviteAtom';
 
 export { incomingPairInviteAtom, type IncomingPairInvite };
 
@@ -142,7 +144,7 @@ export const approveIncomingPairInvite = async (
       await answerFailure(mx, incoming, error);
       throw error;
     });
-    return await completeHelperPairing(
+    const snapshot = await completeHelperPairing(
       paired.controllerKey,
       { agentName: invite.agent_name, mode, limits },
       accountKey,
@@ -152,6 +154,7 @@ export const approveIncomingPairInvite = async (
           device_id: paired.deviceId,
           device_ed25519: paired.deviceEd25519,
           verification: paired.verification,
+          ...localComputerMetadata(paired.snapshot),
         };
         const { reply: confirmed } = await exchangeOverOlm(
           mx,
@@ -167,6 +170,12 @@ export const approveIncomingPairInvite = async (
         if (!confirmed.ok) throw new Error(confirmed.error);
       }
     );
+    store.set(desktopRosterRevisionsFor(mx), (current) => {
+      const next = new Map(current);
+      next.set(invite.agent_user_id, (current.get(invite.agent_user_id) ?? 0) + 1);
+      return next;
+    });
+    return snapshot;
   } finally {
     // The code is spent once the helper tried to claim it; a retry starts from the browser.
     forgetInvite(store, incoming);
@@ -192,6 +201,11 @@ export const declineIncomingPairInvite = async (
 export function DesktopMacRelayFeature(): null {
   const mx = useMatrixClient();
   const setInvite = useSetAtom(incomingPairInviteAtom);
+  const accountKey = activeDesktopAccountKey(mx);
+  useEffect(() => {
+    if (isDesktopAccessAvailable() && accountKey)
+      void registerThisMacDevice(mx).catch(() => undefined);
+  }, [mx, accountKey]);
   useEffect(() => {
     const userId = mx.getUserId();
     if (!isDesktopAccessAvailable() || !userId) return undefined;
@@ -225,7 +239,6 @@ export function DesktopMacRelayFeature(): null {
       void receive(invite, encryptionInfo.senderCurve25519KeyBase64).catch(() => undefined);
     };
     mx.on(ClientEvent.ReceivedToDeviceMessage, onMessage);
-    void registerThisMacDevice(mx).catch(() => undefined);
     return () => {
       mounted = false;
       mx.removeListener(ClientEvent.ReceivedToDeviceMessage, onMessage);
