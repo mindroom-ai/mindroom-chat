@@ -81,6 +81,19 @@ export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
 export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db/cacheStoreDb';
 
 export {
+  ALL_THREADS_LOCATION_ROOM,
+  THREAD_CATALOGUE_LIMIT,
+  allThreadsFactReferences,
+  captureAllThreadsWriteLease,
+  loadAllThreadsCheckpoint,
+  saveAllThreadsFacts,
+  saveAllThreadsLocation,
+  type AllThreadsFact,
+  type AllThreadsLocation,
+} from './db/cacheStoreAllThreads';
+export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
+
+export {
   deleteRoomEventsFromCache,
   getRoomCursorAnchor,
   loadCachedRoomEvent,

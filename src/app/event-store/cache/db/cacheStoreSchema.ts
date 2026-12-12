@@ -1,3 +1,4 @@
+import type { AllThreadsFact, AllThreadsLocation } from "./cacheStoreAllThreads";
 import type { IEvent } from 'matrix-js-sdk';
 import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 
@@ -189,6 +190,7 @@ export type CachedMetaRecord = {
   };
   /** Event id of a cached encrypted summary notice; keeps plaintext titles off disk. */
   summaryEventId?: string;
+  allThreads?: { v: 1; facts?: AllThreadsFact[]; location?: AllThreadsLocation };
 };
 
 export type RoomOfflineProgress = {

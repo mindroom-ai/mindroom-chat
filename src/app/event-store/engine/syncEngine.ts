@@ -2,6 +2,7 @@
 import {
   ClientEvent,
   RoomEvent,
+  RoomStateEvent,
   MatrixEventEvent,
   RelationType,
   KnownMembership,
@@ -13,8 +14,11 @@ import type {
   MatrixEvent,
   Room,
   RoomEventHandlerMap,
+  RoomStateHandlerMap,
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
+import { StateEvent } from '../../matrix/types/room';
+import { scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -290,6 +294,12 @@ export const createSyncEngine = ({
     dispatchTimelineWrite(event, room);
   };
 
+  const handleEncryptionState: RoomStateHandlerMap[RoomStateEvent.Events] = (event, state) => {
+    if (event.getType() === (StateEvent.RoomEncryption as string) && event.getStateKey() === '') {
+      void scrubAllThreadsPlaintext(sessionId, state.roomId);
+    }
+  };
+
   const handleDecrypted = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
@@ -398,6 +408,7 @@ export const createSyncEngine = ({
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
     mx.on(RoomEvent.Redaction, handleRedaction);
+    mx.on(RoomStateEvent.Events, handleEncryptionState);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
     mx.on(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
     mx.on(MatrixEventEvent.Decrypted, handleDecrypted);
@@ -440,6 +451,7 @@ export const createSyncEngine = ({
       mx.removeListener(RoomEvent.MyMembership, handleMembership);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
+      mx.removeListener(RoomStateEvent.Events, handleEncryptionState);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);

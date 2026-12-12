@@ -1,3 +1,4 @@
+import { noteAllThreadsEventRemoval, removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
 import { notifyThreadCacheChanged } from '../threadCacheChanges';
@@ -333,6 +334,7 @@ const runScrubRedactedRelationsTxn = async (
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const ledger = createLedgerTracker(roomId);
 
+    removeAllThreadsFactsForEvents(metaStore, roomId, redactedEventIds);
     redactedEventIds.forEach((eventId) => {
       const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
       metaStore.put({
@@ -1032,12 +1034,13 @@ const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise
 };
 
 type RoomDelete =
-  { keys: string[]; settle: () => void } | { eventId: string; settle: (scopes: string[]) => void };
+  { keys: string[]; ids: string[]; settle: () => void } | { eventId: string; settle: (scopes: string[]) => void };
 type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
 const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
 
 // Queue one delete batch per session on enqueueCacheWrite, with one transaction per room.
 const enqueueRoomDelete = (sessionId: string, roomId: string, entry: RoomDelete): void => {
+  noteAllThreadsEventRemoval(sessionId, roomId);
   let rooms = pendingRoomDeletes.get(sessionId);
   if (!rooms) {
     const pending = new Map<string, QueuedRoomDelete[]>();
@@ -1080,12 +1083,18 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
       if (db && live.length) {
         const scopedKeys = new Set<string>();
         const eventIds = new Set<string>();
+        const affectedIds = new Set<string>();
         for (const entry of live) {
-          if ('eventId' in entry) eventIds.add(entry.eventId);
-          else entry.keys.forEach((key) => scopedKeys.add(key));
+          if ('eventId' in entry) {
+            eventIds.add(entry.eventId);
+            affectedIds.add(entry.eventId);
+          } else {
+            entry.keys.forEach((key) => scopedKeys.add(key));
+            entry.ids.forEach((id) => affectedIds.add(id));
+          }
         }
         // eslint-disable-next-line no-await-in-loop
-        scopes = await runRoomDeleteBatchTxn(db, roomId, scopedKeys, Array.from(eventIds));
+        scopes = await runRoomDeleteBatchTxn(db, roomId, scopedKeys, Array.from(eventIds), affectedIds);
       }
     } catch {
       // Best-effort redaction cleanup: settle waiters and keep draining other rooms.
@@ -1098,10 +1107,12 @@ const runRoomDeleteBatchTxn = (
   db: IDBDatabase,
   roomId: string,
   scopedKeys: Set<string>,
-  byEventIds: string[]
+  byEventIds: string[],
+  affectedIds: ReadonlySet<string>
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
-    const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
+    const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
+    removeAllThreadsFactsForEvents(transaction.objectStore(META_STORE), roomId, affectedIds);
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
     const ledger = createLedgerTracker(roomId);
@@ -1166,7 +1177,7 @@ const deleteScopedEventsFromCache = (
 ): Promise<void> => {
   if (eventIds.length === 0) return Promise.resolve();
   const keys = eventIds.map((id) => buildEventCacheKey(roomId, scope, id));
-  return new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { keys, settle }));
+  return new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { keys, ids: eventIds, settle }));
 };
 
 export const deleteRoomEventsFromCache = (
@@ -1615,13 +1626,15 @@ const saveCacheScopes = async (
       const scrub = new Set(
         [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
       );
-      if (scrub.size)
+      if (scrub.size) {
+        noteAllThreadsEventRemoval(sessionId, roomId);
         await runScrubRedactedRelationsTxn(
           db,
           roomId,
           scrub,
           collectRedactedTombstones(liveEvidence)
         );
+      }
     }
     if (!writable()) return false;
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
