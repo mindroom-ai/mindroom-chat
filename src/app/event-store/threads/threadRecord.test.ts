@@ -125,7 +125,7 @@ describe('buildThreadRecord', () => {
         }),
         relations: { getChildEventsForEvent: () => undefined },
       }),
-    }) as unknown as ReturnType<Room['getThread']>;
+    }) as unknown as NonNullable<ReturnType<Room['getThread']>>;
 
   const makeReplies = (count: number) =>
     Array.from({ length: count }, (_, index) =>
