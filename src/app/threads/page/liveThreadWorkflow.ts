@@ -1,8 +1,14 @@
+import type { Room } from 'matrix-js-sdk';
+import { isEmojiRoom, isSpace } from '../../matrix/room';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { readIndexedThreadWorkflow } from '../cross-room/indexedThreadWorkflow';
 import type { ThreadSignals } from '../cross-room/threadSignals';
 import { threadQuietActivityTs } from '../../event-store/threads/threadWorkflow';
 import { isInSpace } from '../../matrix/state/spaceAncestors';
+
+/** Room eligibility for Live and for new personal sidebar pins, regardless of workflow status. */
+export const isLiveThreadRoom = (room: Room | null, directRoomIds: ReadonlySet<string>): boolean =>
+  !!room && !directRoomIds.has(room.roomId) && !isSpace(room) && !isEmojiRoom(room);
 
 export const matchesSidebarThreadInvolvement = (
   entry: Pick<CrossRoomThreadIndexEntry, 'key' | 'isForUser'>,

@@ -4,7 +4,6 @@ import { useMinuteClock } from '../../lib/hooks/useMinuteClock';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
-import { isEmojiRoom, isSpace } from '../../matrix/room';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
@@ -21,6 +20,7 @@ import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import {
+  isLiveThreadRoom,
   matchesSidebarThreadInvolvement,
   partitionLiveThreadWorkflow,
 } from './liveThreadWorkflow';
@@ -44,13 +44,7 @@ export function useLiveThreadWorkflow(
   const visibleRoomIds = useMemo(
     () =>
       new Set(
-        enabled
-          ? roomIds.filter((id) => {
-              if (direct.has(id)) return false;
-              const room = mx.getRoom(id);
-              return room && !isSpace(room) && !isEmojiRoom(room);
-            })
-          : []
+        enabled ? roomIds.filter((id) => isLiveThreadRoom(mx.getRoom(id), direct)) : []
       ),
     [direct, enabled, mx, roomIds]
   );

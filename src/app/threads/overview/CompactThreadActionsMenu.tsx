@@ -8,13 +8,16 @@ import {
   type RefObject,
 } from 'react';
 import type { RectCords } from 'folds';
-import { useAtom } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import { PowerLevelsContextProvider, usePowerLevels } from '../../matrix/hooks/usePowerLevels';
+import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
+import { mDirectAtom } from '../../matrix/state/mDirectList';
 import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
+import { isLiveThreadRoom } from '../page/liveThreadWorkflow';
 import { findCompactCard } from './compactCardKeys';
 import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 
@@ -38,14 +41,21 @@ function CrossRoomThreadActionsMenu(props: ThreadActionsMenuProps) {
     makeThreadSidebarPreferencesAtom(room.myUserId)
   );
   const threadKey = getCrossRoomThreadIndexKey(room.roomId, rootId);
+  const directRoomIds = useAtomValue(mDirectAtom);
+  const navigationRoomIds = useAtomValue(navigationRoomsAtom);
+  const pinned = pinnedThreadKeys.includes(threadKey);
+  // An old pin remains removable even if the room cannot appear in Live anymore.
+  const offerPin =
+    pinned || (navigationRoomIds.includes(room.roomId) && isLiveThreadRoom(room, directRoomIds));
   return (
     <PowerLevelsContextProvider value={powerLevels}>
       <LazyThreadActionsMenu
         {...props}
-        sidebarPin={{
-          pinned: pinnedThreadKeys.includes(threadKey),
-          onToggle: () => updateSidebar({ type: 'TOGGLE_PIN', threadKey }),
-        }}
+        sidebarPin={
+          offerPin
+            ? { pinned, onToggle: () => updateSidebar({ type: 'TOGGLE_PIN', threadKey }) }
+            : undefined
+        }
       />
     </PowerLevelsContextProvider>
   );
