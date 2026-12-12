@@ -1,4 +1,3 @@
-import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
 import { notifyThreadCacheChanged } from '../threadCacheChanges';
@@ -18,6 +17,9 @@ import {
 } from '../../../matrix/eventRevision';
 import { getCachedPaginationToken, mergeCachedPaginationTokens } from '../eventCacheTokenUtils';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
+import { holdEvictionOpenStamp } from './cacheEvictionProof';
+import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
+import { yieldMacrotask } from './cacheStorePages';
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -265,7 +267,8 @@ const runScrubRedactedRelationsTxn = async (
   sessionId: string,
   roomId: string,
   redactedEventIds: ReadonlySet<string>,
-  tombstones: ReadonlyMap<string, Partial<IEvent>>
+  tombstones: ReadonlyMap<string, Partial<IEvent>>,
+  current: () => boolean
 ): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(
@@ -280,9 +283,6 @@ const runScrubRedactedRelationsTxn = async (
       ],
       'readwrite'
     );
-    void invalidateCachedAttachmentReferences(transaction, roomId, redactedEventIds).catch(() =>
-      abortTransaction(transaction)
-    );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const metaStore = transaction.objectStore(META_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
@@ -290,23 +290,28 @@ const runScrubRedactedRelationsTxn = async (
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const ledger = createLedgerTracker(roomId);
 
-    removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds);
-    redactedEventIds.forEach((eventId) => {
-      const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
-      metaStore.put({
-        metaKey: buildMetaKey(roomId, scope),
-        roomId,
-        scope,
-        updatedAt: Date.now(),
-      } satisfies CachedMetaRecord);
+    const markRedactions = () => {
+      removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds);
+      void invalidateCachedAttachmentReferences(transaction, roomId, redactedEventIds).catch(() =>
+        abortTransaction(transaction)
+      );
+      redactedEventIds.forEach((eventId) => {
+        const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
+        metaStore.put({
+          metaKey: buildMetaKey(roomId, scope),
+          roomId,
+          scope,
+          updatedAt: Date.now(),
+        } satisfies CachedMetaRecord);
 
-      // A redacted summary notice must not remain a thread's cached title.
-      const summaryRequest = summaryStore
-        .index(THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX)
-        .getAllKeys(IDBKeyRange.only([roomId, eventId]));
-      summaryRequest.onsuccess = () =>
-        summaryRequest.result.forEach((cacheKey) => summaryStore.delete(cacheKey));
-    });
+        // A redacted summary notice must not remain a thread's cached title.
+        const summaryRequest = summaryStore
+          .index(THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX)
+          .getAllKeys(IDBKeyRange.only([roomId, eventId]));
+        summaryRequest.onsuccess = () =>
+          summaryRequest.result.forEach((cacheKey) => summaryStore.delete(cacheKey));
+      });
+    };
 
     const repairRawEvent = (
       rawEvent: Partial<IEvent>,
@@ -471,6 +476,11 @@ const runScrubRedactedRelationsTxn = async (
     };
 
     ledger.readBaseline(ledgerStore, eventStore, () => {
+      if (!current()) {
+        abortTransaction(transaction);
+        return;
+      }
+      markRedactions();
       const preV7Request = embeddedStore.get(PRE_V7_ROWS_KEY);
       const listedRequest = embeddedStore.get(buildRoomEmbedsListedKey(roomId));
       listedRequest.onsuccess = () => {
@@ -738,10 +748,6 @@ const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>):
 
 export const PAGE_SIZE = 32;
 const THREAD_ROOT_CURSOR_PAGE_SIZE = 8;
-export const yieldMacrotask = (): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
 
 /** Resolve events without knowing their thread. Duplicate scope copies use the
  * same revision/tombstone merge as normal persistence, never scope precedence. */
@@ -1608,7 +1614,8 @@ const saveCacheScopes = async (
           sessionId,
           roomId,
           scrub,
-          collectRedactedTombstones(liveEvidence)
+          collectRedactedTombstones(liveEvidence),
+          current
         );
       }
     }
@@ -1934,7 +1941,7 @@ const runSaveRoomAndThreadBatchTxn = (
         };
       }
     };
-    attachmentScope.schedule(transaction, () => {
+    const scheduleBatch = () => {
       loadKnownRedactedRelationEventIds(
         metaStore,
         roomId,
@@ -1959,7 +1966,20 @@ const runSaveRoomAndThreadBatchTxn = (
         },
         fail
       );
-    });
+    };
+    // A guarded eviction can revoke the lease while this transaction waits for its stores.
+    // A key read gets us into the active transaction before even the attachment epoch is put.
+    const start = metaStore.getKey(buildMetaKey(roomId, ROOM_SCOPE));
+    start.onsuccess = () => {
+      if (
+        (chunk && !hasCurrentLease(chunk)) ||
+        threadSaves.some((save) => !hasCurrentLease(save))
+      ) {
+        abortTransaction(transaction);
+        return;
+      }
+      attachmentScope.schedule(transaction, scheduleBatch);
+    };
     transaction.oncomplete = () => resolve([...changed]);
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
@@ -1984,7 +2004,7 @@ export const compactThreadEventsInCache = (
 type OpenStamp = { roomId: string; scope: string; openedTs: number; lease: CacheStoreWriteLease };
 const pendingOpenStamps = new Map<
   string,
-  { entries: Map<string, OpenStamp>; committed: Promise<void> }
+  { entries: Map<string, OpenStamp>; holds: Map<string, () => void>; committed: Promise<void> }
 >();
 
 const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp>) => {
@@ -1999,9 +2019,10 @@ const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp
     const transaction = openCacheWriteTransaction(db, META_STORE, 'note_scopes_opened');
     const metaStore = transaction.objectStore(META_STORE);
     const now = Date.now();
-    for (const [metaKey, { roomId, scope, openedTs }] of live) {
+    for (const [metaKey, { roomId, scope, openedTs, lease }] of live) {
       const getRequest = metaStore.get(metaKey);
       getRequest.onsuccess = () => {
+        if (!isCacheStoreWriteLeaseCurrent(lease)) return;
         const currentMeta = getRequest.result as CachedMetaRecord | undefined;
         metaStore.put({
           ...(currentMeta ?? { metaKey, roomId, scope }),
@@ -2021,14 +2042,21 @@ const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly st
   let pending = pendingOpenStamps.get(sessionId);
   if (!pending) {
     const entries = new Map<string, OpenStamp>();
-    const committed = enqueueCacheWrite(sessionId, () => {
+    const holds = new Map<string, () => void>();
+    const committed = enqueueCacheWrite(sessionId, async () => {
       pendingOpenStamps.delete(sessionId);
-      return drainOpenStamps(sessionId, entries);
+      try {
+        await drainOpenStamps(sessionId, entries);
+      } finally {
+        holds.forEach((release) => release());
+      }
     });
-    pending = { entries, committed };
+    pending = { entries, holds, committed };
     pendingOpenStamps.set(sessionId, pending);
   }
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  if (!pending.holds.has(roomId))
+    pending.holds.set(roomId, holdEvictionOpenStamp(sessionId, roomId));
   const openedTs = Date.now();
   for (const scope of scopes) {
     const key = buildMetaKey(roomId, scope);

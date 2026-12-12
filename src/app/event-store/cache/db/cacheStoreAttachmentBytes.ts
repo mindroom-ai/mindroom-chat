@@ -1,7 +1,10 @@
-import { openCacheStore } from './cacheStoreDb';
+import { randomUuid } from '../../../lib/randomUuid';
+import { getAttachmentRevision } from './cacheEvictionProof';
+import { requestResult, scanIndexKeyPages, transactionComplete } from './cacheStorePages';
 import {
   ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
   ATTACHMENTS_STORE,
+  ATTACHMENT_BYTES_STAMP_KEY,
   ATTACHMENT_BYTES_SUMMARY_KEY,
   ROOM_LEDGER_STORE,
   type CachedAttachmentBytesSummaryRecord,
@@ -12,8 +15,7 @@ type TxnSummaryState = {
   byteDelta: number;
   countDelta: number;
   deletedKeys: Set<string>;
-  // undefined = summary read in flight; null = absent or invalidated on quota failure.
-  base: CachedAttachmentBytesSummaryRecord | null | undefined;
+  base?: CachedAttachmentBytesSummaryRecord;
 };
 
 const summaryStateByTransaction = new WeakMap<IDBTransaction, TxnSummaryState>();
@@ -42,9 +44,9 @@ const resolveSummaryBytes = (summary: unknown, indexCount: number): number | und
   return isValidSummary(summary) && summary.count === indexCount ? summary.totalBytes : undefined;
 };
 
-const tryDeleteSummary = (blobs: IDBObjectStore): void => {
+const tryDelete = (blobs: IDBObjectStore, key: string): void => {
   try {
-    const req = blobs.delete(ATTACHMENT_BYTES_SUMMARY_KEY);
+    const req = blobs.delete(key);
     req.onerror = (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -54,25 +56,15 @@ const tryDeleteSummary = (blobs: IDBObjectStore): void => {
   }
 };
 
-/**
- * Persists the derived summary record without letting a QuotaExceededError abort the
- * enclosing write or deletion transaction; on quota failure it drops any stale summary.
- */
-const putSummaryQuotaSafe = (
+/** Drop stale accounting metadata if persisting it would abort the enclosing write. */
+const putQuotaSafe = <T extends { mxcUri: string }>(
   blobs: IDBObjectStore,
-  totalBytes: number,
-  count: number,
+  record: T,
   onQuotaError?: () => void
-): CachedAttachmentBytesSummaryRecord | null => {
-  const safeCount = Math.max(0, Math.trunc(count));
-  const record: CachedAttachmentBytesSummaryRecord = {
-    mxcUri: ATTACHMENT_BYTES_SUMMARY_KEY,
-    totalBytes: safeCount === 0 ? 0 : Math.max(0, totalBytes),
-    count: safeCount,
-  };
+): void => {
   const handleQuota = () => {
     onQuotaError?.();
-    tryDeleteSummary(blobs);
+    tryDelete(blobs, record.mxcUri);
   };
   try {
     const request = blobs.put(record);
@@ -82,30 +74,49 @@ const putSummaryQuotaSafe = (
       event.stopPropagation();
       handleQuota();
     };
-    return record;
   } catch (error) {
     if (!isQuotaExceededError(error)) throw error;
     handleQuota();
-    return null;
   }
 };
 
-/** Writes the exact attachment byte/count summary inside an active readwrite transaction. */
-export const writeAttachmentBytesSummary = (
+export const writeAttachmentBytesStamp = (blobs: IDBObjectStore): void => {
+  putQuotaSafe(blobs, { mxcUri: ATTACHMENT_BYTES_STAMP_KEY, stamp: randomUuid() });
+};
+
+const getStamp = (value: unknown): string | undefined => {
+  const stamp = (value as { stamp?: unknown } | undefined)?.stamp;
+  return typeof stamp === 'string' ? stamp : undefined;
+};
+
+export const readAttachmentBytesStamp = (blobs: IDBObjectStore): Promise<string | undefined> =>
+  requestResult<unknown>(blobs.get(ATTACHMENT_BYTES_STAMP_KEY)).then(getStamp);
+
+const putSummaryQuotaSafe = (
   blobs: IDBObjectStore,
   totalBytes: number,
-  count: number
+  count: number,
+  onQuotaError?: () => void
 ): void => {
-  const state: TxnSummaryState = {
-    byteDelta: 0,
-    countDelta: 0,
-    deletedKeys: new Set(),
-    base: null,
+  const safeCount = Math.max(0, Math.trunc(count));
+  const record: CachedAttachmentBytesSummaryRecord = {
+    mxcUri: ATTACHMENT_BYTES_SUMMARY_KEY,
+    totalBytes: safeCount === 0 ? 0 : Math.max(0, totalBytes),
+    count: safeCount,
   };
-  summaryStateByTransaction.set(blobs.transaction, state);
-  state.base = putSummaryQuotaSafe(blobs, totalBytes, count, () => {
-    state.base = null;
-  });
+  putQuotaSafe(blobs, record, onQuotaError);
+};
+
+const writeAdjustedSummary = (blobs: IDBObjectStore, state: TxnSummaryState): void => {
+  if (!state.base) return;
+  putSummaryQuotaSafe(
+    blobs,
+    state.base.totalBytes + state.byteDelta,
+    state.base.count + state.countDelta,
+    () => {
+      delete state.base;
+    }
+  );
 };
 
 /**
@@ -121,135 +132,100 @@ export const adjustAttachmentBytesSummary = (
 ): void => {
   if (byteDelta === 0 && countDelta === 0) return;
   const existing = summaryStateByTransaction.get(blobs.transaction);
-  if (deletedKey !== undefined && existing?.deletedKeys.has(deletedKey)) return;
   if (existing) {
+    if (deletedKey !== undefined && existing.deletedKeys.has(deletedKey)) return;
     if (deletedKey !== undefined) existing.deletedKeys.add(deletedKey);
     existing.byteDelta += byteDelta;
     existing.countDelta += countDelta;
-    if (existing.base) {
-      putSummaryQuotaSafe(
-        blobs,
-        existing.base.totalBytes + existing.byteDelta,
-        existing.base.count + existing.countDelta,
-        () => {
-          existing.base = null;
-        }
-      );
-    }
+    writeAdjustedSummary(blobs, existing);
     return;
   }
+  // A second connection must see size/count changes even if there's no summary yet.
+  writeAttachmentBytesStamp(blobs);
   const state: TxnSummaryState = {
     byteDelta,
     countDelta,
     deletedKeys: deletedKey !== undefined ? new Set([deletedKey]) : new Set(),
-    base: undefined,
   };
   summaryStateByTransaction.set(blobs.transaction, state);
   const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
   summaryRequest.onsuccess = () => {
     const summary: unknown = summaryRequest.result;
-    if (!isValidSummary(summary)) {
-      state.base = null;
-      return;
-    }
+    if (!isValidSummary(summary)) return;
     state.base = summary;
-    putSummaryQuotaSafe(
-      blobs,
-      summary.totalBytes + state.byteDelta,
-      summary.count + state.countDelta,
-      () => {
-        state.base = null;
-      }
-    );
+    writeAdjustedSummary(blobs, state);
   };
 };
 
-const sumLedgerBytes = (rows: readonly CachedRoomLedgerRecord[]): number =>
-  rows.reduce((sum, row) => sum + row.approxBytes, 0);
+export const readTotalBytesInTxn = async (ledgerStore: IDBObjectStore, blobs: IDBObjectStore) => {
+  const [ledgerRows, summary, indexCount] = await Promise.all([
+    requestResult<CachedRoomLedgerRecord[]>(ledgerStore.getAll()),
+    requestResult<unknown>(blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY)),
+    requestResult(blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count()),
+  ]);
+  return {
+    ledgerRows,
+    ledgerBytes: ledgerRows.reduce((sum, row) => sum + row.approxBytes, 0),
+    attachmentBytes: resolveSummaryBytes(summary, indexCount),
+  };
+};
 
-const scanAttachmentsReadonly = (db: IDBDatabase): Promise<number> =>
-  new Promise<number>((resolve, reject) => {
-    const transaction = db.transaction(ATTACHMENTS_STORE, 'readonly');
-    const cursorRequest = transaction
-      .objectStore(ATTACHMENTS_STORE)
-      .index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX)
-      .openKeyCursor();
-    let totalBytes = 0;
-    cursorRequest.onsuccess = () => {
-      const cursor = cursorRequest.result;
-      if (!cursor) return;
-      totalBytes += (cursor.key as [number, number])[1];
-      cursor.continue();
-    };
-    transaction.oncomplete = () => resolve(totalBytes);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
+type AttachmentTotals = { totalBytes: number; count: number };
 
-const seedAttachmentBytesSummary = (db: IDBDatabase): Promise<number> =>
-  new Promise<number>((resolve, reject) => {
-    const transaction = db.transaction(ATTACHMENTS_STORE, 'readwrite');
-    const blobs = transaction.objectStore(ATTACHMENTS_STORE);
-    const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
-    const countRequest = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
-    let totalBytes = 0;
-    let scanned = false;
-    let remaining = 2;
-    const fail = (error: unknown) => {
-      try {
-        transaction.abort();
-      } catch {
-        /* Already completed or aborted. */
-      }
-      reject(error);
-    };
-    const onCheckReady = () => {
-      remaining -= 1;
-      if (remaining > 0) return;
-      try {
-        const indexCount = countRequest.result;
-        const resolved = resolveSummaryBytes(summaryRequest.result as unknown, indexCount);
-        if (resolved !== undefined) {
-          totalBytes = resolved;
-          scanned = true;
-          if (indexCount === 0) writeAttachmentBytesSummary(blobs, 0, 0);
-          return;
-        }
-        const cursorRequest = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).openKeyCursor();
-        let count = 0;
-        cursorRequest.onsuccess = () => {
-          try {
-            const cursor = cursorRequest.result;
-            if (!cursor) {
-              scanned = true;
-              writeAttachmentBytesSummary(blobs, totalBytes, count);
-              return;
-            }
-            totalBytes += (cursor.key as [number, number])[1];
-            count += 1;
-            cursor.continue();
-          } catch (error) {
-            fail(error);
-          }
-        };
-      } catch (error) {
-        fail(error);
+/** A paged scan is advisory: never persist it over a concurrent attachment write. */
+export const repairAttachmentBytesSummary = async (
+  db: IDBDatabase,
+  { totalBytes, count }: AttachmentTotals,
+  revision: number | undefined,
+  scannedStamp: string | undefined
+): Promise<void> => {
+  if (revision === undefined || getAttachmentRevision(db) !== revision) return;
+  try {
+    const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
+    const blobs = txn.objectStore(ATTACHMENTS_STORE);
+    const summary = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
+    const stamp = blobs.get(ATTACHMENT_BYTES_STAMP_KEY);
+    const actualCount = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
+    actualCount.onsuccess = () => {
+      if (getAttachmentRevision(db) !== revision || actualCount.result !== count) return;
+      const currentStamp = getStamp(stamp.result);
+      if (currentStamp !== scannedStamp) return;
+      if (scannedStamp === undefined) {
+        // A quota failure may have dropped the stamp. Re-establish it, but don't trust
+        // a scan with no witness: another tab could have written while it was absent.
+        writeAttachmentBytesStamp(blobs);
+      } else if (
+        !isValidSummary(summary.result) ||
+        summary.result.totalBytes !== totalBytes ||
+        summary.result.count !== count
+      ) {
+        putSummaryQuotaSafe(blobs, totalBytes, count);
       }
     };
-    summaryRequest.onsuccess = onCheckReady;
-    countRequest.onsuccess = onCheckReady;
-    transaction.oncomplete = () => resolve(totalBytes);
-    const onFailure = () => {
-      // Cursor finished and only persisting the summary hit quota: return the scanned total.
-      if (scanned && isQuotaExceededError(transaction.error)) {
-        resolve(totalBytes);
-        return;
-      }
-      reject(transaction.error);
-    };
-    transaction.onerror = onFailure;
-    transaction.onabort = onFailure;
-  });
+    await transactionComplete(txn);
+  } catch (error) {
+    // The caller can still use the scanned total if a full disk prevents persisting it.
+    if (!isQuotaExceededError(error)) throw error;
+  }
+};
+
+const seedAttachmentBytesSummary = async (db: IDBDatabase): Promise<number> => {
+  const revision = getAttachmentRevision(db);
+  const totals: AttachmentTotals = { totalBytes: 0, count: 0 };
+  let stamp: string | undefined;
+  await scanIndexKeyPages(
+    db,
+    [ATTACHMENTS_STORE],
+    ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
+    async (txn, page) => {
+      if (!totals.count) stamp = await readAttachmentBytesStamp(txn.objectStore(ATTACHMENTS_STORE));
+      totals.count += page.length;
+      for (const { key } of page) totals.totalBytes += (key as [number, number])[1];
+    }
+  );
+  await repairAttachmentBytesSummary(db, totals, revision, stamp);
+  return totals.totalBytes;
+};
 
 export type CachedByteBreakdown = {
   textBytes: number;
@@ -259,35 +235,17 @@ export type CachedByteBreakdown = {
 
 /**
  * Reads cached text and attachment bytes without scanning `attachments` when the
- * persisted summary matches the index count. Unseeded databases run one atomic seed scan
- * on `attachments` only (leaving `room_ledger` unlocked); if persisting the summary hits
- * quota after scanning, the already-computed total is returned without a second walk.
+ * persisted summary matches the index count. Unseeded databases scan keys in short readonly
+ * transactions on `attachments` only. Summary persistence is best effort under quota pressure.
  */
 const readCachedBytes = async (db: IDBDatabase) => {
-  const { ledgerRows, attachmentBytes } = await new Promise<{
-    ledgerRows: CachedRoomLedgerRecord[];
-    attachmentBytes: number | undefined;
-  }>((resolve, reject) => {
-    const transaction = db.transaction([ATTACHMENTS_STORE, ROOM_LEDGER_STORE], 'readonly');
-    const ledgerRequest = transaction.objectStore(ROOM_LEDGER_STORE).getAll();
-    const blobs = transaction.objectStore(ATTACHMENTS_STORE);
-    const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
-    const countRequest = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
-    transaction.oncomplete = () =>
-      resolve({
-        ledgerRows: ledgerRequest.result as CachedRoomLedgerRecord[],
-        attachmentBytes: resolveSummaryBytes(summaryRequest.result as unknown, countRequest.result),
-      });
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-  const mediaBytes =
-    attachmentBytes ??
-    (await seedAttachmentBytesSummary(db).catch((error: unknown) => {
-      if (isQuotaExceededError(error)) return scanAttachmentsReadonly(db);
-      throw error;
-    }));
-  return { ledgerRows, textBytes: sumLedgerBytes(ledgerRows), mediaBytes };
+  const txn = db.transaction([ATTACHMENTS_STORE, ROOM_LEDGER_STORE], 'readonly');
+  const [, { ledgerRows, ledgerBytes, attachmentBytes }] = await Promise.all([
+    transactionComplete(txn),
+    readTotalBytesInTxn(txn.objectStore(ROOM_LEDGER_STORE), txn.objectStore(ATTACHMENTS_STORE)),
+  ]);
+  const mediaBytes = attachmentBytes ?? (await seedAttachmentBytesSummary(db));
+  return { ledgerRows, textBytes: ledgerBytes, mediaBytes };
 };
 
 export const readCachedByteBreakdown = async (db: IDBDatabase): Promise<CachedByteBreakdown> => {
@@ -300,16 +258,4 @@ export const readCachedByteBreakdown = async (db: IDBDatabase): Promise<CachedBy
 export const readTotalCachedBytes = async (db: IDBDatabase): Promise<number> => {
   const { textBytes, mediaBytes } = await readCachedBytes(db);
   return textBytes + mediaBytes;
-};
-
-export const readSessionCachedByteBreakdown = async (
-  sessionId: string
-): Promise<CachedByteBreakdown | null> => {
-  const db = await openCacheStore(sessionId);
-  return db ? readCachedByteBreakdown(db) : null;
-};
-
-export const readSessionTotalCachedBytes = async (sessionId: string): Promise<number> => {
-  const db = await openCacheStore(sessionId);
-  return db ? readTotalCachedBytes(db) : 0;
 };

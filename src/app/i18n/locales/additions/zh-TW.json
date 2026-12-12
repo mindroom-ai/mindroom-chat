@@ -160,6 +160,7 @@
       "next": "更多連結預覽"
     },
     "emojiBoard": {
+      "frequentlyUsed": "常用表情符號",
       "addCustomEmojiName": "名稱",
       "cancel": "取消",
       "skinTone": "膚色",
@@ -251,6 +252,13 @@
       "escaped": "HTML 預覽嘗試離開沙箱，已停止。"
     },
     "attachmentViewer": {
+      "attachments": "附件",
+      "dock": "在側邊面板中開啟",
+      "popOut": "在對話框中開啟",
+      "closeTab": "關閉 {{name}}",
+      "closeAll": "關閉所有附件",
+      "resize": "調整附件面板大小",
+      "retryLoad": "重新載入",
       "viewMode": "檢視模式",
       "rendered": "格式化",
       "raw": "原文",
@@ -510,6 +518,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "設定檔",
+      "manage": "設定檔…",
+      "close": "關閉",
+      "description": "每個設定檔都是獨立的 MindRoom 應用程式執行個體，並有自己的圖示（顯示於 macOS 的 Dock）和帳號。若要在同一設定檔中切換登入，請使用「帳號」。",
+      "current": "此設定檔",
+      "open": "開啟",
+      "edit": "編輯",
+      "name": "設定檔名稱",
+      "icon": "應用程式圖示",
+      "chooseImage": "選擇圖片…",
+      "openOnLaunch": "啟動時開啟",
+      "delete": "刪除",
+      "cancel": "取消",
+      "save": "儲存",
+      "create": "新增設定檔",
+      "confirmDelete": "要從這部裝置刪除 {{name}} 及其本機帳號和資料嗎？",
+      "running": "請先關閉此設定檔再刪除。",
+      "invalidImage": "請選擇不超過 10 MB 且每邊為 64 至 8192 像素的 PNG 或 JPEG。",
+      "error": "無法完成設定檔操作，請再試一次。",
+      "presets": {
+        "teal": "藍綠",
+        "cobalt": "鈷藍",
+        "emerald": "祖母綠",
+        "violet": "紫色",
+        "crimson": "深紅",
+        "graphite": "石墨灰"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -1106,6 +1143,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "配對這台 Mac 會將它加入現有配對清單。其他電腦將保持連線。",
+        "changedRetry": "配對已變更。請查看已配對的電腦清單，然後再試一次。",
+        "cleanupUnconfirmed": "此 Mac 的存取權限已撤銷，但代理程式尚未確認已將它從配對清單中移除。",
+        "empty": "清單中沒有已配對的電腦。",
+        "forget": "忘記",
+        "forgetHint": "忘記電腦會將它從此代理的配對清單中移除，不會變更該電腦的設定。",
+        "invalidName": "請只使用可列印字元（最多 128 個）。名稱不能以「pair:」開頭。",
+        "loadFailed": "無法載入已配對的電腦。",
+        "missingThisMac": "這部 Mac 已不再與此代理程式配對。重新配對或中斷連線會移除此過時項目，讓你可以重新連線。",
+        "missingThisMacLastController": "這部 Mac 已不再與此代理程式配對。重新配對或中斷連線會移除此過時項目，並清除這部 Mac 上儲存的本機設定。",
+        "name": "電腦名稱",
+        "noResponse": "代理程式未回覆有關已配對電腦的請求。",
+        "pairAnother": "配對另一台 Mac",
+        "pairAgain": "重新配對這部 Mac",
+        "rename": "重新命名",
+        "thisMac": "這台 Mac",
+        "title": "已配對的電腦"
+      },
       "actions": {
         "allowFullAccess": "允許完整存取",
         "cancel": "取消",

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef, type ReactNode } from 'react';
+import { createRef, type ComponentProps, type ReactNode } from 'react';
 import {
   EventStatus,
   MatrixEvent,
@@ -7,6 +7,7 @@ import {
   RoomState,
   type Room,
   type EventTimelineSet,
+  type Relations,
 } from 'matrix-js-sdk';
 import type {
   CryptoBackend,
@@ -360,6 +361,19 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
   expect(text.findAllByProps(play)).toHaveLength(0);
 });
 
+it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
+  'always expands a %s card so the poll options and controls are not clipped',
+  async (type) => {
+    const { CollapsibleMessage } = await import('../CollapsibleMessage');
+    const poll = makeEvent('$poll-start', {
+      type,
+      threadRootId: '$thread',
+    }) as unknown as MatrixEvent;
+    const { renderer } = await mountFeature([rowFor(poll)], '$thread');
+    expect(renderer.root.findByType(CollapsibleMessage).props.collapseMode).toBe('always-expanded');
+  }
+);
+
 it.each([
   {
     name: 'a ThreadSummaryCard',
@@ -429,6 +443,143 @@ it.each([
   if (mode === 'always-expanded') {
     const { ThreadSummaryCard } = await import('../../messages/thread-summary/ThreadSummaryCard');
     expect(fold.findAllByType(ThreadSummaryCard)).toHaveLength(1);
+  }
+});
+
+it('records only successful emoji additions from the message and chip handlers', async () => {
+  const { Message } = await import('../../messages/Message');
+  const { Reactions } = await import('../../messages/reactions/Reactions');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const relations = {} as Relations;
+  const { renderer } = await mountFeature([
+    {
+      ...rowFor(makeEvent('$message') as unknown as MatrixEvent),
+      timelineSet: {
+        relations: { getChildEventsForEvent: () => relations },
+      } as unknown as EventTimelineSet,
+    },
+  ]);
+  try {
+    const message = renderer.root.findByType(Message);
+    const toggle = message.props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    const chip = message.props.reactions.props.children[0].props.onReactionToggle as ComponentProps<
+      typeof Reactions
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('👍️');
+      await chip('$message', 'mxc://example.org/parrot', 'parrot', relations);
+      await chip('$message', 'free text', undefined, relations);
+      await chip('$message', '🛑', undefined, relations, true);
+      toggle?.('😂', undefined, false); // Even text that happens to be an emoji stays unrecorded.
+      send.mockResolvedValueOnce('removed');
+      toggle?.('❤️');
+      send.mockRejectedValueOnce(new Error('forbidden'));
+      toggle?.('🎉');
+    });
+    expect(send).toHaveBeenCalledTimes(7);
+    expect(record.mock.calls).toEqual([
+      [matrixClientMock, '👍️'],
+      [matrixClientMock, 'mxc://example.org/parrot'],
+    ]);
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
+  }
+});
+
+it.each([
+  { name: 'a live reply', status: 'streaming', recorded: false },
+  { name: 'a finished reply', status: 'completed', recorded: true },
+  { name: 'an ordinary message', status: undefined, recorded: true },
+])(
+  'records a picked 🛑 as an emoji only if it is not a Stop on $name',
+  async ({ status, recorded }) => {
+    const { Message } = await import('../../messages/Message');
+    const emoji = await import('../../emoji/recent-emoji-list');
+    const { loadEmojiData } = await import('../../emoji/emojiData');
+    await loadEmojiData();
+    const transport = await import('../../messages/reactions/reactionToggle');
+    const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+    const content = {
+      msgtype: 'm.text',
+      body: 'A reply',
+      ...(status && { 'io.mindroom.stream_status': status }),
+    };
+    const event = makeEvent('$reply', {
+      ...(status && { sender: '@mindroom_helper:example.org' }),
+      content,
+    }) as unknown as MatrixEvent;
+    const send = vi.spyOn(transport, 'toggleReaction').mockImplementation(() => {
+      // The Stop can finish the reply before the reaction send is acknowledged.
+      if (status === 'streaming') content['io.mindroom.stream_status'] = 'completed';
+      return Promise.resolve('added');
+    });
+    const { renderer } = await mountFeature([rowFor(event)]);
+    try {
+      const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+        typeof Message
+      >['onReactionToggle'];
+      await act(async () => toggle?.('🛑'));
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        matrixClientMock,
+        expect.objectContaining({ targetEventId: '$reply', key: '🛑', resend: false })
+      );
+      expect(record.mock.calls).toEqual(recorded ? [[matrixClientMock, '🛑']] : []);
+    } finally {
+      send.mockRestore();
+      record.mockRestore();
+      act(() => renderer.unmount());
+    }
+  }
+);
+
+it('sends question options from the reaction picker without recording them as emoji usage', async () => {
+  const { Message } = await import('../../messages/Message');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const question = makeEvent('$question', {
+    sender: '@mindroom_helper:example.org',
+    content: {
+      msgtype: 'm.text',
+      body: 'Which city?',
+      'io.mindroom.interactive': {
+        question_text: 'Which city?',
+        options: { '✅': 'Lisbon', '1': 'Lisbon' },
+      },
+    },
+  }) as unknown as MatrixEvent;
+  const { renderer } = await mountFeature([rowFor(question)]);
+  try {
+    const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('✅');
+      toggle?.('👍');
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(
+      1,
+      matrixClientMock,
+      expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
+    );
+    expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
   }
 });
 

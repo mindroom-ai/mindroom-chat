@@ -31,3 +31,31 @@ it.each([
 ] as const)('classifies Matrix HTTP route %s (%s) as %s', (path, method, allowed) => {
   expect(isMatrixHttpRoute(path, method)).toBe(allowed);
 });
+
+it.each([
+  ['', 'GET', true],
+  ['/status', 'GET', true],
+  ['/resolve', 'GET', true],
+  ['/folders', 'POST', true],
+  ['/entries', 'POST', true],
+  ['/entries/entry-id', 'DELETE', true],
+  ['/entries/entry-id', 'GET', true],
+  ['/entries/entry-id', 'PATCH', true],
+  ['/entries/entry-id/content', 'GET', true],
+  ['/entries/entry-id/content', 'PUT', true],
+  ['/entries/entry-id/versions', 'GET', true],
+  ['/entries/entry-id/versions/1/restore', 'POST', true],
+  ['/trash', 'GET', true],
+  ['/trash/entry-id', 'DELETE', true],
+  ['/trash/entry-id/restore', 'POST', true],
+  ['/upload', 'POST', false],
+  ['/entries/entry-id/upload', 'PUT', false],
+  ['/entries/entry-id/raw-ticket', 'POST', false],
+  ['/entries/entry-id/raw', 'GET', false],
+  ['/entries/entry-id/raw', 'HEAD', false],
+  ['/', 'GET', false],
+  ['/entries/entry-id/versions/1', 'GET', false],
+  ['', 'OPTIONS', false],
+] as const)('classifies Room Files route /files%s (%s) as %s', (suffix, method, allowed) => {
+  expect(isMatrixHttpRoute(`/api/rooms/!room:example.test/files${suffix}`, method)).toBe(allowed);
+});

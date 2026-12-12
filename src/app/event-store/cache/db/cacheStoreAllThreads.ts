@@ -510,7 +510,13 @@ const write = async (
       if (!current()) return;
       const row = { roomId, scope: SCOPE, metaKey, updatedAt: Date.now(), allThreads };
       if (allThreads.facts?.length === 0) store.delete(metaKey);
-      else store.put(row satisfies CachedMetaRecord);
+      // Facts are eviction candidates even without events or attachments. The zero stamp
+      // lists them in the room-open index without making the room look recently opened.
+      else
+        store.put({
+          ...row,
+          lastOpenedTs: allThreads.facts ? 0 : undefined,
+        } satisfies CachedMetaRecord);
       saved = true;
     };
     if ('scrollTop' in value) put({ v: 2, location: normalizeLocation(value) });

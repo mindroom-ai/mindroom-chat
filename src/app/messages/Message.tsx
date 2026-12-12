@@ -47,6 +47,7 @@ import { describeRoomStateChange, RoomStateSentence } from './roomStateChange';
 import { Time } from './Time';
 import type { ReplyTiming } from './replyTiming';
 import { LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
+import { today } from '../lib/time';
 import {
   AvatarBase,
   BubbleLayout,
@@ -93,6 +94,7 @@ import { MessageToolbarCopyButton, resolveMessageCopyTexts } from './MessageTool
 import {
   MessageAllReactionItem,
   MessageQuickReactions,
+  MessageToolbarQuickReactions,
   type ReactionHandler,
 } from './reactions/MessageReactionActions';
 import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspectionActions';
@@ -1167,11 +1169,9 @@ export function Message({
       dismissMenu();
       controls?.openDetails();
     };
-    // Sender name and timestamp sit together at the start of the header row, freeing the end side
-    // for the hover toolbar pill.
     const header = (
       <Box
-        className={css.SenderLine}
+        className={classNames(css.SenderLine, reading && css.ReadingSenderLine)}
         data-message-sender-line=""
         gap="200"
         justifyContent="Start"
@@ -1190,16 +1190,14 @@ export function Message({
         </Username>
         {reading && modelBadge}
         <Box
-          className={classNames(
-            controls && aiRunDetailsTarget,
-            reading && (modelBadge || replyTiming) && css.ReadingTime
-          )}
+          className={classNames(controls && aiRunDetailsTarget, reading && css.ReadingTime)}
           shrink="No"
           alignItems="Center"
         >
           <Time
             ts={mEvent.getTs()}
             compact={compactLayout}
+            stacked={reading}
             timing={replyTiming}
             hour24Clock={hour24Clock}
             dateFormatString={dateFormatString}
@@ -1267,7 +1265,7 @@ export function Message({
             flexDirection: 'column',
           }}
         >
-          {reading && !showHeader && (
+          {reading && (!showHeader || !today(mEvent.getTs())) && (
             <Time
               ts={mEvent.getTs()}
               hour24Clock={hour24Clock}
@@ -1328,6 +1326,7 @@ export function Message({
             maxHeight={popOutMaxHeight(emojiAnchor, emojiSide)}
             requestClose={() => setEmojiAnchor(undefined)}
             returnFocusOnDeactivate
+            recordUsage={false}
             onEmojiSelect={(unicode, shortcode) => {
               onReactionToggle(unicode, shortcode);
               setEmojiAnchor(undefined);
@@ -1337,7 +1336,7 @@ export function Message({
               setEmojiAnchor(undefined);
             }}
             onTextReaction={(text) => {
-              onReactionToggle(text);
+              onReactionToggle(text, undefined, false);
               setEmojiAnchor(undefined);
             }}
           />
@@ -1376,18 +1375,27 @@ export function Message({
                 <span aria-hidden="true" className={css.MessageToolbarSeparator} />
               </>
             )}
-            {controls && (
-              <>
-                <ToolbarAction
-                  label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
-                  icon={RunStatsIcon}
-                  expanded={controls.open}
-                  hasPopup="dialog"
-                  buttonClassName={css.MessageToolbarRunStatsButton}
-                  onClick={openAiRun}
+            {canSendReaction &&
+              confirmed &&
+              onReactionToggle &&
+              toolbarVisible &&
+              canHover() &&
+              !isCoarsePointer() && (
+                <MessageToolbarQuickReactions
+                  rowRef={baseRef}
+                  imagePackRooms={imagePackRooms}
+                  relations={relations}
+                  onReaction={onReactionToggle}
+                  trailingSeparator
                 />
-                <span aria-hidden="true" className={css.MessageToolbarSeparator} />
-              </>
+              )}
+            {canSendReaction && confirmed && onReactionToggle && (
+              <ToolbarAction
+                label={t('mindroomUi.messages.mindroomMessage.addReaction')}
+                icon={Icons.SmilePlus}
+                pressed={!!emojiAnchor}
+                onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
+              />
             )}
             {canCopyText && (
               <MessageToolbarCopyButton
@@ -1395,14 +1403,6 @@ export function Message({
                 originalContent={mEvent.getContent<Record<string, unknown>>()}
                 longTextSource={longTextSource}
                 toolRows={toolRows}
-              />
-            )}
-            {canSendReaction && confirmed && onReactionToggle && (
-              <ToolbarAction
-                label={t('mindroomUi.messages.mindroomMessage.addReaction')}
-                icon={Icons.SmilePlus}
-                pressed={!!emojiAnchor}
-                onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
               />
             )}
             {confirmed && onReplyClick && (
@@ -1426,6 +1426,16 @@ export function Message({
                 label={t('mindroomUi.messages.mindroomMessage.editMessage')}
                 icon={Icons.Pencil}
                 onClick={startEdit}
+              />
+            )}
+            {controls && (
+              <ToolbarAction
+                label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
+                icon={RunStatsIcon}
+                expanded={controls.open}
+                hasPopup="dialog"
+                buttonClassName={css.MessageToolbarRunStatsButton}
+                onClick={openAiRun}
               />
             )}
             <ToolbarAction

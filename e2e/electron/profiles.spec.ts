@@ -1,0 +1,296 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { expect, test, type ElectronApplication, type Locator } from '@playwright/test';
+import { atomicWrite, createProfileRegistry } from '../../electron/main/profiles';
+import {
+  assertNoUnexpectedViolations,
+  launchDesktop,
+  type DesktopSession,
+} from '../helpers/electronApp';
+
+const title = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getTitle());
+const badgeCount = (electron: ElectronApplication) =>
+  electron.evaluate(({ app }) => app.getBadgeCount());
+// Electron exposes setters but no getter, so record the native image passed on live refresh.
+const watchIcon = (app: ElectronApplication) =>
+  app.evaluate(({ app, BrowserWindow }) => {
+    const target = app.dock ?? BrowserWindow.getAllWindows()[0];
+    if (!target) throw new Error('Missing native icon target');
+    const apply = target.setIcon.bind(target);
+    target.setIcon = (image: Electron.NativeImage | string) => {
+      if (typeof image !== 'string')
+        Object.assign(globalThis, { profileIcon: image.resize({ width: 32 }).toDataURL() });
+      apply(image);
+    };
+  });
+const iconApplied = (app: ElectronApplication) =>
+  app.evaluate(() => (globalThis as { profileIcon?: string }).profileIcon);
+const profileMenu = (app: ElectronApplication) =>
+  app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()
+      ?.items[0]?.submenu?.items.find((item) => item.label === 'Profiles')
+      ?.submenu?.items.map(({ label, checked }) => ({ label, checked }))
+  );
+const manage = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow, Menu }) => {
+    if (process.platform === 'darwin') BrowserWindow.getAllWindows()[0]?.hide();
+    const submenu = Menu.getApplicationMenu()?.items[0]?.submenu?.items.find(
+      (item) => item.label === 'Profiles'
+    )?.submenu;
+    submenu?.items.find((item) => item.label === 'Manage Profiles…')?.click();
+    return BrowserWindow.getAllWindows()[0]?.isVisible();
+  });
+
+async function confirmDelete(dialog: Locator, name: string): Promise<void> {
+  await dialog.getByRole('button', { name: 'Edit' }).nth(1).click();
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(
+    dialog.getByText(`Delete ${name} and its local accounts and data from this device?`)
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+}
+
+test.afterEach(assertNoUnexpectedViolations);
+
+test('desktop profiles isolate instances and live-sync independent native identities', async () => {
+  test.setTimeout(90_000);
+  // Chromium's Unix singleton socket should use short paths on macOS.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-profiles-'));
+  const registry = createProfileRegistry(root);
+  let primary: DesktopSession | undefined;
+  let secondary: DesktopSession | undefined;
+  try {
+    primary = await launchDesktop({ userData: root, offline: true });
+    const { app: primaryApp, page: primaryPage } = primary;
+    await expect(primary.page.locator('input[name="serverInput"]')).toBeVisible();
+    expect(fs.existsSync(path.join(root, 'profiles'))).toBe(false);
+    expect(await manage(primary.app)).toBe(true);
+    const primaryDialog = primary.page.getByRole('dialog', { name: 'Profiles' });
+    await primaryDialog.getByRole('button', { name: 'New profile' }).click();
+    await primaryDialog.getByRole('textbox', { name: 'Profile name' }).fill('Work');
+    await primaryDialog.getByRole('radio', { name: 'Cobalt' }).check();
+    for (const image of await primaryDialog.getByRole('radiogroup').locator('img').all()) {
+      expect(
+        await image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 128)
+      ).toBe(true);
+    }
+    await primaryDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(primaryDialog.getByText('Work', { exact: true })).toBeVisible();
+    const work = await primary.page.evaluate(async () => {
+      const res = await window.mindroomDesktop?.profiles?.list();
+      if (!res?.ok) throw new Error('Could not list profiles');
+      const record = res.value.profiles.find(({ name }) => name === 'Work');
+      if (!record) throw new Error('Missing Work profile');
+      localStorage.setItem('profile-isolation', 'primary');
+      return record;
+    });
+    await primary.page.evaluate(() => window.mindroomDesktop?.setBadge(7));
+    await expect.poll(() => badgeCount(primaryApp)).toBe(7);
+    secondary = await launchDesktop({ userData: root, profile: work.id, offline: true });
+    const { app: secondaryApp, page: secondaryPage } = secondary;
+    await expect(secondaryPage.locator('input[name="serverInput"]')).toBeVisible();
+    expect(secondaryApp.process().pid).not.toBe(primaryApp.process().pid);
+    const dataPaths = (app: ElectronApplication) =>
+      app.evaluate(({ app }) => [app.getPath('userData'), app.getPath('sessionData')]);
+    expect((await dataPaths(primaryApp))[0]).toBe(root);
+    expect(await dataPaths(secondaryApp)).toEqual(
+      Array<string>(2).fill(path.join(root, 'profiles', work.id))
+    );
+    expect(
+      await secondaryPage.evaluate(() => {
+        const bridge = window.mindroomDesktop;
+        bridge?.setBadge(3);
+        return {
+          currentId: bridge?.profiles?.currentId,
+          singletonBridgesAbsent: [
+            bridge?.update,
+            bridge?.quickCapture,
+            bridge?.desktopAccess,
+            bridge?.shellApproval,
+          ].every((item) => item === undefined),
+          storage: localStorage.getItem('profile-isolation'),
+        };
+      })
+    ).toEqual({ currentId: work.id, singletonBridgesAbsent: true, storage: null });
+    await expect.poll(() => badgeCount(secondaryApp)).toBe(3);
+    expect(await badgeCount(primaryApp)).toBe(7);
+    const linuxWorkEntry = path.join(
+      root,
+      'xdg-data',
+      'applications',
+      `mindroom-chat-${work.id}.desktop`
+    );
+    if (process.platform === 'linux') {
+      const desktopName = (app: ElectronApplication) =>
+        app.evaluate(() => process.env.CHROME_DESKTOP);
+      expect(await desktopName(primaryApp)).toBe('mindroom-chat.desktop');
+      expect(await desktopName(secondaryApp)).toBe(path.basename(linuxWorkEntry));
+      expect(fs.readFileSync(linuxWorkEntry, 'utf8')).toContain(
+        `StartupWMClass=mindroom-chat-${work.id}`
+      );
+    }
+    const menu = await profileMenu(secondaryApp);
+    expect(menu).toEqual(
+      expect.arrayContaining([
+        { label: 'Default', checked: false },
+        { label: 'Work', checked: true },
+      ])
+    );
+    expect(await manage(secondaryApp)).toBe(true);
+    const secondaryDialog = secondaryPage.getByRole('dialog', { name: 'Profiles' });
+    await expect(secondaryDialog.getByText('Work', { exact: true })).toBeVisible();
+
+    await watchIcon(primaryApp);
+    await watchIcon(secondaryApp);
+    await confirmDelete(primaryDialog, 'Work');
+    await expect(primaryDialog.getByRole('alert')).toHaveText(
+      'Close this profile before deleting it.'
+    );
+    await primaryDialog.getByRole('button', { name: 'Cancel' }).click();
+    await secondaryPage.evaluate(() => {
+      document.title = '(3) MindRoom Chat';
+    });
+    await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Work');
+
+    // Both editors open before either saves. A later icon-only save must preserve the other edit.
+    await primaryDialog.getByRole('button', { name: 'Edit' }).nth(1).click();
+    await secondaryDialog.getByRole('button', { name: 'Edit' }).nth(1).click();
+    await secondaryDialog.getByRole('textbox', { name: 'Profile name' }).fill('Operations');
+    await secondaryDialog.getByRole('checkbox', { name: 'Open on launch' }).check();
+    await secondaryDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(primaryDialog.getByText('Operations', { exact: true })).toBeVisible();
+    const cobaltIcon = await iconApplied(secondaryApp);
+    await primaryDialog.getByRole('radio', { name: 'Crimson' }).check();
+    await primaryDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(primaryDialog.getByRole('button', { name: 'Save' })).toBeHidden();
+    const savedWork = await primaryPage.evaluate(async (id) => {
+      const res = await window.mindroomDesktop?.profiles?.list();
+      return res?.ok ? res.value.profiles.find((record) => record.id === id) : undefined;
+    }, work.id);
+    expect(savedWork).toMatchObject({ name: 'Operations', openOnLaunch: true, preset: 'crimson' });
+    await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Operations');
+    await expect(secondaryDialog.getByText('Operations', { exact: true })).toBeVisible();
+    await expect
+      .poll(() => profileMenu(secondaryApp))
+      .toContainEqual({ label: 'Operations', checked: true });
+    await expect.poll(() => iconApplied(secondaryApp)).not.toBe(cobaltIcon);
+    const workIcon = await iconApplied(secondaryApp);
+    expect(workIcon).toMatch(/^data:image\/png;/);
+
+    // Restoring a different registry with the same revision must refresh all native surfaces.
+    const backup = registry.read();
+    atomicWrite(
+      registry.file,
+      JSON.stringify({
+        ...backup,
+        profiles: backup.profiles.map((profile) =>
+          profile.id === work.id
+            ? { ...profile, name: 'Restored Work', icon: { kind: 'preset', preset: 'emerald' } }
+            : profile
+        ),
+      })
+    );
+    await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Restored Work');
+    await expect(secondaryDialog.getByText('Restored Work', { exact: true })).toBeVisible();
+    await expect
+      .poll(() => profileMenu(secondaryApp))
+      .toContainEqual({ label: 'Restored Work', checked: true });
+    await expect.poll(() => iconApplied(secondaryApp)).not.toBe(workIcon);
+
+    // Exercise the real decoder and mask, stubbing only the OS file picker.
+    const artwork = path.resolve(
+      'ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png'
+    );
+    await secondaryApp.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, artwork);
+    await secondaryPage.evaluate(async () => {
+      const profiles = window.mindroomDesktop?.profiles;
+      const image = await profiles?.chooseImage();
+      if (!image?.ok || !image.value?.previewDataUrl.startsWith('data:image/png;'))
+        throw new Error('Could not stage custom icon');
+      const saved = await profiles?.save({
+        id: 'default',
+        name: 'Personal',
+        icon: { stageToken: image.value.stageToken },
+      });
+      if (!saved?.ok) throw new Error('Could not save custom icon');
+    });
+    await expect.poll(() => title(primaryApp)).toMatch(/ — Personal$/);
+    await expect(primaryDialog.getByText('Personal', { exact: true })).toBeVisible();
+    const personalIcon = await iconApplied(primaryApp);
+    expect(personalIcon).toMatch(/^data:image\/png;/);
+    expect(personalIcon).not.toBe(workIcon);
+
+    // Artwork changes outside the registry are picked up when the window regains focus.
+    const refreshOnFocus = () =>
+      primaryApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.emit('focus'));
+    const personal = registry.read().profiles.find(({ id }) => id === 'default');
+    if (personal?.icon.kind !== 'custom') throw new Error('Missing custom icon record');
+    const customPath = path.join(registry.dir, 'icons', personal.icon.fileName);
+    const savedPath = path.join(root, 'saved-icon.png');
+    fs.renameSync(customPath, savedPath);
+    await refreshOnFocus();
+    await expect.poll(() => iconApplied(primaryApp)).not.toBe(personalIcon);
+    fs.renameSync(savedPath, customPath);
+    await refreshOnFocus();
+    await expect.poll(() => iconApplied(primaryApp)).toBe(personalIcon);
+
+    // Capture ownership from Electron's actual quit event, before the OS process is gone.
+    const marker = registry.runningFile(work.id);
+    const observedOnQuit = path.join(root, 'quit-marker.json');
+    const owner = fs.readFileSync(marker, 'utf8');
+    await secondaryApp.evaluate(
+      ({ app }, { marker, observedOnQuit }) => {
+        app.once('quit', () => {
+          const fs = process.getBuiltinModule('node:fs');
+          fs.writeFileSync(
+            observedOnQuit,
+            fs.existsSync(marker) ? fs.readFileSync(marker) : 'missing'
+          );
+        });
+      },
+      { marker, observedOnQuit }
+    );
+    // The same argv delivery used during updater coordination reaches only the target profile.
+    const secondaryProcess = secondaryApp.process();
+    const switches =
+      process.platform === 'linux' && process.env.MINDROOM_E2E_NO_SANDBOX === '1'
+        ? ['--no-sandbox']
+        : [];
+    await promisify(execFile)(
+      secondaryProcess.spawnfile,
+      [path.resolve('.'), ...switches, `--profile=${work.id}`, '--mindroom-profile-quit'],
+      {
+        env: { ...process.env, MINDROOM_DESKTOP_USER_DATA: root, MINDROOM_DESKTOP_TEST: '1' },
+        timeout: 15_000,
+      }
+    );
+    await expect.poll(() => secondaryProcess.exitCode).toBe(0);
+    secondary = undefined;
+    expect(await badgeCount(primaryApp)).toBe(7);
+    if (process.platform === 'linux') expect(fs.existsSync(linuxWorkEntry)).toBe(false);
+    expect(fs.readFileSync(observedOnQuit, 'utf8')).toBe(owner);
+    expect(fs.readFileSync(marker, 'utf8')).toBe(owner);
+    expect(registry.runningProfilePid(work.id)).toBeUndefined();
+    await confirmDelete(primaryDialog, 'Restored Work');
+    await expect(primaryDialog.getByText('Restored Work', { exact: true })).toBeHidden();
+    await expect(primaryDialog.getByRole('alert')).toBeHidden();
+    expect(fs.existsSync(path.join(root, 'profiles', work.id))).toBe(false);
+    await expect.poll(() => title(primaryApp)).not.toMatch(/ — Personal$/);
+  } finally {
+    try {
+      if (secondary) await secondary.close();
+    } finally {
+      try {
+        if (primary) await primary.close();
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  }
+});

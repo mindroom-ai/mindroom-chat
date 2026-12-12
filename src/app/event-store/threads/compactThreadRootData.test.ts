@@ -1229,3 +1229,35 @@ describe('isZeroReplyStandaloneThreadRootEvent — parametric msgtype regression
     expect(isZeroReplyStandaloneThreadRootEvent(nestedReply, NOW)).toBe(false);
   });
 });
+
+it('includes confirmed poll starts in Compact while leaving the replace and reference events out', () => {
+  const now = Date.now();
+  const start = {
+    type: 'org.matrix.msc3381.poll.start',
+    event_id: '$poll',
+    origin_server_ts: now - 1,
+    content: { 'org.matrix.msc3381.poll.start': { question: { 'm.text': 'Which track?' } } },
+  };
+  expect(isZeroReplyStandaloneThreadRootEvent(new MatrixEvent(start), now)).toBe(true);
+  expect(
+    isZeroReplyStandaloneThreadRootEvent(
+      new MatrixEvent({
+        ...start,
+        event_id: '$edit',
+        content: { 'm.relates_to': { event_id: '$poll', rel_type: 'm.replace' } },
+      }),
+      now
+    )
+  ).toBe(false);
+  expect(
+    isZeroReplyStandaloneThreadRootEvent(
+      new MatrixEvent({
+        ...start,
+        type: 'm.poll.response',
+        event_id: '$vote',
+        content: { 'm.relates_to': { event_id: '$poll', rel_type: 'm.reference' } },
+      }),
+      now
+    )
+  ).toBe(false);
+});

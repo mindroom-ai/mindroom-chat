@@ -1000,6 +1000,28 @@ it("opens one sub-agent job's run from beside its title, whose title stays the s
   expect(container.querySelector('[data-job-logo]')?.getAttribute('data-job-logo')).toBe('tool');
 });
 
+it('marks a folded job with Open, Thread and either Stop or Stopping', async () => {
+  const expectActions = (count: number) => {
+    const row = container.querySelector('[data-job-folded]')!;
+    expect(row.querySelector('.FoldedActions')?.children).toHaveLength(count);
+    expect(row.hasAttribute('data-job-three-actions')).toBe(count === 3);
+  };
+  state.jobs = [job('a')];
+  render(null);
+  expectActions(2); // No Open.
+  ingestRun('s1');
+  state.jobs = [subagentJob('a', { subagent: 's1', run: 'run-s1' })];
+  render();
+  expectActions(2); // No Thread.
+  render(null, false);
+  expectActions(2); // No Stop.
+  render(null);
+  expectActions(3);
+  await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: subagentName }));
+  expect(screen.getByTitle('mindroomUi.backgroundJobs.stopping')).toBeDefined();
+  expectActions(3);
+});
+
 it('folds one sub-agent job into its row: title, agent, model, its call and numbers, Open', () => {
   showUsageDetails();
   ingestRun(

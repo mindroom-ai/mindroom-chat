@@ -160,6 +160,7 @@
       "next": "その他のリンクプレビュー"
     },
     "emojiBoard": {
+      "frequentlyUsed": "よく使う絵文字",
       "addCustomEmojiName": "名前",
       "cancel": "キャンセル",
       "skinTone": "肌の色",
@@ -251,6 +252,13 @@
       "escaped": "HTML プレビューがサンドボックスの外に出ようとしたため、停止しました。"
     },
     "attachmentViewer": {
+      "attachments": "添付ファイル",
+      "dock": "サイドパネルで開く",
+      "popOut": "ダイアログで開く",
+      "closeTab": "{{name}}を閉じる",
+      "closeAll": "すべての添付ファイルを閉じる",
+      "resize": "添付ファイルパネルのサイズを変更",
+      "retryLoad": "再読み込み",
       "viewMode": "表示モード",
       "rendered": "整形済み",
       "raw": "ソース",
@@ -510,6 +518,35 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "プロファイル",
+      "manage": "プロファイル…",
+      "close": "閉じる",
+      "description": "各プロファイルは独立した MindRoom アプリとして動作し、固有のアイコン（macOS では Dock に表示）とアカウントを持ちます。同じプロファイルでのログインの切り替えには「アカウント」を使います。",
+      "current": "このプロファイル",
+      "open": "開く",
+      "edit": "編集",
+      "name": "プロファイル名",
+      "icon": "アプリアイコン",
+      "chooseImage": "画像を選択…",
+      "openOnLaunch": "起動時に開く",
+      "delete": "削除",
+      "cancel": "キャンセル",
+      "save": "保存",
+      "create": "新しいプロファイル",
+      "confirmDelete": "このデバイスから {{name}} とそのローカルアカウントおよびデータを削除しますか？",
+      "running": "削除する前にこのプロファイルを閉じてください。",
+      "invalidImage": "各辺が 64〜8192 ピクセルで、10 MB 以下の PNG または JPEG を選んでください。",
+      "error": "プロファイルの操作を完了できませんでした。もう一度お試しください。",
+      "presets": {
+        "teal": "青緑",
+        "cobalt": "コバルト",
+        "emerald": "エメラルド",
+        "violet": "紫",
+        "crimson": "深紅",
+        "graphite": "グラファイト"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -1106,6 +1143,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "このMacは、すでにペアリング済みのコンピュータに追加されます。それらの接続は維持されます。",
+        "changedRetry": "ペアリングが変更されました。ペアリング済みコンピューターの一覧を確認して、もう一度お試しください。",
+        "cleanupUnconfirmed": "この Mac へのアクセスは取り消されましたが、ペアリング済みの一覧から削除されたことをエージェントから確認できませんでした。",
+        "empty": "リストにペアリング済みのコンピュータはありません。",
+        "forget": "登録を解除",
+        "forgetHint": "登録を解除すると、このエージェントのペアリング済みリストから削除されます。対象のコンピュータの設定は変更されません。",
+        "invalidName": "表示できる文字のみを使用してください（最大128文字）。名前の先頭に「pair:」は使えません。",
+        "loadFailed": "ペアリング済みのコンピューターを読み込めませんでした。",
+        "missingThisMac": "この Mac はこのエージェントとペアリングされていません。再ペアリングするか接続を解除すると、古い項目が削除され、再接続できるようになります。",
+        "missingThisMacLastController": "この Mac はこのエージェントとペアリングされていません。再ペアリングするか接続を解除すると、古い項目が削除され、この Mac に保存されているローカル設定が消去されます。",
+        "name": "コンピュータ名",
+        "noResponse": "ペアリング済みのコンピューターについてエージェントから応答がありません。",
+        "pairAnother": "別のMacをペアリング",
+        "pairAgain": "この Mac を再ペアリング",
+        "rename": "名前を変更",
+        "thisMac": "このMac",
+        "title": "ペアリング済みのコンピュータ"
+      },
       "actions": {
         "allowFullAccess": "フルアクセスを許可",
         "cancel": "キャンセル",
