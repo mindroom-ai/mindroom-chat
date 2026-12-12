@@ -191,7 +191,8 @@ test.describe('Invite directory sheet surfaces', () => {
 
     await test.step('members drawer invite entry', async () => {
       await roomLink.click();
-      const drawerInvite = page.locator('[aria-label="Invite people"]');
+      await page.getByRole('button', { name: 'Show Members', exact: true }).click();
+      const drawerInvite = page.getByRole('button', { name: 'Invite people', exact: true });
       await expect(drawerInvite).toBeVisible({ timeout: 30_000 });
       await drawerInvite.click();
       await verifyInviteDirectorySheet(page, 'members-drawer', fixture.mindUserId);
