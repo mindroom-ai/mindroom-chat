@@ -369,7 +369,10 @@ export function useAllThreadsCheckpoint({
       if (projection?.evidence?.keepPeople) {
         for (const id of row?.fact.waitingIds ?? []) {
           const event = thread?.findEventById(id);
-          if ((!event || isUnreadableYet(event)) && !local?.waiting?.some((event) => event.getId() === id))
+          if (
+            (!event || isUnreadableYet(event)) &&
+            !local?.waiting?.some((event) => event.getId() === id)
+          )
             waitingIds.push(id);
         }
       }

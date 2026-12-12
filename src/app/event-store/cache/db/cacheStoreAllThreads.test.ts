@@ -38,7 +38,7 @@ const SESSION = 'checkpoint-session';
 const ORCHARD = '!orchard:example.org';
 const GARDEN = '!garden:example.org';
 const GATE = 'Invented gate plans';
-const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
+const pointerFact = (id = '$gate', indexed = true): AllThreadsFact => ({
   id,
   indexed,
   activity: 50,
@@ -46,6 +46,9 @@ const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
   replyCount: indexed ? 2 : 0,
   replyEdit: indexed ? { eventId: '$edit', ts: 50 } : undefined,
   unread: indexed,
+});
+const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
+  ...pointerFact(id, indexed),
   presentation: {
     involved: true,
     forUser: indexed,
@@ -235,16 +238,12 @@ describe('All threads checkpoint', () => {
       await save(ORCHARD, fact());
       expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).toContain(GATE);
       encrypted = true;
-      expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([
-        { id: '$gate', indexed: true, activity: 50, rootTs: 10, replyCount: 2, unread: true },
-      ]);
+      expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([pointerFact()]);
       await scrubAllThreadsPlaintext(SESSION, ORCHARD);
       const read = () => readMetaRecord(SESSION, ORCHARD, SCOPE);
       expect(JSON.stringify(await read())).not.toContain(GATE);
       await save(ORCHARD, fact('$branch'));
-      expect((await read())?.allThreads?.facts).toEqual([
-        { id: '$branch', indexed: true, activity: 50, rootTs: 10, replyCount: 2, unread: true },
-      ]);
+      expect((await read())?.allThreads?.facts).toEqual([pointerFact('$branch')]);
       reportCacheWriteError('test', new DOMException('quota', 'QuotaExceededError'));
       expect(await save(ORCHARD, fact())).toBe(false);
     } finally {
@@ -266,9 +265,7 @@ it('skips malformed facts in an encrypted row without blocking other data', asyn
     );
     await save(GARDEN, fact('$bench', false));
     const { facts } = await load(ORCHARD, GARDEN);
-    expect(facts.get(ORCHARD)).toEqual([
-      { id: '$gate', indexed: true, activity: 50, rootTs: 10, replyCount: 2, unread: true },
-    ]);
+    expect(facts.get(ORCHARD)).toEqual([pointerFact()]);
     expect(facts.get(GARDEN)).toEqual([fact('$bench', false)]);
     await scrubAllThreadsPlaintext(SESSION, ORCHARD);
     expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).not.toContain(GATE);

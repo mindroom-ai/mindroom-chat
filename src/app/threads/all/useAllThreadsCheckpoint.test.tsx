@@ -595,7 +595,10 @@ it.each(['reply', 'edit'])(
     unmount();
     render(start('lavender planter').page(false));
     await waitFor(() =>
-      expect(screen.getByRole('status').dataset).toMatchObject({ preview: 'Use the lavender planter', count: '1' })
+      expect(screen.getByRole('status').dataset).toMatchObject({
+        preview: 'Use the lavender planter',
+        count: '1',
+      })
     );
   }
 );

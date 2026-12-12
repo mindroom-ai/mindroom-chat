@@ -390,13 +390,22 @@ export const createCheckpointRoomReader = (
         !keepsReply(fact, current, cachedReply) &&
         current.latestReplyTs >= (fact.unreadReplyTs ?? 0));
     const read = () => {
-      if (rootSender !== userId && (rootTs ?? Infinity) > mainReadTs && !isSeenThreadRoot(userId, room.roomId, id)) return false;
-      const replyReadTs = thread ? contextReceiptReadTs(room, userId, thread, receipts)
+      if (
+        rootSender !== userId &&
+        (rootTs ?? Infinity) > mainReadTs &&
+        !isSeenThreadRoot(userId, room.roomId, id)
+      )
+        return false;
+      const replyReadTs = thread
+        ? contextReceiptReadTs(room, userId, thread, receipts)
         : checkpointThreadReadTs(room, userId, id, unthreadedReadTs, receipts);
       return (fact.unreadReplyTs ?? fact.replyTs ?? -Infinity) <= (replyReadTs ?? -Infinity);
     };
-    const unread = hasLiveRoot && (!fact.indexed || complete || hasLiveReply) || (live?.isUnread && live.lastActivityTs > fact.activity)
-      ? live?.isUnread : !read() && fact.unread;
+    const unread =
+      (hasLiveRoot && (!fact.indexed || complete || hasLiveReply)) ||
+      (live?.isUnread && live.lastActivityTs > fact.activity)
+        ? live?.isUnread
+        : !read() && fact.unread;
 
     const localTitle = permitted(restored?.title);
     const detachedRoot = root !== liveRoot ? localRoot : undefined;

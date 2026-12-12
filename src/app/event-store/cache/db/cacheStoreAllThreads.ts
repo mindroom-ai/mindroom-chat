@@ -112,7 +112,9 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     return undefined;
   const { id, indexed, activity, presentation: p, replyCount, senderId, rootTs, unread } = raw;
   const waitingIds = eventIds(raw.waitingIds, 2);
-  const pointer = {
+  const rootEdit = replacement(raw.rootEdit);
+  const replyEdit = replacement(raw.replyEdit);
+  const pointer: AllThreadsPointer = {
     id,
     indexed,
     activity,
@@ -126,13 +128,11 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       titleTs: isNonnegative(raw.titleTs) ? raw.titleTs : undefined,
     }),
     ...(waitingIds.length > 0 && { waitingIds }),
-    rootEdit: replacement(raw.rootEdit),
-    replyEdit: replacement(raw.replyEdit),
-    titleEditId: isEventId(raw.titleEditId) ? raw.titleEditId : undefined,
-    ...(isNonnegative(replyCount) && {
-      replyCount,
-      confirmedCount: raw.confirmedCount === true ? (true as const) : undefined,
-    }),
+    ...(rootEdit && { rootEdit }),
+    ...(replyEdit && { replyEdit }),
+    ...(isEventId(raw.titleEditId) && { titleEditId: raw.titleEditId }),
+    ...(isNonnegative(replyCount) && { replyCount }),
+    ...(isNonnegative(replyCount) && raw.confirmedCount === true && { confirmedCount: true }),
     ...(isUserId(senderId) && { senderId }),
     ...(isNonnegative(rootTs) && { rootTs }),
     ...(typeof unread === 'boolean' && { unread }),

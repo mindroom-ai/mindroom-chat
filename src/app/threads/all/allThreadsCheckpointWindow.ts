@@ -207,9 +207,13 @@ const previewPointers = (fact: AllThreadsFact) =>
   [
     ['root', fact.id, fact.rootEdit],
     ['reply', fact.replyId, fact.replyEdit],
-    ['title', fact.titleId, fact.titleEditId && fact.titleTs !== undefined
-      ? { eventId: fact.titleEditId, ts: fact.titleTs }
-      : undefined],
+    [
+      'title',
+      fact.titleId,
+      fact.titleEditId && fact.titleTs !== undefined
+        ? { eventId: fact.titleEditId, ts: fact.titleTs }
+        : undefined,
+    ],
   ] as const;
 
 export const storeWindow = (
