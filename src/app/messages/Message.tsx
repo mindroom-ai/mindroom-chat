@@ -1169,6 +1169,19 @@ export function Message({
       dismissMenu();
       controls?.openDetails();
     };
+    const sender = (
+      <Username
+        as="button"
+        data-find-searchable="sender"
+        data-user-id={senderId}
+        tone={nameTone}
+        onClick={onUsernameClick}
+      >
+        <Text as="span" size="T400" truncate>
+          <UsernameBold>{senderDisplayName}</UsernameBold>
+        </Text>
+      </Username>
+    );
     const header = (
       <Box
         className={classNames(css.SenderLine, reading && css.ReadingSenderLine)}
@@ -1177,18 +1190,14 @@ export function Message({
         justifyContent="Start"
         alignItems="Center"
       >
-        <Username
-          as="button"
-          data-find-searchable="sender"
-          data-user-id={senderId}
-          tone={nameTone}
-          onClick={onUsernameClick}
-        >
-          <Text as="span" size="T400" truncate>
-            <UsernameBold>{senderDisplayName}</UsernameBold>
-          </Text>
-        </Username>
-        {reading && modelBadge}
+        {reading && modelBadge ? (
+          <div className={css.ReadingIdentity}>
+            {sender}
+            {modelBadge}
+          </div>
+        ) : (
+          sender
+        )}
         <Box
           className={classNames(controls && aiRunDetailsTarget, reading && css.ReadingTime)}
           shrink="No"

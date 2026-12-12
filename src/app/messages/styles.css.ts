@@ -3,8 +3,7 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
-import { InlineBadge, inlineBadgeGap } from './agent-run/ModelBadge.css';
-import { ReadingLayout } from './layout/layout.css';
+import { inlineBadgeGap } from './agent-run/ModelBadge.css';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -31,6 +30,21 @@ globalStyle(`${SenderLine} button`, {
   },
 });
 
+/** Fit both touch targets to the wider label, within the space the clock leaves. */
+export const ReadingIdentity = style({
+  display: 'contents',
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'grid',
+      gridTemplateRows: 'subgrid',
+      gridArea: '1 / 1 / span 2',
+      justifySelf: 'start',
+      minInlineSize: senderTargetPx,
+      maxInlineSize: '100%',
+    },
+  },
+});
+
 /** One header track beside the avatar, with a second row only for a model or duration. */
 export const ReadingSenderLine = style({
   alignSelf: 'stretch',
@@ -42,7 +56,7 @@ export const ReadingSenderLine = style({
       gridTemplateRows: 'auto',
       rowGap: 0,
     },
-    [`&&:has(> ${InlineBadge}, [data-reply-time-part="duration"])`]: {
+    [`&&:has(> ${ReadingIdentity}, [data-reply-time-part="duration"])`]: {
       gridTemplateRows: 'auto auto',
     },
   },
@@ -50,9 +64,7 @@ export const ReadingSenderLine = style({
     '(pointer: coarse)': {
       minBlockSize: senderTargetPx,
       selectors: {
-        [`&&:has(> ${InlineBadge})`]: {
-          gridTemplateColumns: `minmax(${senderTargetPx}px, auto) minmax(0, max-content)`,
-          justifyContent: 'space-between',
+        [`&&:has(> ${ReadingIdentity})`]: {
           // The header owns the gap up to the body, including when the toolbar measures it.
           minBlockSize: `calc(${senderTargetPx}px + ${inlineBadgeGap})`,
           marginBlockEnd: `calc(-1 * ${inlineBadgeGap})`,
@@ -61,10 +73,8 @@ export const ReadingSenderLine = style({
     },
   },
 });
-globalStyle(`${ReadingLayout}:has(${ReadingSenderLine} > ${InlineBadge})`, {
-  '@media': { '(pointer: coarse)': { rowGap: inlineBadgeGap } },
-});
-globalStyle(`${ReadingSenderLine} > [data-find-searchable="sender"]`, {
+const readingSender = '[data-find-searchable="sender"]';
+globalStyle(`${ReadingSenderLine} > ${readingSender}, ${ReadingIdentity} > ${readingSender}`, {
   gridArea: '1 / 1 / -1',
   justifySelf: 'start',
   alignSelf: 'stretch',
@@ -73,7 +83,7 @@ globalStyle(`${ReadingSenderLine} > [data-find-searchable="sender"]`, {
   // Match the visual center of the avatar, whose wrapper has a 4 px top inset.
   paddingBlockStart: toRem(4),
 });
-globalStyle(`${ReadingSenderLine}:has(> ${InlineBadge}) > [data-find-searchable="sender"]`, {
+globalStyle(`${ReadingIdentity} > ${readingSender}`, {
   gridRowEnd: 'span 1',
   alignItems: 'end',
   minBlockSize: 0,

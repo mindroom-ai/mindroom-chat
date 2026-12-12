@@ -233,6 +233,33 @@ test('a long date does not clip the clock on a narrow, zoomed phone', async ({ p
   ).toBe(true);
 });
 
+test('a long agent name leaves room for the full timestamp on a zoomed phone', async ({ page }) => {
+  await seedSettings(page, {
+    pageZoom: 150,
+    dateFormatString: 'DD MMM YYYY',
+    hour24Clock: true,
+  });
+  const { room, roomReply, row } = await openSample(page);
+  await page.clock.setFixedTime(Date.now() + 4 * 24 * 60 * 60 * 1000);
+  await page.goto(room);
+  const reply = row(roomReply);
+  await expect(reply.getByRole('button', { name: /Stub Large Model/ })).toBeVisible();
+  const time = reply.locator('[data-message-sender-line] time');
+  await expect(time).toHaveText(/\d+ \w+ \d{4} \d{2}:\d{2}$/);
+  const { hiddenDateWidth, clockEndInset } = await time.evaluate((node) => {
+    const [date, clock] = node.querySelectorAll<HTMLElement>('span[dir="auto"]');
+    if (!date || !clock) throw new Error('Incomplete timestamp');
+    const header = node.closest('[data-message-sender-line]');
+    if (!header) throw new Error('Missing message header');
+    return {
+      hiddenDateWidth: date.scrollWidth - date.clientWidth,
+      clockEndInset: header.getBoundingClientRect().right - clock.getBoundingClientRect().right,
+    };
+  });
+  expect(hiddenDateWidth).toBe(0);
+  expect(clockEndInset).toBeCloseTo(0, 0);
+});
+
 const checkToolbar = async (row: Locator, text: string, label: string, stickyGap?: number) => {
   const message = row.getByText(text, { exact: true });
   await message.evaluate((node) => node.scrollIntoView({ block: 'center' }));

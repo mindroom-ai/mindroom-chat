@@ -2,6 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
+import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
 
 export const MessageBase = recipe({
@@ -94,6 +95,11 @@ export const ReadingLayout = style({
 });
 
 export const ReadingContent = style({ display: 'contents' });
+globalStyle(
+  `${ReadingLayout}:has(> ${ReadingContent} > [data-message-sender-line] ${InlineBadge})`,
+  { '@media': { '(pointer: coarse)': { rowGap: inlineBadgeGap } } }
+);
+
 export const ModernBody = style({
   display: 'contents',
   selectors: {
