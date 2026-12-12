@@ -47,6 +47,7 @@ const FLUSH_INTERVAL_MS = 500;
 const FLUSH_BATCH_SIZE = 50;
 const FLUSH_RETRY_DELAY_MS = 1_000;
 const EXPORT_FLUSH_TIMEOUT_MS = 1_000;
+const ABNORMAL_CLEAR_TIMEOUT_MS = 5_000;
 const MAX_FLUSH_RETRIES = 3;
 const LOOP_INTERVAL_MS = 1_000;
 const LOOP_STALL_THRESHOLD_MS = 250;
@@ -1476,8 +1477,8 @@ const clearLiveStore = async (): Promise<void> => {
   ]);
 };
 
-const clearAbnormalStore = (storage: Storage | undefined): Promise<void> =>
-  withAbnormalDatabase((db) => {
+const clearAbnormalStore = async (storage: Storage | undefined): Promise<void> => {
+  const clearing = withAbnormalDatabase((db) => {
     const abnormal = readAbnormalFlightRecorderSession(storage);
     const tx = db.transaction(ABNORMAL_STORES, 'readwrite');
     // Do not let a clean reload attach new events to a crash the user already cleared.
@@ -1485,6 +1486,23 @@ const clearAbnormalStore = (storage: Storage | undefined): Promise<void> =>
     const { sessionId: abnormalSessionId, detectedAt } = abnormal;
     return replaceAbnormalTrace(tx, { abnormalSessionId, detectedAt, stats: EMPTY_STATS });
   });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Report incomplete cleanup without abandoning the wipe if IndexedDB recovers.
+    await Promise.race([
+      clearing,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new DOMException('Abnormal trace clear timed out', 'TimeoutError')),
+          ABNORMAL_CLEAR_TIMEOUT_MS
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 export const clearDeepTrace = async (): Promise<void> => {
   const target = runtime;

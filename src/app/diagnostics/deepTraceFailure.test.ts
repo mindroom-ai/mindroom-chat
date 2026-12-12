@@ -604,6 +604,22 @@ describe('deep diagnostic trace storage failure', () => {
       );
     };
 
+    const stallArchiveOpen = async () => {
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      let resumeOpen!: () => void;
+      const stalled = new Promise<void>((resolve) => {
+        resumeOpen = resolve;
+      });
+      const openArchive = vi.fn(async (...args: Parameters<typeof openDB>) => {
+        await stalled;
+        return openDB(...args);
+      });
+      mocks.openDB.mockImplementation((...args: Parameters<typeof openDB>) =>
+        args[0] === trace.DEEP_TRACE_ABNORMAL_DB_NAME ? openArchive(...args) : openDB(...args)
+      );
+      return { openArchive, resumeOpen };
+    };
+
     beforeEach(async () => {
       vi.stubGlobal('indexedDB', new IDBFactory());
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -650,18 +666,7 @@ describe('deep diagnostic trace storage failure', () => {
     });
 
     it('flushes live events during a stalled archive open and preserves the original tail', async () => {
-      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
-      let resumeOpen!: () => void;
-      const stalled = new Promise<void>((resolve) => {
-        resumeOpen = resolve;
-      });
-      const openArchive = vi.fn(async (...args: Parameters<typeof openDB>) => {
-        await stalled;
-        return openDB(...args);
-      });
-      mocks.openDB.mockImplementation((...args: Parameters<typeof openDB>) =>
-        args[0] === trace.DEEP_TRACE_ABNORMAL_DB_NAME ? openArchive(...args) : openDB(...args)
-      );
+      const { openArchive, resumeOpen } = await stallArchiveOpen();
       const activated = vi.fn();
       const enabling = trace.setDeepTraceEnabled(true).then(activated);
       try {
@@ -678,6 +683,38 @@ describe('deep diagnostic trace storage failure', () => {
         await enabling;
       }
       expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+    });
+
+    it.each(['Clear', 'Debug Mode off'])('reports a stalled archive clear (%s)', async (action) => {
+      const { DEBUG_MODE_KEY, getDebugModeEnabled, setDebugModeEnabled } =
+        await import('./debugMode');
+      storage.setItem(DEBUG_MODE_KEY, '1');
+      const { openArchive, resumeOpen } = await stallArchiveOpen();
+      try {
+        await trace.setDeepTraceEnabled(true);
+        await vi.waitFor(() => expect(openArchive).toHaveBeenCalledOnce());
+        vi.useFakeTimers({
+          toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+        });
+        const settled = vi.fn();
+        const clearing = action === 'Clear' ? trace.clearDeepTrace() : setDebugModeEnabled(false);
+        void clearing.then(settled, settled);
+
+        await vi.waitFor(async () => expect(await live.count('events')).toBe(0));
+        expect(settled).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: 'TimeoutError' }));
+        expect(openArchive).toHaveBeenCalledOnce();
+        expect(trace.readDeepTraceMemorySnapshot().events).toEqual([]);
+        if (action === 'Debug Mode off') {
+          expect(getDebugModeEnabled()).toBe(false);
+          expect(trace.getDeepTraceRuntimeStatus()).toBe('disabled');
+          expect(storage.getItem(abnormalKey)).toBeNull();
+        }
+      } finally {
+        resumeOpen();
+        expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+      }
     });
 
     it('does not archive the clean page when the next page crashes before flushing', async () => {

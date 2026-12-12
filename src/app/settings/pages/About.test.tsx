@@ -345,6 +345,31 @@ describe('About diagnostics export', () => {
     renderer.unmount();
   });
 
+  it('shows saved Debug Mode off and unlocks the switch when archive cleanup times out', async () => {
+    mocks.isNativeApp.mockReturnValue(false);
+    let debugMode = true;
+    mocks.getDebugModeEnabled.mockImplementation(() => debugMode);
+    mocks.setDebugModeEnabled.mockImplementationOnce(async (enabled: boolean) => {
+      debugMode = enabled;
+      throw new DOMException('Abnormal trace clear timed out', 'TimeoutError');
+    });
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(<About requestClose={vi.fn()} />);
+    });
+    const debugSwitch = () =>
+      renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }).findByType('input');
+    expect(debugSwitch().props.checked).toBe(true);
+
+    await act(async () => {
+      debugSwitch().props.onChange({ target: { checked: false } });
+    });
+
+    expect(debugSwitch().props.checked).toBe(false);
+    expect(debugSwitch().props.disabled).toBe(false);
+    renderer.unmount();
+  });
+
   it('always shows diagnostics and keeps recorders in the Electron desktop app', async () => {
     const { isNativeApp: realIsNativeApp } =
       await vi.importActual<typeof import('../../native/nativeSso')>('../../native/nativeSso');
