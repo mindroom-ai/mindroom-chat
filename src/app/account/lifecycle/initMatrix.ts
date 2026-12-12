@@ -6,6 +6,7 @@ import type { CryptoCallbacks } from 'matrix-js-sdk/lib/crypto-api';
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
+import { markClientClosed } from '../../matrix/client/closeClient';
 import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import { getReleasableEdits } from '../../matrix/room';
@@ -100,6 +101,7 @@ export const cancelConnectingSession = async (
 ): Promise<void> => {
   if (mx) {
     try {
+      markClientClosed(mx);
       mx.stopClient();
       mx.http.abort();
     } catch {
@@ -223,6 +225,7 @@ const safeMarkCryptoStoreInitialized = (sessionId: string, deviceIdentityKey: st
 /** Stops a client whose stores are opening or open, and closes its sync store. */
 const abandonClient = async (mx: MatrixClient, store: SyncArchiveStore): Promise<void> => {
   try {
+    markClientClosed(mx);
     mx.stopClient();
   } catch (error) {
     // eslint-disable-next-line no-console
@@ -375,12 +378,7 @@ export const initClient = async (
     throw new MissingCryptoStoreError(session.userId);
   }
 
-  const disposeTrust = registerTrustClient(mx);
-  const stopClient = mx.stopClient.bind(mx);
-  mx.stopClient = () => {
-    disposeTrust();
-    stopClient();
-  };
+  registerTrustClient(mx);
 
   setSyncArchiveTimelineLimit(store);
 

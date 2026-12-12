@@ -10,7 +10,7 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { isTrustedMindroomAgent, subscribeAgentTrust } from '../protocol/agentTrustStore';
+import { isTrustedMindroomAgent, subscribeRoomAgentTrust } from '../protocol/agentTrustStore';
 import { isAgentTrustStateEvent } from '../protocol/roomAgentTrust';
 import {
   createExpiryTimer,
@@ -79,9 +79,7 @@ export const useRoomActiveRuns = (room: Room | null): RoomActiveRuns => {
     room.on(RoomStateEvent.Members, onMember);
     room.on(RoomEvent.CurrentStateUpdated, sync);
     room.on(RoomEvent.Redaction, sync);
-    const unsubscribeTrust = subscribeAgentTrust((roomId) => {
-      if (!roomId || roomId === room.roomId) sync();
-    }, room.client);
+    const unsubscribeTrust = subscribeRoomAgentTrust(room.roomId, sync, room.client);
     sync();
     return () => {
       unsubscribeTrust();

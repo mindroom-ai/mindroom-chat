@@ -63,7 +63,7 @@ import {
   grantRoomModeratorRights,
   hasModeratorMindroomAgent,
 } from './moderatorInvite';
-import { useKnownMindroomAgents } from './useDiscoverableMindroomAgents';
+import { useKnownMindroomAgents } from '../../computer/useDiscoverableMindroomAgents';
 import * as dialogCss from '../../ui/DialogChrome.css';
 import * as modalCss from '../../ui/Modal500.css';
 import * as css from './InviteUserPrompt.css';

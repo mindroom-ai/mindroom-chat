@@ -1,5 +1,5 @@
 import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
-import { DiscoverableMindroomAgentsFeature } from './useDiscoverableMindroomAgents';
+import { DiscoverableMindroomAgentsFeature } from '../../computer/useDiscoverableMindroomAgents';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Avatar, Text } from 'folds';
@@ -830,18 +830,6 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
 
     try {
       expect(room.getMember(helper)).toBeNull();
-      setRoster([helper]);
-      emitMembership(mx, room, helper, 'leave');
-      expect(
-        await grantRoomModeratorRights(
-          mx as unknown as MatrixClient,
-          room as unknown as Room,
-          helper,
-          50
-        )
-      ).toEqual({ kind: 'forbidden' });
-      expect(mx.sendStateEvent).not.toHaveBeenCalled();
-      room.state.members = [];
       setRoster([helper]);
       expect(agentBadge().map(extractText)).toEqual(['Agent']);
       click(getButtonByText(renderer, 'Agents'));

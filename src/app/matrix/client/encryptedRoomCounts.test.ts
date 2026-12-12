@@ -15,6 +15,7 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { closeClient } from './closeClient';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
@@ -364,15 +365,10 @@ describe('unread counts of an encrypted room', () => {
   });
 
   it.each([false, true])(
-    'does not recount after stopClient (queued before stop: %s)',
+    'does not recount after closeClient (queued before close: %s)',
     async (queued) => {
       const f = await fixture(true);
-      const disposeTrust = registerTrustClient(f.mx);
-      const stop = f.mx.stopClient.bind(f.mx);
-      f.mx.stopClient = () => {
-        disposeTrust();
-        stop();
-      };
+      registerTrustClient(f.mx);
       publishKnownMindroomAgents(f.mx, new Set([CUSTOM_AGENT]));
       await f.deliver([encrypted(ROOT, ME, 1), encrypted('$audit', CUSTOM_AGENT, 2)]);
       const audit = f.find('$audit');
@@ -382,7 +378,7 @@ describe('unread counts of an encrypted room', () => {
       const onTrust = vi.fn();
       subscribeAgentTrust(onTrust, f.mx);
       if (queued) f.mx.emit(ClientEvent.Event, audit);
-      f.mx.stopClient();
+      closeClient(f.mx);
       await Promise.resolve();
       expect(f.totalCount()).toBe(0);
       expect(onTrust).not.toHaveBeenCalled();

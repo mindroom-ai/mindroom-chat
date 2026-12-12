@@ -12,7 +12,10 @@ import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { isRecord } from '../../lib/isRecord';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
-import { getAgentTrustVersion, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
+import {
+  getAgentTrustVersion,
+  subscribeRoomAgentTrust,
+} from '../../matrix/protocol/agentTrustStore';
 import {
   isSilentScheduledEvent,
   isSilentScheduledRawEvent,
@@ -174,11 +177,14 @@ export const useThreadWriters = (room: Room): ReadonlyMap<string, ThreadWriters>
     (listener: () => void) => {
       const entry = roomWriters(room);
       entry.listeners.add(listener);
-      const unsubscribeTrust = subscribeAgentTrust((changedRoomId) => {
-        if (changedRoomId && changedRoomId !== room.roomId) return;
-        syncTrustVersion(room, entry);
-        listener();
-      }, room.client);
+      const unsubscribeTrust = subscribeRoomAgentTrust(
+        room.roomId,
+        () => {
+          syncTrustVersion(room, entry);
+          listener();
+        },
+        room.client
+      );
       return () => {
         unsubscribeTrust();
         entry.listeners.delete(listener);
