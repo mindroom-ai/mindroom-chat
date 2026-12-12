@@ -9,7 +9,7 @@ import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSumma
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { isRecord } from '../../lib/isRecord';
-import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
+import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
   checkpointThreadReadTs,
   contextReceiptReadTs,
@@ -351,33 +351,46 @@ export const createCheckpointRoomReader = (
       !isUnreadableYet(liveRoot) &&
       root === liveRoot &&
       compareReplacementRevision(current?.rootEdit, fact?.rootEdit) >= 0;
-    const hasLiveReply =
-      superseded ||
-      (current?.latestReplyTs !== undefined &&
-        !keepsReply(fact, presentationReply(current), cachedReply) &&
-        current.latestReplyTs >= (fact?.unreadReplyTs ?? 0));
-    const read = () => {
-      if (
+    const rootUnread = hasLiveRoot
+      ? live.isUnread && isMainTimelineMessageUnread(room, liveRoot, userId, mainReadTs)
+      : (fact?.unread ?? live?.isUnread) &&
         rootSender !== userId &&
         (rootTs ?? Infinity) > mainReadTs &&
-        !isSeenThreadRoot(userId, room.roomId, id)
+        !isSeenThreadRoot(userId, room.roomId, id);
+
+    // An approval can be newer than the text preview. Select its source once for display and save.
+    const latest =
+      live?.isUnread && thread && exactCount !== 0
+        ? getUnreadThreadReply(thread, userId, receipts)
+        : undefined;
+    const eventId = latest?.getId();
+    const observed =
+      latest && eventId && !gone(eventId)
+        ? {
+            eventId,
+            ts: getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread ?? undefined)),
+          }
+        : undefined;
+    const previousUnread = fact?.unreadReply;
+    let unreadReply = observed;
+    if (
+      previousUnread &&
+      !complete &&
+      exactCount !== 0 &&
+      (!decreased || previousUnread.eventId === evidence.replyId) &&
+      keepsPointer(
+        previousUnread.eventId,
+        previousUnread.ts,
+        observed?.eventId ?? current?.replySource?.eventId,
+        observed?.ts ?? current?.latestReplyTs
       )
-        return false;
-      const boundary = fact?.unreadReplyTs ?? fact?.replyTs;
-      if (boundary === undefined) {
-        const count = exactCount ?? fact?.replyCount;
-        return count === undefined ? !indexed : count === 0;
-      }
+    ) {
       const replyReadTs = thread
         ? contextReceiptReadTs(room, userId, thread, receipts)
         : checkpointThreadReadTs(room, userId, id, unthreadedReadTs, receipts);
-      return replyReadTs !== undefined && boundary <= replyReadTs;
-    };
-    const unread =
-      (hasLiveRoot && (!fact?.indexed || complete || hasLiveReply)) ||
-      (live?.isUnread && live.lastActivityTs > (fact?.activity ?? 0))
-        ? live?.isUnread
-        : !read() && fact?.unread;
+      unreadReply = previousUnread.ts > (replyReadTs ?? -Infinity) ? previousUnread : undefined;
+    }
+    const unread = !!unreadReply || rootUnread;
 
     const localTitle = omissionProvesZero ? undefined : permitted(restored?.title);
     const detachedRoot = root !== liveRoot ? localRoot : undefined;
@@ -472,7 +485,8 @@ export const createCheckpointRoomReader = (
       activity: entry.lastActivityTs,
       senderId: entry.rootSenderId ?? rootSender,
       rootTs: entry.rootTs ?? rootTs,
-      unread: !pointersOnly || rootSender ? entry.isUnread : undefined,
+      unread: !pointersOnly || rootSender ? !!rootUnread : undefined,
+      unreadReply: !pointersOnly || rootSender ? unreadReply : undefined,
       rootEdit:
         pointersOnly && compareReplacementRevision(p.rootEdit, fact?.rootEdit) < 0
           ? fact?.rootEdit
@@ -490,14 +504,6 @@ export const createCheckpointRoomReader = (
           ? status.replyCount
           : undefined),
     };
-    // An unread approval can be newer than the last text preview, or have no preview at all.
-    if (next.unread) {
-      const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
-      next.unreadReplyTs =
-        (unreadReply &&
-          getThreadReplyActivityTs(unreadReply, getFinishingEdit(unreadReply, thread))) ??
-        (!superseded ? fact?.unreadReplyTs : undefined);
-    }
     if (pointersOnly) {
       // Only a wire sender and direct relation can prove authorship, never a decrypted mention.
       if (next.senderId !== room.myUserId && exactCount !== 0) {

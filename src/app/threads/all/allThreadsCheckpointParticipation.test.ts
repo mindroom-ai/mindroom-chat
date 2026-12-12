@@ -123,8 +123,7 @@ it.each([false, true])(
   async (earlier) => {
     const fact = await captureApproval(earlier);
     const cold = setup();
-    const unread = (row = fact) => createCheckpointRoomReader(cold, ME)(row).entry?.isUnread;
-    if (!earlier) expect.soft(unread({ ...fact, unreadReplyTs: undefined })).toBe(true);
+    const unread = () => createCheckpointRoomReader(cold, ME)(fact).entry?.isUnread;
     expect.soft(unread()).toBe(true);
     readThrough(cold, 200);
     expect.soft(unread()).toBe(true);

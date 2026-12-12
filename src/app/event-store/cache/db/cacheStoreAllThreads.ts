@@ -46,8 +46,9 @@ type AllThreadsPointer = {
   /** Wire sender and read facts only, never decrypted presentation. */
   senderId?: string;
   rootTs?: number;
+  /** The root and the newest unread reply can be read or removed independently. */
   unread?: boolean;
-  unreadReplyTs?: number;
+  unreadReply?: Required<ThreadReplyBoundary>;
 };
 type AllThreadsPresentation = {
   involved: boolean;
@@ -115,6 +116,7 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
   const waitingIds = eventIds(raw.waitingIds, 2);
   const rootEdit = datedEvent(raw.rootEdit);
   const replyEdit = datedEvent(raw.replyEdit);
+  const unreadReply = datedEvent(raw.unreadReply);
   const point = raw.confirmedCount;
   const confirmedCount =
     isRecord(point) && isNonnegative(point.ts)
@@ -150,7 +152,7 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     ...(isUserId(senderId) && { senderId }),
     ...(isNonnegative(rootTs) && { rootTs }),
     ...(typeof unread === 'boolean' && { unread }),
-    ...(isNonnegative(raw.unreadReplyTs) && { unreadReplyTs: raw.unreadReplyTs }),
+    ...(unreadReply && unreadReply.eventId !== id && { unreadReply }),
   };
   if (!isRecord(p)) return pointer;
   if (
@@ -239,6 +241,7 @@ const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
 const factEventIds = ({
   id,
   replyId,
+  unreadReply,
   ownReplyId,
   titleId,
   waitingIds,
@@ -251,6 +254,7 @@ const factEventIds = ({
   [
     id,
     replyId,
+    unreadReply?.eventId,
     ownReplyId,
     titleId,
     ...(waitingIds ?? []),
@@ -283,8 +287,8 @@ export const scrubAllThreadsFact = (
   if (replyChanged) {
     delete next.replyTs;
     delete next.replyEdit;
-    if (fact.unreadReplyTs === fact.replyTs) delete next.unreadReplyTs;
   }
+  if (gone(fact.unreadReply?.eventId)) delete next.unreadReply;
   if (titleGone) delete next.titleId;
   if (titleChanged) {
     delete next.titleTs;

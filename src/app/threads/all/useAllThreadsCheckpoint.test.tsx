@@ -935,7 +935,8 @@ it.each([false, true])(
       {
         ...fact('$root', 'Orchard bench'),
         indexed: true,
-        unread: true,
+        replyCount: 1,
+        unreadReply: { eventId: '$reply', ts: 200 },
         replyTs: 200,
         replyId: '$reply',
       },
