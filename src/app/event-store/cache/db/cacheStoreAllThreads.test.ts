@@ -44,6 +44,7 @@ const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
   activity: 50,
   rootTs: 10,
   replyCount: indexed ? 2 : 0,
+  replyEdit: indexed ? { eventId: '$edit', ts: 50 } : undefined,
   unread: indexed,
   presentation: {
     involved: true,
@@ -52,7 +53,6 @@ const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
     people: [],
     title: { summaryText: GATE, isManual: false },
     preview: 'Paint the gate green',
-    replyEdit: indexed ? { eventId: '$edit', ts: 50 } : undefined,
   },
 });
 const save = (roomId: string, ...facts: AllThreadsFact[]) =>

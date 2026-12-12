@@ -504,6 +504,7 @@ it.each(['reply', 'edit'])(
   async (kind) => {
     const event = decrypted(root());
     const older = decrypted(reply('$older', 200, 'Use the clay pot'));
+    const waiting = new MatrixEvent(decrypted(reply('$waiting', 150, 'Which tray?')).event);
     const edited = kind === 'edit';
     const newer = edited
       ? reply('$edit', 300, '* Use the lavender planter', {
@@ -518,8 +519,8 @@ it.each(['reply', 'edit'])(
         })
       : decrypted(newer);
     const pointer = wire.getId()!;
-    const start = () => {
-      const client = setup();
+    const start = (search = '') => {
+      const client = setup(false, search);
       enableEncryption(client.roomById.get(ORCHARD)!);
       vi.spyOn(client.mx, 'getCrypto').mockReturnValue(
         {} as NonNullable<ReturnType<typeof client.mx.getCrypto>>
@@ -534,7 +535,7 @@ it.each(['reply', 'edit'])(
     };
     const { page, roomById, reportViewport } = start();
     const room = roomById.get(ORCHARD)!;
-    await room.addLiveEvents([event, older], { addToState: false, fromCache: true });
+    await room.addLiveEvents([event, waiting, older], { addToState: false, fromCache: true });
     const thread = room.getThread('$root')!;
     expect(thread.listedThreadSummary).toBeUndefined();
     thread
@@ -543,7 +544,7 @@ it.each(['reply', 'edit'])(
       .setPaginationToken('limited', Direction.Backward);
     const live = liveEntry(room);
     expect(live.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
-    await saveRoomEventsToCache(SESSION, ORCHARD, [wire.event]);
+    await saveRoomEventsToCache(SESSION, ORCHARD, [wire.event, waiting.event]);
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
       {
         id: '$root',
@@ -553,6 +554,7 @@ it.each(['reply', 'edit'])(
         activity: 300,
         replyCount: 4,
         replyId: pointer,
+        waitingIds: ['$waiting'],
         ...(edited && { replyEdit: { eventId: '$edit', ts: 300 } }),
       },
     ]);
@@ -571,6 +573,7 @@ it.each(['reply', 'edit'])(
       const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
       expect(row?.rootTs).toBe(100); // Wait for the live observation to be saved.
       expect(row?.replyId).toBe(pointer);
+      expect(row?.waitingIds).toEqual(['$waiting']); // The saved sync could not decrypt it.
       if (edited) expect(row?.replyEdit?.eventId).toBe('$edit');
       expect(JSON.stringify(row)).not.toMatch(/lavender|presentation|search/i);
     });
@@ -590,9 +593,9 @@ it.each(['reply', 'edit'])(
       expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter')
     );
     unmount();
-    render(start().page(false));
+    render(start('lavender planter').page(false));
     await waitFor(() =>
-      expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter')
+      expect(screen.getByRole('status').dataset).toMatchObject({ preview: 'Use the lavender planter', count: '1' })
     );
   }
 );

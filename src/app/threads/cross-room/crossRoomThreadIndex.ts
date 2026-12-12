@@ -17,11 +17,7 @@ import {
   withDetachedReply,
 } from '../../event-store/threads/threadInvolvement';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import {
-  buildThreadRecord,
-  getThreadResolutionStatus,
-  type ThreadCardEvidence,
-} from '../../event-store/threads/threadRecord';
+import { buildThreadRecord, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
@@ -272,7 +268,6 @@ export const buildCrossRoomThreadIndexEntry = ({
   scheduledStatus,
   activeRunThreads,
   evidence,
-  reuse,
 }: {
   room: Room;
   threadRootId: string;
@@ -284,7 +279,6 @@ export const buildCrossRoomThreadIndexEntry = ({
   scheduledStatus?: ThreadScheduledStatus;
   activeRunThreads?: ReadonlySet<string>;
   evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
-  reuse?: CrossRoomThreadIndexEntry;
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
   const resolvedRootEvent =
@@ -297,32 +291,8 @@ export const buildCrossRoomThreadIndexEntry = ({
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
-  const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
-  scheduledStatus ??= getRoomThreadSchedules(room).statusMap.get(threadRootId);
-  const threadResolution =
-    evidence || resolvedTagSnapshot || tagContent !== liveTagContent
-      ? {
-          isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)),
-          tags: tagContent.tags,
-        }
-      : undefined;
-  if (reuse) {
-    const { status } = reuse.threadRecord;
-    const workflow = getThreadResolutionStatus(threadResolution);
-    if (
-      reuse.roomName === (room.name || room.roomId) &&
-      status.isStreaming === isStreaming &&
-      status.scheduledTaskCount === (scheduledStatus?.scheduledTaskCount ?? 0) &&
-      status.nextScheduledTs === scheduledStatus?.nextScheduledTs &&
-      status.cronDescription === scheduledStatus?.cronDescription &&
-      reuse.resolvedTs === (workflow.isResolved ? resolvedTagSnapshot?.resolvedTs : undefined) &&
-      Object.entries(workflow).every(([key, value]) =>
-        arePlainValuesEqual(value, status[key as keyof typeof workflow])
-      )
-    )
-      return reuse;
-  }
   const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
+  const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
     room,
     threadRootId,
@@ -330,12 +300,18 @@ export const buildCrossRoomThreadIndexEntry = ({
     evidence,
     bundledPreviews,
     summaryInfo,
-    scheduledStatus,
+    scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
     ...(evidence && {
       cacheCoverage: { eventCount: 0, tailLoaded: false, relationSnapshotComplete: false },
     }),
-    threadResolution,
+    threadResolution:
+      evidence || resolvedTagSnapshot || tagContent !== liveTagContent
+        ? {
+            isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)),
+            tags: tagContent.tags,
+          }
+        : undefined,
     currentUserId,
   });
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';

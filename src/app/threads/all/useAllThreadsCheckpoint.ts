@@ -32,6 +32,7 @@ import { getRoomThreadSchedules } from '../../event-store/threads/threadSchedule
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
@@ -356,7 +357,6 @@ export function useAllThreadsCheckpoint({
         entry,
         indexed.has(entry.key) || row?.fact.indexed === true,
         row?.fact,
-        local,
         projection
       );
       const thread = room.getThread(id);
@@ -367,12 +367,11 @@ export function useAllThreadsCheckpoint({
         ? [signals.pendingQuestion?.eventId, signals.pendingApproval?.eventId]
         : [];
       if (projection?.evidence?.keepPeople) {
-        for (const id of row?.fact.waitingIds ?? [])
-          if (
-            !thread?.findEventById(id) &&
-            !row?.local?.waiting?.some((event) => event.getId() === id)
-          )
+        for (const id of row?.fact.waitingIds ?? []) {
+          const event = thread?.findEventById(id);
+          if ((!event || isUnreadableYet(event)) && !local?.waiting?.some((event) => event.getId() === id))
             waitingIds.push(id);
+        }
       }
       fact.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
       if (allThreadsFactReferences(fact, (id) => isKnownRedactedEventId(room, id))) continue;

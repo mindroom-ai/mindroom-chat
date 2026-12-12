@@ -74,9 +74,10 @@ export const saved: AllThreadsFact = {
   senderId: WRITER,
   replyCount: 4,
   unread: true,
+  replyTs: 300,
+  replyEdit: { eventId: '$edit', ts: 301 },
   presentation: {
     latestSender: WRITER,
-    latestTs: 300,
     involved: true,
     forUser: true,
     root: 'Plant the lavender',
@@ -84,7 +85,6 @@ export const saved: AllThreadsFact = {
     senderName: 'Garden Writer',
     participants: [WRITER],
     people: [WRITER, ME],
-    replyEdit: { eventId: '$edit', ts: 301 },
   },
 };
 

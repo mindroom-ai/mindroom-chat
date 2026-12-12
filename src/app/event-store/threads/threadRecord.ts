@@ -400,7 +400,7 @@ const getThreadResolverUserId = (
   return typeof userId === 'string' && userId.trim().length > 0 ? userId.trim() : undefined;
 };
 
-export const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
+const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
   const isResolved = resolution?.isResolved ?? false;
   const snooze = parseThreadSnooze(resolution?.tags?.[SNOOZED_TAG] as TagMetadata | undefined);
   return {

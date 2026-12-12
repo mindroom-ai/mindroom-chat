@@ -56,13 +56,6 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
   ).toBe('Plant the lavender');
 });
 
-it('reuses the live record when the checkpoint adds no evidence', () => {
-  const room = setup();
-  const live = listRoot(room, root(), reply('$reply', 200, 'Use the clay pot'));
-  const fact = checkpointFact(room, live, true);
-  expect(createCheckpointRoomReader(room, ME)(fact, live, undefined).entry).toBe(live);
-});
-
 it.each([false, true])(
   'does not treat SDK roots inserted by limited sync as listed (cached bundle: %s)',
   async (hasBundle) => {
@@ -158,7 +151,7 @@ it('takes the surviving server preview instead of a detached reply after a count
   const read = createCheckpointRoomReader(room, ME);
   const merged = read(saved, live, { root: event, reply: detached }).entry!;
   expect(merged.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
-  expect(checkpointFact(room, live, true, saved, { reply: detached })).toMatchObject({
+  expect(checkpointFact(room, live, true, saved, { entry: merged })).toMatchObject({
     replyId: '$survivor',
     replyCount: 1,
     presentation: { preview: 'Use the clay pot' },
@@ -237,10 +230,8 @@ it('names the earlier reply and its edit when a newer title notice is not the pr
   expect(fact).toMatchObject({
     replyId: '$reply',
     titleId: '$title',
-    presentation: {
-      preview: 'Use two trays',
-      replyEdit: { eventId: '$edit', ts: 250 },
-    },
+    replyEdit: { eventId: '$edit', ts: 250 },
+    presentation: { preview: 'Use two trays' },
   });
   const cold = createCheckpointRoomReader(room, ME);
   expect(
@@ -278,7 +269,7 @@ it('keeps a standalone root edit until live catches up and persists the newer re
     const live = snapshot(unedited);
     const merged = read(fact, live, local);
     expect(merged.entry?.summaryText).toBe('Plant the rosemary');
-    expect(checkpointFact(room, live, false, fact, local, merged).presentation?.rootEdit).toEqual({
+    expect(checkpointFact(room, live, false, fact, merged).rootEdit).toEqual({
       eventId: '$correction',
       ts: 200,
     });

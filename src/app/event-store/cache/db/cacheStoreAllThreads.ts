@@ -36,7 +36,6 @@ type AllThreadsPointer = {
   titleId?: string;
   titleTs?: number;
   waitingIds?: string[];
-  editIds?: string[];
   rootEdit?: ReplacementRevision;
   replyEdit?: ReplacementRevision;
   titleEditId?: string;
@@ -54,7 +53,6 @@ type AllThreadsPresentation = {
   forUser: boolean;
   /** A missing reply that proves involvement, or attribution from the named trusted agent. */
   replyParticipation?: { eventId: string; agentId?: string };
-  latestTs?: number;
   latestSender?: string;
   people: string[];
   participants: string[];
@@ -62,8 +60,6 @@ type AllThreadsPresentation = {
   root?: string;
   preview?: string;
   senderName?: string;
-  rootEdit?: ReplacementRevision;
-  replyEdit?: ReplacementRevision;
 };
 export type AllThreadsFact = AllThreadsPointer & { presentation?: AllThreadsPresentation };
 export type AllThreadsLocation = {
@@ -114,15 +110,8 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     !isNonnegative(raw.activity)
   )
     return undefined;
-  const { id, indexed, activity, presentation: p } = raw;
+  const { id, indexed, activity, presentation: p, replyCount, senderId, rootTs, unread } = raw;
   const waitingIds = eventIds(raw.waitingIds, 2);
-  const editIds = eventIds(raw.editIds, 3);
-  // Earlier v2 plaintext rows stored these wire scalars in the presentation.
-  const legacy = isRecord(p) ? p : undefined;
-  const replyCount = raw.replyCount ?? legacy?.replyCount;
-  const senderId = raw.senderId ?? legacy?.rootSender;
-  const rootTs = raw.rootTs ?? legacy?.rootTs;
-  const unread = raw.unread ?? legacy?.unread;
   const pointer = {
     id,
     indexed,
@@ -137,7 +126,6 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       titleTs: isNonnegative(raw.titleTs) ? raw.titleTs : undefined,
     }),
     ...(waitingIds.length > 0 && { waitingIds }),
-    ...(editIds.length > 0 && { editIds }),
     rootEdit: replacement(raw.rootEdit),
     replyEdit: replacement(raw.replyEdit),
     titleEditId: isEventId(raw.titleEditId) ? raw.titleEditId : undefined,
@@ -170,7 +158,6 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
         (p.replyParticipation.agentId === undefined || isUserId(p.replyParticipation.agentId))
           ? { eventId: p.replyParticipation.eventId, agentId: p.replyParticipation.agentId }
           : undefined,
-      latestTs: isNonnegative(p.latestTs) ? p.latestTs : undefined,
       latestSender: isUserId(p.latestSender) ? p.latestSender : undefined,
       people: userIds(p.people),
       participants: userIds(p.participants),
@@ -178,8 +165,6 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       root: text(p.root),
       preview: text(p.preview),
       senderName: text(p.senderName),
-      rootEdit: replacement(p.rootEdit),
-      replyEdit: replacement(p.replyEdit),
     },
   };
 };
@@ -241,7 +226,6 @@ const factEventIds = ({
   ownReplyId,
   titleId,
   waitingIds,
-  editIds,
   rootEdit,
   replyEdit,
   titleEditId,
@@ -253,13 +237,10 @@ const factEventIds = ({
     ownReplyId,
     titleId,
     ...(waitingIds ?? []),
-    ...(editIds ?? []),
     rootEdit?.eventId,
     replyEdit?.eventId,
     titleEditId,
     presentation?.replyParticipation?.eventId,
-    presentation?.rootEdit?.eventId,
-    presentation?.replyEdit?.eventId,
     presentation?.title?.eventId,
     presentation?.title?.replacingEventId,
   ].filter((id): id is string => id !== undefined);

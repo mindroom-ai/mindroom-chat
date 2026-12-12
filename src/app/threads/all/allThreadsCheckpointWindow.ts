@@ -205,21 +205,11 @@ export const readCheckpointWindow = async (
 
 const previewPointers = (fact: AllThreadsFact) =>
   [
-    ['root', fact.id, fact.rootEdit ?? fact.presentation?.rootEdit],
-    ['reply', fact.replyId, fact.replyEdit ?? fact.presentation?.replyEdit],
-    [
-      'title',
-      fact.titleId,
-      fact.titleEditId && fact.titleTs !== undefined
-        ? { eventId: fact.titleEditId, ts: fact.titleTs }
-        : fact.presentation?.title?.replacingEventId &&
-            fact.presentation.title.eventTs !== undefined
-          ? {
-              eventId: fact.presentation.title.replacingEventId,
-              ts: fact.presentation.title.eventTs,
-            }
-          : undefined,
-    ],
+    ['root', fact.id, fact.rootEdit],
+    ['reply', fact.replyId, fact.replyEdit],
+    ['title', fact.titleId, fact.titleEditId && fact.titleTs !== undefined
+      ? { eventId: fact.titleEditId, ts: fact.titleTs }
+      : undefined],
   ] as const;
 
 export const storeWindow = (

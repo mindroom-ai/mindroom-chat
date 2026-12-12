@@ -40,7 +40,7 @@ it.each(['readable', 'without its key'] as const)(
     expect(merged.entry?.threadRecord.presentation.latestReplyPreviewText).toBe(
       survivorState === 'readable' ? 'Use the clay pot' : undefined
     );
-    const next = checkpointFact(room, live, true, saved, { reply: detached });
+    const next = checkpointFact(room, live, true, saved, merged);
     expect(next.replyId).toBe('$survivor');
     expect(next).not.toHaveProperty('presentation');
   }
@@ -65,7 +65,7 @@ it('keeps the selected encrypted title when a weaker title replays before or out
   for (const local of [{ title: newer }, undefined]) {
     const projection = read(fact, live, local);
     if (local) expect(projection.entry?.summaryText).toBe('Planters');
-    const saved = checkpointFact(room, live, true, fact, local, projection);
+    const saved = checkpointFact(room, live, true, fact, projection);
     expect(saved).toMatchObject({ titleId: '$new-title', titleTs: 300 });
     expect(JSON.stringify(saved)).not.toMatch(/Planters|presentation|search/);
   }
