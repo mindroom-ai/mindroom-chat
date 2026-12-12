@@ -3,6 +3,7 @@ import {
   DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT,
   RECENTLY_OPENED_PANEL_RESERVED_HEIGHT,
 } from '../../src/app/preferences/recentlyOpenedPanelHeight';
+import { getRoomThreadFilterStorageKey } from '../../src/app/threads/overview/roomThreadFilterState';
 import {
   DISPOSABLE_HOMESERVER,
   disposableHomeserverIsUp,
@@ -531,6 +532,17 @@ test.describe('persistent thread navigation', () => {
         await expect(liveResizeHandle(page)).toHaveAttribute('aria-valuenow', preferredHeight!);
       }
       if (viewport.label === 'desktop') {
+        const storedFilters = [
+          [getRoomThreadFilterStorageKey(session.userId, 'all-threads'), {
+            ...createDefaultThreadFilterState(), searchQuery: 'unrelated saved query',
+          }],
+          [getRoomThreadFilterStorageKey(session.userId, spaceId), {
+            ...createDefaultThreadFilterState(), sortDirection: 'asc',
+          }],
+        ] as const;
+        await page.evaluate((filters) => {
+          for (const [key, value] of filters) localStorage.setItem(key, JSON.stringify(value));
+        }, storedFilters);
         const group = dock(page).getByRole('button', { name: 'Group', exact: true });
         await group.click();
         await expect(group).toHaveAttribute('aria-pressed', 'true');
@@ -561,6 +573,7 @@ test.describe('persistent thread navigation', () => {
         await expect(
           main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)
         ).toHaveCount(0);
+        expect(await page.evaluate((keys) => keys.map((key) => localStorage.getItem(key)), storedFilters.map(([key]) => key))).toEqual(storedFilters.map(([, value]) => JSON.stringify(value)));
         await page.getByRole('link', { name: /^All threads in ISSUE-073 Space/ }).click();
         await expect(page).not.toHaveURL(/needsYouOutside/);
         await expect(
