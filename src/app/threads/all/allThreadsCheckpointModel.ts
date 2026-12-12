@@ -378,12 +378,7 @@ export const createCheckpointRoomReader = (
       !complete &&
       exactCount !== 0 &&
       (!decreased || previousUnread.eventId === evidence.replyId) &&
-      keepsPointer(
-        previousUnread.eventId,
-        previousUnread.ts,
-        observed?.eventId ?? current?.replySource?.eventId,
-        observed?.ts ?? current?.latestReplyTs
-      )
+      keepsPointer(previousUnread.eventId, previousUnread.ts, observed?.eventId, observed?.ts)
     ) {
       const replyReadTs = thread
         ? contextReceiptReadTs(room, userId, thread, receipts)
