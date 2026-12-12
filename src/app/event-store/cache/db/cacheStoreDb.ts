@@ -18,6 +18,7 @@ import {
   EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_BY_ROOM_EVENT_INDEX,
   EVENTS_STORE,
+  META_BY_ROOM_OPENED_INDEX,
   META_STORE,
   MINDROOM_CACHE_DB_BASE_NAME,
   PRE_V7_ROWS_KEY,
@@ -116,6 +117,11 @@ const applyUpgrade = (db: IDBDatabase, transaction: IDBTransaction, oldVersion: 
   }
   if (!db.objectStoreNames.contains(META_STORE)) {
     db.createObjectStore(META_STORE, { keyPath: 'metaKey' });
+  }
+  const meta = transaction.objectStore(META_STORE);
+  if (!meta.indexNames.contains(META_BY_ROOM_OPENED_INDEX)) {
+    // The browser indexes existing open stamps; rows without a timestamp are excluded.
+    meta.createIndex(META_BY_ROOM_OPENED_INDEX, ['roomId', 'lastOpenedTs']);
   }
   const events = transaction.objectStore(EVENTS_STORE);
   if (!events.indexNames.contains(EVENTS_BY_ROOM_EVENT_INDEX)) {

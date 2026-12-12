@@ -6,6 +6,7 @@ import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 // per-room references without replacing any v3 data. Schema v7 adds the
 // `embedded_events` lookup store and the summaries' `by_room_event` index,
 // which let a redaction find the rows it changes without reading the room.
+// Schema v8 adds a key-only lookup for recent room and thread opens.
 //
 // per-domain caches (`roomEventCache`, `threadEventCache`,
 // `threadSummaryCache`) collapse into one IDB database with three data
@@ -15,7 +16,7 @@ import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 // `getCacheStoreDbName` in `cacheStoreDb.ts` via `getSessionScopedStorageKey`.
 
 export const MINDROOM_CACHE_DB_BASE_NAME = 'mindroom-cache';
-export const CACHE_STORE_DB_VERSION = 7;
+export const CACHE_STORE_DB_VERSION = 8;
 export const EVENTS_BY_ROOM_EVENT_INDEX = 'by_room_event';
 
 export const ATTACHMENTS_BY_ACCESS_BYTES_INDEX = 'by_access_bytes';
@@ -24,6 +25,7 @@ export const ATTACHMENTS_STORE = 'attachments';
 export const ATTACHMENT_REFERENCES_STORE = 'attachment_references';
 export const EVENTS_STORE = 'events';
 export const META_STORE = 'meta';
+export const META_BY_ROOM_OPENED_INDEX = 'by_room_opened';
 export const ROOM_LEDGER_STORE = 'room_ledger';
 export const THREAD_SUMMARIES_STORE = 'thread_summaries';
 
@@ -154,8 +156,7 @@ export type CachedMetaRecord = {
   relationSnapshotComplete?: boolean;
   tailLoaded?: boolean;
   updatedAt: number;
-  // ISSUE-207 P2.2 preparation: last user-observable activity ts. Written
-  // by future thread-open / room-open paths; unused today.
+  // Last user open of this scope. Any recent scope protects the whole room from eviction.
   lastOpenedTs?: number;
   // The D8 wipe marker record carries this field; regular records leave
   // it undefined.

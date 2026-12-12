@@ -23,6 +23,7 @@ import {
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_STORE,
   EVICTION_RECENT_OPEN_WINDOW_MS,
+  META_BY_ROOM_OPENED_INDEX,
   META_STORE,
   ROOM_LEDGER_STORE,
   type CachedAttachmentBytesSummaryRecord,
@@ -41,15 +42,19 @@ const recencyExpiry = (openedAt: number): number => openedAt + EVICTION_RECENT_O
 
 /** Re-read durable protection inside the transaction that can delete the data. */
 export const readRoomProtection = async (txn: IDBTransaction, roomId: string): Promise<boolean> => {
-  const [ledger, meta] = await Promise.all([
+  // One key is enough, even if the room has thousands of thread snapshots.
+  const recent = IDBKeyRange.bound(
+    [roomId, Date.now() - EVICTION_RECENT_OPEN_WINDOW_MS],
+    [roomId, Infinity],
+    true
+  );
+  const [ledger, openedScope] = await Promise.all([
     requestResult<CachedRoomLedgerRecord | undefined>(
       txn.objectStore(ROOM_LEDGER_STORE).get(roomId)
     ),
-    requestResult<CachedMetaRecord[]>(txn.objectStore(META_STORE).getAll(roomMetaRange(roomId))),
+    requestResult(txn.objectStore(META_STORE).index(META_BY_ROOM_OPENED_INDEX).getKey(recent)),
   ]);
-  return (
-    ledger?.pinned === true || meta.some((row) => recencyExpiry(row.lastOpenedTs ?? 0) > Date.now())
-  );
+  return ledger?.pinned === true || openedScope !== undefined;
 };
 
 /** Plan against bounded readonly snapshots. Every candidate is advisory until rechecked. */

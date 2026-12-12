@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import * as store from '../index';
-import { ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ROOM_SCOPE } from '../cacheStoreSchema';
+import { ATTACHMENTS_BY_ACCESS_BYTES_INDEX } from '../cacheStoreSchema';
 
 const { ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE, META_STORE, ROOM_LEDGER_STORE } = store;
 
@@ -159,6 +159,106 @@ it('pages legacy seeding and media planning across equal index keys, allowing th
   expect([...deletesPerCommit.values()]).toEqual([16, 16, 16, 16, 6]);
 });
 
+it('does not resurrect a room when a save queues behind its guarded clear', async () => {
+  const roomId = 'room-to-clear';
+  expect(await saveThread(roomId, '$original', 1)).toBe(true);
+  await store.runCacheEvictionIfOverBudget(session);
+  store.__setCacheStoreByteBudgetForTests(1);
+
+  const db = (await store.openCacheStore(session))!;
+  const transaction = db.transaction.bind(db);
+  const pendingAttachment = attachment('late');
+  let saved: Promise<[boolean, store.CacheAttachmentWriteStatus, void]> | undefined;
+  vi.spyOn(db, 'transaction').mockImplementation((names, mode, options) => {
+    const txn = transaction(names, mode, options);
+    if (
+      !saved &&
+      mode === 'readwrite' &&
+      txn.objectStoreNames.contains(store.THREAD_SUMMARIES_STORE)
+    ) {
+      // The clear owns the stores but has not yet read protection or revoked the lease.
+      saved = Promise.all([
+        saveThread(roomId, '$stale', 2),
+        store.putCachedAttachment(session, pendingAttachment, { roomId }),
+        store.saveCachedThreadSummary(session, roomId, '$root', { summaryText: 'Stale title' }),
+      ]);
+    }
+    return txn;
+  });
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    evictedRoomIds: [roomId],
+  });
+  expect((await saved)?.slice(0, 2)).toEqual([false, 'revoked']);
+  expect(
+    (await store.loadLatestCachedThreadEvents(session, roomId, '$root', 10)).events
+  ).toEqual([]);
+  expect(await store.loadCachedAttachment(session, pendingAttachment.mxcUri)).toBeUndefined();
+  expect(await store.loadCachedThreadSummaries(session, roomId)).toHaveProperty('size', 0);
+  expect(await saveThread(roomId, '$fresh', 3)).toBe(true);
+});
+
+it('bounds guarded recency reads for repeated media batches in a room with many thread snapshots', async () => {
+  const roomId = 'large-cold-room';
+  const db = (await store.openCacheStore(session))!;
+  await new Promise<void>((resolve, reject) => {
+    const txn = db.transaction(
+      [META_STORE, ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE],
+      'readwrite'
+    );
+    const meta = txn.objectStore(META_STORE);
+    for (let i = 0; i < 1024; i += 1) {
+      const scope = `$root-${i}`;
+      meta.put({
+        metaKey: store.buildMetaKey(roomId, scope),
+        roomId,
+        scope,
+        rootEvent: { event_id: scope, content: { body: 'cached snapshot' } },
+        updatedAt: 1,
+        lastOpenedTs: 1,
+      } satisfies store.CachedMetaRecord);
+    }
+    for (let i = 0; i < 160; i += 1) {
+      const blob = attachment(`cold-${i}`, 10);
+      txn.objectStore(ATTACHMENTS_STORE).put({
+        ...blob,
+        byteLength: 10,
+        essential: false,
+        storedAt: 1,
+        lastAccessedAt: 1,
+      } satisfies store.CachedAttachmentRecord);
+      txn.objectStore(ATTACHMENT_REFERENCES_STORE).put({
+        referenceKey: blob.mxcUri,
+        roomId,
+        mxcUri: blob.mxcUri,
+        byteLength: 10,
+        status: 'cached',
+        essential: false,
+        updatedAt: 1,
+      } satisfies store.CachedAttachmentReferenceRecord);
+    }
+    txn.oncomplete = () => resolve();
+    txn.onabort = () => reject(txn.error);
+  });
+  await store.runCacheEvictionIfOverBudget(session);
+
+  const metaReads = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+  const keys = vi.spyOn(IDBIndex.prototype, 'getKey');
+  const isGuard = (source: IDBObjectStore) =>
+    source.name === META_STORE && source.transaction.mode === 'readwrite';
+  store.__setCacheStoreByteBudgetForTests(0);
+  const result = await store.runCacheEvictionIfOverBudget(session);
+  expect(result.evictedMxcUris).toHaveLength(160);
+  expect(result.evictedRoomIds).toEqual([]);
+  expect
+    .soft(metaReads.mock.contexts.filter((source) => isGuard(source as IDBObjectStore)))
+    .toHaveLength(0);
+  const guards = keys.mock.contexts
+    .map((context) => (context as IDBIndex).objectStore)
+    .filter(isGuard);
+  expect(guards).toHaveLength(10);
+  expect(new Set(guards.map((source) => source.transaction)).size).toBe(10);
+});
+
 it.each(['essential', 'protected owner', 'focused', 'pinned', 'opened'] as const)(
   'rechecks media that becomes %s after the readonly plan',
   async (protection) => {
@@ -211,9 +311,9 @@ it.each(['essential', 'protected owner', 'focused', 'pinned', 'opened'] as const
         } satisfies store.CachedRoomLedgerRecord);
       } else {
         txn.objectStore(META_STORE).put({
-          metaKey: store.buildMetaKey('room-old', ROOM_SCOPE),
+          metaKey: store.buildMetaKey('room-old', '$opened-thread'),
           roomId: 'room-old',
-          scope: ROOM_SCOPE,
+          scope: '$opened-thread',
           lastOpenedTs: Date.now(),
           updatedAt: Date.now(),
         } satisfies store.CachedMetaRecord);

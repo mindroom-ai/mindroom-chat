@@ -310,7 +310,8 @@ const runScrubRedactedRelationsTxn = async (
   db: IDBDatabase,
   roomId: string,
   redactedEventIds: ReadonlySet<string>,
-  tombstones: ReadonlyMap<string, Partial<IEvent>>
+  tombstones: ReadonlyMap<string, Partial<IEvent>>,
+  current: () => boolean
 ): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(
@@ -325,9 +326,6 @@ const runScrubRedactedRelationsTxn = async (
       ],
       'readwrite'
     );
-    void invalidateCachedAttachmentReferences(transaction, roomId, redactedEventIds).catch(() =>
-      abortTransaction(transaction)
-    );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const metaStore = transaction.objectStore(META_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
@@ -335,22 +333,27 @@ const runScrubRedactedRelationsTxn = async (
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const ledger = createLedgerTracker(roomId);
 
-    redactedEventIds.forEach((eventId) => {
-      const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
-      metaStore.put({
-        metaKey: buildMetaKey(roomId, scope),
-        roomId,
-        scope,
-        updatedAt: Date.now(),
-      } satisfies CachedMetaRecord);
+    const markRedactions = () => {
+      void invalidateCachedAttachmentReferences(transaction, roomId, redactedEventIds).catch(() =>
+        abortTransaction(transaction)
+      );
+      redactedEventIds.forEach((eventId) => {
+        const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
+        metaStore.put({
+          metaKey: buildMetaKey(roomId, scope),
+          roomId,
+          scope,
+          updatedAt: Date.now(),
+        } satisfies CachedMetaRecord);
 
-      // A redacted summary notice must not remain a thread's cached title.
-      const summaryRequest = summaryStore
-        .index(THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX)
-        .getAllKeys(IDBKeyRange.only([roomId, eventId]));
-      summaryRequest.onsuccess = () =>
-        summaryRequest.result.forEach((cacheKey) => summaryStore.delete(cacheKey));
-    });
+        // A redacted summary notice must not remain a thread's cached title.
+        const summaryRequest = summaryStore
+          .index(THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX)
+          .getAllKeys(IDBKeyRange.only([roomId, eventId]));
+        summaryRequest.onsuccess = () =>
+          summaryRequest.result.forEach((cacheKey) => summaryStore.delete(cacheKey));
+      });
+    };
 
     const repairRawEvent = (
       rawEvent: Partial<IEvent>,
@@ -515,6 +518,11 @@ const runScrubRedactedRelationsTxn = async (
     };
 
     ledger.readBaseline(ledgerStore, eventStore, () => {
+      if (!current()) {
+        abortTransaction(transaction);
+        return;
+      }
+      markRedactions();
       const preV7Request = embeddedStore.get(PRE_V7_ROWS_KEY);
       const listedRequest = embeddedStore.get(buildRoomEmbedsListedKey(roomId));
       listedRequest.onsuccess = () => {
@@ -1618,7 +1626,8 @@ const saveCacheScopes = async (
           db,
           roomId,
           scrub,
-          collectRedactedTombstones(liveEvidence)
+          collectRedactedTombstones(liveEvidence),
+          current
         );
     }
     if (!writable()) return false;
@@ -1943,7 +1952,7 @@ const runSaveRoomAndThreadBatchTxn = (
         };
       }
     };
-    attachmentScope.schedule(transaction, () => {
+    const scheduleBatch = () => {
       loadKnownRedactedRelationEventIds(
         metaStore,
         roomId,
@@ -1968,7 +1977,17 @@ const runSaveRoomAndThreadBatchTxn = (
         },
         fail
       );
-    });
+    };
+    // A guarded eviction can revoke the lease while this transaction waits for its stores.
+    // A key read gets us into the active transaction before even the attachment epoch is put.
+    const start = metaStore.getKey(buildMetaKey(roomId, ROOM_SCOPE));
+    start.onsuccess = () => {
+      if ((chunk && !hasCurrentLease(chunk)) || threadSaves.some((save) => !hasCurrentLease(save))) {
+        abortTransaction(transaction);
+        return;
+      }
+      attachmentScope.schedule(transaction, scheduleBatch);
+    };
     transaction.oncomplete = () => resolve([...changed]);
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
@@ -2000,9 +2019,10 @@ const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp
     const transaction = openCacheWriteTransaction(db, META_STORE, 'note_scopes_opened');
     const metaStore = transaction.objectStore(META_STORE);
     const now = Date.now();
-    for (const [metaKey, { roomId, scope, openedTs }] of live) {
+    for (const [metaKey, { roomId, scope, openedTs, lease }] of live) {
       const getRequest = metaStore.get(metaKey);
       getRequest.onsuccess = () => {
+        if (!isCacheStoreWriteLeaseCurrent(lease)) return;
         const currentMeta = getRequest.result as CachedMetaRecord | undefined;
         metaStore.put({
           ...(currentMeta ?? { metaKey, roomId, scope }),

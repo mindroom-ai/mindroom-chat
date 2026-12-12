@@ -99,14 +99,16 @@ export const putCachedScaledPicture = async (
       ) as Promise<CachedAttachmentReferenceRecord[]>,
       requestResult(blobs.get(key)) as Promise<CachedAttachmentRecord | undefined>,
     ]);
-    const owned = references.some(
-      (row) =>
-        row.roomId === owner.roomId &&
-        row.eventId === owner.eventId &&
-        row.revisionTs === owner.revisionTs &&
-        (row.revisionId ?? '') === (owner.revisionId ?? '') &&
-        !row.redacted
-    );
+    const owned =
+      isCacheStoreWriteLeaseCurrent(writeLease) &&
+      references.some(
+        (row) =>
+          row.roomId === owner.roomId &&
+          row.eventId === owner.eventId &&
+          row.revisionTs === owner.revisionTs &&
+          (row.revisionId ?? '') === (owner.revisionId ?? '') &&
+          !row.redacted
+      );
     if (owned) {
       const now = Date.now();
       blobs.put({

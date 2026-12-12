@@ -146,8 +146,9 @@ export const loadCachedAttachment = async (
 const putAttachmentTransaction = async (
   db: IDBDatabase,
   input: Pick<CachedAttachmentRecord, 'bytes' | 'mimeType' | 'mxcUri'>,
-  options: CacheAttachmentWriteOptions
-): Promise<void> => {
+  options: CacheAttachmentWriteOptions,
+  writeLease: CacheStoreWriteLease
+): Promise<boolean> => {
   const transaction = db.transaction([ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE], 'readwrite');
   const done = transactionComplete(transaction);
   const abortTransaction = () => {
@@ -169,6 +170,10 @@ const putAttachmentTransaction = async (
       ) as Promise<CachedAttachmentReferenceRecord[]>,
     ]);
     if (options.signal?.aborted) throw abortError();
+    if (!isCacheStoreWriteLeaseCurrent(writeLease)) {
+      await done;
+      return false;
+    }
     const written =
       !options.eventId ||
       references.some(
@@ -238,6 +243,7 @@ const putAttachmentTransaction = async (
     }
     await done;
     if (written) noteEvictionAttachmentMutation(db);
+    return true;
   } catch (error) {
     abortTransaction();
     await done.catch(() => undefined);
@@ -264,8 +270,9 @@ export const putCachedAttachment = async (
     if (options.signal?.aborted) throw abortError();
     if (!isCacheStoreWriteLeaseCurrent(writeLease)) return 'revoked';
 
-    await putAttachmentTransaction(db, input, options);
-    return 'committed';
+    return (await putAttachmentTransaction(db, input, options, writeLease))
+      ? 'committed'
+      : 'revoked';
   } catch (error) {
     if (options.signal?.aborted) {
       throw abortError();
