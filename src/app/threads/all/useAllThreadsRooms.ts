@@ -74,7 +74,11 @@ const shouldRescanTimeline = (
 };
 
 /** A single client subscription tracks only the rooms in this overview. */
-export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
+export const useAllThreadsRooms = (
+  scope: AllThreadsScope,
+  passive = false,
+  { indexOnly = false }: { indexOnly?: boolean } = {}
+) => {
   const mx = useMatrixClient();
   const store = useStore();
   const { t } = useTranslation();
@@ -86,7 +90,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     [conversationRooms]
   );
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
-  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !passive);
+  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !passive && !indexOnly);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
   const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
@@ -130,6 +134,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
 
   const refreshStandalone = useCallback(
     (rooms: ReadonlyMap<string, Room>, refreshIds: Iterable<string>, userId: string) => {
+      if (indexOnly) return;
       const next = new Map(standaloneCache.current);
       for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
       for (const id of refreshIds) {
@@ -151,15 +156,15 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       standaloneCache.current = next;
       setStandalone(next);
     },
-    []
+    [indexOnly]
   );
   const nextExpiryTs = useMemo(() => {
-    if (passive) return undefined;
+    if (passive || indexOnly) return undefined;
     return nextSnoozeWakeTs(
       Array.from(standalone.values(), (s) => s.nextScheduleExpiryTs),
       -Infinity
     );
-  }, [passive, standalone]);
+  }, [indexOnly, passive, standalone]);
   const refreshExpired = useCallback(() => {
     const now = Date.now();
     const due: string[] = [];
@@ -172,7 +177,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
 
   // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
   useEffect(() => {
-    if (passive) return;
+    if (passive || indexOnly) return;
     const previous = standaloneCache.current;
     const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
     if (missing.length === 0 && previous.size === roomById.size) return;
@@ -181,7 +186,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       missing.map((room) => room.roomId),
       mx.getSafeUserId()
     );
-  }, [conversationRooms, mx, passive, refreshStandalone, roomById]);
+  }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
 
   useEffect(() => {
     if (passive) return undefined;

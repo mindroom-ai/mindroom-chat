@@ -3,6 +3,7 @@ import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { useCallback, useMemo } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { EventTimeline, Room } from 'matrix-js-sdk';
 import { StateEvent } from '../matrix/types/room';
@@ -33,9 +34,16 @@ import { getMemberAvatarMxc } from '../matrix/room';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
+  type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { threadTitleText } from '../threads/cross-room/threadText';
-import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
+import { makeRecentThreadsAtom, type RecentThreadItem } from '../event-store/threads/recentThreads';
+import {
+  getRecentThreadFallbackSummary,
+  getResolvedRecentThreadRootId,
+  resolveRecentThreadSummaryText,
+} from '../event-store/threads/recentThreadSummaryUtils';
+import { revealDirectionControls } from '../ui/directional';
 import { getRecentRoomsAtom } from '../navigation/recentRooms';
 import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
@@ -133,6 +141,93 @@ export const rankCommandPaletteThreads = <T extends CommandPaletteThreadRankEntr
       };
     });
 
+type CommandPaletteThreadOptions = {
+  index: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
+  visits: readonly RecentThreadItem[];
+  getRoom: (roomId: string) => Room | undefined;
+  isVisible: (roomId: string) => boolean;
+  onOpenThread: (roomId: string, threadId: string) => void;
+  selectedRoomId?: string;
+  selectedThreadId?: string;
+  t: TFunction;
+};
+
+/** History is independent of the index and may include threads not loaded on this device. */
+export function buildCommandPaletteThreadItems({
+  index,
+  visits,
+  getRoom,
+  isVisible,
+  onOpenThread,
+  selectedRoomId,
+  selectedThreadId,
+  t,
+}: CommandPaletteThreadOptions): Executable<CommandPaletteThreadItem>[] {
+  const threadItemId = (key: string) => `thread:${key}`;
+  const visible = Array.from(index.values()).filter(({ roomId }) => isVisible(roomId));
+  const items: Executable<CommandPaletteThreadItem>[] = rankCommandPaletteThreads(
+    visible,
+    selectedRoomId,
+    selectedThreadId
+  ).map(({ entry, sortRank, boost }) => ({
+    id: threadItemId(entry.key),
+    kind: 'thread',
+    roomId: entry.roomId,
+    threadId: entry.threadRootId,
+    summaryText: threadTitleText(entry, t),
+    isFallbackSummary: !entry.summaryText,
+    roomName: entry.roomName,
+    tags: entry.tags,
+    isResolved: entry.isResolved,
+    sortRank,
+    boost,
+    onSelect: () => onOpenThread(entry.roomId, entry.threadRootId),
+  }));
+  const visitKeys = new Set<string>();
+  for (const visit of visits) {
+    const { roomId } = visit;
+    if (!isVisible(roomId)) continue;
+    const room = getRoom(roomId);
+    if (!room || room.getMyMembership() !== 'join') continue;
+    const threadId = getResolvedRecentThreadRootId(room, visit.threadId);
+    const key = getCrossRoomThreadIndexKey(roomId, threadId);
+    if (visitKeys.has(key)) continue;
+    visitKeys.add(key);
+    const itemIndex = index.has(key) ? items.findIndex((item) => item.id === threadItemId(key)) : -1;
+    const indexed = items[itemIndex];
+    if (indexed && !indexed.isFallbackSummary) continue;
+    // Read loaded roots when available, but never fetch or persist plaintext just to show history.
+    const title = resolveRecentThreadSummaryText({
+      room,
+      threadRootId: threadId,
+      rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
+      fallbackSummaryText: visit.summaryText,
+    });
+    if (indexed) {
+      if (title) items[itemIndex] = { ...indexed, summaryText: revealDirectionControls(title), isFallbackSummary: false };
+      continue;
+    }
+    items.push({
+      id: threadItemId(key),
+      kind: 'thread',
+      roomId,
+      threadId,
+      summaryText: revealDirectionControls(title ?? getRecentThreadFallbackSummary(room, room.name, t)),
+      isFallbackSummary: !title,
+      roomName: room.name,
+      onSelect: () => onOpenThread(roomId, threadId),
+    });
+  }
+  const currentKey = selectedRoomId && selectedThreadId
+    ? getCrossRoomThreadIndexKey(selectedRoomId, selectedThreadId)
+    : undefined;
+  return withRecentVisits(
+    items,
+    [...visitKeys].map(threadItemId),
+    currentKey && threadItemId(currentKey)
+  );
+}
+
 const liveState = (room: Room) => room.getLiveTimeline().getState(EventTimeline.FORWARDS);
 
 const roomTopic = (room: Room): string | undefined => {
@@ -196,9 +291,11 @@ export const useCommandPaletteSource = ({
   const rooms = useMemo<Executable<CommandPaletteRoomItem>[]>(() => {
     const items: Executable<CommandPaletteRoomItem>[] = [];
     const roomCount = orderedRoomIds.length;
+    const visited = new Set(recentRooms.map(({ roomId }) => roomId));
     orderedRoomIds.forEach((roomId, index) => {
       const room = getRoom(roomId);
-      if (!room || directRoomIds.has(roomId)) return;
+      // DMs are normally found in People. Keep a visited DM reachable by its room history too.
+      if (!room || (directRoomIds.has(roomId) && !visited.has(roomId))) return;
       const unread = roomToUnread.get(roomId);
       const space = room.isSpaceRoom();
       const parentNames = Array.from(roomToParents.get(roomId) ?? [])
@@ -244,43 +341,19 @@ export const useCommandPaletteSource = ({
     t,
   ]);
 
-  const threads = useMemo<Executable<CommandPaletteThreadItem>[]>(() => {
-    const threadItemId = (roomId: string, threadId: string) =>
-      `thread:${getCrossRoomThreadIndexKey(roomId, threadId)}`;
-    const visibleEntries = Array.from(threadIndex.entries.values()).filter((entry) =>
-      isRoomVisible(entry.roomId, archivedRooms)
-    );
-    return withRecentVisits(
-      rankCommandPaletteThreads(visibleEntries, selectedRoomId, selectedThreadId).map(
-        ({ entry, sortRank, boost }) => ({
-          id: `thread:${entry.key}`,
-          kind: 'thread',
-          roomId: entry.roomId,
-          threadId: entry.threadRootId,
-          summaryText: threadTitleText(entry, t),
-          isFallbackSummary: !entry.summaryText,
-          roomName: entry.roomName,
-          tags: entry.tags,
-          isResolved: entry.isResolved,
-          sortRank,
-          boost,
-          onSelect: () => navigateRoomThread(entry.roomId, entry.threadRootId),
-        })
-      ),
-      recentThreads.map((visit) => threadItemId(visit.roomId, visit.threadId)),
-      selectedRoomId && selectedThreadId
-        ? threadItemId(selectedRoomId, selectedThreadId)
-        : undefined
-    );
-  }, [
-    archivedRooms,
-    navigateRoomThread,
-    recentThreads,
-    selectedRoomId,
-    selectedThreadId,
-    t,
-    threadIndex.entries,
-  ]);
+  const threads = useMemo(
+    () => buildCommandPaletteThreadItems({
+      index: threadIndex.entries,
+      visits: recentThreads,
+      getRoom,
+      isVisible: (roomId) => isRoomVisible(roomId, archivedRooms),
+      onOpenThread: navigateRoomThread,
+      selectedRoomId,
+      selectedThreadId,
+      t,
+    }),
+    [archivedRooms, getRoom, navigateRoomThread, recentThreads, selectedRoomId, selectedThreadId, t, threadIndex.entries]
+  );
 
   const currentThreadId = currentRoom ? selectedThreadId : undefined;
   // The thread tag hooks and the agent call hooks need a room; without one open, no thread action

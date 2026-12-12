@@ -68,8 +68,10 @@ export type CommandPaletteRoomItem = CommandPaletteBaseItem & {
   tag?: string;
   unreadCount?: number;
   unreadHighlight?: boolean;
-  /** Promoted by recent visits while nothing is typed. */
+  /** Promoted in All while nothing is typed. */
   recentVisit?: boolean;
+  /** Newest visit is zero; the dedicated tab exposes the whole history. */
+  recentVisitRank?: number;
 };
 
 export type CommandPaletteUserItem = CommandPaletteBaseItem & {
@@ -103,8 +105,10 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   tags?: string[];
   isResolved?: boolean;
   messageCount?: number;
-  /** Promoted by recent visits while nothing is typed. */
+  /** Promoted in All while nothing is typed. */
   recentVisit?: boolean;
+  /** Newest visit is zero; the dedicated tab exposes the whole history. */
+  recentVisitRank?: number;
 };
 
 /** One message the server found for the typed text. */

@@ -230,6 +230,7 @@ function ThreadNavItemRow({
         <NavItem
           ref={triggerRef}
           className={css.Entry}
+          data-scroll-anchor={entry.key}
           variant="Background"
           radii="400"
           highlight={entry.isUnread}

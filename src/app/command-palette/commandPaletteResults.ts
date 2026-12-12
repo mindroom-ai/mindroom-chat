@@ -62,6 +62,7 @@ const matchSection = (
     case 'threads':
       return matchCommandPaletteSection({
         items: source.threads,
+        historyFirst: tab === 'threads',
         query: searchText,
         config: { ...commandPaletteSearchConfig.threads, limit },
       });
@@ -73,6 +74,7 @@ const matchSection = (
           tab === 'all' && !typed
             ? source.rooms.filter((item) => item.kind === 'room')
             : source.rooms,
+        historyFirst: tab === 'rooms',
         query: searchText,
         config: { ...commandPaletteSearchConfig.rooms, limit },
       });
