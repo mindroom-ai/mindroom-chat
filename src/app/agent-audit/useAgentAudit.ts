@@ -53,13 +53,13 @@ const availabilityKey = (mx: MatrixClient, userId: string | null, origin: string
   ['agent-audit', 'availability', mx.getHomeserverUrl(), userId, origin] as const;
 
 /** Check only trusted direct origins. Cache the answer, not the activity row. */
-export const useAgentAuditAvailable = (enabled = true): boolean => {
+export const useAgentAuditAvailable = (): boolean => {
   const mx = useMatrixClient();
   const userId = mx.getUserId();
   const { urls } = useComputerApiUrls();
   return useQueries({
     queries:
-      enabled && userId && !isClientClosed(mx)
+      userId && !isClientClosed(mx)
         ? directOrigins(urls).map((origin) => ({
             queryKey: availabilityKey(mx, userId, origin),
             staleTime: 60_000,
