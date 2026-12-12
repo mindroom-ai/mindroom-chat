@@ -4921,7 +4921,7 @@ index 10477ca13..23871db75 100644
      this.accumulateAccountData(syncResponse);
      this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..36d64e9 100644
+index 3299c62..1519df0 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -5554,30 +5554,6 @@ index 3299c62..36d64e9 100644
          // treat this as a success because the server probably just doesn't
          // support /versions: point is, we're getting a response.
          // We wait a short time though, just in case somehow the server
-@@ -1544,18 +1711,12 @@ export class SyncApi {
-     const liveTimeline = room.getLiveTimeline();
-     const timelineWasEmpty = liveTimeline.getEvents().length == 0;
-     if (timelineWasEmpty) {
--      // Passing these events into initialiseState will freeze them, so we need
--      // to compute and cache the push actions for them now, otherwise sync dies
--      // with an attempt to assign to read only property.
--      // XXX: This is pretty horrible and is assuming all sorts of behaviour from
--      // these functions that it shouldn't be. We should probably either store the
--      // push actions cache elsewhere so we can freeze MatrixEvents, or otherwise
--      // find some solution where MatrixEvents are immutable but allow for a cache
--      // field.
--
--      for (const ev of eitherStateEventList) {
--        this.client.getPushActionsForEvent(ev);
-+      // Compute push actions for cached initial state only if a reader asks for them.
-+      if (!fromCache) {
-+        for (const ev of eitherStateEventList) {
-+          this.client.getPushActionsForEvent(ev);
-+        }
-       }
-       liveTimeline.initialiseState(eitherStateEventList, {
-         timelineWasEmpty
-       });
 diff --git a/node_modules/matrix-js-sdk/lib/thread-utils.js b/node_modules/matrix-js-sdk/lib/thread-utils.js
 index 926ae75..ecc9cfd 100644
 --- a/node_modules/matrix-js-sdk/lib/thread-utils.js
@@ -10031,7 +10007,7 @@ index 8870bed4a..da9b4f18d 100644
          this.accumulateAccountData(syncResponse);
          this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..fcd7c42 100644
+index 6ff02fb..d9c1215 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -10697,30 +10673,6 @@ index 6ff02fb..fcd7c42 100644
                          // treat this as a success because the server probably just doesn't
                          // support /versions: point is, we're getting a response.
                          // We wait a short time though, just in case somehow the server
-@@ -1842,18 +2012,12 @@ export class SyncApi {
-         const liveTimeline = room.getLiveTimeline();
-         const timelineWasEmpty = liveTimeline.getEvents().length == 0;
-         if (timelineWasEmpty) {
--            // Passing these events into initialiseState will freeze them, so we need
--            // to compute and cache the push actions for them now, otherwise sync dies
--            // with an attempt to assign to read only property.
--            // XXX: This is pretty horrible and is assuming all sorts of behaviour from
--            // these functions that it shouldn't be. We should probably either store the
--            // push actions cache elsewhere so we can freeze MatrixEvents, or otherwise
--            // find some solution where MatrixEvents are immutable but allow for a cache
--            // field.
--
--            for (const ev of eitherStateEventList) {
--                this.client.getPushActionsForEvent(ev);
-+            // Compute push actions for cached initial state only if a reader asks for them.
-+            if (!fromCache) {
-+                for (const ev of eitherStateEventList) {
-+                    this.client.getPushActionsForEvent(ev);
-+                }
-             }
-             liveTimeline.initialiseState(eitherStateEventList, {
-                 timelineWasEmpty,
-             });
 diff --git a/node_modules/matrix-js-sdk/src/thread-utils.ts b/node_modules/matrix-js-sdk/src/thread-utils.ts
 index 7422fb4..d7550b1 100644
 --- a/node_modules/matrix-js-sdk/src/thread-utils.ts

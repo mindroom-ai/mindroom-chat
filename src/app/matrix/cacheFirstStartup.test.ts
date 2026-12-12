@@ -390,7 +390,7 @@ describe('cached Matrix startup before server discovery', () => {
     expect(f.syncEvents.some(({ state }) => state === SyncState.Prepared)).toBe(false);
   });
 
-  it('computes push actions for cached initial state only when read', async () => {
+  it('exposes push details on the first read of cached initial state', async () => {
     const snapshot = structuredClone(savedSync);
     snapshot.roomsData.join[roomId]!.state!.events.push({
       ...event('$name', 1),
@@ -411,8 +411,10 @@ describe('cached Matrix startup before server discovery', () => {
     await f.start();
     const room = f.mx.getRoom(roomId)!;
     const name = room.currentState.getStateEvents(EventType.RoomName, '')!;
-    expect(name.getPushActions()).toBeNull();
-    expect(f.mx.getPushActionsForEvent(name)).toMatchObject({ notify: true });
+    expect(f.mx.getPushDetailsForEvent(name)).toMatchObject({
+      rule: { rule_id: roomId },
+      actions: { notify: true },
+    });
     expect(room.oldState).not.toBe(room.currentState);
     expect(room.oldState.getStateEvents(EventType.RoomName, '')?.getId()).toBe('$name');
   });
