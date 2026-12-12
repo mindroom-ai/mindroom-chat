@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   readNativeDiagnostics: vi.fn(),
   readDeepTraceSnapshot: vi.fn(),
   readDeepTraceMemorySnapshot: vi.fn(),
+  readAbnormalDeepTraceSnapshot: vi.fn(),
 }));
 
 vi.mock('./flightRecorder', () => ({
@@ -22,6 +23,7 @@ vi.mock('./deepTrace', () => ({
   getDeepTraceHealthSnapshot: mocks.getDeepTraceHealthSnapshot,
   readDeepTraceSnapshot: mocks.readDeepTraceSnapshot,
   readDeepTraceMemorySnapshot: mocks.readDeepTraceMemorySnapshot,
+  readAbnormalDeepTraceSnapshot: mocks.readAbnormalDeepTraceSnapshot,
 }));
 
 vi.mock('./nativeDiagnostics', () => ({
@@ -71,6 +73,7 @@ describe('combined diagnostics export', () => {
       events: [{ name: 'thread_resume.visibility.start' }],
     });
     mocks.getDeepTraceEnabled.mockReturnValue(false);
+    mocks.readAbnormalDeepTraceSnapshot.mockResolvedValue(null);
     mocks.readDeepTraceMemorySnapshot.mockReturnValue({ storage: 'memory', events: [] });
     mocks.getDeepTraceHealthSnapshot.mockReturnValue({
       status: 'recording',
@@ -118,6 +121,7 @@ describe('combined diagnostics export', () => {
       status: 'recording',
       events: [{ name: 'thread_resume.visibility.start' }],
     });
+    expect(payload.deepTraceAbnormal).toBeNull();
     expect(payload.deepTraceHealth).toEqual({
       status: 'recording',
       pendingEventCount: 0,
@@ -256,6 +260,14 @@ describe('combined diagnostics export', () => {
 
   it('times out a hung deep trace while retaining native and flight evidence', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const preserved = {
+      schemaVersion: 1,
+      abnormalSessionId: 'abnormal',
+      detectedAt: 20_000,
+      status: 'available',
+      events: [{ name: 'test.pre_crash' }],
+    };
+    mocks.readAbnormalDeepTraceSnapshot.mockResolvedValue(preserved);
     let health = {
       status: 'recording',
       pendingEventCount: 1,
@@ -280,6 +292,7 @@ describe('combined diagnostics export', () => {
     const payload = JSON.parse(await (await exportPromise).blob.text());
 
     expect(payload.deepTrace).toMatchObject({ status: 'timeout', events: [] });
+    expect(payload.deepTraceAbnormal).toEqual(preserved);
     expect(payload.deepTraceHealth).toEqual({
       status: 'recording',
       pendingEventCount: 0,
@@ -308,6 +321,24 @@ describe('combined diagnostics export', () => {
     expect(payload.abnormalSession).toEqual({ sessionId: 'abnormal' });
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it.each(['unavailable', 'timeout'] as const)(
+    'reports a %s abnormal collector without losing the live trace',
+    async (status) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      if (status === 'unavailable') {
+        mocks.readAbnormalDeepTraceSnapshot.mockRejectedValue(new Error('storage failed'));
+      } else {
+        mocks.readAbnormalDeepTraceSnapshot.mockReturnValue(new Promise(() => {}));
+      }
+      const exporting = buildDiagnosticsPayload(20_000);
+      await vi.advanceTimersByTimeAsync(5_001);
+      const payload = await exporting;
+      expect(payload.deepTraceAbnormal).toEqual({ schemaVersion: 1, status, events: [] });
+      expect(payload.deepTrace.status).toBe('recording');
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
 
   it.each(['rejects', 'hangs'])(
     'preserves the export-start memory tail when persistent tracing %s',
