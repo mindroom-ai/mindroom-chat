@@ -116,7 +116,11 @@ export function FileUploader({
   const select = useCallback(
     (files: File[]) => {
       if (!latest.current.browsing) return;
-      const destination = latest.current.target;
+      const { changes: currentChanges, target: destination } = latest.current;
+      if (batch.current || currentChanges.disabled) {
+        setMessages((items) => (items.includes(s.dropBlocked) ? items : [...items, s.dropBlocked]));
+        return;
+      }
       void run(files.map((file) => ({ file, target: destination, name: file.name })));
     },
     [latest, run]
@@ -148,7 +152,9 @@ export function FileUploader({
 
   return (
     <div className={css.uploads}>
-      {browsing && enabled && <DropTarget panelRef={panelRef} select={select} />}
+      {browsing && enabled && (
+        <DropTarget panelRef={panelRef} select={select} accepting={!working && !changes.disabled} />
+      )}
       {browsing && (
         <Chip
           type="button"
@@ -197,12 +203,15 @@ export function FileUploader({
 function DropTarget({
   panelRef,
   select,
+  accepting,
 }: {
   panelRef: RefObject<HTMLElement | null>;
   select: (files: File[]) => void;
+  accepting: boolean;
 }) {
+  // Keep consuming file drops while blocked so the browser does not navigate to the file.
   const active = useFileDropZone(panelRef, select);
-  return active ? (
+  return active && accepting ? (
     <div className={css.drop}>
       <Text size="H4">{s.drop}</Text>
     </div>

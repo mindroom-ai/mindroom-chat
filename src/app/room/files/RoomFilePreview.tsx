@@ -29,9 +29,10 @@ import {
 } from '../../rich-text/sanitize';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { PageScroll } from '../../ui/page/PageScroll';
+import { usePanelFrame } from '../../ui/panels/panelFrameContext';
 import { decodeInlineContent, type RoomFilesApi } from './api';
 import { FileTabs } from './controls';
-import { FileDownload } from './FileDownload';
+import { FileDownloadAction, useFileDownload } from './FileDownload';
 import { classifyPreview } from './previewClassifier';
 import { filesText as s } from './strings';
 import {
@@ -141,6 +142,7 @@ export function RoomFilePreview(props: PreviewProps) {
 }
 
 function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
+  const folded = usePanelFrame()?.layout === 'folded';
   const { entry_id: id, name } = entry;
   const { version_number: number, size_bytes: size } = version;
   const classification = useMemo(
@@ -194,15 +196,15 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
     };
   }, [api, id, number, size, kind, imageType, attempt]);
 
-  const download = (
-    <FileDownload
-      api={api}
-      id={id}
-      name={name}
-      version={version}
-      blob={loaded?.kind === 'blob' ? loaded.blob : undefined}
-    />
-  );
+  // The controls can move into a viewer while a download for this version is in flight.
+  const downloadState = useFileDownload({
+    api,
+    id,
+    name,
+    version,
+    blob: loaded?.kind === 'blob' ? loaded.blob : undefined,
+  });
+  const download = <FileDownloadAction {...downloadState} />;
   if (loaded?.kind === 'blob' && kind === 'image') {
     return (
       <ImageViewer
@@ -276,7 +278,7 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
 
   let content: ReactNode;
   if (kind === 'audio' || kind === 'video')
-    content = (
+    content = !folded && (
       <MediaPreview
         key={attempt}
         api={api}
@@ -312,7 +314,8 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
         <Chip type="button" onClick={onBack}>
           {s.back}
         </Chip>
-        {download}
+        {/* ImageViewer provides its own download once the image bytes are available. */}
+        {(kind !== 'image' || loaded) && download}
       </div>
       <div className={css.card}>
         <Text as="h3" size="H4">

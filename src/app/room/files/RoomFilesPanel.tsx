@@ -6,7 +6,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { PanelHeaderControls } from '../../ui/panels/PanelFrame';
-import { usePanelFrame } from '../../ui/panels/panelFrameContext';
 import { usePanelPresence } from '../../ui/panels/panelPresence';
 import { Header, Panel } from '../../ui/panels/SidePanel.css';
 import type { RoomFilesApi } from './api';
@@ -24,7 +23,6 @@ import * as css from './RoomFiles.css';
 export function RoomFilesPanel({ room, onClose }: { room: Room; onClose: () => void }) {
   const panelRef = useRef<HTMLElement>(null);
   const exited = usePanelPresence()?.phase === 'exit';
-  const folded = usePanelFrame()?.layout === 'folded';
   return (
     <section className={`${Panel} ${css.panel}`} aria-label={s.title} ref={panelRef}>
       <header className={Header}>
@@ -33,7 +31,8 @@ export function RoomFilesPanel({ room, onClose }: { room: Room; onClose: () => v
         </Text>
         <PanelHeaderControls onClose={onClose} closeLabel={s.close} />
       </header>
-      {!exited && !folded && <RoomFilesAccess room={room} panelRef={panelRef} />}
+      {/* The frame hides folded content without interrupting navigation or writes. */}
+      {!exited && <RoomFilesAccess room={room} panelRef={panelRef} />}
     </section>
   );
 }

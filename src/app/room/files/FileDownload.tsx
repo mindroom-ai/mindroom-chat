@@ -7,19 +7,15 @@ import { filesText as s } from './strings';
 import type { VersionInfo } from './types';
 import * as css from './RoomFiles.css';
 
-export function FileDownload({
-  api,
-  id,
-  name,
-  version,
-  blob,
-}: {
+type DownloadSource = {
   api: RoomFilesApi;
   id: string;
   name: string;
   version: VersionInfo;
   blob?: Blob;
-}) {
+};
+
+export function useFileDownload({ api, id, name, version, blob }: DownloadSource) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -52,6 +48,14 @@ export function FileDownload({
       }
     }
   };
+  return { busy, failed, download };
+}
+
+export function FileDownloadAction({
+  busy,
+  failed,
+  download,
+}: ReturnType<typeof useFileDownload>) {
   return (
     <div className={css.row}>
       <Chip type="button" disabled={busy} onClick={() => void download()}>
@@ -64,4 +68,9 @@ export function FileDownload({
       )}
     </div>
   );
+}
+
+export function FileDownload(props: DownloadSource) {
+  const state = useFileDownload(props);
+  return <FileDownloadAction {...state} />;
 }

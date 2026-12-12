@@ -43,6 +43,7 @@ export const filesText = {
   upload: 'Upload files',
   uploadVersion: 'Upload new version',
   drop: 'Drop files to upload',
+  dropBlocked: 'Files were not added. Wait for the current change or reload if prompted, then try again.',
   uploading: (name: string) => `Uploading ${name}…`,
   cancelUpload: (name: string) => `Cancel upload of ${name}`,
   tooLarge: (name: string, max: string) => `${name} exceeds the ${max} per-file limit.`,

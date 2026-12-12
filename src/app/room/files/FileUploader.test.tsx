@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { useRef } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileUploader } from './FileUploader';
-import { testApi } from './fixtures.test.shared';
+import { deferred, entry, testApi } from './fixtures.test.shared';
 import { RoomFilesError } from './types';
 import { useRoomFilesMutations } from './useRoomFiles';
 
@@ -24,7 +24,7 @@ function Harness({ api, refresh }: { api: ReturnType<typeof testApi>; refresh: (
   const panelRef = useRef<HTMLElement>(null);
   const versionPicker = useRef(null);
   return (
-    <section ref={panelRef}>
+    <section ref={panelRef} aria-label="Room files">
       <FileUploader
         api={api}
         changes={changes}
@@ -73,6 +73,35 @@ it('prechecks size, shows a cancel button while uploading and reconciles without
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
   expect(api.upload.mock.lastCall?.[3].aborted).toBe(true);
   expect(screen.queryByRole('button', { name: 'Cancel upload of small.txt' })).toBeNull();
+});
+
+it('rejects additional drops visibly while busy or blocked by a stale etag', async () => {
+  const api = testApi();
+  const pending = deferred<typeof entry>();
+  api.upload.mockReturnValueOnce(pending.promise);
+  render(<Harness api={api} refresh={vi.fn()} />);
+  const zone = screen.getByRole('region', { name: 'Room files' });
+  const drop = (name: string, accepting: boolean) => {
+    const dataTransfer = { types: ['Files'], files: [new File(['hello'], name)] };
+    fireEvent.dragEnter(zone, { dataTransfer });
+    expect(Boolean(screen.queryByText('Drop files to upload'))).toBe(accepting);
+    const event = createEvent.drop(zone, { dataTransfer });
+    fireEvent(zone, event);
+    expect(event.defaultPrevented).toBe(true);
+  };
+
+  drop('first.txt', true);
+  expect(screen.getByRole('button', { name: 'Cancel upload of first.txt' })).toBeTruthy();
+  drop('second.txt', false);
+  expect(screen.getByRole('alert').textContent).toContain('Files were not added.');
+
+  await act(async () => {
+    pending.reject(new RoomFilesError(409, 'stale_etag'));
+    await pending.promise.catch(() => undefined);
+  });
+  expect(screen.queryByRole('button', { name: 'Cancel upload of first.txt' })).toBeNull();
+  drop('third.txt', false);
+  expect(api.upload).toHaveBeenCalledTimes(1);
 });
 
 it.each([

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { DOWNLOAD_TYPE } from './api';
-import { entry, quota, ROOM_ID, testApi, version } from './fixtures.test.shared';
+import { deferred, entry, quota, ROOM_ID, testApi, version } from './fixtures.test.shared';
 import { RoomFilePreview } from './RoomFilePreview';
 
 const image = vi.hoisted(() =>
@@ -116,6 +116,36 @@ it('uses a PDF blob URL, revokes it on version switch, and saves a downloaded PD
   await screen.findByTitle('document.pdf');
   unmount();
   expect(revokeUrl).toHaveBeenCalledTimes(2);
+});
+
+it('finishes a download started during loading even when the text preview resolves first', async () => {
+  const api = testApi();
+  const content = deferred<Awaited<ReturnType<typeof api.content>>>();
+  const bytes = deferred<Blob>();
+  api.content.mockReturnValueOnce(content.promise);
+  api.fetchBytes.mockReturnValueOnce(bytes.promise);
+  render(preview('notes.txt', 'text/plain', api));
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+  const signal = api.fetchBytes.mock.calls[0]?.[3];
+
+  await act(async () => {
+    content.resolve({ entry, version, encoding: 'utf-8', content: 'hello' });
+    await content.promise;
+  });
+  expect(await screen.findByText('hello')).toBeTruthy();
+  expect(signal?.aborted).toBe(false);
+  expect(screen.getByRole('button', { name: 'Downloading…' })).toHaveProperty('disabled', true);
+  expect(saveFile).not.toHaveBeenCalled();
+
+  await act(async () => {
+    bytes.resolve(new Blob(['hello'], { type: 'text/plain' }));
+    await bytes.promise;
+  });
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: DOWNLOAD_TYPE }),
+    'notes.txt',
+    DOWNLOAD_TYPE
+  );
 });
 
 it('gives ImageViewer a durable blob download rather than its expiring ticket', async () => {

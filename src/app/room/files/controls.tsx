@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from 'react';
 import { Button, Icon, Icons, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
+import { usePanelFrame } from '../../ui/panels/panelFrameContext';
 import { RoomDialogFrame, RoomDialogOverlay } from '../../ui/RoomDialogOverlay';
 import { filesText as s } from './strings';
 import type { Crumb } from './useRoomFiles';
@@ -134,6 +135,8 @@ export function FileDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
+  // The frame hides the panel, not its portaled dialogs. Keep the caller's pending recovery.
+  if (usePanelFrame()?.layout === 'folded') return null;
   return (
     <RoomDialogOverlay onClose={onClose}>
       <RoomDialogFrame icon={Icons.File} title={title} closeLabel={s.closeDialog} onClose={onClose}>

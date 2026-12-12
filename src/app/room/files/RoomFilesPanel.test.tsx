@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameContext';
 import { ACTOR, ORIGIN, ROOM_ID, deferred, entry, status, version } from './fixtures.test.shared';
 import { RoomFilesPanel } from './RoomFilesPanel';
 
@@ -17,6 +20,14 @@ vi.mock('../../lib/hooks/useFilePicker', () => ({
   useFilePicker: (select: (files: File[]) => void, multiple?: boolean) => () => {
     if (multiple) picker.mockImplementation(select);
   },
+}));
+vi.mock('../../ui/RoomDialogOverlay', () => ({
+  RoomDialogOverlay: ({ children }: { children: ReactNode }) => children,
+  RoomDialogFrame: ({ children, title }: { children: ReactNode; title: string }) => (
+    <div role="dialog" aria-label={title}>
+      {children}
+    </div>
+  ),
 }));
 
 const view = (encrypted: boolean) => {
@@ -123,4 +134,62 @@ it('keeps uploads across Preview, Versions and Trash and aborts on exit', async 
   expect(upload).toHaveBeenCalledTimes(2);
   unmount();
   expect(upload.mock.calls[1]![0].aborted).toBe(true);
+});
+
+it('preserves the folder and batch while folded and defers conflicts', async () => {
+  const folder = {
+    ...entry,
+    entry_id: 'folder',
+    kind: 'folder' as const,
+    name: 'Drafts',
+    path: 'Drafts',
+    current_version: null,
+  };
+  const first = deferred<typeof entry>();
+  const upload = vi
+    .fn<(path: string, signal: AbortSignal) => Promise<typeof entry>>()
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(
+      new MindroomServerError('Name already used', 409, {
+        code: 'name_conflict',
+        suggested_name: 'second (1).txt',
+      })
+    );
+  request.mockImplementation((path: string, { signal }: { signal: AbortSignal }) => {
+    if (path.includes('/upload?')) return upload(path, signal);
+    if (path.endsWith('/status')) return Promise.resolve(status);
+    return Promise.resolve({
+      entries: path.includes('parent_id=folder') ? [] : [folder],
+      next_cursor: null,
+    });
+  });
+  const panel = view(false);
+  const frame = (layout: PanelFrame['layout']) => (
+    <PanelFrameProvider value={{ label: 'Room files', layout, setLayout: vi.fn() }}>
+      {panel}
+    </PanelFrameProvider>
+  );
+  const { rerender } = render(frame('beside'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Drafts' }));
+  await screen.findByText('This folder is empty.');
+  fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+  act(() => picker([new File(['one'], 'first.txt'), new File(['two'], 'second.txt')]));
+  rerender(frame('folded'));
+  expect(upload.mock.calls[0]?.[1].aborted).toBe(false);
+
+  await act(async () => {
+    first.resolve(entry);
+    await first.promise;
+  });
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(upload.mock.calls[1]?.[0]).toContain('/upload?name=second.txt&parent_id=folder');
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  rerender(frame('beside'));
+  const dialog = await screen.findByRole('dialog', { name: 'Upload files' });
+  expect(within(dialog).getByText('Suggested name: second (1).txt')).toBeTruthy();
+  const breadcrumbs = screen.getByRole('navigation', { name: 'Folder path' });
+  expect(
+    within(breadcrumbs).getByRole('button', { name: 'Drafts', current: 'location' })
+  ).toBeTruthy();
 });
