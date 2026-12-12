@@ -85,13 +85,16 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
   await sendHtml(writer, roomId, LARGE_FILENAME, Buffer.from(LARGE_SOURCE));
 
   const downloadPath = `/download/${report.slice('mxc://'.length)}`;
-  const releaseDownload = Promise.withResolvers<void>();
+  let releaseDownload!: () => void;
+  const downloadGate = new Promise<void>((resolve) => {
+    releaseDownload = resolve;
+  });
   let downloadStarted = false;
   await page.route(
     (url) => url.pathname.endsWith(downloadPath),
     async (route) => {
       downloadStarted = true;
-      await releaseDownload.promise;
+      await downloadGate;
       await route.continue();
     },
     { times: 1 }
@@ -123,7 +126,7 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
     await expect(open(FILENAME)).not.toBeFocused();
     await expect(viewer).toBeHidden();
   } finally {
-    releaseDownload.resolve();
+    releaseDownload();
   }
 
   const rendered = viewer.getByRole('tab', { name: 'Rendered' });
