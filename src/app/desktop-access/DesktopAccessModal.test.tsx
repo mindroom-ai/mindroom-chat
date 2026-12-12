@@ -3150,7 +3150,7 @@ describe('paired computers in the Desktop Access modal', () => {
       expect(
         within(region).getByRole('button', { name: action === 'Rename' ? 'Save' : action })
       ).toHaveProperty('disabled', true);
-      expect(mocks.listAgentPairedComputers).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(mocks.listAgentPairedComputers).toHaveBeenCalledTimes(2));
 
       await act(async () => finishRefresh(roster(current)));
       expect(within(region).getByText('Reconnected Mac')).toBeTruthy();
@@ -3316,8 +3316,9 @@ describe('paired computers in the Desktop Access modal', () => {
     const region = await findRoster();
     expect(within(region).getByText('This Mac')).toBeTruthy();
     expect(screen.queryByText(/Pairing this Mac adds it alongside/)).toBeNull();
-    const forget = within(region).getByRole('button', { name: 'Forget' });
-    fireEvent.click(forget);
+    const forget = () => within(region).getByRole('button', { name: 'Forget' });
+    await waitFor(() => expect(forget()).toHaveProperty('disabled', false));
+    fireEvent.click(forget());
 
     await waitFor(() => expect(screen.queryByText('Paired computers')).toBeNull());
     expect(mocks.disconnectAgentFromThisMac).toHaveBeenCalledOnce();

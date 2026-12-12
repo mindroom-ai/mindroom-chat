@@ -5,7 +5,8 @@ import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
 import { isSilentScheduledRawEvent } from '../../../matrix/protocol/silentScheduleRun';
 import { openCacheStore } from './cacheStoreDb';
-import { runScopedCursor, yieldMacrotask } from './cacheStoreEvents';
+import { runScopedCursor } from './cacheStoreEvents';
+import { yieldMacrotask } from './cacheStorePages';
 import { hasUnsavedRoomCacheGap } from './cacheStoreGap';
 import { readRoomOfflineProgress } from './cacheStoreMeta';
 import {

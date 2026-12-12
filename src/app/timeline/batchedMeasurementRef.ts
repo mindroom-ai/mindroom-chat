@@ -179,10 +179,13 @@ export const createScrollMountMeasurement = <T extends Element>(
       batch
     );
   };
+  const flushAttached = () => {
+    if (queued) measureAttached();
+  };
   const queueMeasurement = () => {
     if (queued) return;
     queued = true;
-    queueMicrotask(measureAttached);
+    queueMicrotask(flushAttached);
   };
   const measureInRef = (node: T) => {
     if (typeof internal.notify !== 'function' || internal._resizeBatch)
@@ -198,7 +201,7 @@ export const createScrollMountMeasurement = <T extends Element>(
       if (pending.notify) queueMeasurement();
     }
   };
-  return (node: T | null) => {
+  const measure = (node: T | null) => {
     if (!node) return virtualizer.measureElement(node);
     if (programmaticScroll()) return measureInRef(node);
     // A remounted row keeps its cached size without forcing layout;
@@ -229,4 +232,6 @@ export const createScrollMountMeasurement = <T extends Element>(
       measureInRef(node);
     }
   };
+  // A scroll that admits rows inside an RO hold can drain the same batch after its DOM commit.
+  return Object.assign(measure, { flushAttached });
 };

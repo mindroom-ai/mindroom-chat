@@ -1,6 +1,7 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { openCacheStore } from './cacheStoreDb';
-import { PAGE_SIZE, yieldMacrotask } from './cacheStoreEvents';
+import { PAGE_SIZE } from './cacheStoreEvents';
+import { yieldMacrotask } from './cacheStorePages';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_STORE,

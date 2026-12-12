@@ -85,6 +85,7 @@ export type HeldRowsLayoutLedger = Pick<
   'unrenderedRowMove' | 'unrenderedRewrap' | 'unrenderedInRowReport' | 'virtualInnerRef'
 > & {
   rowReportHoldActive?: () => boolean;
+  rowReportWindowMoved?: () => boolean;
   virtualizer: Pick<TimelineScrollLedgerController['virtualizer'], 'measurementsCache'> & {
     getTotalSize: () => number;
     getVirtualItems: () => VirtualItem[];
@@ -110,9 +111,9 @@ export type HeldRowsLayout = {
 };
 
 /**
- * Holds the list height and mounted row set during a ResizeObserver row-report commit so the
- * scroll content does not resize inside the RO loop (avoiding WebKit undelivered-notification
- * errors) and exposes any net growth via `heldEndSpacer` outside `contentRef`.
+ * Holds the list height during a ResizeObserver row-report commit to avoid WebKit
+ * undelivered-notification errors. Stationary passes also defer newly admitted rows;
+ * a moving viewport needs those rows even while the sizer is still held.
  */
 export const useHeldRowsLayout = ({
   ledger,
@@ -146,7 +147,7 @@ export const useHeldRowsLayout = ({
   const mountedRowKeysRef = useRef<ReadonlySet<VirtualItem['key']>>(undefined);
   const mountedRowKeys = mountedRowKeysRef.current;
   const virtualItems =
-    deferRowReport && mountedRowKeys
+    deferRowReport && !ledger.rowReportWindowMoved?.() && mountedRowKeys
       ? windowItems.filter((item) => mountedRowKeys.has(item.key))
       : windowItems;
   useLayoutEffect(() => {

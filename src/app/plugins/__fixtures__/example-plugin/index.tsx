@@ -885,7 +885,14 @@ function ExamplePanel({ roomId, request }: { roomId: string; request?: unknown }
       {/* A room ID breaks anywhere, so it never widens the panel past its edge. */}
       <p style={{ overflowWrap: 'anywhere' }}>Example panel of {roomId}</p>
       {/* Kept whole in a panel shorter than what it shows, which scrolls then. */}
-      <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" shrink="No">
+      {/* Keep the menu anchor clear of the safe edge so the pop-out can align with it. */}
+      <Box
+        alignItems="Center"
+        justifyContent="SpaceBetween"
+        gap="200"
+        shrink="No"
+        style={{ paddingInlineEnd: config.space.S300 }}
+      >
         <Text size="L400">Example rows</Text>
         <ExampleMenu
           onShowDialog={() => setDialogOpen(true)}

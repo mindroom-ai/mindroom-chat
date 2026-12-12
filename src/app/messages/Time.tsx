@@ -13,6 +13,8 @@ type TimeProps = {
   ts: number;
   /** Only the time of day, for compact rows. */
   compact?: boolean;
+  /** In a phone reading header, keep the clock clear of the date and stack any duration below. */
+  stacked?: boolean;
   hour24Clock?: boolean;
   /** dayjs format for dates before yesterday. */
   dateFormatString?: string;
@@ -33,6 +35,24 @@ function Fold({ className, children }: { className?: string; children: ReactNode
   );
 }
 
+function TimeRow({
+  stacked,
+  part,
+  children,
+}: {
+  stacked: boolean;
+  part: 'clock' | 'duration';
+  children: ReactNode;
+}) {
+  return stacked ? (
+    <span className={css.ReadingTimePart} data-reply-time-part={part}>
+      {children}
+    </span>
+  ) : (
+    children
+  );
+}
+
 /**
  * When a message was sent: the time today, "Yesterday", or the date before that. Times and their
  * day period come from Intl; the date takes the user's dayjs format in the language's digits.
@@ -43,6 +63,7 @@ export const Time = as<'time', TimeProps>(
     {
       ts,
       compact,
+      stacked = false,
       hour24Clock = false,
       dateFormatString = 'D MMM YYYY',
       timing,
@@ -82,11 +103,31 @@ export const Time = as<'time', TimeProps>(
     const dateOf = (at: number) => localDigits(dayjs(at).format(dateFormatString), language);
     const stamp = (at: number) =>
       `${dateOf(at)} ${timeHourMinuteSecond(at, hour24Clock, language)}`;
-    let label = time;
-    if (!compact && !today(ts)) {
-      label = yesterday(ts)
-        ? t('sharedUi.time.yesterdayValue1', { value1: time })
-        : `${dateOf(ts)} ${time}`;
+    const showDate = !compact && !today(ts);
+    const wasYesterday = showDate && yesterday(ts);
+    const date = showDate && !wasYesterday ? dateOf(ts) : undefined;
+    const readingDate =
+      stacked && wasYesterday ? t('mindroomUi.threads.mindroomRoomTimeline.yesterday') : date;
+    const dot = streaming && <span className={css.Dot} data-reply-time-live="" aria-hidden />;
+    let label: ReactNode = time;
+    if (stacked) {
+      label = (
+        <span className={css.ReadingStamp}>
+          {dot}
+          {readingDate && (
+            <span className={css.ReadingDate} dir="auto">
+              {readingDate}{' '}
+            </span>
+          )}
+          <span className={css.ReadingClock} dir="auto">
+            {time}
+          </span>
+        </span>
+      );
+    } else if (wasYesterday) {
+      label = t('sharedUi.time.yesterdayValue1', { value1: time });
+    } else if (date) {
+      label = `${date} ${time}`;
     }
 
     if (!timing || !parts) {
@@ -97,7 +138,7 @@ export const Time = as<'time', TimeProps>(
           priority="300"
           dateTime={new Date(ts).toISOString()}
           title={stamp(ts)}
-          className={className}
+          className={classNames(stacked && css.ReadingPlainTime, className)}
           onClick={onClick}
           onMouseDown={onMouseDown}
           {...props}
@@ -125,7 +166,7 @@ export const Time = as<'time', TimeProps>(
         dateTime={new Date(ts).toISOString()}
         title={title}
         {...props}
-        className={classNames(css.ReplyTime, className)}
+        className={classNames(css.ReplyTime, stacked && css.ReadingReplyTime, className)}
         data-open={!compact && open ? openId : undefined}
         onMouseDown={(evt: MouseEvent<HTMLTimeElement>) => {
           onMouseDown?.(evt);
@@ -139,17 +180,21 @@ export const Time = as<'time', TimeProps>(
         }}
         ref={ref}
       >
-        {streaming && <span className={css.Dot} data-reply-time-live="" aria-hidden />}
-        {label}
-        {!compact && end !== undefined && (
-          <Fold>
-            {'\u00a0–\u00a0'}
-            <span className={live}>{end}</span>
-          </Fold>
-        )}
-        {'\u00a0·\u00a0'}
-        <span className={live}>{short}</span>
-        {!compact && tail && <Fold className={live}>{tail}</Fold>}
+        <TimeRow stacked={stacked} part="clock">
+          {!stacked && dot}
+          {label}
+          {!compact && end !== undefined && (
+            <Fold>
+              {'\u00a0–\u00a0'}
+              <span className={live}>{end}</span>
+            </Fold>
+          )}
+        </TimeRow>
+        {stacked ? ' ' : '\u00a0·\u00a0'}
+        <TimeRow stacked={stacked} part="duration">
+          <span className={live}>{short}</span>
+          {!compact && tail && <Fold className={live}>{tail}</Fold>}
+        </TimeRow>
       </Text>
     );
   }
