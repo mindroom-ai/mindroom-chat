@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -54,6 +54,8 @@ function TextFilePreview({
 }: InlineFilePreviewProps) {
   const { t } = useTranslation();
   const drawerId = useId();
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
   const html = isHtmlFile(body, mimeType);
   const media = useInlineTextAttachment({
     client,
@@ -78,6 +80,7 @@ function TextFilePreview({
         <FileContent mimeType={mimeType}>
           {media.canPreview && (
             <IconButton
+              ref={previewButton}
               size="300"
               radii="300"
               aria-label={previewLabel}
@@ -86,13 +89,14 @@ function TextFilePreview({
               title={previewLabel}
               variant={!drawerOpen && failed === 'preview' ? 'Critical' : 'SurfaceVariant'}
               disabled={request === 'full'}
-              onClick={media.togglePreview}
+              onClick={() => media.togglePreview(previewButton)}
             >
               <Icon size="100" src={drawerOpen ? Icons.EyeBlind : Icons.Eye} />
             </IconButton>
           )}
           {media.canOpen && (
             <IconButton
+              ref={openButton}
               size="300"
               radii="300"
               title={fullViewLabel}
@@ -100,7 +104,7 @@ function TextFilePreview({
               aria-description={fullViewLabel}
               variant={!request && failed === 'full' ? 'Critical' : 'SurfaceVariant'}
               disabled={!!request}
-              onClick={() => media.open('full')}
+              onClick={() => media.open('full', openButton)}
             >
               {request === 'full' ? (
                 <Spinner size="100" variant="Secondary" />

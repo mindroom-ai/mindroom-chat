@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import classNames from 'classnames';
@@ -39,6 +39,7 @@ function PastePreview({
 }: Props & { client: ReturnType<typeof useMatrixClient> }) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
+  const opener = useRef<HTMLButtonElement>(null);
   const { mxcUri: url, mimeType, size, fileName, encryptedFile: encInfo } = match.attachment;
   const owner = getEventAttachmentOwner(match.event);
   const media = useInlineTextAttachment({
@@ -123,9 +124,10 @@ function PastePreview({
           <InlineTextAttachmentLoading />
         ) : media.canOpen ? (
           <button
+            ref={opener}
             type="button"
             className={classNames(code.CodeBlockAction, css.Footer)}
-            onClick={() => media.open(canPreview ? 'preview' : 'full')}
+            onClick={() => media.open(canPreview ? 'preview' : 'full', opener)}
           >
             {failed
               ? t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')

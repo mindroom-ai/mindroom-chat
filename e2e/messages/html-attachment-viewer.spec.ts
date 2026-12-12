@@ -66,9 +66,10 @@ async function sendHtml(
     url,
     info: { mimetype: mimeType, size: bytes.length },
   });
+  return url;
 }
 
-test('opens HTML attachments in an offline sandbox with source and original download', async ({
+test('opens sandboxed HTML attachments with external images and fetch blocked', async ({
   page,
   context,
 }) => {
@@ -77,8 +78,21 @@ test('opens HTML attachments in an offline sandbox with source and original down
   const writer = await registerDisposableUser(`html_${randomUUID()}`, 'html-viewer-test');
   const roomId = await createRoom(HOMESERVER, writer.accessToken, { name: 'Metrics planning' });
   const original = Buffer.from(`\uFEFF${SOURCE}`);
-  await sendHtml(writer, roomId, FILENAME, original);
+  const report = await sendHtml(writer, roomId, FILENAME, original);
   await sendHtml(writer, roomId, LARGE_FILENAME, Buffer.from(LARGE_SOURCE));
+
+  const downloadPath = `/download/${report.slice('mxc://'.length)}`;
+  const releaseDownload = Promise.withResolvers<void>();
+  let downloadStarted = false;
+  await page.route(
+    (url) => url.pathname.endsWith(downloadPath),
+    async (route) => {
+      downloadStarted = true;
+      await releaseDownload.promise;
+      await route.continue();
+    },
+    { times: 1 }
+  );
 
   const requests: string[] = [];
   await context.route(`${ASSETS}/**`, (route) => {
@@ -98,9 +112,17 @@ test('opens HTML attachments in an offline sandbox with source and original down
     'false'
   );
   await expect(page.locator('pre code')).toHaveCount(0);
-  await open(FILENAME).press('Enter');
-
   const viewer = page.getByRole('dialog', { name: FILENAME, exact: true });
+  try {
+    await open(FILENAME).press('Enter');
+    await expect.poll(() => downloadStarted).toBe(true);
+    await expect(open(FILENAME)).toBeDisabled();
+    await expect(open(FILENAME)).not.toBeFocused();
+    await expect(viewer).toBeHidden();
+  } finally {
+    releaseDownload.resolve();
+  }
+
   const rendered = viewer.getByRole('tab', { name: 'Rendered' });
   const raw = viewer.getByRole('tab', { name: 'Raw' });
   const panel = viewer.getByRole('tabpanel');
