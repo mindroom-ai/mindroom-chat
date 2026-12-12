@@ -14,7 +14,7 @@ import {
 import { expect, it, vi } from 'vitest';
 import { closeClient } from '../../matrix/client/closeClient';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
-import { findPollObserver, observePoll } from './pollHydration';
+import { findPollObserver, idlePollSnapshot, observePoll } from './pollHydration';
 import { buildPollEditContent, buildPollStartContent } from './pollProtocol';
 import { canEditPoll, derivePollResults } from './pollTally';
 import {
@@ -35,6 +35,25 @@ const page = (events: ReturnType<typeof event>[], nextBatch?: string) => ({
 
 const tallyOf = (rootEvent: MatrixEvent, room: Room, candidateEvents: MatrixEvent[] = []) =>
   derivePollResults({ parsedStart: draft, rootEvent, room, viewerId: bob, candidateEvents });
+
+const setupUndisclosedPoll = () => {
+  const { mx, room, root: disclosedRoot } = setupPoll();
+  const parsedStart = { ...draft, kind: 'undisclosed' } as const;
+  const root = event({ ...disclosedRoot.event, content: buildPollStartContent(parsedStart) });
+  const snapshot = () => findPollObserver(room, pollId)?.getSnapshot() ?? idlePollSnapshot;
+  const results = () => {
+    const { events, responsesLoaded } = snapshot();
+    return derivePollResults({
+      parsedStart,
+      rootEvent: root,
+      room,
+      viewerId: bob,
+      candidateEvents: events,
+      responsesLoaded,
+    });
+  };
+  return { mx, room, root, snapshot, results };
+};
 
 it('shares one load, paints existing relations immediately, and inspects every end across pages', async () => {
   const { mx, room, root } = setupPoll();
@@ -251,7 +270,7 @@ it('drops a live vote redacted during a sync gap only after a complete rescan', 
     expect(results()).toMatchObject({ myAnswers: ['hill'], totalVoters: 2 });
 
     observer?.retry();
-    expect(observer?.getSnapshot().loadFailed).toBe(true);
+    expect(observer?.getSnapshot()).toMatchObject({ responsesLoaded: false, loadFailed: false });
     await vi.waitFor(() =>
       expect(observer?.getSnapshot()).toMatchObject({ responsesLoaded: true, loadFailed: false })
     );
@@ -263,42 +282,117 @@ it('drops a live vote redacted during a sync gap only after a complete rescan', 
 });
 
 it('reopens an undisclosed poll and hides results when a sync gap redacts its live end', async () => {
-  const { mx, room, root: disclosedRoot } = setupPoll();
-  const parsedStart = { ...draft, kind: 'undisclosed' } as const;
-  const root = event({ ...disclosedRoot.event, content: buildPollStartContent(parsedStart) });
+  const { mx, room, root, snapshot, results } = setupUndisclosedPoll();
   const ending = end('$redacted-end', alice, 3);
   await room.relations.aggregateChildEvent(ending, room.getUnfilteredTimelineSet(), root);
   const response = vote('$vote', bob, 2, ['hill']);
-  vi.spyOn(mx, 'fetchRelations')
+  const request = vi
+    .spyOn(mx, 'fetchRelations')
     .mockResolvedValueOnce(page([response, ending]))
     .mockResolvedValueOnce(page([response]));
   const close = observePoll(mx, room, pollId, root, vi.fn());
-  const observer = findPollObserver(room, pollId);
-  const results = () =>
-    derivePollResults({
-      parsedStart,
-      rootEvent: root,
-      room,
-      viewerId: bob,
-      candidateEvents: observer?.getSnapshot().events ?? [],
-    });
   try {
     mx.emit(ClientEvent.Event, ending);
-    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    await vi.waitFor(() => expect(snapshot().responsesLoaded).toBe(true));
     expect(results()).toMatchObject({ isEnded: true, showResults: true });
 
     room.resetLiveTimeline();
-    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    await vi.waitFor(() => expect(snapshot().responsesLoaded).toBe(true));
     expect(room.relations.getAllChildEventsForEvent(pollId)).toContain(ending);
     expect(results()).toMatchObject({ isEnded: false, showResults: false, myAnswers: ['hill'] });
   } finally {
     close();
+  }
+  await vi.waitFor(() => expect(findPollObserver(room, pollId)).toBeUndefined());
+
+  let failScan: (error: Error) => void = () => undefined;
+  request.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        failScan = reject;
+      })
+  );
+  const closeRemount = observePoll(mx, room, pollId, root, vi.fn());
+  try {
+    expect(snapshot()).toMatchObject({ responsesLoaded: false, loadFailed: false });
+    expect(results()).toMatchObject({ isEnded: false, showResults: false });
+
+    failScan(new Error('offline'));
+    await vi.waitFor(() => expect(snapshot().loadFailed).toBe(true));
+    expect(results()).toMatchObject({ isEnded: false, showResults: false });
+  } finally {
+    closeRemount();
+  }
+});
+
+it('hides undisclosed results from a cached end until the relation scan confirms it', async () => {
+  const { mx, room, root, snapshot, results } = setupUndisclosedPoll();
+  const ending = end('$cached-end', alice, 3);
+  const response = vote('$cached-vote', bob, 2, ['hill']);
+  await room.relations.aggregateChildEvent(ending, room.getUnfilteredTimelineSet(), root);
+  await room.relations.aggregateChildEvent(response, room.getUnfilteredTimelineSet(), root);
+  let failScan: (error: Error) => void = () => undefined;
+  vi.spyOn(mx, 'fetchRelations')
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failScan = reject;
+        })
+    )
+    .mockResolvedValueOnce(page([response, ending]));
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  try {
+    expect(snapshot()).toMatchObject({ responsesLoaded: false, loadFailed: false });
+    expect(snapshot().events).toContain(ending);
+    expect(results()).toMatchObject({ showResults: false, winnerIds: [] });
+
+    failScan(new Error('offline'));
+    await vi.waitFor(() => expect(snapshot().loadFailed).toBe(true));
+    expect(snapshot().responsesLoaded).toBe(false);
+    expect(results()).toMatchObject({ showResults: false, winnerIds: [] });
+
+    findPollObserver(room, pollId)?.retry();
+    expect(snapshot()).toMatchObject({ responsesLoaded: false, loadFailed: false });
+    expect(results().showResults).toBe(false);
+    await vi.waitFor(() => expect(snapshot().responsesLoaded).toBe(true));
+    expect(results()).toMatchObject({ isEnded: true, showResults: true, winnerIds: ['hill'] });
+  } finally {
+    close();
+  }
+});
+
+it('does not restore a cached end on remount if the first scan omitted it', async () => {
+  const { mx, room, root, snapshot, results } = setupUndisclosedPoll();
+  const ending = end('$cache-only-end', alice, 3);
+  await room.relations.aggregateChildEvent(ending, room.getUnfilteredTimelineSet(), root);
+  vi.spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce(page([]))
+    .mockRejectedValueOnce(new Error('offline'));
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  try {
+    expect(snapshot().events).toContain(ending);
+    await vi.waitFor(() => expect(snapshot().responsesLoaded).toBe(true));
+    expect(results().isEnded).toBe(false);
+  } finally {
+    close();
+  }
+  await vi.waitFor(() => expect(findPollObserver(room, pollId)).toBeUndefined());
+  expect(room.relations.getAllChildEventsForEvent(pollId)).toContain(ending);
+
+  const closeRemount = observePoll(mx, room, pollId, root, vi.fn());
+  try {
+    expect(results()).toMatchObject({ isEnded: false, showResults: false });
+    await vi.waitFor(() => expect(snapshot().loadFailed).toBe(true));
+    expect(results()).toMatchObject({ isEnded: false, showResults: false });
+  } finally {
+    closeRemount();
   }
 });
 
 it('keeps a newly aggregated live vote omitted from the post-reset scan', async () => {
   const { mx, room, root } = setupPoll();
   const previous = vote('$previous', bob, 2, ['hill']);
+  const live = vote('$during-scan', bob, 3, ['river']);
   await room.relations.aggregateChildEvent(previous, room.getUnfilteredTimelineSet(), root);
   let finishScan: (result: Awaited<ReturnType<typeof mx.fetchRelations>>) => void = () => undefined;
   vi.spyOn(mx, 'fetchRelations')
@@ -316,7 +410,6 @@ it('keeps a newly aggregated live vote omitted from the post-reset scan', async 
     room.resetLiveTimeline();
     expect(observer?.getSnapshot().responsesLoaded).toBe(false);
 
-    const live = vote('$during-scan', bob, 3, ['river']);
     await room.relations.aggregateChildEvent(live, room.getUnfilteredTimelineSet(), root);
     await vi.waitFor(() => expect(observer?.getSnapshot().events).toContain(live));
 
@@ -326,6 +419,18 @@ it('keeps a newly aggregated live vote omitted from the post-reset scan', async 
     expect(tallyOf(root, room, observer?.getSnapshot().events).myAnswers).toEqual(['river']);
   } finally {
     close();
+  }
+  await vi.waitFor(() => expect(findPollObserver(room, pollId)).toBeUndefined());
+
+  // A live delta omitted from the scan is not evidence that the SDK baseline is stale.
+  vi.mocked(mx.fetchRelations).mockResolvedValueOnce(page([previous, live]));
+  const closeRemount = observePoll(mx, room, pollId, root, vi.fn());
+  try {
+    const snapshot = findPollObserver(room, pollId)?.getSnapshot();
+    expect(snapshot?.responsesLoaded).toBe(false);
+    expect(snapshot?.events).toContain(live);
+  } finally {
+    closeRemount();
   }
 });
 

@@ -63,6 +63,7 @@ export const derivePollResults = ({
   viewerId,
   optimisticVote,
   optimisticEnd,
+  responsesLoaded = true,
 }: {
   parsedStart: ParsedPollStart;
   rootEvent: MatrixEvent;
@@ -71,6 +72,7 @@ export const derivePollResults = ({
   viewerId: string | undefined;
   optimisticVote?: { sender: string; answers: string[] } | undefined;
   optimisticEnd?: boolean | undefined;
+  responsesLoaded?: boolean;
 }): PollResults => {
   const pollId = rootEvent.getId();
   const responses: MatrixEvent[] = [];
@@ -160,18 +162,22 @@ export const derivePollResults = ({
     readableStart === rootEvent
       ? parsedStart.kind
       : parsePollStartContent(getLatestMessageContent(rootEvent, readableStart))?.kind;
+  // A cached end may have been redacted during a sync gap. An optimistic end is not confirmation.
+  const showResults =
+    (!!end && responsesLoaded) ||
+    (!hasUnreadableStartEdit && parsedStart.kind === 'disclosed' && latestKind === 'disclosed');
   return {
     isEnded: !!end || !!optimisticEnd,
-    showResults:
-      !!end ||
-      (!hasUnreadableStartEdit && parsedStart.kind === 'disclosed' && latestKind === 'disclosed'),
+    showResults,
     hasResponses: responses.length > 0,
     totalVoters,
     myAnswers,
     undecryptableCount: undecryptable.size + Number(hasUnreadableStartEdit),
     answers,
     winnerIds:
-      end && highest ? answers.filter(({ count }) => count === highest).map(({ id }) => id) : [],
+      showResults && end && highest
+        ? answers.filter(({ count }) => count === highest).map(({ id }) => id)
+        : [],
   };
 };
 

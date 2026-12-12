@@ -41,6 +41,7 @@ export function usePollState(
             room,
             candidateEvents: events,
             viewerId,
+            responsesLoaded,
             optimisticVote: vote?.answers
               ? { sender: vote.sender, answers: vote.answers }
               : undefined,

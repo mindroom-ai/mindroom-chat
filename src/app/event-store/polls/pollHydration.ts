@@ -48,6 +48,7 @@ export const idlePollSnapshot: Snapshot = {
 };
 
 const observers = new WeakMap<Room, Map<string, PollObserver>>();
+const invalidatedSdkPolls = new WeakMap<Room, Set<string>>();
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50;
 const ROOM_EVENT_UPDATES = [RoomEvent.Timeline, RoomEvent.LocalEchoUpdated] as const;
@@ -58,6 +59,9 @@ const ROOT_UPDATES = [
 ] as const;
 
 export const findPollObserver = (room: Room, pollId: string) => observers.get(room)?.get(pollId);
+
+const isSdkBaselineInvalidated = (room: Room, pollId: string) =>
+  invalidatedSdkPolls.get(room)?.has(pollId) ?? false;
 
 // Prefer a confirmed, readable copy, then the live SDK object if the copies are tied.
 const preferEvent = (
@@ -117,8 +121,9 @@ class PollObserver {
       if (id && !this.redacted.has(id)) candidates.set(id, preferEvent(candidates.get(id), event));
     };
     this.events.forEach(({ event }) => add(event));
-    // The SDK retains child relations across timeline resets; use them only for the first paint.
-    if (!this.hasBaseline) this.room.relations.getAllChildEventsForEvent(this.pollId).forEach(add);
+    // The SDK retains child relations across timeline resets, even after an observer is disposed.
+    if (!this.hasBaseline && !isSdkBaselineInvalidated(this.room, this.pollId))
+      this.room.relations.getAllChildEventsForEvent(this.pollId).forEach(add);
     this.listeners.forEach(({ root }) =>
       collectPollStartEdits(root, this.room, this.pollId).forEach(add)
     );
@@ -304,11 +309,12 @@ class PollObserver {
     const controller = new AbortController();
     this.request = controller;
     const { signal } = controller;
-    this.publish({ responsesLoaded: false });
+    this.publish({ responsesLoaded: false, loadFailed: false });
     try {
       // Read only the relation page, not the extra root fetch performed by mx.relations().
       const map = this.mx.getEventMapper({ decrypt: false, preventReEmit: true });
       const visited = new Set<string>();
+      const loadedIds = new Set<string>();
       let from: string | undefined;
       /* eslint-disable no-await-in-loop -- Page cursors are serial; decrypt one bounded page at a time. */
       for (let i = 0; i < MAX_PAGES && !signal.aborted; i += 1) {
@@ -328,13 +334,37 @@ class PollObserver {
         const events = page.chunk.map((raw) => map({ ...raw, room_id: this.room.roomId }));
         await Promise.all(events.map((event) => this.mx.decryptEventIfNeeded(event)));
         if (signal.aborted) return;
-        events.forEach((event) => this.remember(event, scan, false));
+        events.forEach((event) => {
+          const id = event.getId();
+          if (id) loadedIds.add(id);
+          this.remember(event, scan, false);
+        });
         if (!page.next_batch) {
           // A complete scan replaces the old reference baseline, not the live delta or edits.
           this.hasBaseline = true;
+          let pruned = false;
           this.events.forEach(({ event, version }, id) => {
-            if (version < scan && referencesPoll(event, this.pollId)) this.events.delete(id);
+            if (version < scan && referencesPoll(event, this.pollId)) {
+              this.events.delete(id);
+              pruned = true;
+            }
           });
+          const sdkHasStaleRelations = () =>
+            this.room.relations.getAllChildEventsForEvent(this.pollId).some((event) => {
+              const id = event.getId();
+              return (
+                !!id &&
+                !loadedIds.has(id) &&
+                (this.events.get(id)?.version ?? 0) < scan &&
+                referencesPoll(event, this.pollId) &&
+                isConfirmedPollEvent(event, this.room)
+              );
+            });
+          if (pruned || sdkHasStaleRelations()) {
+            const invalidated = invalidatedSdkPolls.get(this.room) ?? new Set<string>();
+            invalidated.add(this.pollId);
+            invalidatedSdkPolls.set(this.room, invalidated);
+          }
           this.publish({ responsesLoaded: true, loadFailed: false });
           return;
         }

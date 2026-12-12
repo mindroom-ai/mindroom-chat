@@ -179,7 +179,7 @@ describe('tally', () => {
     ).toMatchObject({ showResults: true, undecryptableCount: 0 });
   });
 
-  it('only discloses an undisclosed tally after confirmed closure', () => {
+  it('only discloses an undisclosed tally after confirmed closure and hydration', () => {
     const { args } = setup();
     const parsedStart = { ...draft, kind: 'undisclosed' as const };
     const first = vote('$first', bob, 2, ['park']);
@@ -190,10 +190,13 @@ describe('tally', () => {
       showResults: false,
       myAnswers: ['park'],
     });
+    const candidateEvents = [first, end('$end', alice, 3)];
     expect(
-      derivePollResults({ ...args, parsedStart, candidateEvents: [first, end('$end', alice, 3)] })
-        .showResults
-    ).toBe(true);
+      derivePollResults({ ...args, parsedStart, candidateEvents, responsesLoaded: false })
+    ).toMatchObject({ isEnded: true, showResults: false, winnerIds: [] });
+    expect(
+      derivePollResults({ ...args, parsedStart, candidateEvents, responsesLoaded: true })
+    ).toMatchObject({ isEnded: true, showResults: true, winnerIds: ['park'] });
   });
 });
 
