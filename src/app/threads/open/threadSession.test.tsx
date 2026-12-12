@@ -2,6 +2,7 @@ import { useLayoutEffect } from 'react';
 import {
   createClient,
   Direction,
+  EventTimelineSet,
   EventStatus,
   MatrixEvent,
   Room,
@@ -64,7 +65,7 @@ const openFixture = () => {
     rootEvent: root,
     events: [reply],
     initialEventsFetched: false,
-    initialize: () => undefined,
+    initialize: (): Promise<void> | undefined => undefined,
     getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
   };
   // The thread lookup is stubbed to return `undefined` where the SDK says `Thread | null`.
@@ -370,6 +371,41 @@ describe('thread session opening', () => {
         backwardBoundaryConfirmed: true,
         hasMoreCachedBack: false,
       });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('keeps validated cache coverage when the first SDK page replaces the thread segment', async () => {
+    const fixture = openFixture();
+    const { room } = fixture.runtime;
+    const timelines = new EventTimelineSet(room, { timelineSupport: true });
+    fixture.thread.getUnfilteredTimelineSet = () => timelines;
+    const initial = timelines.getLiveTimeline();
+    const initialized = deferred<void>();
+    fixture.thread.initialize = () => initialized.promise;
+    vi.mocked(loadThreadCachedSnapshot).mockReset().mockResolvedValue(fixture.cache());
+    const view = renderOpen(fixture.runtime, { roomId: room.roomId, threadId: '$a' });
+    try {
+      await act(async () => undefined);
+      expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+      await act(async () => {
+        // SDK initialization replaces the initial reply segment, not the room's sync window.
+        timelines.resetLiveTimeline();
+        timelines.addEventsToTimeline(
+          [fixture.reply],
+          true,
+          false,
+          timelines.getLiveTimeline(),
+          'partial-first-page'
+        );
+        fixture.thread.initialEventsFetched = true;
+        initialized.resolve();
+      });
+      expect(timelines.getLiveTimeline()).not.toBe(initial);
+      expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+      expect(timelines.getLiveTimeline().getPaginationToken(Direction.Backward)).toBeNull();
+      expect(fixture.bootstrap).not.toHaveBeenCalled();
     } finally {
       view.unmount();
     }

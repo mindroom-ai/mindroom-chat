@@ -255,6 +255,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   ] as const)(
     'preserves the surviving reply: %s',
     async (_label, initialScrollTop, sizes, order) => {
+      vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
       const foldingRows = sizes.map((_, i) => `$progress-${i}`);
       const initialKeys = ['$thread-root', ...foldingRows, '$reader', ...rangeKeys('$tail-', 20)];
       const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
@@ -270,6 +271,9 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       if (order === 'fold') await view.flushKeys(initialKeys, { fold: foldingRows });
       if (order === 'page') await view.flushKeys(prepended);
       expect(view.getTileY('$reader')).toBe(before);
+      // A finishing edit can fold the old rows after the prepend's measurement guard expires.
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
       await view.flushKeys(prepended, { fold: foldingRows });
       expect(view.getTileY('$reader')).toBe(before);
     }

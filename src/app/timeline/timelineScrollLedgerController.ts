@@ -385,6 +385,7 @@ export const useTimelineScrollLedgerController = ({
     inlineBoundaryKey,
   });
   const survivorAnchorKeyRef = useRef<VirtualItemKey>(undefined);
+  const prependAnchorKeyRef = useRef<VirtualItemKey>(undefined);
   const before = committedFolds.current;
   const explicitToggle = before.explicitFoldIntent !== explicitFoldIntent;
   const boundaryChanged = before.inlineBoundaryKey !== inlineBoundaryKey;
@@ -400,6 +401,7 @@ export const useTimelineScrollLedgerController = ({
       }
     | undefined;
   let replaceCoreAnchor = false;
+  let prependAnchorKey: VirtualItemKey | undefined;
   if (
     threadId &&
     !reflowRebuild &&
@@ -431,9 +433,14 @@ export const useTimelineScrollLedgerController = ({
     const baseOffset = prev.scrollOffset ?? el?.scrollTop ?? 0;
     const first = prev.getVirtualItemForOffset(baseOffset);
     const measurements = prev.measurementsCache;
-    const keys = new Set(Array.from({ length: itemCount }, (_, index) => getItemKey(index)));
+    const indexes = new Map(
+      Array.from({ length: itemCount }, (_, index) => [getItemKey(index), index])
+    );
+    const newlyCollapsed = (key: VirtualItemKey) =>
+      (foldedRowKeys.has(key) && !before.foldedRowKeys.has(key)) ||
+      (closedBreakKeys.has(key) && !before.closedBreakKeys.has(key));
     const collapsing = (key: VirtualItemKey) =>
-      !keys.has(key) ||
+      !indexes.has(key) ||
       foldedRowKeys.has(key) ||
       (closedBreakKeys.has(key) && !before.closedBreakKeys.has(key));
     // Match core's leading-prefix exceptions: a tall root is reading material, and an
@@ -453,14 +460,18 @@ export const useTimelineScrollLedgerController = ({
     )
       index += 1;
     const defaultAnchor = measurements[index];
-    const unsettledAnchor = survivorAnchorKeyRef.current;
-    if (staleKeys.size && unsettledAnchor !== undefined) {
-      // If the fold arrives while the prepend is still settling, don't anchor on rows that
-      // were just inserted above the reader. Walk from the earlier anchor if it collapses.
-      index = Math.max(
-        index,
-        measurements.findIndex((row) => row.key === unsettledAnchor)
-      );
+    const prependAnchor = prependAnchorKeyRef.current;
+    let relatedFold = false;
+    if (prependAnchor !== undefined && !underfilled && index >= anchorSkipLeading) {
+      const prependIndex = measurements.findIndex((row) => row.key === prependAnchor);
+      // An automatic fold can arrive after the prepend has settled. Skip the inserted rows
+      // only when a row at or above the prepend anchor actually folds.
+      for (let i = index; i <= prependIndex; i += 1) {
+        if (!newlyCollapsed(measurements[i]!.key)) continue;
+        index = prependIndex;
+        relatedFold = true;
+        break;
+      }
     }
     for (; index < measurements.length; index += 1) {
       const { key, start, size } = measurements[index]!;
@@ -472,11 +483,12 @@ export const useTimelineScrollLedgerController = ({
         anchorOffset: baseOffset - start,
         baseOffset,
       };
+      if (relatedFold || (indexes.get(key) ?? index) > index) prependAnchorKey = key;
       break;
     }
     replaceCoreAnchor =
       !!survivingAnchor &&
-      (staleKeys.size > 0 || (!!defaultAnchor && collapsing(defaultAnchor.key)));
+      (relatedFold || staleKeys.size > 0 || (!!defaultAnchor && collapsing(defaultAnchor.key)));
   }
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
@@ -538,6 +550,7 @@ export const useTimelineScrollLedgerController = ({
     }
   }
   useLayoutEffect(() => {
+    if (prependAnchorKey !== undefined) prependAnchorKeyRef.current = prependAnchorKey;
     committedFolds.current = {
       foldedRowKeys,
       closedBreakKeys,
@@ -560,6 +573,7 @@ export const useTimelineScrollLedgerController = ({
     if (!threadId || !element) return undefined;
     const clear = () => {
       survivorAnchorKeyRef.current = undefined;
+      prependAnchorKeyRef.current = undefined;
     };
     const onScroll = () => {
       if (asInternals(virtualizer)?._liveClassificationOffset?.() != null) clear();
@@ -771,8 +785,10 @@ export const useTimelineScrollLedgerController = ({
 
   // Configure only the committed virtualizer; abandoned renders must not mutate it.
   useInsertionEffect(() => {
-    if (resettingView || explicitToggle || suspendThreadHistoryAnchor)
+    if (resettingView || explicitToggle || suspendThreadHistoryAnchor) {
       survivorAnchorKeyRef.current = undefined;
+      prependAnchorKeyRef.current = undefined;
+    }
     if (resettingView) {
       viewKeyRef.current = viewKey;
       roomLedgerAnchorRef.current = undefined;

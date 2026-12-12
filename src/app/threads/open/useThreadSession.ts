@@ -72,7 +72,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     typeof initialState & {
       history: {
         cacheCoverage?: ThreadCacheCoverage;
-        /** The oldest segment that proved exhaustion, or null for a cache hit before SDK creation. */
+        /** Complete cache is independent of first-page initialization, but not a room sync gap. */
+        completeCacheRoomWindow?: EventTimeline;
+        /** The oldest segment that proved exhaustion, or null for a known-empty root without a model. */
         confirmedBackwardStart?: EventTimeline | null;
       };
     }
@@ -342,15 +344,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         else startTransition(resetForOpen);
         const persistThreadEventCache = runtime.beginCacheWrite();
         const readOpenBackwardStart = () => readBackwardStart(room.getThread(threadId));
-        const cacheReadStart = readOpenBackwardStart();
+        // The first SDK page can rebuild a thread segment without changing the room's sync window.
+        const cacheRoomWindow = room.getLiveTimeline();
         let cacheResult: Awaited<ReturnType<typeof runThreadOpenCacheFirst>> | undefined;
         let liveProgressed = false;
         let networkLoadError = false;
         let cacheComplete = false;
-        let cacheBackwardStart: EventTimeline | null | undefined;
-        const cacheStartApplies = () =>
-          cacheBackwardStart === null || cacheBackwardStart === readOpenBackwardStart();
-        const cacheCompleteForWindow = () => cacheComplete && cacheStartApplies();
+        const cacheCompleteForWindow = () =>
+          cacheComplete && cacheRoomWindow === room.getLiveTimeline();
         let cacheCoverage: ThreadCacheCoverage | undefined;
         let hasOlderCachedPages = false;
         let sdkBackwardStart: EventTimeline | null | undefined;
@@ -399,9 +400,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                     coverage,
                     hasLocalSnapshot: coverage.eventCount > 0,
                   }));
-              if (confirmed) cacheBackwardStart = cacheReadStart ?? readOpenBackwardStart();
               // Capture ownership before React batches this with the SDK's update.
-              const start = cacheStartApplies() ? cacheBackwardStart : undefined;
               const completeForWindow = cacheCompleteForWindow();
               const cacheHasTail = completeForWindow && !liveProgressed;
               const reviseTimeline = complete || cacheChangedRows;
@@ -419,8 +418,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   cacheCoverage: coverage,
                   hasOlderCachedPages,
                   tailLoaded: current.history.tailLoaded || cacheHasTail,
-                  confirmedBackwardStart:
-                    start !== undefined ? start : current.history.confirmedBackwardStart,
+                  completeCacheRoomWindow: confirmed ? cacheRoomWindow : undefined,
                   hasMoreCachedBack:
                     !completeForWindow && (current.history.hasMoreCachedBack || hasMoreCachedBack),
                 },
@@ -615,12 +613,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   });
   const {
     openInFlight,
-    history: { confirmedBackwardStart, ...history },
+    history: { confirmedBackwardStart, completeCacheRoomWindow, ...history },
     ...rest
   } = state;
   const thread = route.threadId ? runtimeRef.current?.room.getThread(route.threadId) : undefined;
   const backwardStart = readBackwardStart(thread);
-  // Cache can finish before an SDK model exists. Bind that proof to its first observed window.
+  // Bind a known-empty root to its first observed SDK window if the model arrived later.
   useLayoutEffect(() => {
     if (confirmedBackwardStart !== null || !backwardStart) return;
     publish((current) =>
@@ -630,7 +628,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     );
   }, [backwardStart, confirmedBackwardStart]);
   const backwardBoundaryConfirmed =
-    confirmedBackwardStart === null || confirmedBackwardStart === backwardStart;
+    confirmedBackwardStart === null ||
+    confirmedBackwardStart === backwardStart ||
+    (!!completeCacheRoomWindow &&
+      completeCacheRoomWindow === runtimeRef.current?.room.getLiveTimeline());
   return {
     snapshot: {
       ...rest,
