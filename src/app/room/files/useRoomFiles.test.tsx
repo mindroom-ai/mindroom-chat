@@ -97,6 +97,8 @@ it.each([
 
 it.each([
   [503, undefined, { kind: 'ready', status }],
+  [0, undefined, { kind: 'ready', status }],
+  [401, undefined, { kind: 'error' }],
   [404, undefined, { kind: 'unavailable' }],
   [403, 'encrypted_room', { kind: 'encrypted' }],
 ] as const)(
@@ -209,7 +211,7 @@ it('serializes writes, reconciles a lost response, and blocks stale etags withou
     reject(new RoomFilesError(0, undefined, undefined, {}, true));
     await expect(running).resolves.toEqual({ kind: 'uncertain' });
   });
-  expect(result.current.notice).toBe('uncertain');
+  expect(result.current.notice?.kind).toBe('uncertain');
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(first).toHaveBeenCalledTimes(1);
   await act(async () => {
@@ -217,7 +219,7 @@ it('serializes writes, reconciles a lost response, and blocks stale etags withou
     await expect(result.current.mutate(second)).resolves.toEqual({ kind: 'ignored' });
   });
   act(result.current.dismissNotice);
-  expect(result.current.notice).toBe('stale');
+  expect(result.current.notice?.kind).toBe('stale');
   expect(second).not.toHaveBeenCalled();
   expect(refresh).toHaveBeenCalledTimes(1);
   act(result.current.reload);
@@ -231,20 +233,24 @@ it('serializes writes, reconciles a lost response, and blocks stale etags withou
   expect(second).toHaveBeenCalledTimes(1);
 });
 
-it('clears the uncertain notice on the next successful mutation', async () => {
-  const api = testApi();
-  const { result } = renderHook(() => useRoomFilesMutations(api, vi.fn()));
-  await act(async () => {
-    await result.current.mutate(
-      vi.fn().mockRejectedValue(new RoomFilesError(504, undefined, undefined, {}, true))
-    );
-  });
-  expect(result.current.notice).toBe('uncertain');
-  expect(result.current.disabled).toBe(false);
-  await act(async () => {
-    await expect(result.current.mutate(vi.fn().mockResolvedValue(entry))).resolves.toEqual({
-      kind: 'done',
+it.each([
+  ['uncertain', new RoomFilesError(504, undefined, undefined, {}, true)],
+  ['forbidden', new RoomFilesError(403, 'write_forbidden')],
+] as const)(
+  'handles a prior %s notice during the next successful mutation',
+  async (kind, error) => {
+    const api = testApi();
+    const { result } = renderHook(() => useRoomFilesMutations(api, vi.fn()));
+    await act(async () => {
+      await result.current.mutate(vi.fn().mockRejectedValue(error));
     });
-  });
-  expect(result.current.notice).toBeUndefined();
-});
+    expect(result.current.notice?.kind).toBe(kind);
+    expect(result.current.disabled).toBe(false);
+
+    const pending = deferred<typeof entry>();
+    act(() => void result.current.mutate(() => pending.promise));
+    expect(result.current.notice?.kind).toBe(kind === 'uncertain' ? kind : undefined);
+    await act(async () => pending.resolve(entry));
+    expect(result.current.notice).toBeUndefined();
+  }
+);

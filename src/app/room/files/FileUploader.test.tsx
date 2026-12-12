@@ -36,7 +36,7 @@ function Harness({ api, refresh }: { api: ReturnType<typeof testApi>; refresh: (
   const versionPicker = useRef(null);
   return (
     <section ref={panelRef} aria-label="Room files">
-      {changes.notice === 'uncertain' && <p role="alert">{filesText.uncertain}</p>}
+      {changes.notice?.kind === 'uncertain' && <p role="alert">{filesText.uncertain}</p>}
       <FileUploader
         api={api}
         changes={changes}

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { Button, Icon, Icons, Text } from 'folds';
 import { bytesToSize } from '../../lib/common';
@@ -11,7 +11,7 @@ import { FolderIcon } from './RoomFilesIcons';
 import { filesText as s } from './strings';
 import type { RoomFilesError, RoomFilesStatus, TrashedEntryInfo } from './types';
 import { useCursorPage } from './useCursorPage';
-import type { RoomFilesMutations } from './useRoomFiles';
+import { isPanelNoticeError, type RoomFilesMutations } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
 type TrashProps = {
@@ -66,6 +66,12 @@ function TrashRow({
   const [purge, setPurge] = useState(false);
   const canRestore = status.enabled && status.can_write;
   const canPurge = status.enabled && entry.can_purge;
+  useEffect(() => {
+    if (!canRestore) setRecovery(undefined);
+  }, [canRestore]);
+  useEffect(() => {
+    if (!canPurge) setPurge(false);
+  }, [canPurge]);
   const size = s.trashSize(entry.item_count, bytesToSize(entry.total_bytes));
   const actor = room.getMember(entry.trashed_by)?.name ?? entry.trashed_by;
   const initialName = recovery?.suggested ?? recovery?.options.name ?? entry.name;
@@ -88,7 +94,7 @@ function TrashRow({
         setRecovery({ kind: 'parent', options });
       } else {
         setRecovery(undefined);
-        setError(failure);
+        if (!isPanelNoticeError(failure)) setError(failure);
       }
     } else setRecovery(undefined);
   };
@@ -96,7 +102,7 @@ function TrashRow({
     if (!canPurge) return;
     setError(undefined);
     const result = await changes.mutate((signal) => api.purge(entry.entry_id, entry.etag, signal));
-    if (result.kind === 'failed' && result.error.code !== 'stale_etag') setError(result.error);
+    if (result.kind === 'failed' && !isPanelNoticeError(result.error)) setError(result.error);
     setPurge(false);
   };
 

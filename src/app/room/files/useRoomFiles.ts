@@ -112,10 +112,12 @@ export function useRoomFiles(mx: MatrixClient, room: Room) {
       },
       (error: RoomFilesError) => {
         if (!canUpdate()) return;
-        if (error.status === 404) setResult({ scope, state: { kind: 'unavailable' } });
+        const { status } = error;
+        const transient = status === 0 || status === 408 || status === 429 || status >= 500;
+        if (status === 404) setResult({ scope, state: { kind: 'unavailable' } });
         else
           setResult((prev) =>
-            prev?.scope === scope && prev.state.kind === 'ready'
+            transient && prev?.scope === scope && prev.state.kind === 'ready'
               ? prev
               : { scope, state: { kind: 'error' } }
           );
@@ -172,13 +174,21 @@ export function useFolderEntries(
 export type Mutation = (signal: AbortSignal) => Promise<unknown>;
 type MutationResult =
   { kind: 'done' | 'ignored' | 'uncertain' } | { kind: 'failed'; error: RoomFilesError };
+type MutationNotice =
+  { kind: 'stale' } | { kind: 'uncertain' } | { kind: 'forbidden'; error: RoomFilesError };
+
+const isStaleError = (error: RoomFilesError) => error.status === 409 && error.code === 'stale_etag';
+const isForbiddenError = (error: RoomFilesError) =>
+  error.code === 'write_forbidden' || error.code === 'purge_forbidden';
+export const isPanelNoticeError = (error: RoomFilesError) =>
+  isStaleError(error) || isForbiddenError(error);
 
 export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
   // Folder move/trash and a descendant write can conflict even with different entry IDs.
   // Serialize writes across the scoped tree, including uploads and trash operations.
   const running = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<'stale' | 'uncertain'>();
+  const [notice, setNotice] = useState<MutationNotice>();
   const [reloading, setReloading] = useState(false);
   const blocked = useRef(false);
   useLayoutEffect(
@@ -197,7 +207,7 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
   }, [reloading]);
 
   const dismissNotice = () =>
-    setNotice((current) => (current === 'uncertain' ? undefined : current));
+    setNotice((current) => (current?.kind === 'stale' ? current : undefined));
   const mutate = async (
     action: Mutation,
     uploadController?: AbortController
@@ -206,6 +216,7 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
     const controller = uploadController ?? new AbortController();
     running.current = controller;
     setBusy(true);
+    setNotice((current) => (current?.kind === 'forbidden' ? undefined : current));
     try {
       await action(controller.signal);
       if (running.current !== controller) return { kind: 'ignored' };
@@ -216,14 +227,17 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
       if (running.current !== controller) return { kind: 'ignored' };
       const error = cause instanceof RoomFilesError ? cause : new RoomFilesError(0);
       if (roomFilesAccessDenial(error)) return { kind: 'failed', error };
-      if (error.status === 409 && error.code === 'stale_etag') {
+      if (isStaleError(error)) {
         blocked.current = true;
-        setNotice('stale');
+        setNotice({ kind: 'stale' });
+      } else if (isForbiddenError(error)) {
+        setNotice({ kind: 'forbidden', error });
+        refresh();
       } else if (controller.signal.aborted || error.outcomeUnknown || error.status === 0) {
-        setNotice('uncertain');
+        setNotice({ kind: 'uncertain' });
         refresh();
         return { kind: 'uncertain' };
-      } else if (error.code === 'write_forbidden' || error.code === 'purge_forbidden') refresh();
+      }
       return { kind: 'failed', error };
     } finally {
       if (running.current === controller) {
@@ -237,7 +251,7 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
     mutate,
     notice,
     dismissNotice,
-    disabled: busy || notice === 'stale' || reloading,
+    disabled: busy || notice?.kind === 'stale' || reloading,
     // Give the caller a chance to drop stale dialog targets and refresh every mounted list.
     reload: () => {
       setReloading(true);

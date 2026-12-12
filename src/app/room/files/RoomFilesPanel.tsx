@@ -50,13 +50,7 @@ function RoomFilesAccess({
   if (state.kind === 'ready' && api) {
     return (
       <FileDownloadsProvider
-        key={JSON.stringify([
-          room.roomId,
-          mx.getUserId(),
-          api.origin,
-          state.status.can_write,
-          state.status.can_moderate,
-        ])}
+        key={JSON.stringify([room.roomId, mx.getUserId(), api.origin])}
         api={api}
       >
         <RoomFilesContents
@@ -113,11 +107,12 @@ function RoomFilesContents({
   const pickVersion = useRef<((entry: EntryInfo) => void) | null>(null);
   const path = useFolderPath();
   const changes = useRoomFilesMutations(api, refresh);
+  const { notice } = changes;
   const { quota } = status;
   const quotaLabel = quota
     ? s.quota(bytesToSize(quota.used_bytes), bytesToSize(quota.max_room_bytes))
     : undefined;
-  const stale = changes.notice === 'stale';
+  const stale = notice?.kind === 'stale';
   const previewParent = useMemo<SubView | undefined>(
     () =>
       view?.kind === 'preview' && view.fromVersions
@@ -155,9 +150,15 @@ function RoomFilesContents({
           />
         </div>
       )}
-      {changes.notice && (
+      {notice && (
         <div role="alert" className={`${css.row} ${css.notice}`}>
-          <Text size="T300">{stale ? s.stale : s.uncertain}</Text>
+          <Text size="T300">
+            {notice.kind !== 'forbidden'
+              ? s[notice.kind]
+              : typeof notice.error.detail === 'string'
+                ? notice.error.detail
+                : s.failed}
+          </Text>
           <Chip type="button" onClick={stale ? changes.reload : changes.dismissNotice}>
             {stale ? s.reload : s.dismiss}
           </Chip>

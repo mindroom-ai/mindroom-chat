@@ -5,7 +5,7 @@ import { ConfirmButtons, FileDialog } from './controls';
 import { FolderPicker } from './FolderPicker';
 import { filesText as s } from './strings';
 import type { EntryInfo, RoomFilesError } from './types';
-import type { Mutation, RoomFilesMutations } from './useRoomFiles';
+import { isPanelNoticeError, type Mutation, type RoomFilesMutations } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
 export type EntryDialog =
@@ -15,7 +15,7 @@ export const suggestedName = (error: RoomFilesError) =>
   typeof error.extra.suggested_name === 'string' ? error.extra.suggested_name : undefined;
 
 export function ChangeError({ error }: { error?: RoomFilesError }) {
-  if (!error || error.code === 'stale_etag') return null;
+  if (!error || isPanelNoticeError(error)) return null;
   return (
     <Text role="alert" size="T300">
       {typeof error.detail === 'string' ? error.detail : s.failed}
@@ -66,7 +66,7 @@ export function RoomFilesDialogs({
           : s.trashEntry;
   const submit = async (action: Mutation) => {
     const result = await changes.mutate(action);
-    if (result.kind === 'failed' && result.error.code !== 'stale_etag') setError(result.error);
+    if (result.kind === 'failed' && !isPanelNoticeError(result.error)) setError(result.error);
     else onClose();
   };
   return (

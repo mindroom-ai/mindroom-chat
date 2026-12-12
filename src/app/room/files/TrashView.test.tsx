@@ -12,7 +12,7 @@ vi.mock('../../ui/RoomDialogOverlay', () => import('./dialog.test.shared'));
 
 const room = { getMember: () => null } as unknown as Room;
 const view = (api: ReturnType<typeof testApi>, can_write: boolean) => {
-  function Harness() {
+  function Harness({ externalRevision }: { externalRevision: number }) {
     const [revision, setRevision] = useState(0);
     const changes = useRoomFilesMutations(api, () => setRevision((value) => value + 1));
     return (
@@ -21,11 +21,12 @@ const view = (api: ReturnType<typeof testApi>, can_write: boolean) => {
         room={room}
         status={{ ...status, can_write }}
         changes={changes}
-        revision={revision}
+        revision={revision + externalRevision}
       />
     );
   }
-  return render(<Harness />);
+  const { rerender } = render(<Harness externalRevision={0} />);
+  return { reload: () => rerender(<Harness externalRevision={1} />) };
 };
 afterEach(cleanup);
 
@@ -48,23 +49,21 @@ it('lets a read-only actor purge an owned trash entry only after confirming its 
   );
 });
 
-it('keeps the purge permission error visible after reloading the trash list', async () => {
+it('keeps a non-permission purge error visible after reloading the trash list', async () => {
   const api = testApi();
-  const message = 'You can no longer permanently delete this entry.';
-  api.purge.mockRejectedValueOnce(new RoomFilesError(403, 'purge_forbidden', message));
-  api.trash
-    .mockResolvedValueOnce({ entries: [trashed], next_cursor: null })
-    .mockResolvedValueOnce({ entries: [{ ...trashed, can_purge: false }], next_cursor: null });
-  view(api, false);
+  const message = 'This entry has already been removed.';
+  api.purge.mockRejectedValueOnce(new RoomFilesError(404, 'entry_not_found', message));
+  const { reload } = view(api, false);
   fireEvent.click(await screen.findByRole('button', { name: 'Permanently delete' }));
   const dialog = within(screen.getByRole('dialog'));
   await act(async () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Permanently delete' }));
   });
 
+  api.trash.mockResolvedValueOnce({ entries: [], next_cursor: null });
+  await act(async () => reload());
   expect(api.trash).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole('heading', { name: trashed.name })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Permanently delete' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: trashed.name })).toBeNull();
   expect(screen.getByRole('alert').textContent).toBe(message);
 });
 

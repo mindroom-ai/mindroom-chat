@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon, Icons, Input, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { RoomFilesApi } from './api';
@@ -33,6 +33,9 @@ export function FileBrowser({
   const [filter, setFilter] = useState('');
   const [dialog, setDialog] = useState<EntryDialog>();
   const canWrite = status.enabled && status.can_write;
+  useEffect(() => {
+    if (!canWrite) setDialog(undefined);
+  }, [canWrite]);
   const page = useFolderEntries(api, path, revision);
   const needle = filter.trim().toLocaleLowerCase();
   const shown = page.items.filter((item) => item.name.toLocaleLowerCase().includes(needle));

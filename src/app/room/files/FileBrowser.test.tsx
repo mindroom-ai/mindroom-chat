@@ -7,6 +7,8 @@ import { deferred, entry, status, testApi } from './fixtures.test.shared';
 import { RoomFilesError } from './types';
 import { useFolderPath, useRoomFilesMutations } from './useRoomFiles';
 
+vi.mock('../../ui/RoomDialogOverlay', () => import('./dialog.test.shared'));
+
 const api = testApi();
 const folder = {
   ...entry,
@@ -52,6 +54,20 @@ it('filters loaded entries only and follows the returned opaque cursor', async (
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   expect(await screen.findByRole('button', { name: 'Folder' })).toBeTruthy();
   expect(api.entries).toHaveBeenLastCalledWith(null, 'opaque+/=', expect.any(AbortSignal));
+});
+
+it('does not reopen an unsubmitted dialog when the write grant returns', async () => {
+  api.entries.mockResolvedValue({ entries: [], next_cursor: null });
+  const { rerender } = render(<Browser revision={0} canWrite />);
+  await screen.findByText('This folder is empty.');
+  fireEvent.click(screen.getByRole('button', { name: 'Create folder' }));
+  expect(screen.getByRole('dialog', { name: 'Create folder' })).toBeTruthy();
+
+  rerender(<Browser revision={0} />);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  rerender(<Browser revision={0} canWrite />);
+  expect(screen.getByRole('button', { name: 'Create folder' })).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('navigates by ID, aborts the old cursor chain and falls back to root on a deleted folder', async () => {

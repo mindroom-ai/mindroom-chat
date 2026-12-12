@@ -16,6 +16,7 @@ import {
   entry,
   rejectOnAbort,
   status,
+  trashed,
   version,
 } from './fixtures.test.shared';
 import { RoomFilesPanel } from './RoomFilesPanel';
@@ -52,6 +53,19 @@ const view = (room = makeRoom()) => {
     </MatrixClientProvider>
   );
 };
+const forbidden = (detail: string, code = 'write_forbidden') =>
+  new MindroomServerError(detail, 403, { code, detail });
+const listFiles = (...entries: (typeof entry | typeof trashed)[]) =>
+  Promise.resolve({ entries, next_cursor: null });
+
+async function confirmPurge() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Permanently delete' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await act(async () =>
+    fireEvent.click(dialog.getByRole('button', { name: 'Permanently delete' }))
+  );
+}
+
 afterEach(() => {
   cleanup();
   request.mockReset();
@@ -180,6 +194,122 @@ it('lets the user dismiss the uncertain mutation notice', async () => {
   const message = await screen.findByText(filesText.uncertain);
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   expect(message.isConnected).toBe(false);
+});
+
+it('keeps Trash and an active download when a restore is denied and writing is revoked', async () => {
+  const bytes = deferred<Response>();
+  const fetchRaw = vi.fn<typeof fetch>().mockReturnValue(bytes.promise);
+  vi.stubGlobal('fetch', fetchRaw);
+  const detail = 'You can no longer restore files.';
+  let canWrite = true;
+  request.mockImplementation((path: string) => {
+    if (path.endsWith('/status')) return Promise.resolve({ ...status, can_write: canWrite });
+    if (path.endsWith('/raw-ticket'))
+      return Promise.resolve({ ticket: 'fixture-ticket', expires_at: 0 });
+    if (path.endsWith('/restore')) {
+      canWrite = false;
+      return Promise.reject(forbidden(detail));
+    }
+    return listFiles(path.endsWith('/trash') ? trashed : entry);
+  });
+  render(view());
+  fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+  await waitFor(() => expect(fetchRaw).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole('tab', { name: 'Trash' }));
+  const restore = await screen.findByRole('button', { name: 'Restore' });
+  await act(async () => fireEvent.click(restore));
+
+  expect(screen.getByRole('tab', { name: 'Trash', selected: true })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: trashed.name })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+  const alert = screen.getByRole('alert');
+  expect(within(alert).getByText(detail)).toBeTruthy();
+  fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+
+  expect(fetchRaw.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+  await act(async () => bytes.resolve(new Response('hello')));
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), entry.name, DOWNLOAD_TYPE);
+});
+
+it('keeps the purge denial visible in Trash after moderation is revoked', async () => {
+  const detail = 'You can no longer permanently delete this entry.';
+  let canModerate = true;
+  request.mockImplementation((path: string) => {
+    if (path.endsWith('/status')) return Promise.resolve({ ...status, can_moderate: canModerate });
+    if (path.includes(`/trash/${trashed.entry_id}?`)) {
+      canModerate = false;
+      return Promise.reject(forbidden(detail, 'purge_forbidden'));
+    }
+    return path.endsWith('/trash')
+      ? listFiles({ ...trashed, trashed_by: '@other:example.test', can_purge: canModerate })
+      : listFiles();
+  });
+  render(view());
+  fireEvent.click(await screen.findByRole('tab', { name: 'Trash' }));
+  await confirmPurge();
+
+  expect(screen.getByRole('tab', { name: 'Trash', selected: true })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: trashed.name })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Permanently delete' })).toBeNull();
+  expect(within(screen.getByRole('alert')).getByText(detail)).toBeTruthy();
+});
+
+it('closes a denied create dialog and keeps the panel notice after the write grant drops', async () => {
+  const detail = 'You can no longer create folders.';
+  const revoked = deferred<typeof status>();
+  let currentStatus = Promise.resolve(status);
+  request.mockImplementation((path: string) => {
+    if (path.endsWith('/status')) return currentStatus;
+    if (path.endsWith('/folders')) {
+      currentStatus = revoked.promise;
+      return Promise.reject(forbidden(detail));
+    }
+    if (path.includes(`/trash/${trashed.entry_id}?`)) {
+      currentStatus = Promise.resolve(status);
+      return Promise.resolve(undefined);
+    }
+    return path.endsWith('/trash') ? listFiles(trashed) : listFiles();
+  });
+  render(view());
+  fireEvent.click(await screen.findByRole('button', { name: 'Create folder' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Create folder' }));
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Name' }), { target: { value: 'Drafts' } });
+  await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Create folder' })));
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  await act(async () => revoked.resolve({ ...status, can_write: false }));
+  expect(screen.queryByRole('button', { name: 'Create folder' })).toBeNull();
+  expect(within(screen.getByRole('alert')).getByText(detail)).toBeTruthy();
+
+  // Purging an owned entry is still allowed and refreshes the status again.
+  fireEvent.click(screen.getByRole('tab', { name: 'Trash' }));
+  await confirmPurge();
+  fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+  expect(await screen.findByRole('button', { name: 'Create folder' })).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('stops a batch at the first write denial and keeps the alert when the uploader is removed', async () => {
+  const detail = 'You can no longer upload files.';
+  const revoked = deferred<typeof status>();
+  const upload = vi
+    .fn<(path: string) => Promise<typeof entry>>()
+    .mockRejectedValue(forbidden(detail));
+  request.mockImplementation((path: string) => {
+    if (path.includes('/upload?')) return upload(path);
+    if (path.endsWith('/status'))
+      return upload.mock.calls.length ? revoked.promise : Promise.resolve(status);
+    return listFiles();
+  });
+  render(view());
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload files' }));
+  await act(async () => picker([new File(['one'], 'first.txt'), new File(['two'], 'second.txt')]));
+  expect(upload).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/upload?name=first.txt'));
+
+  await act(async () => revoked.resolve({ ...status, can_write: false }));
+  expect(screen.queryByRole('button', { name: 'Upload files' })).toBeNull();
+  expect(within(screen.getByRole('alert')).getByText(detail)).toBeTruthy();
 });
 
 it('lets the user dismiss the failure of a list download', async () => {

@@ -12,7 +12,7 @@ import { ChangeError, NameInput, suggestedName } from './RoomFilesDialogs';
 import { UploadIcon } from './RoomFilesIcons';
 import { filesText as s } from './strings';
 import { RoomFilesError, type EntryInfo } from './types';
-import { roomFilesAccessDenial, type RoomFilesMutations } from './useRoomFiles';
+import { isPanelNoticeError, roomFilesAccessDenial, type RoomFilesMutations } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
 type Upload = { file: File; parent: string | null; name: string; entry?: EntryInfo };
@@ -102,7 +102,7 @@ export function FileUploader({
           }
           if (result.kind === 'uncertain') break;
           if (result.kind === 'failed') {
-            if (result.error.code === 'stale_etag' || roomFilesAccessDenial(result.error)) break;
+            if (isPanelNoticeError(result.error) || roomFilesAccessDenial(result.error)) break;
             if (
               result.error.status === 409 &&
               result.error.code === 'name_conflict' &&
