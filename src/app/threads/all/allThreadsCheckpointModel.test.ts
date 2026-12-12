@@ -154,6 +154,64 @@ it('takes the surviving server preview instead of a detached reply after a count
   expect(matchesThreadPeopleFilter(afterLastReply.threadRecord, [ME])).toBe(false);
 });
 
+const enableEncryption = (room: Room) =>
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      event_id: '$encryption',
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+
+const decrypted = (event: MatrixEvent) => {
+  const encrypted = new MatrixEvent({
+    ...event.event,
+    type: 'm.room.encrypted',
+    content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+  });
+  encrypted['setClearData']({
+    clearEvent: { type: event.getType(), content: event.getContent() },
+  });
+  return encrypted;
+};
+
+it('takes the older surviving server reply over a removed detached encrypted preview', () => {
+  const event = decrypted(root());
+  const detached = decrypted(reply('$reply', 300, 'Use the wooden planter'));
+  const warm = setup();
+  enableEncryption(warm);
+  const bundle = (count: number) => event.setUnsigned({ 'm.relations': { 'm.thread': { count } } });
+  bundle(4);
+  const saved = checkpointFact(warm, listRoot(warm, event, detached), true);
+  expect(saved.replyId).toBe('$reply');
+  expect(saved).not.toHaveProperty('presentation');
+
+  const room = setup();
+  enableEncryption(room);
+  bundle(1);
+  const survivor = decrypted(reply('$survivor', 200, 'Use the clay pot'));
+  const live = listRoot(room, event, survivor);
+  expect(live.threadRecord.status.replyCount).toBe(1);
+  const merged = createCheckpointRoomReader(room, ME)(saved, live, { root: event, reply: detached });
+  expect(merged.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
+  const next = checkpointFact(room, merged.entry!, true, saved);
+  expect(next.replyId).toBe('$survivor');
+  expect(next).not.toHaveProperty('presentation');
+});
+
+it('keeps an offscreen encrypted own root in For Me using only its wire sender', () => {
+  const room = setup();
+  enableEncryption(room);
+  const read = createCheckpointRoomReader(room, ME);
+  const pointer = { id: '$offscreen', indexed: true, activity: 300, senderId: ME, unread: false };
+  expect(read(pointer, undefined, undefined).entry).toMatchObject({
+    isInvolved: true,
+    isForUser: true,
+  });
+});
+
 it('keeps known People and For Me when the server only rediscovers the latest reply', () => {
   const room = setup();
   const event = root();

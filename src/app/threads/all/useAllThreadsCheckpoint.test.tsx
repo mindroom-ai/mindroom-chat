@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { Activity } from 'react';
+import { Activity, useLayoutEffect } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
@@ -45,6 +45,7 @@ const setup = () => {
   const noEntries = [] as const;
   const indexed = new Map();
   let reportViewport: ((snapshot: ScrollAnchorSnapshot) => void) | undefined;
+  const frames: string[] = [];
   const List = ({ live }: { live: readonly CrossRoomThreadIndexEntry[] }) => {
     const { entries, ready, roots, onViewport } = useAllThreadsCheckpoint({
       mx,
@@ -58,11 +59,11 @@ const setup = () => {
       roomsVersion: 0,
     });
     reportViewport = onViewport;
-    return (
-      <output data-local-roots={roots?.size ?? 0}>
-        {ready ? entries.map(({ summaryText }) => summaryText).join(',') || 'empty' : 'restoring'}
-      </output>
-    );
+    const contents = ready ? entries.map(({ summaryText }) => summaryText).join(',') || 'empty' : 'restoring';
+    useLayoutEffect(() => {
+      frames.push(contents);
+    });
+    return <output data-local-roots={roots?.size ?? 0}>{contents}</output>;
   };
   const page = (threadOpen: boolean, live: readonly CrossRoomThreadIndexEntry[] = noEntries) => (
     <>
@@ -74,6 +75,7 @@ const setup = () => {
   );
   return {
     page,
+    frames,
     roomById,
     scrollMemory,
     reportViewport: (s: ScrollAnchorSnapshot) => reportViewport?.(s),
@@ -153,14 +155,16 @@ it.each(['clear', 'remove event'] as const)(
   }
 );
 
-it('rereads surviving cards after a redaction and keeps saving that room', async () => {
+it.each(['visible', 'parked'] as const)('keeps the unaffected same-room card in every committed frame (%s)', async (mode) => {
   await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
     fact('$root', 'Orchard bench'),
     fact('$gate', 'Orchard gate'),
   ]);
-  const { page, roomById } = setup();
+  const { page, roomById, frames } = setup();
   const { rerender } = render(page(false));
   await screen.findByText('Orchard bench,Orchard gate');
+  if (mode === 'parked') rerender(page(true));
+  frames.length = 0;
   await act(async () => {
     await saveRoomEventsToCache(SESSION, ORCHARD, [
       {
@@ -174,7 +178,10 @@ it('rereads surviving cards after a redaction and keeps saving that room', async
       },
     ]);
   });
+  if (mode === 'parked') rerender(page(false));
   await screen.findByText('Orchard gate');
+  expect(frames.length).toBeGreaterThan(0);
+  expect(frames).toEqual(frames.map(() => 'Orchard gate'));
   const newRoot = new MatrixEvent({
     room_id: ORCHARD,
     event_id: '$path',
