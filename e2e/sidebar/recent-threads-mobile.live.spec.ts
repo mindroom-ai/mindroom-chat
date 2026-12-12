@@ -11,6 +11,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { measureHitAreas } from '../helpers/hitAreas';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
@@ -473,6 +474,38 @@ test.describe('persistent thread navigation', () => {
               .toBe(true);
           });
         }
+      });
+
+      await test.step('Home header buttons meet their touch areas folded and expanded', async () => {
+        // At default zoom, the 32px action buttons need the extra hit area across the gap.
+        await page.evaluate(() => {
+          const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+          localStorage.setItem('settings', JSON.stringify({ ...settings, pageZoom: 100 }));
+        });
+        await page.reload();
+        const home = page.getByRole('navigation', { name: 'Home', exact: true });
+        const names = ['Outside spaces', 'Add rooms', 'Spaces', 'New Space'];
+        const expectHeaderHitAreas = async () => {
+          await Promise.all(
+            names.map((name) =>
+              expect(home.getByRole('button', { name, exact: true })).toBeInViewport()
+            )
+          );
+          const { misses } = await measureHitAreas(page);
+          expect(
+            misses.filter(({ control }) => names.some((name) => control === `button "${name}"`))
+          ).toEqual([]);
+        };
+        const outsideSpaces = getRoomsCategoryButton(page);
+        const spaces = page.locator('button[data-category-id="home|spaces"]');
+        await expect(outsideSpaces).toHaveAttribute('aria-expanded', 'false');
+        await expect(spaces).toHaveAttribute('aria-expanded', 'false');
+        await expectHeaderHitAreas();
+        await outsideSpaces.tap();
+        await spaces.tap();
+        await expect(outsideSpaces).toHaveAttribute('aria-expanded', 'true');
+        await expect(spaces).toHaveAttribute('aria-expanded', 'true');
+        await expectHeaderHitAreas();
       });
     });
   });

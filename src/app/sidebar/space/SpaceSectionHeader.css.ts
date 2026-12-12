@@ -223,12 +223,6 @@ globalStyle(`${GroupActions} > ${ActionButton}`, {
   opacity: 1,
   '@media': { '(pointer: coarse)': { minInlineSize: toRem(32), marginInlineEnd: toRem(6) } },
 });
-globalStyle(`${GroupActions} > ${ActionButton}.${ActionButton}::after`, {
-  '@media': { '(pointer: coarse)': { insetInlineStart: 0 } },
-});
-globalStyle(`${HeaderButton}.${HeaderButton}[aria-expanded]:has(+ ${GroupActions})::after`, {
-  '@media': { '(pointer: coarse)': { insetInlineEnd: 0 } },
-});
 
 /**
  * On touch/non-hover devices, sub-space `+` is hidden because its entries are folded into `⋮`,
