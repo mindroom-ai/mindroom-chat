@@ -1,7 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { hostname } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -79,36 +78,7 @@ export function pidIsLive(pid: number): boolean {
 const validPid = (pid: unknown): pid is number =>
   typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
-let cachedMachineId: string | undefined;
-function localMachineId(): string | undefined {
-  if (cachedMachineId === undefined) {
-    cachedMachineId = '';
-    try {
-      let id: string | undefined;
-      if (process.platform === 'linux') {
-        id = /^[a-f0-9]{32}$/i.exec(fs.readFileSync('/etc/machine-id', 'utf8').trim())?.[0];
-      } else if (process.platform === 'darwin') {
-        const platform = execFileSync(
-          '/usr/sbin/ioreg',
-          ['-rd1', '-c', 'IOPlatformExpertDevice', '-k', 'IOPlatformUUID'],
-          { encoding: 'utf8', timeout: 1_000, stdio: ['ignore', 'pipe', 'ignore'] }
-        );
-        id = /"IOPlatformUUID"\s*=\s*"([a-f0-9-]{36})"/i.exec(platform)?.[1];
-      }
-      if (id && /[1-9a-f]/i.test(id)) {
-        // Keep the raw OS identifier out of profile files, which may be shared across machines.
-        cachedMachineId = createHmac('sha256', 'mindroom-desktop-profile-owner')
-          .update(`${process.platform}:${id.toLowerCase()}`)
-          .digest('hex');
-      }
-    } catch {
-      // On systems without a readable machine ID, new markers can still use the hostname.
-    }
-  }
-  return cachedMachineId || undefined;
-}
-
-function processStartId(pid: number): string | undefined {
+export function processStartId(pid: number): string | undefined {
   if (process.platform === 'linux') {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
     // The command name may contain spaces or parentheses. The start clock tick is field 22.
@@ -130,23 +100,21 @@ function processStartId(pid: number): string | undefined {
 }
 
 // Undefined means stopped; null means ambiguous. Never delete on ambiguous evidence.
-function markerPid(file: string): number | null | undefined {
+export function runningProfilePid(dir: string): number | null | undefined {
   try {
-    const record = readJson(file) as {
+    checkDirectory(dir);
+    const record = readJson(path.join(dir, 'running.json')) as {
       pid?: unknown;
-      machineId?: unknown;
-      host?: unknown;
       startId?: unknown;
     } | null;
     if (!validPid(record?.pid)) return null;
-    const { pid, machineId, host, startId } = record;
-    // Verify locality before probing a PID. A machine ID takes precedence over a mutable hostname.
-    const local =
-      machineId === undefined ? host && host === hostname() : machineId === localMachineId();
-    if (!local) return null;
+    const { pid, startId } = record;
+    const needsStartId = process.platform === 'darwin' || process.platform === 'linux';
+    if ((needsStartId || startId !== undefined) && (typeof startId !== 'string' || !startId)) {
+      return null;
+    }
     if (!pidIsLive(pid)) return undefined;
     if (startId === undefined) return pid;
-    if (typeof startId !== 'string' || !startId) return null;
     try {
       return processStartId(pid) === startId ? pid : undefined;
     } catch {
@@ -157,48 +125,40 @@ function markerPid(file: string): number | null | undefined {
     return missing(error) ? undefined : null;
   }
 }
-
-export function runningProfilePid(dir: string): number | null | undefined {
-  try {
-    checkDirectory(dir);
-    const running = markerPid(path.join(dir, 'running.json'));
-    if (running !== undefined) return running;
-    const stopping = markerPid(path.join(dir, 'stopping.json'));
-    if (stopping !== undefined) return stopping;
-    const [, host, rawPid] =
-      /^(.+)-(\d+)$/.exec(fs.readlinkSync(path.join(dir, 'SingletonLock'))) ?? [];
-    if (!host || host !== hostname()) return null;
-    const pid = Number(rawPid);
-    return validPid(pid) ? (pidIsLive(pid) ? pid : undefined) : null;
-  } catch (error) {
-    return missing(error) ? undefined : null;
-  }
-}
 export const isProfileRunning = (dir: string): boolean => runningProfilePid(dir) !== undefined;
+
+const activeMarkers = new Set<string>();
+let exitHandlerRegistered = false;
+const unlinkMarker = (file: string): void => {
+  try {
+    fs.unlinkSync(file);
+  } catch {
+    // Best effort: a stale marker is ignored once its owner is gone.
+  }
+};
+
 export function markProfileRunning(dir: string, protectShutdown: boolean): () => void {
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'running.json');
-  const stopping = path.join(dir, 'stopping.json');
   if (protectShutdown) {
-    if (markerPid(stopping) !== undefined) throw new Error('Profile is still shutting down');
-    fs.rmSync(stopping, { force: true });
+    const owner = runningProfilePid(dir);
+    if (typeof owner === 'number' && owner !== process.pid) {
+      throw new Error('Profile is still shutting down');
+    }
   }
-  const startId = protectShutdown ? processStartId(process.pid) : undefined;
-  atomicWrite(
-    file,
-    JSON.stringify({
-      pid: process.pid,
-      machineId: localMachineId(),
-      host: hostname(),
-      startedAt: Date.now(),
-      startId,
-    })
-  );
+  const file = path.join(dir, 'running.json');
+  atomicWrite(file, JSON.stringify({ pid: process.pid, startId: processStartId(process.pid) }));
+  activeMarkers.add(file);
+  if (!exitHandlerRegistered) {
+    exitHandlerRegistered = true;
+    // Chromium still flushes cookies and DOM storage after Electron's will-quit event.
+    process.on('exit', () => activeMarkers.forEach(unlinkMarker));
+  }
+  let disposed = false;
   return () => {
-    // Electron releases SingletonLock before flushing Chromium's cookies and DOM storage.
-    // Move the owner record atomically so other instances can see it until this process exits.
-    if (protectShutdown) fs.renameSync(file, stopping);
-    else fs.rmSync(file, { force: true });
+    if (disposed) return;
+    disposed = true;
+    activeMarkers.delete(file);
+    unlinkMarker(file);
   };
 }
 
@@ -293,18 +253,19 @@ export function createProfileRegistry(primaryDir: string) {
     prune: (profiles: DesktopProfileRecord[]) => void
   ): string | undefined => {
     if (id === PRIMARY_PROFILE || id === activeId) return 'PROTECTED_PROFILE';
-    if (!read().profiles.some((record) => record.id === id)) return 'UNKNOWN_PROFILE';
-    return locked(() => {
+    const result = locked(() => {
       const registry = read();
       const profiles = registry.profiles.filter((record) => record.id !== id);
       if (profiles.length === registry.profiles.length) return 'UNKNOWN_PROFILE';
       const target = profileDir(id);
       if (isProfileRunning(target)) return 'PROFILE_RUNNING';
-      fs.rmSync(target, { recursive: true, force: true });
       write({ ...registry, profiles });
       prune(profiles);
-      return undefined;
+      return { target };
     });
+    if (typeof result === 'string') return result;
+    fs.rmSync(result.target, { recursive: true, force: true });
+    return undefined;
   };
   return { dir, file, profileDir, read, locked, write, remove };
 }

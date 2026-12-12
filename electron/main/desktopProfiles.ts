@@ -20,6 +20,7 @@ import {
   type ProfileRegistry,
 } from './profiles';
 
+const GESTURE_WINDOW_MS = 10_000;
 const noArgs = (args: unknown[]) => (args.length === 0 ? true : undefined);
 const parseId = (args: unknown[]) =>
   args.length === 1 && validProfileId(args[0]) ? args[0] : undefined;
@@ -53,6 +54,10 @@ export function createDesktopProfiles(
 ) {
   const icons = createProfileIcons(registry.dir, path.join(__dirname, 'icon.png'));
   let snapshot = registry.read();
+  const initialActive = snapshot.profiles.find((record) => record.id === activeId);
+  if (!initialActive) throw new Error('Missing active desktop profile');
+  let lastActive = initialActive;
+  let gestureAt = -Infinity;
   let lastStat = '';
   let watcher: fs.FSWatcher | undefined;
   let polling: ReturnType<typeof setInterval> | undefined;
@@ -96,17 +101,18 @@ export function createDesktopProfiles(
       lastStat = stamp;
       if (next.revision === snapshot.revision) return;
       snapshot = next;
+      lastActive = next.profiles.find((record) => record.id === activeId) ?? lastActive;
       icons.refresh();
       onChange();
     } catch (error) {
       if (!missing(error)) console.warn('Could not refresh desktop profiles:', error);
     }
   };
-  const active = () => {
-    const profile = snapshot.profiles.find((record) => record.id === activeId);
-    if (!profile) throw new Error('Missing active desktop profile');
-    return { ...profile, image: icons.get(profile.icon).image, count: snapshot.profiles.length };
-  };
+  const active = () => ({
+    ...lastActive,
+    image: icons.get(lastActive.icon).image,
+    count: snapshot.profiles.length,
+  });
   const open = (id: string): boolean => {
     if (!registry.read().profiles.some((profile) => profile.id === id)) return false;
     launch(id, false);
@@ -188,6 +194,8 @@ export function createDesktopProfiles(
       return result;
     });
     handle('desktop:profiles-remove', mainOwners, parseId, async (id) => {
+      if (Date.now() - gestureAt > GESTURE_WINDOW_MS) return { ok: false, code: 'NO_USER_GESTURE' };
+      gestureAt = -Infinity;
       const code = registry.remove(id, activeId, icons.prune);
       refresh();
       return code ? { ok: false, code } : { ok: true, value: undefined };
@@ -202,7 +210,7 @@ export function createDesktopProfiles(
     });
   const closeSecondaries = async (): Promise<boolean> => {
     for (const { id, pid } of running()) if (pid !== null) launch(id, true);
-    // The running/stopping markers cover native teardown. Recheck their owners, not bare PIDs.
+    // The running marker covers native teardown. Recheck its owner, not just the PID.
     const stillRunning = () => running().length > 0;
     for (let i = 0; i < 15 && stillRunning(); i += 1) await delay(200);
     return !stillRunning();
@@ -210,6 +218,9 @@ export function createDesktopProfiles(
 
   return {
     active,
+    noteGesture: () => {
+      gestureAt = Date.now();
+    },
     open,
     register,
     refresh,

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createLinuxProfileBadge } from './linuxProfileBadge';
+import { processStartId } from './profiles';
 
 let root: string;
 let sibling: string;
@@ -47,4 +48,15 @@ it('does not publish from a younger profile until the original sender exits', ()
   fs.unlinkSync(sibling);
   vi.advanceTimersByTime(1_000);
   expect(publish).toHaveBeenCalledExactlyOnceWith(3);
+});
+
+it('discards an older badge whose PID now belongs to a different process', () => {
+  fs.mkdirSync(path.dirname(sibling));
+  fs.writeFileSync(sibling, JSON.stringify({ startedAt: 1_000, count: 7, startId: 'reused-pid' }));
+  badge.set(3);
+  expect(publish).toHaveBeenCalledExactlyOnceWith(3);
+  expect(fs.existsSync(sibling)).toBe(false);
+  expect(fs.readFileSync(path.join(path.dirname(sibling), `${process.pid}.json`), 'utf8')).toBe(
+    JSON.stringify({ count: 3, startedAt: 10_000, startId: processStartId(process.pid) })
+  );
 });

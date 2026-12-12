@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWrite, checkDirectory, missing, pidIsLive } from './profiles';
+import { atomicWrite, checkDirectory, missing, pidIsLive, processStartId } from './profiles';
 
 export function createLinuxProfileBadge(primaryDir: string, publish: (count: number) => void) {
   // Keep badge bookkeeping independent of the registry, which may not exist or be readable.
@@ -27,10 +27,23 @@ export function createLinuxProfileBadge(primaryDir: string, publish: (count: num
         }
         try {
           const badge = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+            startId?: unknown;
             startedAt?: unknown;
             count?: unknown;
           } | null;
-          const { startedAt, count } = badge ?? {};
+          const { startId, startedAt, count } = badge ?? {};
+          if (typeof startId === 'string' && startId) {
+            let stale: boolean;
+            try {
+              stale = processStartId(pid) !== startId;
+            } catch {
+              stale = !pidIsLive(pid);
+            }
+            if (stale) {
+              fs.rmSync(file, { force: true });
+              continue;
+            }
+          }
           if (
             typeof startedAt !== 'number' ||
             !Number.isFinite(startedAt) ||
@@ -73,7 +86,10 @@ export function createLinuxProfileBadge(primaryDir: string, publish: (count: num
         if (local !== n) {
           checkDirectory(dir);
           fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-          atomicWrite(ownFile, JSON.stringify({ count: n, startedAt }));
+          atomicWrite(
+            ownFile,
+            JSON.stringify({ count: n, startedAt, startId: processStartId(process.pid) })
+          );
           local = n;
         }
         timer ??= setInterval(refresh, 1_000).unref();

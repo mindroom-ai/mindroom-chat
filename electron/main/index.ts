@@ -1,33 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  app,
-  autoUpdater as nativeAutoUpdater,
-  BrowserWindow,
-  dialog,
-  globalShortcut,
-  Menu,
-  net,
-  Notification,
-  powerMonitor,
-  screen,
-  session,
-  shell,
-} from 'electron';
-import { autoUpdater } from 'electron-updater';
+import { app, BrowserWindow, dialog, Menu, net, Notification, session, shell } from 'electron';
 import type { DesktopShellEvent } from '../../src/app/lib/desktopBridge';
 import { createAuthCallback, registerSignInHandlers } from './authCallback';
-import { APP_ORIGIN, registerBundleScheme, serveBundle } from './bundleProtocol';
-import {
-  createDesktopAccess,
-  registerDesktopAccessHandlers,
-  type DesktopAccessHandle,
-} from './desktopAccess';
+import { registerBundleScheme, serveBundle } from './bundleProtocol';
 import { createDesktopProfiles } from './desktopProfiles';
-import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
-import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
-import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
-import { handle, registerDebugModeHandler, sendDesktopStatusEvent } from './ipc';
+import { handle, registerDebugModeHandler } from './ipc';
 import { createLinuxProfileBadge } from './linuxProfileBadge';
 import {
   configureMainWindow,
@@ -49,24 +27,18 @@ import {
   selectedProfile,
   spawnProfile,
 } from './profiles';
+import { createPrimaryServices } from './primaryServices';
 import { parseProvisioningRequest, performProvisioningRequest } from './provisioningRequest';
-import { createQuickCapture, type QuickCaptureHandle } from './quickCapture';
 import {
   guardSession,
   registerExternalOpenHandler,
   setBlockedUrlRecorder,
   shouldRefuseUnsandboxedAppImage,
   stripMediaRedirectAuth,
-  supportsQuickCaptureScreenshots,
   supportsSystemScreenShare,
   UNSANDBOXED_APPIMAGE_ERROR,
 } from './security';
 import { setTrackpadSwipeRecorder, type TrackpadSwipePhase } from './trackpadSwipe';
-import { launchUpdateHud, type UpdateHudHandle } from './updateHud';
-import { isUpdaterSupported, startUpdater, type UpdaterHandle } from './updater';
-
-const SCREEN_RECORDING_SETTINGS_URL =
-  'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
 
 const refusedUnsandboxed = shouldRefuseUnsandboxedAppImage({
   isPackaged: app.isPackaged,
@@ -126,7 +98,6 @@ const activeProfileId = (() => {
   }
 })();
 const isPrimaryProfile = activeProfileId === PRIMARY_PROFILE;
-let clearRunning: (() => void) | undefined;
 const gotLock = (() => {
   if (!activeProfileId) return false;
   const lock = (): boolean => {
@@ -140,7 +111,7 @@ const gotLock = (() => {
       app.setPath('sessionData', dir);
     }
     if (!app.requestSingleInstanceLock()) return false;
-    if (!coldQuit) clearRunning = markProfileRunning(dir, !isPrimaryProfile);
+    if (!coldQuit) markProfileRunning(dir, !isPrimaryProfile);
     return true;
   };
   try {
@@ -233,35 +204,96 @@ const openMainWindowSurface = (type: 'open-desktop-access-settings' | 'open-prof
 const notifyAppUrl = (): void => getMainWindow()?.webContents.send('desktop:app-url');
 
 const authCallback = createAuthCallback(notifyAppUrl, focusMainWindow);
-let updater: UpdaterHandle | undefined;
-let activeUpdateHud: UpdateHudHandle | undefined;
-let resumeCheckTimer: ReturnType<typeof setTimeout> | undefined;
-let quickCapture: QuickCaptureHandle | undefined;
-let desktopAccess: DesktopAccessHandle | undefined;
+let primaryServices: ReturnType<typeof createPrimaryServices> | undefined;
 let desktopProfiles: ReturnType<typeof createDesktopProfiles> | undefined;
 let appInitialized = false;
-let desktopShutdown: 'idle' | 'waiting' | 'done' = 'idle';
-
-const cancelUpdateHud = (): void => {
-  activeUpdateHud?.cancel();
-  activeUpdateHud = undefined;
-};
 
 const prepareForQuit = (): void => {
   if (isQuitting()) return;
   setQuitting(true);
   flushMainWindowState();
-  quickCapture?.flushState();
+  primaryServices?.quickCapture.flushState();
 };
 
-if (gotLock) {
-  app.on('second-instance', (_event, argv) => {
-    if (argv.includes(QUIT_PROFILE)) app.quit();
-    else if (appInitialized && app.isReady() && !isQuitting()) focusMainWindow();
-  });
+const launch = (id: string, quit: boolean): void => {
+  if (id === activeProfileId && !quit) {
+    focusMainWindow();
+  } else if (telemetry && process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES !== '1') {
+    telemetry.profileLaunches.push({ id, quit });
+  } else {
+    spawnProfile(
+      {
+        platform: process.platform,
+        packaged: app.isPackaged,
+        execPath: process.execPath,
+        appPath: app.getAppPath(),
+        appImage: process.env.APPIMAGE,
+        isDeb:
+          app.isPackaged &&
+          process.platform === 'linux' &&
+          fs.existsSync(path.join(process.resourcesPath, 'package-type')),
+      },
+      id,
+      quit
+    );
+  }
+};
 
-  app.on('before-quit', prepareForQuit);
-}
+const mainOwners = (): readonly Electron.WebContents[] => {
+  const win = getMainWindow();
+  return win ? [win.webContents] : [];
+};
+const openUrl = async (url: string): Promise<void> => {
+  if (telemetry) telemetry.externalOpens.push(url);
+  else await shell.openExternal(url);
+};
+const noArgs = (args: unknown[]) => (args.length === 0 ? true : undefined);
+const registerWindowHandlers = (screenShare: boolean): void => {
+  const appWindows = isTest
+    ? (): readonly Electron.WebContents[] =>
+        BrowserWindow.getAllWindows().flatMap((w) => (w.isDestroyed() ? [] : [w.webContents]))
+    : (): readonly Electron.WebContents[] => [
+        ...mainOwners(),
+        ...(primaryServices?.quickCaptureOwners() ?? []),
+      ];
+  stripMediaRedirectAuth(session.defaultSession);
+  guardSession(
+    session.defaultSession,
+    (wc) => wc === getMainWindow()?.webContents,
+    telemetry ? (perm) => telemetry.networkPermissions.push(perm) : undefined,
+    { screenShare }
+  );
+  registerExternalOpenHandler(appWindows, openUrl);
+  registerSignInHandlers(mainOwners, authCallback, openUrl);
+  handle('desktop:provisioning-request', mainOwners, parseProvisioningRequest, (request) =>
+    performProvisioningRequest(request, (url, init) => net.fetch(url, init))
+  );
+  handle('desktop:show-main-window', appWindows, noArgs, async () => {
+    focusMainWindow();
+    return { ok: true, value: undefined };
+  });
+  handle(
+    'desktop:set-badge',
+    mainOwners,
+    (args): number | undefined =>
+      args.length === 1 && typeof args[0] === 'number' && Number.isFinite(args[0]) && args[0] >= 0
+        ? args[0]
+        : undefined,
+    async (count) => {
+      setAppBadge(count);
+      return { ok: true, value: undefined };
+    }
+  );
+  handle('desktop:prepare-notifications', mainOwners, noArgs, async () => {
+    if (telemetry) telemetry.notificationPreparations += 1;
+    if (process.platform === 'darwin' && !isTest) {
+      // Electron 42+ lazily constructs NotificationPresenterMac on this call, requesting
+      // macOS notification authorization through UNUserNotificationCenter on first use.
+      Notification.isSupported();
+    }
+    return { ok: true, value: undefined };
+  });
+};
 
 const initializeApp = (): void => {
   if (!activeProfileId || isQuitting()) return;
@@ -286,100 +318,6 @@ const initializeApp = (): void => {
     isTest ? process.env.MINDROOM_DESKTOP_SCREEN_SHARE : undefined
   );
 
-  if (isPrimaryProfile) {
-    const desktopUserDataDir = app.getPath('userData');
-    const desktopHelperOverride = unpackaged ? process.env.MINDROOM_DESKTOP_HELPER_BIN : undefined;
-    const desktopHelperResolution = resolveDesktopHelperBinary({
-      platform: process.platform,
-      arch: process.arch,
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      unpackagedRoot: path.resolve(__dirname, '../..'),
-      envOverride: desktopHelperOverride,
-    });
-    const testBridgeDir =
-      isTest || desktopHelperOverride
-        ? path.join(desktopUserDataDir, 'desktop-bridge-test')
-        : undefined;
-    const controlHudPaths = {
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      unpackagedDir: __dirname,
-    };
-    desktopAccess = createDesktopAccess({
-      platform: process.platform,
-      arch: process.arch,
-      userDataDir: desktopUserDataDir,
-      configPath:
-        unpackaged && process.env.MINDROOM_DESKTOP_CONFIG_PATH
-          ? path.resolve(process.env.MINDROOM_DESKTOP_CONFIG_PATH)
-          : testBridgeDir
-            ? path.join(testBridgeDir, 'config.yaml')
-            : undefined,
-      storagePath:
-        unpackaged && process.env.MINDROOM_DESKTOP_STORAGE_PATH
-          ? path.resolve(process.env.MINDROOM_DESKTOP_STORAGE_PATH)
-          : testBridgeDir
-            ? path.join(testBridgeDir, 'mindroom_data')
-            : undefined,
-      preload: path.join(__dirname, 'preload.cjs'),
-      nativeBinaryPath: resolveControlHudPath({
-        ...controlHudPaths,
-        isTest,
-        testOverride: process.env.MINDROOM_CONTROL_HUD,
-      }),
-      nativeIconPath: resolveControlHudIconPath(controlHudPaths),
-      isQuitting,
-      onBeforeRelaunch: prepareForQuit,
-      getMainWindow,
-      resolution: desktopHelperResolution,
-      isTestHelper: testBridgeDir !== undefined,
-      enableLoginItem: app.isPackaged && process.platform === 'darwin',
-      onStatusChange: (snapshot) => {
-        if (snapshot.availability === 'available')
-          sendDesktopStatusEvent(getMainWindow()?.webContents, {
-            type: 'desktop-access-status',
-            snapshot,
-          });
-      },
-      onOpenMainWindow: focusMainWindow,
-      onOpenSettings: () => openMainWindowSurface('open-desktop-access-settings'),
-    });
-  }
-  const activeDesktopAccess = desktopAccess;
-
-  const updaterSupported =
-    isPrimaryProfile &&
-    isUpdaterSupported({
-      isPackaged: app.isPackaged,
-      platform: process.platform,
-      appImageEnv: process.env.APPIMAGE,
-      resourcesPath: process.resourcesPath,
-    });
-
-  const launch = (id: string, quit: boolean): void => {
-    if (id === activeProfileId && !quit) {
-      focusMainWindow();
-    } else if (telemetry && process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES !== '1') {
-      telemetry.profileLaunches.push({ id, quit });
-    } else {
-      spawnProfile(
-        {
-          platform: process.platform,
-          packaged: app.isPackaged,
-          execPath: process.execPath,
-          appPath: app.getAppPath(),
-          appImage: process.env.APPIMAGE,
-          isDeb:
-            app.isPackaged &&
-            process.platform === 'linux' &&
-            fs.existsSync(path.join(process.resourcesPath, 'package-type')),
-        },
-        id,
-        quit
-      );
-    }
-  };
   let profiles: ReturnType<typeof createDesktopProfiles> | undefined;
   try {
     profiles = createDesktopProfiles(registry, activeProfileId, launch, () => {
@@ -402,101 +340,23 @@ const initializeApp = (): void => {
     if (process.platform === 'linux') getMainWindow()?.setIcon(image);
   };
 
-  configureMainWindow({
-    screenShare,
-    updater: updaterSupported,
-    desktopAccess: activeDesktopAccess?.isAvailable(),
-    profile: profiles?.active,
-    onQuitCancelled: () => {
-      cancelUpdateHud();
-      updater?.cancelInstallAttempt();
-    },
-    onWindowFocus: () => {
-      profiles?.refresh();
-      void updater?.check();
-    },
-  });
-
-  const showUpdateDialog = (
-    options: Electron.MessageBoxOptions
-  ): Promise<Electron.MessageBoxReturnValue> => {
-    const win = getMainWindow();
-    return win && win.isVisible()
-      ? dialog.showMessageBox(win, options)
-      : dialog.showMessageBox(options);
-  };
-
-  let coordinatingUpdate = false;
-  const installUpdate = async (): Promise<boolean> => {
-    if (!updater?.readyVersion() || coordinatingUpdate) return false;
-    coordinatingUpdate = true;
-    try {
-      if (process.platform === 'darwin' && !(await profiles?.closeSecondaries())) {
-        await showUpdateDialog({
-          type: 'warning',
-          message: profiles
-            ? 'Close the other MindRoom profiles, then restart to install the update.'
-            : 'Restore the MindRoom profile registry before installing the update.',
-        });
-        return false;
-      }
-      updater.install();
-      return true;
-    } catch (error) {
-      console.error('[updater] Could not coordinate profile shutdown:', error);
-      await showUpdateDialog({
-        type: 'warning',
-        message:
-          'Could not check for other MindRoom profiles. Close them before installing the update.',
-      });
-      return false;
-    } finally {
-      coordinatingUpdate = false;
-    }
-  };
-
-  const onCheckForUpdates = (): void => {
-    const active = updater;
-    if (!active) return;
-    void (async () => {
-      const outcome = await active.check({ force: true });
-      if (active.readyVersion()) {
-        const { response } = await showUpdateDialog({
-          type: 'info',
-          buttons: ['Restart Now', 'Later'],
-          defaultId: 0,
-          cancelId: 1,
-          message: 'An update is ready to install.',
-        });
-        if (response === 0) await installUpdate();
-        return;
-      }
-      const message =
-        outcome === 'none'
-          ? 'MindRoom Chat is up to date.'
-          : outcome === 'found'
-            ? 'An update is available and downloading in the background. You can restart from the menu once it is ready.'
-            : 'Could not check for updates right now.';
-      await showUpdateDialog({ type: outcome === 'error' ? 'error' : 'info', message });
-    })().catch(() => undefined);
-  };
-
   let debugModeEnabled = false;
 
   const rebuildMenu = (): void => {
+    const updates = primaryServices?.updates;
     const menuTemplate = buildMenuTemplate(
       {
-        updateReady: Boolean(updater?.readyVersion()),
-        canCheck: Boolean(updater),
+        updateReady: Boolean(updates?.readyVersion()),
+        canCheck: Boolean(updates),
         quickCapture: isPrimaryProfile,
         profiles: profiles?.menu(),
         debugMode: debugModeEnabled,
       },
       {
         onShellEvent: sendShellEventToFocusedMainWindow,
-        onCheckForUpdates,
-        onRestartToUpdate: () => void installUpdate(),
-        onQuickCapture: () => quickCapture?.toggle(),
+        onCheckForUpdates: () => updates?.checkFromMenu(),
+        onRestartToUpdate: () => void updates?.install(),
+        onQuickCapture: () => primaryServices?.quickCapture.toggle(),
         onOpenProfile: (id) => {
           try {
             profiles?.open(id);
@@ -515,227 +375,40 @@ const initializeApp = (): void => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate));
   };
 
-  if (updaterSupported) {
-    updater = startUpdater(
-      autoUpdater,
-      () => {
+  if (isPrimaryProfile) {
+    primaryServices = createPrimaryServices({
+      isTest,
+      systemVersion,
+      mainOwners,
+      openUrl,
+      focusMainWindow,
+      openDesktopAccessSettings: () => openMainWindowSurface('open-desktop-access-settings'),
+      prepareForQuit,
+      closeSecondaries: profiles?.closeSecondaries,
+      onUpdateStatusChange: () => {
         rebuildMenu();
         getMainWindow()?.webContents.send('desktop:shell-event', { type: 'update-status' });
       },
-      {
-        nativeUpdater: process.platform === 'darwin' ? nativeAutoUpdater : undefined,
-        onBeforeInstall: () => {
-          prepareForQuit();
-          if (process.platform !== 'darwin') return;
-          const win = getMainWindow();
-          activeUpdateHud = launchUpdateHud({
-            resourcesPath: process.resourcesPath,
-            displayId: win ? screen.getDisplayMatching(win.getBounds()).id : undefined,
-          });
-        },
-        onInstallFailed: () => {
-          setQuitting(false);
-          cancelUpdateHud();
-        },
-      }
-    );
-    if (typeof nativeAutoUpdater?.on === 'function') {
-      nativeAutoUpdater.on('before-quit-for-update', prepareForQuit);
-    }
-    powerMonitor.on('resume', () => {
-      clearTimeout(resumeCheckTimer);
-      if (isQuitting()) return;
-      resumeCheckTimer = setTimeout(() => void updater?.check(), 5_000);
-      resumeCheckTimer.unref();
     });
   }
-
-  const mainOwners = (): readonly Electron.WebContents[] => {
-    const win = getMainWindow();
-    return win ? [win.webContents] : [];
-  };
-  const quickCaptureOwners = (): readonly Electron.WebContents[] => {
-    const wc = quickCapture?.contents();
-    return wc && !wc.isDestroyed() ? [wc] : [];
-  };
-  const shellApprovalOwners = (): readonly Electron.WebContents[] => {
-    const wc = activeDesktopAccess?.shellApprovalContents();
-    return wc && !wc.isDestroyed() ? [wc] : [];
-  };
-  const appWindows = isTest
-    ? (): readonly Electron.WebContents[] =>
-        BrowserWindow.getAllWindows().flatMap((w) => (w.isDestroyed() ? [] : [w.webContents]))
-    : (): readonly Electron.WebContents[] => [...mainOwners(), ...quickCaptureOwners()];
-  stripMediaRedirectAuth(session.defaultSession);
-  guardSession(
-    session.defaultSession,
-    (wc) => wc === getMainWindow()?.webContents,
-    telemetry ? (perm) => telemetry.networkPermissions.push(perm) : undefined,
-    { screenShare }
-  );
-  const openUrl = async (url: string): Promise<void> => {
-    if (telemetry) telemetry.externalOpens.push(url);
-    else await shell.openExternal(url);
-  };
-  registerExternalOpenHandler(appWindows, openUrl);
-  registerSignInHandlers(mainOwners, authCallback, openUrl);
-  handle('desktop:provisioning-request', mainOwners, parseProvisioningRequest, (request) =>
-    performProvisioningRequest(request, (url, init) => net.fetch(url, init))
-  );
-  if (activeDesktopAccess)
-    registerDesktopAccessHandlers(mainOwners, shellApprovalOwners, activeDesktopAccess);
-  handle(
-    'desktop:show-main-window',
-    appWindows,
-    (args) => (args.length === 0 ? true : undefined),
-    async () => {
-      focusMainWindow();
-      return { ok: true, value: undefined };
-    }
-  );
-  handle(
-    'desktop:set-badge',
-    mainOwners,
-    (args): number | undefined =>
-      args.length === 1 && typeof args[0] === 'number' && Number.isFinite(args[0]) && args[0] >= 0
-        ? args[0]
-        : undefined,
-    async (count) => {
-      setAppBadge(count);
-      return { ok: true, value: undefined };
-    }
-  );
-  handle(
-    'desktop:prepare-notifications',
-    mainOwners,
-    (args) => (args.length === 0 ? true : undefined),
-    async () => {
-      if (telemetry) telemetry.notificationPreparations += 1;
-      if (process.platform === 'darwin' && !isTest) {
-        // Electron 42+ lazily constructs NotificationPresenterMac on this call, requesting
-        // macOS notification authorization through UNUserNotificationCenter on first use.
-        Notification.isSupported();
-      }
-      return { ok: true, value: undefined };
-    }
-  );
+  const activeDesktopAccess = primaryServices?.desktopAccess;
+  configureMainWindow({
+    screenShare,
+    updater: Boolean(primaryServices?.updates),
+    desktopAccess: activeDesktopAccess?.isAvailable(),
+    profile: profiles?.active,
+    onQuitCancelled: () => primaryServices?.updates?.cancelInstall(),
+    onWindowFocus: () => {
+      profiles?.refresh();
+      primaryServices?.updates?.check();
+    },
+  });
+  registerWindowHandlers(screenShare);
   registerDebugModeHandler(mainOwners, (enabled) => {
     if (debugModeEnabled === enabled) return;
     debugModeEnabled = enabled;
     rebuildMenu();
   });
-  if (isPrimaryProfile) {
-    const helperPath = resolveHelperPath({
-      isPackaged: app.isPackaged,
-      isTest,
-      resourcesPath: process.resourcesPath,
-      unpackagedDir: path.resolve(__dirname),
-      testOverride: unpackaged ? process.env.MINDROOM_DESKTOP_HELPER : undefined,
-    });
-    const helperAvailable =
-      helperPath !== undefined &&
-      (isTest || supportsQuickCaptureScreenshots(process.platform, systemVersion)) &&
-      fs.existsSync(helperPath);
-    const screenshotHelper = helperAvailable ? createScreenshotHelper(helperPath) : undefined;
-
-    quickCapture = createQuickCapture({
-      url: `${APP_ORIGIN}/quick-capture/`,
-      preload: path.join(__dirname, 'preload.cjs'),
-      userDataDir: app.getPath('userData'),
-      isQuitting,
-      isMainWindowVisible: () => Boolean(getMainWindow()?.isVisible()),
-      screenshotHelper: screenshotHelper
-        ? { available: true, readFrontTarget: () => screenshotHelper.readFrontTarget() }
-        : undefined,
-    });
-    const activeQuickCapture = quickCapture;
-
-    try {
-      if (!globalShortcut.register('Control+Alt+Space', () => activeQuickCapture.toggle())) {
-        console.warn('Could not register Quick Capture global shortcut (Control+Alt+Space)');
-      }
-    } catch (error) {
-      console.warn('Failed to register Quick Capture global shortcut:', error);
-    }
-
-    if (isTest) {
-      Object.assign(globalThis, {
-        __mindroomTestQuickCapture: {
-          toggle: () => activeQuickCapture.toggle(),
-          hide: () => activeQuickCapture.hide(),
-        },
-      });
-    }
-
-    handle(
-      'desktop:quick-capture-hide',
-      quickCaptureOwners,
-      (args) => (args.length === 0 ? true : undefined),
-      async () => {
-        activeQuickCapture.hide();
-        return { ok: true, value: undefined };
-      }
-    );
-    handle(
-      'desktop:open-screen-recording-settings',
-      quickCaptureOwners,
-      (args) => (args.length === 0 ? true : undefined),
-      async () => {
-        if (process.platform === 'darwin' || telemetry) {
-          await openUrl(SCREEN_RECORDING_SETTINGS_URL);
-        }
-        return { ok: true, value: undefined };
-      }
-    );
-    handle(
-      'desktop:quick-capture-screenshot',
-      quickCaptureOwners,
-      (args): ScreenshotTarget | undefined =>
-        args.length === 1 && (args[0] === 'window' || args[0] === 'screen') ? args[0] : undefined,
-      async (target) => {
-        if (!screenshotHelper) return { ok: false, code: 'UNSUPPORTED' };
-        if (target === 'window') {
-          return screenshotHelper.captureWindow(activeQuickCapture.frontTarget());
-        }
-        const displayId = activeQuickCapture.displayId() ?? screen.getPrimaryDisplay().id;
-        const hudPid = activeDesktopAccess?.controlHudPid();
-        return screenshotHelper.captureScreen(
-          displayId,
-          process.pid,
-          hudPid === undefined ? undefined : [hudPid]
-        );
-      }
-    );
-  }
-  if (updaterSupported) {
-    handle(
-      'desktop:update-status',
-      mainOwners,
-      (args) => (args.length === 0 ? true : undefined),
-      async () => ({ ok: true, value: { version: updater?.readyVersion() } })
-    );
-    handle(
-      'desktop:update-check',
-      mainOwners,
-      (args) => (args.length === 0 ? true : undefined),
-      async () => {
-        if (!updater) return { ok: false, code: 'UNSUPPORTED' };
-        const outcome = await updater.check({ force: true });
-        return { ok: true, value: { outcome, version: updater.readyVersion() } };
-      }
-    );
-    handle(
-      'desktop:update-install',
-      mainOwners,
-      (args) => (args.length === 0 ? true : undefined),
-      async () => {
-        if (!updater?.readyVersion()) return { ok: false, code: 'NOT_READY' };
-        return (await installUpdate())
-          ? { ok: true, value: undefined }
-          : { ok: false, code: 'PROFILES_OPEN' };
-      }
-    );
-  }
   app.on('web-contents-created', (_e, wc) => {
     const clearMainBadge = () => {
       if (wc === getMainWindow()?.webContents) setAppBadge(0);
@@ -748,6 +421,7 @@ const initializeApp = (): void => {
       if (!gesture) return;
       if (wc === getMainWindow()?.webContents) {
         authCallback.noteGesture();
+        profiles?.noteGesture();
         activeDesktopAccess?.noteGesture();
       } else if (wc === activeDesktopAccess?.shellApprovalContents()) {
         activeDesktopAccess?.noteShellApprovalGesture();
@@ -787,47 +461,25 @@ const initializeApp = (): void => {
 };
 
 if (gotLock) {
-  void app.whenReady().then(initializeApp);
-}
+  app.on('second-instance', (_event, argv) => {
+    if (argv.includes(QUIT_PROFILE)) app.quit();
+    else if (appInitialized && app.isReady() && !isQuitting()) focusMainWindow();
+  });
 
-if (gotLock) {
+  app.on('before-quit', prepareForQuit);
+  void app.whenReady().then(initializeApp);
   app.on('will-quit', (event) => {
-    // This is past the renderer's quit veto. Keep the instance lock until the helper exits.
-    if (desktopAccess?.isAvailable() && desktopShutdown !== 'done') {
-      event.preventDefault();
-      if (desktopShutdown === 'idle') {
-        desktopShutdown = 'waiting';
-        void desktopAccess
-          .stop()
-          .catch((error: unknown) => {
-            console.warn('[desktop access] Could not stop helper:', error);
-          })
-          .then(() => {
-            // Let the native will-quit veto unwind, even when stop() resolves immediately.
-            setImmediate(() => {
-              desktopShutdown = 'done';
-              app.quit();
-            });
-          });
-      }
-      return;
-    }
-    clearTimeout(resumeCheckTimer);
-    if (isPrimaryProfile) globalShortcut.unregisterAll();
+    if (primaryServices?.holdQuit(event)) return;
+    primaryServices?.close();
     desktopProfiles?.close();
     linuxBadge?.close();
-    try {
-      clearRunning?.();
-    } catch (error) {
-      console.warn('[desktop profiles]', error);
-    }
-    updater?.stop();
+    // Keep running.json until process exit, after Chromium's storage teardown.
     authCallback.close();
   });
   app.on('activate', () => {
     if (!appInitialized || isQuitting()) return;
     showMainWindow();
-    void updater?.check();
+    primaryServices?.updates?.check();
   });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();

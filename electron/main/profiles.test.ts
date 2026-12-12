@@ -11,8 +11,8 @@ import {
   autoLaunchProfiles,
   containedPath,
   createProfileRegistry,
-  isProfileRunning,
   markProfileRunning,
+  processStartId,
   profileCommand,
   QUIT_PROFILE,
   runningProfilePid,
@@ -136,66 +136,70 @@ it('serializes concurrent writers in separate OS processes without losing revisi
   ).toEqual(['default', 'east', 'west']);
 });
 
-it('uses both ownership markers, treating malformed or unreadable evidence as running', () => {
-  const dir = registry.profileDir('work');
-  const clear = markProfileRunning(dir, false);
-  expect(isProfileRunning(dir)).toBe(true);
-  clear();
-  expect(isProfileRunning(dir)).toBe(false);
-  const marker = path.join(dir, 'running.json');
-  const singleton = path.join(dir, 'SingletonLock');
-  fs.writeFileSync(marker, JSON.stringify({ pid: deadPid, host: os.hostname(), startedAt: 0 }));
-  expect(isProfileRunning(dir)).toBe(false);
-  fs.symlinkSync(`${os.hostname()}-${deadPid}`, singleton);
-  expect(isProfileRunning(dir)).toBe(false);
-  fs.unlinkSync(singleton);
-  fs.symlinkSync(`${os.hostname()}-${process.pid}`, singleton);
-  expect(runningProfilePid(dir)).toBe(process.pid);
-  fs.unlinkSync(singleton);
-  fs.writeFileSync(singleton, 'not a symlink');
-  expect(isProfileRunning(dir)).toBe(true);
-  fs.unlinkSync(singleton);
-  fs.writeFileSync(marker, '{}');
-  expect(isProfileRunning(dir)).toBe(true);
-});
-
-it.each(['SingletonLock', 'running.json', 'stopping.json'])(
-  'protects a profile with a foreign %s even when the PID is absent locally',
-  (file) => {
+it.each([deadPid, process.pid])(
+  'restores a stale backup and permits launch and deletion (pid=%s)',
+  (pid) => {
     add(record('work'));
     const dir = registry.profileDir('work');
     fs.mkdirSync(dir);
-    const owner = path.join(dir, file);
-    const foreignHost = `other-host-${os.hostname()}`;
-    if (file === 'SingletonLock') fs.symlinkSync(`${foreignHost}-${deadPid}`, owner);
-    else fs.writeFileSync(owner, JSON.stringify({ pid: deadPid, host: foreignHost, startedAt: 0 }));
-    const session = path.join(dir, 'Cookies');
-    fs.writeFileSync(session, 'session');
+    const marker = path.join(dir, 'running.json');
+    const restored = JSON.stringify({ pid, startId: 'foreign-start-id' });
+    fs.writeFileSync(marker, restored);
+    expect(runningProfilePid(dir)).toBeUndefined();
 
-    expect(registry.remove('work', 'default', vi.fn())).toBe('PROFILE_RUNNING');
-    expect(runningProfilePid(dir)).toBeNull();
-    expect(fs.readFileSync(session, 'utf8')).toBe('session');
-    expect(registry.read().profiles).toContainEqual(record('work'));
+    const dispose = markProfileRunning(dir, true);
+    expect(runningProfilePid(dir)).toBe(process.pid);
+    dispose();
+    fs.writeFileSync(marker, restored);
+    dispose(); // Repeating disposal must not unlink a new marker.
+    expect(fs.readFileSync(marker, 'utf8')).toBe(restored);
+    expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+    expect(fs.existsSync(dir)).toBe(false);
   }
 );
 
-it('treats a marker with an unverifiable host as ambiguous', () => {
-  const dir = registry.profileDir('work');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'stopping.json'), JSON.stringify({ pid: deadPid, startedAt: 0 }));
-  expect(runningProfilePid(dir)).toBeNull();
-});
-
-it('protects a profile on another machine even when both machines have the same hostname', () => {
+it('ignores a hostname change and old Chromium lock when deciding liveness', () => {
   add(record('work'));
   const dir = registry.profileDir('work');
-  fs.mkdirSync(dir);
-  fs.writeFileSync(
-    path.join(dir, 'stopping.json'),
-    JSON.stringify({ pid: deadPid, machineId: '0'.repeat(64), host: os.hostname(), startedAt: 0 })
-  );
-  expect(registry.remove('work', 'default', vi.fn())).toBe('PROFILE_RUNNING');
-  expect(() => markProfileRunning(dir, true)).toThrow('still shutting down');
+  const hostname = vi.spyOn(os, 'hostname').mockReturnValue('before-rename');
+  const dispose = markProfileRunning(dir, true);
+  try {
+    fs.symlinkSync(`before-rename-${deadPid}`, path.join(dir, 'SingletonLock'));
+    hostname.mockReturnValue('after-rename');
+    expect(runningProfilePid(dir)).toBe(process.pid);
+    dispose();
+    expect(runningProfilePid(dir)).toBeUndefined();
+    markProfileRunning(dir, true)();
+    expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+  } finally {
+    dispose();
+    hostname.mockRestore();
+  }
+});
+
+it('protects unreadable and malformed markers from removal but heals corrupt JSON at launch', () => {
+  add(record('work'));
+  const dir = registry.profileDir('work');
+  const file = path.join(dir, 'running.json');
+  fs.mkdirSync(file, { recursive: true }); // A directory at the marker path cannot be read as JSON.
+  const prune = vi.fn();
+  expect(runningProfilePid(dir)).toBeNull();
+  expect(registry.remove('work', 'default', prune)).toBe('PROFILE_RUNNING');
+  fs.rmdirSync(file);
+  const invalid = ['{', '{"pid":0,"startId":"start"}'];
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    invalid.push(JSON.stringify({ pid: deadPid }), JSON.stringify({ pid: deadPid, startId: '' }));
+  }
+  for (const contents of invalid) {
+    fs.writeFileSync(file, contents);
+    expect(runningProfilePid(dir)).toBeNull();
+    expect(registry.remove('work', 'default', prune)).toBe('PROFILE_RUNNING');
+  }
+  expect(prune).not.toHaveBeenCalled();
+  const dispose = markProfileRunning(dir, true); // The singleton lock has already succeeded.
+  expect(runningProfilePid(dir)).toBe(process.pid);
+  dispose();
+  expect(registry.remove('work', 'default', prune)).toBeUndefined();
 });
 
 it('enforces strict containment and protects active, primary, running and symlinked profiles', () => {
@@ -217,86 +221,45 @@ it('enforces strict containment and protects active, primary, running and symlin
   expect(prune).toHaveBeenCalledExactlyOnceWith(registry.read().profiles);
 });
 
-it('protects profile data after Chromium releases its lock but while the PID is still live', () => {
+it('blocks deletion and relaunch until a live sibling PID no longer matches the marker', () => {
   add(record('work'));
   const dir = registry.profileDir('work');
-  const finish = markProfileRunning(dir, true);
-  const singleton = path.join(dir, 'SingletonLock');
-  fs.symlinkSync(`${os.hostname()}-${process.pid}`, singleton);
-  const session = path.join(dir, 'Cookies');
-  fs.writeFileSync(session, 'session');
-
-  finish();
-  fs.unlinkSync(singleton);
-  expect(fs.existsSync(path.join(dir, 'running.json'))).toBe(false);
+  fs.mkdirSync(dir);
+  const file = path.join(dir, 'running.json');
+  const pid = process.ppid;
+  const startId = processStartId(pid);
+  fs.writeFileSync(file, JSON.stringify({ pid, startId }));
+  expect(runningProfilePid(dir)).toBe(pid);
   expect(registry.remove('work', 'default', vi.fn())).toBe('PROFILE_RUNNING');
-  expect(fs.readFileSync(session, 'utf8')).toBe('session');
-  expect(() => markProfileRunning(dir, true)).toThrow('still shutting down');
+  expect(() => markProfileRunning(dir, true)).toThrow('Profile is still shutting down');
 
-  const probe = vi.spyOn(process, 'kill').mockImplementationOnce(() => {
-    throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
-  });
-  try {
-    expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
-    expect(probe).toHaveBeenCalledExactlyOnceWith(process.pid, 0);
-    expect(fs.existsSync(dir)).toBe(false);
-  } finally {
-    probe.mockRestore();
-  }
-});
-
-it('allows relaunch and deletion after a stopped profile PID is reused', () => {
-  add(record('work'));
-  const dir = registry.profileDir('work');
-  const finish = markProfileRunning(dir, true);
-  finish();
-  const stopping = path.join(dir, 'stopping.json');
-  const owner = JSON.parse(fs.readFileSync(stopping, 'utf8')) as {
-    pid: number;
-    host: string;
-    startId: string;
-  };
-  expect(owner).toMatchObject({ pid: process.pid, host: os.hostname() });
-  expect(owner.startId).toMatch(/^(darwin|linux):.+$/);
-
-  // The PID still answers a liveness probe, but belongs to a different process creation.
-  const reusePid = () =>
-    fs.writeFileSync(stopping, JSON.stringify({ ...owner, startId: `${owner.startId}-old` }));
-  reusePid();
-  expect(isProfileRunning(dir)).toBe(false);
-  const stopNewOwner = markProfileRunning(dir, true);
-  expect(fs.existsSync(stopping)).toBe(false);
-  expect(isProfileRunning(dir)).toBe(true);
-  stopNewOwner();
-  reusePid();
-  expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
-  expect(fs.existsSync(dir)).toBe(false);
-});
-
-it('recovers a completed local shutdown after a hostname change', () => {
-  add(record('work'));
-  const dir = registry.profileDir('work');
+  fs.writeFileSync(file, JSON.stringify({ pid, startId: `${startId}-old` }));
+  expect(runningProfilePid(dir)).toBeUndefined();
   markProfileRunning(dir, true)();
-  const stopping = path.join(dir, 'stopping.json');
-  const owner = JSON.parse(fs.readFileSync(stopping, 'utf8')) as { host: string };
-  // The stored hostname is now out of date, but this is still the same machine.
-  const oldMarker = JSON.stringify({ ...owner, host: `old-${os.hostname()}` });
-  fs.writeFileSync(stopping, oldMarker);
+  expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+});
 
-  expect(() => markProfileRunning(dir, true)).toThrow('still shutting down');
-  const probe = vi.spyOn(process, 'kill').mockImplementation(() => {
-    throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+it('writes and prunes under the registry lock, then deletes profile data outside it', () => {
+  add(record('work'));
+  const dir = registry.profileDir('work');
+  fs.mkdirSync(dir);
+  const lock = path.join(registry.dir, '.profiles.lock');
+  const prune = vi.fn(() => {
+    expect(fs.existsSync(lock)).toBe(true);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(registry.read().profiles).not.toContainEqual(record('work'));
+  });
+  const rmSync = fs.rmSync;
+  const remove = vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
+    if (target === dir) expect(fs.existsSync(lock)).toBe(false);
+    rmSync(target, options);
   });
   try {
-    const stop = markProfileRunning(dir, true);
-    expect(fs.existsSync(stopping)).toBe(false);
-    stop();
-    fs.writeFileSync(stopping, oldMarker);
-    expect(isProfileRunning(dir)).toBe(false);
-    expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+    expect(registry.remove('work', 'default', prune)).toBeUndefined();
+    expect(prune).toHaveBeenCalledOnce();
     expect(fs.existsSync(dir)).toBe(false);
   } finally {
-    probe.mockRestore();
+    remove.mockRestore();
   }
 });
 
@@ -327,7 +290,7 @@ it('launches the correct executable and passes each command argument separately'
 
 it('autolaunches only opted-in stopped secondaries, from the primary', async () => {
   add(record('work', true), record('running', true), record('manual'));
-  markProfileRunning(registry.profileDir('running'), true);
+  const dispose = markProfileRunning(registry.profileDir('running'), true);
   const open = vi.fn();
   const options = {
     registry,
@@ -337,9 +300,13 @@ it('autolaunches only opted-in stopped secondaries, from the primary', async () 
     optIn: false,
     isQuitting: () => false,
   };
-  await autoLaunchProfiles(options);
-  await autoLaunchProfiles({ ...options, optIn: true, isPrimary: false });
-  expect(open).not.toHaveBeenCalled();
-  await autoLaunchProfiles({ ...options, optIn: true });
-  expect(open).toHaveBeenCalledExactlyOnceWith('work');
+  try {
+    await autoLaunchProfiles(options);
+    await autoLaunchProfiles({ ...options, optIn: true, isPrimary: false });
+    expect(open).not.toHaveBeenCalled();
+    await autoLaunchProfiles({ ...options, optIn: true });
+    expect(open).toHaveBeenCalledExactlyOnceWith('work');
+  } finally {
+    dispose();
+  }
 });

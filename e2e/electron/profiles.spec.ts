@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { expect, test, type ElectronApplication } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator } from '@playwright/test';
 import {
   assertNoUnexpectedViolations,
   launchDesktop,
@@ -43,6 +43,15 @@ const manage = (app: ElectronApplication) =>
     submenu?.items.find((item) => item.label === 'Manage Profiles…')?.click();
     return BrowserWindow.getAllWindows()[0]?.isVisible();
   });
+
+async function confirmDelete(dialog: Locator, name: string): Promise<void> {
+  await dialog.getByRole('button', { name: 'Edit' }).nth(1).click();
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(
+    dialog.getByText(`Delete ${name} and its local accounts and data from this device?`)
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+}
 
 test.afterEach(assertNoUnexpectedViolations);
 
@@ -127,9 +136,11 @@ test('desktop profiles isolate instances and live-sync independent native identi
 
     await watchIcon(primaryApp);
     await watchIcon(secondaryApp);
-    expect(
-      await primaryPage.evaluate((id) => window.mindroomDesktop?.profiles?.remove(id), work.id)
-    ).toEqual({ ok: false, code: 'PROFILE_RUNNING' });
+    await confirmDelete(primaryDialog, 'Work');
+    await expect(primaryDialog.getByRole('alert')).toHaveText(
+      'Close this profile before deleting it.'
+    );
+    await primaryDialog.getByRole('button', { name: 'Cancel' }).click();
     await secondaryPage.evaluate(() => {
       document.title = '(3) MindRoom Chat';
     });
@@ -203,9 +214,10 @@ test('desktop profiles isolate instances and live-sync independent native identi
     secondary = undefined;
     if (process.platform === 'linux') await expect.poll(() => badgeCount(primaryApp)).toBe(7);
     expect(fs.existsSync(path.join(root, 'profiles', work.id, 'running.json'))).toBe(false);
-    expect(
-      await primaryPage.evaluate((id) => window.mindroomDesktop?.profiles?.remove(id), work.id)
-    ).toEqual({ ok: true, value: undefined });
+    await confirmDelete(primaryDialog, 'Operations');
+    await expect(primaryDialog.getByText('Operations', { exact: true })).toBeHidden();
+    await expect(primaryDialog.getByRole('alert')).toBeHidden();
+    expect(fs.existsSync(path.join(root, 'profiles', work.id))).toBe(false);
     await expect.poll(() => title(primaryApp)).not.toMatch(/ — Personal$/);
   } finally {
     try {

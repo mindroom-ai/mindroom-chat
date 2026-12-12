@@ -57,6 +57,8 @@ vi.mock('./mainWindow', () => ({
   getMainWindow: () => undefined,
   isQuitting: () => false,
 }));
+// Reuse the real marker module (and its process exit handler) across main-entrypoint reloads.
+vi.mock('./profiles', (importOriginal) => importOriginal());
 vi.mock('./profileIcons', () => ({
   createProfileIcons: () => ({ get: () => ({}), refresh: vi.fn() }),
 }));
@@ -158,6 +160,10 @@ it.each([false, true])('isolates paths and machine-wide services (primary=%s)', 
     expect(spies.configure).toHaveBeenCalledWith(
       expect.objectContaining({ screenShare: true, updater: primary })
     );
+    if (!primary) {
+      app.emit('will-quit', { preventDefault: vi.fn() });
+      expect(fs.existsSync(path.join(profileDir, 'running.json'))).toBe(true);
+    }
     expect(spies.ipc.mock.calls.map(([channel]) => channel)).toEqual(
       expect.arrayContaining(['desktop:set-badge', 'desktop:profiles-list'])
     );
