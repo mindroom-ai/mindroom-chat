@@ -2,9 +2,15 @@ import type { ComponentProps } from 'react';
 import { Box, Text } from 'folds';
 import { EventStatus, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { CompleteAttachmentSend } from '../../event-store/timeline/completeAttachmentSends';
-import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../../matrix/room';
+import {
+  getEditedEvent,
+  getLatestMessageContent,
+  getPendingEdits,
+  hasUndecryptedNewerEdit,
+} from '../../matrix/room';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { FileDownloadButton } from '../../messages/content/FileHeader';
 import {
   readFileName,
@@ -59,6 +65,11 @@ export const renderAttachmentSendContent = ({
     const edit = getEditedEvent(id, event, memberSet);
     const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
     const sendState = getSendStateEvent(event, edit);
+    const editWarning = hasUndecryptedNewerEdit(id, event, memberSet, edit) && (
+      <div>
+        <MessageEditNotDecryptedContent />
+      </div>
+    );
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
     const body = (hydrateLongText: boolean) => (
       <RenderMessageContent
@@ -78,7 +89,7 @@ export const renderAttachmentSendContent = ({
         wrapTextBody={undefined}
       />
     );
-    return { event, id, content, body, edit, sendState };
+    return { event, id, content, body, edit, editWarning, sendState };
   });
   const caption = group.caption ? members.pop() : undefined;
   const blocks: (typeof members)[] = [];
@@ -98,6 +109,7 @@ export const renderAttachmentSendContent = ({
     return (
       <div key={id} className={css.file}>
         {!inline(id) && body(true)}
+        {file.editWarning}
         <Box alignItems="Center" gap="100">
           {showName && filename && (
             <Text as="span" size="T200" truncate title={revealDirectionControls(filename)}>
@@ -147,6 +159,7 @@ export const renderAttachmentSendContent = ({
           >
             {captionBody()}
           </PasteAttachmentsContext>
+          {caption.editWarning}
           {!editing && !template.readOnly && caption.sendState.status === EventStatus.NOT_SENT && (
             <FailedSendActions room={room} event={caption.sendState} />
           )}

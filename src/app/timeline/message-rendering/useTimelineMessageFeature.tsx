@@ -103,6 +103,7 @@ import { renderThreadBadge } from '../ThreadBadge';
 import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
+import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPrefixTimelineSet';
 import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
@@ -927,7 +928,13 @@ export const useTimelineMessageFeature = ({
         eventRoom.roomId === forkDestRoom.roomId ||
         !eventEncrypted ||
         !!forkDestRoom.hasEncryptionStateEvent?.();
-      const messageForkTarget = threadId ? forkTargetFor(event, room.roomId) : undefined;
+      // Both fork actions include the whole send, in the same order as the history cutoff.
+      const forkPoint =
+        attachmentSend?.members.reduce(
+          (last, member) => (compareThreadRenderOrder(last, member) < 0 ? member : last),
+          event
+        ) ?? event;
+      const messageForkTarget = threadId ? forkTargetFor(forkPoint, room.roomId) : undefined;
       const forkTarget =
         messageForkTarget && forksAnswered && canForkIntoDestRoom ? messageForkTarget : undefined;
       // The forks made at this message, under it in the thread they were forked from: not on the
@@ -1077,7 +1084,7 @@ export const useTimelineMessageFeature = ({
                 kind === 'message' &&
                 !editNotDecrypted &&
                 shouldShowSteeredSeam(content) && <SteeredSeam />}
-              {editNotDecrypted && (
+              {!attachmentSend && editNotDecrypted && (
                 <div>
                   <MessageEditNotDecryptedContent />
                 </div>

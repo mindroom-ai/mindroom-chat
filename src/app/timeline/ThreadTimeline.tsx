@@ -65,7 +65,11 @@ import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimelin
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
-import { attachmentSendRows, ownsAttachmentSendRow } from './attachmentSendRows';
+import {
+  attachmentSendRows,
+  EMPTY_ATTACHMENT_SEND_ROWS,
+  ownsAttachmentSendRow,
+} from './attachmentSendRows';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
@@ -671,6 +675,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const attachmentSends = useMemo(() => {
+    if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
     const pinned = new Set(pinnedRowIds);
     if (findResultId) pinned.add(findResultId);
     return attachmentSendRows({
@@ -692,6 +697,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     });
   }, [
     findResultId,
+    findSearching,
     forkPrefixEventIds,
     forksByPoint,
     getRowContent,

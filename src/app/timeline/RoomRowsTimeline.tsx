@@ -32,6 +32,7 @@ import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import {
   attachmentSendRows,
+  EMPTY_ATTACHMENT_SEND_ROWS,
   loadedAttachmentSendChildren,
   ownsAttachmentSendRow,
 } from './attachmentSendRows';
@@ -338,6 +339,7 @@ export function RoomRowsTimeline({
   }, [eventId, focusEventId, returnEventId]);
   const attachmentSends = useMemo(() => {
     void rowDataRevision;
+    if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
     const pinned = new Set(membershipPinnedIds);
     if (findResultId) pinned.add(findResultId);
     return attachmentSendRows({
@@ -357,6 +359,7 @@ export function RoomRowsTimeline({
   }, [
     feature.forksByPoint,
     findResultId,
+    findSearching,
     isHiddenWithoutPastes,
     membershipPinnedIds,
     room,

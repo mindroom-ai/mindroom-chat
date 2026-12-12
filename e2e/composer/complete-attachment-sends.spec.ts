@@ -33,6 +33,33 @@ const closeThread = (page: Page) => page.getByRole('button', { name: 'Back', exa
 const cardOf = (page: Page, rootId: string) =>
   page.locator(`[data-compact-room-view] button[data-thread-root-id="${rootId}"]`);
 
+const findParts = async (page: Page, caption: RoomEvent, file: RoomEvent) => {
+  await page.keyboard.press('ControlOrMeta+f');
+  const bar = page.getByRole('search', { name: 'Find in conversation', exact: true });
+  const box = bar.getByRole('searchbox');
+  await expect(box).toBeFocused();
+  const find = async (event: RoomEvent) => {
+    const body = String(event.content.body);
+    await box.fill(body);
+    await expect(bar.getByText('1 of 1', { exact: true })).toBeVisible();
+    await expect
+      .poll(() =>
+        rowOf(page, event.event_id).evaluate(
+          (row, text) =>
+            [...(CSS.highlights.get('mindroom-find-active') ?? [])].some(
+              (range) => row.contains(range.startContainer) && range.toString() === text
+            ),
+          body
+        )
+      )
+      .toBe(true);
+  };
+  await find(caption);
+  await find(file);
+  await box.press('Escape');
+  await expect(bar).toHaveCount(0);
+};
+
 const setup = async (page: Page, label: string, view: 'compact' | 'classic', existing = false) => {
   const user = await registerDisposableUser(`attach_${label}_${run}`, password);
   const name = `Attachment sends: ${label}`;
@@ -120,6 +147,8 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
     caption
   );
   const root = await eventByBody(world, 'route-map.png');
+  const file = await eventByBody(world, 'crossing.txt');
+  const captionEvent = await eventByBody(world, caption);
   const thread = footerOf(page, 'thread');
   await expect(editorOf(thread)).toBeVisible({ timeout: 30_000 });
   const row = rowOf(page, root.event_id);
@@ -159,10 +188,14 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
   await answerRow.getByRole('button', { name: 'Reply', exact: true }).click();
   await send(thread, 'Thanks for checking the crossing');
   const quote = await eventByBody(world, 'Thanks for checking the crossing');
+  await expect(copyFileLink(row, 'crossing.txt')).toBeVisible();
+  await findParts(page, captionEvent, file);
   await closeThread(page);
   await seedRoomOverviewState({ page, ...world, viewMode: 'classic' });
   const chip = rowOf(page, quote.event_id).locator(`[data-thread-root-id="${root.event_id}"]`);
   await expect(chip).toHaveText('3 replies');
+  await expect(copyFileLink(row, 'crossing.txt')).toBeVisible();
+  await findParts(page, captionEvent, file);
 });
 
 test('media-only sends are one reply in an existing thread, with the member deep link still available', async ({
@@ -271,4 +304,44 @@ test('the grouped row copies the full long caption from its toolbar and menu', a
   await page.getByRole('menuitem', { name: 'Copy Text', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Copy Text', exact: true })).toHaveCount(0);
   await expect.poll(clipboard).toBe(caption);
+});
+
+test('forking at a grouped send keeps all its parts but not the later reply', async ({ page }) => {
+  const world = await setup(page, 'fork', 'compact', true);
+  const thread = footerOf(page, 'thread');
+  const caption = 'Plans for the harbor';
+  await sendFiles(page, thread, [textFile('map.txt'), textFile('tides.txt')], caption);
+  const first = await eventByBody(world, 'map.txt');
+  const file = await eventByBody(world, 'tides.txt');
+  const captionEvent = await eventByBody(world, caption);
+  const anchor = rowOf(page, first.event_id);
+  await expect(anchor.getByText(caption, { exact: true })).toBeVisible();
+  await expect(copyFileLink(anchor, 'tides.txt')).toBeVisible();
+  await send(thread, 'Later harbor update');
+  const later = await eventByBody(world, 'Later harbor update');
+  await expect(rowOf(page, later.event_id)).toBeVisible();
+
+  await anchor.hover();
+  await anchor.getByRole('button', { name: 'More Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Fork from here', exact: true }).click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get('forkAt'))
+    .toBe(captionEvent.event_id);
+  await expect(page.locator('[data-fork-divider-variant="forking"]')).toBeVisible();
+  await expect(anchor.getByText('map.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, file.event_id).getByText('tides.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, captionEvent.event_id)).toContainText(caption);
+  await expect(rowOf(page, later.event_id)).toHaveCount(0);
+
+  await send(thread, 'Continue the harbor discussion');
+  const fork = await eventByBody(world, 'Continue the harbor discussion');
+  expect(fork.content['io.mindroom.fork']).toEqual({
+    thread_id: world.rootId,
+    event_id: captionEvent.event_id,
+  });
+  await expect(rowOf(page, fork.event_id)).toBeVisible();
+  await expect(anchor.getByText('map.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, file.event_id).getByText('tides.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, captionEvent.event_id)).toContainText(caption);
+  await expect(rowOf(page, later.event_id)).toHaveCount(0);
 });

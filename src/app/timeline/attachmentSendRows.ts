@@ -12,7 +12,10 @@ export type AttachmentSendRows = {
   hiddenEventIds: ReadonlySet<string>;
 };
 
-const EMPTY: AttachmentSendRows = { byAnchor: new Map(), hiddenEventIds: new Set() };
+export const EMPTY_ATTACHMENT_SEND_ROWS: AttachmentSendRows = {
+  byAnchor: new Map(),
+  hiddenEventIds: new Set(),
+};
 
 /** Room views that draw only roots can use children already available in the SDK thread. */
 export const loadedAttachmentSendChildren = (room: Room, anchor: MatrixEvent) => {
@@ -44,7 +47,7 @@ export const attachmentSendRows = ({
     isAvailable: (event) =>
       !isHidden?.(event) && !(room && isKnownRedactedEventId(room, event.getId()!)),
   });
-  if (!groups.length) return EMPTY;
+  if (!groups.length) return EMPTY_ATTACHMENT_SEND_ROWS;
 
   const rowIds = new Set(rows.map((event) => event.getId()));
   const byAnchor = new Map<string, CompleteAttachmentSend>();
@@ -56,7 +59,7 @@ export const attachmentSendRows = ({
     byAnchor.set(id, group);
     tail.forEach((event) => hiddenEventIds.add(event.getId()!));
   }
-  return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY;
+  return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY_ATTACHMENT_SEND_ROWS;
 };
 
 /** Keep reactions, forks and independently started threads on their own addressable rows. */
