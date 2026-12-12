@@ -57,6 +57,7 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import * as windowReader from './allThreadsCheckpointWindow';
+import * as checkpointModel from './allThreadsCheckpointModel';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -75,11 +76,13 @@ const ORCHARD = '!orchard:example.org';
 const GARDEN = '!garden:example.org';
 const ME = '@grower:example.org';
 
-const setup = (paused = false, freeText = '') => {
+const setup = (paused = false, freeText = '', lazyLoadMembers = false) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
-  const roomById = new Map([ORCHARD, GARDEN].map((id) => [id, new Room(id, mx, ME)]));
+  const roomById = new Map(
+    [ORCHARD, GARDEN].map((id) => [id, new Room(id, mx, ME, { lazyLoadMembers })])
+  );
   roomById.forEach((room) => {
     room.updateMyMembership(KnownMembership.Join);
     mx.store.storeRoom(room);
@@ -90,10 +93,17 @@ const setup = (paused = false, freeText = '') => {
   const noEntries = [] as const;
   const indexed = new Map();
   const searchRoomIds = freeText.trim() ? new Set([ORCHARD]) : undefined;
-  let invalidate: (() => void) | undefined;
+  let invalidate: ((room: Room) => void) | undefined;
+  let projected: readonly CrossRoomThreadIndexEntry[] = noEntries;
   let reportViewport: ((snapshot: ScrollAnchorSnapshot) => void) | undefined;
   const frames: string[] = [];
-  const List = ({ live }: { live: readonly CrossRoomThreadIndexEntry[] }) => {
+  const List = ({
+    live,
+    memberVersion,
+  }: {
+    live: readonly CrossRoomThreadIndexEntry[];
+    memberVersion: number;
+  }) => {
     const { metaVersion } = useAllThreadsRooms(ALL_THREADS_SCOPE, paused);
     const { entries, ready, roots, onListed, onViewport } = useAllThreadsCheckpoint({
       mx,
@@ -105,9 +115,11 @@ const setup = (paused = false, freeText = '') => {
       scrollMemory,
       scopeKey: 'all',
       roomsVersion: metaVersion,
+      memberVersion,
       searchRoomIds,
     });
     invalidate = onListed;
+    projected = entries;
     reportViewport = onViewport;
     const matched = freeText
       ? filterAndSortMultiRoomThreads({
@@ -150,11 +162,15 @@ const setup = (paused = false, freeText = '') => {
       </output>
     );
   };
-  const page = (threadOpen: boolean, live: readonly CrossRoomThreadIndexEntry[] = noEntries) => (
+  const page = (
+    threadOpen: boolean,
+    live: readonly CrossRoomThreadIndexEntry[] = noEntries,
+    memberVersion = 0
+  ) => (
     <Provider store={store}>
       <MatrixClientProvider value={mx}>
         <Activity mode={threadOpen ? 'hidden' : 'visible'}>
-          <List live={live} />
+          <List live={live} memberVersion={memberVersion} />
         </Activity>
         {threadOpen && <h1>Open orchard thread</h1>}
       </MatrixClientProvider>
@@ -166,7 +182,8 @@ const setup = (paused = false, freeText = '') => {
     frames,
     roomById,
     scrollMemory,
-    invalidate: () => invalidate?.(),
+    entry: (roomId: string) => projected.find((entry) => entry.roomId === roomId),
+    invalidate: (roomId: string) => invalidate?.(roomById.get(roomId)!),
     reportViewport: (s: ScrollAnchorSnapshot) => reportViewport?.(s),
   };
 };
@@ -437,6 +454,63 @@ const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench') => {
   return liveEntry(room, event);
 };
 
+it('refreshes sender labels and capture only in the room whose members loaded', async () => {
+  const { mx, page, entry, roomById } = setup(false, '', true);
+  const orchard = roomById.get(ORCHARD)!;
+  const response = reply('$reply', 200, 'Water the lavender');
+  await orchard.addLiveEvents([root(), response], { addToState: false, fromCache: true });
+  const live = [liveEntry(orchard), liveBench(roomById.get(GARDEN)!, '$gate', 'Garden gate')];
+  for (const observed of live) {
+    const row = checkpointModel.checkpointFact(roomById.get(observed.roomId)!, observed, false);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, observed.roomId), [row]);
+  }
+  const capture = vi.spyOn(checkpointModel, 'checkpointFact');
+  const { rerender } = render(page(false, live));
+  await screen.findByText('Plant the lavender,Garden gate');
+  const garden = entry(GARDEN);
+  const sender = response.getSender()!;
+  expect(entry(ORCHARD)?.threadRecord.presentation.lastSenderDisplayName).toBe(sender);
+  capture.mockClear();
+
+  vi.spyOn(mx.store, 'getOutOfBandMembers').mockResolvedValue([
+    {
+      room_id: ORCHARD,
+      event_id: '$member',
+      origin_server_ts: 5,
+      sender,
+      state_key: sender,
+      type: 'm.room.member',
+      content: { membership: 'join', displayname: 'Garden Writer' },
+    },
+  ]);
+  await act(async () => {
+    await orchard.loadMembersIfNeeded();
+    rerender(page(false, live, 1));
+  });
+  expect(orchard.membersLoaded()).toBe(true);
+  expect(entry(ORCHARD)?.threadRecord.presentation.lastSenderDisplayName).toBe('Garden Writer');
+  expect(capture.mock.calls.map(([room]) => room.roomId)).toEqual([ORCHARD]);
+  expect(entry(GARDEN)).toBe(garden);
+  await waitFor(async () => {
+    expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0])
+      .toHaveProperty('presentation.senderName', 'Garden Writer');
+  });
+});
+
+it('keeps a projection when handoff recaptures the same serialized evidence', async () => {
+  const { page, entry, roomById } = setup();
+  const room = roomById.get(ORCHARD)!;
+  const live = liveBench(room);
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    checkpointModel.checkpointFact(room, live, false),
+  ]);
+  const { rerender } = render(page(false, [live]));
+  await screen.findByText('Orchard bench');
+  const first = entry(ORCHARD);
+  rerender(page(false, [live]));
+  expect(entry(ORCHARD)).toBe(first);
+});
+
 it.each(['new', 'restored'] as const)(
   'keeps a %s standalone after the SDK resets its timeline, saves it, and reopens it cold',
   async (source) => {
@@ -494,7 +568,7 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
         (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0]
       ).toMatchObject({ replyCount: 1 })
     );
-    if (after === 'unrelated listing') act(invalidate);
+    if (after === 'unrelated listing') act(() => invalidate(GARDEN));
     else {
       await saveLocation({
         scrollTop: 0,
