@@ -185,6 +185,22 @@ test('the navigation panel keeps its scroll position across thread and room open
     await expectNavScrollRestored(page, before);
   });
 
+  await test.step('Home restores Rooms after remounting with DMs selected', async () => {
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(page).toHaveURL(/\/home\/$/);
+    const before = await parkRoomsAtEnd();
+    const dmsTab = panel.getByRole('tab', { name: 'DMs' });
+    await dmsTab.click();
+    await page.locator(`button[data-id="${spaceId}"]`).click();
+    await expect(
+      panel.getByRole('link', { name: `Zz nav scroll ${runTag} space room`, exact: true })
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(dmsTab).toHaveAttribute('aria-selected', 'true');
+    await panel.getByRole('tab', { name: 'Rooms' }).click();
+    await expectNavScrollRestored(page, before);
+  });
+
   await test.step('mobile thread opens return to the same navigation position', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/home/');
