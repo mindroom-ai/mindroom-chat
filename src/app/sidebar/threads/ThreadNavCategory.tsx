@@ -35,6 +35,7 @@ import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useServerSyncApplied } from '../../matrix/hooks/useServerSyncApplied';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
@@ -101,6 +102,7 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
+  const showCachedRoots = !useServerSyncApplied(mx);
   const index = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const archivedRooms = useAtomValue(archivedRoomsAtom);
@@ -129,7 +131,7 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
         if (
           !isRoomVisible(roomId, archivedRooms) ||
           (spaceId && !isInSpace(roomToParents, roomId, spaceId)) ||
-          !matchesSidebarThreadInvolvement(thread, involvedOnly, pinned)
+          (!thread.cachedOwnRoot && !matchesSidebarThreadInvolvement(thread, involvedOnly, pinned))
         ) {
           return false;
         }
@@ -207,7 +209,23 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
     </RoomNavCategoryButton>
   );
 
-  const rowsProps = { pinnedKeys: pinned, isOpen, onTogglePin: togglePin };
+  const renderRows = (rows: CrossRoomThreadIndexEntry[]) =>
+    rows.map((entry) => (
+      <ThreadNavItem
+        key={entry.key}
+        entry={entry}
+        selected={isOpen(entry)}
+        pinned={pinned.has(entry.key)}
+        rootFallback={
+          matchesSidebarThreadInvolvement(entry, involvedOnly, pinned)
+            ? 'adopt'
+            : showCachedRoots
+              ? 'display'
+              : 'none'
+        }
+        onTogglePin={() => togglePin(entry.key)}
+      />
+    ));
 
   return (
     <NavCategory data-testid="thread-nav-category">
@@ -243,7 +261,7 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
               {t(involvedOnly ? 'threadNav.emptyForMe' : 'threadNav.empty')}
             </Text>
           )}
-          <ThreadNavRows entries={entries} {...rowsProps} />
+          {renderRows(entries)}
           {sections.map(({ id, entries: sectionEntries, total }) => {
             const sectionClosed = isSectionClosed(id);
             return (
@@ -266,7 +284,7 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
                 >
                   <Text size="B300">{`${t(`threadNav.sections.${id}`)} · ${total}`}</Text>
                 </Button>
-                {!sectionClosed && <ThreadNavRows entries={sectionEntries} {...rowsProps} />}
+                {!sectionClosed && renderRows(sectionEntries)}
               </section>
             );
           })}
@@ -274,25 +292,4 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
       )}
     </NavCategory>
   );
-}
-
-type ThreadNavRowsProps = {
-  entries: CrossRoomThreadIndexEntry[];
-  pinnedKeys: ReadonlySet<string>;
-  /** Whether the entry is the thread shown in the main view. */
-  isOpen: (entry: CrossRoomThreadIndexEntry) => boolean;
-  onTogglePin: (threadKey: string) => void;
-};
-
-/** The rows of a list of threads. */
-function ThreadNavRows({ entries, pinnedKeys, isOpen, onTogglePin }: ThreadNavRowsProps) {
-  return entries.map((entry) => (
-    <ThreadNavItem
-      key={entry.key}
-      entry={entry}
-      selected={isOpen(entry)}
-      pinned={pinnedKeys.has(entry.key)}
-      onTogglePin={() => onTogglePin(entry.key)}
-    />
-  ));
 }

@@ -4,6 +4,7 @@ import { act as actDom, cleanup, fireEvent, render, screen, within } from '@test
 import { createStore, Provider } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { MemoryRouter } from 'react-router-dom';
+import { SyncState } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
@@ -74,7 +75,11 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: (() => {
-    const mx = { getSafeUserId: () => '@me:example.org', getRoom: () => ({}) };
+    const mx = {
+      getSafeUserId: () => '@me:example.org',
+      getRoom: () => ({}),
+      getSyncState: () => SyncState.Syncing,
+    };
     return () => mx;
   })(),
 }));
@@ -84,14 +89,16 @@ vi.mock('./ThreadNavItem', () => ({
     entry,
     pinned,
     onTogglePin,
+    rootFallback,
   }: {
     entry: CrossRoomThreadIndexEntry;
     pinned: boolean;
     onTogglePin: () => void;
+    rootFallback: string;
   }) =>
     React.createElement(
       'div',
-      { 'data-thread-key': entry.key, 'data-pinned': pinned },
+      { 'data-thread-key': entry.key, 'data-pinned': pinned, 'data-root-fallback': rootFallback },
       entry.summaryText,
       React.createElement('button', { 'aria-label': `pin-${entry.key}`, onClick: onTogglePin })
     ),
@@ -197,6 +204,33 @@ describe('ThreadNavCategory', () => {
     });
     return closedCategoriesAtom;
   };
+
+  it('keeps hint-only rows visible without adopting when the server sync applies', () => {
+    const own = { ...newer, isForUser: false, isInvolved: false, cachedOwnRoot: true };
+    store.set(crossRoomThreadIndexAtom, (index) => ({
+      ...index,
+      entries: new Map([
+        [older.key, older],
+        [own.key, own],
+      ]),
+    }));
+    renderCategory();
+    expect(
+      renderer!.root.findByProps({ 'data-thread-key': own.key }).props['data-root-fallback']
+    ).toBe('none');
+    expect(
+      renderer!.root.findByProps({ 'data-thread-key': older.key }).props['data-root-fallback']
+    ).toBe('adopt');
+    act(() =>
+      store.set(makeThreadSidebarPreferencesAtom(USER_ID), {
+        type: 'SET_INVOLVED_ONLY',
+        involvedOnly: false,
+      })
+    );
+    expect(
+      renderer!.root.findByProps({ 'data-thread-key': own.key }).props['data-root-fallback']
+    ).toBe('adopt');
+  });
 
   it('renders as a peer collapsible nav category in activity order', () => {
     renderCategory();

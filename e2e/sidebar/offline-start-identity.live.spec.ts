@@ -262,12 +262,20 @@ test('an offline start keeps thread titles, thread participants and the space pi
   await offline.goto('/home/');
   expect(await offline.evaluate(() => navigator.onLine)).toBe(false);
 
-  // Neither room is open: the sidebar rows still carry their titles.
+  // Neither room is open: both titles appear without changing the default For me filter.
   const offlineSidebar = offline.getByTestId('thread-nav-category');
+  await expect(offlineSidebar.getByRole('button', { name: 'For me', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+    { timeout: 15_000 }
+  );
   await expect(offlineSidebar.getByText(otherTitle, { exact: true })).toBeVisible({
     timeout: 15_000,
   });
   await expect(offlineSidebar.getByText(rootTitle, { exact: true })).toBeVisible();
+  const homeRecent = offline.getByRole('region', { name: 'Recent threads' });
+  await expect(homeRecent.getByText(otherTitle, { exact: true })).toBeVisible();
+  await expect(homeRecent.getByText(rootTitle, { exact: true })).toBeVisible();
   // Playwright's WebKit keeps no cache storage across pages (an ephemeral context drops it between
   // pages, a persistent profile never writes it), which Safari does; WebKit checks the picture
   // after reconnect below.
