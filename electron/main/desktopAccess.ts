@@ -340,6 +340,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         Array.from(pendingRevocations.values()).find((entry) => entry.warning)?.warning?.message ??
         helperError,
       helperVersion: latestStatus?.device.helper.version ?? null,
+      hostname: latestStatus?.device.hostname ?? os.hostname(),
+      computer_name: latestStatus?.device.computer_name,
+      platform: latestStatus?.device.platform ?? platform,
       accounts,
       permissions,
       relaunchRequired,

@@ -24,9 +24,12 @@ import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import {
   activeDesktopAccountKey,
   disconnectAgentFromThisMac,
+  forgetRemoteAgentComputer,
   pairAgentOnThisMac,
+  renameAgentComputerPairing,
   updateDesktopAccessLimits,
   unwrapDesktopResult,
+  useAgentPairedComputers,
   useDesktopAccessSnapshot,
   type DesktopPairingStep,
 } from './desktopAccessController';
@@ -49,6 +52,7 @@ import {
   DesktopAccessConsent,
   DesktopAccessManage,
 } from './DesktopAccessModalViews';
+import { PairedComputersSection } from './PairedComputersSection';
 import * as css from './desktopAccess.css';
 
 let browserSettingsRequestSeq = 0;
@@ -88,7 +92,9 @@ export function DesktopAccessModal({
   );
   const [justPaired, setJustPaired] = useState(false);
   const [step, setStep] = useState<DesktopPairingStep | null>(null);
-  const [busyAction, setBusyAction] = useState<'pair' | 'update' | 'disconnect' | null>(null);
+  const [busyAction, setBusyAction] = useState<'pair' | 'update' | 'disconnect' | 'roster' | null>(
+    null
+  );
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -120,6 +126,16 @@ export function DesktopAccessModal({
   const pairedController = activeAgent
     ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeControllerKey)
     : undefined;
+  const requestedRosterName = pairedController?.allowed_agent_names[0] ?? activeAgent?.agentName;
+  const { computers, canonicalAgentName, refreshRoster } = useAgentPairedComputers(
+    mx,
+    ownedAgent ? activeAgent?.userId : undefined,
+    requestedRosterName
+  );
+  const rosterAgentName = canonicalAgentName ?? requestedRosterName;
+  const localDeviceId = desktopAvailable ? snapshot?.status?.pairing.device_id : undefined;
+  const localComputer = computers?.find((computer) => computer.device_id === localDeviceId);
+  const hasOtherComputer = computers?.some((computer) => computer.device_id !== localDeviceId);
   const needsReconnectForFull =
     !!pairedController && controllerNeedsReconnectForFullAccess(pairedController);
   const unavailable =
@@ -186,6 +202,7 @@ export function DesktopAccessModal({
       if (controller.signal.aborted) return;
       setLimitsMode(null);
       setJustPaired(true);
+      refreshRoster();
     } catch (cause) {
       if (cause instanceof AuthenticationCancelled || controller.signal.aborted) return;
       setError(errorMessage(cause));
@@ -197,7 +214,7 @@ export function DesktopAccessModal({
   };
 
   const runMutation = async (
-    kind: 'update' | 'disconnect',
+    kind: 'update' | 'disconnect' | 'roster',
     fn: () => Promise<unknown>,
     onSuccess?: () => void
   ) => {
@@ -206,8 +223,10 @@ export function DesktopAccessModal({
     try {
       await fn();
       onSuccess?.();
+      return true;
     } catch (cause) {
       setError(errorMessage(cause));
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -302,6 +321,54 @@ export function DesktopAccessModal({
                 { agent: activeAgent.displayName }
               );
 
+  const disconnectLocal = () => {
+    if (!activeAgent || !pairedController || !rosterAgentName) return;
+    void runMutation(
+      'disconnect',
+      () =>
+        disconnectAgentFromThisMac(
+          mx,
+          pairedController.controller_key,
+          activeAgent.userId,
+          rosterAgentName,
+          localComputer
+        ),
+      () => {
+        setJustPaired(false);
+        refreshRoster();
+      }
+    );
+  };
+
+  const renderRoster = (relayBusy = false) =>
+    activeAgent &&
+    rosterAgentName &&
+    computers && (
+      <PairedComputersSection
+        key={activeAgent.userId}
+        computers={computers}
+        localDeviceId={localDeviceId}
+        disabled={busy || relayBusy}
+        onRename={(computer, label) =>
+          runMutation(
+            'roster',
+            () =>
+              renameAgentComputerPairing(mx, activeAgent.userId, rosterAgentName, computer, label),
+            refreshRoster
+          )
+        }
+        onRemove={(computer) => {
+          if (computer.device_id === localDeviceId && pairedController) disconnectLocal();
+          else
+            void runMutation(
+              'roster',
+              () => forgetRemoteAgentComputer(mx, activeAgent.userId, rosterAgentName, computer),
+              refreshRoster
+            );
+        }}
+      />
+    );
+
   const renderContent = () => {
     if (resumeControllerKey && !pairedController) {
       return (
@@ -371,9 +438,16 @@ export function DesktopAccessModal({
           key={activeAgent.userId}
           mx={mx}
           agent={activeAgent}
+          renderRoster={computers?.length ? renderRoster : undefined}
+          rosterBusy={busy}
+          rosterError={error}
+          onPaired={refreshRoster}
           onRelayTargetChange={(target) => {
             setRelayTarget(target);
-            if (target) setSelectedAgent(target);
+            if (target) {
+              setSelectedAgent(target);
+              setError(null);
+            }
           }}
           onClose={handleClose}
         />
@@ -443,19 +517,8 @@ export function DesktopAccessModal({
             if (needsReconnectForFull) void runPair('full');
             else updateLimits('full');
           }}
-          onDisconnect={() =>
-            void runMutation(
-              'disconnect',
-              () =>
-                disconnectAgentFromThisMac(
-                  mx,
-                  pairedController.controller_key,
-                  activeAgent.userId,
-                  pairedController.allowed_agent_names[0] ?? activeAgent.agentName
-                ),
-              () => setJustPaired(false)
-            )
-          }
+          roster={renderRoster()}
+          onDisconnect={localComputer ? undefined : disconnectLocal}
         />
       );
     }
@@ -466,6 +529,7 @@ export function DesktopAccessModal({
         busy={busy}
         progressText={progressText}
         error={error}
+        roster={hasOtherComputer && renderRoster()}
         onPair={() => void runPair('full')}
         onLimits={openLimits}
         onClose={handleClose}

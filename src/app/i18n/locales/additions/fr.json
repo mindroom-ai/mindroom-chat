@@ -1139,6 +1139,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Ce Mac s’ajoute aux ordinateurs déjà associés. Ils restent connectés.",
+        "empty": "Aucun ordinateur associé dans la liste.",
+        "forget": "Oublier",
+        "forgetHint": "Oublier un ordinateur le retire de la liste de cet agent sans modifier ses réglages.",
+        "name": "Nom de l’ordinateur",
+        "pairAnother": "Associer un autre Mac",
+        "rename": "Renommer",
+        "thisMac": "Ce Mac",
+        "title": "Ordinateurs associés"
+      },
       "actions": {
         "allowFullAccess": "Autoriser l'accès complet",
         "cancel": "Annuler",

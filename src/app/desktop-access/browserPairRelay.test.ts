@@ -296,8 +296,12 @@ const makeReadySnapshot = (
     browserExtension: null,
   });
 
-const installMacBridge = (homeserver?: string, userId?: string) => {
-  const snapshot = makeReadySnapshot(homeserver, userId);
+const installMacBridge = (
+  homeserver?: string,
+  userId?: string,
+  metadata?: Pick<DesktopAccessSnapshot, 'hostname' | 'computer_name' | 'platform'>
+) => {
+  const snapshot = { ...makeReadySnapshot(homeserver, userId), ...metadata };
   const showMainWindow = vi.fn(async () => ({ ok: true as const, value: undefined }));
   const desktopAccess: DesktopAccessBridge = {
     beginSetup: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -562,7 +566,13 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const mac = net.makeNode(macDevice, homeserver);
       const browser = net.makeNode(browserDevice, homeserver);
       const agent = net.makeNode(agentDevice, homeserver);
-      const { desktopAccess, snapshot } = installMacBridge(homeserver, macDevice.userId);
+      const { desktopAccess, snapshot } = installMacBridge(
+        homeserver,
+        macDevice.userId,
+        exhausted
+          ? undefined
+          : { computer_name: 'Studio Mac', hostname: 'studio.local', platform: 'darwin' }
+      );
       if (exhausted) {
         const stopped = {
           ...snapshot,
@@ -632,6 +642,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
                 user_id: macDevice.userId,
                 code: 'relay-code-42',
                 cloudflare_access: false,
+                ...(!exhausted ? { multi_computer: true } : {}),
               },
             },
             encryptionInfo: {
@@ -644,6 +655,18 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         } else if (message.type === DESKTOP_PAIRING_CONFIRM_EVENT) {
           expect(message.content.token).toBe('relay-code-42');
           expect(message.content.device_id).toBe('HELPER_DEV');
+          if (exhausted) {
+            expect(message.content).toHaveProperty('label', 'Example Mac');
+            expect(message.content).not.toHaveProperty('multi_computer');
+            expect(message.content).not.toHaveProperty('hostname');
+          } else {
+            expect(message.content).toMatchObject({
+              multi_computer: true,
+              label: 'Studio Mac',
+              hostname: 'studio.local',
+              platform: 'darwin',
+            });
+          }
           browser.emitToDevice({
             message: {
               type: DESKTOP_PAIRING_CONFIRMED_EVENT,
@@ -713,7 +736,9 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(hostedAgent ? 4 : 6);
       const accountKey = desktopAccountKey(homeserver, macDevice.userId);
       expect(desktopAccess.beginSetup).toHaveBeenCalledExactlyOnceWith(accountKey);
-      expect(desktopAccess.status).toHaveBeenCalledExactlyOnceWith('reconnect');
+      expect(
+        vi.mocked(desktopAccess.status).mock.calls.filter(([mode]) => mode === 'reconnect')
+      ).toEqual([['reconnect']]);
       expect(mintDesktopLoginToken).not.toHaveBeenCalled();
       expect(desktopAccess.login).not.toHaveBeenCalled();
       expect(desktopAccess.pair).toHaveBeenCalledExactlyOnceWith(

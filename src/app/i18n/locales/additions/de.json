@@ -1119,6 +1119,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Dieser Mac kommt zu den bereits gekoppelten Computern hinzu. Diese bleiben verbunden.",
+        "empty": "Keine gekoppelten Computer in der Liste.",
+        "forget": "Entfernen",
+        "forgetHint": "Der Computer wird aus der Kopplungsliste dieses Agenten entfernt. Seine Einstellungen bleiben unverändert.",
+        "name": "Computername",
+        "pairAnother": "Weiteren Mac koppeln",
+        "rename": "Umbenennen",
+        "thisMac": "Dieser Mac",
+        "title": "Gekoppelte Computer"
+      },
       "actions": {
         "allowFullAccess": "Vollzugriff erlauben",
         "cancel": "Abbrechen",

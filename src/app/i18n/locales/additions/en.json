@@ -1119,6 +1119,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Pairing this Mac adds it alongside the computers already paired. They stay connected.",
+        "empty": "No paired computers listed.",
+        "forget": "Forget",
+        "forgetHint": "Forgetting a computer removes it from this agent’s paired list without changing settings on that computer.",
+        "name": "Computer name",
+        "pairAnother": "Pair another Mac",
+        "rename": "Rename",
+        "thisMac": "This Mac",
+        "title": "Paired computers"
+      },
       "actions": {
         "allowFullAccess": "Allow Full Access",
         "cancel": "Cancel",

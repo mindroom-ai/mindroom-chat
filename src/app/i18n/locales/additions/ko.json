@@ -1099,6 +1099,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "이 Mac은 이미 페어링된 컴퓨터에 추가됩니다. 기존 컴퓨터의 연결은 유지됩니다.",
+        "empty": "목록에 페어링된 컴퓨터가 없습니다.",
+        "forget": "목록에서 제거",
+        "forgetHint": "컴퓨터를 제거하면 이 에이전트의 페어링 목록에서만 삭제되며 해당 컴퓨터의 설정은 변경되지 않습니다.",
+        "name": "컴퓨터 이름",
+        "pairAnother": "다른 Mac 페어링",
+        "rename": "이름 변경",
+        "thisMac": "이 Mac",
+        "title": "페어링된 컴퓨터"
+      },
       "actions": {
         "allowFullAccess": "전체 접근 허용",
         "cancel": "취소",

@@ -1119,6 +1119,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Bu Mac, önceden eşleştirilmiş bilgisayarlara eklenir. Diğerlerinin bağlantısı kesilmez.",
+        "empty": "Listede eşleştirilmiş bilgisayar yok.",
+        "forget": "Unut",
+        "forgetHint": "Bir bilgisayarı unutmak, o bilgisayarın ayarlarını değiştirmeden onu bu ajanın eşleştirme listesinden kaldırır.",
+        "name": "Bilgisayar adı",
+        "pairAnother": "Başka bir Mac eşleştir",
+        "rename": "Yeniden adlandır",
+        "thisMac": "Bu Mac",
+        "title": "Eşleştirilmiş bilgisayarlar"
+      },
       "actions": {
         "allowFullAccess": "Tam Erişime İzin Ver",
         "cancel": "İptal",

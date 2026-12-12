@@ -196,6 +196,7 @@
         }
       },
       "device": {
+        "computer_name": "Studio Mac",
         "extension_peer": {
           "attached_tab_count": 0,
           "browser_name": null,
@@ -210,6 +211,7 @@
           "state": "running",
           "version": "1.2.3"
         },
+        "hostname": "studio.local",
         "permissions": {
           "accessibility": {
             "can_request": true,
@@ -222,7 +224,8 @@
             "recovery": "Grant Screen Recording in System Settings > Privacy & Security.",
             "state": "missing"
           }
-        }
+        },
+        "platform": "darwin"
       }
     },
     "pending_shell_approval": {

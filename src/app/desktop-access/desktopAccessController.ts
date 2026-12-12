@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
 import type { UiaRunner } from '../account/watch/connectWatch';
@@ -7,7 +7,11 @@ import {
   normalizeHomeserverUrl,
   tryDesktopAccountKey,
 } from '../lib/desktopAccountKey';
-import { scopeDesktopAccessSnapshot, selectAccountSnapshot } from '../lib/desktopAccessStatus';
+import {
+  desktopComputerLabel,
+  scopeDesktopAccessSnapshot,
+  selectAccountSnapshot,
+} from '../lib/desktopAccessStatus';
 import type {
   DesktopAccessBridge,
   DesktopAccessFinishSetupRequest,
@@ -24,16 +28,27 @@ import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import { ownedAgentNameBinding, requireOwnedAgent } from './agentOwnership';
 import {
+  agentSupportsMultipleComputers,
   confirmAgentPairing,
+  disconnectAgentComputer,
   disconnectAgentPairing,
+  listAgentPairedComputers,
+  renameAgentComputer,
   requestAgentSetupOffer,
 } from './desktopOlmTransport';
-import { sameHomeserver, type DesktopPairInvite } from './desktopPairingProtocol';
+import {
+  desktopPairingMetadata,
+  sameHomeserver,
+  type DesktopComputerTarget,
+  type DesktopComputersResult,
+  type DesktopPairInvite,
+} from './desktopPairingProtocol';
 import { mintDesktopLoginToken } from './mintDesktopLoginToken';
 
 const ACCESSIBILITY_POLL_MS = 1000;
-/** How long a disconnect waits for an agent that may be offline. */
-const DISCONNECT_TIMEOUT_MS = 8000;
+/** How long to wait for an agent that may be offline. */
+const MANAGEMENT_TIMEOUT_MS = 8000;
+const ROSTER_PROBE_TIMEOUT_MS = 3000;
 
 export type DesktopPairingStep =
   'requesting_offer' | 'signing_in' | 'pairing' | 'confirming' | 'finishing';
@@ -195,6 +210,44 @@ export const useDesktopAccessSnapshot = ({
   return { snapshot, deviceSnapshot, loading, error };
 };
 
+/** Null means no roster is available, including on older agents that do not reply. */
+export const useAgentPairedComputers = (
+  mx: MatrixClient,
+  agentUserId?: string,
+  agentName?: string
+) => {
+  const target = useMemo(() => ({ mx, agentUserId, agentName }), [mx, agentUserId, agentName]);
+  const [roster, setRoster] = useState<{
+    target: typeof target;
+    reply: Extract<DesktopComputersResult, { ok: true }>;
+  }>();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!target.agentUserId || !target.agentName) return undefined;
+    const query = new AbortController();
+    void listAgentPairedComputers(
+      target.mx,
+      target.agentUserId,
+      target.agentName,
+      query.signal,
+      MANAGEMENT_TIMEOUT_MS
+    )
+      .then((reply) => {
+        if (!query.signal.aborted) setRoster(reply.ok ? { target, reply } : undefined);
+      })
+      .catch(() => {
+        if (!query.signal.aborted) setRoster(undefined);
+      });
+    return () => query.abort();
+  }, [target, revision]);
+  const reply = roster?.target === target ? roster.reply : null;
+  return {
+    computers: reply?.computers ?? null,
+    canonicalAgentName: reply?.agent_name,
+    refreshRoster: () => setRevision((value) => value + 1),
+  };
+};
+
 /** The canonical slot key for the signed-in Matrix session, never for an offer or controller. */
 export const activeDesktopAccountKey = (mx: MatrixClient): string | null =>
   tryDesktopAccountKey(mx.getHomeserverUrl(), mx.getUserId());
@@ -219,6 +272,13 @@ export const requireOwnAccount = (mx: MatrixClient, homeserver: string, userId: 
  */
 export const beginHelperSetup = async (accountKey: string): Promise<void> =>
   unwrapDesktopResult(await requireDesktopAccess().beginSetup(accountKey));
+
+export const localComputerMetadata = (snapshot: DesktopAccessSnapshot) =>
+  desktopPairingMetadata({
+    label: desktopComputerLabel(snapshot),
+    hostname: snapshot.hostname,
+    platform: snapshot.platform,
+  });
 
 /**
  * Signs the helper in as this account unless it already is: silently with a one-time login token
@@ -378,7 +438,14 @@ export const pairAgentOnThisMac = async (
       const confirmed = await confirmAgentPairing(
         mx,
         controller,
-        { token: offer.code, verification, deviceId, deviceEd25519 },
+        {
+          token: offer.code,
+          verification,
+          deviceId,
+          deviceEd25519,
+          multiComputer: offer.multi_computer === true,
+          ...localComputerMetadata(paired.snapshot),
+        },
         signal
       );
       if (!confirmed.ok) throw new Error(confirmed.error);
@@ -396,14 +463,79 @@ export const disconnectAgentFromThisMac = async (
   mx: MatrixClient,
   controllerKey: string,
   agentUserId: string,
-  agentName: string
+  agentName: string,
+  knownTarget?: DesktopComputerTarget
 ): Promise<void> => {
-  unwrapDesktopResult(
-    await requireDesktopAccess().removeController(controllerKey, requireDesktopAccountKey(mx))
-  );
-  await disconnectAgentPairing(mx, agentUserId, agentName, undefined, DISCONNECT_TIMEOUT_MS).catch(
+  const access = requireDesktopAccess();
+  const accountKey = requireDesktopAccountKey(mx);
+  const before =
+    getSnapshotStore(desktopBridge()).getSnapshot().deviceSnapshot ??
+    (await access
+      .status()
+      .then(unwrapDesktopResult)
+      .catch(() => null));
+  const deviceId =
+    selectAccountSnapshot(before, accountKey)?.status.pairing.device_id ?? knownTarget?.device_id;
+  let target = knownTarget?.device_id === deviceId ? knownTarget : undefined;
+  unwrapDesktopResult(await access.removeController(controllerKey, accountKey));
+
+  const roster =
+    !target && (deviceId || !agentSupportsMultipleComputers(mx, agentUserId))
+      ? await listAgentPairedComputers(
+          mx,
+          agentUserId,
+          agentName,
+          undefined,
+          ROSTER_PROBE_TIMEOUT_MS
+        ).catch(() => null)
+      : null;
+  if (roster?.ok) target = roster.computers.find((computer) => computer.device_id === deviceId);
+  if (target) {
+    await forgetRemoteAgentComputer(mx, agentUserId, roster?.agent_name ?? agentName, target).catch(
+      () => undefined
+    );
+    return;
+  }
+  // A valid error response also proves the agent knows the roster protocol.
+  if (roster || knownTarget || agentSupportsMultipleComputers(mx, agentUserId)) return;
+  await disconnectAgentPairing(mx, agentUserId, agentName, undefined, MANAGEMENT_TIMEOUT_MS).catch(
     () => undefined
   );
+};
+
+/** Forgets exactly one remote pairing without changing the local helper. */
+export const forgetRemoteAgentComputer = async (
+  mx: MatrixClient,
+  agentUserId: string,
+  agentName: string,
+  target: DesktopComputerTarget
+): Promise<void> => {
+  const result = await disconnectAgentComputer(
+    mx,
+    agentUserId,
+    agentName,
+    target,
+    undefined,
+    MANAGEMENT_TIMEOUT_MS
+  );
+  if (!result.ok) throw new Error(result.error);
+};
+
+export const renameAgentComputerPairing = async (
+  mx: MatrixClient,
+  agentUserId: string,
+  agentName: string,
+  target: DesktopComputerTarget,
+  label: string | null
+): Promise<void> => {
+  const result = await renameAgentComputer(
+    mx,
+    agentUserId,
+    agentName,
+    target,
+    label?.trim() || null
+  );
+  if (!result.ok) throw new Error(result.error);
 };
 
 /** Updates the consent and limits of a controller in the active account's slot. */

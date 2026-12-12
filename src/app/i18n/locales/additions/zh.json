@@ -1099,6 +1099,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "配对这台 Mac 会将它添加到现有配对列表中。其他电脑将保持连接。",
+        "empty": "列表中没有已配对的电脑。",
+        "forget": "忘记",
+        "forgetHint": "忘记电脑会将它从此智能体的配对列表中移除，不会更改该电脑上的设置。",
+        "name": "电脑名称",
+        "pairAnother": "配对另一台 Mac",
+        "rename": "重命名",
+        "thisMac": "这台 Mac",
+        "title": "已配对的电脑"
+      },
       "actions": {
         "allowFullAccess": "允许完全访问",
         "cancel": "取消",

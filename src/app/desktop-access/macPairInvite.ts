@@ -3,6 +3,7 @@ import { useSetAtom, type createStore } from 'jotai';
 import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { UiaRunner } from '../account/watch/connectWatch';
+import { desktopComputerLabel } from '../lib/desktopAccessStatus';
 import type { DesktopAccessMode, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge, isDesktopAccessAvailable } from '../lib/nativeShell';
@@ -18,11 +19,14 @@ import {
 } from './desktopAccessHelpers';
 import { registerThisMacDevice } from './browserPairRelay';
 import {
+  activeDesktopAccountKey,
   beginHelperSetup,
   completeHelperPairing,
+  localComputerMetadata,
   pairHelperWithController,
   requireDesktopAccountKey,
   requireOwnAccount,
+  useDesktopAccessSnapshot,
   type DesktopAccessLimits,
 } from './desktopAccessController';
 import {
@@ -143,6 +147,7 @@ export const approveIncomingPairInvite = async (
           device_id: paired.deviceId,
           device_ed25519: paired.deviceEd25519,
           verification: paired.verification,
+          ...localComputerMetadata(paired.snapshot),
         };
         const { reply: confirmed } = await exchangeOverOlm(
           mx,
@@ -183,6 +188,16 @@ export const declineIncomingPairInvite = async (
 export function DesktopMacRelayFeature(): null {
   const mx = useMatrixClient();
   const setInvite = useSetAtom(incomingPairInviteAtom);
+  const accountKey = activeDesktopAccountKey(mx);
+  const { deviceSnapshot, loading } = useDesktopAccessSnapshot({
+    accountKey,
+    enabled: !!accountKey,
+  });
+  const label = desktopComputerLabel(deviceSnapshot)?.slice(0, 256);
+  useEffect(() => {
+    if (isDesktopAccessAvailable() && accountKey && !loading)
+      void registerThisMacDevice(mx, label).catch(() => undefined);
+  }, [mx, accountKey, loading, label]);
   useEffect(() => {
     const userId = mx.getUserId();
     if (!isDesktopAccessAvailable() || !userId) return undefined;
@@ -216,7 +231,6 @@ export function DesktopMacRelayFeature(): null {
       void receive(invite, encryptionInfo.senderCurve25519KeyBase64).catch(() => undefined);
     };
     mx.on(ClientEvent.ReceivedToDeviceMessage, onMessage);
-    void registerThisMacDevice(mx).catch(() => undefined);
     return () => {
       mounted = false;
       mx.removeListener(ClientEvent.ReceivedToDeviceMessage, onMessage);

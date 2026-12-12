@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { fullAccessControlState, type ScopedDesktopAccess } from '../lib/desktopAccessStatus';
@@ -296,6 +296,7 @@ export function DesktopAccessManage({
   justPaired,
   busyAction,
   error,
+  roster,
   onDisconnect,
   onEdit,
   onUpgrade,
@@ -309,9 +310,10 @@ export function DesktopAccessManage({
   progressText: string | null;
   onRetry?: () => void;
   justPaired: boolean;
-  busyAction: 'pair' | 'update' | 'disconnect' | null;
+  busyAction: 'pair' | 'update' | 'disconnect' | 'roster' | null;
   error: string | null;
-  onDisconnect: () => void;
+  roster?: ReactNode;
+  onDisconnect?: () => void;
   onEdit: () => void;
   onUpgrade: () => void;
   onClose: () => void;
@@ -383,11 +385,12 @@ export function DesktopAccessManage({
             upgrade={needsReconnectForFull ? 'reconnect' : 'switch'}
           />
         )}
+        {roster}
         <Progress message={progressText} />
         <Failure message={error} />
       </div>
       <div className={css.ModalFooter}>
-        {(!justPaired || restriction) && (
+        {onDisconnect && (!justPaired || restriction) && (
           <Action
             variant="Critical"
             fill="None"
@@ -437,6 +440,7 @@ export function DesktopAccessConsent({
   busy,
   progressText,
   error,
+  roster,
   onPair,
   onLimits,
   onClose,
@@ -445,6 +449,7 @@ export function DesktopAccessConsent({
   busy: boolean;
   progressText: string | null;
   error: string | null;
+  roster?: ReactNode;
   onPair: () => void;
   onLimits: () => void;
   onClose: () => void;
@@ -454,6 +459,17 @@ export function DesktopAccessConsent({
     <>
       <div className={css.ModalBody}>
         <FullAccessDisclosure agent={agent} />
+        {roster && (
+          <>
+            <Text size="T300" priority="300">
+              {dt(
+                'featureUi.desktopAccess.computers.addNote',
+                'Pairing this Mac adds it alongside the computers already paired. They stay connected.'
+              )}
+            </Text>
+            {roster}
+          </>
+        )}
         <Progress message={progressText} />
         <Failure message={error} />
       </div>

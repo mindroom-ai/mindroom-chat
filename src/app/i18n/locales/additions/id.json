@@ -1099,6 +1099,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Mac ini akan ditambahkan ke komputer yang sudah dipasangkan. Komputer tersebut tetap terhubung.",
+        "empty": "Tidak ada komputer yang dipasangkan dalam daftar.",
+        "forget": "Lupakan",
+        "forgetHint": "Melupakan komputer menghapusnya dari daftar pasangan agen ini tanpa mengubah pengaturan pada komputer tersebut.",
+        "name": "Nama komputer",
+        "pairAnother": "Pasangkan Mac lain",
+        "rename": "Ubah nama",
+        "thisMac": "Mac ini",
+        "title": "Komputer yang dipasangkan"
+      },
       "actions": {
         "allowFullAccess": "Izinkan Akses Penuh",
         "cancel": "Batal",

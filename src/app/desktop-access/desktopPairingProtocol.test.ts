@@ -14,8 +14,14 @@ import {
   controllerKeyOf,
   createPairingNonce,
   derivePairInviteSas,
+  parseDesktopComputersRequest,
+  parseDesktopComputersResult,
+  parseDesktopDeviceUpdateConfirmed,
+  parseDesktopDeviceUpdateRequest,
   parseDesktopDisconnectConfirmed,
+  parseDesktopDisconnectConfirmedV2,
   parseDesktopDisconnectRequest,
+  parseDesktopDisconnectRequestV2,
   parseDesktopPairInvite,
   parseDesktopPairInviteConfirmed,
   parseDesktopPairInviteResult,
@@ -137,6 +143,7 @@ describe('Phase 1 backend Olm event parsers', () => {
       user_id: '@bas:mindroom.chat',
       code: 'pair-token-xyz',
       cloudflare_access: false,
+      multi_computer: false,
       error: null,
     });
 
@@ -172,6 +179,7 @@ describe('Phase 1 backend Olm event parsers', () => {
       user_id: null,
       code: null,
       cloudflare_access: false,
+      multi_computer: false,
       error: 'Desktop tool is disabled for this agent.',
     });
 
@@ -419,5 +427,122 @@ describe('Browser-to-Mac relay and mac_devices parsers', () => {
       error: 'Confirmation rejected.',
     });
     expect(parseDesktopPairInviteConfirmed({ v: 1, nonce: VALID_NONCE, ok: false })).toBeNull();
+  });
+});
+
+describe('multi-computer pairing wire formats', () => {
+  const request = { v: 1, nonce: VALID_NONCE, agent_name: 'general' };
+  const target = { device_id: 'HELPER_DEV', pairing_ref: 'generation-1' };
+  const computer = {
+    ...target,
+    device_user_id: '@bas:mindroom.chat',
+    paired_at_ms: 0,
+    updated_at_ms: 1234,
+    label: null,
+    hostname: 'Studio.local',
+    platform: 'darwin',
+  };
+  const success = { ...request, ok: true, error: null };
+  const failure = {
+    ...request,
+    ok: false,
+    error: 'Computer not found',
+    code: 'computer_not_found',
+  };
+
+  it('checks the optional capability on offers and the optional metadata on successful confirms and relays', () => {
+    const offer = {
+      ...request,
+      eligible: true,
+      homeserver: 'https://mindroom.chat',
+      user_id: computer.device_user_id,
+      code: 'code',
+    };
+    expect(parseDesktopSetupOffer({ ...offer, multi_computer: true })?.multi_computer).toBe(true);
+    expect(parseDesktopSetupOffer({ ...offer, multi_computer: 'true' })).toBeNull();
+    expect(parseDesktopSetupOffer({ ...offer, multi_computer: undefined })).toBeNull();
+
+    const claimed = {
+      v: 1,
+      nonce: VALID_NONCE,
+      device_id: computer.device_id,
+      device_ed25519: 'helper-key',
+      verification: 'ABCD',
+    };
+    const metadata = { label: '  Studio  ', hostname: 'Studio.local', platform: 'darwin' };
+    const confirm = { ...claimed, token: 'code', multi_computer: true, ...metadata };
+    const inviteResult = { ...claimed, ok: true, error: null, ...metadata };
+    expect(parseDesktopPairingConfirm(confirm)).toEqual({ ...confirm, label: 'Studio' });
+    expect(parseDesktopPairInviteResult(inviteResult)).toEqual({
+      ...inviteResult,
+      label: 'Studio',
+    });
+    expect(parseDesktopPairingConfirm({ ...confirm, multi_computer: 1 })).toBeNull();
+    for (const label of [' ', 'x'.repeat(129), 'Line\nbreak', null, 123]) {
+      expect(parseDesktopPairingConfirm({ ...confirm, label })).toBeNull();
+      expect(parseDesktopPairInviteResult({ ...inviteResult, label })).toBeNull();
+    }
+  });
+
+  it('parses complete public roster rows, stripping unrecognized fields', () => {
+    expect(parseDesktopComputersRequest(request)).toEqual(request);
+    expect(parseDesktopComputersRequest({ ...request, v: 2 })).toBeNull();
+    const second = { ...computer, device_id: 'OTHER', pairing_ref: 'generation-2' };
+    const reply = { ...success, multi_computer: true, computers: [computer, second] };
+    expect(
+      parseDesktopComputersResult({
+        ...reply,
+        computers: [{ ...computer, extra: 'ignored' }, second],
+      })
+    ).toEqual(reply);
+    expect(parseDesktopComputersResult({ ...reply, computers: [] })).toEqual({
+      ...reply,
+      computers: [],
+    });
+    expect(parseDesktopComputersResult(failure)).toEqual(failure);
+    expect(parseDesktopComputersResult({ ...reply, multi_computer: false })).toBeNull();
+    const { error: _error, ...backendReply } = reply;
+    expect(parseDesktopComputersResult(backendReply)).toEqual(reply);
+    expect(parseDesktopComputersResult({ ...reply, error: 'Unexpected error' })).toBeNull();
+  });
+
+  it.each([
+    { pairing_ref: '' },
+    { device_id: '' },
+    { device_user_id: ' ' },
+    { paired_at_ms: -1 },
+    { paired_at_ms: 1235 },
+    { updated_at_ms: Infinity },
+    { updated_at_ms: NaN },
+    { hostname: undefined },
+    { platform: 1 },
+  ])('rejects the entire roster if any row is invalid: %o', (patch) => {
+    expect(
+      parseDesktopComputersResult({
+        ...success,
+        multi_computer: true,
+        computers: [computer, { ...computer, ...patch }],
+      })
+    ).toBeNull();
+  });
+
+  it('requires both target fields and exact versions for mutations, with explicit null to clear a label', () => {
+    const disconnect = { ...request, ...target, v: 2 };
+    const update = { ...request, ...target, label: null };
+    expect(parseDesktopDisconnectRequestV2(disconnect)).toEqual(disconnect);
+    expect(parseDesktopDisconnectRequestV2({ ...disconnect, v: 1 })).toBeNull();
+    expect(parseDesktopDisconnectRequestV2({ ...disconnect, pairing_ref: undefined })).toBeNull();
+    expect(parseDesktopDeviceUpdateRequest(update)).toEqual(update);
+    expect(parseDesktopDeviceUpdateRequest({ ...update, label: '  Studio ' })).toEqual({
+      ...update,
+      label: 'Studio',
+    });
+    expect(parseDesktopDeviceUpdateRequest({ ...update, v: 2 })).toBeNull();
+    expect(parseDesktopDeviceUpdateRequest({ ...update, label: undefined })).toBeNull();
+    expect(parseDesktopDeviceUpdateRequest({ ...update, label: '' })).toBeNull();
+    expect(parseDesktopDisconnectConfirmedV2({ ...success, v: 2 })).toEqual({ ...success, v: 2 });
+    expect(parseDesktopDisconnectConfirmedV2(success)).toBeNull();
+    expect(parseDesktopDeviceUpdateConfirmed(failure)).toEqual(failure);
+    expect(parseDesktopDeviceUpdateConfirmed({ ...failure, code: false })).toBeNull();
   });
 });

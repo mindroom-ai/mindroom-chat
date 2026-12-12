@@ -1,10 +1,14 @@
 import { normalizeHomeserverUrl } from './desktopAccountKey';
 import type {
   DesktopAccessAccountSnapshot,
+  DesktopAccessComputerInfo,
   DesktopAccessHelperStatus,
   DesktopAccessSnapshot,
   DesktopShellApprovalRequest,
 } from './desktopBridge';
+
+export const desktopComputerLabel = (info: DesktopAccessComputerInfo | null): string | undefined =>
+  info?.computer_name?.trim() || info?.hostname?.trim() || undefined;
 
 export const selectAccountSnapshot = (
   snapshot: DesktopAccessSnapshot | null,

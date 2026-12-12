@@ -604,6 +604,8 @@ describe('desktopAccess', () => {
       expect(onStatusChange.mock.calls[0]?.[0]).toMatchObject({
         helperRunning: false,
         helperError: 'MindRoom Desktop Helper exited unexpectedly.',
+        hostname: os.hostname(),
+        platform: 'darwin',
         accounts: {},
       });
       if (saved) {

@@ -1139,6 +1139,17 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Este Mac será adicionado aos computadores já emparelhados. Eles permanecerão conectados.",
+        "empty": "Não há computadores emparelhados na lista.",
+        "forget": "Esquecer",
+        "forgetHint": "Esquecer um computador remove-o da lista de emparelhamento deste agente sem alterar as configurações desse computador.",
+        "name": "Nome do computador",
+        "pairAnother": "Emparelhar outro Mac",
+        "rename": "Renomear",
+        "thisMac": "Este Mac",
+        "title": "Computadores emparelhados"
+      },
       "actions": {
         "allowFullAccess": "Permitir acesso total",
         "cancel": "Cancelar",

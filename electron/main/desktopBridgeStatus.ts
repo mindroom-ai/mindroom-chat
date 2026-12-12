@@ -192,6 +192,9 @@ const normalizeDevice = (raw: Record<string, unknown>): DesktopAccessDeviceStatu
   const accessibility = parsePermissionState(perms?.accessibility);
   const screenRecording = parsePermissionState(perms?.screen_recording);
   return {
+    hostname: asString(raw.hostname).trim() || undefined,
+    computer_name: asString(raw.computer_name).trim() || undefined,
+    platform: asString(raw.platform).trim() || undefined,
     helper: { state: asString(helper?.state, 'running'), version: asString(helper?.version) },
     permissions: {
       accessibility,
