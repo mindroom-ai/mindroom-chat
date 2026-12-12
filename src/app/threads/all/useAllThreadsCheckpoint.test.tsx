@@ -16,6 +16,7 @@ import { Activity, useLayoutEffect } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
@@ -1281,7 +1282,7 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
       <Provider store={store}>
         <MemoryRouter>
           <QueryClientProvider client={new QueryClient()}>
-            <MatrixClientProvider value={mx}><Results /></MatrixClientProvider>
+            <ClientConfigProvider value={{}}><MatrixClientProvider value={mx}><Results /></MatrixClientProvider></ClientConfigProvider>
           </QueryClientProvider>
         </MemoryRouter>
       </Provider>
