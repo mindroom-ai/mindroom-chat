@@ -232,7 +232,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     { enabled: !paused }
   );
 
-  const invalidateCheckpoint = checkpoint.onListed;
+  const invalidateCheckpoint = checkpoint.refresh;
   useEffect(() => {
     void waitingSignalsVersion;
     if (!paused) invalidateCheckpoint?.();

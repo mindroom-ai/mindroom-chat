@@ -41,7 +41,7 @@ export const useJoinedRoomThreadLists = (
   enabled = true,
   mode: 'foreground' | 'background' | 'all-threads' = 'foreground',
   priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS,
-  onListed?: () => void
+  onListed?: (room: Room) => void
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
@@ -95,7 +95,7 @@ export const useJoinedRoomThreadLists = (
           page.signal,
           breadthFirst ? { resume: true } : undefined
         );
-        if (!visit.signal.aborted && roomThreadListIsListed(room)) onListed?.();
+        if (!visit.signal.aborted && roomThreadListIsListed(room)) onListed?.(room);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.

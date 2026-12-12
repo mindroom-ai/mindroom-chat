@@ -492,22 +492,28 @@ it('refreshes sender labels and capture only in the room whose members loaded', 
   expect(capture.mock.calls.map(([room]) => room.roomId)).toEqual([ORCHARD]);
   expect(entry(GARDEN)).toBe(garden);
   await waitFor(async () => {
-    expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0])
-      .toHaveProperty('presentation.senderName', 'Garden Writer');
+    expect(
+      (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0]
+    ).toHaveProperty('presentation.senderName', 'Garden Writer');
   });
 });
 
 it('keeps a projection when handoff recaptures the same serialized evidence', async () => {
-  const { page, entry, roomById } = setup();
+  const { page, entry, invalidate, roomById } = setup();
   const room = roomById.get(ORCHARD)!;
   const live = liveBench(room);
   await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
     checkpointModel.checkpointFact(room, live, false),
   ]);
+  await save(GARDEN, 'Garden gate');
   const { rerender } = render(page(false, [live]));
-  await screen.findByText('Orchard bench');
+  await screen.findByText('Orchard bench,Garden gate');
   const first = entry(ORCHARD);
   rerender(page(false, [live]));
+  expect(entry(ORCHARD)).toBe(first);
+  const garden = entry(GARDEN);
+  act(() => invalidate(GARDEN));
+  expect(entry(GARDEN)).not.toBe(garden);
   expect(entry(ORCHARD)).toBe(first);
 });
 
@@ -557,11 +563,11 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
     event.setUnsigned(bundle(4));
     await room.addLiveEvents([event, title, survivor], { addToState: false, fromCache: true });
     expect(room.getThread('$root')?.listedThreadSummary).toBeUndefined();
-    const { rerender, unmount } = render(page(false, [liveEntry(room)]));
+    const { unmount } = render(page(false, [liveEntry(room)]));
     expect((await screen.findByText('Planters')).dataset.badge).toBe('4');
     await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$root']));
     room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(1) }]);
-    rerender(page(false, [liveEntry(room)]));
+    act(() => invalidate(ORCHARD));
     expect(screen.getByText('Planters').dataset.badge).toBe('1');
     await waitFor(async () =>
       expect(

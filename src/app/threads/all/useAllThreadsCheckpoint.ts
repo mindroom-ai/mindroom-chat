@@ -29,6 +29,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
+import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
@@ -65,24 +66,36 @@ const NO_PRIORITY: readonly string[] = [];
 type Observation = {
   live: CrossRoomThreadIndexEntry;
   summary: IThreadBundledRelationship | undefined;
-  memberVersion: number;
+  membersLoaded: boolean;
 };
 const matchesObservation = (
   saved: Observation | undefined,
-  live: CrossRoomThreadIndexEntry | undefined,
+  live: CrossRoomThreadIndexEntry,
   summary: Observation['summary'],
-  memberVersion: number
-) =>
-  !!saved &&
-  saved.live === live &&
-  saved.summary === summary &&
-  saved.memberVersion === memberVersion;
+  membersLoaded: boolean
+) => saved?.live === live && saved.summary === summary && saved.membersLoaded === membersLoaded;
 
 type Projection = {
   live?: CrossRoomThreadIndexEntry;
   restored?: AllThreadsLocalEvents;
+  summary: Observation['summary'];
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
 };
+type RoomProjections = { membersLoaded: boolean; rows: WeakMap<AllThreadsFact, Projection> };
+
+// Checkpoint facts are JSON-shaped. Object key order and omitted optional fields carry no evidence.
+const sameFactValue = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((value: unknown, i) => sameFactValue(value, b[i]));
+  return (
+    isRecord(a) &&
+    isRecord(b) &&
+    Object.keys(a).every((key) => sameFactValue(a[key], b[key])) &&
+    Object.keys(b).every((key) => b[key] === undefined || Object.hasOwn(a, key))
+  );
+};
+
 const createCheckpointVisit = (sessionId: string | undefined) => ({
   sessionId,
   dirty: new Set<string>(),
@@ -142,7 +155,7 @@ export function useAllThreadsCheckpoint({
   // A cold active visit restores position first; a passive pane can always show current data.
   const ready = paused || !needsRead || !!visit.placement;
   const userId = mx.getSafeUserId();
-  const current = useLatestRef({ paused, indexed, roomById, live, memberVersion, userId });
+  const current = useLatestRef({ paused, indexed, roomById, live, userId });
   const subscribe = useCallback(
     (notify: () => void) =>
       sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
@@ -217,11 +230,19 @@ export function useAllThreadsCheckpoint({
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
   const projections = useMemo(() => {
-    void [invalidation, memberVersion, revision, roomById, roomsVersion];
-    return new WeakMap<AllThreadsFact, Projection>();
-  }, [invalidation, memberVersion, revision, roomById, roomsVersion]);
+    void [invalidation, revision, roomById, roomsVersion];
+    return new WeakMap<Room, RoomProjections>();
+  }, [invalidation, revision, roomById, roomsVersion]);
+  const currentProjections = useLatestRef(projections);
+  const onListed = useCallback(
+    (room: Room) => {
+      if (currentProjections.current.delete(room)) refreshWindow();
+    },
+    [currentProjections]
+  );
   const merged = useMemo(() => {
-    void windowVersion;
+    // The aggregate member notification wakes the merge; only that room's SDK state expires rows.
+    void [memberVersion, windowVersion];
     if (!ready) return { entries: [] };
     if (!sessionId) return { entries: live };
     const entries = new Map(live.map((entry) => [entry.key, entry]));
@@ -238,19 +259,33 @@ export function useAllThreadsCheckpoint({
         nextExpiryTs ?? Infinity,
         roomActiveRuns(room).nextExpiryTs ?? Infinity
       );
+      const membersLoaded = room.membersLoaded();
+      let bucket = projections.get(room);
+      if (!bucket || bucket.membersLoaded !== membersLoaded) {
+        bucket = { membersLoaded, rows: new WeakMap() };
+        projections.set(room, bucket);
+      }
+      const cachedRows = bucket.rows;
       let read: ReturnType<typeof createCheckpointRoomReader> | undefined;
       rows.forEach(({ fact, local }, id) => {
         const key = getCrossRoomThreadIndexKey(roomId, id);
         const live = entries.get(key);
-        let cached = projections.get(fact);
-        if (!cached || cached.live !== live || cached.restored !== local) {
+        const summary = room.getThread(id)?.listedThreadSummary;
+        let cached = cachedRows.get(fact);
+        if (
+          !cached ||
+          cached.live !== live ||
+          cached.restored !== local ||
+          cached.summary !== summary
+        ) {
           read ??= createCheckpointRoomReader(room, userId, statusMap);
           cached = {
             live,
             restored: local,
+            summary,
             result: read(fact, live, local, visit.captured.get(fact)?.summary),
           };
-          projections.set(fact, cached);
+          cachedRows.set(fact, cached);
         }
         const { entry, local: hydrated, removed: gone } = cached.result;
         if (entry) entries.set(key, entry);
@@ -260,7 +295,7 @@ export function useAllThreadsCheckpoint({
       });
     });
     return { entries: [...entries.values()], roots, removed, workflowDeadline };
-  }, [live, ready, projections, roomById, sessionId, userId, visit, windowVersion]);
+  }, [live, memberVersion, ready, projections, roomById, sessionId, userId, visit, windowVersion]);
 
   useWorkflowDeadline(refresh, paused ? undefined : merged.workflowDeadline);
 
@@ -342,7 +377,7 @@ export function useAllThreadsCheckpoint({
       if (ids) drop(ids.roomId, ids.threadRootId);
     });
     // A new live observation triggers capture; save the facts selected by its projection.
-    const { live, memberVersion, userId } = current.current;
+    const { live, userId } = current.current;
     const now = Date.now();
     for (const entry of live) {
       const snapshot = visit.rooms.get(entry.roomId);
@@ -353,10 +388,12 @@ export function useAllThreadsCheckpoint({
       const row = rows.get(id);
       const previous = row && visit.captured.get(row.fact);
       const summary = room.getThread(id)?.listedThreadSummary;
-      if (matchesObservation(previous, entry, summary, memberVersion)) continue;
-      const projection = row && projections.get(row.fact)?.result;
+      const bucket = projections.get(room);
+      const membersLoaded = bucket?.membersLoaded ?? room.membersLoaded();
+      if (matchesObservation(previous, entry, summary, membersLoaded)) continue;
+      const projection = row && bucket?.rows.get(row.fact)?.result;
       const local = projection?.local;
-      const fact = checkpointFact(
+      let fact = checkpointFact(
         room,
         entry,
         indexed.has(entry.key) || row?.fact.indexed === true,
@@ -384,13 +421,16 @@ export function useAllThreadsCheckpoint({
         fact.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
       if (allThreadsFactReferences(fact, (id) => isKnownRedactedEventId(room, id))) continue;
       // A displaced event cannot come back as a waiting pointer or a detached preview.
-      const retained = row?.local;
-      if (retained && projection?.evidence?.superseded) {
-        retained.reply = local?.reply;
-        retained.waiting = local?.waiting;
-      }
-      rows.set(id, { fact, local: retained });
-      visit.captured.set(fact, { live: entry, summary, memberVersion });
+      let retained = row?.local;
+      if (
+        retained &&
+        projection?.evidence?.superseded &&
+        (retained.reply !== local?.reply || retained.waiting !== local?.waiting)
+      )
+        retained = { ...retained, reply: local?.reply, waiting: local?.waiting };
+      if (row && sameFactValue(row.fact, fact)) fact = row.fact;
+      if (!row || fact !== row.fact || retained !== row.local) rows.set(id, { fact, local: retained });
+      visit.captured.set(fact, { live: entry, summary, membersLoaded });
       visit.dirty.add(room.roomId);
     }
     const rooms = [...visit.rooms.values()];
@@ -435,7 +475,8 @@ export function useAllThreadsCheckpoint({
     coldPosition: visit.placement?.coldPosition ?? false,
     restored: !!visit.placement,
     roots: merged.roots,
-    onListed: sessionId ? refresh : undefined,
+    onListed: sessionId ? onListed : undefined,
+    refresh: sessionId ? refresh : undefined,
     onViewport: sessionId && ready ? onViewport : undefined,
   };
 }
