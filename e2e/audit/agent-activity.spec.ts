@@ -251,9 +251,25 @@ test('hides the bell entry on a 404 but shows the fallback at the direct address
     status: 404,
     json: { detail: 'Not Found' },
   }));
+  const probeResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.origin === apiUrl &&
+      url.pathname === auditPath &&
+      url.searchParams.get('limit') === '1' &&
+      response.request().method() === 'GET' &&
+      response.status() === 404
+    );
+  });
   await bell(page).click();
   await expect(activity(page)).toBeVisible();
-  await expect.poll(() => hits.probes.length).toBe(1);
+  const response = await probeResponse;
+  await response.finished();
+  expect(hits.probes).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(activity(page)).toBeHidden();
+  await bell(page).click();
+  await expect(activity(page)).toBeVisible();
   await expect(agentActions(page)).toHaveCount(0);
   expect(hits.list).toHaveLength(0);
 
