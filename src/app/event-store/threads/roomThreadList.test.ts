@@ -431,6 +431,23 @@ describe('loadRoomThreads', () => {
     expect(room.client.paginateEventTimeline).toHaveBeenCalledTimes(2);
   });
 
+  it('continues a breadth-first load from the existing server cursor without fetching page one again', async () => {
+    setServerSideListSupport(true);
+    const first = new AbortController();
+    const liveTimeline = { getPaginationToken: vi.fn(() => 'page-2') };
+    const paginateEventTimeline = vi.fn(async () => false);
+    const room = {
+      client: { supportsThreads: vi.fn(() => true), paginateEventTimeline },
+      fetchRoomThreads: vi.fn(async () => undefined),
+      threadsTimelineSets: [{ getLiveTimeline: () => liveTimeline }],
+    };
+    await loadRoomThreads(room as never, () => first.abort(), first.signal);
+    expect(paginateEventTimeline).not.toHaveBeenCalled();
+    await loadRoomThreads(room as never, undefined, undefined, { resume: true });
+    expect(room.fetchRoomThreads).toHaveBeenCalledOnce();
+    expect(paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(liveTimeline, { backwards: true });
+  });
+
   it('starts a fresh load before the previous success is observable to callers', async () => {
     setServerSideListSupport(true);
     let releaseFetch: (() => void) | undefined;

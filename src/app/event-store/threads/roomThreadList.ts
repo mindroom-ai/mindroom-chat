@@ -321,7 +321,8 @@ export const hasCompleteServerThreadList = (room: Room) =>
 const loadRoomThreadsOnce = async (
   room: Room,
   load: RoomThreadListLoad,
-  retry: ThreadListRetry
+  retry: ThreadListRetry,
+  resume: boolean
 ): Promise<void> => {
   const shouldContinue = () => load.consumers.size > 0;
   try {
@@ -330,7 +331,7 @@ const loadRoomThreadsOnce = async (
     if (!shouldContinue() || signal?.aborted) return;
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
-    while (!listedRooms.has(room)) {
+    while (!resume || !listedRooms.has(room)) {
       try {
         await room.fetchRoomThreads();
         break;
@@ -390,7 +391,8 @@ const loadRoomThreadsOnce = async (
 export const loadRoomThreads = (
   room: Room,
   onProgress?: () => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  { resume = false }: { resume?: boolean } = {}
 ): Promise<void> => {
   if (signal?.aborted) return Promise.resolve();
 
@@ -400,7 +402,7 @@ export const loadRoomThreads = (
     const retry = createThreadListRetry(room, () => consumers.size > 0);
     const activeLoad: RoomThreadListLoad = {
       consumers,
-      promise: Promise.resolve().then(() => loadRoomThreadsOnce(room, activeLoad, retry)),
+      promise: Promise.resolve().then(() => loadRoomThreadsOnce(room, activeLoad, retry, resume)),
       wake: retry.wake,
       paging: false,
       updates: new Set(),
