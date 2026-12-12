@@ -97,7 +97,7 @@ const createCheckpointVisit = (engine: SyncEngine | undefined) => ({
   captured: new WeakMap<AllThreadsFact, Observation>(),
   ...createCheckpointWindow(),
   placement: undefined as { priority: readonly string[]; coldPosition: boolean } | undefined,
-  locationLease: engine
+  locationLease: engine?.isStarted()
     ? captureCacheStoreWriteLease(engine.sessionId, ALL_THREADS_LOCATION_ROOM)
     : undefined,
 });
@@ -163,8 +163,14 @@ export function useAllThreadsCheckpoint({
 
   // Cold placement and warm filter changes share one cancellable cache read.
   useEffect(() => {
-    const { locationLease } = visit;
-    if (!sessionId || paused || !locationLease || !isCacheStoreWriteLeaseCurrent(locationLease))
+    const { engine, locationLease } = visit;
+    if (
+      !sessionId ||
+      paused ||
+      !engine?.isStarted() ||
+      !locationLease ||
+      !isCacheStoreWriteLeaseCurrent(locationLease)
+    )
       return undefined;
     const reading = new Map(
       [...roomById].filter(([id, room]) => visit.rooms.get(id)?.room !== room)
@@ -178,7 +184,7 @@ export function useAllThreadsCheckpoint({
         ? await loadAllThreadsCheckpoint(sessionId, [...reading.keys()])
         : undefined;
       const { facts, location } = savedCatalogue ?? {};
-      if (signal.aborted) return;
+      if (signal.aborted || !engine.isStarted()) return;
       const saved = scrollMemory.get(scopeKey);
       const warmPosition = saved?.anchors.length && !location?.columns;
       const window = visit.placement
@@ -205,7 +211,7 @@ export function useAllThreadsCheckpoint({
     void restore()
       .catch(() => undefined)
       .then((result) => {
-        if (signal.aborted) return;
+        if (signal.aborted || !engine.isStarted()) return;
         const restored = isCacheStoreWriteLeaseCurrent(locationLease) ? result : undefined;
         for (const lease of leases) {
           const { roomId } = lease;
@@ -361,7 +367,7 @@ export function useAllThreadsCheckpoint({
     visit.rooms.forEach(({ room }, id) => {
       if (roomById.get(id) !== room) visit.rooms.delete(id);
     });
-    if (!sessionId || paused || !ready) return;
+    if (!sessionId || paused || !ready || !visit.engine?.isStarted()) return;
     if (visit.locationLease && !isCacheStoreWriteLeaseCurrent(visit.locationLease)) {
       // A same-engine clear leaves revoked room leases for the usual replacement below.
       visit.locationLease = captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM);

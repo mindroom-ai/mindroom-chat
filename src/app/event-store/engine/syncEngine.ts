@@ -505,6 +505,7 @@ export const createSyncEngine = ({
     sessionId,
     start,
     stop,
+    isStarted: () => started,
     isLiveMode: () => liveMode,
     persist: effectivePersist,
     scheduler: effectiveScheduler,

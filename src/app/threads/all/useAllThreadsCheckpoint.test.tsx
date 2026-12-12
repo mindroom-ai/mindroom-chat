@@ -78,7 +78,11 @@ vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
 vi.mock('../../event-store/engine/engineContext', async () => {
   const { createEnginePersistFacade } =
     await import('../../event-store/engine/enginePersistFacade');
-  const engine = { sessionId: SESSION, persist: createEnginePersistFacade({ sessionId: SESSION }) };
+  const engine = {
+    sessionId: SESSION,
+    isStarted: () => true,
+    persist: createEnginePersistFacade({ sessionId: SESSION }),
+  };
   return { useOptionalSyncEngine: () => engine };
 });
 const SESSION = vi.hoisted(() => 'orchard-snapshot');

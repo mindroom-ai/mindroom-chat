@@ -281,7 +281,7 @@ export const reportCheckpointViewport = async (
   snapshot: ScrollAnchorSnapshot,
   departing?: boolean
 ) => {
-  if (!snapshot.anchors.length && !snapshot.columns) return false;
+  if (!engine.isStarted() || (!snapshot.anchors.length && !snapshot.columns)) return false;
   const location = checkpointLocation(snapshot);
   const previous = visit.viewport;
   if (JSON.stringify(previous) !== JSON.stringify(location)) {
