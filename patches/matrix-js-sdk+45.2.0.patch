@@ -1131,7 +1131,7 @@ index 6516d05..9127bb8 100644
      // Without the events themselves, we can't find their thread or
      // timeline, or guess based on timestamp, so we just don't know.
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.d.ts b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.d.ts
-index f75db56b7..331d8d100 100644
+index f75db56b7..16c482065 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.d.ts
 @@ -11,6 +11,8 @@ interface IOpts {
@@ -1153,7 +1153,7 @@ index f75db56b7..331d8d100 100644
      private filter?;
      /**
       * Construct a set of EventTimeline objects, typically on behalf of a given
-@@ -150,6 +153,11 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
+@@ -150,6 +153,12 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
       * @returns live timeline
       */
      getLiveTimeline(): EventTimeline;
@@ -1162,10 +1162,11 @@ index f75db56b7..331d8d100 100644
 +    isDetachedContextTimeline(timeline: EventTimeline): boolean;
 +    /** Unindex a speculative event so its authoritative live copy can be added normally. */
 +    detachFromContextTimeline(eventId: string): boolean;
++    private linkTimelines;
      /**
       * Set the live timeline for this room.
       *
-@@ -162,6 +170,11 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
+@@ -162,6 +171,11 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
       * @returns timeline
       */
      eventIdToTimeline(eventId: string): EventTimeline | undefined;
@@ -1177,7 +1178,7 @@ index f75db56b7..331d8d100 100644
      /**
       * Track a new event as if it were in the same timeline as an old event,
       * replacing it.
-@@ -218,12 +231,13 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
+@@ -218,12 +232,13 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
       *    add events to.
       *
       * @param paginationToken -   token for the next batch of events
@@ -1192,7 +1193,7 @@ index f75db56b7..331d8d100 100644
      /**
       * Add an event to the end of this live timeline.
       *
-@@ -293,6 +307,15 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
+@@ -293,6 +308,15 @@ export declare class EventTimelineSet extends TypedEventEmitter<EmittedEvents, E
       * in this room.
       */
      removeEvent(eventId: string): MatrixEvent | null;
@@ -1209,7 +1210,7 @@ index f75db56b7..331d8d100 100644
       * Determine where two events appear in the timeline relative to one another
       *
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
-index 47f49ab..dc87d25 100644
+index 47f49ab..8debfdf 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
 @@ -20,6 +20,7 @@ import { logger } from "../logger.js";
@@ -1289,7 +1290,7 @@ index 47f49ab..dc87d25 100644
      this.filter = opts.filter;
      this.relations = this.room?.relations ?? new RelationsContainer(room?.client ?? client);
    }
-@@ -139,6 +184,51 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -139,6 +184,62 @@ export class EventTimelineSet extends TypedEventEmitter {
      return this.liveTimeline;
    }
  
@@ -1327,21 +1328,32 @@ index 47f49ab..dc87d25 100644
 +      this.timelines = this.timelines.filter(timeline => timeline !== existing);
 +      this.contextTimelines.delete(existing);
 +    } else if (this.liveTimeline.getEvents().length === 0 && !this.liveTimeline.getNeighbouringTimeline(EventTimeline.BACKWARDS)) {
-+      const backToken = this.liveTimeline.getPaginationToken(EventTimeline.BACKWARDS);
-+      existing.setNeighbouringTimeline(this.liveTimeline, EventTimeline.FORWARDS);
-+      this.liveTimeline.setNeighbouringTimeline(existing, EventTimeline.BACKWARDS);
-+      this.contextTimelines.delete(existing);
-+      if (backToken !== null && existing.getPaginationToken(EventTimeline.BACKWARDS) === null && !existing.getNeighbouringTimeline(EventTimeline.BACKWARDS) && existing.hasUnanchoredBackwardPaginationToken()) {
-+        existing.setPaginationToken(backToken, EventTimeline.BACKWARDS, true);
-+      }
++      this.linkTimelines(existing, this.liveTimeline);
 +    }
 +    return true;
++  }
++
++  linkTimelines(older, newer) {
++    // Linking clears the newer segment's backward cursor.
++    const newerBackToken = newer.getPaginationToken(EventTimeline.BACKWARDS);
++    older.setNeighbouringTimeline(newer, EventTimeline.FORWARDS);
++    newer.setNeighbouringTimeline(older, EventTimeline.BACKWARDS);
++    if (!this.isTimelineInLiveChain(newer)) return;
++
++    let backEdge = older;
++    for (let segment = older; segment; segment = segment.getNeighbouringTimeline(EventTimeline.BACKWARDS)) {
++      this.contextTimelines.delete(segment);
++      backEdge = segment;
++    }
++    if (newerBackToken !== null && backEdge.getPaginationToken(EventTimeline.BACKWARDS) === null && backEdge.hasUnanchoredBackwardPaginationToken()) {
++      backEdge.setPaginationToken(newerBackToken, EventTimeline.BACKWARDS, true);
++    }
 +  }
 +
    /**
     * Set the live timeline for this room.
     *
-@@ -146,6 +236,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -146,6 +247,7 @@ export class EventTimelineSet extends TypedEventEmitter {
     */
    setLiveTimeline(timeline) {
      this.liveTimeline = timeline;
@@ -1349,7 +1361,7 @@ index 47f49ab..dc87d25 100644
    }
  
    /**
-@@ -157,6 +248,14 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -157,6 +259,14 @@ export class EventTimelineSet extends TypedEventEmitter {
      return this._eventIdToTimeline.get(eventId);
    }
  
@@ -1364,7 +1376,7 @@ index 47f49ab..dc87d25 100644
    /**
     * Track a new event as if it were in the same timeline as an old event,
     * replacing it.
-@@ -195,10 +294,11 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -195,10 +305,11 @@ export class EventTimelineSet extends TypedEventEmitter {
      // if timeline support is disabled, forget about the old timelines
      const resetAllTimelines = !this.timelineSupport || !forwardPaginationToken;
      const oldTimeline = this.liveTimeline;
@@ -1378,7 +1390,7 @@ index 47f49ab..dc87d25 100644
      } else {
        this.timelines.push(newTimeline);
      }
-@@ -260,6 +360,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -260,6 +371,7 @@ export class EventTimelineSet extends TypedEventEmitter {
      }
      const timeline = new EventTimeline(this);
      this.timelines.push(timeline);
@@ -1386,7 +1398,7 @@ index 47f49ab..dc87d25 100644
      return timeline;
    }
  
-@@ -278,6 +379,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -278,6 +390,7 @@ export class EventTimelineSet extends TypedEventEmitter {
     *    add events to.
     *
     * @param paginationToken -   token for the next batch of events
@@ -1394,7 +1406,7 @@ index 47f49ab..dc87d25 100644
     *
     * @remarks
     * Fires {@link RoomEvent.Timeline}
-@@ -287,13 +389,18 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -287,13 +400,18 @@ export class EventTimelineSet extends TypedEventEmitter {
      if (!timeline) {
        throw new Error("'timeline' not specified for EventTimelineSet.addEventsToTimeline");
      }
@@ -1414,7 +1426,7 @@ index 47f49ab..dc87d25 100644
        }
      }
      const direction = toStartOfTimeline ? EventTimeline.BACKWARDS : EventTimeline.FORWARDS;
-@@ -370,9 +477,19 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -370,9 +488,19 @@ export class EventTimelineSet extends TypedEventEmitter {
  
      let didUpdate = false;
      let lastEventWasNew = false;
@@ -1434,7 +1446,7 @@ index 47f49ab..dc87d25 100644
        if (!existingTimeline) {
          // we don't know about this event yet. Just add it to the timeline.
          this.addEventToTimeline(event, timeline, {
-@@ -412,20 +529,19 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -412,42 +540,63 @@ export class EventTimelineSet extends TypedEventEmitter {
        // time to join the timelines.
        logger.info("Already have timeline for " + eventId + " - joining timeline " + timeline + " to " + existingTimeline);
  
@@ -1467,8 +1479,14 @@ index 47f49ab..dc87d25 100644
 +        logger.warn("Refusing to join timeline " + timeline + " to " + existingTimeline + " as that already has a neighbouring timeline");
          continue; // abort splicing - try next event
        }
-       timeline.setNeighbouringTimeline(existingTimeline, direction);
-@@ -434,20 +550,39 @@ export class EventTimelineSet extends TypedEventEmitter {
+-      timeline.setNeighbouringTimeline(existingTimeline, direction);
+-      existingTimeline.setNeighbouringTimeline(timeline, inverseDirection);
++      if (direction === EventTimeline.FORWARDS) {
++        this.linkTimelines(timeline, existingTimeline);
++      } else {
++        this.linkTimelines(existingTimeline, timeline);
++      }
+       timeline = existingTimeline;
        didUpdate = true;
      }
  
@@ -1511,7 +1529,7 @@ index 47f49ab..dc87d25 100644
    }
  
    /**
-@@ -469,7 +604,11 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -469,7 +618,11 @@ export class EventTimelineSet extends TypedEventEmitter {
          return;
        }
      }
@@ -1524,7 +1542,7 @@ index 47f49ab..dc87d25 100644
      if (timeline) {
        if (duplicateStrategy === DuplicateStrategy.Replace) {
          debuglog("EventTimelineSet.addLiveEvent: replacing duplicate event " + event.getId());
-@@ -492,6 +631,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -492,6 +645,7 @@ export class EventTimelineSet extends TypedEventEmitter {
        }
        return;
      }
@@ -1532,7 +1550,7 @@ index 47f49ab..dc87d25 100644
      this.addEventToTimeline(event, this.liveTimeline, {
        toStartOfTimeline: false,
        fromCache,
-@@ -527,6 +667,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -527,6 +681,7 @@ export class EventTimelineSet extends TypedEventEmitter {
                  "in timelineSet(threadId=${this.thread?.id})`);
      }
      const eventId = event.getId();
@@ -1540,7 +1558,7 @@ index 47f49ab..dc87d25 100644
      this.relations.aggregateParentEvent(event);
      this.relations.aggregateChildEvent(event, this);
  
-@@ -543,6 +684,13 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -543,6 +698,13 @@ export class EventTimelineSet extends TypedEventEmitter {
        logger.warn(`EventTimelineSet.addEventToTimeline: Ignoring ${eventDebugString} that does not belong ` + `in timeline=${timeline.toString()} timelineSet(threadId=${this.thread?.id})`);
        return;
      }
@@ -1554,7 +1572,7 @@ index 47f49ab..dc87d25 100644
      timeline.addEvent(event, {
        toStartOfTimeline,
        roomState,
-@@ -589,6 +737,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -589,6 +751,7 @@ export class EventTimelineSet extends TypedEventEmitter {
                  "in timelineSet(threadId=${this.thread?.id})`);
      }
      const eventId = event.getId();
@@ -1562,7 +1580,7 @@ index 47f49ab..dc87d25 100644
      this.relations.aggregateParentEvent(event);
      this.relations.aggregateChildEvent(event, this);
  
-@@ -606,6 +755,13 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -606,6 +769,13 @@ export class EventTimelineSet extends TypedEventEmitter {
        return;
      }
  
@@ -1576,7 +1594,7 @@ index 47f49ab..dc87d25 100644
      // Find the event that this event is related to - the "parent"
      const parentEventId = event.relationEventId;
      if (!parentEventId) {
-@@ -622,9 +778,9 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -622,9 +792,9 @@ export class EventTimelineSet extends TypedEventEmitter {
      const parentEvent = this.findEventById(parentEventId);
      const timelineEvents = timeline.getEvents();
  
@@ -1589,7 +1607,7 @@ index 47f49ab..dc87d25 100644
      let insertIndex = parentIndex;
      for (; insertIndex < timelineEvents.length; insertIndex++) {
        const nextEvent = timelineEvents[insertIndex];
-@@ -668,6 +824,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -668,6 +838,7 @@ export class EventTimelineSet extends TypedEventEmitter {
        this._eventIdToTimeline.delete(oldEventId);
        this._eventIdToTimeline.set(newEventId, existingTimeline);
      } else if (!this.filter || this.filter.filterRoomTimeline([localEvent]).length) {
@@ -1597,7 +1615,7 @@ index 47f49ab..dc87d25 100644
        this.addEventToTimeline(localEvent, this.liveTimeline, {
          toStartOfTimeline: false,
          addToState: false
-@@ -699,6 +856,20 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -699,6 +870,20 @@ export class EventTimelineSet extends TypedEventEmitter {
      return removed;
    }
  
@@ -1618,7 +1636,7 @@ index 47f49ab..dc87d25 100644
    /**
     * Determine where two events appear in the timeline relative to one another
     *
-@@ -752,23 +923,15 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -752,23 +937,15 @@ export class EventTimelineSet extends TypedEventEmitter {
      // linkedlist to see which comes first.
  
      // first work forwards from timeline1
@@ -7279,7 +7297,7 @@ index ada9c5c..4d65bb1 100644
      if (!leftEvent || !rightEvent) {
          // Without the events themselves, we can't find their thread or
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
-index 47291e4..4acd75e 100644
+index 47291e4..e6568df 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
 @@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
@@ -7381,7 +7399,7 @@ index 47291e4..4acd75e 100644
  
          this.filter = opts.filter;
  
-@@ -244,6 +296,63 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -244,6 +296,77 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          return this.liveTimeline;
      }
  
@@ -7426,26 +7444,40 @@ index 47291e4..4acd75e 100644
 +            this.liveTimeline.getEvents().length === 0 &&
 +            !this.liveTimeline.getNeighbouringTimeline(EventTimeline.BACKWARDS)
 +        ) {
-+            const backToken = this.liveTimeline.getPaginationToken(EventTimeline.BACKWARDS);
-+            existing.setNeighbouringTimeline(this.liveTimeline, EventTimeline.FORWARDS);
-+            this.liveTimeline.setNeighbouringTimeline(existing, EventTimeline.BACKWARDS);
-+            this.contextTimelines.delete(existing);
-+            if (
-+                backToken !== null &&
-+                existing.getPaginationToken(EventTimeline.BACKWARDS) === null &&
-+                !existing.getNeighbouringTimeline(EventTimeline.BACKWARDS) &&
-+                existing.hasUnanchoredBackwardPaginationToken()
-+            ) {
-+                existing.setPaginationToken(backToken, EventTimeline.BACKWARDS, true);
-+            }
++            this.linkTimelines(existing, this.liveTimeline);
 +        }
 +        return true;
++    }
++
++    private linkTimelines(older: EventTimeline, newer: EventTimeline): void {
++        // Linking clears the newer segment's backward cursor.
++        const newerBackToken = newer.getPaginationToken(EventTimeline.BACKWARDS);
++        older.setNeighbouringTimeline(newer, EventTimeline.FORWARDS);
++        newer.setNeighbouringTimeline(older, EventTimeline.BACKWARDS);
++        if (!this.isTimelineInLiveChain(newer)) return;
++
++        let backEdge = older;
++        for (
++            let segment: EventTimeline | null = older;
++            segment;
++            segment = segment.getNeighbouringTimeline(EventTimeline.BACKWARDS)
++        ) {
++            this.contextTimelines.delete(segment);
++            backEdge = segment;
++        }
++        if (
++            newerBackToken !== null &&
++            backEdge.getPaginationToken(EventTimeline.BACKWARDS) === null &&
++            backEdge.hasUnanchoredBackwardPaginationToken()
++        ) {
++            backEdge.setPaginationToken(newerBackToken, EventTimeline.BACKWARDS, true);
++        }
 +    }
 +
      /**
       * Set the live timeline for this room.
       *
-@@ -251,6 +360,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -251,6 +374,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
       */
      public setLiveTimeline(timeline: EventTimeline): void {
          this.liveTimeline = timeline;
@@ -7453,7 +7485,7 @@ index 47291e4..4acd75e 100644
      }
  
      /**
-@@ -262,6 +372,14 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -262,6 +386,14 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          return this._eventIdToTimeline.get(eventId);
      }
  
@@ -7468,7 +7500,7 @@ index 47291e4..4acd75e 100644
      /**
       * Track a new event as if it were in the same timeline as an old event,
       * replacing it.
-@@ -301,13 +419,12 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -301,13 +433,12 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          const resetAllTimelines = !this.timelineSupport || !forwardPaginationToken;
  
          const oldTimeline = this.liveTimeline;
@@ -7485,7 +7517,7 @@ index 47291e4..4acd75e 100644
          } else {
              this.timelines.push(newTimeline);
          }
-@@ -375,6 +492,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -375,6 +506,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
  
          const timeline = new EventTimeline(this);
          this.timelines.push(timeline);
@@ -7493,7 +7525,7 @@ index 47291e4..4acd75e 100644
          return timeline;
      }
  
-@@ -393,6 +511,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -393,6 +525,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
       *    add events to.
       *
       * @param paginationToken -   token for the next batch of events
@@ -7501,7 +7533,7 @@ index 47291e4..4acd75e 100644
       *
       * @remarks
       * Fires {@link RoomEvent.Timeline}
-@@ -404,11 +523,15 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -404,11 +537,15 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          addToState: boolean,
          timeline: EventTimeline,
          paginationToken?: string | null,
@@ -7518,7 +7550,7 @@ index 47291e4..4acd75e 100644
          if (!toStartOfTimeline && timeline == this.liveTimeline) {
              throw new Error(
                  "EventTimelineSet.addEventsToTimeline cannot be used for adding events to " +
-@@ -419,7 +542,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -419,7 +556,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          if (this.filter) {
              events = this.filter.filterRoomTimeline(events);
              if (!events.length) {
@@ -7527,7 +7559,7 @@ index 47291e4..4acd75e 100644
              }
          }
  
-@@ -497,11 +620,23 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -497,11 +634,23 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
  
          let didUpdate = false;
          let lastEventWasNew = false;
@@ -7551,7 +7583,7 @@ index 47291e4..4acd75e 100644
              if (!existingTimeline) {
                  // we don't know about this event yet. Just add it to the timeline.
                  this.addEventToTimeline(event, timeline, {
-@@ -546,32 +681,30 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -546,55 +695,74 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
                  "Already have timeline for " + eventId + " - joining timeline " + timeline + " to " + existingTimeline,
              );
  
@@ -7607,7 +7639,15 @@ index 47291e4..4acd75e 100644
                  continue; // abort splicing - try next event
              }
  
-@@ -582,19 +715,38 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+-            timeline.setNeighbouringTimeline(existingTimeline, direction);
+-            existingTimeline.setNeighbouringTimeline(timeline, inverseDirection);
+-
++            if (direction === EventTimeline.FORWARDS) {
++                this.linkTimelines(timeline, existingTimeline);
++            } else {
++                this.linkTimelines(existingTimeline, timeline);
++            }
+             timeline = existingTimeline;
              didUpdate = true;
          }
  
@@ -7649,7 +7689,7 @@ index 47291e4..4acd75e 100644
      }
  
      /**
-@@ -614,7 +766,17 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -614,7 +782,17 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              }
          }
  
@@ -7668,7 +7708,7 @@ index 47291e4..4acd75e 100644
          if (timeline) {
              if (duplicateStrategy === DuplicateStrategy.Replace) {
                  debuglog("EventTimelineSet.addLiveEvent: replacing duplicate event " + event.getId());
-@@ -638,6 +800,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -638,6 +816,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              return;
          }
  
@@ -7676,7 +7716,7 @@ index 47291e4..4acd75e 100644
          this.addEventToTimeline(event, this.liveTimeline, {
              toStartOfTimeline: false,
              fromCache,
-@@ -678,6 +841,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -678,6 +857,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          }
  
          const eventId = event.getId()!;
@@ -7684,7 +7724,7 @@ index 47291e4..4acd75e 100644
          this.relations.aggregateParentEvent(event);
          this.relations.aggregateChildEvent(event, this);
  
-@@ -698,6 +862,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -698,6 +878,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              return;
          }
  
@@ -7698,7 +7738,7 @@ index 47291e4..4acd75e 100644
          timeline.addEvent(event, {
              toStartOfTimeline,
              roomState,
-@@ -752,6 +923,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -752,6 +939,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          }
  
          const eventId = event.getId()!;
@@ -7706,7 +7746,7 @@ index 47291e4..4acd75e 100644
          this.relations.aggregateParentEvent(event);
          this.relations.aggregateChildEvent(event, this);
  
-@@ -772,6 +944,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -772,6 +960,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              return;
          }
  
@@ -7720,7 +7760,7 @@ index 47291e4..4acd75e 100644
          // Find the event that this event is related to - the "parent"
          const parentEventId = event.relationEventId;
          if (!parentEventId) {
-@@ -790,9 +969,9 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -790,9 +985,9 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
  
          const timelineEvents = timeline.getEvents();
  
@@ -7733,7 +7773,7 @@ index 47291e4..4acd75e 100644
          let insertIndex = parentIndex;
          for (; insertIndex < timelineEvents.length; insertIndex++) {
              const nextEvent = timelineEvents[insertIndex];
-@@ -837,6 +1016,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -837,6 +1032,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              this._eventIdToTimeline.delete(oldEventId);
              this._eventIdToTimeline.set(newEventId, existingTimeline);
          } else if (!this.filter || this.filter.filterRoomTimeline([localEvent]).length) {
@@ -7741,7 +7781,7 @@ index 47291e4..4acd75e 100644
              this.addEventToTimeline(localEvent, this.liveTimeline, {
                  toStartOfTimeline: false,
                  addToState: false,
-@@ -869,6 +1049,20 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -869,6 +1065,20 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          return removed;
      }
  
@@ -7762,7 +7802,7 @@ index 47291e4..4acd75e 100644
      /**
       * Determine where two events appear in the timeline relative to one another
       *
-@@ -926,23 +1120,15 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -926,23 +1136,15 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          // linkedlist to see which comes first.
  
          // first work forwards from timeline1
