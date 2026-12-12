@@ -116,7 +116,7 @@ it('does not fetch custom media when the narrow toolbar hides the quick reaction
   await act(async () => {
     renderer = create(
       <MessageToolbarQuickReactions rowRef={rowRef} imagePackRooms={[]} onReaction={vi.fn()} />,
-      { createNodeMock: ({ type }) => (type === 'div' ? strip : sentinel) }
+      { createNodeMock: ({ type }) => (type === 'div' ? strip : type === 'span' ? sentinel : null) }
     );
   });
 
