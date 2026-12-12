@@ -1,4 +1,4 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   captureAllThreadsWriteLease,
   isCacheStoreWriteLeaseCurrent,
@@ -6,6 +6,10 @@ import {
   scrubAllThreadsFact,
   type AllThreadsFact,
 } from '../../event-store/cache/eventRepository';
+import {
+  collectEmbeddedRelationEventIds,
+  stripRedactedRelationsFromRawEvent,
+} from '../../matrix/eventRevision';
 
 export type AllThreadsLocalEvents = {
   root?: MatrixEvent;
@@ -19,20 +23,34 @@ export const scrubAllThreadsLocalEvents = (
   removed: (id: string) => boolean
 ) => {
   if (!local) return undefined;
-  const kept = (event: MatrixEvent | undefined) =>
-    event &&
-    !event.isRedacted() &&
-    ![event.getId(), event.replacingEvent()?.getId()].some((id) => id && removed(id));
-  const root = kept(local.root) ? local.root : undefined;
-  const reply = kept(local.reply) ? local.reply : undefined;
-  const title = kept(local.title) ? local.title : undefined;
-  const waiting = local.waiting?.filter(kept);
-  return root === local.root && reply === local.reply && title === local.title &&
-    waiting?.length === local.waiting?.length
-    ? local
-    : root || reply || title || waiting?.length
-      ? { root, reply, title, waiting }
-      : undefined;
+  const scrub = (event?: MatrixEvent) => {
+    if (!event || event.isRedacted()) return undefined;
+    const edit = event.replacingEvent();
+    if (edit?.isRedacted() || [event.getId(), edit?.getId()].some((id) => id && removed(id)))
+      return undefined;
+    // Plaintext roots can carry another copy of the reply or title in their unsigned bundle.
+    // Work on a detached copy, and don't reconstruct encrypted events from decrypted data.
+    if (event.isEncrypted()) return event;
+    const ids = new Set([...collectEmbeddedRelationEventIds([event.event])].filter(removed));
+    const raw = stripRedactedRelationsFromRawEvent(event.event, ids);
+    if (raw === event.event) return event;
+    const copy = new MatrixEvent(raw);
+    if (edit) copy.makeReplaced(edit);
+    return copy;
+  };
+  const root = scrub(local.root);
+  const reply = scrub(local.reply);
+  const title = scrub(local.title);
+  const waiting = local.waiting?.flatMap((event) => scrub(event) ?? []);
+  if (
+    root === local.root &&
+    reply === local.reply &&
+    title === local.title &&
+    waiting?.length === local.waiting?.length &&
+    waiting?.every((event, i) => event === local.waiting?.[i]) !== false
+  )
+    return local;
+  return root || reply || title || waiting?.length ? { root, reply, title, waiting } : undefined;
 };
 
 /** One lease for the retained facts and their detached events, including while the view is parked. */

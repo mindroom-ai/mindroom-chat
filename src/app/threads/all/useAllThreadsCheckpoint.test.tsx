@@ -315,7 +315,17 @@ it.each(['visible', 'parked'] as const)(
 it('keeps a checkpoint-only thread after its preview reply is redacted before listing', async () => {
   const older = reply('$older', 200, 'Use the clay pot');
   const latest = reply('$latest', 300, 'Use the wooden planter');
-  await saveRoomEventsToCache(SESSION, ORCHARD, [root().event, older.event, latest.event]);
+  const event = root();
+  event.setUnsigned({
+    'm.relations': {
+      'm.thread': {
+        count: 2,
+        latest_event: latest.event,
+        'io.mindroom.latest_reply': latest.event,
+      },
+    },
+  });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, older.event, latest.event]);
   const row = fact('$root', 'Plant the lavender');
   await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
     {
@@ -357,6 +367,7 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   });
   expect(screen.getByText('Plant the lavender').dataset.badge).toBe('1');
   expect(screen.getByRole('status').dataset.preview).toBeUndefined();
+  expect(screen.getByRole('status').dataset.localRoots).toBe('1');
   expect(frames.length).toBeGreaterThan(0);
   expect(new Set(frames)).toEqual(new Set(['Plant the lavender']));
   unmount();

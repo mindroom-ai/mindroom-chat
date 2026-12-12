@@ -461,8 +461,9 @@ describe('thread reply counts', () => {
     f.server.pageSize = 3;
     await thread.initialize();
     expect(thread.length).toBe(49);
-    expect(thread.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward))
-      .toBe('older');
+    expect(
+      thread.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward)
+    ).toBe('older');
     expect(reconcileThreadReplyCount(thread, retained, listing)?.count).toBe(49);
   });
 

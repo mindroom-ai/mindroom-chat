@@ -274,7 +274,8 @@ export const scrubAllThreadsFact = (
   }
   if (gone(fact.ownReplyId)) delete next.ownReplyId;
   const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
-  if (gone(counted?.eventId) && fact.replyCount !== undefined) {
+  const countedGone = gone(counted?.eventId);
+  if (countedGone && fact.replyCount !== undefined) {
     next.confirmedCount = true;
     next.replyCount = Math.max(0, fact.replyCount - 1);
   }
@@ -282,22 +283,29 @@ export const scrubAllThreadsFact = (
     (replyChanged && fact.activity === fact.replyTs) ||
     (titleChanged && fact.activity === fact.titleTs) ||
     (rootChanged && fact.activity === fact.rootEdit?.ts) ||
-    (gone(counted?.eventId) && fact.activity === counted?.ts)
+    (countedGone && fact.activity === counted?.ts)
   )
     next.activity = Math.max(next.rootTs ?? 0, next.replyTs ?? 0, next.rootEdit?.ts ?? 0);
   if (fact.waitingIds) {
-    const waiting = fact.waitingIds.filter((id) => !gone(id) && !(replyChanged && id === fact.replyId));
+    const waiting = fact.waitingIds.filter(
+      (id) => !gone(id) && !(replyChanged && id === fact.replyId)
+    );
     if (waiting.length) next.waitingIds = waiting;
     else delete next.waitingIds;
   }
   if (fact.presentation) {
     const p = { ...fact.presentation };
     const source = p.replyParticipation?.eventId;
-    if (gone(source) || (replyChanged && source === fact.replyId) || (titleChanged && source === fact.titleId))
+    if (
+      gone(source) ||
+      (replyChanged && source === fact.replyId) ||
+      (titleChanged && source === fact.titleId)
+    )
       delete p.replyParticipation;
     if (rootChanged) {
       delete p.root;
-      p.involved = p.forUser = false;
+      p.involved = false;
+      p.forUser = false;
     }
     if (replyChanged) delete p.preview;
     if (replyGone) {
@@ -388,13 +396,14 @@ export const removeAllThreadsFactsForEvents = (
   get.onsuccess = () => {
     const row = get.result as CachedMetaRecord | undefined;
     if (row?.allThreads?.v !== 2 || !Array.isArray(row.allThreads.facts)) return;
-    const before = normalizeFacts(row.allThreads.facts, isEncryptedRoom(sessionId, roomId));
+    const encrypted = isEncryptedRoom(sessionId, roomId);
+    const before = normalizeFacts(row.allThreads.facts, encrypted);
     const facts = scrubFacts(before, ids);
     if (!facts.length) meta.delete(key);
     else if (facts.length !== before.length || facts.some((fact, i) => fact !== before[i]))
       meta.put({
         ...row,
-        allThreads: { v: 2, facts: isEncryptedRoom(sessionId, roomId) ? facts.map(pointerOnly) : facts },
+        allThreads: { v: 2, facts: encrypted ? facts.map(pointerOnly) : facts },
       });
   };
 };

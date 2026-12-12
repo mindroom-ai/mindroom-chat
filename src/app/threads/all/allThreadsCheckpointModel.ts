@@ -18,10 +18,7 @@ import {
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
 import { scrubAllThreadsLocalEvents, type AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
-import {
-  scrubAllThreadsFact,
-  type AllThreadsFact,
-} from '../../event-store/cache/eventRepository';
+import { scrubAllThreadsFact, type AllThreadsFact } from '../../event-store/cache/eventRepository';
 import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
@@ -254,6 +251,8 @@ export function checkpointFact(
   const hasReplies = exactCount !== 0;
   const title = p.summaryInfo;
   const reply = presentationReply(p);
+  // The SDK can still use a removed latest reply as the count's time boundary.
+  const countPoint = through && !isKnownRedactedEventId(room, through.eventId) ? through : true;
   const pointer: AllThreadsFact = {
     id,
     indexed,
@@ -262,10 +261,7 @@ export function checkpointFact(
     titleId: title?.eventId,
     titleTs: title?.eventTs,
     titleEditId: title?.replacingEventId,
-    // The SDK can still use a removed latest reply as the count's time boundary.
-    confirmedCount: exactCount !== undefined
-      ? through && !isKnownRedactedEventId(room, through.eventId) ? through : true
-      : undefined,
+    confirmedCount: exactCount !== undefined ? countPoint : undefined,
     replyCount: exactCount ?? status.replyCount,
     senderId: displayed.rootSenderId ?? cached?.senderId,
     rootTs: displayed.rootTs ?? cached?.rootTs,
@@ -352,16 +348,16 @@ export const createCheckpointRoomReader = (
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const mainReadTs = getMainTimelineReadTs(room, userId, receipts);
   const unthreadedReadTs = unthreadedReceiptReadTs(room, userId, room, receipts);
+  const gone = (id: string) => isKnownRedactedEventId(room, id);
   return (
     retainedFact: AllThreadsFact,
     live: CrossRoomThreadIndexEntry | undefined,
-    restored: AllThreadsLocalEvents | undefined,
+    detachedEvents: AllThreadsLocalEvents | undefined,
     previousSummary?: Thread['serverThreadSummary']
   ): CheckpointProjection => {
-    const gone = (id: string) => isKnownRedactedEventId(room, id);
     const fact = scrubAllThreadsFact(retainedFact, gone);
-    if (!fact || restored?.root?.isRedacted()) return { removed: true };
-    restored = scrubAllThreadsLocalEvents(restored, gone);
+    if (!fact || detachedEvents?.root?.isRedacted()) return { removed: true };
+    const restored = scrubAllThreadsLocalEvents(detachedEvents, gone);
     const id = fact.id;
     const thread = room.getThread(id);
     const evidence = replyEvidence(thread, live, fact, previousSummary);
@@ -377,11 +373,11 @@ export const createCheckpointRoomReader = (
     if (root?.isRedacted() || isNestedThreadReplyEvent(root)) return { removed: true };
     if (
       !live &&
-        (fact.indexed
-          ? fullyListed && !listed && !complete
-          : root &&
-            !isUnreadableYet(root) &&
-            !isZeroReplyStandaloneThreadRootEvent(root, undefined, room))
+      (fact.indexed
+        ? fullyListed && !listed && !complete
+        : root &&
+          !isUnreadableYet(root) &&
+          !isZeroReplyStandaloneThreadRootEvent(root, undefined, room))
     )
       return { entry: live, removed: true };
 
@@ -455,7 +451,8 @@ export const createCheckpointRoomReader = (
       saved?.title,
       localTitle && getThreadSummaryEventInfo(localTitle)
     );
-    const ownReply = encrypted && userId === room.myUserId && evidence.keepOwnReply && !!fact.ownReplyId;
+    const ownReply =
+      encrypted && userId === room.myUserId && evidence.keepOwnReply && !!fact.ownReplyId;
     const involved =
       (missingRoot && saved?.involved) ||
       (!!replyParticipation && !replyParticipation.agentId) ||

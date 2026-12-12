@@ -149,7 +149,10 @@ describe('All threads checkpoint', () => {
       replyId: '$reply',
       waitingIds: ['$waiting'],
       titleId: '$title',
-      presentation: { ...fact().presentation!, title: { summaryText: GATE, eventId: '$title', isManual: false } },
+      presentation: {
+        ...fact().presentation!,
+        title: { summaryText: GATE, eventId: '$title', isManual: false },
+      },
     };
     await save(ORCHARD, edited, fact('$bench', false), fact('$path', false));
     const stale = captureAllThreadsWriteLease(SESSION, ORCHARD);
@@ -167,7 +170,12 @@ describe('All threads checkpoint', () => {
     expect(await saveAllThreadsFacts(stale, [fact()])).toBe(false);
     await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench', '$title']);
     const [kept, path] = (await load(ORCHARD)).facts.get(ORCHARD) ?? [];
-    expect(kept).toMatchObject({ id: '$gate', replyCount: 2, replyId: '$reply', waitingIds: ['$waiting'] });
+    expect(kept).toMatchObject({
+      id: '$gate',
+      replyCount: 2,
+      replyId: '$reply',
+      waitingIds: ['$waiting'],
+    });
     expect(kept?.replyEdit).toBeUndefined();
     expect(kept?.titleId).toBeUndefined();
     expect(kept?.presentation?.title).toBeUndefined();
