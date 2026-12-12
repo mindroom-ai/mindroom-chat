@@ -22,6 +22,8 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
+import * as engineContext from '../../event-store/engine/engineContext';
+import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
@@ -1714,6 +1716,36 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   expect(screen.getByRole('status').textContent).toBe('empty');
   unmount();
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
+});
+
+it('restores checkpoint-only cards when the same client replaces its engine', async () => {
+  const { mx, page, roomById, frames } = setup();
+  const engine = createSyncEngine({ mx });
+  const replacement = createSyncEngine({ mx });
+  const useEngine = vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
+  const room = roomById.get(ORCHARD)!;
+  const lease = captureAllThreadsWriteLease(engine.sessionId, ORCHARD);
+  await saveAllThreadsFacts(lease, [fact('$older', 'Old orchard bench')]);
+  engine.start();
+  try {
+    const view = render(page(false));
+    await screen.findByText('Old orchard bench');
+    frames.length = 0;
+    const live = liveBench(room);
+    act(() => {
+      replacement.start();
+      useEngine.mockReturnValue(replacement);
+      view.rerender(page(false, [live]));
+    });
+    await screen.findByText('Orchard bench,Old orchard bench');
+    expect(frames).not.toContain('Orchard bench');
+    view.unmount();
+    const { facts } = await loadAllThreadsCheckpoint(engine.sessionId, [ORCHARD]);
+    expect(facts.get(ORCHARD)?.map(({ id }) => id).sort()).toEqual(['$bench', '$older']);
+  } finally {
+    engine.stop();
+    replacement.stop();
+  }
 });
 
 it.each(['clear room', 'leave and rejoin', 'clear session'] as const)(
