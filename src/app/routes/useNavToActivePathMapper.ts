@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { useSetAtom } from 'jotai';
-import { useLocation } from 'react-router-dom';
+import { matchPath, useLocation } from 'react-router-dom';
+import { getSpaceThreadsSearchParams } from './pathSearchParam';
+import { SPACE_THREADS_PATH } from './paths';
 import { useNavToActivePathAtom } from './useNavToActivePath';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 
@@ -22,6 +24,13 @@ export const useNavToActivePathMapper = (navId: string, preserveMobileContent = 
   useEffect(() => {
     const { hash, pathname, search } = location;
     if (preserveMobileContent && onPhone && isSectionRoot(pathname)) {
+      return;
+    }
+    // The outside-needs-you projection is not a destination to restore from the space rail.
+    if (
+      matchPath(SPACE_THREADS_PATH, pathname) &&
+      getSpaceThreadsSearchParams(new URLSearchParams(search)).needsYouOutside
+    ) {
       return;
     }
     setNavToActivePath({ type: 'PUT', navId, path: { pathname, search, hash } });
