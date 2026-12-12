@@ -159,14 +159,10 @@ export const runThreadOpenSdkBootstrap = async ({
     threadModel = room.getThread(threadId);
     if (!threadModel && relData?.chunk?.length) {
       const mappedEvents = mapBootstrapRelations(mx, relData.chunk);
+      const backwardToken = relData.next_batch ?? null;
       setSupplementalThreadEvents(threadId, mappedEvents);
-      persistThreadEventCache(
-        threadId,
-        mappedEvents,
-        room.findEventById(threadId),
-        relData.next_batch
-      );
-      reconcileThreadBackwardPagination(undefined, relData.next_batch, (hasMoreCachedBack) =>
+      persistThreadEventCache(threadId, mappedEvents, room.findEventById(threadId), backwardToken);
+      reconcileThreadBackwardPagination(undefined, backwardToken, (hasMoreCachedBack) =>
         onBootstrap({ kind: 'backward-availability', hasMoreCachedBack })
       );
       logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-relations-fallback', {

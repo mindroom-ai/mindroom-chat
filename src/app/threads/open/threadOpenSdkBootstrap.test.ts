@@ -6,6 +6,7 @@ import {
   makeRoom,
   makeTimeline,
 } from '../../timeline/test-utils/RoomTimeline.test.shared';
+import { reconcileThreadBackwardPagination } from '../../event-store/timeline/threadPaginationUtils';
 import { runThreadOpenSdkBootstrap } from './threadOpenSdkBootstrap';
 import { deferred } from './test-utils/deferred';
 
@@ -139,6 +140,65 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(events.map((event) => event.getId())).toEqual(['$reply', '$root']);
     expect(backward).toBe('older');
   });
+
+  it.each([
+    { nextBatch: undefined, expectedToken: null, expectedHasMore: false },
+    { nextBatch: 'older', expectedToken: 'older', expectedHasMore: true },
+  ])(
+    'reconciles backward availability and cache token in no-model relations fallback (next_batch=$nextBatch)',
+    async ({ nextBatch, expectedToken, expectedHasMore }) => {
+      const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
+      const reply = makeEvent('$reply', {
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+        threadRootId: '$root',
+        ts: 2,
+      });
+      const room = makeRoom({ liveEvents: [root], threads: [] });
+      const mx = {
+        getEventTimeline: vi.fn().mockResolvedValue(null),
+        fetchRelations: vi.fn().mockResolvedValue({ chunk: [reply.event], next_batch: nextBatch }),
+        getEventMapper: () => () => reply,
+      };
+      const actualPagination = await vi.importActual<
+        typeof import('../../event-store/timeline/threadPaginationUtils')
+      >('../../event-store/timeline/threadPaginationUtils');
+      vi.mocked(reconcileThreadBackwardPagination).mockImplementationOnce(
+        actualPagination.reconcileThreadBackwardPagination
+      );
+      // Simulate a partial cache with a backward cursor hydrated before bootstrap runs.
+      let hasMoreCachedBack = true;
+      const persistThreadEventCache = vi.fn();
+      const setSupplementalThreadEvents = vi.fn();
+      const onBootstrap = vi.fn((observation) => {
+        if (observation.kind === 'backward-availability') {
+          hasMoreCachedBack = observation.hasMoreCachedBack;
+        }
+      });
+
+      const result = await runThreadOpenSdkBootstrap(
+        makeOptions(mx, room, {
+          missingKnownReplies: () => true,
+          persistThreadEventCache,
+          setSupplementalThreadEvents,
+          onBootstrap,
+        })
+      );
+
+      expect(result).toBe(true);
+      expect(setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith('$root', [reply]);
+      expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+        '$root',
+        [reply],
+        root,
+        expectedToken
+      );
+      expect(onBootstrap).toHaveBeenCalledWith({
+        kind: 'backward-availability',
+        hasMoreCachedBack: expectedHasMore,
+      });
+      expect(hasMoreCachedBack).toBe(expectedHasMore);
+    }
+  );
 
   it.each(['context', 'missing-thread-relations', 'empty-thread-relations'])(
     'stops after cancellation during %s without mapping or publishing fetched events',

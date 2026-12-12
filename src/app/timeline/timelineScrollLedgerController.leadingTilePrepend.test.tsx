@@ -151,6 +151,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     rootHeight = ROW_HEIGHT,
     thread = false,
     latestAtTop = false,
+    initialBoundary = false,
+    suspendThreadHistoryAnchor = false,
     heightFor = () => ROW_HEIGHT,
     estimateHeightFor = (key, height) => height - (key === '$question' ? 18 : 0),
   }: {
@@ -160,6 +162,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     rootHeight?: number;
     thread?: boolean;
     latestAtTop?: boolean;
+    initialBoundary?: boolean;
+    suspendThreadHistoryAnchor?: boolean;
     heightFor?: (key: string) => number;
     estimateHeightFor?: (key: string, height: number) => number;
   }) => {
@@ -192,7 +196,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     let folded = new Set<string>();
     let closed = new Set<string>();
     let virtualizer: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
-    let boundary = false;
+    let boundary = initialBoundary;
     function Harness({ keys }: { keys: string[] }) {
       const getScrollElement = useCallback(() => scrollElement, []);
       const tileHeight = (key: string) => {
@@ -217,7 +221,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         latestAtTop,
         roomId: '!room:example.org',
         threadId: thread ? '$thread-root' : undefined,
-        pinThreadLeadingItem: thread && keys[0] === THREAD_LOAD_OLDER_KEY,
+        suspendThreadHistoryAnchor,
+        pinThreadLeadingItem: thread && (keys[0] === THREAD_LOAD_OLDER_KEY || boundary),
         anchorSkipLeading: latestAtTop
           ? 0
           : thread
@@ -538,6 +543,35 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       const before = view.getTileY(readingKey);
       await view.flushKeys(initialKeys, { boundary: false });
       expect(view.getTileY(readingKey)).toBe(before);
+    }
+  );
+
+  it.each([0, 2])(
+    'evicts the offscreen root cached size when the inline boundary ends under suspended anchoring (prepended=%i)',
+    async (prependedCount) => {
+      const replies = rangeKeys('$reply-', 25);
+      const initialKeys = ['$thread-root', ...replies];
+      const view = await mountTimeline({
+        initialKeys,
+        initialScrollTop: 2040,
+        initialBoundary: true,
+        suspendThreadHistoryAnchor: true,
+        rootHeight: 100,
+        thread: true,
+      });
+      const virtualizer = view.getVirtualizer();
+      expect(virtualizer.itemSizeCache.get('$thread-root')).toBe(100 + THREAD_LOAD_OLDER_PX);
+      expect(virtualizer.getTotalSize()).toBe(100 + THREAD_LOAD_OLDER_PX + 25 * ROW_HEIGHT);
+
+      const older = rangeKeys('$older-', prependedCount);
+      await view.flushKeys(['$thread-root', ...older, ...replies], { boundary: false });
+
+      expect(view.scrollElement.querySelector('[data-key="$thread-root"]')).toBeNull();
+      expect(virtualizer.itemSizeCache.has('$thread-root')).toBe(false);
+      expect(virtualizer.getTotalSize()).toBe(100 + (25 + prependedCount) * ROW_HEIGHT);
+      expect(Number.parseFloat(view.getTile('$reply-24').style.top)).toBe(
+        100 + (24 + prependedCount) * ROW_HEIGHT
+      );
     }
   );
 

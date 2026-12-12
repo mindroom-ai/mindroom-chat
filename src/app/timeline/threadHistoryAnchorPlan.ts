@@ -33,6 +33,19 @@ type HistoryAnchor = {
   baseOffset: number;
 };
 
+export const boundarySizeEvictions = (
+  before: RowKey | undefined,
+  after: RowKey | undefined,
+  cached: ReadonlyMap<RowKey, number>
+): Set<RowKey> | undefined => {
+  if (before === after) return undefined;
+  const staleKeys = new Set<RowKey>();
+  for (const key of [before, after]) {
+    if (key !== undefined && cached.has(key)) staleKeys.add(key);
+  }
+  return staleKeys.size ? staleKeys : undefined;
+};
+
 const foldSizeEvictions = (
   before: ThreadHistoryFolds,
   after: ThreadHistoryFolds,
@@ -47,11 +60,12 @@ const foldSizeEvictions = (
     if (!before.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
   for (const key of before.closedBreakKeys)
     if (!after.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
-  if (before.inlineBoundaryKey !== after.inlineBoundaryKey) {
-    for (const key of [before.inlineBoundaryKey, after.inlineBoundaryKey]) {
-      if (key !== undefined && cached.has(key)) staleKeys.add(key);
-    }
-  }
+  for (const key of boundarySizeEvictions(
+    before.inlineBoundaryKey,
+    after.inlineBoundaryKey,
+    cached
+  ) ?? [])
+    staleKeys.add(key);
   return staleKeys;
 };
 

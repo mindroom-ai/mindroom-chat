@@ -30,7 +30,11 @@ import {
   measureMountedRows,
 } from './batchedMeasurementRef';
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
-import { planThreadHistoryAnchor, type ThreadHistoryFolds } from './threadHistoryAnchorPlan';
+import {
+  boundarySizeEvictions,
+  planThreadHistoryAnchor,
+  type ThreadHistoryFolds,
+} from './threadHistoryAnchorPlan';
 import type { BottomFollowOwner } from './bottomFollowOwner';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
@@ -419,11 +423,13 @@ export const useTimelineScrollLedgerController = ({
     !suspendThreadHistoryAnchor &&
     !explicitToggle &&
     prev?.measurementsCache.length &&
-    (prev.options.getItemKey !== getItemKey ||
-      prev.options.count !== itemCount ||
-      boundaryChanged ||
+    (boundaryChanged ||
       before.foldedRowKeys !== foldedRowKeys ||
-      before.closedBreakKeys !== closedBreakKeys)
+      before.closedBreakKeys !== closedBreakKeys ||
+      prev.options.count !== itemCount ||
+      prev.measurementsCache.length !== itemCount ||
+      (prev.options.getItemKey !== getItemKey &&
+        prev.measurementsCache.some((item, index) => item.key !== getItemKey(index))))
   ) {
     const el = prev.scrollElement;
     const baseOffset = readUnseenLiveOffset(prev) ?? prev.scrollOffset ?? el?.scrollTop ?? 0;
@@ -444,7 +450,14 @@ export const useTimelineScrollLedgerController = ({
       prependAnchor: prependAnchorKeyRef.current,
     });
   }
-  const { staleKeys, survivingAnchor, replaceCoreAnchor, prependAnchorKey } = historyPlan ?? {};
+  // Evict a removed/added inline boundary tile's cached size even when history anchoring is
+  // suspended (e.g. open-at-latest unpinning the offscreen root once the final page lands).
+  const staleKeys =
+    historyPlan?.staleKeys ??
+    (threadId && !reflowRebuild && !resettingView && prev
+      ? boundarySizeEvictions(before.inlineBoundaryKey, inlineBoundaryKey, prev.itemSizeCache)
+      : undefined);
+  const { survivingAnchor, replaceCoreAnchor, prependAnchorKey } = historyPlan ?? {};
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
