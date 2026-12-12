@@ -244,7 +244,14 @@
     "textViewer": {
       "close": "閉じる"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML ドキュメント"
+    },
+    "htmlViewer": {
+      "reload": "再読み込み",
+      "escaped": "HTML プレビューがサンドボックスの外に出ようとしたため、停止しました。"
+    },
+    "attachmentViewer": {
       "viewMode": "表示モード",
       "rendered": "整形済み",
       "raw": "ソース",
@@ -1199,6 +1206,7 @@
         "statusRuntimeMissing": "ランタイムが見つかりません"
       },
       "consent": {
+        "sharedDisclosure": "この共有エージェントは外部の運用者が管理しています。その運用者を信頼できる場合にのみアクセスを許可してください。",
         "fullDisclosure": "{{agent}} は再起動後も含め、確認なしであなたの画面を表示し、すべてのアプリを操作し、macOS ユーザーとしてシェルコマンドを実行できます。メニューバーからいつでも停止できます。",
         "reconnectDescription": "この接続は以前のバージョンの MindRoom で設定されました。永続的なフルアクセスを再び有効にするには、{{agent}} に一度再接続してください。",
         "reconnectHeading": "フルアクセスには再接続が必要です",

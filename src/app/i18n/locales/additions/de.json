@@ -249,7 +249,14 @@
     "textViewer": {
       "close": "Schließen"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML-Dokument"
+    },
+    "htmlViewer": {
+      "reload": "Neu laden",
+      "escaped": "Die HTML-Vorschau hat versucht, ihre Sandbox zu verlassen, und wurde angehalten."
+    },
+    "attachmentViewer": {
       "viewMode": "Ansichtsmodus",
       "rendered": "Formatiert",
       "raw": "Quelltext",
@@ -1221,6 +1228,7 @@
         "statusRuntimeMissing": "Laufzeit fehlt"
       },
       "consent": {
+        "sharedDisclosure": "Dieser freigegebene Agent wird von einem externen Betreiber betrieben. Erlaube den Zugriff nur, wenn du dem Betreiber vertraust.",
         "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ohne Rückfrage ausführen, auch nach einem Neustart. Jederzeit über die Menüleiste stoppbar.",
         "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",
         "reconnectHeading": "Für Vollzugriff ist eine neue Verbindung nötig",

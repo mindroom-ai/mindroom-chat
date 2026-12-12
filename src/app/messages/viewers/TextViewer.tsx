@@ -25,6 +25,8 @@ type TextViewerProps = TextSource & {
   requestClose: () => void;
   subheader?: ReactNode;
   body?: ReactNode;
+  /** Disable the outer scrollbar for a body that supplies its own, such as an iframe. */
+  scrollable?: boolean;
   contentClassName?: string;
   viewportClassName?: string;
   viewportProps?: PageScrollViewportProps;
@@ -45,6 +47,7 @@ export const TextViewer = as<'div', TextViewerProps>(
       text,
       subheader,
       body,
+      scrollable = true,
       contentClassName,
       viewportClassName,
       viewportProps,
@@ -109,13 +112,22 @@ export const TextViewer = as<'div', TextViewerProps>(
           <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
         </Header>
         {subheader}
-        <PageScroll
-          className={classNames(css.TextViewerContent, contentClassName)}
-          viewportClassName={viewportClassName}
-          viewportProps={viewportProps}
-        >
-          {content}
-        </PageScroll>
+        {scrollable ? (
+          <PageScroll
+            className={classNames(css.TextViewerContent, contentClassName)}
+            viewportClassName={viewportClassName}
+            viewportProps={viewportProps}
+          >
+            {content}
+          </PageScroll>
+        ) : (
+          <div
+            className={classNames(css.TextViewerFixedContent, contentClassName, viewportClassName)}
+            {...viewportProps}
+          >
+            {content}
+          </div>
+        )}
       </Box>
     );
   }

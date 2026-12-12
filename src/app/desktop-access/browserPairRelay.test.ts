@@ -537,16 +537,28 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     expect(mac.listenerCount()).toBe(0);
   });
 
-  it.each(['local retry', 'blocked', 'partial browser verification', 'hosted custom ID'] as const)(
-    'completes a browser-to-Mac invite with %s',
+  const browserToMacPairingVerificationModes = [
+    'local retry',
+    'blocked',
+    'partial browser verification',
+    'hosted custom ID',
+    'unmanaged custom server',
+    'shared agent',
+    'shared grant missing at receipt',
+    'shared grant missing at approval',
+  ] as const;
+  it.each(browserToMacPairingVerificationModes)(
+    'verifies eligibility separately on the Mac before pairing with %s',
     async (mode) => {
       const hostedAgent = mode === 'hosted custom ID';
+      const shared = mode.startsWith('shared ');
       const blocked = mode === 'blocked';
       const partial = mode === 'partial browser verification';
       const exhausted = mode === 'local retry';
-      const version = exhausted ? 1 : 2;
+      const unmanaged = mode === 'unmanaged custom server';
+      const version = exhausted || unmanaged ? 1 : shared ? 3 : 2;
       const agentName = hostedAgent ? 'studio' : 'general';
-      const server = version === 2 ? 'matrix.example.org' : 'mindroom.chat';
+      const server = exhausted || shared ? 'mindroom.chat' : 'matrix.example.org';
       const homeserver = `https://${server}`;
       const onServer = (device: DeviceSpec): DeviceSpec => ({
         ...device,
@@ -580,6 +592,16 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const ownedAgents = {
         owned_agents: [{ user_id: agentDevice.userId, agent_name: agentName }],
       };
+      const grants = { connections: [], desktop_pairing_grants: [agentDevice.userId] };
+      let connectionsMissingOnMac = unmanaged;
+      const sharedMissingAtReceipt = mode === 'shared grant missing at receipt';
+      const macProbeCount = shared
+        ? sharedMissingAtReceipt
+          ? 2
+          : 1
+        : hostedAgent || unmanaged
+          ? 2
+          : 3;
       const verifyOnMac = vi.fn<NonNullable<DesktopBridge['provisioningRequest']>>(
         async ({ url }) => {
           if (url.endsWith('/owned-agents')) {
@@ -590,23 +612,29 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
                 : { status: 404, text: '' },
             };
           }
+          if (connectionsMissingOnMac) return { ok: true, value: { status: 405, text: '' } };
           const payload = url.endsWith('/check-agents')
             ? { owned_usernames: ['mindroom_general'] }
-            : { connections: [{ namespace: '' }] };
+            : shared && !sharedMissingAtReceipt
+              ? grants
+              : { connections: [{ namespace: '' }] };
           return { ok: true, value: { status: 200, text: JSON.stringify(payload) } };
         }
       );
-      if (version === 2) {
+      if (!exhausted) {
         provision.mockImplementation(async (url) => {
           if (blocked) throw new TypeError('CORS blocked');
           const path = String(url);
           if (path.endsWith('/owned-agents')) {
             if (partial) throw new TypeError('CORS blocked');
-            return Response.json(ownedAgents);
+            return shared || unmanaged
+              ? new Response(null, { status: 404 })
+              : Response.json(ownedAgents);
           }
+          if (unmanaged) return new Response(null, { status: 405 });
           return path.endsWith('/check-agents')
             ? Response.json({ owned_usernames: ['mindroom_general'] })
-            : Response.json({ connections: [{ namespace: '' }] });
+            : Response.json(shared ? grants : { connections: [{ namespace: '' }] });
         });
       }
       const store = createStore();
@@ -617,8 +645,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         if (message.type === DESKTOP_SETUP_REQUEST_EVENT) {
           expect(message.content.agent_name).toBe(agentName);
           // The browser's probe has already completed. The receiving Mac uses its separate IPC transport.
-          if (version === 2)
-            bridgeState.current = { ...macBridge, provisioningRequest: verifyOnMac };
+          if (!exhausted) bridgeState.current = { ...macBridge, provisioningRequest: verifyOnMac };
           browser.emitToDevice({
             message: {
               type: DESKTOP_SETUP_OFFER_EVENT,
@@ -661,29 +688,45 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       });
 
       const { unmount } = renderMacRelay(mac.mx, store);
-      if (version === 2) bridgeState.current = undefined;
+      if (!exhausted) bridgeState.current = undefined;
 
       const states: RelayPairState[] = [];
       const relayPromise = relayPairToMac(
         browser.mx,
         { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
         agentDevice.userId,
-        hostedAgent ? 'z.alice.studio' : agentName,
+        hostedAgent ? 'z.alice.studio' : shared ? 'other_name' : agentName,
         (state) => states.push(state)
       );
+      const relayFailure = vi.fn<(error: unknown) => void>();
+      void relayPromise.catch(relayFailure);
+
+      if (sharedMissingAtReceipt) {
+        await waitFor(() =>
+          expect(relayFailure).toHaveBeenCalledWith(
+            expect.objectContaining({ message: expect.stringMatching(/does not belong/) })
+          )
+        );
+        expect(verifyOnMac).toHaveBeenCalledTimes(macProbeCount);
+        expect(store.get(incomingPairInviteAtom)).toBeNull();
+        expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
+        unmount();
+        return;
+      }
 
       // Wait for Mac to receive the verified invite.
       await waitFor(() => {
         expect(store.get(incomingPairInviteAtom)).not.toBeNull();
       });
       const incoming = store.get(incomingPairInviteAtom)!;
-      expect(incoming.invite).toMatchObject({ v: version, agent_name: agentName });
-      if (version === 2) {
-        expect(provision).toHaveBeenCalledTimes(partial ? 3 : 2);
+      expect(incoming.invite.agent_name).toBe(agentName);
+      if (shared) expect(incoming.shared).toBe(true);
+      if (!exhausted) {
+        expect(provision).toHaveBeenCalledTimes(shared ? 1 : partial ? 3 : 2);
         expect(verifyOnMac).toHaveBeenCalledWith(
           expect.objectContaining({ url: `${homeserver}/v1/local-mindroom/connections` })
         );
-        expect(verifyOnMac).toHaveBeenCalledTimes(hostedAgent ? 2 : 3);
+        expect(verifyOnMac).toHaveBeenCalledTimes(macProbeCount);
       }
       const awaiting = states.find((s) => s.phase === 'awaiting_mac');
       expect(awaiting).toBeDefined();
@@ -691,6 +734,32 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         expect(incoming.invite.sas_code).toBe(awaiting.sasCode);
       }
 
+      expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
+      if (mode === 'shared grant missing at approval') {
+        connectionsMissingOnMac = true;
+        await Promise.all([
+          expect(
+            approveIncomingPairInvite(
+              mac.mx,
+              incoming,
+              directRunUia,
+              'full',
+              undefined,
+              undefined,
+              store
+            )
+          ).rejects.toMatchObject({ status: 405 }),
+          expect(relayPromise).rejects.toThrow(/405/),
+        ]);
+        expect(verifyOnMac).toHaveBeenCalledTimes(2);
+        expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
+        expect(desktopAccess.pair).not.toHaveBeenCalled();
+        expect(store.get(incomingPairInviteAtom)).toBeNull();
+        unmount();
+        return;
+      }
+
+      expect(incoming.invite.v).toBe(version);
       // Approve on the Mac while Browser awaits pair_invite_result.v1 and sends pair_invite_confirmed.v1.
       const [relayResult, macSnapshot] = await Promise.all([
         relayPromise,
@@ -710,7 +779,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         deviceEd25519: 'ed-helper',
       });
       expect(macSnapshot).toBeDefined();
-      if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(hostedAgent ? 4 : 6);
+      if (!exhausted) expect(verifyOnMac).toHaveBeenCalledTimes(2 * macProbeCount);
       const accountKey = desktopAccountKey(homeserver, macDevice.userId);
       expect(desktopAccess.beginSetup).toHaveBeenCalledExactlyOnceWith(accountKey);
       expect(desktopAccess.status).toHaveBeenCalledExactlyOnceWith('reconnect');
@@ -1234,6 +1303,23 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         { device_id: MAC_DEVICE.deviceId, label: 'Mac', updated_at: 1 },
         AGENT_USER,
         'general'
+      )
+    ).rejects.toThrow(/does not belong/);
+    expect(browser.mx.sendToDevice).not.toHaveBeenCalled();
+  });
+
+  it('refuses to send a previously shown shared agent after eligibility changes to exempt', async () => {
+    const device = { ...BROWSER_DEVICE, userId: '@alice:mindroom.chat' };
+    const browser = createRelayNetwork([device]).makeNode(device, 'https://mindroom.chat');
+    await expect(
+      relayPairToMac(
+        browser.mx,
+        { device_id: MAC_DEVICE.deviceId, label: 'Mac', updated_at: 1 },
+        '@mindroom_general:mindroom.chat',
+        'general',
+        undefined,
+        undefined,
+        true
       )
     ).rejects.toThrow(/does not belong/);
     expect(browser.mx.sendToDevice).not.toHaveBeenCalled();

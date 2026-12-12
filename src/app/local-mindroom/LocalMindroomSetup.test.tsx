@@ -69,10 +69,14 @@ afterEach(() => {
 });
 
 it.each([
-  { state: 'no connections', list: [] },
-  { state: 'only revoked connections', list: [revoked] },
-])('offers Local MindRoom settings to a synced empty account with $state', async ({ list }) => {
-  connections.mockResolvedValue({ connections: list });
+  { state: 'no connections', response: { connections: [] } },
+  { state: 'only revoked connections', response: { connections: [revoked] } },
+  {
+    state: 'a desktop pairing grant but no connections',
+    response: { connections: [], desktop_pairing_grants: ['@mindroom_lark:example.org'] },
+  },
+])('offers Local MindRoom settings to a synced empty account with $state', async ({ response }) => {
+  connections.mockResolvedValue(response);
   const { store } = await showWelcome();
   expect(screen.getByText(TEXT)).toBeTruthy();
   expect(connections).toHaveBeenCalledExactlyOnceWith(

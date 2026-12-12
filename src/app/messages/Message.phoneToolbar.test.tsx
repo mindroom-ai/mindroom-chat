@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ClientEvent } from 'matrix-js-sdk';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
@@ -121,6 +121,27 @@ const row = (): HTMLElement => {
 
 const toolbarShown = (): boolean =>
   row().querySelector('button[aria-label="Reply"], button[aria-label="Add Reaction"]') !== null;
+
+const mockPointerFocus = (element: HTMLElement) => {
+  // jsdom does not distinguish a tap's focus from the keyboard's.
+  const matches = element.matches.bind(element);
+  vi.spyOn(element, 'matches').mockImplementation(
+    (selector) => selector !== ':focus-visible' && matches(selector)
+  );
+};
+
+const mountWithControl = async () => {
+  const { text } = await mountMessage(
+    false,
+    undefined,
+    <button type="button">
+      <span>Reaction chip</span>
+    </button>
+  );
+  const message = row();
+  mockPointerFocus(message);
+  return { text, message, control: screen.getByText('Reaction chip') };
+};
 
 /**
  * A press on `target` with `pointerType`, as a browser sends it: a pointerdown, the focus the
@@ -370,14 +391,80 @@ describe('Message toolbar on a phone', () => {
     expect(toolbarShown()).toBe(true);
   });
 
-  it('keeps the toolbar for a tap on one of its buttons', async () => {
-    const text = await renderMessage();
-    await press(text, 'touch', row());
+  it('releases WebKit row focus from a nested control so a tap on text still toggles the toolbar', async () => {
+    const { text, message, control } = await mountWithControl();
+    // Release focus after its event has bubbled, not during focus capture.
+    await press(control, 'touch', message, () => expect(document.activeElement).toBe(message));
+    expect(toolbarShown()).toBe(false);
+    await waitFor(() => expect(document.activeElement).not.toBe(message));
 
-    const reply = screen.getByRole('button', { name: 'Reply' });
-    await press(reply, 'touch', reply);
+    await press(text, 'touch', message);
+    expect(document.activeElement).toBe(message);
+    expect(toolbarShown()).toBe(true);
+    await press(text, 'touch');
+    expect(toolbarShown()).toBe(false);
+  });
+
+  it('keeps WebKit row focus without opening the toolbar after clicking a nested control with a mouse', async () => {
+    const { message, control } = await mountWithControl();
+    vi.useFakeTimers();
+    try {
+      await press(control, 'mouse', message);
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+
+      expect(toolbarShown()).toBe(false);
+      expect(document.activeElement).toBe(message);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an open toolbar when a nested control tap leaves the row focused', async () => {
+    const { text, message, control } = await mountWithControl();
+    await press(text, 'touch', message);
+    await press(control, 'touch', message);
+    expect(toolbarShown()).toBe(true);
+
+    act(() => message.blur());
+    expect(toolbarShown()).toBe(false);
+    // The tap gave no focus event; it must not be mistaken for later programmatic focus.
+    await act(async () => message.focus());
+    expect(document.activeElement).toBe(message);
     expect(toolbarShown()).toBe(true);
   });
+
+  it('keeps an open toolbar when a nested control tap moves focus from Reply back to the row', async () => {
+    const { text, message, control } = await mountWithControl();
+    await press(text, 'touch', message);
+    const reply = screen.getByRole('button', { name: 'Reply' });
+    act(() => reply.focus());
+    expect(document.activeElement).toBe(reply);
+
+    await press(control, 'touch', message);
+    expect(toolbarShown()).toBe(true);
+    expect(document.activeElement).toBe(message);
+
+    act(() => message.blur());
+    expect(toolbarShown()).toBe(false);
+  });
+
+  it.each(['button', 'row'])(
+    'keeps the toolbar when a tap on Reply focuses the %s',
+    async (target) => {
+      const text = await renderMessage();
+      const message = row();
+      mockPointerFocus(message);
+      await press(text, 'touch', message);
+
+      const reply = screen.getByRole('button', { name: 'Reply' });
+      mockPointerFocus(reply);
+      if (target === 'row') act(() => reply.focus()); // Move focus within the toolbar before WebKit falls back to the row.
+      await press(reply, 'touch', target === 'row' ? message : reply);
+      expect(toolbarShown()).toBe(true);
+    }
+  );
 
   it('keeps the toolbar for a tap that ends a text selection', async () => {
     const text = await renderMessage();
@@ -433,11 +520,7 @@ describe('Message toolbar with an inline canvas', () => {
     expect(document.activeElement).toBe(element);
 
     act(() => element.blur());
-    // jsdom does not distinguish a tap's focus from the keyboard's.
-    const matches = element.matches.bind(element);
-    vi.spyOn(element, 'matches').mockImplementation(
-      (selector) => selector !== ':focus-visible' && matches(selector)
-    );
+    mockPointerFocus(element);
     await press(text, 'touch', element);
     await press(text, 'touch');
     expect(document.activeElement).toBe(element);

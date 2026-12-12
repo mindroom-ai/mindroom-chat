@@ -244,7 +244,14 @@
     "textViewer": {
       "close": "닫기"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 문서"
+    },
+    "htmlViewer": {
+      "reload": "새로고침",
+      "escaped": "HTML 미리보기가 샌드박스를 벗어나려고 하여 중지되었습니다."
+    },
+    "attachmentViewer": {
       "viewMode": "보기 모드",
       "rendered": "서식 적용",
       "raw": "원본",
@@ -1199,6 +1206,7 @@
         "statusRuntimeMissing": "런타임 없음"
       },
       "consent": {
+        "sharedDisclosure": "이 공유 에이전트는 외부 운영자가 운영합니다. 운영자를 신뢰할 수 있는 경우에만 접근을 허용하세요.",
         "fullDisclosure": "{{agent}}은(는) 재시작 후에도 묻지 않고 화면을 보고, 모든 앱을 제어하며, macOS 사용자로 셸 명령을 실행할 수 있습니다. 메뉴 막대에서 언제든지 중지할 수 있습니다.",
         "reconnectDescription": "이 연결은 이전 버전의 MindRoom에서 설정했습니다. 지속적인 전체 접근을 다시 활성화하려면 {{agent}}에 한 번 다시 연결하세요.",
         "reconnectHeading": "전체 접근을 활성화하려면 다시 연결해야 합니다",

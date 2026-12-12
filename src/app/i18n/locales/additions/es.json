@@ -254,7 +254,14 @@
     "textViewer": {
       "close": "Cerrar"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Documento HTML"
+    },
+    "htmlViewer": {
+      "reload": "Recargar",
+      "escaped": "Se detuvo la vista previa de HTML porque intentó salir de su entorno aislado."
+    },
+    "attachmentViewer": {
       "viewMode": "Modo de visualización",
       "rendered": "Con formato",
       "raw": "Sin formato",
@@ -1243,6 +1250,7 @@
         "statusRuntimeMissing": "Falta el entorno de ejecución"
       },
       "consent": {
+        "sharedDisclosure": "Un operador externo gestiona este agente compartido. Permite el acceso solo si confías en el operador.",
         "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS sin preguntar, incluso tras reiniciar. Puedes detenerlo en cualquier momento desde la barra de menús.",
         "reconnectDescription": "Esta conexión se configuró con una versión anterior de MindRoom. Vuelve a conectar con {{agent}} una vez para reactivar el acceso completo persistente.",
         "reconnectHeading": "Es necesario reconectar para activar el acceso completo",

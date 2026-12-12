@@ -21,11 +21,12 @@ import {
 import { PermissionsRow } from './PermissionsRow';
 import * as css from './desktopAccess.css';
 
-const inviteIdentity = ({ invite, installName }: IncomingPairInvite) => ({
+const inviteIdentity = ({ invite, installName, shared }: IncomingPairInvite) => ({
   agentName: invite.agent_name,
   agentUserId: invite.agent_user_id,
   controllerDeviceId: invite.controller.device_id,
   installName,
+  shared,
 });
 
 type InviteOutcome = ReturnType<typeof inviteIdentity> &
@@ -319,6 +320,7 @@ export function IncomingPairInviteModalDialog({
           agentUserId={identity?.agentUserId}
           deviceId={identity?.controllerDeviceId}
           installName={identity?.installName}
+          shared={identity?.shared}
           onClose={handleClose}
         />
         {renderContent()}
