@@ -137,6 +137,9 @@ import { lazyPart } from '../lib/lazyPart';
 import { PluginSidePanel } from './PluginSidePanel';
 import { MessageLinkCards } from './MessageLinkCards';
 import { usePluginPanel } from './usePluginPanel';
+import { RoomFilesPanelPart, RoomFilesHost, useRoomFilesPanel } from './files/useRoomFilesPanel';
+import { roomFilesWidthStorageKey } from './files/storageKeys';
+import { filesText } from './files/strings';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAlive } from '../lib/hooks/useAlive';
 import {
@@ -448,6 +451,7 @@ function RoomContent() {
   const transcript = useTranscriptPanel(roomId);
   const subagents = useSubagentsPanel(roomId);
   const workflowPanel = useWorkflowRunPanel(roomId);
+  const filesPanel = useRoomFilesPanel(roomId);
 
   const pluginClientConfig = usePluginClientConfig();
   const pluginPanels = usePluginSidePanels(registeredPlugins, pluginClientConfig);
@@ -469,7 +473,8 @@ function RoomContent() {
       callInSidePanel ||
       transcript.open ||
       subagents.open ||
-      workflowPanel.open,
+      workflowPanel.open ||
+      filesPanel.open,
     { beside: membersOpen && !membersOverPage, close: closeMembers }
   );
 
@@ -659,6 +664,32 @@ function RoomContent() {
                 readOnly={isForkDraft}
               />
             )}
+          </Suspense>
+        </ResizablePanel>
+      ),
+    },
+    {
+      id: 'files',
+      open: filesPanel.open,
+      show: filesPanel.show,
+      close: filesPanel.close,
+      label: filesText.title,
+      covers: mobile,
+      render: () => (
+        <ResizablePanel
+          side="end"
+          storageKey={roomFilesWidthStorageKey(ownUserId)}
+          defaultWidth={CALL_DEFAULT_WIDTH}
+          minContentWidth={CONVERSATION_MIN_WIDTH}
+          maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
+          passthrough={mobile}
+          resizeLabel={filesText.resize}
+          collapseLabel={filesText.close}
+          onCollapse={filesPanel.close}
+          testId="resizable-room-files-panel"
+        >
+          <Suspense fallback={null}>
+            <RoomFilesPanelPart key={roomId} room={room} onClose={filesPanel.close} />
           </Suspense>
         </ResizablePanel>
       ),
@@ -1373,7 +1404,7 @@ function RoomContent() {
           inlineSize: `min(${visibleWidthRef.current}px, 100%)`,
         };
 
-  return (
+  const roomContent = (
     <PowerLevelsContextProvider value={powerLevels}>
       <ChatUiActionContext value={uiActions}>
         <PluginPanelControlsContext value={pluginPanelControls}>
@@ -1442,4 +1473,5 @@ function RoomContent() {
       </ChatUiActionContext>
     </PowerLevelsContextProvider>
   );
+  return <RoomFilesHost value={roomId}>{roomContent}</RoomFilesHost>;
 }

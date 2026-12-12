@@ -1,0 +1,240 @@
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Button, Icon, Text } from 'folds';
+import { bytesToSize } from '../../lib/common';
+import { useFileDropZone } from '../../lib/hooks/useFileDrop';
+import { useFilePicker } from '../../lib/hooks/useFilePicker';
+import { useAlive } from '../../lib/hooks/useAlive';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { Chip } from '../../ui/glass/GlassPrimitives';
+import type { RoomFilesApi } from './api';
+import { ConfirmButtons, FileDialog } from './controls';
+import { ChangeError, NameInput, suggestedName } from './RoomFilesDialogs';
+import { UploadIcon } from './RoomFilesIcons';
+import { filesText as s } from './strings';
+import { RoomFilesError, type EntryInfo } from './types';
+import type { RoomFilesMutations } from './useRoomFiles';
+import * as css from './RoomFiles.css';
+
+type Target = { parent: string | null };
+type Upload = { file: File; target: Target; name: string; entry?: EntryInfo };
+type Conflict = { upload: Upload; error: RoomFilesError };
+
+export function FileUploader({
+  api,
+  changes,
+  target,
+  enabled,
+  maxBytes,
+  panelRef,
+  versionPicker,
+}: {
+  api: RoomFilesApi;
+  changes: RoomFilesMutations;
+  target: Target;
+  enabled: boolean;
+  maxBytes: number;
+  panelRef: RefObject<HTMLElement | null>;
+  versionPicker: RefObject<((entry: EntryInfo) => void) | null>;
+}) {
+  const [active, setActive] = useState<{ file: File; controller: AbortController }>();
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [messages, setMessages] = useState<string[]>([]);
+  const [error, setError] = useState<RoomFilesError>();
+  const [working, setWorking] = useState(false);
+  const alive = useAlive();
+  const batch = useRef<AbortController | null>(null);
+  const latest = useLatestRef({ api, changes, target, enabled, maxBytes });
+
+  useLayoutEffect(() => () => batch.current?.abort(), []);
+
+  const run = useCallback(
+    async (uploads: Upload[], replace = false) => {
+      const { changes: currentChanges } = latest.current;
+      if (!alive() || batch.current || !latest.current.enabled || currentChanges.disabled) return;
+      const controller = new AbortController();
+      batch.current = controller;
+      setWorking(true);
+      setError(undefined);
+      setMessages([]);
+      try {
+        for (const upload of uploads) {
+          const { file, name, target: destination, entry } = upload;
+          const { api: currentApi, maxBytes: limit } = latest.current;
+          if (controller.signal.aborted || !latest.current.enabled) break;
+          if (file.size > limit) {
+            setMessages((items) => [...items, s.tooLarge(file.name, bytesToSize(limit))]);
+            continue;
+          }
+          const single = new AbortController();
+          const abort = () => single.abort();
+          controller.signal.addEventListener('abort', abort, { once: true });
+          setActive({ file, controller: single });
+          const result = await latest.current.changes.mutate(async (signal) => {
+            const folderPath =
+              replace && destination.parent !== null
+                ? (await currentApi.getEntry(destination.parent, signal)).path
+                : '';
+            const existing = replace
+              ? await currentApi.resolve([folderPath, name].filter(Boolean).join('/'), signal)
+              : entry;
+            if (existing) {
+              // IDs, not paths, own upload destinations. Resolve is only for an explicit replace.
+              if (
+                existing.kind !== 'file' ||
+                (replace && existing.parent_id !== destination.parent)
+              ) {
+                throw new RoomFilesError(409, 'not_a_file', s.uploadConflict);
+              }
+              await currentApi.uploadVersion(existing.entry_id, existing.etag, file, signal);
+            } else await currentApi.upload(file, name, destination.parent, signal);
+          }, single);
+          controller.signal.removeEventListener('abort', abort);
+          if (controller.signal.aborted) return;
+          setActive(undefined);
+          if (result.kind === 'failed') {
+            if (result.error.code === 'stale_etag') break;
+            if (
+              result.error.status === 409 &&
+              result.error.code === 'name_conflict' &&
+              !entry &&
+              !replace
+            ) {
+              setConflicts((items) => [...items, { upload, error: result.error }]);
+            } else setError(result.error);
+          }
+        }
+      } finally {
+        if (batch.current === controller) batch.current = null;
+        if (!controller.signal.aborted) setWorking(false);
+      }
+    },
+    [latest, alive]
+  );
+
+  const select = useCallback(
+    (files: File[]) => {
+      const destination = latest.current.target;
+      void run(files.map((file) => ({ file, target: destination, name: file.name })));
+    },
+    [latest, run]
+  );
+  const versionTarget = useRef<EntryInfo | null>(null);
+  const pickVersion = useFilePicker(
+    useCallback(
+      (file: File) => {
+        const entry = versionTarget.current;
+        if (entry) void run([{ file, entry, target: latest.current.target, name: entry.name }]);
+      },
+      [run, latest]
+    )
+  );
+  useLayoutEffect(() => {
+    versionPicker.current = (entry) => {
+      if (!latest.current.enabled || latest.current.changes.disabled || batch.current) return;
+      versionTarget.current = entry;
+      pickVersion();
+    };
+    return () => {
+      versionPicker.current = null;
+    };
+  }, [latest, pickVersion, versionPicker]);
+  const pick = useFilePicker(select, true);
+  const conflict = conflicts[0];
+  const dismiss = () => setConflicts((items) => items.slice(1));
+
+  return (
+    <div className={css.stack}>
+      {enabled && <DropTarget panelRef={panelRef} select={select} />}
+      <Chip
+        type="button"
+        disabled={!enabled || changes.disabled || working}
+        before={<Icon size="100" src={UploadIcon} />}
+        onClick={pick}
+      >
+        {s.upload}
+      </Chip>
+      {active && (
+        <div className={css.row}>
+          <Text role="status" size="T300">
+            {s.uploading(active.file.name)}
+          </Text>
+          <Chip
+            type="button"
+            aria-label={s.cancelUpload(active.file.name)}
+            onClick={() => active.controller.abort()}
+          >
+            {s.cancel}
+          </Chip>
+        </div>
+      )}
+      {messages.length > 0 && (
+        <Text role="alert" size="T300">
+          {messages.join(' ')}
+        </Text>
+      )}
+      <ChangeError error={error} />
+      {conflict && !working && !changes.disabled && (
+        <UploadConflict
+          key={conflict.upload.name}
+          conflict={conflict}
+          onClose={dismiss}
+          onChoose={(name, replace) => {
+            dismiss();
+            void run([{ ...conflict.upload, name }], replace);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function DropTarget({
+  panelRef,
+  select,
+}: {
+  panelRef: RefObject<HTMLElement | null>;
+  select: (files: File[]) => void;
+}) {
+  const active = useFileDropZone(panelRef, select);
+  return active ? (
+    <div className={css.drop}>
+      <Text size="H4">{s.drop}</Text>
+    </div>
+  ) : null;
+}
+
+function UploadConflict({
+  conflict,
+  onChoose,
+  onClose,
+}: {
+  conflict: Conflict;
+  onChoose: (name: string, replace: boolean) => void;
+  onClose: () => void;
+}) {
+  const suggested = suggestedName(conflict.error);
+  const [name, setName] = useState(suggested ?? conflict.upload.name);
+  return (
+    <FileDialog title={s.upload} onClose={onClose}>
+      <Text size="T300">{s.uploadConflict}</Text>
+      {suggested && <Text size="T300">{s.suggested(suggested)}</Text>}
+      <form
+        className={css.stack}
+        onSubmit={(event) => {
+          event.preventDefault();
+          onChoose(name, false);
+        }}
+      >
+        <NameInput name={name} setName={setName} />
+        <ConfirmButtons label={s.rename} onClose={onClose} />
+      </form>
+      <Button
+        type="button"
+        variant="Secondary"
+        onClick={() => onChoose(conflict.upload.name, true)}
+      >
+        {s.replace}
+      </Button>
+    </FileDialog>
+  );
+}

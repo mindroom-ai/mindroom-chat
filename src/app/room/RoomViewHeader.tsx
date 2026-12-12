@@ -20,6 +20,8 @@ import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directi
 import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
+import { filesText } from './files/strings';
+import { useRoomFilesPanelMounted } from './files/useRoomFilesPanel';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useIsDirectRoom, useRoom } from '../matrix/hooks/useRoom';
@@ -373,6 +375,8 @@ export function RoomViewHeader({
     if (!topic) setTopicOpener(undefined);
   }, [topic]);
 
+  const showFiles =
+    useRoomFilesPanelMounted(room.roomId) && hasMindroomAgents && Boolean(onPanelToggle);
   const membersVisible = shownPanel === 'members';
   const toggleMembers = () => onPanelToggle?.('members');
   useShortcut(
@@ -683,6 +687,15 @@ export function RoomViewHeader({
       focusFallback: () => headerFocusTarget(),
       badge: pendingRequests > 0 && cornerCount(pendingRequests),
       run: toggleMembers,
+    },
+    showFiles && {
+      id: 'files',
+      label: filesText.title,
+      icon: Icons.File,
+      placement: 'auto',
+      pressed: shownPanel === 'files',
+      active: shownPanel === 'files',
+      run: () => onPanelToggle?.('files'),
     },
     ...pluginPanels.flatMap(
       ({ id, label, icon = Icons.Bulb, placement = 'menu' }): RoomHeaderAction[] =>
