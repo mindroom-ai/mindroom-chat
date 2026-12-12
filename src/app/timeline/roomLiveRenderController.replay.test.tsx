@@ -1,4 +1,12 @@
-import { createClient, MatrixEvent, RelationType, Room, Thread, ThreadEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  RelationType,
+  Room,
+  Thread,
+  ThreadEvent,
+  THREAD_RELATION_TYPE,
+} from 'matrix-js-sdk';
 import { FeatureSupport } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
@@ -26,7 +34,10 @@ const message = (
 
 const rawReply = (i: number, age?: number) => {
   const id = `$reply-${i}`;
-  const content = { body: id, 'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT } };
+  const content = {
+    body: id,
+    'm.relates_to': { rel_type: THREAD_RELATION_TYPE.name, event_id: ROOT },
+  };
   return {
     ...message(id, i + 2, content),
     unsigned: {
@@ -45,15 +56,21 @@ const rawReply = (i: number, age?: number) => {
 };
 
 it.each([
-  { path: 'context', count: 24 },
-  { path: 'context', count: 48 },
-  { path: 'reconcile history', count: 24 },
-  { path: 'reconcile history', count: 48 },
+  { path: 'context', count: 24, namespace: 'stable' },
+  { path: 'context', count: 48, namespace: 'stable' },
+  { path: 'reconcile history', count: 24, namespace: 'stable' },
+  { path: 'reconcile history', count: 48, namespace: 'stable' },
+  { path: 'reconcile history', count: 24, namespace: 'experimental' },
 ])(
-  'hydrates the SDK $path arrival batch once for $count edited replies',
-  async ({ path, count }) => {
+  'hydrates the SDK $path arrival batch once for $count edited replies ($namespace threads)',
+  async ({ path, count, namespace }) => {
     const previousSupport = Thread.hasServerSideSupport;
-    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const previousPreferUnstable = THREAD_RELATION_TYPE.name === THREAD_RELATION_TYPE.unstable;
+    const experimental = namespace === 'experimental';
+    Thread.hasServerSideSupport = experimental
+      ? FeatureSupport.Experimental
+      : FeatureSupport.Stable;
+    THREAD_RELATION_TYPE.setPreferUnstable(experimental);
     const mx = createClient({
       baseUrl: 'https://example.org',
       timelineSupport: true,
@@ -158,6 +175,7 @@ it.each([
       clones.mockRestore();
       act(() => renderer?.unmount());
       Thread.hasServerSideSupport = previousSupport;
+      THREAD_RELATION_TYPE.setPreferUnstable(previousPreferUnstable);
     }
   }
 );

@@ -12,6 +12,7 @@ import {
   EventStatus,
   MatrixEventEvent,
   RelationType,
+  THREAD_RELATION_TYPE,
   type EventTimeline,
   type MatrixClient,
   type MatrixEvent,
@@ -305,7 +306,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       // Context replay looks live; reconciliation's history replies would arrive via NewReply.
       // Batch only arrivals the SDK is replaying now, and flush before it returns.
       const replay = !event.status && timeline?.getTimelineSet().thread?.timelineReplay;
-      if (replay && (liveEvent || event.getRelation()?.rel_type === RelationType.Thread)) {
+      if (replay && (liveEvent || event.isRelation(THREAD_RELATION_TYPE.name))) {
         const queued = replay.get(appendReplay);
         if (queued) queued.push(event);
         else replay.set(appendReplay, [event]);
