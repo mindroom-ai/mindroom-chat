@@ -52,6 +52,7 @@ import {
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
+import { MediaEditRowRetention } from '../messages/edit/mediaEditRowRetention';
 import {
   buildImageSlides,
   ImageSlidesContext,
@@ -640,7 +641,11 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   <InlineSecretRequestsContext.Provider
                     value={p.secretRequestPlan ?? NO_INLINE_SECRET_REQUESTS}
                   >
-                    <FindRevealContext value={reveal}>{tiles}</FindRevealContext>
+                    <FindRevealContext value={reveal}>
+                      <MediaEditRowRetention value={list.ledger.retainRow}>
+                        {tiles}
+                      </MediaEditRowRetention>
+                    </FindRevealContext>
                   </InlineSecretRequestsContext.Provider>
                 </div>
               )}

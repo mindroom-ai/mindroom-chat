@@ -15,6 +15,7 @@ import {
   joinRoom,
   matrixFetch,
   seedRoomOverviewState,
+  sendRoomMessage,
 } from '../helpers/matrix';
 
 // The tests use separate accounts and rooms, so they can run in separate workers.
@@ -227,6 +228,75 @@ test('a single sent image can gain a caption, become a file, and keep its latest
   await page.reload();
   await expect(renderedCaption(row)).toContainText('Final caption', { timeout: 60_000 });
   await expect(row.getByRole('button', { name: 'Download notes.bin' })).toBeVisible();
+});
+
+test('a replacement saves once after its row scrolls out of the virtual window', async ({ page }) => {
+  const user = await account();
+  const roomId = await createRoom(HOMESERVER, user.accessToken, { name: 'Edit while scrolling' });
+  const sendText = (body: string) =>
+    sendRoomMessage(HOMESERVER, user.accessToken, roomId, { msgtype: 'm.text', body });
+  await Promise.all(Array.from({ length: 60 }, (_, i) => sendText(`Earlier message ${i}`)));
+  const neighborId = await sendText('Unpinned neighbor');
+  await openRoom(page, user, roomId);
+  const { eventId, row } = await sendPhoto(page, roomId, EventType.RoomMessage);
+  const neighbor = rowFor(page, neighborId);
+  await expect(neighbor).toBeAttached();
+  await openEdit(row);
+  await setCaption(page, row, 'Saved while offscreen');
+  await row.locator('input[type="file"]').setInputFiles({
+    name: 'offscreen.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('Replacement kept across scroll'),
+  });
+
+  let release!: () => void;
+  const heldUpload = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/_matrix/media/*/upload**', async (route) => {
+    await heldUpload;
+    await route.continue();
+  });
+  let editCount = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && request.url().includes('/send/m.room.message/')) {
+      editCount += 1;
+    }
+  });
+  const scroller = page
+    .getByTestId('room-virtual-inner')
+    .locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
+  try {
+    const upload = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/upload')
+    );
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    await upload;
+    await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect(neighbor).toHaveCount(0);
+    await expect(row).not.toBeInViewport();
+    await expect(captionEditor(row)).toHaveAttribute('contenteditable', 'false');
+
+    const saved = nextEventId(page, roomId, EventType.RoomMessage);
+    release();
+    const edit = await readEvent(user, roomId, await saved);
+    expect(edit.content).toMatchObject({
+      'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+      'm.new_content': {
+        msgtype: 'm.file',
+        filename: 'offscreen.bin',
+        body: 'Saved while offscreen',
+      },
+    });
+    await expect(row).toHaveCount(0);
+    await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+    await expect(renderedCaption(row)).toContainText('Saved while offscreen');
+    await expect(row.getByRole('button', { name: 'Download offscreen.bin' })).toBeVisible();
+    expect(editCount).toBe(1);
+  } finally {
+    release();
+  }
 });
 
 test('an encrypted media replacement is file-only and decodes after a reload', async ({ page }) => {

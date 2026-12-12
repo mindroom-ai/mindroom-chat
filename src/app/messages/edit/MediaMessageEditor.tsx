@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import { Box, Button, Text, color, config } from 'folds';
 import { MsgType } from 'matrix-js-sdk';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
@@ -40,6 +40,7 @@ import {
   uploadReplacementMedia,
   type MediaCaption,
 } from './mediaEdit';
+import { MediaEditRowRetention } from './mediaEditRowRetention';
 import { mediaEditStrings as strings } from './strings';
 import { resolveEditableRevision } from './useEditableContent';
 
@@ -113,6 +114,8 @@ export function MediaMessageEditor({
   const busy = status === 'uploading' || status === 'saving';
   const submitInFlight = useRef(false);
   const mounted = useRef(false);
+  const retainRow = useContext(MediaEditRowRetention);
+  const releaseRow = useRef<() => void>();
 
   const packRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const [emoticonQuery, setEmoticonQuery] = useState<AutocompleteQuery<string>>();
@@ -132,6 +135,8 @@ export function MediaMessageEditor({
     ReactEditor.focus(editor);
     return () => {
       mounted.current = false;
+      releaseRow.current?.();
+      releaseRow.current = undefined;
     };
   }, [editor]);
 
@@ -168,6 +173,9 @@ export function MediaMessageEditor({
 
       let newContent;
       if (stagedFile) {
+        const eventId = mEvent.getId();
+        // Keep a rejected replacement's draft too, so the user can scroll back to retry.
+        if (eventId) releaseRow.current ??= retainRow?.(eventId);
         setStatus('uploading');
         const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
           preserveSpoiler: revision[MEDIA_SPOILER_PROPERTY] === true,
