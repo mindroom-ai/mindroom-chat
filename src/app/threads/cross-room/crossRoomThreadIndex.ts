@@ -12,7 +12,10 @@ import { atom } from 'jotai';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolvement';
+import {
+  resolveThreadInvolvement,
+  withDetachedReply,
+} from '../../event-store/threads/threadInvolvement';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
@@ -260,7 +263,6 @@ export const buildCrossRoomThreadIndexEntry = ({
   threadRootId,
   threadRootEvent,
   summaryInfo,
-  localPreviews,
   currentUserId,
   tagSnapshot,
   scheduledStatus,
@@ -271,7 +273,6 @@ export const buildCrossRoomThreadIndexEntry = ({
   threadRootId: string;
   threadRootEvent?: MatrixEvent | null;
   summaryInfo?: ThreadSummaryInfo;
-  localPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   currentUserId?: string;
   /** null is an explicitly untagged root in a shared room snapshot. */
   tagSnapshot?: ThreadTagSnapshot | null;
@@ -290,7 +291,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
-  const bundledPreviews = localPreviews ?? getBundledThreadPreviews(room, resolvedRootEvent);
+  const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
     room,
@@ -316,7 +317,6 @@ export const buildCrossRoomThreadIndexEntry = ({
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
   const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
   // Checkpoint evidence is only used in the global merge, never in the shared reverse index.
-  const detached = evidence?.preview?.detachedReply;
   const involvement = resolveThreadInvolvement({
     room,
     threadRootId,
@@ -324,9 +324,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     rootEvent: resolvedRootEvent,
     rootSenderId: evidence?.rootSender,
     userId: currentUserId,
-    visibleReplies: detached
-      ? [...visibleReplies.filter((event) => event.getId() !== detached.getId()), detached]
-      : visibleReplies,
+    visibleReplies: withDetachedReply(visibleReplies, evidence?.preview?.detachedReply),
     bundledPreviews,
     replyCount: record.status.replyCount,
   });

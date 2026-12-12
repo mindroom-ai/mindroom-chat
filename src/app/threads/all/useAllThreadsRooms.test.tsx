@@ -42,8 +42,6 @@ import { ALL_THREADS_SCOPE } from './roomCatalog';
 import * as standaloneThreadEntries from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 
-vi.mock('../page/useJoinedRoomThreadLists', () => ({ useJoinedRoomThreadLists: () => true }));
-
 const scanStandalone = standaloneThreadEntries.scanStandaloneThreadEntries;
 
 afterEach(() => {

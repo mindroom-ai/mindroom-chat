@@ -1,4 +1,4 @@
-import { MatrixEvent, Room, RoomEvent, type RoomEventHandlerMap, type Thread } from 'matrix-js-sdk';
+import { Room, RoomEvent, type RoomEventHandlerMap, type Thread } from 'matrix-js-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   cancelRoomThreadListUpdate,
@@ -183,8 +183,6 @@ export const useRoomThreadList = (
         room,
         createPreferLiveEventMapper(room, mx.getEventMapper())
       );
-      const saveRoot = (threadId: string, rootEvent: MatrixEvent) =>
-        persistThreadListRoot(room, persist, threadId, rootEvent, mapper, saved);
       // A page checks the roots this load has not checked yet, not every listed root again; once a
       // list of several pages ends, every root is checked once more for changes made
       // meanwhile, such as a root a later page listed again.
@@ -201,7 +199,7 @@ export const useRoomThreadList = (
             const decryption = rootEvent.isBeingDecrypted() && rootEvent.getDecryptionPromise();
             // Once handed to decryption, finish this root even if the overview goes away.
             // The cache write lease still protects it from a cleared room or signed-out session.
-            const save = () => saveRoot(id, rootEvent);
+            const save = () => persistThreadListRoot(room, persist, id, rootEvent, mapper, saved);
             if (!decryption) {
               save();
               return;

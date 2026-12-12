@@ -185,6 +185,7 @@ type ResolveThreadPresentationSnapshotOptions = {
   fallbackLastSenderId?: string;
   fallbackLatestReplyPreviewText?: string;
   fallbackMessageCount?: number;
+  exactMessageCount?: number;
   fallbackParticipantIds?: string[];
   preferredRootPreviewText?: string;
   preferredSummaryInfo?: ThreadSummaryInfo;
@@ -208,6 +209,7 @@ export const resolveThreadPresentationSnapshot = ({
   fallbackLatestReplyPreviewText,
   fallbackLastSenderId,
   fallbackMessageCount,
+  exactMessageCount,
   fallbackParticipantIds,
   visibleReplyEvents,
   fallbackLatestReplyTs,
@@ -378,15 +380,11 @@ export const resolveThreadPresentationSnapshot = ({
     fallbackParticipantIds?.find((candidateId) => !!candidateId);
   let resolvedMemberDisplayName: string | undefined;
   if (lastSenderId) {
-    if (memberDisplayNameCache) {
-      if (memberDisplayNameCache.has(lastSenderId)) {
-        resolvedMemberDisplayName = memberDisplayNameCache.get(lastSenderId);
-      } else {
-        resolvedMemberDisplayName = getMemberDisplayName(room, lastSenderId);
-        memberDisplayNameCache.set(lastSenderId, resolvedMemberDisplayName);
-      }
+    if (memberDisplayNameCache?.has(lastSenderId)) {
+      resolvedMemberDisplayName = memberDisplayNameCache.get(lastSenderId);
     } else {
       resolvedMemberDisplayName = getMemberDisplayName(room, lastSenderId);
+      memberDisplayNameCache?.set(lastSenderId, resolvedMemberDisplayName);
     }
   }
   const lastSenderDisplayName = lastSenderId
@@ -412,36 +410,37 @@ export const resolveThreadPresentationSnapshot = ({
     primary.rootEdit = storedRoot.edit;
     delete primary.rootPreviewLocalization;
   }
-  const visibleMessageCount = getVisibleThreadMessageCount(
-    thread,
-    fallbackMessageCount,
-    replyEvents
-  );
-  const latestReplyPreviewText = latestPreview?.text ?? cached?.text;
-  const latestReplyPreviewLocalization = latestPreview?.localization;
+  const visibleCount =
+    exactMessageCount ?? getVisibleThreadMessageCount(thread, fallbackMessageCount, replyEvents);
   const replyId = latestPreviewEvent?.getId?.();
   const replyEdit = latestPreviewEvent && revision(latestPreviewEvent);
-
-  return {
-    ...primary,
-    latestReplyPreviewText,
-    ...(cached?.source && { replySource: cached.source }),
-    ...(replyId &&
-      latestPreviewEvent && {
-        replySource: {
+  const replySource =
+    replyId && latestPreviewEvent
+      ? {
           eventId: replyId,
           edit: revisionOf(replyEdit),
           encrypted: !!(latestPreviewEvent.isEncrypted?.() || replyEdit?.isEncrypted?.()),
-        },
-      }),
+        }
+      : cached?.source;
+
+  return {
+    ...primary,
+    latestReplyPreviewText: latestPreview?.text ?? cached?.text,
+    ...(replySource && { replySource }),
     latestReplyTs: latestPreviewEvent ? latestTs : cached?.ts,
-    ...(latestReplyPreviewLocalization ? { latestReplyPreviewLocalization } : {}),
+    ...(latestPreview?.localization
+      ? { latestReplyPreviewLocalization: latestPreview.localization }
+      : {}),
     lastSenderId,
     lastSenderDisplayName,
     messageCount:
-      typeof primary.summaryInfo?.messageCount === 'number'
-        ? Math.max(primary.summaryInfo.messageCount, visibleMessageCount)
-        : visibleMessageCount,
+      exactMessageCount ??
+      Math.max(
+        typeof primary.summaryInfo?.messageCount === 'number'
+          ? primary.summaryInfo.messageCount
+          : 0,
+        visibleCount
+      ),
   };
 };
 

@@ -187,3 +187,6 @@ export const createThreadForMeMatcher = (
     return isForUser;
   };
 };
+
+export const withDetachedReply = (replies: MatrixEvent[], detached?: MatrixEvent) =>
+  detached ? [...replies.filter((event) => event.getId() !== detached.getId()), detached] : replies;

@@ -1,4 +1,5 @@
-import type { CheckpointEvents } from './allThreadsCheckpointWindow';
+import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
+import type { AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
 import type { ComponentProps } from 'react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
@@ -90,7 +91,7 @@ export type AllThreadsListProps = {
   scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
   isSettled: boolean;
-  cachedRoots?: ReadonlyMap<string, CheckpointEvents>;
+  cachedRoots?: ReadonlyMap<string, AllThreadsLocalEvents>;
   checkpointRestored?: boolean;
   onViewport?: ReportScrollViewport;
   filterScopeKey?: string;
@@ -137,6 +138,7 @@ export function AllThreadsList({
 }: AllThreadsListProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const unreachable = useHomeserverUnreachable(mx) && appWide;
   const store = useStore();
   const myUserId = mx.getSafeUserId();
   const passive = useIsAllThreadsPassive();
@@ -213,22 +215,17 @@ export function AllThreadsList({
     const entry = entryByKey.get(id);
     return !!entry && roomsById.has(entry.roomId);
   };
-  const notice = (
-    <>
-      {showLoading && <AllThreadsNotice message={t('spaceThreads.loading')} loading />}
-      {emptyKey && (
-        <AllThreadsNotice
-          message={t(
-            appWide && emptyKey === 'no-rooms'
-              ? 'allThreads.empty.noRooms'
-              : appWide && emptyKey === 'no-threads'
-                ? 'threadsPage.noThreads'
-                : EMPTY_MESSAGE_KEYS[emptyKey]
-          )}
-          emptyKey={emptyKey}
-        />
-      )}
-    </>
+  const emptyMessage =
+    emptyKey &&
+    (appWide && emptyKey === 'no-rooms'
+      ? 'allThreads.empty.noRooms'
+      : appWide && emptyKey === 'no-threads'
+        ? 'threadsPage.noThreads'
+        : EMPTY_MESSAGE_KEYS[emptyKey]);
+  const notice = showLoading ? (
+    <AllThreadsNotice message={t('spaceThreads.loading')} loading />
+  ) : (
+    emptyMessage && <AllThreadsNotice message={t(emptyMessage)} emptyKey={emptyKey} />
   );
 
   return (
@@ -263,7 +260,8 @@ export function AllThreadsList({
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}
       memory={scrollMemory}
-      indexPending={!isSettled && !checkpointRestored}
+      indexPending={!isSettled && !checkpointRestored && !unreachable}
+      unreachable={unreachable}
       onViewport={onViewport}
       pinError={pinError}
       passive={passive}

@@ -412,21 +412,17 @@ const readRoomEvictionOrder = (sessionId: string, db: IDBDatabase): Promise<stri
       const meta = metaRequest.result as CachedMetaRecord[];
       const protectedIds = collectProtectedRoomIds(sessionId, ledger, meta);
       const lastOpenedTs = new Map<string, number>();
-      meta.forEach((row) =>
+      const lastActivityTs = new Map(ledger.map((row) => [row.roomId, row.lastActivityTs]));
+      const candidates = new Set([...lastActivityTs.keys(), ...referencedRoomIds]);
+      meta.forEach((row) => {
         lastOpenedTs.set(
           row.roomId,
           Math.max(lastOpenedTs.get(row.roomId) ?? 0, row.lastOpenedTs ?? 0)
-        )
-      );
-      const lastActivityTs = new Map(ledger.map((row) => [row.roomId, row.lastActivityTs]));
+        );
+        if (row.allThreads?.facts?.length) candidates.add(row.roomId);
+      });
       resolve(
-        [
-          ...new Set([
-            ...ledger.map((row) => row.roomId),
-            ...referencedRoomIds,
-            ...meta.filter((row) => row.allThreads?.facts?.length).map((row) => row.roomId),
-          ]),
-        ]
+        [...candidates]
           .filter((roomId) => !protectedIds.has(roomId))
           .sort(
             (a, b) =>

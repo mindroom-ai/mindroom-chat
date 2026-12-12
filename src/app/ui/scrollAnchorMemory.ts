@@ -136,10 +136,13 @@ export const watchScrollViewport = (
   if (content) observer.observe(content);
   view.addEventListener('scroll', schedule, { capture: true, passive: true });
   schedule();
-  return () => {
-    clearTimeout(timer);
-    observer.disconnect();
-    view.removeEventListener('scroll', schedule, true);
+  return {
+    schedule,
+    stop: () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      view.removeEventListener('scroll', schedule, true);
+    },
   };
 };
 
@@ -266,7 +269,7 @@ export function useScrollAnchorMemory({
         if (view.clientHeight > 0) onViewport(captureScrollAnchors(view, getRowId));
       },
       contentRef.current
-    );
+    ).stop;
   }, [contentRef, getRowId, onViewport, passive, ready, scrollRef, viewportRevision]);
 
   const saveAndReset = useCallback(

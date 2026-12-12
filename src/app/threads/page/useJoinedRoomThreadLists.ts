@@ -71,14 +71,14 @@ export const useJoinedRoomThreadLists = (
     waiting.sort((a, b) => rank(a) - rank(b) || lastActive.get(b)! - lastActive.get(a)!);
 
     const visit = new AbortController();
-    const listNext = async (queue: Room[]): Promise<void> => {
+    const listNext = async (): Promise<void> => {
       if (background && shouldPauseBackgroundListing()) {
         await waitForInteractionIdle(visit.signal, shouldPauseBackgroundListing);
       }
       const next = () => {
-        if (!breadthFirst) return queue.shift();
-        const i = queue.findIndex(roomThreadListHasFirstPage);
-        return i < 0 ? undefined : queue.splice(i, 1)[0];
+        if (!breadthFirst) return waiting.shift();
+        const i = waiting.findIndex(roomThreadListHasFirstPage);
+        return i < 0 ? undefined : waiting.splice(i, 1)[0];
       };
       let room = next();
       while (room && !needsList(room)) room = next();
@@ -102,12 +102,13 @@ export const useJoinedRoomThreadLists = (
       } finally {
         visit.signal.removeEventListener('abort', leave);
       }
-      if (background && queue.length > 0) {
+      if (background && waiting.length > 0) {
         await abortableDelay(BACKGROUND_ROOM_GAP_MS, visit.signal);
       }
-      if (queue.length > 0 && !visit.signal.aborted) await listNext(queue);
+      if (waiting.length > 0 && !visit.signal.aborted) await listNext();
     };
     const run = async () => {
+      let lane = listNext;
       if (breadthFirst) {
         const firstPages = waiting.filter((room) => !roomThreadListHasFirstPage(room));
         const firstNext = async (): Promise<void> => {
@@ -115,7 +116,7 @@ export const useJoinedRoomThreadLists = (
           if (visit.signal.aborted) return;
           // A retry keeps its lane and its original backoff. Once all first pages have a lane,
           // the free lanes can go deeper in healthy rooms without joining or waking that retry.
-          if (!room) return listNext(waiting);
+          if (!room) return listNext();
           const page = new AbortController();
           const abort = () => page.abort();
           visit.signal.addEventListener('abort', abort, { once: true });
@@ -135,12 +136,9 @@ export const useJoinedRoomThreadLists = (
           if (!roomThreadListHasFirstPage(room) && !visit.signal.aborted) listed.add(room.roomId);
           await firstNext();
         };
-        await Promise.all(Array.from({ length: PARALLEL_ROOMS }, firstNext));
-        return;
+        lane = firstNext;
       }
-      await Promise.all(
-        Array.from({ length: background ? 1 : PARALLEL_ROOMS }, () => listNext(waiting))
-      );
+      await Promise.all(Array.from({ length: background ? 1 : PARALLEL_ROOMS }, lane));
     };
     if (allPages) {
       // A refused list can finish without being listed. Settle this visit without changing

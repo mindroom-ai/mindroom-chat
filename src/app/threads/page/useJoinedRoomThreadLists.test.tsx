@@ -117,11 +117,13 @@ const mount = (
 };
 
 /** The room's first page arrives (the consumer leaves) and its load ends. */
-const firstPage = async (load: Load) => {
+const firstPage = async (...loads: Load[]) => {
   await act(async () => {
-    firstPages.add(load.roomId);
-    load.onProgress?.();
-    load.finish();
+    for (const load of loads) {
+      firstPages.add(load.roomId);
+      load.onProgress?.();
+      load.finish();
+    }
   });
 };
 
@@ -275,13 +277,7 @@ it('gives the saved viewport and every first page a turn before going deeper', a
   });
   expect(activeRoom.signal?.aborted).toBe(true);
   expect(loads.map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b', '!c']);
-  await act(async () => {
-    for (const load of loads.slice(1)) {
-      firstPages.add(load.roomId);
-      load.onProgress?.();
-      load.finish();
-    }
-  });
+  await firstPage(...loads.slice(1));
   expect(loads.slice(4).map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b']);
   expect(loads.slice(4).every(({ signal }) => !signal?.aborted)).toBe(true);
   activeRoom.finish();
@@ -293,13 +289,7 @@ it('continues healthy rooms while a first page still occupies its own lane', asy
   expect(loads.map(({ roomId }) => roomId)).toEqual(['!a', '!b', '!c']);
   await firstPage(defined(loads[1], 'first page b'));
   expect(loads.at(-1)?.roomId).toBe('!d');
-  await act(async () => {
-    for (const load of loads.slice(2, 4)) {
-      firstPages.add(load.roomId);
-      load.onProgress?.();
-      load.finish();
-    }
-  });
+  await firstPage(...loads.slice(2, 4));
   expect(loads.slice(4).map(({ roomId }) => roomId)).toEqual(['!b', '!c']);
   expect(retrying.signal?.aborted).toBe(false);
   await firstPage(defined(loads[4], 'one healthy depth load'));

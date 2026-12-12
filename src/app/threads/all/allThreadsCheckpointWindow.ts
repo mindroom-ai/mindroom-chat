@@ -1,28 +1,36 @@
-import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { PAGE_SIZE, yieldMacrotask } from '../../event-store/cache/db/cacheStoreEvents';
+import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
   captureCacheStoreWriteLease,
+  createPreferLiveEventMapper,
   isCacheStoreWriteLeaseCurrent,
   loadCachedEventsAcrossRoomScopes,
   type AllThreadsFact,
-  type AllThreadsLocalEvents,
+  PAGE_SIZE,
+  saveAllThreadsLocation,
+  yieldMacrotask,
   type AllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
-import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
+import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
+import type { SyncEngine } from '../../event-store/engine/types';
+import {
+  getThreadRootCandidate,
+  isVisibleThreadReplyEvent,
+} from '../../event-store/threads/threadUtils';
 import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import {
-  compareEventRevisions,
-  describeMatrixEventRevision,
-  isKnownRedactedEventId,
-} from '../../matrix/eventRevision';
+import { supersedesLiveEvent, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import {
   getCrossRoomThreadIndexKey,
   parseCrossRoomThreadIndexKey,
+  type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { getThreadListRoot } from '../../event-store/threads/roomThreadList';
+import { persistThreadListRoot } from '../overview/threadRootPersistence';
+import type { AllThreadsLocalEvents, createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 
 export const checkpointLocation = ({
@@ -53,24 +61,21 @@ export const scrollSnapshot = (
     })),
 });
 
-export type CheckpointEvents = AllThreadsLocalEvents;
+type RoomSnapshot = ReturnType<typeof createAllThreadsRoomSnapshot>;
+export const createCheckpointWindow = () => ({
+  rooms: new Map<string, RoomSnapshot>(),
+  viewport: undefined as AllThreadsLocation | undefined,
+  searchRooms: undefined as ReadonlySet<string> | undefined,
+});
+type CheckpointWindow = ReturnType<typeof createCheckpointWindow>;
+const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
+  getCrossRoomThreadIndexKey(roomId, rootId);
 
 /** Detached data may fill a hole or upgrade an older saved-sync copy, never a redaction. */
 export const preferCheckpointEvent = (
   live: MatrixEvent | undefined,
   local: MatrixEvent | undefined
-) =>
-  local &&
-  !isUnreadableYet(local) &&
-  (!live ||
-    (!live.isRedacted() &&
-      (isUnreadableYet(live) ||
-        compareEventRevisions(
-          describeMatrixEventRevision(local),
-          describeMatrixEventRevision(live)
-        ) > 0)))
-    ? local
-    : live;
+) => (local && !isUnreadableYet(local) && supersedesLiveEvent(local, live) ? local : live);
 
 /** Cache-only: visible cards and the few events that may change workflow grouping offscreen. */
 export const readCheckpointWindow = async (
@@ -88,14 +93,10 @@ export const readCheckpointWindow = async (
     searchRoomIds?: ReadonlySet<string>;
     signal?: AbortSignal;
   } = {}
-): Promise<Map<string, CheckpointEvents>> => {
-  const restored = new Map<string, CheckpointEvents>();
-  const visible = new Map<string, Set<string>>();
-  for (const { roomId, rootId } of anchors) {
-    const ids = visible.get(roomId) ?? new Set<string>();
-    ids.add(rootId);
-    visible.set(roomId, ids);
-  }
+): Promise<Map<string, AllThreadsLocalEvents>> => {
+  const restored = new Map<string, AllThreadsLocalEvents>();
+  const visible = new Set(anchors.map(keyOf));
+  const visibleRooms = new Set(anchors.map(({ roomId }) => roomId));
   const read = async (
     roomId: string,
     room: Room,
@@ -115,17 +116,20 @@ export const readCheckpointWindow = async (
     );
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
     const encrypted = room.hasEncryptionStateEvent();
-    const events = new Map<string, MatrixEvent>();
-    const valid = [...batch].flatMap(([id, raw]) =>
-      raw.event_id !== id ||
-      (raw.room_id && raw.room_id !== roomId) ||
-      raw.unsigned?.redacted_because ||
-      (encrypted && raw.type !== 'm.room.encrypted') ||
-      isKnownRedactedEventId(room, id)
-        ? []
-        : [new MatrixEvent({ ...raw, room_id: roomId })]
-    );
+    const valid: MatrixEvent[] = [];
+    for (const [id, raw] of batch) {
+      if (
+        raw.event_id !== id ||
+        (raw.room_id && raw.room_id !== roomId) ||
+        raw.unsigned?.redacted_because ||
+        (encrypted && raw.type !== 'm.room.encrypted') ||
+        isKnownRedactedEventId(room, id)
+      )
+        continue;
+      valid.push(new MatrixEvent({ ...raw, room_id: roomId }));
+    }
     hydrateCachedEvents({ room, events: valid });
+    const events = new Map<string, MatrixEvent>();
     await Promise.all(
       valid.map(async (event) => {
         if (event.isEncrypted() && mx.getCrypto()) {
@@ -145,8 +149,9 @@ export const readCheckpointWindow = async (
         const event = events.get(pointer);
         return event?.threadRootId === id ? event : undefined;
       };
-      const reply = previews(id) ? related(replyId) : undefined;
-      const title = previews(id) ? related(titleId) : undefined;
+      const preview = previews(id);
+      const reply = preview ? related(replyId) : undefined;
+      const title = preview ? related(titleId) : undefined;
       const waiting = (waitingIds ?? []).flatMap((pointer) => {
         const event = related(pointer);
         return event &&
@@ -166,31 +171,25 @@ export const readCheckpointWindow = async (
   };
   await Promise.all(
     [...rooms].map(([roomId, room]) => {
-      const window = visible.get(roomId);
-      if (!window?.size && !includeOffscreenSignals) return;
-      const previews = (id: string) => window?.has(id) ?? false;
-      return read(
-        roomId,
-        room,
-        [...facts(roomId)].filter(
-          ({ id, waitingIds }) => previews(id) || !!(includeOffscreenSignals && waitingIds?.length)
-        ),
-        previews
+      const previews = (id: string) => visible.has(getCrossRoomThreadIndexKey(roomId, id));
+      if (!includeOffscreenSignals && !visibleRooms.has(roomId)) return;
+      const rows = [...facts(roomId)].filter(
+        ({ id, waitingIds }) => previews(id) || (includeOffscreenSignals && waitingIds?.length)
       );
+      return read(roomId, room, rows, previews);
     })
   );
-  // A committed search needs evidence beyond the viewport before its first filtered frame.
-  // Use the cache reader's batch size and yield between batches; the matcher remains unchanged.
+  // A committed encrypted search hydrates offscreen rows in idle batches.
   if (searchRoomIds?.size && signal && mx.getCrypto()) {
     for (const roomId of searchRoomIds) {
       const room = rooms.get(roomId);
       if (!room?.hasEncryptionStateEvent()) continue;
-      const rows = [...facts(roomId)].filter(({ id }) => !visible.get(roomId)?.has(id));
+      const rows = [...facts(roomId)].filter(
+        ({ id }) => !visible.has(getCrossRoomThreadIndexKey(roomId, id))
+      );
       for (let offset = 0; offset < rows.length; offset += PAGE_SIZE) {
         // eslint-disable-next-line no-await-in-loop
-        await yieldMacrotask();
-        // eslint-disable-next-line no-await-in-loop
-        await waitForInteractionIdle(signal);
+        await yieldMacrotask().then(() => waitForInteractionIdle(signal));
         if (signal.aborted) return restored;
         // eslint-disable-next-line no-await-in-loop
         await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true);
@@ -198,4 +197,161 @@ export const readCheckpointWindow = async (
     }
   }
   return restored;
+};
+
+const previewPointers = (fact: AllThreadsFact) =>
+  [
+    ['root', fact.id],
+    ['reply', fact.replyId],
+    ['title', fact.titleId],
+  ] as const;
+
+export const storeWindow = (
+  visit: CheckpointWindow,
+  events: Map<string, AllThreadsLocalEvents>,
+  pending?: ReadonlyMap<string, RoomSnapshot>
+) => {
+  const visible = pending && new Set(visit.viewport?.anchors.map(keyOf));
+  let changed = false;
+  events.forEach((local, key) => {
+    const id = parseCrossRoomThreadIndexKey(key);
+    if (!id) return;
+    const held = visit.rooms.get(id.roomId);
+    if (!held || (pending && (held !== pending.get(key) || !visible?.has(key)))) return;
+    const row = held.read().get(id.threadRootId);
+    if (!row) return;
+    const next = { ...row.local };
+    let added = false;
+    for (const [field, pointer] of previewPointers(row.fact)) {
+      const event = local[field];
+      if (!event || event.getId() !== pointer || !supersedesLiveEvent(event, next[field])) continue;
+      next[field] = event;
+      added = true;
+    }
+    const waiting = local.waiting?.filter((event) => {
+      const id = event.getId()!;
+      return row.fact.waitingIds?.includes(id) && !next.waiting?.some((old) => old.getId() === id);
+    });
+    if (waiting?.length) next.waiting = [...(next.waiting ?? []), ...waiting];
+    if ((added || waiting?.length) && held.setLocal(id.threadRootId, next)) changed = true;
+  });
+  return changed;
+};
+
+export const clearSearchWindow = (
+  visit: CheckpointWindow,
+  saved: ScrollAnchorSnapshot | undefined,
+  searchRooms?: ReadonlySet<string>
+) => {
+  const previous = visit.searchRooms;
+  visit.searchRooms = searchRooms;
+  if (!previous || previous === searchRooms) return false;
+  const visible = new Set(
+    visit.viewport?.anchors.map(keyOf) ?? saved?.anchors.map(({ key }) => key)
+  );
+  let changed = false;
+  previous.forEach((id) => {
+    const held = visit.rooms.get(id);
+    if (searchRooms?.has(id) || !held?.room.hasEncryptionStateEvent()) return;
+    held.read().forEach((row, root) => {
+      if (!row.local || visible.has(getCrossRoomThreadIndexKey(id, root))) return;
+      row.local = row.local.waiting?.length ? { waiting: row.local.waiting } : undefined;
+      changed = true;
+    });
+  });
+  return changed;
+};
+
+export const reportCheckpointViewport = async (
+  visit: CheckpointWindow & { locationLease?: ReturnType<typeof captureCacheStoreWriteLease> },
+  mx: MatrixClient,
+  engine: SyncEngine,
+  rooms: ReadonlyMap<string, Room>,
+  indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
+  snapshot: ScrollAnchorSnapshot,
+  departing?: boolean
+) => {
+  if (!snapshot.anchors.length && !snapshot.columns) return false;
+  const location = checkpointLocation(snapshot);
+  const previous = visit.viewport;
+  if (JSON.stringify(previous) !== JSON.stringify(location)) {
+    visit.viewport = location;
+    if (visit.locationLease) void saveAllThreadsLocation(visit.locationLease, location);
+  }
+  const visible = new Set(location.anchors.map(keyOf));
+  for (const anchor of previous?.anchors ?? []) {
+    if (visible.has(keyOf(anchor))) continue;
+    const held = visit.rooms.get(anchor.roomId);
+    if (held?.room.hasEncryptionStateEvent() && visit.searchRooms?.has(anchor.roomId)) continue;
+    const row = held?.read().get(anchor.rootId);
+    if (row && !row.local?.waiting?.length) row.local = undefined;
+  }
+  const readers = new Map<Room, (raw: IEvent) => MatrixEvent>();
+  const requested = new Map<string, RoomSnapshot>();
+  const missing = location.anchors.filter((anchor) => {
+    const { roomId, rootId } = anchor;
+    const snapshot = visit.rooms.get(roomId);
+    if (!snapshot || rooms.get(roomId) !== snapshot.room) return false;
+    const { room } = snapshot;
+    const row = snapshot.read().get(rootId);
+    const root = getThreadRootCandidate(room, rootId);
+    const key = keyOf(anchor);
+    const encrypted = room.hasEncryptionStateEvent();
+    if (
+      root &&
+      !root.isRedacted() &&
+      !root.isSending() &&
+      root === preferCheckpointEvent(root, row?.local?.root) &&
+      (!encrypted || root.isEncrypted())
+    ) {
+      const persist = engine.persist.forRoom(room);
+      // A standalone is room history, not a thread to recreate from cache.
+      if (!indexed.has(key) && !row?.fact.indexed) persist.persistRoomEventCache([root]);
+      else {
+        let mapper = readers.get(room);
+        if (!mapper) {
+          mapper = readOnlyEventMapper(
+            room,
+            createPreferLiveEventMapper(room, mx.getEventMapper())
+          );
+          readers.set(room, mapper);
+        }
+        persistThreadListRoot(room, persist, rootId, root, mapper);
+      }
+    }
+    if (departing || !row || snapshot.pending.has(rootId)) return false;
+    const thread = room.getThread(rootId);
+    const live = {
+      root: root ?? getThreadListRoot(room, rootId),
+      reply: getThreadSummaryReply(thread),
+      title: undefined,
+    };
+    const needed = previewPointers(row.fact).some(
+      ([field, id]) =>
+        id &&
+        ![row.local?.[field], live[field], thread?.findEventById(id)].some(
+          (event) =>
+            event?.getId() === id &&
+            !isUnreadableYet(event) &&
+            !event.isRedacted() &&
+            (!encrypted || event.isEncrypted())
+        )
+    );
+    if (needed) {
+      snapshot.pending.add(rootId);
+      requested.set(key, snapshot);
+    }
+    return needed;
+  });
+  if (!missing.length) return false;
+  try {
+    const facts = (id: string) =>
+      Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact);
+    const events = await readCheckpointWindow(mx, engine.sessionId, rooms, missing, facts, {
+      includeOffscreenSignals: false,
+    });
+    return storeWindow(visit, events, requested);
+  } finally {
+    for (const anchor of missing) requested.get(keyOf(anchor))?.pending.delete(anchor.rootId);
+  }
 };

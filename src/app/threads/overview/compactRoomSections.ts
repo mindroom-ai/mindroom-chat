@@ -8,6 +8,7 @@ import { isRecord } from '../../lib/isRecord';
 import { createUserScopedAtomRegistry } from '../../lib/state/userScopedAtomRegistry';
 import {
   COMPACT_THREAD_SECTION_ORDER,
+  isCompactThreadSectionId,
   normalizeCompactSectionOrder,
   type CompactThreadSectionId,
 } from './compactThreadSections';
@@ -47,14 +48,11 @@ export const DEFAULT_COMPACT_ROOM_SECTIONS: CompactRoomSections = {
 
 const storeKey = (userId: string): string => `${COMPACT_ROOM_SECTIONS}:${userId}`;
 
-const isSectionId = (value: unknown): value is CompactThreadSectionId =>
-  COMPACT_THREAD_SECTION_ORDER.some((id) => id === value);
-
 const readSections = (key: string): CompactRoomSections => {
   const stored = getLocalStorageItem<unknown>(key, null);
   if (!isRecord(stored)) return DEFAULT_COMPACT_ROOM_SECTIONS;
   const validFolded = Array.isArray(stored.folded)
-    ? stored.folded.filter(isSectionId)
+    ? stored.folded.filter(isCompactThreadSectionId)
     : DEFAULT_COMPACT_ROOM_SECTIONS.folded;
   // v2 introduced explicit Quiet folding; v1 storage folds Quiet by default on migration.
   const version = typeof stored.v === 'number' ? stored.v : 1;

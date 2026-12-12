@@ -1,6 +1,5 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { buildCrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import {
   ME,
@@ -10,6 +9,7 @@ import {
   setup,
   reply,
   listRoot,
+  liveEntry,
   saved,
   enableEncryption,
   decrypted,
@@ -109,25 +109,8 @@ it('keeps an offscreen encrypted own root in For Me using only its wire sender',
 
 it('matches For Me from a locally decrypted root by the viewer without a live entry', () => {
   const room = setup();
-  const event = root();
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      ...event.event,
-      event_id: '$encryption',
-      type: 'm.room.encryption',
-      state_key: '',
-      content: { algorithm: 'm.megolm.v1.aes-sha2' },
-    }),
-  ]);
-  const encrypted = new MatrixEvent({
-    ...event.event,
-    sender: ME,
-    type: 'm.room.encrypted',
-    content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
-  });
-  encrypted['setClearData']({
-    clearEvent: { type: event.getType(), content: event.getContent() },
-  });
+  enableEncryption(room);
+  const encrypted = decrypted(new MatrixEvent({ ...root().event, sender: ME }));
   const merged = createCheckpointRoomReader(room, ME)(
     { id: '$root', activity: 100, indexed: false, senderId: ME },
     undefined,
@@ -140,26 +123,12 @@ it('matches For Me from a locally decrypted root by the viewer without a live en
 it('does not reconstruct earlier plaintext in a room that is now encrypted', () => {
   const room = setup();
   const event = root();
-  const live = buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: event,
-    currentUserId: ME,
-  })!;
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      room_id: ROOM,
-      event_id: '$encryption',
-      sender: ME,
-      origin_server_ts: 400,
-      type: 'm.room.encryption',
-      state_key: '',
-      content: { algorithm: 'm.megolm.v1.aes-sha2' },
-    }),
-  ]);
+  const live = liveEntry(room, event);
+  enableEncryption(room);
   expect(checkpointFact(room, live, true)).not.toHaveProperty('presentation');
   expect(
-    createCheckpointRoomReader(room, ME)(saved, undefined, { root: event }).entry?.rootPreviewText
+    createCheckpointRoomReader(room, ME)(saved, undefined, { root: event }).entry?.threadRecord
+      .presentation.rootPreviewText
   ).toBeUndefined();
 });
 
@@ -167,20 +136,8 @@ it('keeps text-free unread and sender evidence outside the viewport until the cu
   const room = setup();
   const event = root();
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      ...event.event,
-      state_key: '',
-      type: 'm.room.encryption',
-      content: { algorithm: 'm.megolm.v1.aes-sha2' },
-    }),
-  ]);
-  const live = buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: event,
-    currentUserId: ME,
-  })!;
+  enableEncryption(room);
+  const live = liveEntry(room, event);
   const fact = checkpointFact(room, live, false);
   expect(fact).toMatchObject({ senderId: WRITER, rootTs: 100, unread: true });
   expect(JSON.stringify(fact)).not.toContain('lavender');

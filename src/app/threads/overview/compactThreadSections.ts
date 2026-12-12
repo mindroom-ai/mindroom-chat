@@ -37,10 +37,10 @@ export const shouldKeepEmptyNeedsYou = (state: ThreadFilterState | undefined): b
 export const isNeedsYouEmptyFiltered = (state: ThreadFilterState | undefined): boolean =>
   Boolean(
     state &&
-      hasNarrowingThreadFilters({
-        ...listedThreadFilterState(state, true),
-        unsupportedQuery: '',
-      })
+    hasNarrowingThreadFilters({
+      ...listedThreadFilterState(state, true),
+      unsupportedQuery: '',
+    })
   );
 
 /** The sections in workflow-tab order, with Quiet folded before Done. */
@@ -52,7 +52,7 @@ export const COMPACT_THREAD_SECTION_ORDER: readonly CompactThreadSectionId[] = [
   'done',
 ];
 
-const isCompactThreadSectionId = (value: unknown): value is CompactThreadSectionId =>
+export const isCompactThreadSectionId = (value: unknown): value is CompactThreadSectionId =>
   COMPACT_THREAD_SECTION_ORDER.some((id) => id === value);
 
 /** Keeps valid unique saved section IDs and appends any missing IDs in canonical order. */
@@ -210,5 +210,9 @@ export const buildCompactThreadSections = ({
   const needsYouActivityTs = new Map(
     grouped.needsYou.map((item) => [item.threadRootId, finishedTs.get(item) ?? 0] as const)
   );
-  return { sections, needsYouActivityTs, ...(nextQuietWakeTs !== undefined && { nextQuietWakeTs }) };
+  return {
+    sections,
+    needsYouActivityTs,
+    ...(nextQuietWakeTs !== undefined && { nextQuietWakeTs }),
+  };
 };

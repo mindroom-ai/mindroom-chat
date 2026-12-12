@@ -230,17 +230,10 @@ export const createSyncEngine = ({
     current,
     previous
   ) => {
-    if (
-      matchesEnum(previous, KnownMembership.Join) &&
-      !matchesEnum(current, KnownMembership.Join)
-    ) {
-      void discardAllThreadsRoom(sessionId, room.roomId);
-    }
-    if (
-      liveMode &&
-      matchesEnum(current, KnownMembership.Join) !== matchesEnum(previous, KnownMembership.Join)
-    )
-      offline.recheck();
+    const wasJoined = matchesEnum(previous, KnownMembership.Join);
+    const isJoined = matchesEnum(current, KnownMembership.Join);
+    if (wasJoined && !isJoined) void discardAllThreadsRoom(sessionId, room.roomId);
+    if (liveMode && isJoined !== wasJoined) offline.recheck();
   };
 
   /** Confirmed events already saved from a timeline, so their echo is not saved again. */
@@ -301,7 +294,7 @@ export const createSyncEngine = ({
   };
 
   const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
-    if (event.getType() === (StateEvent.RoomEncryption as string) && event.getStateKey() === '') {
+    if (matchesEnum(event.getType(), StateEvent.RoomEncryption) && event.getStateKey() === '') {
       void scrubAllThreadsPlaintext(sessionId, state.roomId);
     }
   };

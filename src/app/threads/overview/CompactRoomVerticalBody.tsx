@@ -39,6 +39,7 @@ export type CompactListBodyProps = {
   cards: CompactBodyCards;
   getRowId?: (row: Element) => string | undefined;
   memory: ScrollAnchorMemory;
+  onViewport?: ReportScrollViewport;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
   folded: readonly CompactThreadSectionId[];
@@ -59,7 +60,6 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   focusScope?: string;
   filterBarShown?: boolean;
   indexPending?: boolean;
-  onViewport?: ReportScrollViewport;
   unreachable?: boolean;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
@@ -197,6 +197,11 @@ export function CompactRoomVerticalBody({
     idOf: blocks.idOf,
   });
 
+  const canPlace = blocks.ids.length > 0 && !indexPending && !unreachable;
+  const hasNotice = notice || emptyContent || pinError;
+  const placingCheckpoint =
+    onViewport && canPlace && !hasNotice && !blocks.progress.placed && !blocks.placeReady;
+
   return (
     <Box
       ref={viewRef}
@@ -207,8 +212,8 @@ export function CompactRoomVerticalBody({
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
       tabIndex={-1}
-      style={onViewport && !blocks.placeReady ? { opacity: 0, pointerEvents: 'none' } : undefined}
-      inert={onViewport && !blocks.placeReady ? true : undefined}
+      style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
+      inert={placingCheckpoint || undefined}
     >
       {focusSnapshot}
       <CompactCardList

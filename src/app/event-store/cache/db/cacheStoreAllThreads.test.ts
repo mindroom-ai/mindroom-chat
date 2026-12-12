@@ -16,6 +16,9 @@ import {
   captureCacheStoreWriteLease,
   resetCacheStoreForTesting,
   revokeCacheStoreWrites,
+  revokeAllCacheStoreWrites,
+  isCacheStoreWriteLeaseCurrent,
+  subscribeCacheStoreRevocation,
 } from './cacheStoreDb';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryptedRooms';
 import {
@@ -39,10 +42,10 @@ const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
   id,
   indexed,
   activity: 50,
+  rootTs: 10,
+  replyCount: indexed ? 2 : 0,
+  unread: indexed,
   presentation: {
-    rootTs: 10,
-    replyCount: indexed ? 2 : 0,
-    unread: indexed,
     involved: true,
     forUser: indexed,
     participants: [],
@@ -233,14 +236,14 @@ describe('All threads checkpoint', () => {
       expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).toContain(GATE);
       encrypted = true;
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([
-        { id: '$gate', indexed: true, activity: 50 },
+        { id: '$gate', indexed: true, activity: 50, rootTs: 10, replyCount: 2, unread: true },
       ]);
       await scrubAllThreadsPlaintext(SESSION, ORCHARD);
       const read = () => readMetaRecord(SESSION, ORCHARD, SCOPE);
       expect(JSON.stringify(await read())).not.toContain(GATE);
       await save(ORCHARD, fact('$branch'));
       expect((await read())?.allThreads?.facts).toEqual([
-        { id: '$branch', indexed: true, activity: 50 },
+        { id: '$branch', indexed: true, activity: 50, rootTs: 10, replyCount: 2, unread: true },
       ]);
       reportCacheWriteError('test', new DOMException('quota', 'QuotaExceededError'));
       expect(await save(ORCHARD, fact())).toBe(false);
@@ -263,11 +266,54 @@ it('skips malformed facts in an encrypted row without blocking other data', asyn
     );
     await save(GARDEN, fact('$bench', false));
     const { facts } = await load(ORCHARD, GARDEN);
-    expect(facts.get(ORCHARD)).toEqual([{ id: '$gate', indexed: true, activity: 50 }]);
+    expect(facts.get(ORCHARD)).toEqual([
+      { id: '$gate', indexed: true, activity: 50, rootTs: 10, replyCount: 2, unread: true },
+    ]);
     expect(facts.get(GARDEN)).toEqual([fact('$bench', false)]);
     await scrubAllThreadsPlaintext(SESSION, ORCHARD);
     expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).not.toContain(GATE);
   } finally {
     stop();
   }
+});
+
+it('filters durable redactions on both load and save after a fresh room fence', async () => {
+  await saveRoomEventsToCache(SESSION, ORCHARD, [
+    {
+      event_id: '$redaction',
+      room_id: ORCHARD,
+      origin_server_ts: 200,
+      type: 'm.room.redaction',
+      redacts: '$edit',
+      content: {},
+    },
+  ]);
+  revokeCacheStoreWrites(SESSION);
+  const stale = fact();
+  const valid = fact('$bench', false);
+  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
+    store.put({
+      metaKey: buildMetaKey(ORCHARD, SCOPE),
+      roomId: ORCHARD,
+      scope: SCOPE,
+      allThreads: { v: 2, facts: [stale, valid] },
+    })
+  );
+  expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([valid]);
+  expect(await save(ORCHARD, stale, valid)).toBe(true);
+  expect((await readMetaRecord(SESSION, ORCHARD, SCOPE))?.allThreads?.facts).toEqual([valid]);
+});
+
+it('notifies sessions without a lease only after all session leases are revoked', () => {
+  const first = captureCacheStoreWriteLease('first-global-revoke');
+  const second = captureCacheStoreWriteLease('second-global-revoke');
+  const check = vi.fn(() =>
+    expect([first, second].some(isCacheStoreWriteLeaseCurrent)).toBe(false)
+  );
+  const stopFirst = subscribeCacheStoreRevocation(first.sessionId, check);
+  const stopOther = subscribeCacheStoreRevocation('listener-only', check);
+  revokeAllCacheStoreWrites();
+  stopFirst();
+  stopOther();
+  expect(check).toHaveBeenCalledTimes(2);
 });

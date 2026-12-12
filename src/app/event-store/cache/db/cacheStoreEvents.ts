@@ -28,6 +28,7 @@ import { createLedgerTracker, type LedgerTracker } from './cacheStoreLedger';
 import { hasUnsavedRoomCacheGap, whenRoomCacheGapsSaved } from './cacheStoreGap';
 import {
   applyRoomOfflineProgressPatch,
+  loadKnownRedactedRelationEventIds,
   OFFLINE_SCOPE,
   type RoomOfflineProgressPatch,
 } from './cacheStoreMeta';
@@ -47,7 +48,6 @@ import {
   EVENTS_STORE,
   ATTACHMENTS_STORE,
   ATTACHMENT_REFERENCES_STORE,
-  buildRedactedRelationMetaKey,
   MAX_EVENT_ID,
   MAX_EVENT_TS,
   META_STORE,
@@ -175,45 +175,6 @@ const collectRedactionMarkerCandidateIds = (rawEvents: readonly Partial<IEvent>[
   return eventIds;
 };
 
-const loadKnownRedactedRelationEventIds = (
-  metaStore: IDBObjectStore,
-  roomId: string,
-  candidates: ReadonlySet<string>,
-  current: ReadonlySet<string>,
-  onReady: (eventIds: Set<string>) => void,
-  onError: (error: DOMException | null) => void
-): void => {
-  if (candidates.size === 0) {
-    onReady(new Set(current));
-    return;
-  }
-  const knownEventIds = new Set(current);
-  const unresolvedEventIds = Array.from(candidates).filter(
-    (eventId) => !knownEventIds.has(eventId)
-  );
-  if (unresolvedEventIds.length === 0) {
-    onReady(knownEventIds);
-    return;
-  }
-
-  let pending = unresolvedEventIds.length;
-  let failed = false;
-  unresolvedEventIds.forEach((eventId) => {
-    const request = metaStore.get(buildRedactedRelationMetaKey(roomId, eventId));
-    request.onsuccess = () => {
-      if (failed) return;
-      if (request.result) knownEventIds.add(eventId);
-      pending -= 1;
-      if (pending === 0) onReady(knownEventIds);
-    };
-    request.onerror = () => {
-      if (failed) return;
-      failed = true;
-      onError(request.error);
-    };
-  });
-};
-
 const collectRedactedTombstones = (
   rawEvents: readonly Partial<IEvent>[]
 ): Map<string, Partial<IEvent>> => {
@@ -284,13 +245,7 @@ const collectRedactedIdsWithoutMarker = async (
       roomId,
       redactedEventIds,
       new Set<string>(),
-      (markedEventIds) => {
-        const unmarkedIds = new Set<string>();
-        redactedEventIds.forEach((eventId) => {
-          if (!markedEventIds.has(eventId)) unmarkedIds.add(eventId);
-        });
-        resolve(unmarkedIds);
-      },
+      (marked) => resolve(new Set([...redactedEventIds].filter((id) => !marked.has(id)))),
       reject
     );
     transaction.onerror = () => reject(transaction.error);
@@ -1100,7 +1055,7 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
           sessionId,
           roomId,
           scopedKeys,
-          Array.from(eventIds),
+          eventIds,
           removedIds
         );
       }
@@ -1116,7 +1071,7 @@ const runRoomDeleteBatchTxn = (
   sessionId: string,
   roomId: string,
   scopedKeys: Set<string>,
-  byEventIds: string[],
+  byEventIds: ReadonlySet<string>,
   removedIds: ReadonlySet<string>
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
@@ -1152,7 +1107,7 @@ const runRoomDeleteBatchTxn = (
     };
     ledger.readBaseline(ledgerStore, eventStore, () => {
       // Find thread scopes before scoped deletes can remove their attribution evidence.
-      let pendingCursors = byEventIds.length;
+      let pendingCursors = byEventIds.size;
       if (!pendingCursors) deleteScopedKeys();
       byEventIds.forEach((eventId) => {
         const scopes = new Set<string>();

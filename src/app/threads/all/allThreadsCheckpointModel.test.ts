@@ -1,6 +1,5 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { buildCrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
@@ -13,8 +12,24 @@ import {
   setup,
   reply,
   listRoot,
+  liveEntry,
   saved,
 } from './test-utils/checkpointFixtures';
+
+const enableServerThreadList = () => {
+  const { hasServerSideListSupport, hasServerSideSupport } = Thread;
+  Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+  return () => Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
+};
+const setWriterName = (room: ReturnType<typeof setup>, displayname: string) =>
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      type: 'm.room.member',
+      state_key: WRITER,
+      content: { membership: 'join', displayname },
+    }),
+  ]);
 
 it('keeps an indexed fact through absent or weaker live evidence without claiming history coverage', () => {
   const room = setup();
@@ -34,12 +49,7 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
     },
   });
   const event = root();
-  const live = buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: event,
-    currentUserId: ME,
-  })!;
+  const live = liveEntry(room, event);
   expect(read(saved, live, undefined).entry?.threadRecord.status.replyCount).toBe(4);
   expect(
     read(saved, undefined, { root: event }).entry?.threadRecord.presentation.rootPreviewText
@@ -49,9 +59,7 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
 it.each([false, true])(
   'does not treat SDK roots inserted by limited sync as listed (cached bundle: %s)',
   async (hasBundle) => {
-    const previousList = Thread.hasServerSideListSupport;
-    const previousThreads = Thread.hasServerSideSupport;
-    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const restoreSupport = enableServerThreadList();
     try {
       const room = setup();
       await room.createThreadsTimelineSets();
@@ -67,20 +75,11 @@ it.each([false, true])(
         expect(room.threadsTimelineSets[0]?.findEventById('$root')?.getId()).toBe('$root')
       );
       const read = () =>
-        createCheckpointRoomReader(room, ME)(
-          saved,
-          buildCrossRoomThreadIndexEntry({
-            room,
-            threadRootId: '$root',
-            currentUserId: ME,
-          }),
-          undefined
-        ).entry?.threadRecord;
+        createCheckpointRoomReader(room, ME)(saved, liveEntry(room), undefined).entry?.threadRecord;
       expect(read()?.status.replyCount).toBe(4);
       expect(read()?.presentation.latestReplyPreviewText).toBe('Use the wooden planter');
     } finally {
-      Thread.hasServerSideListSupport = previousList;
-      Thread.hasServerSideSupport = previousThreads;
+      restoreSupport();
     }
   }
 );
@@ -88,9 +87,7 @@ it.each([false, true])(
 it.each([false, true])(
   'uses the actual /threads wire bundle, not stale mapped unsigned (%s)',
   async (withBundle) => {
-    const previousList = Thread.hasServerSideListSupport;
-    const previousThreads = Thread.hasServerSideSupport;
-    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const restoreSupport = enableServerThreadList();
     try {
       const room = setup();
       const stale = root();
@@ -105,19 +102,14 @@ it.each([false, true])(
         chunk: [{ ...root().event, unsigned: withBundle ? unsigned : {} }],
       });
       await room.fetchRoomThreads();
-      const live = buildCrossRoomThreadIndexEntry({
-        room,
-        threadRootId: '$root',
-        currentUserId: ME,
-      });
+      const live = liveEntry(room);
       const entry = createCheckpointRoomReader(room, ME)(saved, live, undefined).entry!;
       expect(entry.threadRecord.status.replyCount).toBe(withBundle ? 1 : 4);
       expect(entry.threadRecord.presentation.latestReplyPreviewText).toBe(
         withBundle ? 'Use the clay pot' : 'Use the wooden planter'
       );
     } finally {
-      Thread.hasServerSideListSupport = previousList;
-      Thread.hasServerSideSupport = previousThreads;
+      restoreSupport();
     }
   }
 );
@@ -127,23 +119,25 @@ it('takes a server-listed decrease and replaces a promoted standalone under the 
   const event = root();
   const live = listRoot(room, event, reply('$other', 200, 'Try a different pot'));
   const read = createCheckpointRoomReader(room, ME);
-  const lower = read(saved, live, undefined);
-  expect(lower.entry?.lastActivityTs).toBe(200);
-  expect(lower.entry?.threadRecord.status.replyCount).toBe(1);
-  const sameCount = read(
-    { ...saved, presentation: { ...saved.presentation!, replyCount: 1 } },
+  vi.spyOn(room.getThread('$root')!, 'length', 'get').mockReturnValue(4);
+  const lower = read(
+    {
+      ...saved,
+      presentation: { ...saved.presentation!, title: { summaryText: 'Planters', messageCount: 4 } },
+    },
     live,
     undefined
   );
+  expect(lower.entry?.lastActivityTs).toBe(200);
+  expect(lower.entry?.threadRecord.status.replyCount).toBe(1);
+  expect(lower.entry?.threadRecord.presentation.messageCount).toBe(1);
+  expect(matchesThreadPeopleFilter(lower.entry!.threadRecord, [ME])).toBe(false);
+  const sameCount = read({ ...saved, replyCount: 1 }, live, undefined);
   expect(sameCount.entry?.lastActivityTs).toBe(300);
   expect(sameCount.entry?.threadRecord.presentation.latestReplyPreviewText).toBe(
     'Use the wooden planter'
   );
-  const standalone = read(
-    { ...saved, indexed: false, presentation: { ...saved.presentation!, replyCount: 0 } },
-    live,
-    undefined
-  );
+  const standalone = read({ ...saved, indexed: false, replyCount: 0 }, live, undefined);
   expect(standalone.entry?.key).toBe(lower.entry?.key);
   expect(standalone.entry?.threadRecord.status.replyCount).toBe(1);
 });
@@ -159,7 +153,8 @@ it('takes the surviving server preview instead of a detached reply after a count
   expect(merged.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
   expect(checkpointFact(room, live, true, saved, { reply: detached })).toMatchObject({
     replyId: '$survivor',
-    presentation: { replyCount: 1, preview: 'Use the clay pot' },
+    replyCount: 1,
+    presentation: { preview: 'Use the clay pot' },
   });
   const emptyRoom = setup();
   const emptyRoot = root();
@@ -177,14 +172,7 @@ it('keeps the saved name until a member profile supplies a current one', () => {
   const restored = { root: root(), reply: reply('$reply', 302, 'Use the wooden planter') };
   const read = () => createCheckpointRoomReader(room, ME)(saved, undefined, restored).entry!;
   expect(checkpointFact(room, read(), true).presentation?.senderName).toBe('Garden Writer');
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      ...root().event,
-      type: 'm.room.member',
-      state_key: WRITER,
-      content: { membership: 'join', displayname: 'Garden Planner' },
-    }),
-  ]);
+  setWriterName(room, 'Garden Planner');
   expect(checkpointFact(room, read(), true).presentation?.senderName).toBe('Garden Planner');
 });
 
@@ -206,52 +194,36 @@ it('projects current room tags including an explicit clear, then honors removal'
   ]);
   room.currentState.setStateEvents([tags({}, 20)]);
   expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined).entry?.tags).toEqual([]);
-  expect(
-    createCheckpointRoomReader(room, ME)(saved, undefined, undefined, new Set(['$root']))
-  ).toEqual({ removed: true });
+  room.redactedBundledEdits.add('$root');
+  expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined)).toEqual({
+    removed: true,
+  });
 });
 
 it('names the earlier reply and its edit when a newer title notice is not the preview', () => {
   const room = setup();
   const event = root();
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
-  const makeReply = (id: string, ts: number, body: string, extra = {}) =>
-    new MatrixEvent({
-      ...event.event,
-      event_id: id,
-      origin_server_ts: ts,
-      content: {
-        msgtype: 'm.text',
-        body,
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-        ...extra,
-      },
-    });
-  const reply = makeReply('$reply', 200, 'Set out a tray');
-  reply.makeReplaced(
-    makeReply('$edit', 250, '* Use two trays', {
+  const preview = reply('$reply', 200, 'Set out a tray');
+  preview.makeReplaced(
+    reply('$edit', 250, '* Use two trays', {
       'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
       'm.new_content': { msgtype: 'm.text', body: 'Use two trays' },
     })
   );
-  const title = makeReply('$title', 300, 'Potting plans', {
+  const title = reply('$title', 300, 'Potting plans', {
     msgtype: 'm.notice',
     'io.mindroom.thread_summary': { version: 1, summary: 'Potting plans' },
   });
-  const live = buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: event,
-    currentUserId: ME,
-  })!;
+  const live = liveEntry(room, event);
   Object.assign(
     live.threadRecord.presentation,
     resolveThreadPresentationSnapshot({
       room,
       threadRootId: '$root',
       rootEvent: event,
-      thread: { events: [reply, title], replyToEvent: title, room },
-      visibleReplyEvents: [reply, title],
+      thread: { events: [preview, title], replyToEvent: title, room },
+      visibleReplyEvents: [preview, title],
     })
   );
   const fact = checkpointFact(room, live, true);
@@ -267,8 +239,11 @@ it('names the earlier reply and its edit when a newer title notice is not the pr
   expect(
     cold(fact, undefined, undefined).entry?.threadRecord.presentation.latestReplyPreviewText
   ).toBe('Use two trays');
-  for (const id of ['$reply', '$edit'])
-    expect(cold(fact, undefined, undefined, new Set([id]))).toEqual({ removed: true });
+  for (const id of ['$reply', '$edit']) {
+    room.redactedBundledEdits.add(id);
+    expect(cold(fact, undefined, undefined)).toEqual({ removed: true });
+    room.redactedBundledEdits.delete(id);
+  }
 });
 
 it('keeps a standalone root edit until live catches up and persists the newer revision again', () => {
@@ -289,13 +264,7 @@ it('keeps a standalone root edit until live catches up and persists the newer re
   room.getUnfilteredTimelineSet().addLiveEvent(unedited, { addToState: false });
   const edited = root();
   edited.makeReplaced(makeEdit('$correction', 200, 'Plant the rosemary'));
-  const snapshot = (threadRootEvent: MatrixEvent) =>
-    buildCrossRoomThreadIndexEntry({
-      room,
-      threadRootId: '$root',
-      threadRootEvent,
-      currentUserId: ME,
-    })!;
+  const snapshot = (event: MatrixEvent) => liveEntry(room, event);
   const fact = checkpointFact(room, snapshot(edited), false);
   const read = createCheckpointRoomReader(room, ME);
   for (const local of [undefined, { root: edited }]) {
@@ -318,14 +287,7 @@ it('saves the name shown after member hydration without rebuilding the live inde
   const room = setup();
   const live = listRoot(room, root(), reply('$reply', 300, 'Use the wooden planter'));
   expect(live.threadRecord.presentation.lastSenderDisplayName).toBe(WRITER);
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      ...root().event,
-      type: 'm.room.member',
-      state_key: WRITER,
-      content: { membership: 'join', displayname: 'Garden Writer' },
-    }),
-  ]);
+  setWriterName(room, 'Garden Writer');
   const fact = checkpointFact(room, live, true);
   const restored = createCheckpointRoomReader(setup(), ME)(fact, undefined, undefined).entry!;
   expect(restored.threadRecord.presentation.lastSenderDisplayName).toBe('Garden Writer');

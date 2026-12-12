@@ -23,7 +23,7 @@ and the meaning of individual marks.
 
 ### Reopening All threads
 
-Global All threads merges a room-scoped checkpoint from the session event cache with the live thread index before running its ordinary filters and grouping. The checkpoint is not part of the shared index or proof of downloaded history. It stores bounded presentation facts for unencrypted rooms and event pointers for encrypted rooms. Current membership, visibility, tags, trust, redactions, and the room cache's write fences still apply. The saved scroll anchor names events rather than storing card markup. Only the visible window reads local events on reopen; shared thread-list loading fetches the visible rooms' recent pages before older pages.
+Global All threads merges a room-scoped checkpoint from the session event cache with the live thread index before running its ordinary filters and grouping. The checkpoint is not part of the shared index or proof of downloaded history. It stores bounded presentation facts for unencrypted rooms and event pointers for encrypted rooms. Current membership, visibility, tags, trust, redactions, and the room cache's write fences still apply. The saved scroll anchor names events rather than storing card markup. Local event reads cover visible cards, offscreen pending workflow signals, and committed search in encrypted rooms. Shared thread-list loading fetches the visible rooms' recent pages before older pages.
 
 ## Layout
 

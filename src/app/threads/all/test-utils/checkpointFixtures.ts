@@ -23,7 +23,7 @@ export const setup = () => {
   mx.store.storeRoom(room);
   return room;
 };
-export const reply = (id: string, ts: number, body: string) =>
+export const reply = (id: string, ts: number, body: string, extra = {}) =>
   new MatrixEvent({
     ...root().event,
     event_id: id,
@@ -32,8 +32,17 @@ export const reply = (id: string, ts: number, body: string) =>
       msgtype: 'm.text',
       body,
       'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      ...extra,
     },
   });
+export const liveEntry = (room: Room, threadRootEvent?: MatrixEvent) =>
+  buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: threadRootEvent?.getId() ?? '$root',
+    threadRootEvent,
+    currentUserId: room.myUserId,
+  })!;
+
 export const listRoot = (
   room: Room,
   event: MatrixEvent,
@@ -44,8 +53,8 @@ export const listRoot = (
     'm.relations': { 'm.thread': { count, latest_event: latestReply?.event } },
   });
   if (latestReply) {
-    event.setThread(room.createThread('$root', event, [], false));
-    const thread = room.getThread('$root')!;
+    const thread = room.createThread('$root', event, [], false);
+    event.setThread(thread);
     latestReply.setThread(thread);
     thread.addEvents([latestReply], false);
   }
@@ -54,25 +63,20 @@ export const listRoot = (
   list.addLiveEvent(event, { addToState: false });
   const sets: EventTimelineSet[] = room.threadsTimelineSets;
   sets.push(list);
-  return buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: event,
-    currentUserId: ME,
-  })!;
+  return liveEntry(room, event);
 };
 export const saved: AllThreadsFact = {
   id: '$root',
   indexed: true,
   activity: 300,
   replyId: '$reply',
+  rootTs: 100,
+  senderId: WRITER,
+  replyCount: 4,
+  unread: true,
   presentation: {
-    rootTs: 100,
-    rootSender: WRITER,
     latestSender: WRITER,
     latestTs: 300,
-    replyCount: 4,
-    unread: true,
     involved: true,
     forUser: true,
     root: 'Plant the lavender',

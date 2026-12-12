@@ -138,9 +138,9 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   );
   const activeRoomIds = useMemo(() => [...allowedRoomIds], [allowedRoomIds]);
   const waitingFilter = isRestrictedTriState(filterState.waiting);
+  const hasFreeText = !!filterState.freeText.trim();
   const hydrateForSearch =
-    !!filterState.freeText.trim() ||
-    !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
+    hasFreeText || !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
   const threadMembers = useVisibleThreadMembers({
     mx,
     rooms,
@@ -155,14 +155,9 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const liveEntries = useMemo(
     () =>
       measureDeepTracePhase('spaceThreads.collect', () =>
-        mergeMultiRoomThreadEntries(
-          indexSnapshot.entries,
-          standalone,
-          roomById,
-          global ? undefined : ignoredUsersSet
-        )
+        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById)
       ),
-    [global, ignoredUsersSet, indexSnapshot.entries, roomById, standalone]
+    [indexSnapshot.entries, roomById, standalone]
   );
   const checkpoint = useAllThreadsCheckpoint({
     mx,
@@ -175,7 +170,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     scopeKey,
     roomsVersion: metaVersion,
     memberVersion: threadMembers.loadedMembersVersion,
-    searchRoomIds: global && filterState.freeText.trim() ? allowedRoomIds : undefined,
+    searchRoomIds: global && hasFreeText ? allowedRoomIds : undefined,
   });
   const threadListsSettled = useJoinedRoomThreadLists(
     true,
@@ -187,12 +182,12 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   );
   const mergedEntries = useMemo(
     () =>
-      global && ignoredUsersSet.size
+      ignoredUsersSet.size
         ? checkpoint.entries.filter(
             (entry) => !entry.rootSenderId || !ignoredUsersSet.has(entry.rootSenderId)
           )
         : checkpoint.entries,
-    [checkpoint.entries, global, ignoredUsersSet]
+    [checkpoint.entries, ignoredUsersSet]
   );
   const triggers = useAllRoomTriggers(!paused);
   const snoozeNow = useSnoozeNow(
@@ -407,7 +402,6 @@ export function useAllThreadsController(scope: AllThreadsScope) {
             : undefined;
 
   return {
-    myUserId,
     threadMembers,
     scopeKey,
     scopeActive: hasThreadScopeRules(result.effectiveFilterState.scope),

@@ -1,9 +1,6 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
-import {
-  buildCrossRoomThreadIndexEntry,
-  type CrossRoomThreadIndexEntry,
-} from '../cross-room/crossRoomThreadIndex';
+import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -11,7 +8,16 @@ import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { ME, WRITER, ROOM, root, setup, reply, listRoot } from './test-utils/checkpointFixtures';
+import {
+  ME,
+  WRITER,
+  ROOM,
+  root,
+  setup,
+  reply,
+  listRoot,
+  liveEntry,
+} from './test-utils/checkpointFixtures';
 
 it('keeps known People and For Me when the server only rediscovers the latest reply', () => {
   const room = setup();
@@ -87,8 +93,7 @@ it('drops a standalone mention when a readable root edit removes it', () => {
   const original = root();
   original.event.content!['m.mentions'] = { user_ids: [ME] };
   room.getUnfilteredTimelineSet().addLiveEvent(original, { addToState: false });
-  const build = () =>
-    buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: ME })!;
+  const build = () => liveEntry(room);
   const warm = build();
   expect(warm.isInvolved).toBe(true);
   const fact = checkpointFact(room, warm, false);
@@ -118,12 +123,7 @@ it('drops a cached relay attribution when its sender is no longer trusted', () =
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
   setKnownMindroomAgents(ME, new Set([WRITER]));
   try {
-    const warm = buildCrossRoomThreadIndexEntry({
-      room,
-      threadRootId: '$root',
-      threadRootEvent: event,
-      currentUserId: ME,
-    })!;
+    const warm = liveEntry(room, event);
     expect(warm.isForUser).toBe(true);
     const fact = checkpointFact(room, warm, false);
     const cold = setup();

@@ -1,3 +1,4 @@
+import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -398,7 +399,7 @@ const getThreadResolverUserId = (
   return typeof userId === 'string' && userId.trim().length > 0 ? userId.trim() : undefined;
 };
 
-export const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
+const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
   const isResolved = resolution?.isResolved ?? false;
   const snooze = parseThreadSnooze(resolution?.tags?.[SNOOZED_TAG] as TagMetadata | undefined);
   return {
@@ -488,7 +489,7 @@ export const buildThreadRecord = ({
       : Math.max(fallbackReplyCount ?? 0, fallbackMessageCount ?? 0);
   let recordReplyCount: number | undefined;
   if (evidence?.exactReplyCount !== undefined) {
-    recordReplyCount = evidence.exactReplyCount;
+    recordReplyCount = evidence.exactReplyCount + pendingThreadReplyCount(thread);
   } else if (serverCounted) {
     const serverReplyCount = getVisibleThreadMessageCount(thread, undefined, visibleReplyEvents);
     recordReplyCount = serverReplyCount > 0 || zeroReplyThreadRoot ? serverReplyCount : undefined;
@@ -530,11 +531,11 @@ export const buildThreadRecord = ({
     fallbackLatestReplyTs,
     fallbackLastActivityTs,
     fallbackLastSenderId,
-    fallbackMessageCount:
-      serverCounted || evidence?.exactReplyCount !== undefined
-        ? recordReplyCount
-        : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
+    fallbackMessageCount: serverCounted
+      ? recordReplyCount
+      : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
+    exactMessageCount: evidence?.exactReplyCount === undefined ? undefined : recordReplyCount,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
     evidence: evidence?.preview,

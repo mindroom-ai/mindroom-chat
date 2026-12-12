@@ -72,11 +72,9 @@ import {
   type RelationSnapshotMode,
 } from '../../matrix/eventRevision';
 
-// ISSUE-207 P2.3: the write-boundary now lives inside cacheStore save
-// entry points (single choke point). eventRepository is a serialization
-// seam only — it does NOT wrap the save with its own health gate or
-// catch. Callers still import from here and see the same return shape.
+// The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
+export { PAGE_SIZE, yieldMacrotask } from './db/cacheStoreEvents';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
 export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db/cacheStoreDb';
 
@@ -85,7 +83,6 @@ export {
   THREAD_CATALOGUE_LIMIT,
   allThreadsFactReferences,
   captureAllThreadsWriteLease,
-  createAllThreadsRoomSnapshot,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
@@ -93,9 +90,7 @@ export {
   saveAllThreadsLocation,
   type AllThreadsFact,
   type AllThreadsLocation,
-  type AllThreadsLocalEvents,
 } from './db/cacheStoreAllThreads';
-export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
 
 export {
   deleteRoomEventsFromCache,

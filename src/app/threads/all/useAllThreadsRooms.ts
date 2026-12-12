@@ -278,7 +278,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
         schedule();
       }
       if (!latest.current.roomById.has(id)) return;
-      if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
+      if (ROOT_STATE_TYPES.has(type)) {
+        metadataDirty = true;
+        dirtyRoom(id);
+      }
       if (isAgentTrustStateEvent(type)) {
         dirtyRoom(id);
         if (latest.current.directIds.has(id)) changedDirects.add(id);
@@ -310,6 +313,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       const { roomById } = latest.current;
       if (!roomById.has(roomId)) return;
       dirtyRoomIds.delete(roomId);
+      bumpMetaVersion((version) => version + 1);
       refreshStandalone(roomById, [roomId], myUserId);
     });
     return () => {

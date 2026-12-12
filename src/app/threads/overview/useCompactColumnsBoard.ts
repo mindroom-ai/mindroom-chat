@@ -20,10 +20,11 @@ import {
   getVisibleColumnCardIds,
 } from './compactColumnsLayout';
 import {
-  COMPACT_THREAD_SECTION_ORDER,
+  isCompactThreadSectionId,
   type CompactThreadSection,
   type CompactThreadSectionId,
 } from './compactThreadSections';
+import { rowIdToCardId } from './useCompactBodyCards';
 import { useCompactFocusRecovery } from './useCompactFocusRecovery';
 
 type ScopeColumnsMemory = {
@@ -60,8 +61,8 @@ export const seedCompactColumnsPosition = (
   if (scope.scrollLeft !== undefined || scope.scrollTops.size || scope.limits.size) return false;
   scope.scrollLeft = position.left;
   for (const panel of position.panels) {
-    const id = COMPACT_THREAD_SECTION_ORDER.find((section) => section === panel.id);
-    if (!id) continue;
+    const { id } = panel;
+    if (!isCompactThreadSectionId(id)) continue;
     scope.scrollTops.set(id, panel.top);
     if (panel.limit && panel.limit > COMPACT_COLUMN_INITIAL_CARDS)
       scope.limits.set(id, panel.limit);
@@ -75,7 +76,6 @@ export type UseCompactColumnsBoardOptions = {
   sections: readonly CompactThreadSection[];
   folded: readonly CompactThreadSectionId[];
   scrollMemory: ScrollAnchorMemory;
-  idOf?: (card: HTMLElement) => string | undefined;
   onViewport?: ReportScrollViewport;
   getRowId?: (row: Element) => string | undefined;
 };
@@ -92,7 +92,6 @@ export const useCompactColumnsBoard = ({
   sections,
   folded,
   scrollMemory,
-  idOf,
   onViewport,
   getRowId,
 }: UseCompactColumnsBoardOptions) => {
@@ -133,7 +132,8 @@ export const useCompactColumnsBoard = ({
     () => getVisibleColumnCardIds(sections, folded, limits),
     [folded, limits, sections]
   );
-  const latestRef = useLatestRef({ sections, foldedSet });
+  const latestRef = useLatestRef({ sections, foldedSet, limits });
+  const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
 
   useLayoutEffect(() => {
     limits.forEach((limit, id) => {
@@ -209,34 +209,36 @@ export const useCompactColumnsBoard = ({
     };
   }, [allOpenIds, idOf, revealCard, viewRef, visibleIds]);
 
-  const hasCards = visibleIds.length > 0;
-  const limitsRef = useLatestRef(limits);
+  const scheduleViewport = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     const board = boardRef.current;
-    if (!onViewport || !board || !hasCards) return undefined;
+    if (!onViewport || !board) return undefined;
     const read = (departing = false) => {
       const { left, right, height } = board.getBoundingClientRect();
       if (height <= 0) return;
       const anchors: ScrollAnchorSnapshot['anchors'] = [];
       const panels: ColumnViewport['panels'] = [];
       for (const body of board.querySelectorAll<HTMLElement>('[data-compact-column-body]')) {
-        const id = COMPACT_THREAD_SECTION_ORDER.find(
-          (section) => section === body.dataset.compactColumnBody
-        );
-        if (!id) continue;
-        panels.push({ id, top: body.scrollTop, limit: limitsRef.current.get(id) });
+        const { compactColumnBody: id } = body.dataset;
+        if (!isCompactThreadSectionId(id)) continue;
+        panels.push({ id, top: body.scrollTop, limit: latestRef.current.limits.get(id) });
         const rect = body.getBoundingClientRect();
         if (rect.right > left && rect.left < right)
           anchors.push(...captureScrollAnchors(body, getRowId).anchors);
       }
       onViewport({ scrollTop: 0, anchors, columns: { left: board.scrollLeft, panels } }, departing);
     };
-    const stop = watchScrollViewport(board, read);
+    const { schedule, stop } = watchScrollViewport(board, read);
+    scheduleViewport.current = schedule;
     return () => {
+      scheduleViewport.current = undefined;
       stop();
       read(true);
     };
-  }, [getRowId, hasCards, limitsRef, onViewport, scopeState]);
+  }, [getRowId, latestRef, onViewport, scopeState]);
+  useLayoutEffect(() => {
+    scheduleViewport.current?.();
+  }, [folded, limits, sections, visibleIds]);
 
   const focusSnapshot = useCompactFocusRecovery({ viewRef, ids: allOpenIds, idOf });
   return {

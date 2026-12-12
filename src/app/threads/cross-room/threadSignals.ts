@@ -16,12 +16,8 @@ import {
 } from '../../event-store/threads/streamFinish';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
-import {
-  compareEventRevisions,
-  describeMatrixEventRevision,
-  isKnownRedactedEventId,
-} from '../../matrix/eventRevision';
-import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { isKnownRedactedEventId, supersedesLiveEvent } from '../../matrix/eventRevision';
+import type { AllThreadsLocalEvents } from '../all/allThreadsRoomSnapshot';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
   getAiRunInfo,
@@ -245,13 +241,7 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
   };
 };
 
-export type LocalThreadSignalEvents = {
-  /** Reconciled read state for a detached window without a live SDK thread. */
-  repliesRead?: boolean;
-  root?: MatrixEvent;
-  reply?: MatrixEvent;
-  waiting?: MatrixEvent[];
-};
+export type LocalThreadSignalEvents = Pick<AllThreadsLocalEvents, 'root' | 'reply' | 'waiting'>;
 
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
@@ -265,13 +255,7 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
       !isKnownRedactedEventId(room, id) &&
       !event.isRedacted() &&
       (!room.hasEncryptionStateEvent() || event.isEncrypted()) &&
-      (!live ||
-        (!live.isRedacted() &&
-          (isUnreadableYet(live) ||
-            compareEventRevisions(
-              describeMatrixEventRevision(event),
-              describeMatrixEventRevision(live)
-            ) > 0)))
+      supersedesLiveEvent(event, live)
     );
   };
   const root = local?.root && newerLocal(local.root, liveRoot) ? local.root : liveRoot;
@@ -362,7 +346,7 @@ export const readThreadSignals = (
   userId: string,
   now = Date.now(),
   resolvedTs?: number,
-  local?: LocalThreadSignalEvents
+  local?: LocalThreadSignalEvents & { repliesRead?: boolean }
 ): ThreadSignals => {
   const { thread, all, root, replies } = threadEvents(room, rootId, local);
   const isAgent = (senderId: string | undefined) => isTrustedMindroomAgent(senderId, userId, room);

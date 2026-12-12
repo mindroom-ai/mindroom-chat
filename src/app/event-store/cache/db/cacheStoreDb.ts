@@ -278,7 +278,7 @@ export const subscribeCacheStoreRevocation = (sessionId: string, listener: Revoc
       revocationListeners.delete(sessionId);
   };
 };
-const roomLeaseKey = (sessionId: string, roomId: string): string =>
+export const roomLeaseKey = (sessionId: string, roomId: string): string =>
   JSON.stringify([sessionId, roomId]);
 
 export const captureCacheStoreWriteLease = (
@@ -317,8 +317,13 @@ export const revokeCacheStoreWrites = (sessionId: string): void => {
 export const revokeAllCacheStoreWrites = (): void => {
   writeGenerationBySession.forEach((generation, sessionId) => {
     writeGenerationBySession.set(sessionId, generation + 1);
-    notifyRevocation(sessionId);
   });
+  const sessions = new Set([
+    ...writeGenerationBySession.keys(),
+    ...revocationListeners.keys(),
+    ...revocationVersions.keys(),
+  ]);
+  sessions.forEach((id) => notifyRevocation(id));
 };
 
 /**

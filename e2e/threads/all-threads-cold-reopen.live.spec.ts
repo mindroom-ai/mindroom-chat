@@ -31,11 +31,13 @@ type Frame = {
   scrollTop: number;
 };
 
+type CountSample = { text: string; label: string; width: number };
+
 // Record browser frames, not polling samples. A count and a card in the same frame are the
 // first usable list even if later responses rapidly hide an incomplete first paint.
 function recordFrames(selector: string) {
   const frames: Frame[] = [];
-  const counts: { text: string; label: string; width: number }[] = [];
+  const counts: CountSample[] = [];
   Object.assign(window, { reopenFrames: frames, reopenCounts: counts });
 
   const sample = () => {
@@ -241,9 +243,7 @@ test(
         .toBeGreaterThan(0);
       const first = (await readFrames(cold))[0]!;
       const counts = await cold.evaluate(
-        () =>
-          (window as unknown as { reopenCounts: { text: string; label: string; width: number }[] })
-            .reopenCounts
+        () => (window as unknown as { reopenCounts: CountSample[] }).reopenCounts
       );
       expect(counts.at(-1)?.text).toBe(String(TOTAL));
       for (const count of counts) {
@@ -305,9 +305,8 @@ test(
         contentType: 'application/json',
       });
       expect([...new Set(frames.map(({ count }) => count))]).toEqual([warm.count]);
-      expect(frames.slice(beforeRefresh.length - 1).map(({ keys }) => keys)).toEqual(
-        frames.slice(beforeRefresh.length - 1).map(() => returned.keys)
-      );
+      const refreshFrames = frames.slice(beforeRefresh.length - 1);
+      expect(refreshFrames.map(({ keys }) => keys)).toEqual(refreshFrames.map(() => returned.keys));
       expect(frames.at(-1)?.sections).toEqual(returned.sections);
       expect(Math.abs(frames.at(-1)!.offset - returned.offset)).toBeLessThanOrEqual(2);
       await shot(cold, 'unchanged-refresh');
