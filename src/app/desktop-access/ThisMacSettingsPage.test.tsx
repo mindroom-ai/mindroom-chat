@@ -6,7 +6,7 @@ import type { FocusTrap } from 'focus-trap-react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { desktopAccountKey } from '../lib/desktopAccountKey';
 import type {
   DesktopAccessBridge,
@@ -496,10 +496,6 @@ describe('ThisMacSettingsPage', () => {
         control_scope: 'computer',
       };
       vi.mocked(access.updateLimits).mockImplementationOnce(async () => pushStatus(active));
-      if (state === 'observe_only')
-        provision.mockResolvedValueOnce(
-          Response.json({ connections: [], desktop_pairing_grants: ['@mindroom_code:example.org'] })
-        );
 
       render(
         <Provider store={createStore()}>
@@ -532,7 +528,7 @@ describe('ThisMacSettingsPage', () => {
     }
   );
 
-  it.each(['unlinked installation', 'removed desktop share', 'wrong requester'] as const)(
+  it.each(['unlinked installation', 'missing share provisioning', 'wrong requester'] as const)(
     'blocks Resume without issuing a grant: %s',
     async (problem) => {
       const paused = makeSnapshot({
@@ -544,27 +540,33 @@ describe('ThisMacSettingsPage', () => {
       });
       paused.status!.bridge.state = 'observe_only';
       const [target, other] = paused.status!.config.controllers;
+      const shared = problem === 'missing share provisioning';
       const wrongRequester = problem === 'wrong requester';
+      const viewer = '@alice:mindroom.chat';
+      const grant = { connections: [], desktop_pairing_grants: ['@mindroom_code:mindroom.chat'] };
       if (!wrongRequester) {
-        const shared = problem === 'removed desktop share';
-        if (!shared) target!.user_id = '@mindroom_code_ab12cd34:example.org';
+        if (shared) {
+          const mockUserId = vi.spyOn(mocks.mx, 'getUserId').mockReturnValue(viewer);
+          onTestFinished(() => {
+            mockUserId.mockRestore();
+          });
+          paused.status!.pairing.user_id = viewer;
+          target!.user_id = '@mindroom_code:mindroom.chat';
+          target!.allowed_requester_ids = [viewer];
+        } else target!.user_id = '@mindroom_code_ab12cd34:example.org';
         provision.mockResolvedValueOnce(
-          Response.json(
-            shared
-              ? { connections: [], desktop_pairing_grants: [target!.user_id] }
-              : { connections: [{ namespace: 'ab12cd34' }] }
-          )
+          Response.json(shared ? grant : { connections: [{ namespace: 'ab12cd34' }] })
         );
         await expect(requireOwnedAgent(mocks.mx, target!.user_id)).resolves.toMatchObject({
           owned: true,
         });
-        provision.mockResolvedValueOnce(Response.json({ connections: [] }));
+        if (!shared) provision.mockResolvedValueOnce(Response.json({ connections: [] }));
       } else {
         target!.allowed_requester_ids = ['@other:example.org'];
         // The same agent has a different pairing that does allow the signed-in requester.
         other!.user_id = target!.user_id;
       }
-      const access = installDesktopAccess(paused);
+      const access = installDesktopAccess(shared ? withTestAccount(paused) : paused);
       const store = createStore();
       render(
         <Provider store={store}>
@@ -575,11 +577,21 @@ describe('ThisMacSettingsPage', () => {
       );
 
       fireEvent.click(await screen.findByRole('button', { name: 'Resume Control for code' }));
-      const message = wrongRequester ? /signed-in account/ : /does not belong/;
+      const message = wrongRequester ? /signed-in account/ : shared ? /404/ : /does not belong/;
       await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(message));
-      expect(provision).toHaveBeenCalledTimes(wrongRequester ? 0 : 4);
+      expect(provision).toHaveBeenCalledTimes(wrongRequester ? 0 : shared ? 2 : 4);
       expect(access.updateLimits).not.toHaveBeenCalled();
       expect(store.get(desktopAccessModalAtom)).toBeNull();
+      if (shared) {
+        provision.mockResolvedValueOnce(Response.json(grant));
+        fireEvent.click(screen.getByRole('button', { name: 'Resume Control for code' }));
+        await waitFor(() =>
+          expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith(
+            { controllerKey: 'ctrl:code', mode: 'full', resumeOnly: true },
+            desktopAccountKey(mocks.mx.getHomeserverUrl(), viewer)
+          )
+        );
+      }
     }
   );
 

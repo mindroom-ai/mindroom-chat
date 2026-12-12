@@ -204,7 +204,11 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     namespaces,
     hasExemptConnection,
     hostedOwnedAgents: hostedOwnedAgents ?? new Map(),
-    desktopPairingGrants: readDesktopPairingGrants(response.desktop_pairing_grants, context.userId),
+    // Shares require mandatory provisioning so they cannot fall back to unmanaged access.
+    desktopPairingGrants: readDesktopPairingGrants(
+      context.localOnly ? response.desktop_pairing_grants : undefined,
+      context.userId
+    ),
     unverifiedCrossOriginBrowser,
   };
 };

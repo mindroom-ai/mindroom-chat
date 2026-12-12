@@ -881,29 +881,42 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
   });
 
   it('checks the shared agent disclosure and current grant before opening setup', async () => {
-    const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
+    const userId = '@alice:mindroom.chat';
+    const agentUserId = '@mindroom_general:mindroom.chat';
+    const homeserver = 'https://mindroom.chat';
+    const mx = {
+      ...mockMx,
+      getUserId: () => userId,
+      getHomeserverUrl: () => homeserver,
+    } as MatrixClient;
+    const { desktopAccess } = createMockBridge(makeSnapshot({ userId, homeserver }));
+    olmMocks.requestAgentSetupOffer.mockResolvedValue({
+      offer: { ...ELIGIBLE_OFFER.offer, homeserver, user_id: userId },
+      controller: { ...ELIGIBLE_OFFER.controller, user_id: agentUserId },
+    });
     let connectionsAvailable = true;
     provision.mockImplementation(async (url) =>
       connectionsAvailable && String(url).endsWith('/connections')
-        ? Response.json({ connections: [], desktop_pairing_grants: [params.agentUserId] })
+        ? Response.json({ connections: [], desktop_pairing_grants: [agentUserId] })
         : new Response(null, { status: 404 })
     );
-    const disclosed = { ...params, sharedDisclosed: true as const };
-    await expect(pairAgentOnThisMac(mockMx, params, directRunUia)).rejects.toThrow(
+    const sharedParams = { ...params, agentUserId };
+    const disclosed = { ...sharedParams, sharedDisclosed: true as const };
+    await expect(pairAgentOnThisMac(mx, sharedParams, directRunUia)).rejects.toThrow(
       /does not belong/
     );
     connectionsAvailable = false;
-    await expect(pairAgentOnThisMac(mockMx, disclosed, directRunUia)).rejects.toThrow(
-      /does not belong/
-    );
+    await expect(pairAgentOnThisMac(mx, disclosed, directRunUia)).rejects.toMatchObject({
+      status: 404,
+    });
     expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
     expect(olmMocks.requestAgentSetupOffer).not.toHaveBeenCalled();
 
     connectionsAvailable = true;
-    await pairAgentOnThisMac(mockMx, disclosed, directRunUia);
+    await pairAgentOnThisMac(mx, disclosed, directRunUia);
     expect(olmMocks.requestAgentSetupOffer).toHaveBeenCalledExactlyOnceWith(
-      mockMx,
-      params.agentUserId,
+      mx,
+      agentUserId,
       'general',
       { expectedAgentName: 'general' },
       undefined

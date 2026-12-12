@@ -98,6 +98,7 @@ import { incomingPairInviteAtom } from './macPairInvite';
 import * as css from './desktopAccess.css';
 
 const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
+const SHARED_VIEWER = '@alice:mindroom.chat';
 const SHARED_DISCLOSURE =
   'An external operator runs this shared agent. Allow access only if you trust the operator.';
 
@@ -374,13 +375,16 @@ describe('DesktopAccessModal', () => {
   });
 
   it('offers only the shared agent in a mixed room and discloses its operator before approval', async () => {
-    makeDesktopAccessMock(makeSnapshot());
-    const sharedId = '@mindroom_lark:example.org';
+    makeDesktopAccessMock(makeSnapshot({ userId: SHARED_VIEWER }));
+    const sharedId = '@mindroom_lark:mindroom.chat';
     listing = () => Response.json({ connections: [], desktop_pairing_grants: [sharedId] });
-    mocks.mx = makeRoomClient([
-      { userId: sharedId, name: 'Shared Lark' },
-      { userId: '@mindroom_lark_helper:example.org', name: 'Other Lark' },
-    ]);
+    mocks.mx = makeRoomClient(
+      [
+        { userId: sharedId, name: 'Shared Lark' },
+        { userId: '@mindroom_lark_helper:mindroom.chat', name: 'Other Lark' },
+      ],
+      { viewerUserId: SHARED_VIEWER }
+    );
     const store = createStore();
     store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
     renderWithStore(<DesktopAccessModalRenderer />, store);
@@ -394,7 +398,7 @@ describe('DesktopAccessModal', () => {
     expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
     expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(sharedId);
     expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(makeSnapshot());
+    mocks.pairAgentOnThisMac.mockResolvedValueOnce(makeSnapshot({ userId: SHARED_VIEWER }));
     fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
     await waitFor(() =>
       expect(mocks.pairAgentOnThisMac).toHaveBeenCalledExactlyOnceWith(
@@ -411,33 +415,39 @@ describe('DesktopAccessModal', () => {
     );
   });
 
-  it.each(['probes disappeared', 'stored name differs'])(
+  it.each(['provisioning disappeared', 'stored name differs'])(
     'blocks shared permission edits when %s',
     async (reason) => {
-      const userId = '@mindroom_lark:example.org';
+      const userId = '@mindroom_lark:mindroom.chat';
       const controller = {
         controller_key: 'ctrl:lark',
         pairing_id: 'pair-lark',
         user_id: userId,
         device_id: 'DEV1',
         ed25519: 'KEY1',
-        allowed_requester_ids: ['@alice:example.org'],
+        allowed_requester_ids: [SHARED_VIEWER],
         allowed_agent_names: [reason === 'stored name differs' ? 'other' : 'lark'],
       };
-      const access = makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+      const access = makeDesktopAccessMock(
+        makeSnapshot({ controllers: [controller], userId: SHARED_VIEWER })
+      );
       listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
-      mocks.mx = makeRoomClient([{ userId, name: 'Lark' }]);
+      mocks.mx = makeRoomClient([{ userId, name: 'Lark' }], { viewerUserId: SHARED_VIEWER });
       const store = createStore();
       store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
       renderWithStore(<DesktopAccessModalRenderer />, store);
       expect(await screen.findByText(SHARED_DISCLOSURE)).toBeTruthy();
       const upgrade = screen.getByRole('button', { name: 'Switch to Full Access' });
-      if (reason === 'probes disappeared') listing = () => new Response(null, { status: 405 });
+      if (reason === 'provisioning disappeared')
+        listing = () => new Response(null, { status: 405 });
 
       fireEvent.click(upgrade);
-      expect((await screen.findByRole('alert')).textContent).toMatch(
-        reason === 'stored name differs' ? /verified agent name/ : /does not belong/
-      );
+      if (reason === 'stored name differs') {
+        expect((await screen.findByRole('alert')).textContent).toMatch(/verified agent name/);
+      } else {
+        expect(await screen.findByText('Could not verify agent ownership.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Switch to Full Access' })).toBeNull();
+      }
       expect(access.updateLimits).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
     }
@@ -1154,9 +1164,9 @@ describe('DesktopAccessModal', () => {
   it('in browser mode relays a shared agent with its disclosure and shows the 6-digit SAS code', async () => {
     mocks.bridge = undefined;
     mocks.macDevices = [{ device_id: 'MAC1', label: 'Studio Mac', updated_at: 1000 }];
-    const userId = '@mindroom_code:example.org';
+    const userId = '@mindroom_code:mindroom.chat';
     listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
-    mocks.mx = makeRoomClient([{ userId, name: 'Code' }]);
+    mocks.mx = makeRoomClient([{ userId, name: 'Code' }], { viewerUserId: SHARED_VIEWER });
 
     let finishRelay!: () => void;
     mocks.relayPairToMac.mockImplementation(
@@ -1194,9 +1204,7 @@ describe('DesktopAccessModal', () => {
     );
 
     expect(await screen.findByText('482913')).toBeTruthy();
-    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
-      '@mindroom_code:example.org'
-    );
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(userId);
     expect(screen.getByText('Confirm this code on Studio Mac to approve access.')).toBeTruthy();
 
     await act(async () => {
@@ -2192,14 +2200,23 @@ describe('IncomingPairInviteModal', () => {
   };
 
   it('discloses the verified shared agent and its operator before Mac approval', async () => {
-    makeDesktopAccessMock(makeSnapshot());
-    mocks.mx = makeRoomClient([]);
+    makeDesktopAccessMock(makeSnapshot({ userId: SHARED_VIEWER }));
+    mocks.mx = makeRoomClient([], { viewerUserId: SHARED_VIEWER });
     const store = createStore();
     const incoming = {
       ...sampleIncoming,
       installName: undefined,
       shared: true,
-      invite: { ...sampleIncoming.invite, v: 3 as const },
+      invite: {
+        ...sampleIncoming.invite,
+        v: 3 as const,
+        user_id: SHARED_VIEWER,
+        agent_user_id: '@mindroom_code:mindroom.chat',
+        controller: {
+          ...sampleIncoming.invite.controller,
+          user_id: '@mindroom_code:mindroom.chat',
+        },
+      },
     };
     store.set(incomingPairInviteAtom, incoming);
     renderWithStore(<IncomingPairInviteModal />, store);
@@ -2210,7 +2227,7 @@ describe('IncomingPairInviteModal', () => {
       incoming.invite.agent_user_id
     );
     expect(mocks.approveIncomingPairInvite).not.toHaveBeenCalled();
-    mocks.approveIncomingPairInvite.mockResolvedValueOnce(makeSnapshot());
+    mocks.approveIncomingPairInvite.mockResolvedValueOnce(makeSnapshot({ userId: SHARED_VIEWER }));
     fireEvent.click(allow);
     await waitFor(() =>
       expect(mocks.approveIncomingPairInvite).toHaveBeenCalledWith(

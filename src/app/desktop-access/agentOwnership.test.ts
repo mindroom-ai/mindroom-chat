@@ -137,6 +137,15 @@ describe('desktop agent ownership', () => {
     await waitFor(() => expect(result.current.owned?.has(granted)).toBe(false));
   });
 
+  it.each([undefined, 'https://example.org/provisioning'])(
+    'ignores desktop pairing grants for a custom server with override %s',
+    async (mindRoomProvisioningUrl) => {
+      vi.mocked(getClientConfig).mockReturnValue({ sidebar: { mindRoomProvisioningUrl } });
+      listing = () => Response.json({ connections: [], desktop_pairing_grants: [safe] });
+      await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toThrow(/does not belong/);
+    }
+  );
+
   it('matches only the viewer’s active namespaces and rejects non-agents before HTTP', async () => {
     for (const invalid of [
       '@human:mindroom.chat',
