@@ -145,6 +145,44 @@ describe('excerpt formatting', () => {
     );
   });
 
+  it('redacts semicolons in copied aliases but preserves adjacent prose', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const copyLink = getMatrixToRoom('#handoff;confidential-team:example.org');
+    expect(copyLink).toContain('/%23handoff;confidential-team:example.org');
+    const note = `See ${copyLink} or https://matrix.to/#/${SOURCE};next or ${encodeURIComponent(copyLink)},team@example.org.`;
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(
+      String.raw`See \[redacted\] or \[redacted\];next or \[redacted\],team@example.org.`
+    );
+    expect(result.formatted_body).toContain(
+      '<p>See [redacted] or [redacted];next or [redacted],team@example.org.</p>'
+    );
+  });
+
+  it('keeps comma-separated routing servers but stops before comma-separated prose', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const route = `${window.location.origin}${getHomeRoomPath(SOURCE)}?viaServers=example.org,relay.example.org`;
+    const encoded = encodeURIComponent(`${route}&threadId=$private,event`);
+    const note = `See ${route},then email team@example.org. See ${route}. See ${encoded};next.`;
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(
+      String.raw`See \[redacted\],then email team@example.org. See \[redacted\]. See \[redacted\];next.`
+    );
+    expect(result.formatted_body).toContain(
+      '<p>See [redacted],then email team@example.org. See [redacted]. See [redacted];next.</p>'
+    );
+  });
+
+  it('redacts a 120 KB routing list without quadratic slowdown', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const note = `https://matrix.to/#/${SOURCE}?viaServers=a.b${',a.b'.repeat(30_000)}`;
+    const start = performance.now();
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    // Allow for slower CI runners while catching the old multi-second loop.
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(result.formatted_body).toContain('<p>[redacted]</p>');
+  });
+
   it.each([
     [
       'raw and encoded standalone IDs',

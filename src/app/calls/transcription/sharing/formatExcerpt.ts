@@ -24,13 +24,10 @@ export type ExcerptContent = {
 };
 
 const ID_START = String.raw`(?<![\p{L}\p{N}.%+$@-])`;
-const ID_LOCALPART = String.raw`[\p{L}\p{N}._=+/'(),-]{1,255}`;
+const ID_LOCALPART = String.raw`[\p{L}\p{N}._=+/'(),;-]{1,255}`;
 const HOST_LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`;
 const QUALIFIED_HOST = String.raw`(?:\[[\da-f.]*:[\da-f:.]*\]|localhost|${HOST_LABEL}(?:\.${HOST_LABEL})+)`;
-const SERVER_NAME = new RegExp(
-  String.raw`^(?:${QUALIFIED_HOST}|${HOST_LABEL})(?::\d{1,5})?$`,
-  'iu'
-);
+const QUALIFIED_SERVER = new RegExp(String.raw`^${QUALIFIED_HOST}(?::\d{1,5})?$`, 'iu');
 // Accept single-label hosts for users, rooms and legacy events, but not spoken tags or prices.
 const MATRIX_ID = new RegExp(
   String.raw`${ID_START}(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!$]${ID_LOCALPART}:(?!\d+(?![a-z\d-]))${HOST_LABEL})(?::\d{1,5})?(?![\p{L}\p{N}%@-]|\.[\p{L}\p{N}-]|:\d)`,
@@ -49,8 +46,8 @@ const LINK_START = new RegExp(
   'giu'
 );
 const ADDRESS_START = new RegExp(`${ID_START}(?:[@!#$]|%40|%21|%23|%24)`, 'giu');
-const LINK_BREAK = /[\s<>"`;\u2013\u2014\u2018\u2019\u201c\u201d]/u;
-const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[,!?]`, 'u');
+const LINK_BREAK = /[\s<>"`\u2013\u2014\u2018\u2019\u201c\u201d]/u;
+const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[,;!?]`, 'u');
 const TRAILING_PROSE = /[.,;:!?']/u;
 const BRACKETS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' };
 
@@ -68,9 +65,10 @@ const decodeAddress = (text: string): string => {
   }
 };
 
+const ENCODED_LINK = /^(?:https?|matrix)%3a/iu;
 // Decode a whole encoded URL before splitting it, but keep escapes in ordinary URLs.
 const decodeLink = (token: string): string =>
-  /^(?:https?|matrix)%3a/iu.test(token) ? decodeAddress(token) : token;
+  ENCODED_LINK.test(token) ? decodeAddress(token) : token;
 
 // Keep balanced punctuation in a link, but stop at a bracket that belongs to the prose.
 const tokenEnd = (text: string, start: number, breakAt: RegExp): number => {
@@ -131,27 +129,50 @@ const addressRedactor = (room: Room) => {
   };
 
   const linkLength = (token: string): number => {
-    const link = decodeLink(token);
-    // When decoding changed the length, trim at the original comma offset.
-    const rawCommas = /,|%2c/giu;
-    for (const { index } of link.matchAll(/,/gu)) {
-      const end = link === token ? index : (rawCommas.exec(token)?.index ?? token.length);
-      const before = link.slice(0, index);
-      const after = link.slice(index + 1);
-      if (before.includes('?')) {
-        const server = decodeAddress(after.split(/[,&#]|%2c/iu, 1)[0] ?? '');
-        if (!/^[^?]*\?(?:[^#]*&)?viaServers=[^&#]*$/u.test(before) || !SERVER_NAME.test(server))
-          return end;
-      } else {
-        const path = before.replace(/^matrix:(?:r|room)\//iu, '#');
-        const segment = path.slice(path.lastIndexOf('/') + 1);
-        const combined = decodeAddress(`${segment},${after.split(/[/?]/u, 1)[0] ?? ''}`);
-        // The first comma after the server starts prose, not part of the address.
-        const address = /^[^:]+:[^,]*/u.exec(combined)?.[0] ?? combined;
-        if (isMatrixAddress(segment) || !isMatrixAddress(address)) return end;
+    const firstDelimiter = token.search(/[,;]/u);
+    if (firstDelimiter < 0) return token.length;
+    // Only raw punctuation can end a whole encoded link.
+    if (ENCODED_LINK.test(token)) return firstDelimiter;
+
+    const queryStart = token.indexOf('?');
+    if (queryStart < 0 || firstDelimiter < queryStart) {
+      const path = queryStart < 0 ? token : token.slice(0, queryStart);
+      const aliasStart = /^matrix:(?:r|room)\//iu.exec(path)?.[0].length;
+      for (const { 0: segment, index } of path.matchAll(/[^/]+/gu)) {
+        const delimiters = /[,;]/gu;
+        const delimiter = delimiters.exec(segment)?.index;
+        if (delimiter === undefined) continue;
+        const sigil = index === aliasStart ? '#' : '';
+        if (isMatrixAddress(sigil + segment)) continue;
+
+        // An alias can contain punctuation before its server and still be followed by prose.
+        const colon = segment.search(/:|%3a/iu);
+        if (delimiter < colon) {
+          delimiters.lastIndex = colon + 1;
+          const end = delimiters.exec(segment)?.index;
+          if (end !== undefined && isMatrixAddress(sigil + segment.slice(0, end)))
+            return index + end;
+        }
+        return index + delimiter;
       }
     }
-    return token.length;
+
+    if (queryStart < 0) return token.length;
+    const semicolon = token.indexOf(';', queryStart);
+    const queryEnd = semicolon < 0 ? token.length : semicolon;
+    let paramStart = queryStart + 1;
+    for (const param of token.slice(paramStart, queryEnd).split(/[&#]/u)) {
+      let comma = param.indexOf(',');
+      if (comma >= 0 && !param.startsWith('viaServers=')) return paramStart + comma;
+      while (comma >= 0) {
+        const next = param.indexOf(',', comma + 1);
+        const server = param.slice(comma + 1, next < 0 ? undefined : next);
+        if (!QUALIFIED_SERVER.test(decodeAddress(server))) return paramStart + comma;
+        comma = next;
+      }
+      paramStart += param.length + 1;
+    }
+    return queryEnd;
   };
 
   return (text: string, replacement: string) => {
