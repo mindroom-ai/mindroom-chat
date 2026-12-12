@@ -373,9 +373,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           focusScope={props.focusScope}
           pinError={props.pinError}
           passive={passive}
-          indexPending={props.indexPending}
+          indexPending={loading}
           onViewport={props.onViewport}
-          unreachable={props.unreachable}
           groupDescriptors={groupDescriptors}
           folded={folded}
           sectionCounts={sectionCounts}

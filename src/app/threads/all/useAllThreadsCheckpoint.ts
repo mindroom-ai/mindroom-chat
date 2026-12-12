@@ -65,7 +65,6 @@ type Observation = {
   live: CrossRoomThreadIndexEntry;
   summary: IThreadBundledRelationship | undefined;
   memberVersion: number;
-  fresh: boolean;
 };
 const matchesObservation = (
   saved: Observation | undefined,
@@ -242,13 +241,6 @@ export function useAllThreadsCheckpoint({
       rows.forEach(({ fact, local }, id) => {
         const key = getCrossRoomThreadIndexKey(roomId, id);
         const live = entries.get(key);
-        const captured = visit.captured.get(fact);
-        if (
-          !local &&
-          captured?.fresh &&
-          matchesObservation(captured, live, room.getThread(id)?.listedThreadSummary, memberVersion)
-        )
-          return;
         let cached = projections.get(fact);
         if (!cached || cached.live !== live || cached.restored !== local) {
           read ??= createCheckpointRoomReader(room, userId, statusMap);
@@ -263,7 +255,7 @@ export function useAllThreadsCheckpoint({
       });
     });
     return { entries: [...entries.values()], roots, removed, workflowDeadline };
-  }, [live, memberVersion, ready, projections, roomById, sessionId, userId, visit, windowVersion]);
+  }, [live, ready, projections, roomById, sessionId, userId, visit, windowVersion]);
 
   useWorkflowDeadline(refresh, paused ? undefined : merged.workflowDeadline);
 
@@ -357,34 +349,30 @@ export function useAllThreadsCheckpoint({
       const previous = row && visit.captured.get(row.fact);
       const summary = room.getThread(id)?.listedThreadSummary;
       if (matchesObservation(previous, entry, summary, memberVersion)) continue;
-      const local = merged.roots?.get(entry.key);
-      const fact = checkpointFact(
-        room,
-        entry,
-        indexed.has(entry.key) || row?.fact.indexed === true,
-        row?.fact,
-        local
+      const projection = row && projections.get(row.fact)?.result;
+      const local = projection?.local;
+      const fact = checkpointFact(room, entry, indexed.has(entry.key) || row?.fact.indexed === true,
+        row?.fact, local, projection);
+      const thread = room.getThread(id);
+      const signals = (local || thread) && getThreadSignalsReader(mx).read(
+        room, projection?.entry ?? entry, userId, now, local
       );
-      if (local || room.getThread(id)) {
-        const signals = getThreadSignalsReader(mx).read(room, entry, userId, now, local);
-        const pending = [signals.pendingQuestion?.eventId, signals.pendingApproval?.eventId].filter(
-          (id): id is string => !!id
-        );
-        if (pending.length) fact.waitingIds = pending;
+      const waitingIds = signals ? [signals.pendingQuestion?.eventId, signals.pendingApproval?.eventId] : [];
+      if (projection?.evidence?.keepPeople) {
+        for (const id of row?.fact.waitingIds ?? [])
+          if (!thread?.findEventById(id) && !row?.local?.waiting?.some((event) => event.getId() === id))
+            waitingIds.push(id);
       }
+      fact.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
       if (allThreadsFactReferences(fact, (id) => isKnownRedactedEventId(room, id))) continue;
+      // A displaced event cannot come back as a waiting pointer or a detached preview.
       const retained = row?.local;
-      if (retained && row && projections.get(row.fact)?.result.superseded) {
+      if (retained && projection?.evidence?.superseded) {
         retained.reply = local?.reply;
         retained.waiting = local?.waiting;
       }
       rows.set(id, { fact, local: retained });
-      visit.captured.set(fact, {
-        live: entry,
-        summary,
-        memberVersion,
-        fresh: !row || Boolean(previous?.fresh),
-      });
+      visit.captured.set(fact, { live: entry, summary, memberVersion });
       visit.dirty.add(room.roomId);
     }
     const rooms = [...visit.rooms.values()];

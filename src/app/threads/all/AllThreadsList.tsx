@@ -260,7 +260,7 @@ export function AllThreadsList({
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}
       memory={scrollMemory}
-      indexPending={!isSettled && !checkpointRestored && !unreachable}
+      indexPending={!isSettled && !checkpointRestored}
       unreachable={unreachable}
       onViewport={onViewport}
       pinError={pinError}

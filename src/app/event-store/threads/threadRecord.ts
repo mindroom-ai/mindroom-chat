@@ -87,6 +87,7 @@ export type ThreadCardEvidence = {
   indexed?: boolean;
   replyCount?: number;
   exactReplyCount?: number;
+  confirmedCount?: true;
   people?: readonly string[];
   participants?: readonly string[];
   unread?: boolean;
@@ -399,7 +400,7 @@ const getThreadResolverUserId = (
   return typeof userId === 'string' && userId.trim().length > 0 ? userId.trim() : undefined;
 };
 
-const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
+export const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
   const isResolved = resolution?.isResolved ?? false;
   const snooze = parseThreadSnooze(resolution?.tags?.[SNOOZED_TAG] as TagMetadata | undefined);
   return {
@@ -535,7 +536,9 @@ export const buildThreadRecord = ({
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
-    exactMessageCount: evidence?.exactReplyCount === undefined ? undefined : recordReplyCount,
+    exactMessageCount: evidence?.exactReplyCount !== undefined || evidence?.confirmedCount
+      ? recordReplyCount
+      : undefined,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
     evidence: evidence?.preview,

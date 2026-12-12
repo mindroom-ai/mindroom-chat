@@ -30,12 +30,19 @@ type AllThreadsPointer = {
   indexed: boolean;
   activity: number;
   replyId?: string;
+  replyTs?: number;
   /** A confirmed encrypted reply with the session viewer as its wire sender. */
   ownReplyId?: string;
   titleId?: string;
+  titleTs?: number;
   waitingIds?: string[];
   editIds?: string[];
+  rootEdit?: ReplacementRevision;
+  replyEdit?: ReplacementRevision;
+  titleEditId?: string;
   replyCount?: number;
+  /** The count came from a listing or complete history, not from a title or partial sync. */
+  confirmedCount?: true;
   /** Wire sender and read facts only, never decrypted presentation. */
   senderId?: string;
   rootTs?: number;
@@ -120,12 +127,15 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     id,
     indexed,
     activity,
-    ...(isEventId(raw.replyId) && { replyId: raw.replyId }),
+    ...(isEventId(raw.replyId) && { replyId: raw.replyId, replyTs: isNonnegative(raw.replyTs) ? raw.replyTs : undefined }),
     ...(isEventId(raw.ownReplyId) && raw.ownReplyId !== id && { ownReplyId: raw.ownReplyId }),
-    ...(isEventId(raw.titleId) && { titleId: raw.titleId }),
+    ...(isEventId(raw.titleId) && { titleId: raw.titleId, titleTs: isNonnegative(raw.titleTs) ? raw.titleTs : undefined }),
     ...(waitingIds.length > 0 && { waitingIds }),
     ...(editIds.length > 0 && { editIds }),
-    ...(isNonnegative(replyCount) && { replyCount }),
+    rootEdit: replacement(raw.rootEdit),
+    replyEdit: replacement(raw.replyEdit),
+    titleEditId: isEventId(raw.titleEditId) ? raw.titleEditId : undefined,
+    ...(isNonnegative(replyCount) && { replyCount, confirmedCount: raw.confirmedCount === true ? true as const : undefined }),
     ...(isUserId(senderId) && { senderId }),
     ...(isNonnegative(rootTs) && { rootTs }),
     ...(typeof unread === 'boolean' && { unread }),
@@ -223,6 +233,9 @@ const factEventIds = ({
   titleId,
   waitingIds,
   editIds,
+  rootEdit,
+  replyEdit,
+  titleEditId,
   presentation,
 }: AllThreadsFact) =>
   [
@@ -232,6 +245,9 @@ const factEventIds = ({
     titleId,
     ...(waitingIds ?? []),
     ...(editIds ?? []),
+    rootEdit?.eventId,
+    replyEdit?.eventId,
+    titleEditId,
     presentation?.replyParticipation?.eventId,
     presentation?.rootEdit?.eventId,
     presentation?.replyEdit?.eventId,

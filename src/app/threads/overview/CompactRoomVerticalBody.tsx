@@ -60,7 +60,6 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   focusScope?: string;
   filterBarShown?: boolean;
   indexPending?: boolean;
-  unreachable?: boolean;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -91,7 +90,6 @@ export function CompactRoomVerticalBody({
   filterBarShown = false,
   indexPending,
   onViewport,
-  unreachable,
   menuProtectedId,
   pinError,
   emptyContent,
@@ -130,8 +128,7 @@ export function CompactRoomVerticalBody({
     protectedId: menuProtectedId,
     records,
     getRowId,
-    // A read the homeserver cannot answer only retries: the list places on the cards it has.
-    indexPending: indexPending && !unreachable,
+    indexPending,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -197,10 +194,10 @@ export function CompactRoomVerticalBody({
     idOf: blocks.idOf,
   });
 
-  const canPlace = blocks.ids.length > 0 && !indexPending && !unreachable;
-  const hasNotice = notice || emptyContent || pinError;
+  // Network discovery and local placement are separate: offline still measures the saved window.
   const placingCheckpoint =
-    onViewport && canPlace && !hasNotice && !blocks.progress.placed && !blocks.placeReady;
+    onViewport && blocks.ids.length > 0 && !indexPending && !notice && !emptyContent &&
+    !pinError && !blocks.progress.placed && !blocks.placeReady;
 
   return (
     <Box
