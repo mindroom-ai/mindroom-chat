@@ -208,7 +208,8 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     index: (entry: CrossRoomThreadIndexEntry) => indexed.set(entry.key, entry),
     entry: (roomId: string) => projected.find((entry) => entry.roomId === roomId),
     invalidate: (roomId: string) => invalidate?.(roomById.get(roomId)!),
-    reportViewport: (s: ScrollAnchorSnapshot, departing?: boolean) => reportViewport?.(s, departing),
+    reportViewport: (s: ScrollAnchorSnapshot, departing?: boolean) =>
+      reportViewport?.(s, departing),
   };
 };
 
