@@ -1,7 +1,12 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { getEvictionProof } from '../cacheEvictionProof';
+import {
+  disposeEvictionProofChannel,
+  getEvictionProof,
+  invalidateEvictionProof,
+  revokeEvictionSession,
+} from '../cacheEvictionProof';
 import * as store from '../index';
 
 const session = 'eviction-cross-tab';
@@ -16,6 +21,20 @@ afterEach(() => {
   store.__resetEvictionForTests();
   store.__setCacheStoreByteBudgetForTests(undefined);
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('does not reopen the invalidation channel after HMR disposal', () => {
+  const close = vi.spyOn(BroadcastChannel.prototype, 'close');
+  const openChannel = vi.fn(class extends BroadcastChannel {});
+  vi.stubGlobal('BroadcastChannel', openChannel);
+  invalidateEvictionProof(session);
+
+  disposeEvictionProofChannel();
+  expect(close).toHaveBeenCalledOnce();
+  revokeEvictionSession(session);
+  invalidateEvictionProof(session);
+  expect(openChannel).toHaveBeenCalledOnce();
 });
 
 it.each(['manual clear', 'automatic media eviction', 'automatic whole-room eviction'] as const)(

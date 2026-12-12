@@ -42,7 +42,9 @@ const invalidate = (session: Session): void => {
 };
 type Invalidation = { sessionId?: string; all?: true };
 let invalidationChannel: BroadcastChannel | undefined;
+let invalidationChannelDisposed = false;
 const getInvalidationChannel = (): BroadcastChannel | undefined => {
+  if (invalidationChannelDisposed) return undefined;
   if (!invalidationChannel && typeof BroadcastChannel !== 'undefined') {
     try {
       invalidationChannel = new BroadcastChannel('mindroom-cache-eviction-proof');
@@ -63,7 +65,11 @@ const closeInvalidationChannel = (): void => {
   invalidationChannel?.close();
   invalidationChannel = undefined;
 };
-import.meta.hot?.dispose(closeInvalidationChannel);
+export const disposeEvictionProofChannel = (): void => {
+  invalidationChannelDisposed = true;
+  closeInvalidationChannel();
+};
+import.meta.hot?.dispose(disposeEvictionProofChannel);
 
 const broadcastInvalidation = (message: Invalidation): void => {
   try {
@@ -217,6 +223,7 @@ export const holdEvictionOpenStamp = (sessionId: string, roomId: string): (() =>
 
 export const resetEvictionProofsForTests = (): void => {
   closeInvalidationChannel();
+  invalidationChannelDisposed = false;
   for (const session of sessions.values()) {
     revoke(session);
     delete session.db;
