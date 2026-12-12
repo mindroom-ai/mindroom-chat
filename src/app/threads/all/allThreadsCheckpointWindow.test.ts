@@ -35,7 +35,12 @@ const open = () => {
       SESSION,
       new Map([[ROOM, room]]),
       [{ roomId: ROOM, rootId: '$bench', offset: -8 }],
-      () => ({ id: '$bench', indexed: false, activity: 100, replyId: '$reply' })
+      new Map([
+        [
+          ROOM,
+          new Map([['$bench', { id: '$bench', indexed: false, activity: 100, replyId: '$reply' }]]),
+        ],
+      ])
     );
   return { room, read };
 };
@@ -56,7 +61,7 @@ it('reads only viewport roots and related previews, without changing the SDK roo
   const roots = await read();
   expect([...roots.keys()]).toEqual([getCrossRoomThreadIndexKey(ROOM, '$bench')]);
   const events = [...roots.values()][0];
-  expect(events?.root.getContent().body).toBe('Check the potting bench');
+  expect(events?.root?.getContent().body).toBe('Check the potting bench');
   expect(events?.reply?.getContent().body).toBe('Set aside the lavender');
   expect(room.getThreads()).toEqual([]);
   expect(room.getLiveTimeline().getEvents()).toEqual([]);

@@ -191,7 +191,9 @@ it('does not expose an empty count until global checkpoint restore finishes', ()
   const trigger = screen.getByRole('button', { name: 'Loading threads' });
   expect(trigger.textContent).toBe('…');
   fireEvent.click(trigger);
-  expect(screen.getByRole('dialog', { name: 'Loading threads' }).textContent).toBe('Loading threads');
+  expect(screen.getByRole('dialog', { name: 'Loading threads' }).textContent).toBe(
+    'Loading threads'
+  );
   expect(document.body.textContent).not.toContain('0 threads');
   rerender(overview(false));
   expect(screen.getByRole('button', { name: /0 threads/ }).textContent).toBe('0');

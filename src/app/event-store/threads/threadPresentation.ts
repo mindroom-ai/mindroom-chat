@@ -16,6 +16,7 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
+import type { ReplacementRevision } from '../../matrix/eventRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import {
@@ -25,7 +26,7 @@ import {
 import { getBundledThreadPreviews, getThreadPreviewRevisionTs } from './threadBundledPreviews';
 import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import {
-  getCompactThreadRootBodyPreviewText,
+  getCompactThreadRootPreviewInfo,
   pickPreferredThreadRootPreviewText,
 } from './compactThreadRootData';
 import {
@@ -49,6 +50,14 @@ export type ThreadPresentationSnapshot = {
   lastSenderId: string | undefined;
   lastSenderDisplayName: string | undefined;
   messageCount: number;
+  /** Matrix revisions that actually supplied the displayed text (not the newest thread event). */
+  rootEdit?: ReplacementRevision;
+  replySource?: { eventId: string; edit?: ReplacementRevision; encrypted: boolean };
+};
+
+const revisionOf = (edit: MatrixEvent | undefined): ReplacementRevision | undefined => {
+  const eventId = edit?.getId();
+  return edit && eventId ? { eventId, ts: edit.getTs() } : undefined;
 };
 
 type ResolveThreadSummaryInfoOptions = {
@@ -77,24 +86,33 @@ type ResolveThreadRootPreviewTextOptions = {
   threadRootId: string;
 };
 
-export const resolveThreadRootPreviewText = ({
+const resolveRootPreview = ({
   room,
   threadRootId,
   rootEvent,
   preferredPreviewText,
-}: ResolveThreadRootPreviewTextOptions): string | undefined => {
+}: ResolveThreadRootPreviewTextOptions) => {
   if (preferredPreviewText && !hasLikelyIncompleteStreamingBody(preferredPreviewText)) {
-    return preferredPreviewText;
+    return { rootPreviewText: preferredPreviewText };
   }
-  return pickPreferredThreadRootPreviewText({
+  const compact = getCompactThreadRootPreviewInfo(rootEvent, { eventId: threadRootId, room });
+  const fallbackPreviewText =
+    compact?.previewText ?? getVisibleThreadEventBodyPreviewText(rootEvent);
+  const rootPreviewText = pickPreferredThreadRootPreviewText({
     preferredPreviewText,
-    fallbackPreviewText:
-      getCompactThreadRootBodyPreviewText(rootEvent, {
-        eventId: threadRootId,
-        room,
-      }) ?? getVisibleThreadEventBodyPreviewText(rootEvent),
+    fallbackPreviewText,
   });
+  return {
+    rootPreviewText,
+    rootEdit:
+      rootPreviewText && rootPreviewText === fallbackPreviewText
+        ? revisionOf(compact?.editedEvent ?? rootEvent?.replacingEvent?.() ?? undefined)
+        : undefined,
+  };
 };
+
+export const resolveThreadRootPreviewText = (options: ResolveThreadRootPreviewTextOptions) =>
+  resolveRootPreview(options).rootPreviewText;
 
 /** The title and root fallback shared by cards and title-only consumers. */
 export const resolveThreadPrimaryPresentation = (
@@ -111,15 +129,15 @@ export const resolveThreadPrimaryPresentation = (
     ),
     thread,
   });
-  const rootPreviewText = resolveThreadRootPreviewText(options);
+  const rootPreview = resolveRootPreview(options);
   const rootPreviewLocalization = getThreadPreviewLocalization(
     getEventPreviewContent(rootEvent),
-    rootPreviewText
+    rootPreview.rootPreviewText
   );
   return {
     summaryInfo,
     summaryText: summaryInfo?.summaryText,
-    rootPreviewText,
+    ...rootPreview,
     ...(rootPreviewLocalization ? { rootPreviewLocalization } : {}),
   };
 };
@@ -334,10 +352,24 @@ export const resolveThreadPresentationSnapshot = ({
   );
   const latestReplyPreviewText = latestPreview?.text ?? cachedFallback?.previewText;
   const latestReplyPreviewLocalization = latestPreview?.localization;
+  const replyId = latestPreviewEvent?.getId?.();
+  const replyEdit =
+    latestPreviewEvent &&
+    (shownEdit(latestPreviewEvent, finishOf(latestPreviewEvent)) ??
+      latestPreviewEvent.replacingEvent?.() ??
+      undefined);
 
   return {
     ...primary,
     latestReplyPreviewText,
+    ...(replyId &&
+      latestPreviewEvent && {
+        replySource: {
+          eventId: replyId,
+          edit: revisionOf(replyEdit),
+          encrypted: !!(latestPreviewEvent.isEncrypted?.() || replyEdit?.isEncrypted?.()),
+        },
+      }),
     latestReplyTs: latestPreviewEvent ? candidateRevisionTs : cachedFallback?.replyTs,
     ...(latestReplyPreviewLocalization ? { latestReplyPreviewLocalization } : {}),
     lastSenderId,

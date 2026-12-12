@@ -38,6 +38,7 @@ export type CompactThreadRootData = {
 export type CompactThreadRootPreviewInfo = {
   previewText: string;
   sourceTs: number;
+  editedEvent?: MatrixEvent;
 };
 
 export type CompactThreadRootEntry = {
@@ -176,6 +177,7 @@ export const getCompactThreadRootPreviewInfo = (
   return {
     previewText,
     sourceTs: Number.isFinite(sourceTs) ? sourceTs : 0,
+    editedEvent,
   };
 };
 
@@ -272,7 +274,11 @@ export const getCompactThreadActivityTs = (
     const target = isEdit && relation.event_id ? eventsById.get(relation.event_id) : undefined;
     const activityTs = isEdit
       ? getThreadEditActivityTs(event, target, room)
-      : getThreadEventActivityTs(event, room, isRoot ? getEffectiveThreadRootActivityTs : undefined);
+      : getThreadEventActivityTs(
+          event,
+          room,
+          isRoot ? getEffectiveThreadRootActivityTs : undefined
+        );
     if (activityTs === undefined || !Number.isFinite(activityTs)) return latestTs;
     return latestTs === undefined ? activityTs : Math.max(latestTs, activityTs);
   }, undefined);

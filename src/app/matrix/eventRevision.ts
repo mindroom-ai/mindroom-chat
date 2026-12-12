@@ -494,7 +494,7 @@ const getReplacementRevision = (
   return { eventId, ts };
 };
 
-const compareReplacementRevision = (
+export const compareReplacementRevision = (
   candidate: ReplacementRevision | undefined,
   current: ReplacementRevision | undefined
 ): number => {

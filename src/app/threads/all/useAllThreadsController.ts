@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -235,6 +235,12 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     { enabled: !paused }
   );
 
+  const invalidateCheckpoint = checkpoint.onListed;
+  useEffect(() => {
+    void waitingSignalsVersion;
+    if (!paused) invalidateCheckpoint?.();
+  }, [invalidateCheckpoint, paused, waitingSignalsVersion]);
+
   const result = useMemo(() => {
     void searchMemberVersion;
     void searchMetaVersion;
@@ -260,13 +266,20 @@ export function useAllThreadsController(scope: AllThreadsScope) {
         signalsOf: (entry) => {
           const room = roomsById.get(entry.roomId)?.room;
           return room
-            ? getThreadSignalsReader(mx).read(room, entry, myUserId, filterNow)
+            ? getThreadSignalsReader(mx).read(
+                room,
+                entry,
+                myUserId,
+                filterNow,
+                checkpoint.roots?.get(entry.key)
+              )
             : undefined;
         },
       })
     );
   }, [
     allEntries,
+    checkpoint.roots,
     allowedRoomIds,
     filterState,
     hasMindroomAgents,

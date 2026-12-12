@@ -43,9 +43,9 @@ const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
     participants: [],
     people: [],
     repliers: [],
-    title: GATE,
+    title: { summaryText: GATE, isManual: false },
     preview: 'Paint the gate green',
-    sources: indexed ? ['$reply', '$edit'] : [],
+    replyEdit: indexed ? { eventId: '$edit', ts: 50 } : undefined,
   },
 });
 const save = (roomId: string, ...facts: AllThreadsFact[]) =>
@@ -110,7 +110,7 @@ describe('All threads checkpoint', () => {
         metaKey: buildMetaKey(ORCHARD, SCOPE),
         roomId: GARDEN,
         scope: SCOPE,
-        allThreads: { v: 2, facts: [fact()] },
+        allThreads: { v: 1, facts: [fact()] },
       })
     );
     expect((await load(ORCHARD)).facts.size).toBe(0);
@@ -178,4 +178,26 @@ describe('All threads checkpoint', () => {
       unregister();
     }
   });
+});
+
+it('skips malformed facts in an encrypted row without blocking other data', async () => {
+  const stop = registerEncryptedRoomCheck(SESSION, (id) => id === ORCHARD);
+  try {
+    await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
+      store.put({
+        roomId: ORCHARD,
+        scope: SCOPE,
+        metaKey: buildMetaKey(ORCHARD, SCOPE),
+        allThreads: { v: 2, facts: [null, fact()] },
+      })
+    );
+    await save(GARDEN, fact('$bench', false));
+    const { facts } = await load(ORCHARD, GARDEN);
+    expect(facts.get(ORCHARD)).toEqual([{ id: '$gate', indexed: true, activity: 50 }]);
+    expect(facts.get(GARDEN)).toEqual([fact('$bench', false)]);
+    await scrubAllThreadsPlaintext(SESSION, ORCHARD);
+    expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).not.toContain(GATE);
+  } finally {
+    stop();
+  }
 });

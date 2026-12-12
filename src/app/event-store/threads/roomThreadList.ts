@@ -162,8 +162,11 @@ export const getUnreadThreadReply = (
   return latest && isReplyUnread(thread, userId, latest, undefined, lookup) ? latest : undefined;
 };
 
-export const getThreadUnread = (thread: Thread, userId: string, lookup?: RoomReceiptLookup): boolean =>
-  !!getUnreadThreadReply(thread, userId, lookup);
+export const getThreadUnread = (
+  thread: Thread,
+  userId: string,
+  lookup?: RoomReceiptLookup
+): boolean => !!getUnreadThreadReply(thread, userId, lookup);
 
 export const sortThreadsByActivity = (
   threads: Thread[],

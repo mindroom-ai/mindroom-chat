@@ -3,18 +3,18 @@ import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
-  loadCachedThreadRootsByIds,
   loadCachedEventsAcrossRoomScopes,
   type AllThreadsFact,
   type AllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
-import {
-  getThreadRootCandidate,
-  isVisibleThreadReplyEvent,
-} from '../../event-store/threads/threadUtils';
+import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
 import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import {
+  compareEventRevisions,
+  describeMatrixEventRevision,
+  isKnownRedactedEventId,
+} from '../../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
   isThreadSummaryEvent,
@@ -23,6 +23,8 @@ import {
   getCrossRoomThreadIndexKey,
   parseCrossRoomThreadIndexKey,
 } from '../cross-room/crossRoomThreadIndex';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 
 export const checkpointLocation = ({
   scrollTop,
@@ -52,42 +54,67 @@ export const scrollSnapshot = (
     })),
 });
 
-export type CheckpointEvents = { root: MatrixEvent; reply?: MatrixEvent; title?: MatrixEvent };
+export type CheckpointEvents = LocalThreadSignalEvents & { title?: MatrixEvent };
 
-/** Cache-only, for the actual visible window. Detached objects cannot seed the shared live index. */
+/** Detached data may fill a hole or upgrade an older saved-sync copy, never a redaction. */
+export const preferCheckpointEvent = (
+  live: MatrixEvent | undefined,
+  local: MatrixEvent | undefined
+) =>
+  local &&
+  !isUnreadableYet(local) &&
+  (!live ||
+    (!live.isRedacted() &&
+      (isUnreadableYet(live) ||
+        compareEventRevisions(
+          describeMatrixEventRevision(local),
+          describeMatrixEventRevision(live)
+        ) > 0)))
+    ? local
+    : live;
+
+/** Cache-only: visible cards and the few events that may change workflow grouping offscreen. */
 export const readCheckpointWindow = async (
   mx: MatrixClient,
   sessionId: string,
   rooms: ReadonlyMap<string, Room>,
   anchors: AllThreadsLocation['anchors'],
-  factFor: (roomId: string, rootId: string) => AllThreadsFact | undefined
+  facts: ReadonlyMap<string, ReadonlyMap<string, AllThreadsFact>>,
+  includeOffscreenSignals = true
 ): Promise<Map<string, CheckpointEvents>> => {
-  const wanted = new Map<Room, string[]>();
-  for (const { roomId, rootId } of anchors) {
+  const wanted = new Map<Room, Map<string, boolean>>();
+  const want = (roomId: string, id: string, visible: boolean) => {
     const room = rooms.get(roomId);
-    if (!room) continue;
-    const live = getThreadRootCandidate(room, rootId);
-    if (live && !isUnreadableYet(live) && !room.hasEncryptionStateEvent()) continue;
-    const roots = wanted.get(room) ?? [];
-    roots.push(rootId);
+    if (!room) return;
+    const roots = wanted.get(room) ?? new Map<string, boolean>();
+    if (!roots.has(id)) roots.set(id, visible);
     wanted.set(room, roots);
-  }
+  };
+  anchors.forEach(({ roomId, rootId }) => want(roomId, rootId, true));
+  if (includeOffscreenSignals)
+    facts.forEach((facts, roomId) =>
+      facts.forEach((fact) => {
+        if (fact.waitingIds?.length) want(roomId, fact.id, false);
+      })
+    );
   const restored = new Map<string, CheckpointEvents>();
   await Promise.all(
     [...wanted].map(async ([room, ids]) => {
       const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
-      const pointers = ids.flatMap((id) => {
-        const fact = factFor(room.roomId, id);
-        return [id, fact?.replyId, fact?.titleId].filter((id): id is string => !!id);
+      const pointers = [...ids].flatMap(([id, visible]) => {
+        const fact = facts.get(room.roomId)?.get(id);
+        return [
+          id,
+          ...(fact?.waitingIds ?? []),
+          ...(visible ? [fact?.replyId, fact?.titleId] : []),
+        ].filter((pointer): pointer is string => !!pointer);
       });
-      const [roots, related] = await Promise.all([
-        loadCachedThreadRootsByIds(sessionId, room.roomId, ids).catch(() => []),
-        loadCachedEventsAcrossRoomScopes(sessionId, room.roomId, pointers).catch(() => undefined),
-      ]);
+      const related = await loadCachedEventsAcrossRoomScopes(sessionId, room.roomId, pointers);
       if (!isCacheStoreWriteLeaseCurrent(lease)) return;
       const hydrate = async (raw: MatrixEvent['event'] | undefined) => {
         if (
           !raw?.event_id ||
+          (raw.room_id && raw.room_id !== room.roomId) ||
           raw.unsigned?.redacted_because ||
           isKnownRedactedEventId(room, raw.event_id)
         )
@@ -100,20 +127,18 @@ export const readCheckpointWindow = async (
           const edit = event.replacingEvent();
           if (edit?.isEncrypted()) await mx.decryptEventIfNeeded(edit).catch(() => undefined);
         }
-        return event;
+        return !isUnreadableYet(event) ? event : undefined;
       };
-      const rootById = new Map(roots.map((row) => [row.rootEvent.event_id, row]));
       await Promise.all(
-        ids.map(async (id) => {
-          const row = rootById.get(id);
-          const fact = factFor(room.roomId, id);
-          const [root, localReply, localTitle] = await Promise.all([
-            hydrate(row?.rootEvent ?? related?.get(id)),
-            hydrate((fact?.replyId && related?.get(fact.replyId)) || row?.latestReply),
-            hydrate(fact?.titleId ? related?.get(fact.titleId) : undefined),
+        [...ids].map(async ([id, visible]) => {
+          const fact = facts.get(room.roomId)?.get(id);
+          const [root, localReply, localTitle, waiting] = await Promise.all([
+            hydrate(related.get(id)),
+            hydrate(visible && fact?.replyId ? related.get(fact.replyId) : undefined),
+            hydrate(visible && fact?.titleId ? related.get(fact.titleId) : undefined),
+            Promise.all((fact?.waitingIds ?? []).map((id) => hydrate(related.get(id)))),
           ]);
-          if (!root || !isCacheStoreWriteLeaseCurrent(lease) || isKnownRedactedEventId(room, id))
-            return;
+          if (!isCacheStoreWriteLeaseCurrent(lease) || isKnownRedactedEventId(room, id)) return;
           const belongs = (event: MatrixEvent | undefined): event is MatrixEvent =>
             event?.threadRootId === id &&
             !isUnreadableYet(event) &&
@@ -128,7 +153,19 @@ export const readCheckpointWindow = async (
             getThreadSummaryEventInfo(localTitle)?.summaryText
               ? localTitle
               : undefined;
-          restored.set(getCrossRoomThreadIndexKey(room.roomId, id), { root, reply, title });
+          const signals = waiting.filter(
+            (event) =>
+              belongs(event) &&
+              (isVisibleThreadReplyEvent(event, room) ||
+                event.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
+          );
+          if (root || reply || title || signals.length)
+            restored.set(getCrossRoomThreadIndexKey(room.roomId, id), {
+              root,
+              reply,
+              title,
+              waiting: signals,
+            });
         })
       );
     })

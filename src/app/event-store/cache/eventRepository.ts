@@ -85,6 +85,7 @@ export {
   THREAD_CATALOGUE_LIMIT,
   allThreadsFactReferences,
   captureAllThreadsWriteLease,
+  isAllThreadsWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,

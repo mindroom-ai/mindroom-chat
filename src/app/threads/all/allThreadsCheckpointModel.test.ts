@@ -39,7 +39,7 @@ const saved: AllThreadsFact = {
     participants: [WRITER],
     people: [WRITER, ME],
     repliers: [WRITER],
-    sources: ['$reply', '$edit'],
+    replyEdit: { eventId: '$edit', ts: 301 },
   },
 };
 
@@ -158,5 +158,5 @@ it('does not reconstruct earlier plaintext in a room that is now encrypted', () 
   expect(checkpointFact(room, live, true)).not.toHaveProperty('presentation');
   expect(
     createCheckpointRoomReader(room, ME)(saved, undefined, { root: event }).entry?.rootPreviewText
-  ).toBe('');
+  ).toBeUndefined();
 });

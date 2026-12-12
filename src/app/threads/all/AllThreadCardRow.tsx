@@ -1,5 +1,4 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +28,7 @@ import { ownDirectionLine } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
+import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
 
 type AllThreadCardRowProps = Pick<
   CompactThreadCardRowProps,
@@ -128,10 +128,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     const liveRoot = getThreadRootCandidate(room, entry.threadRootId);
     const localRoot =
       !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined;
-    const rootEvent =
-      liveRoot && (!isUnreadableYet(liveRoot) || liveRoot.isRedacted())
-        ? liveRoot
-        : (localRoot ?? liveRoot);
+    const rootEvent = preferCheckpointEvent(liveRoot, localRoot);
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,

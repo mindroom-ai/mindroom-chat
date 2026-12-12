@@ -233,7 +233,9 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
       .toBeGreaterThan(0);
     const first = (await readFrames(cold))[0]!;
     const counts = await cold.evaluate(
-      () => (window as unknown as { reopenCounts: { text: string; label: string; width: number }[] }).reopenCounts
+      () =>
+        (window as unknown as { reopenCounts: { text: string; label: string; width: number }[] })
+          .reopenCounts
     );
     expect(counts.at(-1)?.text).toBe(String(TOTAL));
     for (const count of counts) {
