@@ -111,7 +111,12 @@ const openSample = async (page: Page, sticky = false) => {
     roomId,
     AGENT,
     undefined,
-    sticky ? AI_RUN : { 'io.mindroom.stream_status': 'streaming' }
+    sticky
+      ? AI_RUN
+      : {
+          'io.mindroom.stream_status': 'streaming',
+          'io.mindroom.ai_run': { version: 1, run_id: 'fern-run' },
+        }
   );
   const threadReply = await say(
     sticky ? shortName : agent,
@@ -169,7 +174,18 @@ test('normal phone messages give readers the full row under the header', async (
   expect(followUpBody?.x).toBeCloseTo(16, 0);
   expect(followUpBody?.height).toBeLessThan(30);
   await readingGeometry(row(roomReply), 390, { agent: true });
-  await readingGeometry(row(shortReply), 390, { timed: true });
+  await test.step('a run without a model keeps the full sender target', async () => {
+    const reply = row(shortReply);
+    await expect(reply.getByRole('button', { name: /^Model: / })).toHaveCount(0);
+    await readingGeometry(reply, 390, { timed: true });
+    await reply
+      .getByRole('button', { name: 'Fern', exact: true })
+      .tap({ position: { x: 22, y: 42 } });
+    const profile = page.getByRole('dialog', { name: 'Fern', exact: true });
+    await expect(profile).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(profile).toBeHidden();
+  });
 
   await page.goto(thread);
   await readingGeometry(row(threadHuman), 390);

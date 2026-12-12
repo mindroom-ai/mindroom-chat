@@ -68,6 +68,7 @@ import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
 import { MessageEditor } from './edit/MessageEditor';
@@ -1139,7 +1140,10 @@ export function Message({
     : undefined;
 
   const reading = usePhoneReadingLayout(messageLayout) && !embedded;
-  const modelBadge = aiRunInfo && <ModelBadge info={aiRunInfo} inline={reading} />;
+  const modelBadge =
+    aiRunInfo && getAiRunCompactModelLabel(aiRunInfo) ? (
+      <ModelBadge info={aiRunInfo} inline={reading} />
+    ) : undefined;
   const avatarFallback = () => <Icon filled size="200" src={Icons.User} />;
   const renderAvatar = () => {
     const avatar = (
