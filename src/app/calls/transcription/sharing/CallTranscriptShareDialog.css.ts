@@ -20,6 +20,16 @@ export const Controls = style({
   gap: config.space.S200,
 });
 
+export const TabBar = style([
+  Controls,
+  {
+    flexShrink: 0,
+    paddingBlock: config.space.S200,
+    paddingInline: config.space.S400,
+    borderBlockEnd: `${config.borderWidth.B300} solid color-mix(in srgb, ${color.Surface.ContainerLine} 60%, transparent)`,
+  },
+]);
+
 export const Footer = style([Controls, { justifyContent: 'space-between' }]);
 
 export const Tabs = style({

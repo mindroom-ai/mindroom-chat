@@ -215,73 +215,76 @@ function ShareDialogSession({
         </Text>
         <DialogCloseButton label={s.close} onClick={close} disabled={isSending} />
       </Header>
+      {phase.kind === 'edit' && (
+        <div className={css.TabBar}>
+          <div role="tablist" aria-label={s.excerpts} className={`${Segments} ${css.Tabs}`}>
+            {drafts.map((item, index) => (
+              <button
+                key={item.id}
+                id={tabId(item.id)}
+                type="button"
+                role="tab"
+                aria-selected={item.id === activeId}
+                aria-controls={`${baseId}-editor`}
+                tabIndex={item.id === activeId ? 0 : -1}
+                className={`${Segment} ${css.Tab}`}
+                {...ownDirectionLine}
+                onClick={() => setActiveId(item.id)}
+                onKeyDown={(event) => switchTab(event, index)}
+              >
+                {item.title.trim() || s.excerptTitle(item.id)}
+              </button>
+            ))}
+          </div>
+          <Button
+            type="button"
+            size="300"
+            variant="Secondary"
+            fill="Soft"
+            onClick={() => {
+              const id = nextId.current;
+              nextId.current += 1;
+              setDrafts((previous) => addExcerptDraft(previous, id));
+              setActiveId(id);
+            }}
+          >
+            {s.addExcerpt}
+          </Button>
+          {drafts.length > 1 && (
+            <Button
+              type="button"
+              size="300"
+              variant="Secondary"
+              fill="Soft"
+              onClick={() => {
+                const remaining = removeExcerptDraft(drafts, activeId);
+                const next = remaining[Math.max(0, drafts.indexOf(draft) - 1)] ?? remaining[0]!;
+                setDrafts(remaining);
+                setActiveId(next.id);
+                document.getElementById(tabId(next.id))?.focus();
+              }}
+            >
+              {s.removeExcerpt}
+            </Button>
+          )}
+        </div>
+      )}
       <SheetScrollArea scrollRef={scroll}>
         <div className={css.Body}>
           {phase.kind === 'edit' ? (
-            <>
-              <div className={css.Controls}>
-                <div role="tablist" aria-label={s.excerpts} className={`${Segments} ${css.Tabs}`}>
-                  {drafts.map((item, index) => (
-                    <button
-                      key={item.id}
-                      id={tabId(item.id)}
-                      type="button"
-                      role="tab"
-                      aria-selected={item.id === activeId}
-                      aria-controls={`${baseId}-editor`}
-                      tabIndex={item.id === activeId ? 0 : -1}
-                      className={`${Segment} ${css.Tab}`}
-                      {...ownDirectionLine}
-                      onClick={() => setActiveId(item.id)}
-                      onKeyDown={(event) => switchTab(event, index)}
-                    >
-                      {item.title.trim() || s.excerptTitle(item.id)}
-                    </button>
-                  ))}
-                </div>
-                <Button
-                  type="button"
-                  size="300"
-                  onClick={() => {
-                    const id = nextId.current;
-                    nextId.current += 1;
-                    setDrafts((previous) => addExcerptDraft(previous, id));
-                    setActiveId(id);
-                  }}
-                >
-                  {s.addExcerpt}
-                </Button>
-                {drafts.length > 1 && (
-                  <Button
-                    type="button"
-                    size="300"
-                    onClick={() => {
-                      const remaining = removeExcerptDraft(drafts, activeId);
-                      const next =
-                        remaining[Math.max(0, drafts.indexOf(draft) - 1)] ?? remaining[0]!;
-                      setDrafts(remaining);
-                      setActiveId(next.id);
-                      document.getElementById(tabId(next.id))?.focus();
-                    }}
-                  >
-                    {s.removeExcerpt}
-                  </Button>
-                )}
-              </div>
-              <div role="tabpanel" id={`${baseId}-editor`} aria-labelledby={tabId(activeId)}>
-                <ExcerptEditor
-                  key={activeId}
-                  mx={mx}
-                  sourceRoom={sourceRoom}
-                  transcript={transcript}
-                  drafts={drafts}
-                  draft={draft}
-                  onEdit={edit}
-                  rooms={rooms}
-                  sourceEncrypted={sourceEncrypted}
-                />
-              </div>
-            </>
+            <div role="tabpanel" id={`${baseId}-editor`} aria-labelledby={tabId(activeId)}>
+              <ExcerptEditor
+                key={activeId}
+                mx={mx}
+                sourceRoom={sourceRoom}
+                transcript={transcript}
+                drafts={drafts}
+                draft={draft}
+                onEdit={edit}
+                rooms={rooms}
+                sourceEncrypted={sourceEncrypted}
+              />
+            </div>
           ) : (
             <>
               {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keep a tab stop for the focus trap while sending disables every button. */}
@@ -335,7 +338,12 @@ function ShareDialogSession({
           </>
         ) : phase.kind === 'confirm' ? (
           <>
-            <Button type="button" onClick={() => setPhase({ kind: 'edit' })}>
+            <Button
+              type="button"
+              variant="Secondary"
+              fill="Soft"
+              onClick={() => setPhase({ kind: 'edit' })}
+            >
               {s.back}
             </Button>
             <Button type="button" variant="Primary" onClick={() => void deliver(phase.items)}>

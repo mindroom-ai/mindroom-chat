@@ -93,16 +93,26 @@ export function ExcerptEditor({
           <Button
             size="300"
             type="button"
+            variant="Secondary"
+            fill="Soft"
             onClick={() => replaceSelection(selectAllTurns(turns.length))}
           >
             {s.selectAll}
           </Button>
-          <Button size="300" type="button" onClick={() => replaceSelection(clearTurns())}>
+          <Button
+            size="300"
+            type="button"
+            variant="Secondary"
+            fill="Soft"
+            onClick={() => replaceSelection(clearTurns())}
+          >
             {s.clear}
           </Button>
           <Button
             size="300"
             type="button"
+            variant="Secondary"
+            fill="Soft"
             onClick={() => replaceSelection(selectUnassignedTurns(drafts, draft.id, turns.length))}
           >
             {s.selectUnassigned}
