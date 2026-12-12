@@ -262,6 +262,13 @@
       "escaped": "Se detuvo la vista previa de HTML porque intentó salir de su entorno aislado."
     },
     "attachmentViewer": {
+      "attachments": "Archivos adjuntos",
+      "dock": "Abrir en el panel lateral",
+      "popOut": "Abrir en un cuadro de diálogo",
+      "closeTab": "Cerrar {{name}}",
+      "closeAll": "Cerrar todos los archivos adjuntos",
+      "resize": "Cambiar el tamaño del panel de adjuntos",
+      "retryLoad": "Volver a cargar",
       "viewMode": "Modo de visualización",
       "rendered": "Con formato",
       "raw": "Sin formato",

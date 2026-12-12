@@ -257,6 +257,13 @@
       "escaped": "HTML önizlemesi korumalı alanından çıkmaya çalıştığı için durduruldu."
     },
     "attachmentViewer": {
+      "attachments": "Ekler",
+      "dock": "Yan panelde aç",
+      "popOut": "İletişim kutusunda aç",
+      "closeTab": "{{name}} dosyasını kapat",
+      "closeAll": "Tüm ekleri kapat",
+      "resize": "Ekler panelini yeniden boyutlandır",
+      "retryLoad": "Yeniden yükle",
       "viewMode": "Görünüm modu",
       "rendered": "Biçimlendirilmiş",
       "raw": "Ham",

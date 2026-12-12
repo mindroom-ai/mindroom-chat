@@ -7,20 +7,24 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, Icons, Text } from 'folds';
-import { Chip } from '../../ui/glass/GlassPrimitives';
-import { useAttachmentSave } from '../content/attachmentDownload';
+import { Text } from 'folds';
+import { AttachmentDownloadChip } from './AttachmentDownloadChip';
+import type { AttachmentSource } from '../content/attachmentDownload';
 import { TextViewer } from './TextViewer';
+import { AttachmentModeContext, type AttachmentMode as Mode } from './attachmentDock';
 import * as css from './TextAttachmentViewer.css';
 
 const MODES = ['rendered', 'raw'] as const;
-type Mode = (typeof MODES)[number];
 
 export type TextAttachmentSourceProps = {
   name: string;
   text: string;
-  source: Parameters<typeof useAttachmentSave>[0];
+  source: AttachmentSource;
   requestClose: () => void;
+  embedded?: boolean;
+  headerActions?: ReactNode;
+  mode?: Mode;
+  onModeChange?: (mode: Mode) => void;
 };
 
 type TextAttachmentViewerProps = TextAttachmentSourceProps & {
@@ -37,6 +41,10 @@ export function TextAttachmentViewer({
   text,
   source,
   requestClose,
+  embedded,
+  headerActions,
+  mode,
+  onModeChange,
   langName,
   tooLargeToRender,
   renderedBody,
@@ -45,14 +53,15 @@ export function TextAttachmentViewer({
   renderedContentClassName,
 }: TextAttachmentViewerProps) {
   const { t } = useTranslation();
-  const [downloadStatus, download] = useAttachmentSave(source, name);
-  const pending = downloadStatus === 'loading';
-  const failed = downloadStatus === 'error';
   const idBase = useId();
   const panelId = `${idBase}-panel`;
   const tabId = (tab: Mode) => `${idBase}-tab-${tab}`;
-  const [mode, setMode] = useState<Mode>(tooLargeToRender ? 'raw' : 'rendered');
-  const activeMode = tooLargeToRender ? 'raw' : mode;
+  const [localMode, setLocalMode] = useState<Mode>('rendered');
+  const activeMode = tooLargeToRender ? 'raw' : (mode ?? localMode);
+  const setMode = (next: Mode) => {
+    setLocalMode(next);
+    onModeChange?.(next);
+  };
   const tabs = useRef<Partial<Record<Mode, HTMLButtonElement | null>>>({});
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, tab: Mode) => {
@@ -111,24 +120,7 @@ export function TextAttachmentViewer({
             </button>
           ))}
         </div>
-        <Chip
-          before={<Icon src={failed ? Icons.Warning : Icons.Download} size="50" />}
-          aria-busy={pending}
-          disabled={pending}
-          onClick={() => {
-            download().catch(() => undefined);
-          }}
-          radii="300"
-          variant={failed ? 'Critical' : 'Primary'}
-        >
-          <Text size="B300">
-            {t(
-              failed
-                ? 'sharedUi.attachmentViewer.retryDownload'
-                : 'sharedUi.attachmentViewer.download'
-            )}
-          </Text>
-        </Chip>
+        <AttachmentDownloadChip source={source} name={name} />
         {activeMode === 'rendered' && renderedAction}
       </div>
       {tooLargeToRender && (
@@ -140,22 +132,26 @@ export function TextAttachmentViewer({
   );
 
   return (
-    <TextViewer
-      name={name}
-      text={text}
-      langName={langName}
-      requestClose={requestClose}
-      subheader={toolbar}
-      viewportProps={{
-        id: panelId,
-        role: 'tabpanel',
-        'aria-labelledby': tabId(activeMode),
-        tabIndex: 0,
-      }}
-      scrollable={activeMode === 'raw' || renderedScrollable}
-      contentClassName={activeMode === 'rendered' ? renderedContentClassName : undefined}
-      viewportClassName={css.Panel}
-      body={activeMode === 'rendered' ? renderedBody : undefined}
-    />
+    <AttachmentModeContext value={activeMode}>
+      <TextViewer
+        name={name}
+        text={text}
+        langName={langName}
+        requestClose={requestClose}
+        embedded={embedded}
+        headerActions={headerActions}
+        subheader={toolbar}
+        viewportProps={{
+          id: panelId,
+          role: 'tabpanel',
+          'aria-labelledby': tabId(activeMode),
+          tabIndex: 0,
+        }}
+        scrollable={activeMode === 'raw' || renderedScrollable}
+        contentClassName={activeMode === 'rendered' ? renderedContentClassName : undefined}
+        viewportClassName={css.Panel}
+        body={activeMode === 'rendered' ? renderedBody : undefined}
+      />
+    </AttachmentModeContext>
   );
 }

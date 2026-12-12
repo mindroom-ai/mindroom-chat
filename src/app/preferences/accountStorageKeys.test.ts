@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   accountStorageKeyPrefixes,
   accountStorageKeys,
+  attachmentsWidthStorageKey,
   ignoredThreadsPendingStorageKey,
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
@@ -25,6 +26,7 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom.callTranscript.width:@alice:example.org',
     'mindroom.subagents.width:@alice:example.org',
     'mindroom.workflowRun.width:@alice:example.org',
+    'mindroom.attachments.width:@alice:example.org',
     'mindroom.secondThread:@alice:example.org',
     'mindroom.secondThread.width:@alice:example.org',
     'mindroom_client_model_catalogs::@alice:example.org',
@@ -61,5 +63,14 @@ it('builds the keys under the names the app has always used', () => {
   );
   expect(legacyInitializedNavCategoriesStorageKey('@alice:example.org')).toBe(
     'initializedNavCategories@alice:example.org'
+  );
+});
+
+it('registers the attachment panel width under the current account for sign-out cleanup', () => {
+  expect(accountStorageKeys('@reader:example.org')).toContain(
+    attachmentsWidthStorageKey('@reader:example.org')
+  );
+  expect(accountStorageKeys('@other:example.org')).not.toContain(
+    attachmentsWidthStorageKey('@reader:example.org')
   );
 });
