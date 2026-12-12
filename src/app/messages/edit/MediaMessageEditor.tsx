@@ -40,7 +40,7 @@ import {
   uploadReplacementMedia,
   type MediaCaption,
 } from './mediaEdit';
-import { MediaEditRowRetention } from './mediaEditRowRetention';
+import { MediaEditScope } from './mediaEditScope';
 import { mediaEditStrings as strings } from './strings';
 import { resolveEditableRevision } from './useEditableContent';
 
@@ -114,7 +114,7 @@ export function MediaMessageEditor({
   const busy = status === 'uploading' || status === 'saving';
   const submitInFlight = useRef(false);
   const mounted = useRef(false);
-  const retainRow = useContext(MediaEditRowRetention);
+  const editScope = useContext(MediaEditScope);
   const releaseRow = useRef<(() => void) | undefined>(undefined);
 
   const packRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
@@ -141,7 +141,9 @@ export function MediaMessageEditor({
   }, [editor]);
 
   const save = async () => {
-    if (submitInFlight.current || !mounted.current) return;
+    const signal = editScope?.getSignal();
+    const editorIsActive = () => mounted.current && !signal?.aborted;
+    if (submitInFlight.current || !editorIsActive()) return;
     submitInFlight.current = true;
     try {
       const sameDocument = JSON.stringify(editor.children) === startSnapshot;
@@ -171,16 +173,19 @@ export function MediaMessageEditor({
       const revision = resolveEditableRevision(room, mEvent);
       if (!isEditableMediaContent(revision)) throw new MediaEditError(strings.targetUnavailable);
 
+      const retainEditorRow = () => {
+        const eventId = mEvent.getId();
+        // Keep a rejected edit's draft so the user can scroll back to retry.
+        if (eventId) releaseRow.current ??= editScope?.retainRow(eventId);
+      };
       let newContent;
       if (stagedFile) {
-        const eventId = mEvent.getId();
-        // Keep a rejected replacement's draft too, so the user can scroll back to retry.
-        if (eventId) releaseRow.current ??= retainRow?.(eventId);
+        retainEditorRow();
         setStatus('uploading');
         const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
           preserveSpoiler: revision[MEDIA_SPOILER_PROPERTY] === true,
         });
-        if (!mounted.current) return;
+        if (signal?.aborted ?? !mounted.current) return;
         if (!resolveEditableRevision(room, mEvent))
           throw new MediaEditError(strings.targetUnavailable);
         if (room.hasEncryptionStateEvent() && !uploaded.file)
@@ -198,9 +203,12 @@ export function MediaMessageEditor({
           onDone();
           return;
         }
+        retainEditorRow();
       }
-      setStatus('saving');
-      closeEmoticons();
+      if (editorIsActive()) {
+        setStatus('saving');
+        closeEmoticons();
+      }
       const envelope = buildMediaEditEnvelope(mEvent, newContent);
       const txnId = client.makeTxnId();
       try {
@@ -215,9 +223,9 @@ export function MediaMessageEditor({
         discardFailedLocalEcho(client, room.getEventForTxnId(txnId));
         throw cause;
       }
-      if (mounted.current) onDone();
+      if (editorIsActive()) onDone();
     } catch (cause) {
-      if (mounted.current) {
+      if (editorIsActive()) {
         setStatus('failed');
         setError(cause instanceof MediaEditError ? cause.message : strings.failed);
       }

@@ -230,7 +230,7 @@ test('a single sent image can gain a caption, become a file, and keep its latest
   await expect(row.getByRole('button', { name: 'Download notes.bin' })).toBeVisible();
 });
 
-test('a replacement saves once after its row scrolls out of the virtual window', async ({ page }) => {
+test('submitted media edits survive scrolling and a switch to another editor', async ({ page }) => {
   const user = await account();
   const roomId = await createRoom(HOMESERVER, user.accessToken, { name: 'Edit while scrolling' });
   const sendText = (body: string) =>
@@ -266,6 +266,16 @@ test('a replacement saves once after its row scrolls out of the virtual window',
   const scroller = page
     .getByTestId('room-virtual-inner')
     .locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
+  const scrollAway = async () => {
+    await scroller.hover();
+    await page.mouse.wheel(0, -5000);
+    await expect(neighbor).toHaveCount(0);
+    await expect(row).not.toBeInViewport();
+    await expect(captionEditor(row)).toHaveAttribute('contenteditable', 'false');
+  };
+  const scrollBack = () =>
+    scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+
   try {
     const upload = page.waitForRequest(
       (request) =>
@@ -273,11 +283,13 @@ test('a replacement saves once after its row scrolls out of the virtual window',
     );
     await row.getByRole('button', { name: 'Save', exact: true }).click();
     await upload;
-    await scroller.hover();
-    await page.mouse.wheel(0, -5000);
-    await expect(neighbor).toHaveCount(0);
-    await expect(row).not.toBeInViewport();
-    await expect(captionEditor(row)).toHaveAttribute('contenteditable', 'false');
+    await scrollAway();
+    await scrollBack();
+    await neighbor.hover();
+    await neighbor.getByRole('button', { name: 'Edit Message', exact: true }).click();
+    const otherEditor = neighbor.locator('[data-editable-name="MessageEditor"]');
+    await expect(otherEditor).toBeFocused();
+    await expect(captionEditor(row)).toHaveCount(0);
 
     const saved = nextEventId(page, roomId, EventType.RoomMessage);
     release();
@@ -290,14 +302,55 @@ test('a replacement saves once after its row scrolls out of the virtual window',
         body: 'Saved while offscreen',
       },
     });
-    await expect(captionEditor(row)).toHaveCount(0);
-    await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+    await expect(otherEditor).toBeVisible();
     await expect(renderedCaption(row)).toContainText('Saved while offscreen');
     await expect(row.getByRole('button', { name: 'Download offscreen.bin' })).toBeVisible();
     expect(editCount).toBe(1);
+    await neighbor.getByRole('button', { name: 'Cancel', exact: true }).click();
   } finally {
     release();
   }
+
+  const saveCaptionOffscreen = async (caption: string, reject: boolean) => {
+    await openEdit(row);
+    await setCaption(page, row, caption);
+    let resume!: () => void;
+    const heldSend = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const sends = '**/send/m.room.message/**';
+    await page.route(sends, async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      await heldSend;
+      return reject
+        ? route.fulfill({ status: 403, json: { errcode: 'M_FORBIDDEN', error: 'Edit rejected' } })
+        : route.continue();
+    });
+    try {
+      const sent = page.waitForRequest(
+        (request) => request.method() === 'PUT' && request.url().includes('/send/m.room.message/')
+      );
+      await row.getByRole('button', { name: 'Save', exact: true }).click();
+      await sent;
+      await scrollAway();
+      resume();
+      if (reject) await expect(row.getByRole('alert')).toBeAttached();
+      else await expect(captionEditor(row)).toHaveCount(0);
+      await scrollBack();
+    } finally {
+      resume();
+      await page.unroute(sends);
+    }
+  };
+  await saveCaptionOffscreen('Confirmed caption', false);
+  await expect(renderedCaption(row)).toContainText('Confirmed caption');
+  await expect(captionEditor(row)).toHaveCount(0);
+
+  await saveCaptionOffscreen('Rejected draft caption', true);
+  await expect(row.getByRole('alert')).toBeVisible();
+  await expect(captionEditor(row)).toHaveText('Rejected draft caption');
+  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(renderedCaption(row)).toContainText('Confirmed caption');
 });
 
 test('an encrypted media replacement is file-only and decodes after a reload', async ({ page }) => {

@@ -8,11 +8,13 @@ import {
   type IContent,
   type Room,
 } from 'matrix-js-sdk';
+import type { ContextType } from 'react';
 import { Editor, Transforms } from 'slate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { MessageEditor } from './MessageEditor';
 import { uploadReplacementMedia } from './mediaEdit';
+import { MediaEditScope } from './mediaEditScope';
 import { mediaEditStrings as strings } from './strings';
 
 const mocks = vi.hoisted(() => ({
@@ -98,7 +100,10 @@ const deferred = <T,>() => {
   return { promise, resolve, reject };
 };
 
-const setup = async (content: IContent = original) => {
+const setup = async (
+  content: IContent = original,
+  scope?: ContextType<typeof MediaEditScope>
+) => {
   const onDone = vi.fn();
   const paneKey = vi.fn();
   const event = new MatrixEvent({
@@ -117,7 +122,9 @@ const setup = async (content: IContent = original) => {
   } as unknown as Room;
   const view = render(
     <div onKeyDown={paneKey}>
-      <MessageEditor room={room} mEvent={event} onDone={onDone} />
+      <MediaEditScope value={scope}>
+        <MessageEditor room={room} mEvent={event} onDone={onDone} />
+      </MediaEditScope>
     </div>
   );
   const caption = await screen.findByLabelText(strings.caption);
@@ -264,6 +271,30 @@ it('disables all actions during upload and send, then keeps the staging and capt
     'txn-retry'
   );
 });
+
+it.each([false, true])(
+  'dispatch after the editor unmounts depends on whether its view closed (%s)',
+  async (closed) => {
+    const owner = new AbortController();
+    const release = vi.fn();
+    const retainRow = vi.fn(() => release);
+    const { stage, unmount, onDone } = await setup(original, {
+      getSignal: () => owner.signal,
+      retainRow,
+    });
+    const { promise, resolve } = deferred<IContent>();
+    vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
+    stage(file());
+    save();
+    expect(retainRow).toHaveBeenCalledExactlyOnceWith('$target');
+    unmount();
+    expect(release).toHaveBeenCalledOnce();
+    if (closed) owner.abort();
+    await act(async () => resolve(replacement));
+    expect(mocks.client.sendMessage).toHaveBeenCalledTimes(closed ? 0 : 1);
+    expect(onDone).not.toHaveBeenCalled();
+  }
+);
 
 it.each(['unmounted', 'redacted', 'undecrypted'])(
   'does not dispatch after a target becomes %s during upload',
