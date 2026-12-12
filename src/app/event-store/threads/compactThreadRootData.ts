@@ -169,7 +169,9 @@ export const getCompactThreadRootPreviewInfo = (
     const synced = getSyncedEdit(options.eventId);
     if (
       !editedEvent ||
-      (synced && synced.getRoomId() === event.getRoomId() && isEventOrderedAfter(synced, editedEvent))
+      (synced &&
+        synced.getRoomId() === event.getRoomId() &&
+        isEventOrderedAfter(synced, editedEvent))
     )
       editedEvent =
         getEditedEvent(options.eventId, event, options.room.getUnfilteredTimelineSet?.()) ??

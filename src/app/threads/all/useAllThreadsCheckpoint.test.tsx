@@ -1515,7 +1515,8 @@ it.each(['plain', 'in the shared index'])(
     try {
       const list = new EventTimelineSet(coldRoom);
       list.getLiveTimeline().setPaginationToken(null, Direction.Backward);
-      coldRoom.threadsTimelineSets.push(list);
+      const timelineSets: EventTimelineSet[] = coldRoom.threadsTimelineSets;
+      timelineSets.push(list);
       vi.spyOn(coldRoom, 'fetchRoomThreads').mockResolvedValue(undefined);
       await loadRoomThreads(coldRoom);
       expect(roomThreadListIsListed(coldRoom)).toBe(true);
@@ -1538,7 +1539,8 @@ it.each(['plain', 'in the shared index'])(
 it('uses a newer synced edit for a detached standalone card and search', async () => {
   const { mx, page, roomById, entry } = setup(false, 'Harvest the plums');
   const room = roomById.get(ORCHARD)!;
-  const event = root();
+  const rootId = '$detached-edit-root';
+  const event = new MatrixEvent({ ...root().event, event_id: rootId });
   const edit = (id: string, ts: number, body: string) =>
     new MatrixEvent({
       ...event.event,
@@ -1548,14 +1550,16 @@ it('uses a newer synced edit for a detached standalone card and search', async (
         msgtype: 'm.text',
         body: `* ${body}`,
         'm.new_content': { msgtype: 'm.text', body },
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: rootId },
       },
     });
   const older = edit('$old-edit', 200, 'Move the lavender');
   event.setUnsigned({ 'm.relations': { 'm.replace': older.event } });
   await saveRoomEventsToCache(SESSION, ORCHARD, [event.event]);
-  await save(ORCHARD, 'Plant the lavender');
-  await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    fact(rootId, 'Plant the lavender'),
+  ]);
+  await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId, offset: 0 }] });
   const stop = keepSyncedEdits(mx);
   try {
     render(page(false));
@@ -1571,8 +1575,8 @@ it('uses a newer synced edit for a detached standalone card and search', async (
     });
     expect.soft(preview()).toBe('Harvest the plums');
     expect(status.dataset.count).toBe('1');
-    expect(room.findEventById('$root')).toBeFalsy();
-    expect(room.getThread('$root')).toBeFalsy();
+    expect(room.findEventById(rootId)).toBeFalsy();
+    expect(room.getThread(rootId)).toBeFalsy();
   } finally {
     stop();
   }
