@@ -11,6 +11,7 @@ import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import * as cacheDb from '../../../event-store/cache/db';
+import * as eventRepository from '../../../event-store/cache/eventRepository';
 import * as historyStack from '../../../routes/historyStack';
 import { getHomeRoomPath } from '../../../routes/pathUtils';
 import { makeRecentThreadsAtom } from '../../../event-store/threads/recentThreads';
@@ -1054,6 +1055,60 @@ describe('useCrossRoomThreadIndex', () => {
     expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.summaryText).toBe(
       'Previously hydrated'
     );
+    act(() => renderer.unmount());
+  });
+
+  it('learns cached root authorship after bootstrap without installing the root', async () => {
+    const { room, threads, replies } = makeRoomWithThreadReplies('!room:example.org', 2);
+    const ids = ['$root-0', '$root-1'];
+    const adoptCachedRoot = vi.fn();
+    threads.forEach((thread, i) =>
+      Object.assign(thread, {
+        id: ids[i],
+        rootEvent: undefined,
+        adoptCachedRoot,
+        getUnfilteredTimelineSet: () => makeTimelineSet([replies[i]!]),
+      })
+    );
+    room.findEventById.mockImplementation((id) => replies.find((reply) => reply.getId() === id));
+    vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockResolvedValue(new Map());
+    await ensureThreadSummaryStateLoaded('session', room.roomId);
+    const readRoots = vi.spyOn(eventRepository, 'loadCachedThreadRootsByIds').mockResolvedValue(
+      ids.map((event_id, i) => ({
+        rootEvent: { event_id, sender: i === 0 ? '@me:example.org' : '@alice:example.org' },
+      }))
+    );
+    matrixClientMock.mockReturnValue(makeClient(room));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    await flushScheduledWork();
+    const entry = (id: string) =>
+      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, id));
+    expect(store.get(crossRoomThreadIndexAtom).bootstrapped).toBe(true);
+    expect(readRoots).not.toHaveBeenCalled();
+    await flushScheduledWork();
+    await flushScheduledWork();
+    expect(readRoots).toHaveBeenCalledExactlyOnceWith('session', room.roomId, ids);
+    expect(entry('$root-0')).toMatchObject({
+      cachedOwnRoot: true,
+      isForUser: false,
+      isInvolved: false,
+    });
+    expect(entry('$root-1')?.cachedOwnRoot).toBeUndefined();
+    expect(adoptCachedRoot).not.toHaveBeenCalled();
+    expect(threads[0]?.rootEvent).toBeUndefined();
+
+    Object.assign(threads[0]!, {
+      rootEvent: makeEvent({ id: '$root-0', sender: '@me:example.org' }),
+    });
+    room.emit(ThreadEvent.Update, threads[0]);
+    await flushScheduledWork();
+    expect(entry('$root-0')?.cachedOwnRoot).toBeUndefined();
+    expect(entry('$root-0')?.isForUser).toBe(true);
     act(() => renderer.unmount());
   });
 

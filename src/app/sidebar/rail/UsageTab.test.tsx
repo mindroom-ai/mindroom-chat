@@ -9,7 +9,12 @@ import { UsageTab } from './UsageTab';
 
 const state = vi.hoisted(() => ({
   available: false,
+  auditAvailable: false,
   hasLowQuota: false,
+}));
+
+vi.mock('../../agent-audit/useAgentAudit', () => ({
+  useAgentAuditAvailable: (enabled: boolean) => enabled && state.auditAvailable,
 }));
 
 vi.mock('../../usage/useProviderUsage', () => ({
@@ -71,6 +76,7 @@ const render = (path = '/home/') => {
 describe('UsageTab', () => {
   beforeEach(() => {
     state.available = false;
+    state.auditAvailable = false;
     state.hasLowQuota = false;
     container = document.createElement('div');
     root = createRoot(container);
@@ -80,21 +86,24 @@ describe('UsageTab', () => {
     act(() => root.unmount());
   });
 
-  it('stays hidden until a runtime reports usage, then reveals and navigates to /usage/', () => {
-    render();
-    expect(container.querySelector('button')).toBeNull();
+  it.each(['available', 'auditAvailable'] as const)(
+    'stays hidden until %s is true, then reveals and navigates to /usage/',
+    (availability) => {
+      render();
+      expect(container.querySelector('button')).toBeNull();
 
-    state.available = true;
-    render();
-    const button = container.querySelector('button[aria-label="Usage"]') as HTMLButtonElement;
-    expect(button).not.toBeNull();
-    expect(container.querySelector('[data-usage-low-quota="true"]')).toBeNull();
+      state[availability] = true;
+      render();
+      const button = container.querySelector('button[aria-label="Usage"]') as HTMLButtonElement;
+      expect(button).not.toBeNull();
+      expect(container.querySelector('[data-usage-low-quota="true"]')).toBeNull();
 
-    act(() => button.click());
-    expect(container.querySelector('[data-location]')?.getAttribute('data-location')).toBe(
-      '/usage/'
-    );
-  });
+      act(() => button.click());
+      expect(container.querySelector('[data-location]')?.getAttribute('data-location')).toBe(
+        '/usage/'
+      );
+    }
+  );
 
   it('shows the subtle amber badge dot only when hasLowQuota is true', () => {
     state.available = true;

@@ -299,11 +299,15 @@ const checkPhone = async (page: Page, data: Seed, engine: string, testInfo: Test
         modelY,
         senderHit: sender.contains(document.elementFromPoint(x, senderY)),
         modelHit: node.contains(document.elementFromPoint(x, modelY)),
+        senderReachesModelEnd: sender.contains(
+          document.elementFromPoint(modelLabel.right - 2, modelLabel.top - 2)
+        ),
         headerCoversBody: node.contains(bodyHit) || sender.contains(bodyHit),
       };
     });
     expect(targets.senderHit, 'the upper tap still hits the sender').toBe(true);
     expect(targets.modelHit, 'the lower tap still hits the model').toBe(true);
+    expect(targets.senderReachesModelEnd, 'the sender meets the badge across its label').toBe(true);
     expect(targets.headerCoversBody, 'neither button covers the body').toBe(false);
     // eslint-disable-next-line no-await-in-loop
     await page.touchscreen.tap(targets.x, targets.modelY);

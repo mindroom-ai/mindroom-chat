@@ -2,8 +2,7 @@ import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { motion } from '../ui/styles/Motion.css';
 import { transition } from '../ui/styles/transition';
-import { InlineBadge } from './agent-run/ModelBadge.css';
-import { MessageBase, ReadingSenderLine } from './styles.css';
+import { MessageBase, ReadingIdentity, ReadingSenderLine } from './styles.css';
 
 /** An agent reply's time: its start and duration, which unfolds its finish and exact duration. */
 export const ReplyTime = style({
@@ -22,7 +21,7 @@ export const ReadingPlainTime = style({
   position: 'relative',
   insetBlockStart: toRem(2),
   selectors: {
-    [`${ReadingSenderLine}:has(> ${InlineBadge}) &`]: {
+    [`${ReadingSenderLine}:has(> ${ReadingIdentity}) &`]: {
       alignSelf: 'end',
       insetBlockStart: 0,
       lineHeight: config.lineHeight.T400,

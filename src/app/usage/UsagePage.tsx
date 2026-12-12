@@ -8,6 +8,9 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { Page, PageContent, PageHeader } from '../ui/page/Page';
 import { PageScroll } from '../ui/page/PageScroll';
 import { ProviderModelIcon } from '../ui/ProviderModelIcon';
+import { AgentActivityView } from '../agent-audit/AgentActivityView';
+import { auditStrings } from '../agent-audit/strings';
+import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
 import type { ProviderAccountUsage } from './providerUsageProtocol';
 import { accountChartColor, accountDisplayTitle, QuotaBar } from './QuotaBar';
 import { buildUsageCalendar7d, formatCompactTokens, formatUsd } from './usageCalendar';
@@ -131,8 +134,14 @@ export function UsagePage() {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const [selectedView, setSelectedView] = useState<'usage' | 'activity'>();
   const usage = useProviderUsage();
   const { ensureLoaded, snapshot } = usage;
+  const checkingUsage = usage.loading || !usage.initialCheckComplete;
+  const auditAvailable = useAgentAuditAvailable(
+    !selectedView && !checkingUsage && !usage.available
+  );
+  const activeView = selectedView ?? (auditAvailable ? 'activity' : 'usage');
 
   useEffect(() => {
     ensureLoaded();
@@ -185,7 +194,25 @@ export function UsagePage() {
             </Text>
           </div>
           <div className={css.RowWrap}>
-            {usage.runtimes.length > 1 && (
+            <div role="group" aria-label={auditStrings.views} className={css.Segmented}>
+              <button
+                type="button"
+                className={css.SegmentTab}
+                aria-pressed={activeView === 'usage'}
+                onClick={() => setSelectedView('usage')}
+              >
+                {t('nav.usage')}
+              </button>
+              <button
+                type="button"
+                className={css.SegmentTab}
+                aria-pressed={activeView === 'activity'}
+                onClick={() => setSelectedView('activity')}
+              >
+                {auditStrings.activity}
+              </button>
+            </div>
+            {activeView === 'usage' && usage.runtimes.length > 1 && (
               <select
                 className={css.RuntimeSelect}
                 aria-label={t('mindroomUi.usage.runtimeLabel')}
@@ -200,12 +227,12 @@ export function UsagePage() {
                 ))}
               </select>
             )}
-            {relativeUpdated && (
+            {activeView === 'usage' && relativeUpdated && (
               <span className={css.MutedText}>
                 {t('mindroomUi.usage.updatedAgo', { time: relativeUpdated })}
               </span>
             )}
-            {usage.available && (
+            {activeView === 'usage' && usage.available && (
               <button
                 type="button"
                 className={css.ActionButton}
@@ -227,7 +254,9 @@ export function UsagePage() {
       </PageHeader>
       <PageScroll>
         <PageContent>
-          {usage.loading && !usage.available ? (
+          {activeView === 'activity' ? (
+            <AgentActivityView />
+          ) : checkingUsage && !usage.available ? (
             <div className={css.CenterState} role="status">
               <Spinner size="300" variant="Secondary" />
               <Text size="T300" priority="300">

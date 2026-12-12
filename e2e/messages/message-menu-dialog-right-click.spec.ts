@@ -17,7 +17,7 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// A right click inside a dialog that a message's menu opened (View Reactions, Read Receipts, View
+// A right click inside a dialog that a message's menu opened (View Reactions, Read by, View
 // Source, Report Message) is the dialog's: the browser's own menu opens, to copy the event ID from
 // the source, say. The dialog sits in a portal inside the message row, and React passed the click up
 // to the row, which prevented the browser's menu and moved the message menu to the pointer. Real
@@ -44,7 +44,7 @@ const ENTRIES: Array<[string, (page: Page) => Locator]> = [
     (page) =>
       page.getByRole('dialog', { name: 'Reactions' }).getByText('Reactions', { exact: true }),
   ],
-  ['Read Receipts', (page) => page.getByText('Seen by', { exact: true })],
+  ['Read by', (page) => page.getByRole('heading', { name: 'Read by', exact: true })],
   ['View Source', (page) => page.getByText(/"event_id": "\$/)],
   [
     'Report Message',
