@@ -1,5 +1,6 @@
 import { M_POLL_START, M_POLL_RESPONSE, M_POLL_END, M_TEXT, RelationType } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
 import { buildRoomTimelineReplyDraft } from '../../timeline/roomTimelineReplyDraft';
 import { event, pollId, setupPoll } from './__tests__/pollTestFixtures';
 import {
@@ -142,6 +143,16 @@ describe('poll wire format', () => {
 describe('poll draft validation', () => {
   it('generates a 16-character ID', () => {
     expect(newPollAnswerId()).toMatch(/^[a-f0-9]{16}$/);
+  });
+
+  it('rejects a draft that only fits without the replacement envelope', () => {
+    const largeDraft = { ...draft, question: 'x'.repeat(5000) };
+    expect(contentBytes(buildPollStartContent(largeDraft))).toBeLessThan(MAX_EVENT_CONTENT_BYTES);
+    expect(
+      contentBytes(buildPollEditContent(M_POLL_START.name, '$edit', largeDraft))
+    ).toBeGreaterThan(MAX_EVENT_CONTENT_BYTES);
+    expect(validatePollDraft(largeDraft, 'create')).toBeUndefined();
+    expect(validatePollDraft(largeDraft, 'edit')).toBe('size');
   });
 
   it('accepts a valid trimmed draft and rejects blank fields and duplicates', () => {

@@ -3,8 +3,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { sendPollEnd } from '../../event-store/polls/pollActions';
 import type { ParsedPollStart } from '../../event-store/polls/pollTypes';
 import { PollCard } from './PollCard';
 
@@ -79,6 +80,7 @@ describe('PollCard', () => {
     root = createRoot(container);
     fixtures.state.responsesLoaded = true;
     fixtures.state.loadFailed = false;
+    fixtures.state.endPending = false;
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -155,6 +157,33 @@ describe('PollCard', () => {
     render('disclosed');
     expect(view.queryByRole('status')).toBeNull();
     checkDisabled(false);
+  });
+
+  it('keeps the close confirmation open while sending and displays a failure', async () => {
+    let failSend: (error: Error) => void = () => undefined;
+    vi.mocked(sendPollEnd).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failSend = reject;
+      })
+    );
+    const view = within(container);
+    render('disclosed');
+    fireEvent.click(view.getByRole('button', { name: 'Close poll' }));
+    const confirmation = () => within(screen.getByRole('dialog'));
+    fireEvent.click(confirmation().getByRole('button', { name: 'Close poll' }));
+    expect(sendPollEnd).toHaveBeenCalledOnce();
+
+    fixtures.state.endPending = true;
+    render('disclosed');
+    fireEvent.click(confirmation().getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+
+    fixtures.state.endPending = false;
+    await act(async () => failSend(new Error('offline')));
+    render('disclosed');
+    expect(confirmation().getByRole('alert').textContent).toContain('could not be closed');
+    fireEvent.click(confirmation().getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('keeps voting controls out of read-only poll cards', () => {

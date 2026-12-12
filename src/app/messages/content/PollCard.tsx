@@ -350,6 +350,7 @@ export function PollCard({
               className={css.Button}
               type="button"
               data-poll-cancel=""
+              disabled={endPending}
               onClick={() => setConfirmEnd(false)}
             >
               {s.cancel}

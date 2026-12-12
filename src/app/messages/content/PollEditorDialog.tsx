@@ -1,4 +1,4 @@
-import { useMemo, useState, type SubmitEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import type { PollDraft, PollKind } from '../../event-store/polls/pollTypes';
 import {
   MAX_POLL_ANSWERS,
@@ -31,6 +31,17 @@ const newDraft = (question = ''): PollDraft => ({
   maxSelections: 1,
 });
 
+const arrowKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+const arrowToggle = (event: KeyboardEvent<HTMLButtonElement>) => {
+  if (!arrowKeys.has(event.key)) return;
+  const { currentTarget } = event;
+  const other = currentTarget.previousElementSibling ?? currentTarget.nextElementSibling;
+  if (!(other instanceof HTMLButtonElement) || other.disabled) return;
+  event.preventDefault();
+  other.focus();
+  other.click();
+};
+
 export function PollEditorDialog({
   mode,
   initial,
@@ -54,9 +65,10 @@ export function PollEditorDialog({
   const [busy, setBusy] = useState(false);
   const [multiple, setMultiple] = useState(draft.maxSelections > 1);
   const validation = useMemo(() => {
-    const issue = multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft);
+    const issue =
+      multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft, mode);
     return issue && s.validation[issue];
-  }, [draft, multiple]);
+  }, [draft, mode, multiple]);
   const error = attempted ? validation : undefined;
   const update = (patch: Partial<PollDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const setAnswer = (id: string, text: string) =>
@@ -196,6 +208,8 @@ export function PollEditorDialog({
                     type="button"
                     role="radio"
                     aria-checked={multiple === value}
+                    tabIndex={multiple === value ? 0 : -1}
+                    onKeyDown={arrowToggle}
                     disabled={busy}
                     onClick={() => changeMultiple(value)}
                   >
@@ -231,6 +245,8 @@ export function PollEditorDialog({
                     role="radio"
                     disabled={busy}
                     aria-checked={draft.kind === kind}
+                    tabIndex={draft.kind === kind ? 0 : -1}
+                    onKeyDown={arrowToggle}
                     onClick={() => setKind(kind)}
                   >
                     {kind === 'disclosed' ? s.disclosed : s.undisclosed}

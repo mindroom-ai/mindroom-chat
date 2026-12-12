@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PollEditorDialog } from './PollEditorDialog';
 import type { PollDraft } from '../../event-store/polls/pollTypes';
@@ -77,6 +78,49 @@ describe('PollEditorDialog', () => {
     await act(async () => create?.click());
     expect(onSubmit).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('unique');
+  });
+
+  it.each([
+    ['Answer selection', 'Single choice', 'Multiple choice', 'ArrowLeft', 'ArrowRight'],
+    ['Results visibility', 'Disclosed', 'Undisclosed', 'ArrowDown', 'ArrowUp'],
+  ])('moves focus and selection with arrow keys in %s', (name, first, second, forward, back) => {
+    act(() =>
+      root.render(
+        <PollEditorDialog mode="create" initial={initial} onSubmit={vi.fn()} onClose={vi.fn()} />
+      )
+    );
+    const group = within(within(container).getByRole('radiogroup', { name }));
+    const selected = group.getByRole('radio', { name: first, checked: true });
+    const other = group.getByRole('radio', { name: second, checked: false });
+    expect(selected.tabIndex).toBe(0);
+    expect(other.tabIndex).toBe(-1);
+    selected.focus();
+    fireEvent.keyDown(selected, { key: forward });
+    expect(group.getByRole('radio', { checked: true })).toBe(other);
+    expect(document.activeElement).toBe(other);
+    expect(selected.tabIndex).toBe(-1);
+    expect(other.tabIndex).toBe(0);
+    fireEvent.keyDown(other, { key: back });
+    expect(group.getByRole('radio', { checked: true })).toBe(selected);
+    expect(document.activeElement).toBe(selected);
+  });
+
+  it('rejects an oversized edit before submitting', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    act(() =>
+      root.render(
+        <PollEditorDialog
+          mode="edit"
+          initial={{ ...initial, question: 'x'.repeat(5000) }}
+          onSubmit={onSubmit}
+          onClose={vi.fn()}
+        />
+      )
+    );
+    const view = within(container);
+    await act(async () => fireEvent.click(view.getByRole('button', { name: 'Save changes' })));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(view.getByRole('alert').textContent).toContain('too large');
   });
 
   it('keeps the scroll viewport tabbable while submission disables the form controls', async () => {

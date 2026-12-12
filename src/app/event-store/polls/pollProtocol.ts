@@ -127,7 +127,24 @@ export const buildPollStartContent = (
   };
 };
 
-export const validatePollDraft = (draft: PollDraft): PollDraftValidation | undefined => {
+export const buildPollEditContent = (
+  eventType: (typeof POLL_START_EVENT_TYPES)[number],
+  pollId: string,
+  draft: PollDraft
+) => {
+  const next = buildPollStartContent(draft, eventType);
+  return {
+    ...next,
+    ...fallback(`* ${next.body}`),
+    'm.new_content': next,
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: pollId },
+  };
+};
+
+export const validatePollDraft = (
+  draft: PollDraft,
+  mode: 'create' | 'edit' = 'create'
+): PollDraftValidation | undefined => {
   if (!draft.question.trim()) return 'question';
   const { answers, maxSelections } = draft;
   if (answers.length < MIN_POLL_ANSWERS || answers.length > MAX_POLL_ANSWERS) return 'answerCount';
@@ -142,22 +159,12 @@ export const validatePollDraft = (draft: PollDraft): PollDraftValidation | undef
   if (!Number.isInteger(maxSelections) || maxSelections < 1 || maxSelections > answers.length) {
     return 'maxSelections';
   }
-  if (contentBytes(buildPollStartContent(draft)) > MAX_EVENT_CONTENT_BYTES) return 'size';
+  const content =
+    mode === 'edit'
+      ? buildPollEditContent(M_POLL_START.name, '$edit', draft)
+      : buildPollStartContent(draft);
+  if (contentBytes(content) > MAX_EVENT_CONTENT_BYTES) return 'size';
   return undefined;
-};
-
-export const buildPollEditContent = (
-  eventType: (typeof POLL_START_EVENT_TYPES)[number],
-  pollId: string,
-  draft: PollDraft
-) => {
-  const next = buildPollStartContent(draft, eventType);
-  return {
-    ...next,
-    ...fallback(`* ${next.body}`),
-    'm.new_content': next,
-    'm.relates_to': { rel_type: RelationType.Replace, event_id: pollId },
-  };
 };
 
 const reference = (event_id: string) => ({ rel_type: RelationType.Reference, event_id });

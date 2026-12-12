@@ -5,6 +5,7 @@ import {
   RelationsEvent,
   RelationType,
   RoomEvent,
+  type EventTimelineSet,
   type MatrixClient,
   type MatrixEvent,
   type Relations,
@@ -78,7 +79,7 @@ class PollObserver {
     private root: MatrixEvent
   ) {
     room.on(RoomEvent.Timeline, this.onEvent);
-    room.on(RoomEvent.TimelineReset, this.retry);
+    room.on(RoomEvent.TimelineReset, this.onTimelineReset);
     room.on(RoomEvent.LocalEchoUpdated, this.onEvent);
     room.on(RoomEvent.Redaction, this.onRedaction);
     room.on(RoomEvent.CurrentStateUpdated, this.refresh);
@@ -131,6 +132,13 @@ class PollObserver {
     if (event.isRedaction()) this.onRedaction(event);
     if (event.getId() === this.pollId || event.getType() === 'm.room.power_levels') this.refresh();
     if (this.remember(event, true)) this.refresh();
+  };
+
+  private onTimelineReset = (_room: Room | undefined, timelineSet?: EventTimelineSet) => {
+    if (this.disposed || (timelineSet && timelineSet !== this.room.getUnfilteredTimelineSet()))
+      return;
+    this.request?.abort();
+    void this.hydrate();
   };
 
   private onRedaction = (event: MatrixEvent) => {
@@ -280,7 +288,7 @@ class PollObserver {
     } catch {
       if (!signal.aborted) this.publish({ responsesLoaded: false, loadFailed: true });
     } finally {
-      this.request = undefined;
+      if (this.request === controller) this.request = undefined;
     }
   }
 
@@ -325,7 +333,7 @@ class PollObserver {
     this.request?.abort();
     this.unsubscribeClose();
     this.room.off(RoomEvent.Timeline, this.onEvent);
-    this.room.off(RoomEvent.TimelineReset, this.retry);
+    this.room.off(RoomEvent.TimelineReset, this.onTimelineReset);
     this.room.off(RoomEvent.LocalEchoUpdated, this.onEvent);
     this.room.off(RoomEvent.Redaction, this.onRedaction);
     this.room.off(RoomEvent.CurrentStateUpdated, this.refresh);

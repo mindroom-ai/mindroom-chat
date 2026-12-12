@@ -1,5 +1,6 @@
 import {
   ClientEvent,
+  EventTimelineSet,
   EventType,
   MatrixEventEvent,
   M_POLL_START,
@@ -217,6 +218,64 @@ it('rehydrates a mounted poll after a limited sync resets the timeline', async (
   await vi.waitFor(() =>
     expect(room.listenerCount(RoomEvent.TimelineReset)).toBe(existingResetListeners)
   );
+});
+
+it('supersedes an in-flight scan after a limited sync and recovers a missed vote', async () => {
+  const { mx, room, root } = setupPoll();
+  type Page = Awaited<ReturnType<typeof mx.fetchRelations>>;
+  let finishFirst: (result: Page) => void = () => undefined;
+  let finishSecond: (result: Page) => void = () => undefined;
+  const request = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishFirst = resolve;
+      })
+    )
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSecond = resolve;
+      })
+    );
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  const observer = findPollObserver(room, pollId);
+  try {
+    room.resetLiveTimeline();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[0]?.[4]?.abortSignal?.aborted).toBe(true);
+
+    // A transport can finish the aborted request while the fresh scan is still pending.
+    finishFirst(page([]));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(observer?.getSnapshot().responsesLoaded).toBe(false);
+    observer?.retry();
+    expect(request).toHaveBeenCalledTimes(2);
+
+    finishSecond(page([vote('$missed-during-gap', bob, 3, ['river'])]));
+    await vi.waitFor(() =>
+      expect(observer?.getSnapshot()).toMatchObject({ responsesLoaded: true })
+    );
+    expect(observer?.getSnapshot().events.map((candidate) => candidate.getId())).toEqual([
+      '$missed-during-gap',
+    ]);
+  } finally {
+    close();
+  }
+});
+
+it('ignores a reset outside the unfiltered room timeline', async () => {
+  const { mx, room, root } = setupPoll();
+  const request = vi.spyOn(mx, 'fetchRelations').mockResolvedValue(page([]));
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  const observer = findPollObserver(room, pollId);
+  try {
+    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    room.emit(RoomEvent.TimelineReset, room, new EventTimelineSet(room), false);
+    expect(request).toHaveBeenCalledOnce();
+    expect(observer?.getSnapshot().responsesLoaded).toBe(true);
+  } finally {
+    close();
+  }
 });
 
 it.each(['undisclosed', 'disclosed'] as const)(
