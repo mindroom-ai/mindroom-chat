@@ -1,10 +1,12 @@
 import {
   ClientEvent,
+  EventType,
   MatrixEventEvent,
   RelationsEvent,
   RelationType,
   RoomEvent,
   type IEvent,
+  type MatrixEvent,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { closeClient } from '../../matrix/client/closeClient';
@@ -190,6 +192,66 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['hill']));
   closed();
 });
+
+it.each(['live', 'history'] as const)(
+  'prefers a decrypted vote over a failed %s copy',
+  async (failedSource) => {
+    const { mx, room, root } = setupPoll();
+    const clear = vote('$duplicate', bob, 3, ['river']);
+    const live = event({
+      ...clear.event,
+      type: EventType.RoomMessageEncrypted,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: pollId },
+        ciphertext: 'sample',
+      },
+    });
+    const decrypt = (candidate: MatrixEvent, source: 'live' | 'history') =>
+      candidate.attemptDecryption({
+        decryptEvent: async () => {
+          if (source === failedSource) throw new Error('missing key');
+          return { clearEvent: { type: clear.getType(), content: clear.getContent() } };
+        },
+      } as never);
+    await decrypt(live, 'live');
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue(page([live]));
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((candidate) =>
+      decrypt(candidate, 'history')
+    );
+
+    const close = observePoll(mx, room, pollId, root, vi.fn());
+    const observer = findPollObserver(room, pollId);
+    const expectFailed = (copy: MatrixEvent | undefined) => {
+      expect(copy?.getType()).toBe('m.room.message');
+      expect(copy?.getContent()).toMatchObject({ msgtype: 'm.bad.encrypted' });
+      expect(copy?.isDecryptionFailure()).toBe(true);
+    };
+    try {
+      if (failedSource === 'live') {
+        expectFailed(live);
+        mx.emit(ClientEvent.Event, live);
+      }
+      await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+      if (failedSource === 'history') {
+        expectFailed(observer?.getSnapshot().events[0]);
+        mx.emit(ClientEvent.Event, live);
+      }
+      await vi.waitFor(() =>
+        expect(
+          derivePollResults({
+            parsedStart: draft,
+            rootEvent: root,
+            room,
+            viewerId: bob,
+            candidateEvents: observer?.getSnapshot().events ?? [],
+          })
+        ).toMatchObject({ undecryptableCount: 0, myAnswers: ['river'] })
+      );
+    } finally {
+      close();
+    }
+  }
+);
 
 it('updates a currently undecryptable reference when its keys arrive', async () => {
   const { mx, room, root } = setupPoll();

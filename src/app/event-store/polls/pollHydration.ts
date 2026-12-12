@@ -44,11 +44,14 @@ const MAX_PAGES = 50;
 
 export const findPollObserver = (room: Room, pollId: string) => observers.get(room)?.get(pollId);
 
-// Prefer a confirmed, decrypted copy of a relation over a pending or still-encrypted one.
+// Prefer a confirmed, readable copy of a relation over a pending or unreadable one.
 const preferEvent = (current: MatrixEvent | undefined, event: MatrixEvent): MatrixEvent => {
   if (!current || event.isRedacted()) return event;
   if (current.isRedacted() || event.status) return current;
-  return current.status || event.getType() !== 'm.room.encrypted' ? event : current;
+  const readable =
+    !event.isDecryptionFailure() &&
+    !(event.isEncrypted() && event.getType() === 'm.room.encrypted');
+  return current.status || readable ? event : current;
 };
 
 class PollObserver {
