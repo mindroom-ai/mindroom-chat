@@ -35,6 +35,7 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCounts';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { StateEvent } from '../../matrix/types/room';
@@ -48,7 +49,7 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
-import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import { captureCheckpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import {
   checkpointLocation,
   clearSearchWindow,
@@ -67,6 +68,7 @@ type Observation = {
   live: CrossRoomThreadIndexEntry;
   summary: IThreadBundledRelationship | undefined;
   membersLoaded: boolean;
+  replies?: ThreadReplyObservation;
 };
 const matchesObservation = (
   saved: Observation | undefined,
@@ -271,7 +273,7 @@ export function useAllThreadsCheckpoint({
             live,
             restored: local,
             summary,
-            result: read(fact, live, local, visit.captured.get(fact)?.summary),
+            result: read(fact, live, local, visit.captured.get(fact)?.replies),
           };
           cachedRows.set(fact, cached);
         }
@@ -381,7 +383,7 @@ export function useAllThreadsCheckpoint({
       if (matchesObservation(previous, entry, summary, membersLoaded)) continue;
       const projection = row && bucket?.rows.get(row.fact)?.result;
       const local = projection?.local;
-      const captured = checkpointFact(
+      const { fact: captured, replies } = captureCheckpointFact(
         room,
         entry,
         indexed.has(entry.key) || row?.fact.indexed === true,
@@ -422,7 +424,7 @@ export function useAllThreadsCheckpoint({
         retained = { ...retained, reply: local?.reply, waiting: local?.waiting };
       if (row && arePlainValuesEqual(row.fact, fact)) fact = row.fact;
       rows.set(id, { fact, local: retained });
-      visit.captured.set(fact, { live: entry, summary, membersLoaded });
+      visit.captured.set(fact, { live: entry, summary, membersLoaded, replies });
       visit.dirty.add(room.roomId);
     }
     const rooms = [...visit.rooms.values()];

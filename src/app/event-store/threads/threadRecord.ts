@@ -577,7 +577,7 @@ export const buildThreadRecord = ({
     resolvedScheduledTaskCount > 0 ? scheduledStatus.nextScheduledTs : undefined;
   const resolvedCronDescription =
     resolvedScheduledTaskCount > 0 ? scheduledStatus.cronDescription : undefined;
-  const liveLastActivityTs = getThreadLastActivityTs(room, threadRootId) ?? 0;
+  const liveLastActivityTs = getThreadLastActivityTs(room, threadRootId, evidence?.preview?.threadBundle) ?? 0;
   const lastActivityTs =
     Math.max(
       liveLastActivityTs,

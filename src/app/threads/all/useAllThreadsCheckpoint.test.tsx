@@ -390,7 +390,7 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
-it('subtracts a redacted sync reply before the retained count boundary', async () => {
+it.each(['before', 'at'])('subtracts a redacted sync reply %s the retained count boundary', async (position) => {
   const warm = setup();
   const room = warm.roomById.get(ORCHARD)!;
   const stop = keepThreadReplyCounts(warm.mx);
@@ -414,13 +414,14 @@ it('subtracts a redacted sync reply before the retained count boundary', async (
       expect(card.dataset.badge).toBe(String(count));
     }
     await waitFor(async () => expect((await savedRow())?.replyCount).toBe(52));
+    const target = position === 'at' ? b : a;
     await room.addLiveEvents([
-      new MatrixEvent({ ...a.event, event_id: '$redaction', type: 'm.room.redaction', redacts: '$a', content: {} }),
+      new MatrixEvent({ ...target.event, event_id: '$redaction', type: 'm.room.redaction', redacts: target.getId(), content: {} }),
     ], { addToState: false });
     view.rerender(warm.page(false, [liveEntry(room)]));
     expect(thread.initialEventsFetched).toBe(false);
     expect(thread.length).toBe(51);
-    expect(card.dataset).toMatchObject({ badge: '51', preview: 'Second new reply' });
+    expect(card.dataset).toMatchObject({ badge: '51', preview: position === 'at' ? 'First new reply' : 'Second new reply' });
     await waitFor(async () => expect((await savedRow())?.replyCount).toBe(51));
     view.unmount();
     render(setup().page(false));
@@ -674,7 +675,7 @@ it('refreshes sender labels and capture only in the room whose members loaded', 
     const row = checkpointModel.checkpointFact(roomById.get(observed.roomId)!, observed, false);
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, observed.roomId), [row]);
   }
-  const capture = vi.spyOn(checkpointModel, 'checkpointFact');
+  const capture = vi.spyOn(checkpointModel, 'captureCheckpointFact');
   const { rerender } = render(page(false, live));
   await screen.findByText('Plant the lavender,Garden gate');
   const garden = entry(GARDEN);

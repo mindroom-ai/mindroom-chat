@@ -27,7 +27,11 @@ import {
   getRetainedThreadSummaryReply,
   getThreadSummaryReply,
 } from '../../matrix/client/unopenedThreadEdits';
-import { getBundledThreadPreviews, getThreadPreviewRevisionTs } from './threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  getThreadPreviewRevisionTs,
+  type ThreadBundleEvidence,
+} from './threadBundledPreviews';
 import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import {
   getCompactThreadRootPreviewInfo,
@@ -166,6 +170,7 @@ const resolveRenderableReplyPreview = (
 
 /** Last usable evidence for a card, not an alternate rendered record. */
 export type ThreadPreviewEvidence = {
+  threadBundle?: ThreadBundleEvidence;
   root?: { text?: string; edit?: ReplacementRevision };
   reply?: {
     text: string;
@@ -222,17 +227,18 @@ export const resolveThreadPresentationSnapshot = ({
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
-  const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
+  const bundle = bundledPreviews ?? getBundledThreadPreviews(
+    room, rootEvent ?? thread?.rootEvent, evidence?.threadBundle
+  );
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
-  const summaryReply = getThreadSummaryReply(thread);
+  const summaryReply = getThreadSummaryReply(thread, evidence?.threadBundle?.through);
   const finishOf = (event: MatrixEvent) => getFinishingEdit(event, thread ?? undefined);
   const shownEdit = (event: MatrixEvent, finish?: MatrixEvent) =>
     finish && (getEditedEvent(event.getId()!, event, thread?.timelineSet) ?? finish);
   const knownReplies = [
     ...replyEvents,
-    thread?.replyToEvent,
-    getRetainedThreadSummaryReply(thread),
+    ...(evidence?.threadBundle ? [summaryReply] : [thread?.replyToEvent, getRetainedThreadSummaryReply(thread)]),
   ];
   // A root fetched earlier keeps the server's previews of that moment. Once this device knows a
   // newer thread event, or a newer revision of the bundle's latest one, its reply is out of date.

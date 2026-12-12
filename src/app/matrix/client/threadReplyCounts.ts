@@ -3,6 +3,7 @@ import {
   RoomEvent,
   THREAD_RELATION_TYPE,
   ThreadEvent,
+  type EventTimeline,
   type IRoomTimelineData,
   type IThreadBundledRelationship,
   type MatrixClient,
@@ -49,6 +50,11 @@ export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
 /** A confirmed count covers this time even when its last reply was removed. */
 export type ThreadReplyBoundary = { ts: number; eventId?: string };
 type ConfirmedReplies = { count: number; through?: ThreadReplyBoundary };
+export type ThreadReplyObservation = {
+  summary: ThreadSummary;
+  timeline: EventTimeline;
+  count: number;
+};
 export const threadReplyPoint = (event?: MatrixEvent) => {
   const eventId = event?.getId();
   return event && eventId ? { eventId, ts: event.getTs() } : undefined;
@@ -59,50 +65,56 @@ export const latestThreadReplyPoint = (events: MatrixEvent[], through?: ThreadRe
     through
   );
 
-/** A server summary or retained count, advanced only by confirmed replies past its boundary. */
+const repliesAfter = (sent: MatrixEvent[], { count, through }: ConfirmedReplies) => {
+  if (!through) return count === 0 ? sent : [];
+  const at = through.eventId ? sent.findIndex((event) => event.getId() === through.eventId) : -1;
+  return sent.filter(
+    (event, i) => event.getTs() > through.ts || (at !== -1 && i > at && event.getTs() === through.ts)
+  );
+};
+
+/** A wire summary plus its locally held suffix, or a retained count from before a sync gap. */
 export const reconcileThreadReplyCount = (
   thread: Thread | null | undefined,
   retained?: ConfirmedReplies,
-  previousSummary?: ThreadSummary
+  previous?: ThreadReplyObservation
 ) => {
   const server = thread?.serverThreadSummary;
   if (!server && !retained) return undefined;
-  const latest = server?.latest_event;
-  // Redaction adjusts the server count before this read. Keep its date, not the removed source.
-  const serverBoundary =
-    thread && latest?.event_id && Number.isFinite(latest.origin_server_ts)
-      ? {
-          ts: latest.origin_server_ts,
-          eventId: isKnownRedactedEventId(thread.room, latest.event_id)
-            ? undefined
-            : latest.event_id,
-        }
-      : undefined;
   const sent = thread ? confirmedReplies(thread) : [];
-  const summary =
-    server &&
-    Number.isSafeInteger(server.count) &&
-    server.count >= 0 &&
-    (serverBoundary || server.count === 0 || !sent.length)
-      ? { count: server.count, through: serverBoundary }
-      : undefined;
-  // Replaying a shorter timeline under the same summary cannot undo replies already counted.
-  const base = (server !== previousSummary ? summary : undefined) ?? retained ?? summary;
-  if (!base) return undefined;
-  const { through } = base;
-  const at = through?.eventId ? sent.findIndex((event) => event.getId() === through.eventId) : -1;
-  const newer = through
-    ? sent.filter(
-        (event, i) =>
-          event.getTs() > through.ts || (at !== -1 && i > at && event.getTs() === through.ts)
-      )
-    : base.count === 0
-      ? sent
-      : [];
+  const latest = server?.latest_event;
+  const serverPoint = thread && latest?.event_id && Number.isFinite(latest.origin_server_ts)
+    ? {
+        ts: latest.origin_server_ts,
+        eventId: isKnownRedactedEventId(thread.room, latest.event_id) ? undefined : latest.event_id,
+      }
+    : undefined;
+  const base = server && (serverPoint || server.count === 0 || !sent.length) &&
+    Number.isSafeInteger(server.count) && server.count >= 0
+    ? { count: server.count, through: serverPoint }
+    : undefined;
+  const tail = base ? repliesAfter(sent, base) : [];
+  const observation = thread && server && base ? {
+    summary: server,
+    timeline: thread.getUnfilteredTimelineSet().getLiveTimeline(),
+    count: base.count + tail.length,
+  } : undefined;
+  const fresh = observation && server !== previous?.summary;
+  const start = (fresh ? base : retained) ?? base;
+  if (!start) return undefined;
+  const newer = start === base ? tail : repliesAfter(sent, start);
+  // On the same SDK timeline, reconcile losses in its held suffix, not the last reply ID.
+  // A limited sync can replace the timeline; absence from its shorter suffix proves nothing.
+  const removed = start === retained && previous && observation?.timeline === previous.timeline
+    ? Math.max(0, previous.count - (observation.count - newer.length))
+    : 0;
+  const through = latestThreadReplyPoint(newer, start.through);
   return {
-    count: base.count + newer.length,
-    through: latestThreadReplyPoint(newer, through),
-    serverReply: serverBoundary?.eventId ? serverBoundary : undefined,
+    count: Math.max(0, start.count + newer.length - removed),
+    through: thread && through?.eventId && isKnownRedactedEventId(thread.room, through.eventId)
+      ? { ts: through.ts }
+      : through,
+    observation,
   };
 };
 

@@ -452,7 +452,6 @@ describe('thread reply counts', () => {
     await f.deliver([summarizedRoot(replies), reply(50)]);
     await loadRoomThreads(f.room());
     const thread = f.thread();
-    const listing = thread.serverThreadSummary;
     const retained = reconcileThreadReplyCount(thread);
     expect(retained?.count).toBe(50);
 
@@ -464,7 +463,7 @@ describe('thread reply counts', () => {
     expect(
       thread.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward)
     ).toBe('older');
-    expect(reconcileThreadReplyCount(thread, retained, listing)?.count).toBe(49);
+    expect(reconcileThreadReplyCount(thread, retained, retained?.observation)?.count).toBe(49);
   });
 
   // The SDK patch itself no longer counts a reply its root's summary counts (P3-webkit-cards-F008);
@@ -500,7 +499,7 @@ describe('thread reply counts', () => {
   });
 });
 
-it('reconciles lists without a latest event and excludes redacted and pending replies from confirmed evidence', () => {
+it('reconciles lists without a latest event and excludes redacted and pending replies from confirmed evidence', async () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId });
   const room = new Room(roomId, mx, userId);
   const root = new MatrixEvent(message(rootId, 1));
@@ -514,8 +513,9 @@ it('reconciles lists without a latest event and excludes redacted and pending re
   Object.assign(thread, { serverThreadSummary: { count: 0 }, pendingReplyCount: 1 });
   const retained = reconcileThreadReplyCount(thread);
   expect(retained?.count).toBe(1);
-  const sameListing = thread.serverThreadSummary;
+  const sameListing = reconcileThreadReplyCount(thread)?.observation;
   expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
+  await thread.resetLiveTimeline(null, null);
   events.mockReturnValueOnce([root]);
   expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
   const title = new MatrixEvent(

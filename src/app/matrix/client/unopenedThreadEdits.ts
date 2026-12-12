@@ -82,12 +82,15 @@ export const getRetainedThreadSummaryReply = (
  * thread whose summary moved on to a title notice, the reply it named before, on its newest edit.
  */
 export const getThreadSummaryReply = (
-  thread: SummarizedThread | null | undefined
+  thread: SummarizedThread | null | undefined,
+  through?: number
 ): MatrixEvent | undefined => {
   if (!thread) return undefined;
-  const summarized = thread.replyToEvent ?? undefined;
+  const eligible = (event?: MatrixEvent | null) =>
+    event && (through === undefined || event.getTs() <= through) ? event : undefined;
+  const summarized = eligible(thread.replyToEvent);
   if (isSummarizedReply(thread, summarized)) return summarized;
-  const retained = getRetainedThreadSummaryReply(thread);
+  const retained = eligible(getRetainedThreadSummaryReply(thread));
   return isSummarizedReply(thread, retained) ? retained : summarized;
 };
 
