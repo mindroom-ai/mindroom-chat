@@ -1,4 +1,4 @@
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
@@ -90,40 +90,92 @@ it('keeps a read old reply in Quiet when reopening without an SDK thread', () =>
   expect(group(cold, entry, local)).toEqual(before);
 });
 
+const ownRoot = () => new MatrixEvent({ ...root().event, sender: ME });
+const text = () => reply('$text', 200, 'Water the lavender');
+const captureApproval = async (earlier: boolean) => {
+  const warm = setup();
+  const approval = new MatrixEvent({
+    ...reply('$approval', 300, '').event,
+    type: MINDROOM_TOOL_APPROVAL_EVENT,
+    content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+  });
+  await warm.addLiveEvents([ownRoot(), ...(earlier ? [text()] : []), approval], {
+    addToState: false,
+    fromCache: true,
+  });
+  const live = liveEntry(warm);
+  expect(live.isUnread).toBe(true);
+  const fact = captureLive(warm, live);
+  expect(fact.replyId).toBe(earlier ? '$text' : undefined);
+  return fact;
+};
+const readThrough = (room: Room, ts: number) =>
+  room.addReceipt(
+    new MatrixEvent({
+      room_id: ROOM,
+      type: 'm.receipt',
+      content: { [`$read${ts}`]: { 'm.read': { [ME]: { ts } } } },
+    })
+  );
+
 it.each([false, true])(
   'keeps an unread approval until its receipt, with earlier text: %s',
   async (earlier) => {
-    const warm = setup();
-    const event = new MatrixEvent({ ...root().event, sender: ME });
-    const approval = new MatrixEvent({
-      ...reply('$approval', 300, '').event,
-      type: MINDROOM_TOOL_APPROVAL_EVENT,
-      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
-    });
-    const history = earlier ? [reply('$text', 200, 'Water the lavender')] : [];
-    await warm.addLiveEvents([event, ...history, approval], { addToState: false, fromCache: true });
-    const live = liveEntry(warm);
-    expect(live.isUnread).toBe(true);
-    const fact = captureLive(warm, live);
-    expect(fact.replyId).toBe(earlier ? '$text' : undefined);
+    const fact = await captureApproval(earlier);
     const cold = setup();
     const unread = (row = fact) => createCheckpointRoomReader(cold, ME)(row).entry?.isUnread;
     if (!earlier) expect.soft(unread({ ...fact, unreadReplyTs: undefined })).toBe(true);
     expect.soft(unread()).toBe(true);
-    const receipt = (ts: number) =>
-      cold.addReceipt(
-        new MatrixEvent({
-          room_id: ROOM,
-          type: 'm.receipt',
-          content: { [`$read${ts}`]: { 'm.read': { [ME]: { ts } } } },
-        })
-      );
-    receipt(200);
+    readThrough(cold, 200);
     expect.soft(unread()).toBe(true);
-    receipt(300);
+    readThrough(cold, 300);
     expect(unread()).toBe(false);
   }
 );
+
+it('does not move the approval receipt boundary back to the unread text in a limited sync', async () => {
+  const fact = await captureApproval(true);
+  const partial = setup();
+  await partial.addLiveEvents([ownRoot(), text()], { addToState: false, fromCache: true });
+  partial
+    .getThread('$root')!
+    .getUnfilteredTimelineSet()
+    .getLiveTimeline()
+    .setPaginationToken('limited', Direction.Backward);
+  const live = liveEntry(partial);
+  expect(live.isUnread).toBe(true);
+  const saved = createCheckpointRoomReader(partial, ME)(fact, live).next!.fact;
+  const cold = setup();
+  readThrough(cold, 200);
+  expect.soft(createCheckpointRoomReader(cold, ME)(saved).entry?.isUnread).toBe(true);
+  readThrough(cold, 300);
+  expect(createCheckpointRoomReader(cold, ME)(saved).entry?.isUnread).toBe(false);
+});
+
+it.each([false, true])(
+  'removes the approval badge after redaction, with already-read text: %s',
+  async (earlier) => {
+    const fact = await captureApproval(earlier);
+    const cold = setup();
+    readThrough(cold, 200);
+    cold.redactedBundledEdits.add('$approval');
+    expect(createCheckpointRoomReader(cold, ME)(fact).entry?.isUnread).toBe(false);
+  }
+);
+
+it('keeps an independently unread reply when the approval is removed from the server count', async () => {
+  const fact = await captureApproval(true);
+  const room = setup();
+  const live = listRoot(room, ownRoot(), text());
+  const projection = createCheckpointRoomReader(room, ME)(fact, live);
+  expect(projection.entry?.isUnread).toBe(true);
+  const cold = setup();
+  readThrough(cold, 200);
+  expect(createCheckpointRoomReader(cold, ME)(projection.next!.fact).entry?.isUnread).toBe(false);
+  readThrough(room, 200);
+  const refreshed = createCheckpointRoomReader(room, ME)(fact, liveEntry(room));
+  expect(refreshed.entry?.isUnread).toBe(false);
+});
 
 it('drops a standalone mention when a readable root edit removes it', () => {
   const room = setup();

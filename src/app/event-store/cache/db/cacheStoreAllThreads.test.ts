@@ -272,7 +272,13 @@ describe('All threads checkpoint', () => {
       await scrubAllThreadsPlaintext(SESSION, ORCHARD);
       const read = () => readMetaRecord(SESSION, ORCHARD, SCOPE);
       expect(JSON.stringify(await read())).not.toContain(GATE);
-      await save(ORCHARD, fact('$branch'));
+      const point = { eventId: '$approval', ts: 50 };
+      const row = { ...fact('$branch'), unreadReply: { ...point, text: GATE } };
+      await save(ORCHARD, row);
+      expect((await read())?.allThreads?.facts).toEqual([
+        { ...pointerFact('$branch'), unreadReply: point },
+      ]);
+      await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$approval']);
       expect((await read())?.allThreads?.facts).toEqual([pointerFact('$branch')]);
       reportCacheWriteError('test', new DOMException('quota', 'QuotaExceededError'));
       expect(await save(ORCHARD, fact())).toBe(false);
