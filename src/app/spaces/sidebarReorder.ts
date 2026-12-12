@@ -1,5 +1,9 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { updateSavedSidebarItems, type SidebarFolder, type SidebarItem } from '../navigation/sidebarSpaces';
+import {
+  updateSavedSidebarItems,
+  type SidebarFolder,
+  type SidebarItem,
+} from '../navigation/sidebarSpaces';
 
 // Sidebar entries are space room IDs or folders of space room IDs, synced
 // across devices in the `io.mindroom.spaces` account data.
@@ -206,7 +210,8 @@ export const commitSidebarReorder = ({
   }
   let folderId: string | undefined;
   const makeFolderId = () => (folderId ??= createFolderId());
-  const reorder = (base: SidebarItem[]) => applyReorder(base, item, containerItem, instructionType, makeFolderId);
+  const reorder = (base: SidebarItem[]) =>
+    applyReorder(base, item, containerItem, instructionType, makeFolderId);
   const { items, emptiedFolderId } = reorder(savedItems);
   if (sameSidebarItems(items, savedItems)) return { items: savedItems, changed: false };
 

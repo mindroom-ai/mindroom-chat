@@ -579,7 +579,11 @@ test.describe('persistent thread navigation', () => {
         'false'
       );
       await getRecentlyOpenedCategoryButton(page).click();
-      await waitForRecentlyOpenedEntries(page, fixtures);
+      const directHistory = fixtures.slice(0, 10);
+      await waitForRecentlyOpenedEntries(page, directHistory);
+      await expect(page.getByTestId('recently-opened-nav-list').getByRole('button', {
+        name: /^Open thread:/,
+      })).toHaveCount(directHistory.length);
       if (viewport.label === 'desktop' || viewport.label === 'mobile-narrow') {
         await expect(page.getByTestId('recently-opened-resize-handle')).toHaveAttribute(
           'aria-valuenow',

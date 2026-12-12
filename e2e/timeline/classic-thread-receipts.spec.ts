@@ -432,7 +432,6 @@ const checkJumpEntered = async (page: Page, world: World, label: string, desktop
   await expectRead(page, world, receipts, rootId, replyId, desktop);
   await shot(page, `${label}-jump-entered-read`);
   if (desktop) {
-    // The THREADS category starts collapsed until the person opens it.
     await openThreadsCategory(page);
     const entry = page.locator('[data-highlight]').filter({
       has: page.getByRole('button', { name: `Open thread: ${root}` }),

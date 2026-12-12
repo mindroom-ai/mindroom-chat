@@ -109,7 +109,7 @@ test('section icons reopen navigation; All Threads and account actions leave it 
     await expect(page).toHaveURL(beforeSuppressedClick);
     await spaceButton.click();
     await expect(collapse).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(spaceId)}/?$`));
+    await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(spaceId)}/lobby/?$`));
 
     await collapse.click();
     await selectTab(

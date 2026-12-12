@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { commitSidebarReorder } from '../../spaces/sidebarReorder';
-import { getPinnedSidebarItems, pinSpaceToSidebar, type SidebarFolder } from '../../navigation/sidebarSpaces';
+import {
+  getPinnedSidebarItems,
+  pinSpaceToSidebar,
+  type SidebarFolder,
+} from '../../navigation/sidebarSpaces';
 
 const ALPHA = '!alpha:example.org';
 const BRAVO = '!bravo:example.org';
@@ -418,12 +422,21 @@ describe('SpaceTabs sidebar reorder persistence', () => {
   it('reorders shortcuts without overwriting a pending pin', async () => {
     let stored: Record<string, unknown> = { sidebar: [ALPHA, BRAVO] };
     let echoPin!: () => void;
-    const setAccountData = vi.fn()
-      .mockImplementationOnce((_type, content: Record<string, unknown>) => new Promise((resolve) => {
-        echoPin = () => { stored = content; resolve({}); };
-      }))
+    const setAccountData = vi
+      .fn()
+      .mockImplementationOnce((_type, content: Record<string, unknown>) =>
+        new Promise((resolve) => {
+          echoPin = () => {
+            stored = content;
+            resolve({});
+          };
+        })
+      )
       .mockResolvedValueOnce({});
-    const mx = { getAccountData: () => ({ getContent: () => stored }), setAccountData } as unknown as MatrixClient;
+    const mx = {
+      getAccountData: () => ({ getContent: () => stored }),
+      setAccountData,
+    } as unknown as MatrixClient;
     const pin = pinSpaceToSidebar(mx, CHARLIE);
     const reorder = commitSidebarReorder({
       mx,
