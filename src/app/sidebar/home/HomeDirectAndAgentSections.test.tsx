@@ -47,6 +47,7 @@ vi.mock('folds', async () => {
     Spinner: () => reactModule.createElement('span', { 'data-spinner': 'true' }),
     Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode; [key: string]: unknown }) =>
       reactModule.createElement(as, props, children),
+    DefaultReset: 'reset',
     color: {
       Critical: { Main: '#f00' },
       Primary: { Main: '#00f' },

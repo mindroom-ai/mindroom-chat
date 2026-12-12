@@ -320,7 +320,8 @@ function HomeNavigation({ userId }: { userId: string }) {
         'button[data-category-id^="home|space|"], [data-home-room-action="new-space"]'
       )];
       const target = targets.find((element) => element.dataset.categoryId === categoryId) ?? targets[0];
-      target?.focus({ preventScroll: true });
+      const name = target?.parentElement?.querySelector<HTMLElement>('[data-space-focus]');
+      (name ?? target)?.focus({ preventScroll: true });
     }, 0);
     return () => window.clearTimeout(timer);
   }, [readyCreatedSpaceId]);

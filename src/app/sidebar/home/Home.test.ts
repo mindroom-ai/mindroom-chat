@@ -125,6 +125,7 @@ vi.mock('folds', async () => {
     Button: button,
     Icon: passthrough,
     IconButton: button,
+    DefaultReset: 'reset',
     color: {
       Critical: { Main: '#f00' },
       Primary: { Main: '#00f' },
