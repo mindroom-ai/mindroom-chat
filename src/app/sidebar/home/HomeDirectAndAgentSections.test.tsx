@@ -45,8 +45,15 @@ vi.mock('folds', async () => {
       Plus: 'Plus',
     },
     Spinner: () => reactModule.createElement('span', { 'data-spinner': 'true' }),
-    Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement(as, props, children),
+    Text: ({
+      as = 'span',
+      children,
+      ...props
+    }: {
+      as?: string;
+      children?: React.ReactNode;
+      [key: string]: unknown;
+    }) => reactModule.createElement(as, props, children),
     DefaultReset: 'reset',
     color: {
       Critical: { Main: '#f00' },
@@ -232,9 +239,15 @@ describe('HomeDirectSection', () => {
     renderDirect({ filtered: true });
     const section = renderer!.root.findByProps({ 'data-testid': 'home-direct-section' });
     expect(section.findByType('a').props.href).toBe('/direct/create/');
-    expect(section.findAll((node) => node.type === 'p' && node.children.includes('No results'))).toHaveLength(1);
+    expect(
+      section.findAll((node) => node.type === 'p' && node.children.includes('No results'))
+    ).toHaveLength(1);
     renderDirect({ visibleRooms: [makeRoom('!dm:example.org')], filtered: true });
-    expect(section.findAll((node) => node.type === 'div' && node.props['data-room-row'] === '!dm:example.org')).toHaveLength(1);
+    expect(
+      section.findAll(
+        (node) => node.type === 'div' && node.props['data-room-row'] === '!dm:example.org'
+      )
+    ).toHaveLength(1);
   });
 });
 
@@ -435,9 +448,15 @@ describe('HomeAgentsSection', () => {
 
   it('renders all matching agents, including those with no DM', () => {
     const agents: HomeSidebarAgent[] = Array.from({ length: 8 }, (_, index) => ({
-      userId: `@mindroom_a${index}:example.org`, name: `Agent ${index}`, lastActivityTs: 0,
+      userId: `@mindroom_a${index}:example.org`,
+      name: `Agent ${index}`,
+      lastActivityTs: 0,
     }));
     renderAgents({ visibleAgents: agents, filtered: true });
-    expect(renderer!.root.findAll((node) => node.type === 'button' && node.props['data-home-agent-id'])).toHaveLength(8);
+    expect(
+      renderer!.root.findAll(
+        (node) => node.type === 'button' && node.props['data-home-agent-id']
+      )
+    ).toHaveLength(8);
   });
 });

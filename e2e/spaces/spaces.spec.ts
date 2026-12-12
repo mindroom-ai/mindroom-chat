@@ -76,7 +76,9 @@ test('a space is created from the rail and filled from its lobby', async ({ page
     defined(new URL(page.url()).pathname.split('/')[1], 'a space ID in the URL')
   );
   expect(spaceId.startsWith('!')).toBe(true);
-  const railTile = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
+  const railTile = page
+    .getByRole('group', { name: 'Spaces' })
+    .locator(`[data-id="${spaceId}"]`);
   await expect(railTile).toHaveCount(0);
   await pinFocusedSpace(page);
   await expect(railTile).toBeVisible();
@@ -191,7 +193,9 @@ test('a member opens a shared space from a link and joins its rooms from the lob
   await expect(reading.getByRole('button', { name: 'Open Room' })).toBeVisible({
     timeout: 30_000,
   });
-  const shortcut = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
+  const shortcut = page
+    .getByRole('group', { name: 'Spaces' })
+    .locator(`[data-id="${spaceId}"]`);
   await expect(shortcut).toHaveCount(0);
   await pinFocusedSpace(page);
   await expect(shortcut).toBeVisible();
@@ -213,8 +217,12 @@ test('an invited member accepts a space invite and lands in its lobby', async ({
   const card = (await invite.count()) > 0 ? invite : page.getByText('Night owls').first();
   await expect(card).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Accept', exact: true }).first().click();
-  await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(spaceId)}/lobby/?$`), { timeout: 30_000 });
-  const shortcut = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
+  await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(spaceId)}/lobby/?$`), {
+    timeout: 30_000,
+  });
+  const shortcut = page
+    .getByRole('group', { name: 'Spaces' })
+    .locator(`[data-id="${spaceId}"]`);
   await expect(shortcut).toHaveCount(0);
   await pinFocusedSpace(page);
   await expect(shortcut).toBeVisible();
@@ -245,8 +253,14 @@ test('the rail lists spaces in their saved order and reorders them by drag and d
   test.setTimeout(240_000);
   const owner = await registerAndLogin('order');
   const first = await createRoom(HOMESERVER, owner.accessToken, { name: 'Alpha', space: true });
-  const second = await createRoom(HOMESERVER, owner.accessToken, { name: 'Bravo', space: true });
-  const third = await createRoom(HOMESERVER, owner.accessToken, { name: 'Charlie', space: true });
+  const second = await createRoom(HOMESERVER, owner.accessToken, {
+    name: 'Bravo',
+    space: true,
+  });
+  const third = await createRoom(HOMESERVER, owner.accessToken, {
+    name: 'Charlie',
+    space: true,
+  });
   await setAccountData(HOMESERVER, owner.accessToken, owner.userId, 'io.mindroom.spaces', {
     sidebar: [third, first, second],
   });

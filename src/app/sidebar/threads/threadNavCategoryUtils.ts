@@ -53,7 +53,12 @@ export function buildLiveThreadDockRows(
     const entries = capped
       .filter(({ section }) => section === id)
       .map(({ entry }) => entry)
-      .sort(pinnedFirst(pinnedThreadKeys, byTsDesc((entry) => times.get(entry.key) ?? entry.lastActivityTs)));
+      .sort(
+        pinnedFirst(
+          pinnedThreadKeys,
+          byTsDesc((entry) => times.get(entry.key) ?? entry.lastActivityTs)
+        )
+      );
     return entries.length ? [{ id, entries, total: totals[id] }] : [];
   });
   return { totals, flat: capped.map(({ entry }) => entry), sections };

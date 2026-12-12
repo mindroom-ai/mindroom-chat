@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { DISPOSABLE_HOMESERVER as homeserver, disposableHomeserverIsUp, registerDisposableUser } from '../helpers/disposableAccounts';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import { loginWithPassword } from '../helpers/auth';
 import {
   addRoomToSpace,
@@ -13,7 +17,10 @@ import { openThreadsCategory } from '../helpers/threadsCategory';
 
 test('thread navigation retains the selected space', async ({ page }, testInfo) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
-  const session = await registerDisposableUser(`space_thread_nav_${Date.now().toString(36)}`, 'space-threads-spec');
+  const session = await registerDisposableUser(
+    `space_thread_nav_${Date.now().toString(36)}`,
+    'space-threads-spec'
+  );
   const fixture = await createThreadFixture(homeserver, session.accessToken, {
     name: 'Space navigation room',
     topic: 'Local selected-space thread navigation regression fixture',

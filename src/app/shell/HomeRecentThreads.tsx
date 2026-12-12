@@ -110,12 +110,15 @@ export function HomeRecentThreads() {
     });
   }, [archived, ignoredThreads, index.entries, mx]);
   // Renewed when a snooze ends, so its thread is listed again then, as in the sidebar.
-  const now = useSnoozeNow(useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible]));
+  const now = useSnoozeNow(
+    useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible])
+  );
   const entries = useMemo(
-    () => visible
-      .filter((entry) => !entry.isResolved && !isSnoozedAt(entry.snoozedUntilTs, now))
-      .sort(compareCrossRoomThreadEntries)
-      .slice(0, HOME_RECENT_THREADS),
+    () =>
+      visible
+        .filter((entry) => !entry.isResolved && !isSnoozedAt(entry.snoozedUntilTs, now))
+        .sort(compareCrossRoomThreadEntries)
+        .slice(0, HOME_RECENT_THREADS),
     [now, visible]
   );
   if (entries.length === 0) return null;

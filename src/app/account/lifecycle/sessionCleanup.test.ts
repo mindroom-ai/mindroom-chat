@@ -381,9 +381,7 @@ describe('MindRoom session cleanup', () => {
     expect(removeItem).toHaveBeenCalledWith('lastOpenThread@alice:example.com');
     expect(vi.mocked(clearRoomThreadFiltersStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearCompactRoomSectionsStore)).toHaveBeenCalledWith('@alice:example.com');
-    expect(vi.mocked(clearNavScrollMemory)).toHaveBeenCalledWith(
-      '@alice:example.com'
-    );
+    expect(vi.mocked(clearNavScrollMemory)).toHaveBeenCalledWith('@alice:example.com');
     expect(getThreadNavScrollMemory('@alice:example.com')).not.toBe(aliceThreadScroll);
     expect(getThreadNavScrollMemory('@bob:example.com')).toBe(bobThreadScroll);
     expect(removeItem).toHaveBeenCalledWith('crossRoomThreadFilters:@alice:example.com');

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { withRecentVisits } from './commandPaletteRecentVisits';
-import { getCommandPaletteLocalSections, rankCommandPalettePeople } from './commandPaletteResults';
+import {
+  getCommandPaletteLocalSections,
+  rankCommandPalettePeople,
+} from './commandPaletteResults';
 import type {
   CommandPaletteActionItem,
   CommandPaletteRoomItem,
@@ -166,19 +169,36 @@ describe('rankCommandPalettePeople', () => {
   });
 });
 
-
 describe('blank dedicated history tabs', () => {
-  it.each(['rooms', 'threads'] as const)('keeps the full remembered %s list above unrelated search items', (tab) => {
-    const make = (id: string) => (tab === 'rooms' ? room(id, id) : thread(id, id));
-    const visits = Array.from({ length: 50 }, (_, index) => `visit-${index}`);
-    const offHistory = Array.from({ length: 70 }, (_, index) => ({
-      ...make(`elsewhere-${index}`), sortRank: 1000 - index,
-    }));
-    const items = withRecentVisits([...offHistory, ...visits.map(make)], visits, undefined);
-    const source = tab === 'rooms'
-      ? { ...SOURCE, rooms: items.filter((item): item is CommandPaletteRoomItem => item.kind === 'room') }
-      : { ...SOURCE, threads: items.filter((item): item is CommandPaletteThreadItem => item.kind === 'thread') };
-    expect(sections('', tab, source)).toEqual([[tab, ...visits]]);
-    expect(sections('elsewhere-69', tab, source)[0]?.slice(0, 2)).toEqual([tab, 'elsewhere-69']);
-  });
+  it.each(['rooms', 'threads'] as const)(
+    'keeps the full remembered %s list above unrelated search items',
+    (tab) => {
+      const make = (id: string) => (tab === 'rooms' ? room(id, id) : thread(id, id));
+      const visits = Array.from({ length: 50 }, (_, index) => `visit-${index}`);
+      const offHistory = Array.from({ length: 70 }, (_, index) => ({
+        ...make(`elsewhere-${index}`),
+        sortRank: 1000 - index,
+      }));
+      const items = withRecentVisits([...offHistory, ...visits.map(make)], visits, undefined);
+      const source =
+        tab === 'rooms'
+          ? {
+              ...SOURCE,
+              rooms: items.filter(
+                (item): item is CommandPaletteRoomItem => item.kind === 'room'
+              ),
+            }
+          : {
+              ...SOURCE,
+              threads: items.filter(
+                (item): item is CommandPaletteThreadItem => item.kind === 'thread'
+              ),
+            };
+      expect(sections('', tab, source)).toEqual([[tab, ...visits]]);
+      expect(sections('elsewhere-69', tab, source)[0]?.slice(0, 2)).toEqual([
+        tab,
+        'elsewhere-69',
+      ]);
+    }
+  );
 });

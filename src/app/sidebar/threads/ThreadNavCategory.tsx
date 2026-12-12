@@ -9,12 +9,19 @@ import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflo
 import { GroupThreadsIcon } from '../../threads/overview/GroupThreadsIcon';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { phoneNavDrawerClosedState } from '../../navigation/phoneNavDrawer';
-import { getOutsideNeedsYouPath, getRoomSearchParams, getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
+import {
+  getOutsideNeedsYouPath,
+  getRoomSearchParams,
+  getSpaceThreadsSearchParams,
+} from '../../routes/pathSearchParam';
 import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
-import { makeNavCategoryId, type ClosedNavCategoriesAction } from '../../ui/nav/closedNavCategories';
+import {
+  makeNavCategoryId,
+  type ClosedNavCategoriesAction,
+} from '../../ui/nav/closedNavCategories';
 import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { buildLiveThreadDockRows, type SidebarThreadSectionId } from './threadNavCategoryUtils';
 import { ThreadNavItem } from './ThreadNavItem';
@@ -110,19 +117,20 @@ export function ThreadNavCategory({
     contentRef,
     ready: !closed && flat.length > 0,
   });
-  const renderRows = (entries: CrossRoomThreadIndexEntry[]) => entries.map((entry) => (
-    <ThreadNavItem
-      key={entry.key}
-      entry={entry}
-      selected={entry.roomId === selectedRoomId && entry.threadRootId === selectedThreadId}
-      pinned={pinned.has(entry.key)}
-      onTogglePin={() => updatePreferences({ type: 'TOGGLE_PIN', threadKey: entry.key })}
-    />
-  ));
+  const renderRows = (entries: CrossRoomThreadIndexEntry[]) =>
+    entries.map((entry) => (
+      <ThreadNavItem
+        key={entry.key}
+        entry={entry}
+        selected={entry.roomId === selectedRoomId && entry.threadRootId === selectedThreadId}
+        pinned={pinned.has(entry.key)}
+        onTogglePin={() => updatePreferences({ type: 'TOGGLE_PIN', threadKey: entry.key })}
+      />
+    ));
   const sectionLabel = (id: LiveThreadWorkflowRow['section']) =>
     t(id === 'idle' ? 'thread.workflow.needsYou' : 'thread.workflow.working');
-  const toggleGroup = useCallback(() =>
-    updatePreferences({ type: 'SET_LAYOUT', layout: grouped ? 'recent' : 'sections' }),
+  const toggleGroup = useCallback(
+    () => updatePreferences({ type: 'SET_LAYOUT', layout: grouped ? 'recent' : 'sections' }),
     [grouped, updatePreferences]
   );
 
@@ -185,32 +193,44 @@ export function ThreadNavCategory({
             <div ref={contentRef}>
               {flat.length === 0 && (
                 <Text className={css.CategoryState} as="p" size="T200">
-                  {t(pending ? 'threadNav.loading' : involvedOnly ? 'threadNav.live.emptyForMe' : 'threadNav.live.empty')}
+                  {t(
+                    pending
+                      ? 'threadNav.loading'
+                      : involvedOnly
+                        ? 'threadNav.live.emptyForMe'
+                        : 'threadNav.live.empty'
+                  )}
                 </Text>
               )}
-              {grouped ? sections.map(({ id, entries, total }) => {
-                const categoryId = threadNavSectionCategoryId(id);
-                const sectionClosed = closedCategories.has(categoryId);
-                return (
-                  <section key={id} aria-label={sectionLabel(id)}>
-                    <Button
-                      size="300"
-                      variant="Secondary"
-                      fill="None"
-                      radii="300"
-                      data-category-id={categoryId}
-                      aria-expanded={!sectionClosed}
-                      onClick={handleCategoryClick}
-                      before={
-                        <Icon size="100" src={sectionClosed ? Icons.ChevronRight : Icons.ChevronBottom} data-directional={sectionClosed || undefined} />
-                      }
-                    >
-                      <Text size="B300">{`${sectionLabel(id)} · ${total}`}</Text>
-                    </Button>
-                    {!sectionClosed && renderRows(entries)}
-                  </section>
-                );
-              }) : renderRows(flat)}
+              {grouped
+                ? sections.map(({ id, entries, total }) => {
+                    const categoryId = threadNavSectionCategoryId(id);
+                    const sectionClosed = closedCategories.has(categoryId);
+                    return (
+                      <section key={id} aria-label={sectionLabel(id)}>
+                        <Button
+                          size="300"
+                          variant="Secondary"
+                          fill="None"
+                          radii="300"
+                          data-category-id={categoryId}
+                          aria-expanded={!sectionClosed}
+                          onClick={handleCategoryClick}
+                          before={
+                            <Icon
+                              size="100"
+                              src={sectionClosed ? Icons.ChevronRight : Icons.ChevronBottom}
+                              data-directional={sectionClosed || undefined}
+                            />
+                          }
+                        >
+                          <Text size="B300">{`${sectionLabel(id)} · ${total}`}</Text>
+                        </Button>
+                        {!sectionClosed && renderRows(entries)}
+                      </section>
+                    );
+                  })
+                : renderRows(flat)}
             </div>
           </Scroll>
         </div>

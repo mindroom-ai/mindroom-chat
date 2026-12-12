@@ -478,5 +478,4 @@ describe('homeDirectSections', () => {
       highlight: false,
     });
   });
-
 });

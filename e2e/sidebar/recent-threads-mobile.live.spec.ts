@@ -262,7 +262,10 @@ const expectCollapsedDockVisible = async (page: Page, viewportHeight: number) =>
 
 const prepareThreadFixtures = async (threadCount: number, label: string) => {
   const homeserver = DISPOSABLE_HOMESERVER;
-  const session = await registerDisposableUser(`live_threads_${label.replaceAll('-', '_')}_${RUN}`, PASSWORD);
+  const session = await registerDisposableUser(
+    `live_threads_${label.replaceAll('-', '_')}_${RUN}`,
+    PASSWORD
+  );
   const { username, password } = session;
   await setAccountData(
     homeserver,
@@ -291,7 +294,9 @@ const prepareThreadFixtures = async (threadCount: number, label: string) => {
     name: `ISSUE-073 Space ${stamp}`,
     topic: 'Regression fixture for persistent Recently Opened placement.',
   });
-  const subspace = await createPrivateSpace(homeserver, session.accessToken, { name: 'Project team' });
+  const subspace = await createPrivateSpace(homeserver, session.accessToken, {
+    name: 'Project team',
+  });
   await addRoomToSpace(homeserver, session.accessToken, spaceId, subspace);
   await addRoomToSpace(homeserver, session.accessToken, subspace, fixtures[0]!.roomId);
 
@@ -309,7 +314,10 @@ test.describe('persistent thread navigation', () => {
     test.slow();
 
     const diagnostics = attachBrowserDiagnostics(page);
-    const { fixtures, homeserver, password, session, username } = await prepareThreadFixtures(2, 'geometry');
+    const { fixtures, homeserver, password, session, username } = await prepareThreadFixtures(
+      2,
+      'geometry'
+    );
     await setAccountData(
       homeserver,
       session.accessToken,
@@ -365,11 +373,17 @@ test.describe('persistent thread navigation', () => {
   });
 
   for (const viewport of VIEWPORTS) {
-    test(`keeps the Live dock and history reachable at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    test(`keeps the Live dock and history reachable at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
       test.setTimeout(120_000);
       const diagnostics = attachBrowserDiagnostics(page);
-      const threadCount = viewport.label === 'desktop' ? 14
-        : viewport.label === 'mobile-narrow' || viewport.label === 'desktop-short' ? 12 : 2;
+      const threadCount =
+        viewport.label === 'desktop'
+          ? 14
+          : viewport.label === 'mobile-narrow' || viewport.label === 'desktop-short'
+            ? 12
+            : 2;
       const { fixtures, homeserver, password, session, spaceId, username } =
         await prepareThreadFixtures(threadCount, viewport.label);
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -386,7 +400,9 @@ test.describe('persistent thread navigation', () => {
       const expectHistory = async () => {
         await openPaletteHistory(page);
         for (const fixture of fixtures) {
-          await expect(paletteHistoryThread(page, fixture.roomId, fixture.rootId)).toContainText(fixture.rootBody);
+          await expect(
+            paletteHistoryThread(page, fixture.roomId, fixture.rootId)
+          ).toContainText(fixture.rootBody);
         }
         await page.keyboard.press('Escape');
       };
@@ -394,17 +410,28 @@ test.describe('persistent thread navigation', () => {
       await expect(liveToggle).toHaveText('Live threads');
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'true');
       await waitForThreadEntries(page, fixtures);
-      expect(await roomsCategory.evaluate((rooms) => {
-        const nav = rooms.closest('nav');
-        const live = nav?.querySelector('[data-testid="live-threads-dock"]');
-        const scroll = rooms.closest('[data-y-scrollbar-width]');
-        return !!live && !!scroll && !scroll.contains(live) &&
-          !!(rooms.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING);
-      })).toBe(true);
+      expect(
+        await roomsCategory.evaluate((rooms) => {
+          const nav = rooms.closest('nav');
+          const live = nav?.querySelector('[data-testid="live-threads-dock"]');
+          const scroll = rooms.closest('[data-y-scrollbar-width]');
+          return (
+            !!live &&
+            !!scroll &&
+            !scroll.contains(live) &&
+            !!(rooms.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING)
+          );
+        })
+      ).toBe(true);
       await expectHistory();
       await expectDockAtViewportBottom(page, viewport.height);
-      await expectExpandedDockSize(page, viewport.height,
-        viewport.label === 'desktop' || viewport.label === 'mobile-narrow' ? DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT : undefined);
+      await expectExpandedDockSize(
+        page,
+        viewport.height,
+        viewport.label === 'desktop' || viewport.label === 'mobile-narrow'
+          ? DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT
+          : undefined
+      );
       let expectedExpandedHeight = (await dock(page).boundingBox())!.height;
       await expect(liveResizeHandle(page)).toHaveAccessibleName('Resize Live threads');
       if (viewport.label === 'desktop') {
@@ -412,7 +439,9 @@ test.describe('persistent thread navigation', () => {
         expectedExpandedHeight = await dragDock(page, -40, viewport.height);
         await liveResizeHandle(page).focus();
         await page.keyboard.press('ArrowUp');
-        await expect.poll(async () => (await dock(page).boundingBox())!.height).toBeGreaterThan(expectedExpandedHeight);
+        await expect
+          .poll(async () => (await dock(page).boundingBox())!.height)
+          .toBeGreaterThan(expectedExpandedHeight);
         await page.keyboard.press('ArrowDown');
         await expectExpandedDockSize(page, viewport.height, expectedExpandedHeight);
         await page.reload();
@@ -426,10 +455,14 @@ test.describe('persistent thread navigation', () => {
         await page.getByRole('tab', { name: 'DMs' }).click();
         await liveResizeHandle(page).press('End');
         const peopleList = page.getByRole('tabpanel').locator('[data-y-scrollbar-width]');
-        await expect.poll(() => peopleList.evaluate((node) => node.clientHeight)).toBeGreaterThanOrEqual(64);
+        await expect
+          .poll(() => peopleList.evaluate((node) => node.clientHeight))
+          .toBeGreaterThanOrEqual(64);
         await liveResizeHandle(page).press('Enter');
         await page.getByRole('tab', { name: 'Rooms' }).click();
-        expect(Number(await liveResizeHandle(page).getAttribute('aria-valuenow'))).toBeLessThanOrEqual(Number(before));
+        expect(
+          Number(await liveResizeHandle(page).getAttribute('aria-valuenow'))
+        ).toBeLessThanOrEqual(Number(before));
         expectedExpandedHeight = (await dock(page).boundingBox())!.height;
       }
       if (viewport.label === 'mobile-narrow') {
@@ -441,10 +474,18 @@ test.describe('persistent thread navigation', () => {
         const handle = (await liveResizeHandle(page).boundingBox())!;
         const cdp = await page.context().newCDPSession(page);
         const touch = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch] });
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...touch, y: touch.y + 64 }] });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [touch],
+        });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ ...touch, y: touch.y + 64 }],
+        });
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        await expect.poll(async () => (await dock(page).boundingBox())!.height).toBeLessThan(expectedExpandedHeight);
+        await expect
+          .poll(async () => (await dock(page).boundingBox())!.height)
+          .toBeLessThan(expectedExpandedHeight);
         expectedExpandedHeight = (await dock(page).boundingBox())!.height;
         await cdp.detach();
       }
@@ -453,7 +494,9 @@ test.describe('persistent thread navigation', () => {
       await expect(getRoomsCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
       await expect(roomsCategory.getByText(`ISSUE-073 1`, { exact: false })).toHaveCount(0);
       await waitForThreadEntries(page, fixtures);
-      await page.screenshot({ path: test.info().outputPath(`issue073-thread-nav-${viewport.width}.png`) });
+      await page.screenshot({
+        path: test.info().outputPath(`issue073-thread-nav-${viewport.width}.png`),
+      });
 
       await liveToggle.click();
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
@@ -473,7 +516,9 @@ test.describe('persistent thread navigation', () => {
       await page.goto(`/${encodeURIComponent(spaceId)}/`);
       await waitForLoggedInShell(page);
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
-      const outsideLink = dock(page).getByRole('link', { name: `${threadCount - 1} ${threadCount === 2 ? 'needs' : 'need'} you elsewhere` });
+      const outsideLink = dock(page).getByRole('link', {
+        name: `${threadCount - 1} ${threadCount === 2 ? 'needs' : 'need'} you elsewhere`,
+      });
       await expect(outsideLink).toBeInViewport();
       await expectHistory();
       await liveToggle.click();
@@ -497,7 +542,10 @@ test.describe('persistent thread navigation', () => {
         await expect(forMe).toHaveAttribute('aria-pressed', 'false');
         await getThreadButton(page, fixtures[0]!.rootBody).hover();
         await section.getByRole('button', { name: 'Pin thread', exact: true }).click();
-        await expect(section.getByRole('button', { name: 'Unpin thread' })).toHaveAttribute('aria-pressed', 'true');
+        await expect(section.getByRole('button', { name: 'Unpin thread' })).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        );
         await liveToggle.click();
         await expect(liveList).toHaveCount(0);
         await expect(outsideLink).toBeInViewport();
@@ -506,27 +554,48 @@ test.describe('persistent thread navigation', () => {
         const main = page.getByRole('main');
         await expect(main.getByRole('heading', { name: 'Needs you elsewhere' })).toBeVisible();
         for (const fixture of fixtures.slice(1)) {
-          await expect(main.locator(`[data-thread-root-id="${fixture.rootId}"]`)).toBeAttached();
+          await expect(
+            main.locator(`[data-thread-root-id="${fixture.rootId}"]`)
+          ).toBeAttached();
         }
-        await expect(main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)).toHaveCount(0);
+        await expect(
+          main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)
+        ).toHaveCount(0);
         await page.getByRole('link', { name: /^All threads in ISSUE-073 Space/ }).click();
         await expect(page).not.toHaveURL(/needsYouOutside/);
-        await expect(main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)).toBeAttached();
-        await expect(main.locator(`[data-thread-root-id="${fixtures[1]!.rootId}"]`)).toHaveCount(0);
+        await expect(
+          main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)
+        ).toBeAttached();
+        await expect(
+          main.locator(`[data-thread-root-id="${fixtures[1]!.rootId}"]`)
+        ).toHaveCount(0);
         await liveToggle.click();
       }
 
       await page.goto('/direct/');
       await waitForLoggedInShell(page);
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
+      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
       await getRecentlyOpenedCategoryButton(page).click();
       await waitForRecentlyOpenedEntries(page, fixtures);
       if (viewport.label === 'desktop' || viewport.label === 'mobile-narrow') {
-        await expect(page.getByTestId('recently-opened-resize-handle')).toHaveAttribute('aria-valuenow', preferredHeight!);
-        await expect.poll(async () => (await page.getByTestId('recently-opened-nav-panel').boundingBox())!.height)
+        await expect(page.getByTestId('recently-opened-resize-handle')).toHaveAttribute(
+          'aria-valuenow',
+          preferredHeight!
+        );
+        await expect
+          .poll(
+            async () =>
+              (await page.getByTestId('recently-opened-nav-panel').boundingBox())!.height
+          )
           .toBeCloseTo(expectedExpandedHeight, 0);
       }
-      await expectNoUnexpectedBrowserDiagnostics(diagnostics, `issue073-persistent-thread-navigation-${viewport.label}`);
+      await expectNoUnexpectedBrowserDiagnostics(
+        diagnostics,
+        `issue073-persistent-thread-navigation-${viewport.label}`
+      );
     });
   }
 });

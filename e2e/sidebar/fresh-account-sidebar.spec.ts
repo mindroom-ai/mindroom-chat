@@ -190,7 +190,9 @@ const routeDeployment = async (context: BrowserContext) => {
 
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Main', exact: true });
 const threadsCategory = (page: Page) =>
-  page.getByTestId('thread-nav-category').getByRole('button', { name: 'Live threads', exact: true });
+  page
+    .getByTestId('thread-nav-category')
+    .getByRole('button', { name: 'Live threads', exact: true });
 
 /** Home with every seeded room listed. */
 const openHome = async (page: Page) => {
@@ -257,8 +259,12 @@ const checkFreshAccount = async (page: Page, layout: Layout, user: Seeded) => {
   await expect(page.getByRole('switch', { name: THREADS_SWITCH })).toHaveCount(0);
 
   // Live starts open with work; an explicit fold stays closed after reload.
-  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'true', { timeout: 60_000 });
-  await expect(page.getByTestId('thread-nav-list').getByText(FIRST_THREAD, { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'true', {
+    timeout: 60_000,
+  });
+  await expect(
+    page.getByTestId('thread-nav-list').getByText(FIRST_THREAD, { exact: true })
+  ).toBeVisible({ timeout: 60_000 });
   await threadsCategory(page).click();
   await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByTestId('thread-nav-list')).toHaveCount(0);

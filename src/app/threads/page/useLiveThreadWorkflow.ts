@@ -20,7 +20,10 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
-import { matchesSidebarThreadInvolvement, partitionLiveThreadWorkflow } from './liveThreadWorkflow';
+import {
+  matchesSidebarThreadInvolvement,
+  partitionLiveThreadWorkflow,
+} from './liveThreadWorkflow';
 
 export function useLiveThreadWorkflow(
   spaceId?: string,
@@ -34,13 +37,23 @@ export function useLiveThreadWorkflow(
   const ignored = useAtomValue(effectiveIgnoredThreadsAtom);
   const direct = useAtomValue(mDirectAtom);
   const parents = useAtomValue(roomToParentsAtom);
-  const { involvedOnly, pinnedThreadKeys } = useAtomValue(makeThreadSidebarPreferencesAtom(userId));
+  const { involvedOnly, pinnedThreadKeys } = useAtomValue(
+    makeThreadSidebarPreferencesAtom(userId)
+  );
   const pins = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
-  const visibleRoomIds = useMemo(() => new Set(enabled ? roomIds.filter((id) => {
-    if (direct.has(id)) return false;
-    const room = mx.getRoom(id);
-    return room && !isSpace(room) && !isEmojiRoom(room);
-  }) : []), [direct, enabled, mx, roomIds]);
+  const visibleRoomIds = useMemo(
+    () =>
+      new Set(
+        enabled
+          ? roomIds.filter((id) => {
+              if (direct.has(id)) return false;
+              const room = mx.getRoom(id);
+              return room && !isSpace(room) && !isEmojiRoom(room);
+            })
+          : []
+      ),
+    [direct, enabled, mx, roomIds]
+  );
   const ignoredUserIds = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const visible = useMemo(() => {
     if (!enabled) return [];
@@ -65,8 +78,13 @@ export function useLiveThreadWorkflow(
     () => [...new Set(visible.map(({ roomId }) => roomId))].sort().join('\0'),
     [visible]
   );
-  const signalRoomIds = useMemo(() => signalRoomsKey ? signalRoomsKey.split('\0') : [], [signalRoomsKey]);
-  const { version, refresh } = useRoomSignalsVersion(mx, signalRoomIds, { enabled: enabled && watch });
+  const signalRoomIds = useMemo(
+    () => (signalRoomsKey ? signalRoomsKey.split('\0') : []),
+    [signalRoomsKey]
+  );
+  const { version, refresh } = useRoomSignalsVersion(mx, signalRoomIds, {
+    enabled: enabled && watch,
+  });
   const { scoped, outsideNeedsYou, nextExpiryTs } = useMemo(() => {
     void version;
     const reader = getThreadSignalsReader(mx);

@@ -321,7 +321,8 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
       .sort(
         (left, right) =>
           (historyFirst
-            ? (left.recentVisitRank ?? Number.MAX_SAFE_INTEGER) - (right.recentVisitRank ?? Number.MAX_SAFE_INTEGER)
+            ? (left.recentVisitRank ?? Number.MAX_SAFE_INTEGER) -
+              (right.recentVisitRank ?? Number.MAX_SAFE_INTEGER)
             : 0) ||
           (right.sortRank ?? 0) - (left.sortRank ?? 0) ||
           (right.boost ?? 0) - (left.boost ?? 0) ||

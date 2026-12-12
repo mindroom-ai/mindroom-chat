@@ -6,7 +6,10 @@ import { useLocation } from 'react-router-dom';
 import { historyPageOf, isSpaceThreadsPage } from '../../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
 import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
-import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  addTagFilter,
+  removeTagFilter,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
@@ -37,10 +40,12 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     ? getRoomThreadExitTargetFromHistoryState({ usr: location.state })?.exitPath
     : undefined;
   const threadsLocation = exitPath ? historyPageOf(exitPath) : location;
-  const needsYouOutside = scope.kind === 'space' && isSpaceThreadsPage(threadsLocation) &&
+  const needsYouOutside =
+    scope.kind === 'space' &&
+    isSpaceThreadsPage(threadsLocation) &&
     getSpaceThreadsSearchParams(new URLSearchParams(threadsLocation.search)).needsYouOutside
-    ? scope.space.roomId
-    : undefined;
+      ? scope.space.roomId
+      : undefined;
   const outsideView = needsYouOutside !== undefined;
   const {
     threadMembers,
@@ -249,7 +254,11 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           onRoomMounted={onRoomMounted}
           appWide={outsideView || scope.kind === 'all'}
           showLoading={showLoading}
-          emptyKey={outsideView && isSettled && displayKeys.length === 0 ? 'outside-needs-you' : emptyKey}
+          emptyKey={
+            outsideView && isSettled && displayKeys.length === 0
+              ? 'outside-needs-you'
+              : emptyKey
+          }
           scrollMemory={scrollMemory}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}

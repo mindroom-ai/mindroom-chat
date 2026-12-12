@@ -159,7 +159,9 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
     .toEqual(['Rooms', 'Work', 'Garden Club']);
-  await expect.poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 }).toEqual([personalNotes]);
+  await expect
+    .poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 })
+    .toEqual([personalNotes]);
 
   // Name focuses the space without opening its fold, and the focused header can add a rail shortcut.
   const rail = page.getByRole('group', { name: 'Spaces' });
@@ -168,7 +170,9 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).click();
   const focused = page.getByRole('navigation', { name: 'Work', exact: true });
   await expect(focused.getByRole('link', { name: 'All threads in Work' })).toBeVisible();
-  await expect.poll(() => navRowOrder(page, 'Work'), { timeout: 30_000 }).toEqual([weeklyPlanning, sketches]);
+  await expect
+    .poll(() => navRowOrder(page, 'Work'), { timeout: 30_000 })
+    .toEqual([weeklyPlanning, sketches]);
   await focused.getByRole('button', { name: 'Space Options' }).click();
   await page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
   await expect(workShortcut).toBeVisible();
@@ -212,8 +216,12 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).hover();
   await homeNav(page).getByRole('button', { name: 'Work options' }).click();
   await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
-  await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Space overview', exact: true })
+  ).toBeVisible();
 
   const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
   await showTimesToggle.click();
@@ -235,12 +243,15 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   // Sub-space menu DOES show Match space (Recent), Pin to Sidebar, and Space overview.
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Design Team' }).hover();
   await homeNav(page).getByRole('button', { name: 'Design Team options' }).click();
-  await expect(page.getByRole('menuitemradio', { name: 'Match space (Recent)' })).toHaveAttribute(
-    'aria-checked',
-    'true'
-  );
-  await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Match space (Recent)' })
+  ).toHaveAttribute('aria-checked', 'true');
+  await expect(
+    page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Space overview', exact: true })
+  ).toBeVisible();
   await page.keyboard.press('Escape');
 
   // 6. Move Personal Notes into Garden Club: zero unspaced rooms keeps an empty drop target and hides Home Sort, never shows No Rooms.
@@ -250,7 +261,9 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
     .toEqual(['Rooms', 'Work', 'Design Team', 'Garden Club']);
-  await expect(homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')).toHaveCount(0);
+  await expect(
+    homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
+  ).toHaveCount(0);
   await expect(homeNav(page).getByRole('button', { name: 'Sort rooms' })).toHaveCount(0);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
   await gardenCategory.click();
@@ -288,7 +301,9 @@ test('opens a single-space all-spaced Home expanded by default with an empty Roo
   await expect
     .poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 })
     .toEqual([lounge, mockups]);
-  await expect(homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')).toHaveCount(0);
+  await expect(
+    homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
+  ).toHaveCount(0);
   await expect(homeNav(page).getByRole('button', { name: 'Sort rooms' })).toHaveCount(0);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
 
@@ -328,10 +343,12 @@ test('creates a space without leaving Home and drags rooms across editable secti
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
   const home = homeNav(page);
-  const header = (name: string) => name === 'Rooms' || name === 'New Space' || name === 'Add rooms'
-    ? home.getByRole('button', { name, exact: true })
-    : home.locator('[data-space-focus]').filter({ hasText: name });
-  const disclosure = (name: string) => header(name).locator('xpath=..').locator('[data-category-id]');
+  const header = (name: string) =>
+    name === 'Rooms' || name === 'New Space' || name === 'Add rooms'
+      ? home.getByRole('button', { name, exact: true })
+      : home.locator('[data-space-focus]').filter({ hasText: name });
+  const disclosure = (name: string) =>
+    header(name).locator('xpath=..').locator('[data-category-id]');
   const section = (name: string) => header(name).locator('xpath=../..');
   const notesRow = `[data-room-id="${notes}"]`;
   await header('Rooms').hover();
@@ -462,11 +479,18 @@ test('returns keyboard focus to New Space after creating the first Space on DM-o
   await expect(page).toHaveURL(/\/home\/?$/);
 });
 
-
-test('groups spaces by bridge metadata, not names, and remembers independent folds', async ({ page }) => {
+test('groups spaces by bridge metadata, not names, and remembers independent folds', async ({
+  page,
+}) => {
   const account = await registerDisposableUser(`hss_bridges_${RUN}`, PASSWORD);
-  const ordinary = await createRoom(HOMESERVER, account.accessToken, { name: 'Signal', space: true });
-  const bridge = await createRoom(HOMESERVER, account.accessToken, { name: 'Sync source', space: true });
+  const ordinary = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Signal',
+    space: true,
+  });
+  const bridge = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Sync source',
+    space: true,
+  });
   await sendStateEvent(HOMESERVER, account.accessToken, bridge, 'm.bridge', 'example', {
     bridgebot: account.userId,
     protocol: { id: 'example', displayname: 'Example' },

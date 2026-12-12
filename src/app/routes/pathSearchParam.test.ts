@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getSpaceThreadsSearchParams, getOutsideNeedsYouPath, getRoomSearchParams } from './pathSearchParam';
+import {
+  getSpaceThreadsSearchParams,
+  getOutsideNeedsYouPath,
+  getRoomSearchParams,
+} from './pathSearchParam';
 
 describe('getRoomSearchParams', () => {
   it('returns undefined values when params are missing', () => {
@@ -28,12 +32,17 @@ describe('getRoomSearchParams', () => {
 
 describe('outside Needs you search parameters', () => {
   it("opens the focused space's existing All threads path", () => {
-    const url = new URL(getOutsideNeedsYouPath('!space:example.org'), 'https://chat.example.org');
+    const url = new URL(
+      getOutsideNeedsYouPath('!space:example.org'),
+      'https://chat.example.org'
+    );
     expect(decodeURIComponent(url.pathname)).toBe('/!space:example.org/threads');
     expect(getSpaceThreadsSearchParams(url.searchParams)).toEqual({ needsYouOutside: true });
   });
 
   it('does not change normal All threads links', () => {
-    expect(getSpaceThreadsSearchParams(new URLSearchParams())).toEqual({ needsYouOutside: false });
+    expect(getSpaceThreadsSearchParams(new URLSearchParams())).toEqual({
+      needsYouOutside: false,
+    });
   });
 });

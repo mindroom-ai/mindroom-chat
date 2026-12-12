@@ -7,10 +7,7 @@ const compactHeader = '(max-width: 13rem)';
 
 export const CategoryHeader = style({ containerType: 'inline-size' });
 export const CategoryToggle = style({ minInlineSize: 0, whiteSpace: 'nowrap' });
-export const HeaderControls = style([
-  Segments,
-  { flexShrink: 0 },
-]);
+export const HeaderControls = style([Segments, { flexShrink: 0 }]);
 
 // Narrow sidebars keep both controls reachable. When there is room, show their labels on touch too.
 export const HeaderToggle = style([

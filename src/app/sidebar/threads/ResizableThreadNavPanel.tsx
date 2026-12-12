@@ -45,12 +45,18 @@ const getPanelMaxHeight = (panel?: HTMLElement | null, chrome?: HTMLElement | nu
   const containerHeight = container?.height;
   const fallbackHeight = typeof window === 'undefined' ? 0 : window.innerHeight;
   const availableHeight =
-    typeof containerHeight === 'number' && Number.isFinite(containerHeight) && containerHeight > 0
+    typeof containerHeight === 'number' &&
+    Number.isFinite(containerHeight) &&
+    containerHeight > 0
       ? containerHeight
       : fallbackHeight;
-  const reservedHeight = chrome && container
-    ? Math.max(RECENTLY_OPENED_PANEL_RESERVED_HEIGHT, chrome.getBoundingClientRect().bottom - container.top + MIN_NAV_LIST_HEIGHT)
-    : RECENTLY_OPENED_PANEL_RESERVED_HEIGHT;
+  const reservedHeight =
+    chrome && container
+      ? Math.max(
+          RECENTLY_OPENED_PANEL_RESERVED_HEIGHT,
+          chrome.getBoundingClientRect().bottom - container.top + MIN_NAV_LIST_HEIGHT
+        )
+      : RECENTLY_OPENED_PANEL_RESERVED_HEIGHT;
   return Math.min(
     MAX_RECENTLY_OPENED_PANEL_HEIGHT,
     Math.max(0, Math.floor(availableHeight - reservedHeight))

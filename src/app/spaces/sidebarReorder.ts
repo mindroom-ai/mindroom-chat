@@ -239,7 +239,12 @@ export const commitSidebarReorder = ({
   if (!hasEntry(savedItems, item) || !hasEntry(savedItems, containerItem)) {
     return { items: savedItems, changed: false };
   }
-  const { items, emptiedFolderId } = applyReorder(savedItems, item, containerItem, instructionType);
+  const { items, emptiedFolderId } = applyReorder(
+    savedItems,
+    item,
+    containerItem,
+    instructionType
+  );
   if (sameSidebarItems(items, savedItems)) return { items: savedItems, changed: false };
 
   if (emptiedFolderId) onEmptyFolder?.(emptiedFolderId);

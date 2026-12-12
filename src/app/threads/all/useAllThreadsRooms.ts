@@ -90,7 +90,11 @@ export const useAllThreadsRooms = (
     [conversationRooms]
   );
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
-  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !passive && !indexOnly);
+  const threadListsSettled = useJoinedRoomThreadLists(
+    true,
+    orderedRoomIds,
+    !passive && !indexOnly
+  );
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
   const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
@@ -179,7 +183,9 @@ export const useAllThreadsRooms = (
   useEffect(() => {
     if (passive || indexOnly) return;
     const previous = standaloneCache.current;
-    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
+    const missing = conversationRooms.filter(
+      (room) => previous.get(room.roomId)?.room !== room
+    );
     if (missing.length === 0 && previous.size === roomById.size) return;
     refreshStandalone(
       roomById,

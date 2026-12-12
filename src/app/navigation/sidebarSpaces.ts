@@ -142,7 +142,9 @@ export const useOrderedSidebarSpaces = () => {
     () =>
       sortSpacesByAge(
         client,
-        [...joinedSpaces.keys()].filter((roomId) => (parentsByRoom.get(roomId)?.size ?? 0) === 0)
+        [...joinedSpaces.keys()].filter(
+          (roomId) => (parentsByRoom.get(roomId)?.size ?? 0) === 0
+        )
       ),
     [client, joinedSpaces, parentsByRoom]
   );
@@ -173,7 +175,10 @@ export const isSpaceInSidebar = (items: SidebarItem[], spaceId: string): boolean
   flattenSidebarSpaceIds(items).includes(spaceId);
 
 /** Appends one explicit shortcut without adding any other space. */
-export const pinSpaceToSidebar = async (client: MatrixClient, spaceId: string): Promise<void> => {
+export const pinSpaceToSidebar = async (
+  client: MatrixClient,
+  spaceId: string
+): Promise<void> => {
   const items = readSidebar(client);
   if (isSpaceInSidebar(items, spaceId)) return;
   await writeSidebar(client, [...items, spaceId]);

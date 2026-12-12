@@ -29,5 +29,6 @@ export const openPaletteHistory = async (page: Page, tab: 'Rooms' | 'Threads' = 
 };
 
 export const paletteHistoryThread = (page: Page, roomId: string, rootId: string) =>
-  page.getByRole('dialog', { name: 'Command palette', exact: true })
+  page
+    .getByRole('dialog', { name: 'Command palette', exact: true })
     .locator(`[role="option"][data-thread-room="${roomId}"][data-thread-root="${rootId}"]`);

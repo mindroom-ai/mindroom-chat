@@ -142,7 +142,10 @@ describe('SpaceTabs sidebar reorder persistence', () => {
       ALPHA,
     ]);
     if (!folder || typeof folder === 'string') throw new Error('Expected created folder');
-    expect(getPinnedSidebarItems({ saved: afterGroup.items, isJoinedSpace })).toEqual([folder, BRAVO]);
+    expect(getPinnedSidebarItems({ saved: afterGroup.items, isJoinedSpace })).toEqual([
+      folder,
+      BRAVO,
+    ]);
 
     // Drag the folder below the lowest space.
     const afterFolderBelow = commitSidebarReorder({
@@ -230,9 +233,18 @@ describe('SpaceTabs sidebar reorder persistence', () => {
   it('cannot reorder an unpinned space or use it as a target', () => {
     const savedItems = [ALPHA, BRAVO];
     const mx = makeMatrixClient(savedItems);
-    for (const [item, containerItem] of [[CHARLIE, ALPHA], [BRAVO, CHARLIE]] as const) {
+    for (const [item, containerItem] of [
+      [CHARLIE, ALPHA],
+      [BRAVO, CHARLIE],
+    ] as const) {
       expect(
-        commitSidebarReorder({ mx, savedItems, item, containerItem, instructionType: 'reorder-above' })
+        commitSidebarReorder({
+          mx,
+          savedItems,
+          item,
+          containerItem,
+          instructionType: 'reorder-above',
+        })
       ).toEqual({ items: savedItems, changed: false });
     }
     expect(mx.setAccountData).not.toHaveBeenCalled();
@@ -282,9 +294,7 @@ describe('SpaceTabs sidebar reorder persistence', () => {
       existing: true,
       sidebar: expected,
     });
-    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual(
-      expected
-    );
+    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual(expected);
   });
 
   it('treats dragging an open folder onto its own child as a no-op', () => {

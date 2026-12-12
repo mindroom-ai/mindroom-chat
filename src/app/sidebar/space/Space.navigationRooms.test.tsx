@@ -12,7 +12,10 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
-import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
+import {
+  makeClosedNavCategoriesAtom,
+  makeNavCategoryId,
+} from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import { getHomeRoomPath, getSpacePath, getSpaceRoomPath } from '../../routes/pathUtils';
 
@@ -489,10 +492,14 @@ describe('Space navigation', () => {
     );
 
   const sectionButtons = () =>
-    renderer!.root.findAll((node) => node.type === 'button' && 'data-section-button' in node.props);
+    renderer!.root.findAll(
+      (node) => node.type === 'button' && 'data-section-button' in node.props
+    );
 
   const spaceNameButtons = () =>
-    renderer!.root.findAll((node) => node.type === 'button' && 'data-space-focus' in node.props);
+    renderer!.root.findAll(
+      (node) => node.type === 'button' && 'data-space-focus' in node.props
+    );
   const spaceNameButton = (label: string) =>
     spaceNameButtons().find((node) => textOf(node).trim() === label)!;
 
@@ -660,7 +667,9 @@ describe('Space navigation', () => {
       [designReview]: [design],
     });
     const categoryId = makeNavCategoryId(space, 'subspace', design);
-    const chevron = sectionButtons().find((button) => button.props['data-category-id'] === categoryId)!;
+    const chevron = sectionButtons().find(
+      (button) => button.props['data-category-id'] === categoryId
+    )!;
     const name = spaceNameButton('Design Team');
 
     act(() => chevron.props.onClick({ currentTarget: { getAttribute: () => categoryId } }));
@@ -671,7 +680,9 @@ describe('Space navigation', () => {
     act(() => name.props.onClick({ defaultPrevented: true }));
     expect(focusRoute.navigate).not.toHaveBeenCalled();
     act(() => name.props.onClick({ defaultPrevented: false }));
-    expect(focusRoute.navigate).toHaveBeenLastCalledWith(getSpaceRoomPath(design, designReview));
+    expect(focusRoute.navigate).toHaveBeenLastCalledWith(
+      getSpaceRoomPath(design, designReview)
+    );
     expect(store.get(closedAtom).has(categoryId)).toBe(true);
 
     // On a phone the same action opens the new space's list rather than jumping into a room.
@@ -953,7 +964,10 @@ describe('Space navigation', () => {
 
     // Organizer is hidden, yet Research inherits Recent and showTimes from root space!
     expect(spaceNameButtons().map((node) => textOf(node).trim())).toEqual(['Research Group']);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([readingList, interviews]);
+    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
+      readingList,
+      interviews,
+    ]);
     expect(
       renderer!.root.findByProps({ 'data-sortable-list': research }).props['data-reorder-disabled']
     ).toBe('true');

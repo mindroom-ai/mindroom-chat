@@ -26,10 +26,11 @@ export function HomeListTabs({
 }) {
   const { t } = useTranslation();
   const unreadAtom = useMemo(
-    () => atom((get) => {
-      const unreads = get(navigationRoomToUnreadAtom);
-      return HOME_LISTS.map((tab) => getHiddenSectionUnread(roomIds[tab], unreads));
-    }),
+    () =>
+      atom((get) => {
+        const unreads = get(navigationRoomToUnreadAtom);
+        return HOME_LISTS.map((tab) => getHiddenSectionUnread(roomIds[tab], unreads));
+      }),
     [roomIds]
   );
   const unreads = useAtomValue(unreadAtom);
@@ -49,16 +50,23 @@ export function HomeListTabs({
             role="tab"
             aria-selected={selected}
             aria-controls={`${prefix}-panel`}
-            aria-label={unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : label}
+            aria-label={
+              unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : label
+            }
             tabIndex={selected ? 0 : -1}
             className={css.HomeTab}
             onClick={() => onSelect(tab)}
             onKeyDown={(event) => {
               const isRtl = getComputedStyle(event.currentTarget).direction === 'rtl';
               const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-              const target = event.key === 'Home' ? 0 : event.key === 'End' ? HOME_LISTS.length - 1
-                : step ? (index + (isRtl ? -step : step) + HOME_LISTS.length) % HOME_LISTS.length
-                  : -1;
+              const target =
+                event.key === 'Home'
+                  ? 0
+                  : event.key === 'End'
+                    ? HOME_LISTS.length - 1
+                    : step
+                      ? (index + (isRtl ? -step : step) + HOME_LISTS.length) % HOME_LISTS.length
+                      : -1;
               const next = HOME_LISTS[target];
               if (!next) return;
               event.preventDefault();
@@ -66,8 +74,14 @@ export function HomeListTabs({
               event.currentTarget.ownerDocument.getElementById(`${prefix}-${next}`)?.focus();
             }}
           >
-            <Text as="span" size="Inherit" truncate>{label}</Text>
-            {unread && <span aria-hidden="true"><UnreadBadge count={0} highlight={unread.highlight} /></span>}
+            <Text as="span" size="Inherit" truncate>
+              {label}
+            </Text>
+            {unread && (
+              <span aria-hidden="true">
+                <UnreadBadge count={0} highlight={unread.highlight} />
+              </span>
+            )}
           </button>
         );
       })}
@@ -76,7 +90,12 @@ export function HomeListTabs({
 }
 
 /** The local list filter; it never writes to or opens the global palette. */
-export function HomePeopleFilter({ list, value, count, onChange }: {
+export function HomePeopleFilter({
+  list,
+  value,
+  count,
+  onChange,
+}: {
   list: HomePeopleList;
   value: string;
   count: number;
@@ -84,7 +103,8 @@ export function HomePeopleFilter({ list, value, count, onChange }: {
 }) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
-  const label = list === 'dms' ? t('featureUi.homeNav.filterDms') : t('featureUi.homeNav.filterAgents');
+  const label =
+    list === 'dms' ? t('featureUi.homeNav.filterDms') : t('featureUi.homeNav.filterAgents');
   return (
     <div className={searchCss.SearchField}>
       <Icon src={Icons.Search} size="100" aria-hidden="true" />
@@ -105,11 +125,19 @@ export function HomePeopleFilter({ list, value, count, onChange }: {
         }}
       />
       <Box alignItems="Center" gap="100" shrink="No">
-        <Text as="span" size="T200" role="status" aria-label={t('commandPalette.resultCount', { count })}>
+        <Text
+          as="span"
+          size="T200"
+          role="status"
+          aria-label={t('commandPalette.resultCount', { count })}
+        >
           {count}
         </Text>
         {value && (
-          <IconButton size="300" variant="Background" fill="None"
+          <IconButton
+            size="300"
+            variant="Background"
+            fill="None"
             aria-label={t('commandPalette.clearSearch')}
             onClick={() => {
               onChange('');

@@ -362,9 +362,13 @@ function ItemText({
           {...ownDirectionLine}
           lang={item.kind === 'action' ? item.lang : undefined}
         >
-          {item.kind === 'thread' && item.isFallbackSummary && item.recentVisitRank !== undefined
-            ? <HistoryThreadTitle item={item} />
-            : markField(getItemTitle(item, t), getTitleField(item, marks))}
+          {item.kind === 'thread' &&
+          item.isFallbackSummary &&
+          item.recentVisitRank !== undefined ? (
+            <HistoryThreadTitle item={item} />
+          ) : (
+            markField(getItemTitle(item, t), getTitleField(item, marks))
+          )}
         </span>
         {item.kind === 'action' && item.tag && <span className={css.Tag}>{item.tag}</span>}
         {item.kind === 'space' && <span className={css.Tag}>{t('commandPalette.space')}</span>}

@@ -42,9 +42,7 @@ const signIn = async (page: Page, username: string) => {
   });
 };
 
-test('startup finds Live and resolved threads without opening their room', async ({
-  page,
-}) => {
+test('startup finds Live and resolved threads without opening their room', async ({ page }) => {
   test.setTimeout(360_000);
   test.skip(
     !(await disposableHomeserverIsUp()),
@@ -68,8 +66,14 @@ test('startup finds Live and resolved threads without opening their room', async
     await send(inThread(rootId, `First reply to ${title}`));
     if (title === resolvedTitle) {
       // eslint-disable-next-line no-await-in-loop
-      await sendStateEvent(HOMESERVER, token, roomId, 'com.mindroom.thread.tags',
-        JSON.stringify([rootId, 'resolved']), { set_by: userId, set_at: new Date().toISOString() });
+      await sendStateEvent(
+        HOMESERVER,
+        token,
+        roomId,
+        'com.mindroom.thread.tags',
+        JSON.stringify([rootId, 'resolved']),
+        { set_by: userId, set_at: new Date().toISOString() }
+      );
     }
   }
   for (let index = 0; index < NEWER_ROOM_MESSAGES; index += 1) {
@@ -79,7 +83,9 @@ test('startup finds Live and resolved threads without opening their room', async
 
   const threadsSection = page.getByTestId('thread-nav-category');
   const expectListed = async () => {
-    await expect(threadsSection.getByText(activeTitle, { exact: true })).toBeVisible({ timeout: 90_000 });
+    await expect(threadsSection.getByText(activeTitle, { exact: true })).toBeVisible({
+      timeout: 90_000,
+    });
     await expect(threadsSection.getByText(resolvedTitle, { exact: true })).toHaveCount(0);
   };
 
@@ -95,7 +101,10 @@ test('startup finds Live and resolved threads without opening their room', async
   await expectListed();
   // The room itself was never opened.
   expect(new URL(page.url()).pathname).toBe('/home/');
-  await page.getByRole('navigation', { name: 'Home', exact: true }).getByRole('link', { name: 'All threads', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Home', exact: true })
+    .getByRole('link', { name: 'All threads', exact: true })
+    .click();
   const main = page.getByRole('main');
   await expect(main.getByText(activeTitle, { exact: true })).toBeVisible();
   await expect(main.getByText(resolvedTitle, { exact: true })).toBeVisible();

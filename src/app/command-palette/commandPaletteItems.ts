@@ -38,7 +38,10 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { threadTitleText } from '../threads/cross-room/threadText';
-import { makeRecentThreadsAtom, type RecentThreadItem } from '../event-store/threads/recentThreads';
+import {
+  makeRecentThreadsAtom,
+  type RecentThreadItem,
+} from '../event-store/threads/recentThreads';
 import {
   getRecentThreadFallbackSummary,
   getResolvedRecentThreadRootId,
@@ -206,7 +209,12 @@ export function buildCommandPaletteThreadItems({
       fallbackSummaryText: visit.summaryText,
     });
     if (indexed && itemIndex !== undefined) {
-      if (title) items[itemIndex] = { ...indexed, summaryText: revealDirectionControls(title), isFallbackSummary: false };
+      if (title)
+        items[itemIndex] = {
+          ...indexed,
+          summaryText: revealDirectionControls(title),
+          isFallbackSummary: false,
+        };
       continue;
     }
     items.push({
@@ -214,15 +222,18 @@ export function buildCommandPaletteThreadItems({
       kind: 'thread',
       roomId,
       threadId,
-      summaryText: revealDirectionControls(title ?? getRecentThreadFallbackSummary(room, room.name, t)),
+      summaryText: revealDirectionControls(
+        title ?? getRecentThreadFallbackSummary(room, room.name, t)
+      ),
       isFallbackSummary: !title,
       roomName: room.name,
       onSelect: () => onOpenThread(roomId, threadId),
     });
   }
-  const currentKey = selectedRoomId && selectedThreadId
-    ? getCrossRoomThreadIndexKey(selectedRoomId, selectedThreadId)
-    : undefined;
+  const currentKey =
+    selectedRoomId && selectedThreadId
+      ? getCrossRoomThreadIndexKey(selectedRoomId, selectedThreadId)
+      : undefined;
   return withRecentVisits(
     items,
     [...visitKeys].map(threadItemId),
@@ -250,7 +261,9 @@ export const useCommandPaletteSource = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const inHome = useHomeSelected();
-  const { navigateRoom, navigateSpace, navigateRoomThread } = useRoomNavigate({ keepHomeDms: inHome });
+  const { navigateRoom, navigateSpace, navigateRoomThread } = useRoomNavigate({
+    keepHomeDms: inHome,
+  });
   const selectedRoomId = useSelectedRoom();
   const [searchParams] = useSearchParams();
   const selectedThreadId = selectedRoomId ? (searchParams.get('threadId') ?? undefined) : undefined;
@@ -345,17 +358,27 @@ export const useCommandPaletteSource = ({
   ]);
 
   const threads = useMemo(
-    () => buildCommandPaletteThreadItems({
-      index: threadIndex.entries,
-      visits: recentThreads,
+    () =>
+      buildCommandPaletteThreadItems({
+        index: threadIndex.entries,
+        visits: recentThreads,
+        getRoom,
+        isVisible: (roomId) => isRoomVisible(roomId, archivedRooms),
+        onOpenThread: navigateRoomThread,
+        selectedRoomId,
+        selectedThreadId,
+        t,
+      }),
+    [
+      archivedRooms,
       getRoom,
-      isVisible: (roomId) => isRoomVisible(roomId, archivedRooms),
-      onOpenThread: navigateRoomThread,
+      navigateRoomThread,
+      recentThreads,
       selectedRoomId,
       selectedThreadId,
       t,
-    }),
-    [archivedRooms, getRoom, navigateRoomThread, recentThreads, selectedRoomId, selectedThreadId, t, threadIndex.entries]
+      threadIndex.entries,
+    ]
   );
 
   const currentThreadId = currentRoom ? selectedThreadId : undefined;

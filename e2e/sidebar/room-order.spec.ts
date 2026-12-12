@@ -242,8 +242,14 @@ test('a room dragged slowly moves without opening it or reloading the page', asy
 test("a space's rooms and the rail's spaces move by drag and drop", async ({ page }) => {
   test.setTimeout(240_000);
   const account = await registerAndLogin('space');
-  const grove = await createRoom(HOMESERVER, account.accessToken, { name: 'Grove', space: true });
-  const meadow = await createRoom(HOMESERVER, account.accessToken, { name: 'Meadow', space: true });
+  const grove = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Grove',
+    space: true,
+  });
+  const meadow = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Meadow',
+    space: true,
+  });
   await setAccountData(HOMESERVER, account.accessToken, account.userId, 'io.mindroom.spaces', {
     sidebar: [grove, meadow],
   });

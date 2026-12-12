@@ -166,7 +166,9 @@ vi.mock('./HomeDirectAndAgentSections', () => ({
     <div data-direct-rooms={visibleRooms.map(({ roomId }) => roomId)} />
   ),
   HomeAgentsSection: ({ visibleAgents }: { visibleAgents: Array<{ dmRoom?: Room }> }) => (
-    <div data-agent-rooms={visibleAgents.flatMap(({ dmRoom }) => dmRoom ? [dmRoom.roomId] : [])} />
+    <div
+      data-agent-rooms={visibleAgents.flatMap(({ dmRoom }) => (dmRoom ? [dmRoom.roomId] : []))}
+    />
   ),
 }));
 vi.mock('../../settings/railButtons', () => ({
@@ -305,7 +307,9 @@ describe('Home direct sections', () => {
     const tabId = attr === 'data-direct-rooms' ? 'dms' : 'agents';
     const tab = renderer!.root.findByProps({ 'data-home-tab': tabId });
     act(() => tab.props.onClick());
-    return renderer!.root.findAll((node) => typeof node.type === 'string' && attr in node.props)[0]?.props[attr];
+    return renderer!.root.findAll(
+      (node) => typeof node.type === 'string' && attr in node.props
+    )[0]?.props[attr];
   };
 
   afterEach(() => {

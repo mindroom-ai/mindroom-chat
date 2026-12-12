@@ -176,7 +176,9 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await expect(page.locator('[data-home-room-action="create"]')).toHaveCount(0);
   await expect(addRoomsBtn).toBeFocused();
 
-  await expect(nav.locator(`button[data-category-id="home|space|${engineering}"]`)).toBeVisible();
+  await expect(
+    nav.locator(`button[data-category-id="home|space|${engineering}"]`)
+  ).toBeVisible();
   await expect(nav.locator(`button[data-category-id="home|space|${product}"]`)).toBeVisible();
   await tab('Rooms').press('ArrowRight');
   await expect(tab('DMs')).toBeFocused();
@@ -196,11 +198,15 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await composer.click();
   await page.keyboard.type('Draft note for design sync');
   await tab('Rooms').click();
-  await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toBe(`/home/${groupDm}`);
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+    .toBe(`/home/${groupDm}`);
   await roomLink(nav, general).click();
   await tab('DMs').click();
   await page.mouse.move(0, 0);
-  await expect(groupRow.locator('[data-draft-indicator="true"]')).toBeVisible({ timeout: 15_000 });
+  await expect(groupRow.locator('[data-draft-indicator="true"]')).toBeVisible({
+    timeout: 15_000,
+  });
 
   const dmFilter = nav.getByRole('textbox', { name: 'Filter direct messages' });
   await dmFilter.fill('Liam');
@@ -225,7 +231,9 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await expect(agentFilter).toHaveValue('');
 
   await devRow.click();
-  await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toBe(`/home/${devDm}`);
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+    .toBe(`/home/${devDm}`);
   await expect(nav).toBeVisible();
   await expect(devRow.locator('xpath=..')).toHaveAttribute('data-selected', 'true');
 

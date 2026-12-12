@@ -21,7 +21,10 @@ import {
 } from '../../threads/cross-room/crossRoomThreadIndex';
 import { THREAD_NAV_CATEGORY_ID } from './ThreadNavCategory';
 import { LiveThreadsDock } from './LiveThreadsDock';
-import { clearRecentlyOpenedPanelHeightStore, getRecentlyOpenedPanelHeightStoreKey } from '../../preferences/recentlyOpenedPanelHeight';
+import {
+  clearRecentlyOpenedPanelHeightStore,
+  getRecentlyOpenedPanelHeightStoreKey,
+} from '../../preferences/recentlyOpenedPanelHeight';
 import {
   clearThreadSidebarPreferencesStore,
   getThreadSidebarPreferencesStoreKey,
@@ -64,8 +67,10 @@ vi.mock('../../ui/nav/NavItem', () => ({
   NavCategory: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
     React.createElement('section', props, children),
   NavLink: Link,
-  NavItem: ({ children }: React.HTMLAttributes<HTMLDivElement>) => React.createElement('div', {}, children),
-  NavItemContent: ({ children }: React.HTMLAttributes<HTMLDivElement>) => React.createElement('span', {}, children),
+  NavItem: ({ children }: React.HTMLAttributes<HTMLDivElement>) =>
+    React.createElement('div', {}, children),
+  NavItemContent: ({ children }: React.HTMLAttributes<HTMLDivElement>) =>
+    React.createElement('span', {}, children),
 }));
 vi.mock('../../ui/nav/NavCategoryHeader', () => ({
   NavCategoryHeader: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
@@ -318,9 +323,13 @@ describe('LiveThreadsDock', () => {
 
   it('round-trips the stored layout with Group and lets sections fold independently', () => {
     const resolved = makeEntry(older.roomId, '$resolved', 30, true);
-    const working = { ...newer, threadRecord: {
-      ...newer.threadRecord, status: { ...newer.threadRecord.status, isStreaming: true },
-    } };
+    const working = {
+      ...newer,
+      threadRecord: {
+        ...newer.threadRecord,
+        status: { ...newer.threadRecord.status, isStreaming: true },
+      },
+    };
     store.set(crossRoomThreadIndexAtom, {
       version: 2,
       bootstrapped: true,
@@ -431,7 +440,10 @@ describe('LiveThreadsDock', () => {
 
   it.each([
     ['Group', 'Group live threads by status'],
-    ['For me', 'Only threads you take part in, that an agent posted for you, or that you pinned'],
+    [
+      'For me',
+      'Only threads you take part in, that an agent posted for you, or that you pinned',
+    ],
   ])('gives %s an accessible toggle name and a separate reveal label', (name, description) => {
     render(categoryTree());
     const toggle = screen.getByRole('button', { name, description });
@@ -473,7 +485,9 @@ describe('LiveThreadsDock', () => {
     });
     renderCategory();
     expect(renderer!.root.findAll((node) => node.props['data-thread-key'])).toHaveLength(0);
-    expect(renderer!.root.findAllByProps({ 'data-testid': 'live-threads-resize-handle' })).toHaveLength(0);
+    expect(
+      renderer!.root.findAllByProps({ 'data-testid': 'live-threads-resize-handle' })
+    ).toHaveLength(0);
   });
 
   it('moves a triggered thread immediately on question changes and both expiries', () => {
@@ -528,15 +542,19 @@ describe('LiveThreadsDock', () => {
   it('keeps the outside Needs you link visible when open or collapsed, with reactive counts', () => {
     const focused = '!space:example.org';
     store.set(roomToParentsAtom, {
-      type: 'INITIALIZE', roomToParents: new Map([[older.roomId, new Set([focused])]]),
+      type: 'INITIALIZE',
+      roomToParents: new Map([[older.roomId, new Set([focused])]]),
     });
     const index = store.get(crossRoomThreadIndexAtom);
-    const outside = (count: number) => Array.from({ length: count }, (_, number) =>
-      makeEntry(newer.roomId, `$outside-${number}`, MINUTE_NOW - number)
-    );
-    const update = (count: number) => store.set(crossRoomThreadIndexAtom, {
-      ...index, entries: new Map([older, ...outside(count)].map((entry) => [entry.key, entry])),
-    });
+    const outside = (count: number) =>
+      Array.from({ length: count }, (_, number) =>
+        makeEntry(newer.roomId, `$outside-${number}`, MINUTE_NOW - number)
+      );
+    const update = (count: number) =>
+      store.set(crossRoomThreadIndexAtom, {
+        ...index,
+        entries: new Map([older, ...outside(count)].map((entry) => [entry.key, entry])),
+      });
     update(60);
     render(categoryTree(makeClosedNavCategoriesAtom(USER_ID), focused));
     const list = screen.getByTestId('thread-nav-list');
@@ -548,7 +566,9 @@ describe('LiveThreadsDock', () => {
     actDom(() => update(1));
     const elsewhere = screen.getByRole('link', { name: '1 needs you elsewhere' });
     fireEvent.click(elsewhere);
-    expect(decodeURIComponent(screen.getByTestId('location').textContent ?? '')).toBe('/!space:example.org/threads?needsYouOutside=1');
+    expect(decodeURIComponent(screen.getByTestId('location').textContent ?? '')).toBe(
+      '/!space:example.org/threads?needsYouOutside=1'
+    );
   });
 
   it('resizes by keyboard per account and does not unfold on incoming activity', () => {
@@ -564,7 +584,8 @@ describe('LiveThreadsDock', () => {
     actDom(() => {
       const newEntry = makeEntry(newer.roomId, '$incoming', MINUTE_NOW);
       store.set(crossRoomThreadIndexAtom, {
-        ...index, entries: new Map([...index.entries, [newEntry.key, newEntry]]),
+        ...index,
+        entries: new Map([...index.entries, [newEntry.key, newEntry]]),
       });
     });
     expect(screen.queryByRole('separator')).toBeNull();

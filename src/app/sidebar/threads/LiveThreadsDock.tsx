@@ -8,7 +8,13 @@ import { ResizableThreadNavPanel } from './ResizableThreadNavPanel';
 import { THREAD_NAV_CATEGORY_ID, ThreadNavCategory } from './ThreadNavCategory';
 
 /** A footer of PageNav, outside its room/space list scroll and drag targets. */
-export function LiveThreadsDock({ spaceId, chromeRef }: { spaceId?: string; chromeRef: RefObject<HTMLElement | null> }) {
+export function LiveThreadsDock({
+  spaceId,
+  chromeRef,
+}: {
+  spaceId?: string;
+  chromeRef: RefObject<HTMLElement | null>;
+}) {
   const { t } = useTranslation();
   const userId = useMatrixClient().getSafeUserId();
   const listId = useId();

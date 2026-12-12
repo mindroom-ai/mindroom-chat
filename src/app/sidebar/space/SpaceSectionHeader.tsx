@@ -89,7 +89,9 @@ export function SectionHeaderButton({
     [closed, shownRoomIds, selectedRoomId]
   );
   const unread = useAtomValue(unreadAtom);
-  const unreadLabel = unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : undefined;
+  const unreadLabel = unread
+    ? t('featureUi.spaceNav.subspaceUnread', { name: label })
+    : undefined;
   const badge = unread && (
     <span className={css.UnreadSlot} aria-hidden="true">
       <UnreadBadgeCenter>

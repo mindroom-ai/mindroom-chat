@@ -110,7 +110,10 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: translateFromEn }) };
 });
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => navigate, useLocation: () => ({ key: 'home' }) }));
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => navigate,
+  useLocation: () => ({ key: 'home' }),
+}));
 
 vi.mock('folds', async () => {
   const reactModule = await import('react');
@@ -788,7 +791,8 @@ describe('Home', () => {
     const { renderer, store } = renderHome(['!room:example.org']);
     const tab = (id: string) => renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
     const field = () => renderer.root.findByType('input');
-    const type = (value: string) => act(() => field().props.onChange({ currentTarget: { value } }));
+    const type = (value: string) =>
+      act(() => field().props.onChange({ currentTarget: { value } }));
     const show = (id: string) => act(() => tab(id).props.onClick());
 
     expect(tab('rooms').props['aria-selected']).toBe(true);
@@ -802,7 +806,9 @@ describe('Home', () => {
     show('dms');
     expect(field().props.value).toBe('person-8');
     homeState.selectedRoomId = '!person-0:example.org';
-    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    act(() =>
+      renderer.update(React.createElement(Provider, { store }, React.createElement(Home)))
+    );
     expect(field().props.value).toBe('');
     expect(shortcutCalls.at(-1)).toContain('!person-0:example.org');
     show('agents');
@@ -950,7 +956,11 @@ describe('Home', () => {
     );
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']).toBe('home');
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props[
+        'data-section-drop'
+      ]
+    ).toBe('home');
     expect(
       renderer.root.findAll(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
@@ -1034,7 +1044,11 @@ describe('Home', () => {
     );
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']).toBe('home');
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props[
+        'data-section-drop'
+      ]
+    ).toBe('home');
     expect(
       renderer.root.findAll(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
@@ -1304,8 +1318,12 @@ describe('Home', () => {
 
     const { renderer } = renderHome(['!room:example.org']);
 
-    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ 'data-testid': 'home-agents-section' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(
+      0
+    );
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-agents-section' })).toHaveLength(
+      0
+    );
     expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
     selectTab(renderer, 'dms');
     const dmSection = renderer.root.findByProps({ 'data-testid': 'home-direct-section' });
@@ -1324,7 +1342,9 @@ describe('Home', () => {
 
     expect(shortcutCalls.at(-1)).toEqual(['!dm-maya:example.org', '!dm-group:example.org']);
     selectTab(renderer, 'agents');
-    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(
+      0
+    );
     const agentsSection = renderer.root.findByProps({ 'data-testid': 'home-agents-section' });
     expect(
       agentsSection
@@ -1376,7 +1396,10 @@ describe('Home', () => {
     const group = renderer.root.findByProps({ 'data-sortable-group': 'true' });
     const [addRooms] = homeActions(renderer, 'add');
     const [newSpace] = homeActions(renderer, 'new-space');
-    expect(group.findAll((node) => node === addRooms || node === newSpace)).toEqual([addRooms, newSpace]);
+    expect(group.findAll((node) => node === addRooms || node === newSpace)).toEqual([
+      addRooms,
+      newSpace,
+    ]);
     expectPopulatedAddRoomsMenuWorks(renderer);
     act(() => store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: ['!work:example.org'] }));
     expect(group.findByProps({ 'data-space-section': '!work:example.org' })).toBeDefined();
@@ -1651,9 +1674,13 @@ describe('Home', () => {
   it('isolates filters on a live account switch', () => {
     const { renderer, store } = renderHome(['!room:example.org']);
     selectTab(renderer, 'agents');
-    act(() => renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'dev' } }));
+    act(() =>
+      renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'dev' } })
+    );
     homeState.userId = '@bob:example.org';
-    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    act(() =>
+      renderer.update(React.createElement(Provider, { store }, React.createElement(Home)))
+    );
     selectTab(renderer, 'agents');
     expect(renderer.root.findByType('input').props.value).toBe('');
     act(() => renderer.unmount());

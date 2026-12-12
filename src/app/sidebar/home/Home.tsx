@@ -48,8 +48,15 @@ import {
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
-import { makeNavScrollMemoryKey, useNavScrollPosition, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
-import { getRoomNotificationMode, useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRoomsNotificationPreferences';
+import {
+  makeNavScrollMemoryKey,
+  useNavScrollPosition,
+  useNavVirtualizer,
+} from '../../ui/nav/navScrollMemory';
+import {
+  getRoomNotificationMode,
+  useRoomsNotificationPreferencesContext,
+} from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
@@ -64,7 +71,12 @@ import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import { useHomeAgents } from './homeAgents';
 import { HomeAgentsSection, HomeDirectSection } from './HomeDirectAndAgentSections';
 import { splitHomeDirectSections } from './homeDirectSections';
-import { HomeListTabs, HomePeopleFilter, type HomeList, type HomePeopleList } from './HomeListControls';
+import {
+  HomeListTabs,
+  HomePeopleFilter,
+  type HomeList,
+  type HomePeopleList,
+} from './HomeListControls';
 import {
   HomeActionRowContent,
   HomeEmptyRoomAction,
@@ -148,7 +160,14 @@ const normalizeFilter = (value: string) => value.trim().toLocaleLowerCase();
 const matches = (query: string, ...labels: Array<string | undefined>) =>
   !query || labels.some((label) => label?.toLocaleLowerCase().includes(query));
 
-function HomePeoplePanel({ list, userId, selectedRoomId, scrollRef, revealKey, children }: {
+function HomePeoplePanel({
+  list,
+  userId,
+  selectedRoomId,
+  scrollRef,
+  revealKey,
+  children,
+}: {
   list: HomePeopleList;
   userId: string;
   revealKey?: string;
@@ -159,20 +178,31 @@ function HomePeoplePanel({ list, userId, selectedRoomId, scrollRef, revealKey, c
   useNavScrollPosition(makeNavScrollMemoryKey(userId, `home-${list}`), scrollRef);
   useLayoutEffect(() => {
     if (revealKey && selectedRoomId) {
-      scrollRef.current?.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
+      scrollRef.current
+        ?.querySelector('a[aria-current="page"]')
+        ?.scrollIntoView?.({ block: 'nearest' });
     }
   }, [revealKey, scrollRef, selectedRoomId]);
   return <PageNavContent scrollRef={scrollRef}>{children}</PageNavContent>;
 }
 
 /** The sortable Rooms tab; all groups share one drag context, including the empty Rooms target. */
-function HomeRoomsPanel({ rooms, userId, selectedRoomId, revealKey, listScrollRef, children }: {
+function HomeRoomsPanel({
+  rooms,
+  userId,
+  selectedRoomId,
+  revealKey,
+  listScrollRef,
+  children,
+}: {
   rooms: ReturnType<typeof useHomeRoomSections>;
   revealKey?: string;
   userId: string;
   selectedRoomId?: string;
   listScrollRef: RefObject<HTMLDivElement | null>;
-  children: (virtualizer: ReturnType<typeof useNavVirtualizer<HTMLDivElement, Element>>) => ReactNode;
+  children: (
+    virtualizer: ReturnType<typeof useNavVirtualizer<HTMLDivElement, Element>>
+  ) => ReactNode;
 }) {
   const { listedRoomIds, canMoveRoom, onMoveRoom } = rooms;
   const virtualizer = useNavVirtualizer(makeNavScrollMemoryKey(userId, 'home'), {
@@ -224,11 +254,24 @@ function HomeNavigation({ userId }: { userId: string }) {
   const selectedRoomId = useSelectedRoom();
   const createSelected = useHomeCreateSelected();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(null);
+  const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(
+    null
+  );
   const rooms = useHomeRoomSections(selectedRoomId);
   const {
-    allVisibleHomeRooms, unspaced, roomsCategoryId, roomsClosed, unspacedShownRoomIds,
-    tree, listedRoomIds, roomOrder, sections, spaceGroups, shortcutRoomIds, onCategoryClick, onReorder,
+    allVisibleHomeRooms,
+    unspaced,
+    roomsCategoryId,
+    roomsClosed,
+    unspacedShownRoomIds,
+    tree,
+    listedRoomIds,
+    roomOrder,
+    sections,
+    spaceGroups,
+    shortcutRoomIds,
+    onCategoryClick,
+    onReorder,
   } = rooms;
   const directRooms = useDirectRooms();
   const homeAgents = useHomeAgents();
@@ -246,49 +289,82 @@ function HomeNavigation({ userId }: { userId: string }) {
     topAgentDmRoomIdRef.current = topAgentDmRoomId;
   }, [topAgentDmRoomId]);
 
-  const tabRoomIds = useMemo(() => ({
-    rooms: allVisibleHomeRooms,
-    dms: humanDms.map((room) => room.roomId),
-    agents: agentDmRoomIds,
-  }), [allVisibleHomeRooms, humanDms, agentDmRoomIds]);
+  const tabRoomIds = useMemo(
+    () => ({
+      rooms: allVisibleHomeRooms,
+      dms: humanDms.map((room) => room.roomId),
+      agents: agentDmRoomIds,
+    }),
+    [allVisibleHomeRooms, humanDms, agentDmRoomIds]
+  );
   const selectedTab: HomeList | undefined = selectedRoomId
-    ? tabRoomIds.agents.includes(selectedRoomId) ? 'agents'
-      : tabRoomIds.dms.includes(selectedRoomId) ? 'dms' : 'rooms'
-    : createSelected ? 'rooms' : undefined;
+    ? tabRoomIds.agents.includes(selectedRoomId)
+      ? 'agents'
+      : tabRoomIds.dms.includes(selectedRoomId)
+        ? 'dms'
+        : 'rooms'
+    : createSelected
+      ? 'rooms'
+      : undefined;
   const [tab, setTab] = useState<HomeList>(selectedTab ?? 'rooms');
   const [filters, setFilters] = useState({ dms: '', agents: '' });
-  const [lastNavigation, setLastNavigation] = useState({ routeKey, selectedTab, selectedRoomId });
-  const dmMatches = (room: Room, query: string) => matches(query, room.name, room.getAvatarFallbackMember?.()?.userId);
+  const [lastNavigation, setLastNavigation] = useState({
+    routeKey,
+    selectedTab,
+    selectedRoomId,
+  });
+  const dmMatches = (room: Room, query: string) =>
+    matches(query, room.name, room.getAvatarFallbackMember?.()?.userId);
   const agentMatches = ({ name, userId: agentId }: (typeof agents)[number], query: string) =>
     matches(query, name, agentId);
-  if (lastNavigation.routeKey !== routeKey || lastNavigation.selectedTab !== selectedTab ||
-      lastNavigation.selectedRoomId !== selectedRoomId) {
+  if (
+    lastNavigation.routeKey !== routeKey ||
+    lastNavigation.selectedTab !== selectedTab ||
+    lastNavigation.selectedRoomId !== selectedRoomId
+  ) {
     setLastNavigation({ routeKey, selectedTab, selectedRoomId });
     if (selectedTab) {
       setTab(selectedTab);
       // A thread open in the already-visible Rooms list (e.g. from the dock) shouldn't
       // scroll that independent list back to the thread's room.
-      const keepPosition = selectedTab === 'rooms' && tab === 'rooms' &&
+      const keepPosition =
+        selectedTab === 'rooms' &&
+        tab === 'rooms' &&
         getRoomSearchParams(new URLSearchParams(search)).threadId !== undefined;
       setRevealKey(keepPosition ? undefined : routeKey);
     }
     // A navigation (including the palette reopening the same URL) supersedes a query that
     // hides its destination. Typing or switching tabs by hand never changes the open room.
-    if (selectedTab === 'dms' && !humanDms.some((room) =>
-      room.roomId === selectedRoomId && dmMatches(room, normalizeFilter(filters.dms)))) {
+    if (
+      selectedTab === 'dms' &&
+      !humanDms.some(
+        (room) =>
+          room.roomId === selectedRoomId && dmMatches(room, normalizeFilter(filters.dms))
+      )
+    ) {
       setFilters({ ...filters, dms: '' });
-    } else if (selectedTab === 'agents' && !agents.some((agent) =>
-      agent.dmRoom?.roomId === selectedRoomId && agentMatches(agent, normalizeFilter(filters.agents)))) {
+    } else if (
+      selectedTab === 'agents' &&
+      !agents.some(
+        (agent) =>
+          agent.dmRoom?.roomId === selectedRoomId &&
+          agentMatches(agent, normalizeFilter(filters.agents))
+      )
+    ) {
       setFilters({ ...filters, agents: '' });
     }
   }
   const selectedRoom = selectedRoomId ? client.getRoom(selectedRoomId) : undefined;
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];
-  const visibleAgents = tab === 'agents' ? agents.filter((agent) => agentMatches(agent, query)) : [];
-  const activeRoomIds = tab === 'rooms' ? shortcutRoomIds : tab === 'dms'
-    ? visibleDms.map((room) => room.roomId)
-    : visibleAgents.flatMap((agent) => agent.dmRoom ? [agent.dmRoom.roomId] : []);
+  const visibleAgents =
+    tab === 'agents' ? agents.filter((agent) => agentMatches(agent, query)) : [];
+  const activeRoomIds =
+    tab === 'rooms'
+      ? shortcutRoomIds
+      : tab === 'dms'
+        ? visibleDms.map((room) => room.roomId)
+        : visibleAgents.flatMap((agent) => (agent.dmRoom ? [agent.dmRoom.roomId] : []));
   const allMarkReadRoomIds = useMemo(
     () => mergeSearchRoomSources(tabRoomIds.rooms, tabRoomIds.dms, tabRoomIds.agents),
     [tabRoomIds]
@@ -308,11 +384,19 @@ function HomeNavigation({ userId }: { userId: string }) {
     onCreateSpace: canCreateSpace ? handleCreateSpace : undefined,
   });
   const hasUnspacedRooms = unspaced.length > 0;
-  const isEmptyHome = !hasUnspacedRooms && spaceGroups.length === 0 && humanDms.length === 0 && agents.length === 0;
+  const isEmptyHome =
+    !hasUnspacedRooms &&
+    spaceGroups.length === 0 &&
+    humanDms.length === 0 &&
+    agents.length === 0;
   const [pendingCreatedSpaceId, setPendingCreatedSpaceId] = useState<string>();
   const createSpaceModalOpen = useCreateSpaceModalState() !== undefined;
-  const readyCreatedSpaceId = pendingCreatedSpaceId && !createSpaceModalOpen &&
-    sections.some((section) => section.spaceId === pendingCreatedSpaceId) ? pendingCreatedSpaceId : undefined;
+  const readyCreatedSpaceId =
+    pendingCreatedSpaceId &&
+    !createSpaceModalOpen &&
+    sections.some((section) => section.spaceId === pendingCreatedSpaceId)
+      ? pendingCreatedSpaceId
+      : undefined;
   useEffect(() => {
     const scroll = listScrollRef.current;
     if (!readyCreatedSpaceId || !scroll) return;
@@ -322,10 +406,13 @@ function HomeNavigation({ userId }: { userId: string }) {
       const { activeElement, body } = scroll.ownerDocument;
       if (activeElement && activeElement !== body && activeElement.isConnected) return;
       const categoryId = makeNavCategoryId('home', 'space', readyCreatedSpaceId);
-      const targets = [...scroll.querySelectorAll<HTMLElement>(
-        'button[data-category-id^="home|space|"], [data-home-room-action="new-space"]'
-      )];
-      const target = targets.find((element) => element.dataset.categoryId === categoryId) ?? targets[0];
+      const targets = [
+        ...scroll.querySelectorAll<HTMLElement>(
+          'button[data-category-id^="home|space|"], [data-home-room-action="new-space"]'
+        ),
+      ];
+      const target =
+        targets.find((element) => element.dataset.categoryId === categoryId) ?? targets[0];
       const name = target?.parentElement?.querySelector<HTMLElement>('[data-space-focus]');
       (name ?? target)?.focus({ preventScroll: true });
     }, 0);
@@ -333,9 +420,17 @@ function HomeNavigation({ userId }: { userId: string }) {
   }, [readyCreatedSpaceId]);
 
   const people = (list: HomePeopleList) => {
-    const commonProps = { homeRoomPath, selectedRoomId, notificationPreferences, filtered: Boolean(query) };
-    return list === 'dms' ? <HomeDirectSection visibleRooms={visibleDms} {...commonProps} />
-      : <HomeAgentsSection visibleAgents={visibleAgents} {...commonProps} />;
+    const commonProps = {
+      homeRoomPath,
+      selectedRoomId,
+      notificationPreferences,
+      filtered: Boolean(query),
+    };
+    return list === 'dms' ? (
+      <HomeDirectSection visibleRooms={visibleDms} {...commonProps} />
+    ) : (
+      <HomeAgentsSection visibleAgents={visibleAgents} {...commonProps} />
+    );
   };
 
   return (
@@ -351,15 +446,30 @@ function HomeNavigation({ userId }: { userId: string }) {
         />
       )}
       {addRoomsMenu.popover}
-      <HomeHeader roomIds={allMarkReadRoomIds} sort={tab === 'rooms' && hasUnspacedRooms ? roomOrder : undefined} />
+      <HomeHeader
+        roomIds={allMarkReadRoomIds}
+        sort={tab === 'rooms' && hasUnspacedRooms ? roomOrder : undefined}
+      />
       <NavCategory ref={chromeRef} className={homeSectionsCss.TopNavCategory}>
         {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
         <NavItem radii="400" variant="Background">
           <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
-            <HomeActionRowContent icon={Icons.Thread} label={t('home.recent.allThreads')} quiet={false} />
+            <HomeActionRowContent
+              icon={Icons.Thread}
+              label={t('home.recent.allThreads')}
+              quiet={false}
+            />
           </NavLink>
         </NavItem>
-        <HomeListTabs prefix={tabsId} active={tab} roomIds={tabRoomIds} onSelect={(list) => { setTab(list); setRevealKey(undefined); }} />
+        <HomeListTabs
+          prefix={tabsId}
+          active={tab}
+          roomIds={tabRoomIds}
+          onSelect={(list) => {
+            setTab(list);
+            setRevealKey(undefined);
+          }}
+        />
         {tab !== 'rooms' && (
           <HomePeopleFilter
             list={tab}
@@ -373,55 +483,140 @@ function HomeNavigation({ userId }: { userId: string }) {
           />
         )}
       </NavCategory>
-      <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`} className={homeSectionsCss.ListPanel}>
+      <div
+        role="tabpanel"
+        id={`${tabsId}-panel`}
+        aria-labelledby={`${tabsId}-${tab}`}
+        className={homeSectionsCss.ListPanel}
+      >
         {tab !== 'rooms' ? (
-          <HomePeoplePanel key={tab} list={tab} userId={userId} revealKey={revealKey} scrollRef={peopleScrollRef} selectedRoomId={selectedRoomId}>
+          <HomePeoplePanel
+            key={tab}
+            list={tab}
+            userId={userId}
+            revealKey={revealKey}
+            scrollRef={peopleScrollRef}
+            selectedRoomId={selectedRoomId}
+          >
             {people(tab)}
           </HomePeoplePanel>
         ) : (
-          <HomeRoomsPanel rooms={rooms} userId={userId} selectedRoomId={selectedRoomId} listScrollRef={listScrollRef} revealKey={revealKey}>
-            {(virtualizer) => isEmptyHome ? (
-              <NavEmptyLayout
-                icon={<Icon size="600" src={Icons.Hash} />}
-                title={<Text size="H5" align="Center">{t('nav.noRooms')}</Text>}
-                content={<Text size="T300" align="Center">{t('nav.noRoomsDescription')}</Text>}
-                options={<NavCategory>
-                  <HomeEmptyRoomAction action="create" icon={Icons.Plus} label={t('nav.createRoom')}
-                    selected={createSelected} onSelect={() => void navigate(getHomeCreatePath())} />
-                  <HomeEmptyRoomAction action="join" icon={Icons.Link} label={t('sharedUi.joinAddressPrompt.joinARoom')}
-                    onSelect={() => setJoinPrompt({})} />
-                  {canCreateSpace && <HomeEmptyRoomAction action="create-space" icon={Icons.SpacePlus} label={t('nav.createSpace')}
-                    onSelect={() => openCreateSpace(undefined, { navigateOnCreate: false, onCreated: setPendingCreatedSpaceId })} />}
-                </NavCategory>}
-              />
-            ) : (
-              <div className={spaceSectionCss.SpaceSectionStack}>
-                <HomeUnspacedRoomsSection roomsCategoryId={roomsCategoryId} roomsClosed={roomsClosed}
-                  listedRoomIds={listedRoomIds} shownRoomIds={unspacedShownRoomIds}
-                  selectedRoomId={selectedRoomId} tree={tree} roomOrder={roomOrder}
-                  virtualizer={virtualizer} addRoomsMenu={addRoomsMenu} onCategoryClick={onCategoryClick}
-                  roomPath={homeRoomPath} />
-                {spaceGroups.map(({ id, kind, closed, roomIds, nodes }) => (
-                  <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
-                    <HomeSectionHeader label={kind === 'spaces' ? t('commandPalette.sections.spaces') : t('featureUi.homeNav.chatBridges')}
-                      categoryId={id} closed={closed} roomIds={roomIds} selectedRoomId={selectedRoomId}
-                      onCategoryClick={onCategoryClick} />
-                    {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
-                      <RoomNavItem room={selectedRoom} selected linkPath={homeRoomPath(selectedRoom.roomId)}
-                        notificationMode={getRoomNotificationMode(notificationPreferences, selectedRoom.roomId)} />
-                    )}
-                    {!closed && nodes.map((node) => (
-                      <SpaceRoomSection key={node.section.categoryId} section={node.section}
-                        childNodes={node.children} subtreeShownRoomIds={node.subtreeShownRoomIds}
-                        spaceId={node.section.spaceId} spaceIdOrAlias={node.section.spaceId}
-                        selectedRoomId={selectedRoomId} onCategoryClick={onCategoryClick} onReorder={onReorder}
-                        roomPath={getHomeRoomPath} showOverview quietUnread pinMode="toggle" />
-                    ))}
-                  </NavCategory>
-                ))}
-                {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
-              </div>
-            )}
+          <HomeRoomsPanel
+            rooms={rooms}
+            userId={userId}
+            selectedRoomId={selectedRoomId}
+            listScrollRef={listScrollRef}
+            revealKey={revealKey}
+          >
+            {(virtualizer) =>
+              isEmptyHome ? (
+                <NavEmptyLayout
+                  icon={<Icon size="600" src={Icons.Hash} />}
+                  title={
+                    <Text size="H5" align="Center">
+                      {t('nav.noRooms')}
+                    </Text>
+                  }
+                  content={
+                    <Text size="T300" align="Center">
+                      {t('nav.noRoomsDescription')}
+                    </Text>
+                  }
+                  options={
+                    <NavCategory>
+                      <HomeEmptyRoomAction
+                        action="create"
+                        icon={Icons.Plus}
+                        label={t('nav.createRoom')}
+                        selected={createSelected}
+                        onSelect={() => void navigate(getHomeCreatePath())}
+                      />
+                      <HomeEmptyRoomAction
+                        action="join"
+                        icon={Icons.Link}
+                        label={t('sharedUi.joinAddressPrompt.joinARoom')}
+                        onSelect={() => setJoinPrompt({})}
+                      />
+                      {canCreateSpace && (
+                        <HomeEmptyRoomAction
+                          action="create-space"
+                          icon={Icons.SpacePlus}
+                          label={t('nav.createSpace')}
+                          onSelect={() =>
+                            openCreateSpace(undefined, {
+                              navigateOnCreate: false,
+                              onCreated: setPendingCreatedSpaceId,
+                            })
+                          }
+                        />
+                      )}
+                    </NavCategory>
+                  }
+                />
+              ) : (
+                <div className={spaceSectionCss.SpaceSectionStack}>
+                  <HomeUnspacedRoomsSection
+                    roomsCategoryId={roomsCategoryId}
+                    roomsClosed={roomsClosed}
+                    listedRoomIds={listedRoomIds}
+                    shownRoomIds={unspacedShownRoomIds}
+                    selectedRoomId={selectedRoomId}
+                    tree={tree}
+                    roomOrder={roomOrder}
+                    virtualizer={virtualizer}
+                    addRoomsMenu={addRoomsMenu}
+                    onCategoryClick={onCategoryClick}
+                    roomPath={homeRoomPath}
+                  />
+                  {spaceGroups.map(({ id, kind, closed, roomIds, nodes }) => (
+                    <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
+                      <HomeSectionHeader
+                        label={
+                          kind === 'spaces'
+                            ? t('commandPalette.sections.spaces')
+                            : t('featureUi.homeNav.chatBridges')
+                        }
+                        categoryId={id}
+                        closed={closed}
+                        roomIds={roomIds}
+                        selectedRoomId={selectedRoomId}
+                        onCategoryClick={onCategoryClick}
+                      />
+                      {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
+                        <RoomNavItem
+                          room={selectedRoom}
+                          selected
+                          linkPath={homeRoomPath(selectedRoom.roomId)}
+                          notificationMode={getRoomNotificationMode(
+                            notificationPreferences,
+                            selectedRoom.roomId
+                          )}
+                        />
+                      )}
+                      {!closed &&
+                        nodes.map((node) => (
+                          <SpaceRoomSection
+                            key={node.section.categoryId}
+                            section={node.section}
+                            childNodes={node.children}
+                            subtreeShownRoomIds={node.subtreeShownRoomIds}
+                            spaceId={node.section.spaceId}
+                            spaceIdOrAlias={node.section.spaceId}
+                            selectedRoomId={selectedRoomId}
+                            onCategoryClick={onCategoryClick}
+                            onReorder={onReorder}
+                            roomPath={getHomeRoomPath}
+                            showOverview
+                            quietUnread
+                            pinMode="toggle"
+                          />
+                        ))}
+                    </NavCategory>
+                  ))}
+                  {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
+                </div>
+              )
+            }
           </HomeRoomsPanel>
         )}
       </div>

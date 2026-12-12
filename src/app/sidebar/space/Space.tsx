@@ -58,7 +58,11 @@ import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
 import { RoomSortMenu } from '../room-nav/RoomSortMenu';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
-import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
+import {
+  SpaceRoomSection,
+  type SpaceSortControl,
+  useSpaceRoomSections,
+} from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { TopNavCategory } from '../home/HomeSections.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
@@ -175,8 +179,13 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   return (
     <PageNavHeader>
       <Box gap="300" grow="Yes" alignItems="Center">
-        {parent ? <ParentSpaceBack parent={parent} others={otherParents} /> : (
-          <BackToListButton to={getHomePath()} label={t('featureUi.spaceNav.backToParent', { name: t('nav.home') })} />
+        {parent ? (
+          <ParentSpaceBack parent={parent} others={otherParents} />
+        ) : (
+          <BackToListButton
+            to={getHomePath()}
+            label={t('featureUi.spaceNav.backToParent', { name: t('nav.home') })}
+          />
         )}
         <Box grow="Yes">
           {/* Not a heading: the lobby's hero names the space as its h2 (page-header-glass). */}
@@ -274,11 +283,15 @@ export function Space() {
   const spaceIdOrAlias = getCanonicalAliasOrRoomId(client, space.roomId);
   const lobbySelected = useMatch(SPACE_LOBBY_PATH) !== null;
   const [searchParams] = useSearchParams();
-  const threadsSelected = useMatch(SPACE_THREADS_PATH) !== null &&
+  const threadsSelected =
+    useMatch(SPACE_THREADS_PATH) !== null &&
     !getSpaceThreadsSearchParams(searchParams).needsYouOutside;
   const listScrollRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
-  useNavScrollPosition(makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId), listScrollRef);
+  useNavScrollPosition(
+    makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId),
+    listScrollRef
+  );
 
   const parents = useJoinedParentSpaces(space.roomId).flatMap(
     (roomId) => client.getRoom(roomId) ?? []

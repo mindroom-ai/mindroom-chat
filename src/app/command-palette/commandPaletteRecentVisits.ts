@@ -7,7 +7,13 @@ const RECENT_VISIT_PIN_BOOST = 20;
 /** What an older remembered visit gains for typed text: less than an unread thread (10). */
 const RECENT_VISIT_BOOST = 5;
 
-type RankedRow = { id: string; sortRank?: number; boost?: number; recentVisit?: boolean; recentVisitRank?: number };
+type RankedRow = {
+  id: string;
+  sortRank?: number;
+  boost?: number;
+  recentVisit?: boolean;
+  recentVisitRank?: number;
+};
 
 /**
  * Lifts the rows the user visited last. `visitedIds` are row IDs, newest visit first; the open row
@@ -44,7 +50,10 @@ export const withRecentVisits = <T extends RankedRow>(
 };
 
 /** Counts contiguous leading rows marked as promoted recent visits from index 0. */
-export const countLeadingRecentVisits = (items: readonly RankedRow[], allVisits = false): number => {
+export const countLeadingRecentVisits = (
+  items: readonly RankedRow[],
+  allVisits = false
+): number => {
   let count = 0;
   for (const item of items) {
     if (item.recentVisit !== true && (!allVisits || item.recentVisitRank === undefined)) break;

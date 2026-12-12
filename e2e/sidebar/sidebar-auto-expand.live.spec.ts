@@ -1,5 +1,9 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { DISPOSABLE_HOMESERVER as homeserver, disposableHomeserverIsUp, registerDisposableUser } from '../helpers/disposableAccounts';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import { activeAccountButtonNamePattern, loginWithPassword } from '../helpers/auth';
 import { createPrivateSpace, setAccountData } from '../helpers/matrix';
 
@@ -7,7 +11,10 @@ test('section icons reopen navigation; All Threads and account actions leave it 
   page,
 }) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
-  const session = await registerDisposableUser(`nav_expand_${Date.now().toString(36)}`, 'sidebar-expand-spec');
+  const session = await registerDisposableUser(
+    `nav_expand_${Date.now().toString(36)}`,
+    'sidebar-expand-spec'
+  );
   const spaceId = await createPrivateSpace(homeserver, session.accessToken, {
     name: `Sidebar selection ${Date.now()}`,
     topic: 'Navigation expansion regression',
@@ -26,12 +33,20 @@ test('section icons reopen navigation; All Threads and account actions leave it 
   });
   // The rail's Threads and Explore Community buttons, which this spec selects, are off until
   // the account turns them on.
-  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.settings', {
-    showThreadsInSidebar: true,
-    showExploreInSidebar: true,
-    showCreateSpaceInSidebar: true,
+  await setAccountData(
+    homeserver,
+    session.accessToken,
+    session.userId,
+    'io.mindroom.settings',
+    {
+      showThreadsInSidebar: true,
+      showExploreInSidebar: true,
+      showCreateSpaceInSidebar: true,
+    }
+  );
+  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', {
+    sidebar: [spaceId],
   });
-  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', { sidebar: [spaceId] });
   await loginWithPassword(page, { homeserver, ...session });
   const collapse = page.getByRole('button', { name: 'Collapse navigation panel', exact: true });
   const expand = page.getByRole('button', { name: 'Expand navigation panel', exact: true });
@@ -71,7 +86,11 @@ test('section icons reopen navigation; All Threads and account actions leave it 
     }
 
     await collapse.click();
-    await selectTab(rail.getByRole('button', { name: /^Threads(?:,|$)/ }), 'Threads', width === 800);
+    await selectTab(
+      rail.getByRole('button', { name: /^Threads(?:,|$)/ }),
+      'Threads',
+      width === 800
+    );
     await expect(page).toHaveURL(/\/threads\/$/);
     await expect(page.getByRole('main').locator('[data-space-threads-list]')).toBeVisible();
     await expect(page.getByTestId('resizable-page-nav')).toHaveCount(0);

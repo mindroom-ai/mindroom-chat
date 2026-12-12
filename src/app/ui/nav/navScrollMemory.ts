@@ -61,13 +61,17 @@ export function useNavVirtualizer<TScrollElement extends Element, TItemElement e
 }
 
 /** Navigation panes that show ordinary rows use the same account-scoped scroll memory. */
-export function useNavScrollPosition(memoryKey: string, scrollRef: RefObject<HTMLElement | null>) {
+export function useNavScrollPosition(
+  memoryKey: string,
+  scrollRef: RefObject<HTMLElement | null>
+) {
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return undefined;
     scroll.scrollTop = navScrollMemory.get(memoryKey)?.scrollOffset ?? 0;
     // Save on scroll as the pane may already be detached when it unmounts.
-    const remember = () => navScrollMemory.set(memoryKey, { scrollOffset: scroll.scrollTop, measurements: [] });
+    const remember = () =>
+      navScrollMemory.set(memoryKey, { scrollOffset: scroll.scrollTop, measurements: [] });
     scroll.addEventListener('scroll', remember, { passive: true });
     return () => scroll.removeEventListener('scroll', remember);
   }, [memoryKey, scrollRef]);

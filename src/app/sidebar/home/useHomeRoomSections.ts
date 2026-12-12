@@ -29,7 +29,11 @@ import {
   useSpaceRoomDragMove,
 } from '../space/spaceSectionHelpers';
 import { getHomeSpaceSections } from '../../spaces/spaceRoomSections';
-import { buildSpaceSectionTree, collectShortcutRoomIds, type ShortcutRoomEntry } from '../../spaces/spaceSectionTree';
+import {
+  buildSpaceSectionTree,
+  collectShortcutRoomIds,
+  type ShortcutRoomEntry,
+} from '../../spaces/spaceSectionTree';
 
 const BRIDGE_INFO_TYPES = ['m.bridge', 'uk.half-shot.bridge'];
 const SPACES_CATEGORY = makeNavCategoryId('home', 'spaces');
@@ -38,11 +42,20 @@ const BRIDGES_CATEGORY = makeNavCategoryId('home', 'bridges');
 /** Standard/legacy bridge-info state on a space, not its display name, alias or members. */
 export const hasSpaceBridgeInfo = (space: Room | undefined) => {
   const state = space?.getLiveTimeline().getState(EventTimeline.FORWARDS);
-  return BRIDGE_INFO_TYPES.some((type) => state?.getStateEvents(type)?.some((event) => {
-    const { protocol, bridgebot } = event.getContent<{ protocol?: { id?: unknown }; bridgebot?: unknown }>();
-    return typeof protocol?.id === 'string' && protocol.id.trim().length > 0 &&
-      typeof bridgebot === 'string' && /^@[^:]+:.+/.test(bridgebot);
-  }));
+  return BRIDGE_INFO_TYPES.some((type) =>
+    state?.getStateEvents(type)?.some((event) => {
+      const { protocol, bridgebot } = event.getContent<{
+        protocol?: { id?: unknown };
+        bridgebot?: unknown;
+      }>();
+      return (
+        typeof protocol?.id === 'string' &&
+        protocol.id.trim().length > 0 &&
+        typeof bridgebot === 'string' &&
+        /^@[^:]+:.+/.test(bridgebot)
+      );
+    })
+  );
 };
 
 /**
@@ -217,20 +230,28 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   useRoomActivityListener(trackedSections, bumpActivity);
 
   const [bridgeVersion, bumpBridgeVersion] = useReducer((count: number) => count + 1, 0);
-  useStateEventCallback(client, useCallback((event) => {
-    if (!BRIDGE_INFO_TYPES.includes(event.getType())) return;
-    const roomId = event.getRoomId();
-    if (roomId && joinedSpaces.has(roomId)) {
-      bumpBridgeVersion();
-    }
-  }, [joinedSpaces]));
+  useStateEventCallback(
+    client,
+    useCallback(
+      (event) => {
+        if (!BRIDGE_INFO_TYPES.includes(event.getType())) return;
+        const roomId = event.getRoomId();
+        if (roomId && joinedSpaces.has(roomId)) {
+          bumpBridgeVersion();
+        }
+      },
+      [joinedSpaces]
+    )
+  );
 
   const spaceGroups = useMemo(() => {
     void bridgeVersion;
     const ordinary: typeof sectionTree = [];
     const bridges: typeof sectionTree = [];
     sectionTree.forEach((node) => {
-      (hasSpaceBridgeInfo(joinedSpaces.get(node.section.spaceId)) ? bridges : ordinary).push(node);
+      (hasSpaceBridgeInfo(joinedSpaces.get(node.section.spaceId)) ? bridges : ordinary).push(
+        node
+      );
     });
     return [
       { id: SPACES_CATEGORY, nodes: ordinary, kind: 'spaces' as const },
@@ -238,27 +259,44 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     ].flatMap(({ id, nodes, kind }) => {
       if (nodes.length === 0) return [];
       const closed = closedCategories.has(id);
-      return [{
-        id, closed, kind,
-        roomIds: [...new Set(nodes.flatMap((node) => node.subtreeShownRoomIds))],
-        nodes,
-      }];
+      return [
+        {
+          id,
+          closed,
+          kind,
+          roomIds: [...new Set(nodes.flatMap((node) => node.subtreeShownRoomIds))],
+          nodes,
+        },
+      ];
     });
   }, [bridgeVersion, sectionTree, joinedSpaces, closedCategories, selectedRoomId]);
 
   const shortcutRoomIds = useMemo(
-    () => collectShortcutRoomIds([
-      {
-        closed: roomsClosed,
-        listedRoomIds: unspacedList.listedRoomIds,
-        shownRoomIds: unspacedList.shownRoomIds,
-      },
-      ...spaceGroups.flatMap<ShortcutRoomEntry>(({ closed, nodes, roomIds }) => !closed ? nodes : [{
-        closed,
-        listedRoomIds: selectedRoomId && roomIds.includes(selectedRoomId) ? [selectedRoomId] : [],
-        shownRoomIds: roomIds,
-      }]),
-    ], selectedRoomId),
+    () =>
+      collectShortcutRoomIds(
+        [
+          {
+            closed: roomsClosed,
+            listedRoomIds: unspacedList.listedRoomIds,
+            shownRoomIds: unspacedList.shownRoomIds,
+          },
+          ...spaceGroups.flatMap<ShortcutRoomEntry>(({ closed, nodes, roomIds }) =>
+            !closed
+              ? nodes
+              : [
+                  {
+                    closed,
+                    listedRoomIds:
+                      selectedRoomId && roomIds.includes(selectedRoomId)
+                        ? [selectedRoomId]
+                        : [],
+                    shownRoomIds: roomIds,
+                  },
+                ]
+          ),
+        ],
+        selectedRoomId
+      ),
     [roomsClosed, unspacedList, spaceGroups, selectedRoomId]
   );
 

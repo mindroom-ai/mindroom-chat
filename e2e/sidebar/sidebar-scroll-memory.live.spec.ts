@@ -1,6 +1,10 @@
 import { expect, type Page, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { DISPOSABLE_HOMESERVER as homeserver, disposableHomeserverIsUp, registerDisposableUser } from '../helpers/disposableAccounts';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -71,7 +75,9 @@ test('the navigation panel keeps its scroll position across thread and room open
     name: `Zz nav scroll ${runTag} space room`,
   });
   await addRoomToSpace(homeserver, session.accessToken, spaceId, spaceRoomId);
-  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', { sidebar: [spaceId] });
+  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', {
+    sidebar: [spaceId],
+  });
   const threads: ThreadSeed[] = [];
   for (const [index, roomId] of [roomIds[0]!, roomIds[1]!].entries()) {
     const body = `Zz nav scroll ${runTag} thread ${index}`;
@@ -209,12 +215,21 @@ const expectRecentListAtRest = async (page: Page) => {
 test('Recently Opened keeps its rows in place across thread opens', async ({ page }) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
   const runTag = Date.now().toString(36);
-  const session = await registerDisposableUser(`recent_scroll_${runTag}`, 'sidebar-scroll-spec');
+  const session = await registerDisposableUser(
+    `recent_scroll_${runTag}`,
+    'sidebar-scroll-spec'
+  );
   const roomId = await createPrivateRoom(homeserver, session.accessToken, {
     name: `Recent scroll ${runTag}`,
     isDirect: true,
   });
-  await setDirectAccountData(homeserver, session.accessToken, session.userId, '@recent-scroll:example.org', roomId);
+  await setDirectAccountData(
+    homeserver,
+    session.accessToken,
+    session.userId,
+    '@recent-scroll:example.org',
+    roomId
+  );
   const threads: ThreadSeed[] = [];
   for (let index = 0; index < RECENT_THREAD_COUNT; index += 1) {
     const body = `Recent scroll ${runTag} thread ${index}`;

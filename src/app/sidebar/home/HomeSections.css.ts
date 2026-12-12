@@ -41,10 +41,7 @@ export const TopNavCategory = style({
   paddingInline: config.space.S200,
 });
 
-export const HomeTabs = style([
-  Segments,
-  { marginBlock: config.space.S100 },
-]);
+export const HomeTabs = style([Segments, { marginBlock: config.space.S100 }]);
 
 export const HomeTab = style([
   Segment,
@@ -77,4 +74,9 @@ export const PeopleInput = style([
   },
 ]);
 
-export const ListPanel = style({ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minBlockSize: 0 });
+export const ListPanel = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: '1 1 auto',
+  minBlockSize: 0,
+});

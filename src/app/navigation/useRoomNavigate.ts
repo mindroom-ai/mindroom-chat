@@ -156,7 +156,16 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
         roomId,
         eventId
       ),
-    [client, roomToParents, directChats, selectedSpaceId, inDirect, section, roomSegment, keepHomeDms]
+    [
+      client,
+      roomToParents,
+      directChats,
+      selectedSpaceId,
+      inDirect,
+      section,
+      roomSegment,
+      keepHomeDms,
+    ]
   );
 
   /** Opens an app path as it is, such as a path recorded earlier. */

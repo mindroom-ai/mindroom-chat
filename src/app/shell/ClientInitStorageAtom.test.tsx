@@ -45,9 +45,9 @@ describe('ClientInitStorageAtom collapsed categories', () => {
     const store = createStore();
     seedSidebarFolds(store, USER_ID, { 'home|room': true });
     store.set(mountAtom(), { type: 'PUT', categoryId: THREAD_NAV_CATEGORY_ID });
-    expect(store.get(mountAtom())).toEqual(new Set([
-      'home|room', RECENTLY_OPENED_NAV_CATEGORY_ID, THREAD_NAV_CATEGORY_ID,
-    ]));
+    expect(store.get(mountAtom())).toEqual(
+      new Set(['home|room', RECENTLY_OPENED_NAV_CATEGORY_ID, THREAD_NAV_CATEGORY_ID])
+    );
     seedSidebarFolds(store, '@other:example.org');
     expect(store.get(mountAtom()).has(THREAD_NAV_CATEGORY_ID)).toBe(false);
   });

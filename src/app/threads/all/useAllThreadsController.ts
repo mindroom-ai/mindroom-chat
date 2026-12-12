@@ -95,9 +95,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     watch: !paused,
   });
 
-  const [threadSortFreezeState, setThreadSortFreezeState] = useState<ThreadSortFreezeState | null>(
-    null
-  );
+  const [threadSortFreezeState, setThreadSortFreezeState] =
+    useState<ThreadSortFreezeState | null>(null);
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
@@ -106,7 +105,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
   const defaultFilterState = useMemo(() => createDefaultThreadFilterState(), []);
-  const filterState = outsideView ? defaultFilterState : storedFilterState ?? defaultFilterState;
+  const filterState = outsideView
+    ? defaultFilterState
+    : (storedFilterState ?? defaultFilterState);
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
   );
@@ -158,11 +159,17 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const searchMetaVersion = hydrateForSearch ? metaVersion : 0;
 
   const mergedEntries = useMemo(
-    () => outsideView
-      ? outsideNeedsYou
-      : measureDeepTracePhase('spaceThreads.collect', () =>
-        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById, ignoredUsersSet)
-      ),
+    () =>
+      outsideView
+        ? outsideNeedsYou
+        : measureDeepTracePhase('spaceThreads.collect', () =>
+            mergeMultiRoomThreadEntries(
+              indexSnapshot.entries,
+              standalone,
+              roomById,
+              ignoredUsersSet
+            )
+          ),
     [ignoredUsersSet, indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
   );
   const triggers = useAllRoomTriggers(!paused && !outsideView);
@@ -203,11 +210,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     }
     return [...ids];
   }, [activeRoomIds, allEntries, allowedRoomIds, outsideView, snoozeNow, waitingFilter]);
-  const { version: waitingSignalsVersion, refresh: refreshWaitingSignals } = useRoomSignalsVersion(
-    mx,
-    waitingRoomIds,
-    { enabled: !paused && !outsideView }
-  );
+  const { version: waitingSignalsVersion, refresh: refreshWaitingSignals } =
+    useRoomSignalsVersion(mx, waitingRoomIds, { enabled: !paused && !outsideView });
 
   const result = useMemo(() => {
     void searchMemberVersion;
@@ -259,7 +263,10 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     timeNow,
   ]);
 
-  useWorkflowDeadline(refreshWaitingSignals, paused || outsideView ? undefined : result.nextFilterWakeTs);
+  useWorkflowDeadline(
+    refreshWaitingSignals,
+    paused || outsideView ? undefined : result.nextFilterWakeTs
+  );
   useQuietClockDeadline(quietClock, paused ? undefined : result.nextQuietWakeTs);
 
   const sortControlSignature = useMemo(
@@ -270,7 +277,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
       })}|${activeRoomIds.join(',')}`,
     [activeRoomIds, result.effectiveFilterState]
   );
-  const effectiveSortFreezeState = !sectionsEnabled && !outsideView ? threadSortFreezeState : null;
+  const effectiveSortFreezeState =
+    !sectionsEnabled && !outsideView ? threadSortFreezeState : null;
   useThreadSortFreezeController({
     activeLiveOverviewThreadRootIds: result.orderedKeys,
     setThreadSortFreezeState,
@@ -310,7 +318,10 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     flush: flushSearch,
     clear: clearPendingSearch,
     read: readPendingSearch,
-  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, { crossRoom: true, delayMs: 250 });
+  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, {
+    crossRoom: true,
+    delayMs: 250,
+  });
   useEffect(() => {
     clearPendingSearch();
   }, [clearPendingSearch, outsideView]);
@@ -345,7 +356,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     indexSnapshot.bootstrapped &&
     (outsideView || (threadListsSettled && orderedRoomIds.every((id) => standalone.has(id))));
   const showLoading =
-    !isSettled && result.scopedTotalCount === 0 && (!filterState.scope || activeRoomIds.length > 0);
+    !isSettled &&
+    result.scopedTotalCount === 0 &&
+    (!filterState.scope || activeRoomIds.length > 0);
   // A filter that matches no visible threads is not the same as hiding the whole scope.
   const allIgnored =
     isSettled &&

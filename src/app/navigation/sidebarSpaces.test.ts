@@ -39,7 +39,10 @@ describe('the rail shortcut projection', () => {
     const folder = { id: 'f1', name: 'Work', content: ['!a'] };
     const isJoinedSpace = joined('!a', '!b', '!c');
     expect(getPinnedSidebarItems({ saved: [], isJoinedSpace })).toEqual([]);
-    expect(getPinnedSidebarItems({ saved: ['!c', folder], isJoinedSpace })).toEqual(['!c', folder]);
+    expect(getPinnedSidebarItems({ saved: ['!c', folder], isJoinedSpace })).toEqual([
+      '!c',
+      folder,
+    ]);
     expect(getSidebarSpaceOrder(['!c', folder], ['!a', '!b', '!c'], isJoinedSpace)).toEqual([
       '!c',
       '!a',
@@ -92,7 +95,10 @@ describe('editing rail shortcuts', () => {
     const isJoinedSpace = joined('!a', '!b', '!other', '!sub', '!new');
     const topLevelSpaces = ['!a', '!b', '!other', '!new'];
     const joinedRooms = [...topLevelSpaces, '!sub', '!room'];
-    const parents = new Map([['!sub', new Set(['!a'])], ['!room', new Set(['!a', '!sub'])]]);
+    const parents = new Map([
+      ['!sub', new Set(['!a'])],
+      ['!room', new Set(['!a', '!sub'])],
+    ]);
     const order = () =>
       getSidebarSpaceOrder(parseSidebarItems(accountData), topLevelSpaces, isJoinedSpace);
     const home = () =>

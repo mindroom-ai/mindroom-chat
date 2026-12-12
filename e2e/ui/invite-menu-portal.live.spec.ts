@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { DISPOSABLE_HOMESERVER as homeserver, disposableHomeserverIsUp, registerDisposableUser } from '../helpers/disposableAccounts';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -159,9 +163,14 @@ async function verifyInviteDirectorySheet(page: Page, surface: string, mindUserI
 test.describe('Invite directory sheet surfaces', () => {
   test('opens cleanly and ranks matches on each invite surface', async ({ page }) => {
     test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
-    const viewer = await registerDisposableUser(`invite_portal_${Date.now().toString(36)}`, 'invite-portal-spec');
+    const viewer = await registerDisposableUser(
+      `invite_portal_${Date.now().toString(36)}`,
+      'invite-portal-spec'
+    );
     const fixture = await seedPortalFixture(homeserver, viewer);
-    await setAccountData(homeserver, viewer.accessToken, viewer.userId, 'io.mindroom.spaces', { sidebar: [fixture.spaceId] });
+    await setAccountData(homeserver, viewer.accessToken, viewer.userId, 'io.mindroom.spaces', {
+      sidebar: [fixture.spaceId],
+    });
 
     await page.route('**/user_directory/search', (route) =>
       route.continue({

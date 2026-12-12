@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
-import { matchesSidebarThreadInvolvement, partitionLiveThreadWorkflow } from '../../threads/page/liveThreadWorkflow';
+import {
+  matchesSidebarThreadInvolvement,
+  partitionLiveThreadWorkflow,
+} from '../../threads/page/liveThreadWorkflow';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { ThreadSignals } from '../../threads/cross-room/threadSignals';
 import { buildLiveThreadDockRows, MAX_SIDEBAR_THREADS } from './threadNavCategoryUtils';
@@ -119,23 +122,32 @@ const NO_SIGNALS = (): ThreadSignals | undefined => undefined;
 const sectionKeys = (sections: ReturnType<typeof buildLiveThreadDockRows>['sections']) =>
   sections.map(({ id, entries }) => [id, entries.map((entry) => entry.key)]);
 
-const dock = (entries: CrossRoomThreadIndexEntry[], {
-  now = 100,
-  pins = [],
-  signalsOf = NO_SIGNALS,
-}: {
-  now?: number;
-  pins?: string[];
-  signalsOf?: (entry: CrossRoomThreadIndexEntry) => ThreadSignals | undefined;
-} = {}) => buildLiveThreadDockRows(
-  partitionLiveThreadWorkflow(entries, new Map(), undefined, new Set(pins), now, signalsOf).scoped,
-  pins
-);
+const dock = (
+  entries: CrossRoomThreadIndexEntry[],
+  {
+    now = 100,
+    pins = [],
+    signalsOf = NO_SIGNALS,
+  }: {
+    now?: number;
+    pins?: string[];
+    signalsOf?: (entry: CrossRoomThreadIndexEntry) => ThreadSignals | undefined;
+  } = {}
+) =>
+  buildLiveThreadDockRows(
+    partitionLiveThreadWorkflow(entries, new Map(), undefined, new Set(pins), now, signalsOf)
+      .scoped,
+    pins
+  );
 
 describe('Live threads dock order and counts', () => {
   it('keeps pins first in saved order and sorts the others by latest activity in the flat list', () => {
     const oldestPin = makeSectionEntry({ key: 'old-pin', lastActivityTs: 1 });
-    const newestPin = makeSectionEntry({ key: 'new-pin', lastActivityTs: 2, isStreaming: true });
+    const newestPin = makeSectionEntry({
+      key: 'new-pin',
+      lastActivityTs: 2,
+      isStreaming: true,
+    });
     const older = makeSectionEntry({ key: 'older', lastActivityTs: 3 });
     const newer = makeSectionEntry({ key: 'newer', lastActivityTs: 4 });
     const { flat, sections } = dock([older, newestPin, newer, oldestPin], {
@@ -143,7 +155,8 @@ describe('Live threads dock order and counts', () => {
     });
     expect(flat.map(({ key }) => key)).toEqual(['old-pin', 'new-pin', 'newer', 'older']);
     expect(sectionKeys(sections)).toEqual([
-      ['idle', ['old-pin', 'newer', 'older']], ['working', ['new-pin']],
+      ['idle', ['old-pin', 'newer', 'older']],
+      ['working', ['new-pin']],
     ]);
   });
 
@@ -157,7 +170,11 @@ describe('Live threads dock order and counts', () => {
   it('orders Working by when each thread started, whatever its replies do', () => {
     const older = makeSectionEntry({ key: 'older', isStreaming: true, rootTs: 100 });
     const newer = makeSectionEntry({ key: 'newer', isStreaming: true, rootTs: 200 });
-    const unloadedRoot = makeSectionEntry({ key: 'unloaded', isStreaming: true, oldestTs: 150 });
+    const unloadedRoot = makeSectionEntry({
+      key: 'unloaded',
+      isStreaming: true,
+      oldestTs: 150,
+    });
     const working = (entries: CrossRoomThreadIndexEntry[]) =>
       sectionKeys(dock(entries, { now: 1000 }).sections);
 
@@ -183,7 +200,10 @@ describe('Live threads dock order and counts', () => {
 
     expect(
       sectionKeys(
-        dock([news, plain, finished], { now: 1000, signalsOf: (entry) => signals.get(entry.key) as ThreadSignals | undefined }).sections
+        dock([news, plain, finished], {
+          now: 1000,
+          signalsOf: (entry) => signals.get(entry.key) as ThreadSignals | undefined,
+        }).sections
       )
     ).toEqual([['idle', ['finished', 'plain', 'news']]]);
   });
@@ -196,11 +216,13 @@ describe('Live threads dock order and counts', () => {
 
     expect(
       sectionKeys(
-        dock([other, stale], { now: 1000, signalsOf: (entry) => signals.get(entry.key) as ThreadSignals | undefined }).sections
+        dock([other, stale], {
+          now: 1000,
+          signalsOf: (entry) => signals.get(entry.key) as ThreadSignals | undefined,
+        }).sections
       )
     ).toEqual([['idle', ['stale', 'other']]]);
   });
-
 });
 
 describe('shared workflow precedence', () => {
@@ -210,26 +232,19 @@ describe('shared workflow precedence', () => {
       makeSectionEntry({ key: 'streaming', snoozedUntilTs: 1000, isStreaming: true }),
       makeSectionEntry({ key: 'later', snoozedUntilTs: 1000 }),
     ];
-    expect(
-      sectionKeys(dock(entries).sections)
-    ).toEqual([
-      ['working', ['streaming']],
-    ]);
+    expect(sectionKeys(dock(entries).sections)).toEqual([['working', ['streaming']]]);
   });
   it('includes snoozed background work, but approval wins over snooze and streaming', () => {
     const job = makeSectionEntry({ key: 'job', snoozedUntilTs: 1000 });
     const approval = makeSectionEntry({ key: 'approval', isStreaming: true, snoozedUntilTs: 1000 });
     job.threadRecord.status.hasBackgroundJob = true;
     approval.threadRecord.status.hasBackgroundApproval = true;
-    expect(
-      sectionKeys(dock([job, approval]).sections)
-    ).toEqual([
+    expect(sectionKeys(dock([job, approval]).sections)).toEqual([
       ['idle', ['approval']],
       ['working', ['job']],
     ]);
   });
 });
-
 
 describe('the Live threads dock projection', () => {
   it('counts Needs you outside a nested, multi-parent scope before capping either layout', () => {
@@ -238,21 +253,36 @@ describe('the Live threads dock projection', () => {
       ['nested', new Set(['focus'])],
       ['inside', new Set(['nested', 'other'])],
     ]);
-    const candidate = (key: string, roomId: string, lastActivityTs: number, isStreaming = false) =>
-      makeSectionEntry({ key, roomId, lastActivityTs, isStreaming });
-    const inside = [candidate('working', 'inside', 500, true), candidate('idle', 'inside', 100)];
+    const candidate = (
+      key: string,
+      roomId: string,
+      lastActivityTs: number,
+      isStreaming = false
+    ) => makeSectionEntry({ key, roomId, lastActivityTs, isStreaming });
+    const inside = [
+      candidate('working', 'inside', 500, true),
+      candidate('idle', 'inside', 100),
+    ];
     const outside = Array.from({ length: MAX_SIDEBAR_THREADS + 5 }, (_, index) =>
       candidate(`outside-${index}`, 'outside', 900 + index)
     );
     const result = partitionLiveThreadWorkflow(
-      [...inside, ...outside], parents, 'focus', new Set(), now, () => undefined
+      [...inside, ...outside],
+      parents,
+      'focus',
+      new Set(),
+      now,
+      () => undefined
     );
     expect(result.outsideNeedsYou.map(({ key }) => key)).toEqual(outside.map(({ key }) => key));
     const rows = buildLiveThreadDockRows(result.scoped, [], 2);
     expect(rows.totals).toEqual({ idle: 1, working: 1 });
     expect(rows.flat.map(({ key }) => key)).toEqual(['working', 'idle']);
-    expect(rows.sections.map(({ id, entries }) => [id, entries.map(({ key }) => key)])).toEqual([
-      ['idle', ['idle']], ['working', ['working']],
-    ]);
+    expect(rows.sections.map(({ id, entries }) => [id, entries.map(({ key }) => key)])).toEqual(
+      [
+        ['idle', ['idle']],
+        ['working', ['working']],
+      ]
+    );
   });
 });
