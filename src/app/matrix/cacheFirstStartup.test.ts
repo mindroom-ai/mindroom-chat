@@ -1,7 +1,9 @@
 import {
   ClientEvent,
   createClient,
+  EventType,
   MatrixEvent,
+  PushRuleActionName,
   Room,
   SyncState,
   ThreadEvent,
@@ -215,6 +217,7 @@ describe('cached Matrix startup before server discovery', () => {
     );
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('restores cached rooms and thread metadata before versions, then syncs on the same room', async () => {
@@ -284,13 +287,17 @@ describe('cached Matrix startup before server discovery', () => {
     expect(thread.replayEvents).toBeNull();
   });
 
-  it.each([false, true])('yields during cached room replay (stop mid-replay: %s)', async (stop) => {
+  const slicedReplayFixture = () => {
     const ids = ['!first:example.org', '!second:example.org', '!third:example.org'];
     const snapshot = structuredClone(savedSync);
     snapshot.roomsData.join = Object.fromEntries(
       ids.map((id) => [
         id,
-        { ...snapshot.roomsData.join[roomId]!, state: { events: [] }, timeline: { events: [], prev_batch: null } },
+        {
+          ...snapshot.roomsData.join[roomId]!,
+          state: { events: [] },
+          timeline: { events: [], prev_batch: null },
+        },
       ])
     );
     const read = Promise.resolve(snapshot);
@@ -303,6 +310,20 @@ describe('cached Matrix startup before server discovery', () => {
     });
 
     const replayed: string[] = [];
+    f.mx.on(ClientEvent.Room, (room) => {
+      replayed.push(room.roomId);
+      clock += 12;
+    });
+    f.releaseVersions();
+    return { ...f, ids, replayed };
+  };
+
+  it.each([false, true])('yields on timers with no channel (stop mid-replay: %s)', async (stop) => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('scheduler', undefined);
+    vi.stubGlobal('MessageChannel', undefined);
+    const f = slicedReplayFixture();
+    const { ids, replayed } = f;
     const checkpoints: number[] = [];
     const onNextTask = (callback: () => void) =>
       new Promise<void>((resolve) => {
@@ -312,9 +333,7 @@ describe('cached Matrix startup before server discovery', () => {
         }, 0);
       });
     const tasks = [onNextTask(() => checkpoints.push(replayed.length))];
-    f.mx.on(ClientEvent.Room, (room) => {
-      replayed.push(room.roomId);
-      clock += 12;
+    f.mx.on(ClientEvent.Room, () => {
       if (replayed.length < ids.length) {
         tasks.push(
           onNextTask(() => {
@@ -324,13 +343,78 @@ describe('cached Matrix startup before server discovery', () => {
         );
       }
     });
-    f.releaseVersions();
     await f.start();
     await Promise.all(tasks);
 
     expect(checkpoints).toEqual(stop ? [0, 1] : [0, 1, 2]);
     expect(replayed).toEqual(stop ? ids.slice(0, 1) : ids);
     expect(f.syncEvents.some(({ state }) => state === SyncState.Prepared)).toBe(!stop);
+  });
+
+  it('yields to channel tasks, falls back on a stalled port, and honors stop during a yield', async () => {
+    vi.useFakeTimers();
+    const tasks: ReplayChannel[] = [];
+    class ReplayChannel {
+      port1 = { onmessage: vi.fn(), close: vi.fn() };
+      port2 = { postMessage: () => tasks.push(this), close: vi.fn() };
+    }
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('scheduler', undefined);
+    vi.stubGlobal('MessageChannel', ReplayChannel);
+    const f = slicedReplayFixture();
+    const starting = f.start();
+    await settle();
+    expect(f.replayed).toEqual([]);
+    expect(tasks).toHaveLength(1);
+
+    const timers = vi.getTimerCount();
+    tasks[0]!.port1.onmessage();
+    await settle();
+    expect(f.replayed).toEqual(f.ids.slice(0, 1));
+    expect(tasks).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(timers); // One yield timer replaces the canceled one.
+
+    // WebKit may never deliver the posted message. Run only the timer for this yield.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.replayed).toEqual(f.ids.slice(0, 2));
+    expect(tasks).toHaveLength(3);
+    for (const { port1, port2 } of tasks.slice(0, 2)) {
+      expect(port1.close).toHaveBeenCalledOnce();
+      expect(port2.close).toHaveBeenCalledOnce();
+    }
+
+    f.mx.stopClient();
+    tasks[2]!.port1.onmessage();
+    await starting;
+    expect(f.replayed).toEqual(f.ids.slice(0, 2));
+    expect(f.syncEvents.some(({ state }) => state === SyncState.Prepared)).toBe(false);
+  });
+
+  it('computes push actions for cached initial state only when read', async () => {
+    const snapshot = structuredClone(savedSync);
+    snapshot.roomsData.join[roomId]!.state!.events.push({
+      ...event('$name', 1),
+      type: EventType.RoomName,
+      state_key: '',
+      sender: '@bob:example.org',
+      content: { name: 'Cached room' },
+    });
+    const f = fixture(Promise.resolve(snapshot));
+    f.mx.setPushRules({
+      global: {
+        room: [
+          { rule_id: roomId, enabled: true, default: false, actions: [PushRuleActionName.Notify] },
+        ],
+      },
+    });
+    f.releaseVersions();
+    await f.start();
+    const room = f.mx.getRoom(roomId)!;
+    const name = room.currentState.getStateEvents(EventType.RoomName, '')!;
+    expect(name.getPushActions()).toBeNull();
+    expect(f.mx.getPushActionsForEvent(name)).toMatchObject({ notify: true });
+    expect(room.oldState).not.toBe(room.currentState);
+    expect(room.oldState.getStateEvents(EventType.RoomName, '')?.getId()).toBe('$name');
   });
 
   it('does not replay saved rooms or emit Prepared after stopping a pending saved read', async () => {
