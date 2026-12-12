@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -13,10 +13,20 @@ import {
   publishActiveRuns,
   registerAgentAccount,
   seedRoomOverviewState,
+  sendLiveReplyFrame,
   sendRoomMessage,
+  setRoomTyping,
+  threadRelation,
 } from '../helpers/matrix';
 import { blockWebKitServiceWorkers } from '../helpers/webkit';
 import { getThreadSummaryCacheDbName } from '../helpers/storage';
+import {
+  deferred,
+  settlePaint,
+  threadPath,
+  withheldEventPaths,
+  withholdEvents,
+} from '../helpers/threadHistory';
 
 test.use({ ...blockWebKitServiceWorkers, viewport: { width: 1200, height: 760 } });
 test.setTimeout(90_000);
@@ -27,16 +37,6 @@ const boundary = (page: Page) =>
   page
     .locator('[data-thread-count]')
     .getByRole('button', { name: /^(Loading…|Loading\.\.\.|Load Older Messages)$/i });
-const path = (room: string, root: string, target?: string) =>
-  `/home/${encodeURIComponent(room)}${target ? `/${encodeURIComponent(target)}` : ''}?threadId=${encodeURIComponent(root)}`;
-const relation = (root: string) => ({
-  'm.relates_to': {
-    rel_type: 'm.thread',
-    event_id: root,
-    is_falling_back: true,
-    'm.in_reply_to': { event_id: root },
-  },
-});
 const tall = (body: string) => ({
   body,
   format: 'org.matrix.custom.html',
@@ -57,29 +57,22 @@ const seed = async (tailLength: number, withOlder = false) => {
   const human = (content: Record<string, unknown>) => send(reader.accessToken, content);
   const bot = (content: Record<string, unknown>) => send(agent.accessToken, content);
   const root = await bot({ body: 'Placeholder root' });
+  const relation = threadRelation(root);
   const older = withOlder
-    ? await human({ ...tall('Placeholder older reply'), ...relation(root) })
+    ? await human({ ...tall('Placeholder older reply'), ...relation })
     : undefined;
-  const question = await human({ body: 'Placeholder question', ...relation(root) });
-  const progress: string[] = [];
-  for (const body of [
-    'Placeholder progress A',
-    'Placeholder progress B',
-    'Placeholder progress C',
-  ]) {
-    // eslint-disable-next-line no-await-in-loop
-    progress.push(await bot({ body, ...relation(root) }));
-  }
-  const answer = await bot({
-    body: 'Placeholder answer',
-    ...relation(root),
-  });
-  const readerReply = await human({ body: 'Placeholder reader reply', ...relation(root) });
-  const tail: string[] = [];
+  const question = await human({ body: 'Placeholder question', ...relation });
+  const firstProgress = await bot({ body: 'Placeholder progress A', ...relation });
+  const secondProgress = await bot({ body: 'Placeholder progress B', ...relation });
+  await bot({ body: 'Placeholder progress C', ...relation });
+  const answer = await bot({ body: 'Placeholder answer', ...relation });
+  const readerReply = await human({ body: 'Placeholder reader reply', ...relation });
+  let lastTail: string | undefined;
+  /* eslint-disable no-await-in-loop */
   for (let i = 0; i < tailLength; i += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    tail.push(await human({ ...tall(`Placeholder tail ${i}`), ...relation(root) }));
+    lastTail = await human({ ...tall(`Placeholder tail ${i}`), ...relation });
   }
+  /* eslint-enable no-await-in-loop */
   const empty = await human({ body: 'Placeholder empty root' });
   return {
     reader,
@@ -88,10 +81,11 @@ const seed = async (tailLength: number, withOlder = false) => {
     root,
     older,
     question,
-    progress,
+    firstProgress,
+    secondProgress,
     answer,
     readerReply,
-    tail,
+    lastTail,
     empty,
     human,
     bot,
@@ -99,11 +93,7 @@ const seed = async (tailLength: number, withOlder = false) => {
 };
 type Fixture = Awaited<ReturnType<typeof seed>>;
 
-const login = async (
-  page: Page,
-  { reader, room }: Fixture,
-  viewMode: 'threaded' | 'classic' = 'threaded'
-) => {
+const login = async (page: Page, { reader, room }: Fixture, viewMode?: 'threaded' | 'classic') => {
   await loginWithPassword(page, {
     homeserver,
     username: reader.username,
@@ -132,44 +122,23 @@ const teardownSafe =
     try {
       await handle(route);
     } catch (error) {
+      if (page.isClosed()) return;
       if (
-        !page.isClosed() &&
-        !(
-          tearingDown.has(page) &&
-          error instanceof Error &&
-          /Response has been disposed|Target page, context or browser has been closed/.test(
-            error.message
-          )
+        tearingDown.has(page) &&
+        error instanceof Error &&
+        /Response has been disposed|Target page, context or browser has been closed/.test(
+          error.message
         )
       )
-        throw error;
+        return;
+      throw error;
     }
   };
 
-/** Filter just the withheld synthetic events, leaving the root's bundled count intact. */
 const hideOlderEvents = (page: Page, ...ids: (string | undefined)[]) =>
   page.route(
-    /\/_matrix\/client\/.*\/(sync|messages|context|threads)([/?]|$)/,
-    teardownSafe(page, async (route) => {
-      const url = new URL(route.request().url());
-      if (url.pathname.endsWith('/sync')) url.searchParams.set('timeout', '500');
-      const response = await route.fetch({ url: url.href });
-      await route.fulfill({
-        response,
-        json: JSON.parse(
-          JSON.stringify(await response.json(), (_, value) =>
-            Array.isArray(value)
-              ? value.filter((event) => !event?.event_id || !ids.includes(event.event_id as string))
-              : value
-          )
-        ) as unknown,
-      });
-    })
-  );
-
-const settlePaint = (page: Page) =>
-  page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    withheldEventPaths,
+    teardownSafe(page, withholdEvents(new Set(ids.filter((id): id is string => !!id))))
   );
 
 const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
@@ -181,7 +150,7 @@ const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
     if (!inner || !scroll) throw new Error('Missing thread scroller');
     const scroller = scroll;
     const measure = () => {
-      const scrollTop = scroller.getBoundingClientRect().top;
+      const viewportTop = scroller.getBoundingClientRect().top;
       const reader = inner.querySelector(
         `[data-message-id=${JSON.stringify(element.getAttribute('data-message-id'))}]`
       );
@@ -189,8 +158,8 @@ const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
       const folded = !!inner.querySelector('[data-turn-break] button[aria-expanded="false"]');
       return {
         folded,
-        y: reader && reader.getBoundingClientRect().top - scrollTop,
-        answerBottom: answer && answer.getBoundingClientRect().bottom - scrollTop,
+        y: reader && reader.getBoundingClientRect().top - viewportTop,
+        answerBottom: answer && answer.getBoundingClientRect().bottom - viewportTop,
       };
     };
     const before = measure();
@@ -210,11 +179,10 @@ const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
   }, answer);
 
 const readScroll = (
-  page: Page,
-  target?: { eventId: string; offset: number } | { gap: number },
-  rows = '[data-thread-count]'
+  rows: Locator,
+  target?: { eventId: string; offset: number } | { gap: number }
 ) =>
-  page.locator(rows).evaluate((inner, where) => {
+  rows.evaluate((inner, where) => {
     let scroll = inner.parentElement;
     while (scroll && !/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY))
       scroll = scroll.parentElement;
@@ -234,6 +202,9 @@ const readScroll = (
       top: scroll.scrollTop,
     };
   }, target);
+
+const expectAtEdge = (rows: Locator) =>
+  expect.poll(async () => (await readScroll(rows)).gap).toBeLessThanOrEqual(2);
 
 /** Delay delivery of real thread cursor reads, not the IndexedDB operations themselves. */
 const holdThreadCache = async (page: Page, fixture: Fixture) => {
@@ -284,11 +255,9 @@ const holdThreadCache = async (page: Page, fixture: Fixture) => {
     { name: dbName, roomId: room, scope: root, eventId: question, rawEvent: raw }
   );
   await page.addInitScript((scope) => {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
+    const released = new Promise<Event>((resolve) => {
+      window.addEventListener('release-placeholder-cache', resolve, { once: true });
     });
-    window.addEventListener('release-placeholder-cache', release, { once: true });
     const openCursor = IDBIndex.prototype.openCursor;
     const completion = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
     IDBIndex.prototype.openCursor = function (range, direction) {
@@ -318,10 +287,7 @@ for (const source of ['relations', 'cache'] as const) {
   test(`staged ${source}: folding keeps the visible reply stationary @webkit`, async ({ page }) => {
     const f = await seed(source === 'cache' ? 11 : 2, source === 'relations');
     await hideOlderEvents(page, f.question, f.older);
-    let releaseNetwork!: () => void;
-    const heldNetwork = new Promise<void>((resolve) => {
-      releaseNetwork = resolve;
-    });
+    const { promise: heldNetwork, resolve: releaseNetwork } = deferred<void>();
     let held = false;
     await page.route(
       threadRelations(f.root),
@@ -341,7 +307,7 @@ for (const source of ['relations', 'cache'] as const) {
     );
     await login(page, f);
     const releaseCache = source === 'cache' ? await holdThreadCache(page, f) : undefined;
-    await page.goto(path(f.room, f.root));
+    await page.goto(threadPath(f.room, f.root));
     try {
       const reply = row(page, f.readerReply);
       if (source === 'relations') {
@@ -351,23 +317,25 @@ for (const source of ['relations', 'cache'] as const) {
       }
       // Scroll before the staged update. Position the top inside a progress row, so the row
       // core would anchor to goes away; the reader's reply below the fold is already visible.
-      await expect(page.locator('[data-thread-count]')).toBeAttached();
-      await readScroll(page, { gap: 1e9 });
-      await expect(row(page, f.progress[1]!)).toBeAttached();
-      if (source === 'cache') await readScroll(page, { eventId: f.progress[1]!, offset: 15 });
-      if (source === 'relations') {
+      const rows = page.locator('[data-thread-count]');
+      await expect(rows).toBeAttached();
+      await readScroll(rows, { gap: 1e9 });
+      await expect(row(page, f.secondProgress)).toBeAttached();
+      if (source === 'cache') {
+        await readScroll(rows, { eventId: f.secondProgress, offset: 15 });
+      } else {
         const chip = boundary(page);
         await expect(chip).toBeDisabled();
-        expect((await readScroll(page)).top).toBe(0);
+        expect((await readScroll(rows)).top).toBe(0);
         const root = await row(page, f.root).boundingBox();
         const line = await chip.boundingBox();
-        const first = await row(page, f.progress[0]!).boundingBox();
+        const first = await row(page, f.firstProgress).boundingBox();
         expect(line!.y).toBeGreaterThan(root!.y);
         expect(line!.y + line!.height).toBeLessThanOrEqual(first!.y + 1);
       }
       await expect(reply).toBeInViewport({ ratio: 1 });
       await expect(row(page, f.question)).toHaveCount(0);
-      if (source === 'cache') expect((await readScroll(page)).gap).toBeGreaterThan(1500);
+      if (source === 'cache') expect((await readScroll(rows)).gap).toBeGreaterThan(1500);
       const sampler = await sampleFoldFrames(page, f);
       if (releaseCache) await releaseCache();
       else releaseNetwork();
@@ -391,7 +359,7 @@ for (const source of ['relations', 'cache'] as const) {
         expect(Math.abs(y! - before.y!), `reader displacement on RAF ${i}`).toBeLessThanOrEqual(2);
         expect(answerBottom!, `answer overlaps reader on RAF ${i}`).toBeLessThanOrEqual(y! + 1);
       }
-      if (source === 'cache') expect((await readScroll(page)).gap).toBeGreaterThan(1500);
+      if (source === 'cache') expect((await readScroll(rows)).gap).toBeGreaterThan(1500);
       await expect(boundary(page)).toHaveCount(0);
     } finally {
       releaseNetwork();
@@ -405,16 +373,14 @@ for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
     const matchesRelations = threadRelations(f.root);
     if (mode === 'error' || mode === 'targeted') {
       await hideOlderEvents(page, f.question);
+      const response =
+        mode === 'error'
+          ? { status: 403, json: { errcode: 'M_FORBIDDEN', error: 'Placeholder history error' } }
+          : { status: 200, json: { chunk: [] } };
       await page.route(
         matchesRelations,
         teardownSafe(page, async (route) => {
-          await route.fulfill({
-            status: mode === 'error' ? 403 : 200,
-            json:
-              mode === 'error'
-                ? { errcode: 'M_FORBIDDEN', error: 'Placeholder history error' }
-                : { chunk: [] },
-          });
+          await route.fulfill(response);
         })
       );
     }
@@ -433,7 +399,7 @@ for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
     await Promise.all([
       historyResponse,
       page.goto(
-        path(
+        threadPath(
           f.room,
           mode === 'empty' ? f.empty : f.root,
           mode === 'targeted' ? f.readerReply : undefined
@@ -459,36 +425,32 @@ test('live traffic follows the edge, not UI proximity @webkit', async ({ page })
   await publishActiveRuns(homeserver, f.agent, f.room, [f.root]);
   const otherReply = await f.bot({
     body: 'Placeholder neighboring stream',
-    ...relation(f.empty),
+    ...threadRelation(f.empty),
     'io.mindroom.stream_status': 'streaming',
   });
   await login(page, f);
-  await page.goto(path(f.room, f.root));
-  await expect(row(page, f.tail.at(-1)!)).toBeVisible();
-  await expect.poll(async () => (await readScroll(page)).gap).toBeLessThanOrEqual(2);
+  await page.goto(threadPath(f.room, f.root));
+  await expect(row(page, f.lastTail!)).toBeVisible();
+  const rows = page.locator('[data-thread-count]');
+  await expectAtEdge(rows);
   const jump = page.getByRole('button', { name: 'Jump to Latest' });
-  const typing = (value: boolean) =>
-    matrixFetch(
-      homeserver,
-      `/rooms/${encodeURIComponent(f.room)}/typing/${encodeURIComponent(f.agent.userId)}`,
-      {
-        method: 'PUT',
-        accessToken: f.agent.accessToken,
-        body: JSON.stringify({ typing: value, timeout: 30_000 }),
-      }
-    );
   const edit = (id: string, text: string) =>
     f.bot({
       body: `* ${text}`,
       'm.new_content': { msgtype: 'm.text', ...tall(text) },
       'm.relates_to': { rel_type: 'm.replace', event_id: id },
     });
-  let latest = await f.bot({ body: 'Placeholder live row', ...relation(f.root) });
+  let latest = await f.bot({ body: 'Placeholder live row', ...threadRelation(f.root) });
   await expect(row(page, latest)).toBeVisible();
-  for (const gap of [30, 60, 85, 140]) {
-    // eslint-disable-next-line no-await-in-loop
-    await readScroll(page, { gap });
-    const old = latest;
+  const typingStatus = page.getByRole('status').filter({ hasText: 'is typing' });
+  /* eslint-disable no-await-in-loop */
+  for (const [gap, width] of [
+    [30, 1100],
+    [60, 1200],
+    [85, 1100],
+    [140, 1200],
+  ] as const) {
+    await readScroll(rows, { gap });
     // A neighbor's frame must not give this viewport permission to follow an edit or rewrap.
     const frameReceived = page
       .waitForResponse(async (response) => {
@@ -504,119 +466,85 @@ test('live traffic follows the edge, not UI proximity @webkit', async ({ page })
         );
       })
       .then((response) => response.finished());
-    const sendFrame = fetch(
-      `${homeserver}/_matrix/client/unstable/org.matrix.msc2477/rooms/${encodeURIComponent(f.room)}/ephemeral/io.mindroom.live/placeholder-${gap}`,
+    const sendFrame = sendLiveReplyFrame(
+      homeserver,
+      f.room,
+      f.agent.accessToken,
+      `placeholder-${gap}`,
       {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${f.agent.accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          v: 1,
-          reply: otherReply,
-          sid: '1761858000123-0a1b2c3d',
-          seq: gap,
-          snapshot: {
-            md: 'Placeholder frame',
-            reasoning: '',
-            tools: [],
-            status: 'streaming',
-            activity: '',
-          },
-        }),
+        reply: otherReply,
+        sid: '1761858000123-0a1b2c3d',
+        seq: gap,
+        md: 'Placeholder frame',
       }
     );
-    // eslint-disable-next-line no-await-in-loop
     const [frame] = await Promise.all([sendFrame, frameReceived]);
     expect(frame.ok).toBe(true);
-    // eslint-disable-next-line no-await-in-loop
-    await typing(true);
-    // eslint-disable-next-line no-await-in-loop
-    await expect(page.getByRole('status').filter({ hasText: 'is typing' })).toBeVisible();
-    // eslint-disable-next-line no-await-in-loop
+    await setRoomTyping(homeserver, f.room, f.agent, true);
+    await expect(typingStatus).toBeVisible();
     await settlePaint(page);
-    // eslint-disable-next-line no-await-in-loop
-    await edit(old, `Placeholder longer edit ${gap}`);
-    // eslint-disable-next-line no-await-in-loop
-    await expect(row(page, old)).toContainText(`Placeholder longer edit ${gap}`);
-    // eslint-disable-next-line no-await-in-loop
+    await edit(latest, `Placeholder longer edit ${gap}`);
+    await expect(row(page, latest)).toContainText(`Placeholder longer edit ${gap}`);
     await settlePaint(page);
-    // eslint-disable-next-line no-await-in-loop
-    expect((await readScroll(page)).gap).toBeGreaterThanOrEqual(gap - 2);
+    expect((await readScroll(rows)).gap).toBeGreaterThanOrEqual(gap - 2);
     // Leave the edited answer visible: a new agent reply in the same turn would fold the
     // old answer out and physically clamp the bottom, unrelated to follow ownership.
-    // eslint-disable-next-line no-await-in-loop
-    await f.human({ body: `Placeholder next question ${gap}`, ...relation(f.root) });
-    // eslint-disable-next-line no-await-in-loop
-    latest = await f.bot({ body: `Placeholder arrival ${gap}`, ...relation(f.root) });
-    // eslint-disable-next-line no-await-in-loop
-    await typing(false);
-    // eslint-disable-next-line no-await-in-loop
+    await f.human({ body: `Placeholder next question ${gap}`, ...threadRelation(f.root) });
+    latest = await f.bot({ body: `Placeholder arrival ${gap}`, ...threadRelation(f.root) });
+    await setRoomTyping(homeserver, f.room, f.agent, false);
     await expect(row(page, latest)).toBeAttached();
-    // eslint-disable-next-line no-await-in-loop
-    await expect(page.getByRole('status').filter({ hasText: 'is typing' })).toHaveCount(0);
-    // eslint-disable-next-line no-await-in-loop
-    expect((await readScroll(page)).gap).toBeGreaterThanOrEqual(gap - 2);
-    // eslint-disable-next-line no-await-in-loop
-    await page.setViewportSize({ width: gap === 30 || gap === 85 ? 1100 : 1200, height: 760 });
-    // eslint-disable-next-line no-await-in-loop
+    await expect(typingStatus).toHaveCount(0);
+    expect((await readScroll(rows)).gap).toBeGreaterThanOrEqual(gap - 2);
+    await page.setViewportSize({ width, height: 760 });
     await settlePaint(page);
-    // eslint-disable-next-line no-await-in-loop
-    expect((await readScroll(page)).gap).toBeGreaterThanOrEqual(gap - 2);
+    expect((await readScroll(rows)).gap).toBeGreaterThanOrEqual(gap - 2);
   }
+  /* eslint-enable no-await-in-loop */
   await jump.click();
-  await expect.poll(async () => (await readScroll(page)).gap).toBeLessThanOrEqual(2);
+  await expectAtEdge(rows);
   // End the explicit Jump to Latest ownership, then return with an ordinary scroll.
-  await readScroll(page, { gap: 140 });
-  await expect.poll(async () => (await readScroll(page)).gap).toBe(140);
-  const column = await page.locator('[data-thread-count]').evaluate((inner) => {
+  await readScroll(rows, { gap: 140 });
+  await expect.poll(async () => (await readScroll(rows)).gap).toBe(140);
+  const column = await rows.evaluate((inner) => {
     const bounds = inner.getBoundingClientRect();
     return { x: bounds.left + bounds.width / 2, y: window.innerHeight / 2 };
   });
   await page.mouse.move(column.x, column.y);
   await page.mouse.wheel(0, 600);
-  await expect.poll(async () => (await readScroll(page)).gap).toBeLessThanOrEqual(2);
+  await expectAtEdge(rows);
   await settlePaint(page);
   await f.human({
     body: 'Placeholder new question after returning to the edge',
-    ...relation(f.root),
+    ...threadRelation(f.root),
   });
-  const atEdge = await f.bot({ ...tall('Placeholder latest at the edge'), ...relation(f.root) });
+  const atEdge = await f.bot({
+    ...tall('Placeholder latest at the edge'),
+    ...threadRelation(f.root),
+  });
   await expect(row(page, atEdge)).toBeAttached();
-  await expect.poll(async () => (await readScroll(page)).gap).toBeLessThanOrEqual(2);
+  await expectAtEdge(rows);
 });
 
 test('room rows and thread-only activity do not pin a nearby reader @webkit', async ({ page }) => {
   const f = await seed(4);
   await login(page, f, 'classic');
   await page.goto(`/home/${encodeURIComponent(f.room)}`);
-  const rows = '[data-testid="room-virtual-inner"]';
-  const roomRows = page.locator(rows);
-  const viewport = (gap?: number) =>
-    readScroll(page, gap === undefined ? undefined : { gap }, rows);
+  const roomRows = page.locator('[data-testid="room-virtual-inner"]');
   await expect(roomRows.getByText('Placeholder empty root', { exact: true })).toBeInViewport();
-  await expect.poll(async () => (await viewport()).gap).toBeLessThanOrEqual(2);
+  await expectAtEdge(roomRows);
+  /* eslint-disable no-await-in-loop */
   for (const gap of [60, 140]) {
-    // eslint-disable-next-line no-await-in-loop
-    expect((await viewport(gap)).gap).toBe(gap);
-    const reply = `Placeholder thread-only activity ${gap}`;
-    // eslint-disable-next-line no-await-in-loop
-    await f.bot({ body: reply, ...relation(f.empty) });
-    // eslint-disable-next-line no-await-in-loop
-    await expect(roomRows.getByText(reply, { exact: true })).toBeAttached();
-    // eslint-disable-next-line no-await-in-loop
-    await settlePaint(page);
-    // eslint-disable-next-line no-await-in-loop
-    expect((await viewport()).gap).toBeGreaterThanOrEqual(gap - 2);
-    const message = `Placeholder main room arrival ${gap}`;
-    // eslint-disable-next-line no-await-in-loop
-    await f.bot({ body: message });
-    // eslint-disable-next-line no-await-in-loop
-    await expect(roomRows.getByText(message, { exact: true })).toBeAttached();
-    // eslint-disable-next-line no-await-in-loop
-    await settlePaint(page);
-    // eslint-disable-next-line no-await-in-loop
-    expect((await viewport()).gap).toBeGreaterThanOrEqual(gap - 2);
+    expect((await readScroll(roomRows, { gap })).gap).toBe(gap);
+    for (const [arrival, relation] of [
+      ['thread-only activity', threadRelation(f.empty)],
+      ['main room arrival', {}],
+    ] as const) {
+      const body = `Placeholder ${arrival} ${gap}`;
+      await f.bot({ body, ...relation });
+      await expect(roomRows.getByText(body, { exact: true })).toBeAttached();
+      await settlePaint(page);
+      expect((await readScroll(roomRows)).gap).toBeGreaterThanOrEqual(gap - 2);
+    }
   }
+  /* eslint-enable no-await-in-loop */
 });

@@ -237,6 +237,15 @@ export const createPrivateSpace = async (
     },
   });
 
+export const threadRelation = (rootId: string) => ({
+  'm.relates_to': {
+    rel_type: 'm.thread',
+    event_id: rootId,
+    is_falling_back: true,
+    'm.in_reply_to': { event_id: rootId },
+  },
+});
+
 export const sendThreadInRoom = async (
   homeserver: string,
   accessToken: string,
@@ -262,12 +271,7 @@ export const sendThreadInRoom = async (
     {
       msgtype: 'm.text',
       body: options.replyBody,
-      'm.relates_to': {
-        rel_type: 'm.thread',
-        event_id: rootId,
-        is_falling_back: true,
-        'm.in_reply_to': { event_id: rootId },
-      },
+      ...threadRelation(rootId),
     },
     txnPrefix
   );
@@ -353,6 +357,45 @@ export const sendRoomMessage = async (
 
   return body.event_id;
 };
+
+export const setRoomTyping = (
+  homeserver: string,
+  roomId: string,
+  session: MatrixSession,
+  typing: boolean
+) =>
+  matrixFetch(
+    homeserver,
+    `/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(session.userId)}`,
+    {
+      method: 'PUT',
+      accessToken: session.accessToken,
+      body: JSON.stringify({ typing, timeout: 30_000 }),
+    }
+  );
+
+/** Returns the raw response so callers can check whether the frame was accepted. */
+export const sendLiveReplyFrame = (
+  homeserver: string,
+  roomId: string,
+  accessToken: string,
+  txnId: string,
+  { reply, sid, seq, md }: { reply: string; sid: string; seq: number; md: string }
+) =>
+  fetch(
+    `${homeserver}/_matrix/client/unstable/org.matrix.msc2477/rooms/${encodeURIComponent(roomId)}/ephemeral/io.mindroom.live/${txnId}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({
+        v: 1,
+        reply,
+        sid,
+        seq,
+        snapshot: { md, reasoning: '', tools: [], status: 'streaming', activity: '' },
+      }),
+    }
+  );
 
 export const sendMessageEdit = async (
   homeserver: string,

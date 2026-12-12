@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
@@ -5,7 +6,13 @@ import {
   attachBrowserDiagnostics,
   expectNoUnexpectedBrowserDiagnostics,
 } from '../helpers/browserDiagnostics';
-import { createPrivateRoom, loginToMatrix, sendRoomMessage } from '../helpers/matrix';
+import {
+  createPrivateRoom,
+  loginToMatrix,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
+import { deferred, threadPath, withheldEventPaths, withholdEvents } from '../helpers/threadHistory';
 import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
 test.use(blockWebKitServiceWorkers);
@@ -54,7 +61,16 @@ const readViewport = (page: Page, rootOffset?: number): Promise<Viewport> =>
     };
   }, rootOffset);
 
-const openThreadWithHeldHistory = async (page: Page, tallRoot = false) => {
+type Opening = { latestReply: Locator; firstReply: Locator; secondReply: Locator; rootId: string };
+
+const threadRow = (page: Page, eventId: string) =>
+  page.locator(`[data-thread-count] [data-message-id="${eventId}"]`);
+
+const withHeldHistory = async <T>(
+  page: Page,
+  read: (opening: Opening) => Promise<T>,
+  tallRoot = false
+): Promise<T> => {
   const homeserver = getHomeserver();
   const { username, password } = getPrimaryCredentials();
   const session = await loginToMatrix(homeserver, username, password);
@@ -80,40 +96,18 @@ const openThreadWithHeldHistory = async (page: Page, tallRoot = false) => {
       body: `Open chain reply ${index}`,
       format: 'org.matrix.custom.html',
       formatted_body: replyHtml(index),
-      'm.relates_to': {
-        rel_type: 'm.thread',
-        event_id: rootId,
-        is_falling_back: true,
-        'm.in_reply_to': { event_id: rootId },
-      },
+      ...threadRelation(rootId),
     });
     replyIds.push(replyId);
   }
 
   // Keep the opening window independent of whether room sync or prewarm wins the race.
   // Withhold only these synthetic replies on side paths; real relations pages deliver them.
-  const olderReplies = new Set(replyIds.slice(0, -OPENING_REPLY_COUNT));
-  await page.route(
-    /\/_matrix\/client\/.*\/(sync|messages|context|threads)([/?]|$)/,
-    async (route) => {
-      const url = new URL(route.request().url());
-      if (url.pathname.endsWith('/sync')) url.searchParams.set('timeout', '500');
-      const response = await route.fetch({ url: url.href });
-      const json = JSON.parse(
-        JSON.stringify(await response.json(), (_, value) =>
-          Array.isArray(value)
-            ? value.filter((event) => !olderReplies.has(event?.event_id as string))
-            : value
-        )
-      ) as unknown;
-      await route.fulfill({ response, json });
-    }
-  );
+  const openingStart = replyIds.length - OPENING_REPLY_COUNT;
+  const olderReplies = new Set(replyIds.slice(0, openingStart));
+  await page.route(withheldEventPaths, withholdEvents(olderReplies));
 
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: released, resolve: release } = deferred<void>();
   await page.route(
     (url) => decodeURIComponent(url.pathname).endsWith(`/relations/${rootId}`),
     async (route) => {
@@ -126,43 +120,30 @@ const openThreadWithHeldHistory = async (page: Page, tallRoot = false) => {
         return;
       }
       await released;
-      await new Promise((resolve) => {
-        setTimeout(resolve, PAGE_SPACING_MS);
-      });
+      await wait(PAGE_SPACING_MS);
       await route.continue().catch(() => undefined);
     }
   );
-  const whileHeld = async <T>(read: () => Promise<T>): Promise<T> => {
-    try {
-      return await read();
-    } finally {
-      release();
-    }
-  };
   try {
     await loginWithPassword(page, { homeserver, username, password });
-    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-    const row = (eventId: string) =>
-      page.locator(`[data-thread-count] [data-message-id="${eventId}"]`);
-    const latestReply = row(replyIds.at(-1)!);
+    await page.goto(threadPath(roomId, rootId));
+    const latestReply = threadRow(page, replyIds.at(-1)!);
     await expect(latestReply).toBeInViewport({ ratio: 1, timeout: 60_000 });
     await expect
       .poll(async () => (await readViewport(page)).threadCount)
       .toBe(OPENING_REPLY_COUNT + 1);
-    return {
+    return await read({
       latestReply,
-      firstReply: row(replyIds.at(-OPENING_REPLY_COUNT)!),
-      secondReply: row(replyIds.at(1 - OPENING_REPLY_COUNT)!),
-      whileHeld,
+      firstReply: threadRow(page, replyIds[openingStart]!),
+      secondReply: threadRow(page, replyIds[openingStart + 1]!),
       rootId,
-    };
-  } catch (error) {
+    });
+  } finally {
     release();
-    throw error;
   }
 };
 
-const wheelAwayFromLatest = async (page: Page, latestReply: ReturnType<Page['locator']>) => {
+const wheelAwayFromLatest = async (page: Page, latestReply: Locator) => {
   // Use a trusted scroll to cancel the opening pin.
   await latestReply.hover();
   await page.mouse.wheel(0, -1300);
@@ -177,12 +158,16 @@ const wheelAwayFromLatest = async (page: Page, latestReply: ReturnType<Page['loc
     .toBe(true);
 };
 
-const reachRoot = async (page: Page, latestReply: ReturnType<Page['locator']>, offset: number) => {
-  await wheelAwayFromLatest(page, latestReply);
-  // WebKit can cap the wheel movement. Once the gesture released the pin, place the
-  // scroller at the intended root offset without depending on a platform's wheel distance.
+const placeAt = async (page: Page, offset: number) => {
   await readViewport(page, offset);
   await expect.poll(async () => (await readViewport(page)).scrollTop).toBe(offset);
+};
+
+const reachRoot = async (page: Page, latestReply: Locator) => {
+  await wheelAwayFromLatest(page, latestReply);
+  // WebKit can cap the wheel movement. Once the gesture releases the pin, place the scroller
+  // at the root without depending on a platform's wheel distance.
+  await placeAt(page, 0);
 };
 
 const waitForWholeThread = async (page: Page) => {
@@ -228,12 +213,13 @@ const readReply = (row: Locator) =>
     return { top, height, hasSenderLine: !!element.querySelector('[data-message-sender-line]') };
   });
 
-const expectStillAt = async (page: Page, anchor: Awaited<ReturnType<typeof visibleReply>>) => {
-  const row = page.locator(`[data-thread-count] [data-message-id="${anchor.eventId}"]`);
+const readOpeningPair = ({ firstReply, secondReply }: Opening) =>
+  Promise.all([readReply(firstReply), readReply(secondReply)]);
+
+const expectStillAt = async (row: Locator, prevTop: number, tolerance: number) => {
   await expect(row).toBeInViewport();
-  expect(
-    Math.abs((await row.evaluate((element) => element.getBoundingClientRect().top)) - anchor.top)
-  ).toBeLessThanOrEqual(2);
+  const top = await row.evaluate((element) => element.getBoundingClientRect().top);
+  expect(Math.abs(top - prevTop)).toBeLessThanOrEqual(tolerance);
 };
 
 test.describe('thread open chain keeps an unpinned reader in place', { tag: '@webkit' }, () => {
@@ -248,32 +234,30 @@ test.describe('thread open chain keeps an unpinned reader in place', { tag: '@we
     browserName,
   }) => {
     const diagnostics = attachBrowserDiagnostics(page);
-    const { latestReply, firstReply, secondReply, whileHeld } =
-      await openThreadWithHeldHistory(page);
-
-    const [firstBefore, secondBefore] = await whileHeld(async () => {
+    const {
+      opening,
+      before: [firstBefore, secondBefore],
+    } = await withHeldHistory(page, async (opening) => {
+      const { latestReply, firstReply } = opening;
       // Find suspends scroll-driven loading while we reach the now-inline control. Keep it
       // open for the geometry comparison so opening the search bar isn't part of the delta.
       // Desktop Safari advertises macOS even on a Linux runner.
       await page.keyboard.press(browserName === 'webkit' ? 'Meta+f' : 'ControlOrMeta+f');
       await expect(page.getByRole('search', { name: 'Find in conversation' })).toBeVisible();
-      await reachRoot(page, latestReply, 0);
+      await reachRoot(page, latestReply);
       const chip = page.getByRole('button', { name: 'Load Older Messages', exact: true });
       await expect(chip).toBeEnabled();
       await expect(firstReply).toBeInViewport({ ratio: 1 });
-      const replies = await Promise.all([readReply(firstReply), readReply(secondReply)]);
+      const before = await readOpeningPair(opening);
       await chip.click();
       await expect(chip).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Loading...', exact: true })).toBeDisabled();
-      return replies;
+      return { opening, before };
     });
     await waitForWholeThread(page);
 
-    await expect(firstReply).toBeInViewport({ ratio: 1 });
-    const [firstAfter, secondAfter] = await Promise.all([
-      readReply(firstReply),
-      readReply(secondReply),
-    ]);
+    await expect(opening.firstReply).toBeInViewport({ ratio: 1 });
+    const [firstAfter, secondAfter] = await readOpeningPair(opening);
     // The first reply groups with the root before and with its newly loaded predecessor after.
     expect(firstBefore.hasSenderLine).toBe(false);
     expect(firstAfter.hasSenderLine).toBe(false);
@@ -285,43 +269,41 @@ test.describe('thread open chain keeps an unpinned reader in place', { tag: '@we
 
   test('a reader who scrolled up keeps their rows while history lands above', async ({ page }) => {
     const diagnostics = attachBrowserDiagnostics(page);
-    const { latestReply, whileHeld, rootId } = await openThreadWithHeldHistory(page);
-
-    const anchor = await whileHeld(async () => {
+    const anchor = await withHeldHistory(page, async ({ latestReply, rootId }) => {
       await wheelAwayFromLatest(page, latestReply);
       return visibleReply(page, rootId);
     });
     await waitForWholeThread(page);
-    await expectStillAt(page, anchor);
+    await expectStillAt(threadRow(page, anchor.eventId), anchor.top, 2);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'thread-open-chain-wheel');
   });
 
   test('a reader at the root keeps it in place while history lands below it', async ({ page }) => {
     const diagnostics = attachBrowserDiagnostics(page);
-    const { latestReply, whileHeld, rootId } = await openThreadWithHeldHistory(page, true);
-
-    const root = page.locator(`[data-thread-count] [data-message-id="${rootId}"]`);
-    const rootTop = await whileHeld(async () => {
-      // The collapsed preview is shorter than half the viewport, so it would intentionally
-      // be skipped as an anchor. Expand it before placing the reader inside the root.
-      await reachRoot(page, latestReply, 0);
-      await expect(root).toBeInViewport();
-      await root.getByRole('button', { name: 'Show full message' }).click();
-      await expect
-        .poll(async () => {
-          const box = await root.boundingBox();
-          return !!box && box.height > (await readViewport(page)).height / 2;
-        })
-        .toBe(true);
-      await readViewport(page, 20);
-      await expect.poll(async () => (await readViewport(page)).scrollTop).toBe(20);
-      return root.evaluate((row) => row.getBoundingClientRect().top);
-    });
+    const { root, rootTop } = await withHeldHistory(
+      page,
+      async ({ latestReply, rootId }) => {
+        const root = threadRow(page, rootId);
+        // The collapsed preview is shorter than half the viewport, so it would intentionally
+        // be skipped as an anchor. Expand it before placing the reader inside the root.
+        await reachRoot(page, latestReply);
+        await expect(root).toBeInViewport();
+        await root.getByRole('button', { name: 'Show full message' }).click();
+        await expect
+          .poll(async () => {
+            const box = await root.boundingBox();
+            return !!box && box.height > (await readViewport(page)).height / 2;
+          })
+          .toBe(true);
+        await placeAt(page, 20);
+        const rootTop = await root.evaluate((row) => row.getBoundingClientRect().top);
+        return { root, rootTop };
+      },
+      true
+    );
     await waitForWholeThread(page);
 
-    await expect(root).toBeInViewport();
-    const top = await root.evaluate((row) => row.getBoundingClientRect().top);
-    expect(Math.abs(top - rootTop)).toBeLessThanOrEqual(1);
+    await expectStillAt(root, rootTop, 1);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'thread-open-chain-root');
   });
 });
