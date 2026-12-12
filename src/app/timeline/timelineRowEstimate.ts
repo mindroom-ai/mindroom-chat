@@ -83,6 +83,15 @@ const PTR = {
 export const columnWrapCharsForWidth = (w: number | undefined): number =>
   w && w > 0 ? Math.max(COL.minWrap, Math.floor((w - COL.chromePx) / COL.charPx)) : COL.wrap;
 
+export const resolveTimelineLayoutMetrics = (
+  scrollWidth: number | undefined,
+  phone: boolean
+): { coarsePointer: boolean; wrapChars: number } => ({
+  coarsePointer:
+    phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches),
+  wrapChars: columnWrapCharsForWidth(scrollWidth || (phone ? 390 : 960)),
+});
+
 const NO_PREVIEWS: readonly [] = [];
 
 const CODE_BLOCK = /<pre\b[^>]*>([\s\S]*?)<\/pre>/gi;
@@ -170,12 +179,6 @@ const customHtml = (c: unknown): string | undefined => {
   const stripped =
     fb && /<mx-reply\b/i.test(fb) && /<\/mx-reply>/i.test(fb) ? fb.replace(MX_REPLY, '') : fb;
   return stripped && stripped.trim() ? stripped : undefined;
-};
-
-/** Height of custom HTML before folding; undefined when `formatted_body` is absent or empty. */
-export const estimateFormattedBodyPx = (c: unknown, wrap: number = COL.wrap, coarse = false) => {
-  const html = customHtml(c);
-  return html ? estimateRichHtmlPx(html, wrap, coarse) || undefined : undefined;
 };
 
 const hasLongTextTag = (c: ContentRecord) =>
@@ -469,10 +472,6 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   rowEstimates.set(event, entry);
   return entry;
 };
-
-/** A message row's height without an author header; edits and reactions stay at zero. */
-export const estimateMessageRowHeight = (event: MatrixEvent, opts: MessageRowEstimateOptions) =>
-  resolveRowEstimate(event, opts).px;
 
 /** A thread row: body height plus reply quote, non-compact author header, ModelBadge floor, and day divider. */
 export const estimateThreadRowHeight = (

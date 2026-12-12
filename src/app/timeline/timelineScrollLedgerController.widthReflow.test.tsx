@@ -4,11 +4,10 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  hasPendingVirtualizerAnchor,
-  readVirtualizerHoldOffset,
   type WidthReflowControl,
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
+import { hasPendingVirtualizerAnchor, readVirtualizerHoldOffset } from './virtualizerPort';
 import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useFooterBottomPin } from './useFooterBottomPin';

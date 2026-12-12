@@ -1,6 +1,5 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
-import type { Virtualizer } from '@tanstack/react-virtual';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
@@ -267,36 +266,4 @@ export const useThreadTurnFolds = ({
     [folds]
   );
   return { view, toggle, openForEvent };
-};
-
-/**
- * Gives the row that draws a turn's break its estimate again whenever the turn opens or folds, or
- * the row starts or stops drawing one, while the row is not mounted: the size measured before
- * would otherwise last (a long first reply, folded, kept its height off screen). A mounted row
- * measures itself.
- */
-export const useTurnBreakRowMeasurements = (
-  virtualizer: Virtualizer<HTMLDivElement, Element>,
-  events: readonly MatrixEvent[],
-  view: ThreadTurnFoldView,
-  estimate: (index: number) => number,
-  indexOffset = 0
-) => {
-  const estimateRef = useRef(estimate);
-  estimateRef.current = estimate;
-  const previous = useRef<ThreadTurnFoldView['breaks']>(new Map());
-  useLayoutEffect(() => {
-    const before = previous.current;
-    previous.current = view.breaks;
-    if (before.size === 0 && view.breaks.size === 0) return;
-    events.forEach((event, index) => {
-      const id = event.getId();
-      const changed = id && view.breaks.get(id)?.open !== before.get(id)?.open;
-      // A row unmounted in this commit can still be in the cache, detached.
-      if (changed && !virtualizer.elementsCache.get(id)?.isConnected) {
-        const itemIndex = index + indexOffset;
-        virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
-      }
-    });
-  }, [virtualizer, events, view, indexOffset]);
 };
