@@ -22,6 +22,7 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import * as engineContext from '../../event-store/engine/engineContext';
@@ -884,6 +885,28 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   expect(cold.scrollMemory.get('all')).toEqual(position(0));
   expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);
+
+it.each([false, true])('applies a thread receipt without a live thread (parked: %s)', async (parked) => {
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$root', 'Orchard bench'), indexed: true, unread: true, replyTs: 200, replyId: '$reply' },
+  ]);
+  const { mx, roomById, page } = setup();
+  const stop = keepUnthreadedReceiptEvents(mx);
+  try {
+    const view = render(page(false));
+    expect((await screen.findByText('Orchard bench')).dataset.unread).toBe('true');
+    if (parked) view.rerender(page(true));
+    const receipt = new MatrixEvent({
+      type: 'm.receipt',
+      content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+    });
+    act(() => { mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!); });
+    if (parked) view.rerender(page(false));
+    expect(screen.getByText('Orchard bench').dataset.unread).toBe('false');
+  } finally {
+    stop();
+  }
+});
 
 it('refreshes sender labels and capture only in the room whose members loaded', async () => {
   const { mx, page, entry, roomById } = setup(false, '', true);
