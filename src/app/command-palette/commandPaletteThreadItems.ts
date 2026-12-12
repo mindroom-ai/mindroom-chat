@@ -1,11 +1,18 @@
 import type { TFunction } from 'i18next';
 import type { Room } from 'matrix-js-sdk';
+import { useMemo, useSyncExternalStore } from 'react';
 import type { RecentThreadItem } from '../event-store/threads/recentThreads';
 import {
   getRecentThreadFallbackSummary,
   getResolvedRecentThreadRootId,
   resolveRecentThreadSummaryText,
+  truncateRecentThreadSummaryText,
 } from '../event-store/threads/recentThreadSummaryUtils';
+import {
+  getThreadSummaryStateSnapshot,
+  subscribeToThreadSummaryState,
+} from '../event-store/threads/threadSummaryState';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
@@ -56,6 +63,45 @@ type CommandPaletteThreadOptions = {
   selectedThreadId?: string;
   t: TFunction;
 };
+
+/** Read published titles even when their visits are not rendered. The dialog owns this watch. */
+export function useCommandPaletteRecentThreadTitles(items: Executable<CommandPaletteThreadItem>[]) {
+  const sessionId = useActiveSession()?.sessionId;
+  const { subscribe, getSnapshot } = useMemo(() => {
+    const visits = sessionId
+      ? items.flatMap((item, index) =>
+          item.isFallbackSummary && item.recentVisitRank !== undefined ? [{ item, index }] : []
+        )
+      : [];
+    const roomIds = [...new Set(visits.map(({ item }) => item.roomId))];
+    let snapshot = items;
+    return {
+      subscribe: (listener: () => void) => {
+        const stops = roomIds.map((roomId) =>
+          subscribeToThreadSummaryState(sessionId, roomId, listener)
+        );
+        return () => stops.forEach((stop) => stop());
+      },
+      getSnapshot: () => {
+        let next = snapshot;
+        for (const { item, index } of visits) {
+          const info = getThreadSummaryStateSnapshot(sessionId, item.roomId).get(item.threadId);
+          const title = info?.summaryText;
+          const summaryText = title
+            ? revealDirectionControls(truncateRecentThreadSummaryText(title))
+            : item.summaryText;
+          if (snapshot[index]?.summaryText === summaryText) continue;
+          // Leave ranking and the search index alone when an unrelated title changes.
+          if (next === snapshot) next = [...snapshot];
+          next[index] = title ? { ...item, summaryText, isFallbackSummary: false } : item;
+        }
+        snapshot = next;
+        return snapshot;
+      },
+    };
+  }, [items, sessionId]);
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
 
 /** History is independent of the index and may include threads not loaded on this device. */
 export function buildCommandPaletteThreadItems({

@@ -35,7 +35,10 @@ import { getCanonicalAliasOrRoomId, getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberAvatarMxc } from '../matrix/room';
 import { crossRoomThreadIndexAtom } from '../threads/cross-room/crossRoomThreadIndex';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
-import { buildCommandPaletteThreadItems } from './commandPaletteThreadItems';
+import {
+  buildCommandPaletteThreadItems,
+  useCommandPaletteRecentThreadTitles,
+} from './commandPaletteThreadItems';
 import { getRecentRoomsAtom } from '../navigation/recentRooms';
 import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
@@ -221,7 +224,7 @@ export const useCommandPaletteSource = ({
     t,
   ]);
 
-  const threads = useMemo(
+  const threadItems = useMemo(
     () =>
       buildCommandPaletteThreadItems({
         index: threadIndex.entries,
@@ -255,6 +258,8 @@ export const useCommandPaletteSource = ({
       threadIndex.entries,
     ]
   );
+
+  const threads = useCommandPaletteRecentThreadTitles(threadItems);
 
   const currentThreadId = currentRoom ? selectedThreadId : undefined;
   // The thread tag hooks and the agent call hooks need a room; without one open, no thread action

@@ -8,9 +8,11 @@ import { ShortcutKeys } from '../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
 import { useRelativeTime } from '../i18n/useRelativeTime';
-import type { Room } from 'matrix-js-sdk';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { useRecentThreadViewModel } from '../event-store/threads/recentThreadViewModel';
+import {
+  ensureThreadSummaryStateLoaded,
+  isThreadSummaryStateLoaded,
+} from '../event-store/threads/threadSummaryState';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useInitializeShownThread } from '../threads/useInitializeShownThread';
 import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
@@ -321,16 +323,16 @@ function ActionRowEnd({ item }: { item: CommandPaletteActionItem }) {
 
 const NO_MARKS: CommandPaletteMarks = {};
 
-/** Like the old history rows, only a shown fallback warms the thread and reads its title. */
-function RecentThreadTitle({ room, item }: { room: Room; item: CommandPaletteThreadItem }) {
-  const model = useRecentThreadViewModel(room, item.threadId, 0);
-  const shown = useInitializeShownThread(room.roomId, model.id.threadRootId);
-  return <span ref={shown}>{model.summaryText}</span>;
-}
-
-function HistoryThreadTitle({ item }: { item: CommandPaletteThreadItem }) {
-  const room = useMatrixClient().getRoom(item.roomId);
-  return room ? <RecentThreadTitle room={room} item={item} /> : item.summaryText;
+/** Only a rendered fallback hydrates titles or warms its thread. */
+function ShownThreadTitle({ item, title }: { item: CommandPaletteThreadItem; title: ReactNode }) {
+  const { roomId, threadId } = item;
+  const sessionId = useActiveSession()?.sessionId;
+  const shown = useInitializeShownThread(roomId, threadId);
+  useEffect(() => {
+    if (sessionId && !isThreadSummaryStateLoaded(sessionId, roomId))
+      void ensureThreadSummaryStateLoaded(sessionId, roomId);
+  }, [roomId, sessionId]);
+  return <span ref={shown}>{title}</span>;
 }
 
 function ItemText({
@@ -353,6 +355,7 @@ function ItemText({
     );
   }
   const description = getItemDescription(item, t);
+  const title = markField(getItemTitle(item, t), getTitleField(item, marks));
   return (
     <span className={css.RowText}>
       <span className={css.RowHeading}>
@@ -365,9 +368,9 @@ function ItemText({
           {item.kind === 'thread' &&
           item.isFallbackSummary &&
           item.recentVisitRank !== undefined ? (
-            <HistoryThreadTitle item={item} />
+            <ShownThreadTitle item={item} title={title} />
           ) : (
-            markField(getItemTitle(item, t), getTitleField(item, marks))
+            title
           )}
         </span>
         {item.kind === 'action' && item.tag && <span className={css.Tag}>{item.tag}</span>}
