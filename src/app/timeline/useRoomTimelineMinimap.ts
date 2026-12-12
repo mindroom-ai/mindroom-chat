@@ -4,10 +4,12 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useTimelineMinimapInView } from './TimelineMinimap';
 import { TimelineMinimapItem, deriveTimelineMinimapItems } from './timelineMinimapViewModel';
+import type { AttachmentSendRows } from './attachmentSendRows';
 import type { OpenRoomEventHandler } from './roomEventOpenController';
 
 type RoomTimelineMinimapOptions = {
   threadEvents: readonly MatrixEvent[];
+  attachmentSends: AttachmentSendRows;
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
   handleOpenEvent: OpenRoomEventHandler;
@@ -15,6 +17,7 @@ type RoomTimelineMinimapOptions = {
 
 export const useRoomTimelineMinimap = ({
   threadEvents,
+  attachmentSends,
   scrollRef,
   contentRef,
   handleOpenEvent,
@@ -39,8 +42,8 @@ export const useRoomTimelineMinimap = ({
   const trustVersion = useAgentTrustVersion();
   const minimapItems = useMemo(() => {
     void trustVersion;
-    return minimapEnabled ? deriveTimelineMinimapItems(threadEvents, t) : [];
-  }, [minimapEnabled, threadEvents, t, trustVersion]);
+    return minimapEnabled ? deriveTimelineMinimapItems(threadEvents, t, attachmentSends) : [];
+  }, [minimapEnabled, threadEvents, t, trustVersion, attachmentSends]);
   useTimelineMinimapInView(scrollRef, contentRef, minimapItems, minimapStripMap, minimapEnabled);
   const handleMinimapSelect = useCallback(
     (item: TimelineMinimapItem) => {

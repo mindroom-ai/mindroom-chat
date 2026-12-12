@@ -220,6 +220,35 @@ test('media-only sends are one reply in an existing thread, with the member deep
   });
 });
 
+test('the thread minimap scrubs to one stop for a complete attachment send', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 640 });
+  const world = await setup(page, 'minimap', 'compact', true);
+  const thread = footerOf(page, 'thread');
+  const caption = 'Review the survey packet';
+  await sendFiles(page, thread, [textFile('survey.txt'), textFile('findings.txt')], caption);
+  const first = await eventByBody(world, 'survey.txt');
+  const captionEvent = await eventByBody(world, caption);
+  const anchor = rowOf(page, first.event_id);
+  await expect(anchor.getByText(caption, { exact: true })).toBeVisible();
+  await send(thread, 'The survey is ready for discussion');
+
+  const rail = page.getByTestId('timeline-minimap').getByRole('slider');
+  // Root, existing reply, grouped send, later reply.
+  await expect(rail).toHaveAttribute('aria-valuemax', '3');
+  const box = (await rail.boundingBox())!;
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + box.height - 1);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x, box.y + (2 / 3) * box.height);
+    await expect(rail).toHaveAttribute('aria-valuetext', caption);
+    await expect(anchor.getByText(caption, { exact: true })).toBeInViewport();
+    await expect(rowOf(page, captionEvent.event_id)).toHaveCount(0);
+  } finally {
+    await page.mouse.up();
+  }
+});
+
 test('Classic keeps grouped caption editing and falls back to separate rows after a file is redacted', async ({
   page,
 }) => {

@@ -1362,6 +1362,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [handleOpenEvent, anchorByTail, scrollRef]);
   const minimap = useRoomTimelineMinimap({
     threadEvents,
+    attachmentSends,
     scrollRef,
     contentRef,
     handleOpenEvent: openMinimapEvent,
