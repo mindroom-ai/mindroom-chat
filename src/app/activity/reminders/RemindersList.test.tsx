@@ -67,19 +67,31 @@ it('filters by status and pages with opaque cursors without repeating a reminder
   ]);
 });
 
-it('marks pending reminders overdue as time passes without refetching', async () => {
-  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+it('refreshes the open Pending list, showing overdue reminders until they are delivered', async () => {
+  vi.useFakeTimers();
   vi.setSystemTime(new Date(reminder.due_at).getTime() - 30_000);
   const { send, mount } = setup();
-  send.mockResolvedValueOnce(Response.json({ items: [reminder], next_cursor: null }));
+  send
+    .mockResolvedValueOnce(Response.json({ items: [reminder], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [reminder], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }));
   mount();
-  await screen.findByText('Follow up');
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(screen.getByText('Follow up')).toBeTruthy();
   expect(screen.queryByText('Overdue')).toBeNull();
-  act(() => {
-    vi.advanceTimersByTime(60_000);
-  });
-  expect(screen.getByText('Overdue')).toBeTruthy();
   expect(send).toHaveBeenCalledOnce();
+
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByText('Overdue')).toBeTruthy();
+  expect(send).toHaveBeenCalledTimes(2);
+
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByText('No pending reminders.')).toBeTruthy();
+  expect(screen.queryByText('Follow up')).toBeNull();
+  expect(send).toHaveBeenCalledTimes(3);
+
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect(send).toHaveBeenCalledTimes(3);
 });
 
 it('waits for reconnect before showing an empty result for an uncached filter', async () => {

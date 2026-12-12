@@ -134,6 +134,11 @@ export function useRemindersList(transport: MindroomTransport | undefined, statu
       retry: false,
       // The Activity badge and Pending view share the first fetch.
       staleTime: 30_000,
+      refetchInterval: ({ state }) => {
+        if (status !== 'pending' || isClientClosed(mx)) return false;
+        const hasPending = state.data?.pages.some((page) => page.items.length > 0) ?? false;
+        return hasPending ? 60_000 : false;
+      },
     },
     client
   );
@@ -170,11 +175,12 @@ function useReminderMutation<T, V>(
         route
           ? duringClient(mx, client, (signal) => operation(route, input, signal))
           : Promise.reject(new ReminderApiError('unavailable')),
-      onSettled: async () => {
+      onSettled: () => {
         if (!route || isClientClosed(mx)) return;
         const filters = { queryKey: [...key, 'list'] };
-        await client.cancelQueries(filters);
-        await client.invalidateQueries(filters);
+        void client.cancelQueries(filters).then(() => {
+          if (!isClientClosed(mx)) void client.invalidateQueries(filters);
+        });
       },
     },
     client

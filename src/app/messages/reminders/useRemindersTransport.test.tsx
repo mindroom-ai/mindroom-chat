@@ -22,7 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function fixture(urls: string[]) {
+function fixture(urls: string[], discovered = false) {
   const { mx } = makeUiRoom();
   const client = new QueryClient();
   const map = new Map<string, MindroomTransport>();
@@ -30,7 +30,7 @@ function fixture(urls: string[]) {
     urls,
     pending: false,
     unavailable: false,
-    discovered: false,
+    discovered,
   });
   vi.mocked(useRoomMindroomServerMap).mockReturnValue(map);
   const render = () =>
@@ -50,10 +50,18 @@ function fixture(urls: string[]) {
 }
 
 it('uses the configured direct backend when no hybrid matches, even in a human-only room', () => {
-  const origin = 'https://backend.example.org';
+  const origin = 'https://preferred.example.org';
   const { mx, render, add } = fixture([origin, 'https://other.example.org']);
   add('!a:x', 'https://other.example.org');
   expect(render().result.current).toBe(directMindroomTransport(mx, origin));
+});
+
+it.each([
+  ['https://a.example.org', 'https://z.example.org'],
+  ['https://z.example.org', 'https://a.example.org'],
+])('chooses the same discovered backend from %s and %s', (first, second) => {
+  const { mx, render } = fixture([first, second], true);
+  expect(render().result.current).toBe(directMindroomTransport(mx, 'https://a.example.org'));
 });
 
 it('prefers the matching hybrid route with the lexically first room id', () => {

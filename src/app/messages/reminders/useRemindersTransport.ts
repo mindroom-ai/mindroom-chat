@@ -10,9 +10,9 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 export function useRemindersTransport() {
   const mx = useMatrixClient();
   const enabled = !!useContext(QueryClientContext) && !isClientClosed(mx);
-  const { urls } = useComputerApiUrls();
+  const { urls, discovered } = useComputerApiUrls();
   const map = useRoomMindroomServerMap(mx, enabled);
-  const origin = urls[0];
+  const origin = discovered ? [...urls].sort()[0] : urls[0];
   return useMemo(() => {
     if (!enabled) return undefined;
     const matrixRoutes = [...map.keys()].sort().flatMap((id) => {

@@ -9,6 +9,7 @@ import { makeUiRoom } from '../../ui-actions/testUtils';
 import { matrixRoute, reminder } from './__tests__/fixtures';
 import { formatDateTimeLocalValue, formatReminderTime } from './reminderPresets';
 import { RemindMeDialog } from './RemindMeDialog';
+import { useRemindersList } from './useReminders';
 
 const now = new Date('2026-12-12T20:00:05Z');
 let removeOverlayFocus: () => void;
@@ -27,10 +28,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function setup(mode: 'create' | 'edit' = 'create', original = reminder) {
+function setup(mode: 'create' | 'edit' = 'create', original = reminder, withPendingList = false) {
   const { mx } = makeUiRoom();
   const { route, send } = matrixRoute();
+  if (withPendingList) {
+    send.mockResolvedValueOnce(Response.json({ items: [original], next_cursor: null }));
+  }
   function Fixture() {
+    useRemindersList(withPendingList ? route : undefined, 'pending');
     const [opener, setOpener] = useState<HTMLElement>();
     return (
       <div id="root">
@@ -120,6 +125,22 @@ it('disables no-op edits and clears a note on an overdue reminder without sendin
     '/api/reminders/rem-1',
     expect.objectContaining({ method: 'PATCH', body: '{"note":null}' })
   );
+});
+
+it('confirms an edit and lets the dialog close while the follow-up list fetch is pending', async () => {
+  const { send } = setup('edit', reminder, true);
+  send
+    .mockResolvedValueOnce(Response.json({ ...reminder, note: null }))
+    .mockReturnValueOnce(new Promise<Response>(() => undefined));
+  fireEvent.change(note(), { target: { value: '' } });
+  fireEvent.click(save());
+
+  await screen.findByText('Reminder updated.');
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'PATCH', 'GET']);
+  const close = screen.getByRole('button', { name: 'Close' });
+  expect(close.getAttribute('aria-disabled')).not.toBe('true');
+  fireEvent.click(close);
+  expect(screen.queryByRole('dialog', { name: 'Edit reminder' })).toBeNull();
 });
 
 it('preserves existing line breaks when editing a multiline note', async () => {
