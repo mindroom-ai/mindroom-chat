@@ -2,6 +2,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import {
+  ClientEvent,
   createClient,
   Direction,
   EventStatus,
@@ -21,6 +22,7 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import * as engineContext from '../../event-store/engine/engineContext';
 import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/engine/syncEngine';
@@ -60,9 +62,11 @@ import {
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
+  crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import { useCrossRoomThreadIndex } from '../cross-room/useCrossRoomThreadIndex';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
@@ -1471,29 +1475,110 @@ it('restores the saved position on a fresh client whose background listing has f
   expect(frames[0]).toBe('restoring');
 });
 
-it('persists a visible standalone root without giving single-room restore a fake thread', async () => {
-  const { page, roomById, reportViewport } = setup();
-  const live = liveBench(roomById.get(ORCHARD)!);
-  render(page(false, [live]));
-  await screen.findByText('Orchard bench');
-  await waitFor(async () => {
-    const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
-    expect(facts.get(ORCHARD)?.[0]?.id).toBe('$bench');
+it.each(['plain', 'in the shared index'])(
+  'retains a standalone (%s) across a complete listing without restoring a fake thread',
+  async (kind) => {
+    const warm = setup();
+    const room = warm.roomById.get(ORCHARD)!;
+    let live = liveBench(room);
+    if (kind === 'in the shared index') {
+      const { unmount } = renderHook(useCrossRoomThreadIndex, { wrapper: controllerWrapper(warm) });
+      const tag = new MatrixEvent({
+        room_id: ORCHARD,
+        event_id: '$tag',
+        sender: ME,
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        state_key: JSON.stringify(['$bench', 'orchard']),
+        content: { set_by: ME, set_at: new Date().toISOString() },
+      });
+      act(() => {
+        room.currentState.setStateEvents([tag]);
+        warm.mx.emit(RoomStateEvent.Events, tag, room.currentState, null);
+      });
+      await waitFor(() => expect(warm.store.get(crossRoomThreadIndexAtom).entries.has(live.key)).toBe(true));
+      live = warm.store.get(crossRoomThreadIndexAtom).entries.get(live.key)!;
+      warm.index(live);
+      unmount();
+    }
+    expect(room.getThread('$bench')).toBeFalsy();
+    const view = render(warm.page(false, [live]));
+    await screen.findByText('Orchard bench');
+    await waitFor(async () => expect((await savedRow())?.id).toBe('$bench'));
+    expect.soft((await savedRow())?.indexed).toBe(false);
+    act(() => warm.reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] }));
+    await waitFor(async () => {
+      expect(await loadCachedRoomEvent(SESSION, ORCHARD, '$bench')).toBeDefined();
+    });
+    view.unmount();
+
+    const cold = setup();
+    const coldRoom = cold.roomById.get(ORCHARD)!;
+    const previous = Thread.hasServerSideListSupport;
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    try {
+      const list = new EventTimelineSet(coldRoom);
+      list.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+      coldRoom.threadsTimelineSets.push(list);
+      vi.spyOn(coldRoom, 'fetchRoomThreads').mockResolvedValue(undefined);
+      await loadRoomThreads(coldRoom);
+      expect(roomThreadListIsListed(coldRoom)).toBe(true);
+      render(cold.page(false));
+      await screen.findByRole('status');
+      await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('restoring'));
+      expect.soft(screen.getByRole('status').textContent).toBe('Orchard bench');
+      expect(coldRoom.getThread('$bench')).toBeFalsy();
+      const roots = await loadCachedThreadRootsForRoom(SESSION, ORCHARD);
+      restoreCachedRoomThreads(
+        coldRoom,
+        roots.map(({ rootEvent }) => ({ rootEvent: new MatrixEvent(rootEvent) }))
+      );
+      expect(coldRoom.getThreads()).toEqual([]);
+    } finally {
+      Thread.hasServerSideListSupport = previous;
+    }
+  }
+);
+
+it('uses a newer synced edit for a detached standalone card and search', async () => {
+  const { mx, page, roomById, entry } = setup(false, 'Harvest the plums');
+  const room = roomById.get(ORCHARD)!;
+  const event = root();
+  const edit = (id: string, ts: number, body: string) => new MatrixEvent({
+    ...event.event,
+    event_id: id,
+    origin_server_ts: ts,
+    content: {
+      msgtype: 'm.text',
+      body: `* ${body}`,
+      'm.new_content': { msgtype: 'm.text', body },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+    },
   });
-  act(() => reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] }));
-  await waitFor(async () => {
-    expect(
-      (await loadCachedEventsAcrossRoomScopes(SESSION, ORCHARD, ['$bench'])).has('$bench')
-    ).toBe(true);
-  });
-  const coldRoom = setup().roomById.get(ORCHARD)!;
-  const roots = await loadCachedThreadRootsForRoom(SESSION, ORCHARD);
-  restoreCachedRoomThreads(
-    coldRoom,
-    roots.map(({ rootEvent }) => ({ rootEvent: new MatrixEvent(rootEvent) }))
-  );
-  expect(coldRoom.getThreads()).toEqual([]);
-  expect(await loadCachedRoomEvent(SESSION, ORCHARD, '$bench')).toBeDefined();
+  const older = edit('$old-edit', 200, 'Move the lavender');
+  event.setUnsigned({ 'm.relations': { 'm.replace': older.event } });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event]);
+  await save(ORCHARD, 'Plant the lavender');
+  await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const stop = keepSyncedEdits(mx);
+  try {
+    render(page(false));
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status.dataset.localRoots).toBe('1'));
+    const preview = () => entry(ORCHARD)?.threadRecord.presentation.rootPreviewText;
+    expect(preview()).toBe('Move the lavender');
+    expect(status.dataset.count).toBe('0');
+    const newer = edit('$new-edit', 300, 'Harvest the plums');
+    await act(async () => {
+      await room.addLiveEvents([newer], { addToState: false });
+      mx.emit(ClientEvent.Event, newer);
+    });
+    expect.soft(preview()).toBe('Harvest the plums');
+    expect(status.dataset.count).toBe('1');
+    expect(room.findEventById('$root')).toBeFalsy();
+    expect(room.getThread('$root')).toBeFalsy();
+  } finally {
+    stop();
+  }
 });
 
 it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfiltered'] as const)(
