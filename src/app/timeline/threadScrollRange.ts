@@ -115,7 +115,8 @@ export const createThreadScrollProjector = () => {
       distance = next.distance;
       // Visible index changes use the exact projection. Same-index scrolls need a new
       // extraction only when the added buffer crosses a screen (or returns to base).
-      const nextBucket = Math.sign(distance) * Math.ceil(projectionGrowth(height, distance) / height);
+      const nextBucket =
+        Math.sign(distance) * Math.ceil(projectionGrowth(height, distance) / height);
       const changed = bucket !== nextBucket;
       bucket = nextBucket;
       return changed;

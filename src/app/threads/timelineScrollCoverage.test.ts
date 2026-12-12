@@ -4,7 +4,11 @@ import { act, create } from 'react-test-renderer';
 import { Virtualizer, type VirtualizerOptions } from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
 import { useTimelineScrollLedgerController } from '../timeline/timelineScrollLedgerController';
-import { createThreadScrollProjector, firstThreadWindowEventIndex } from '../timeline/threadScrollRange';
+import {
+  createThreadScrollProjector,
+  firstThreadWindowEventIndex,
+  threadScrollRange,
+} from '../timeline/threadScrollRange';
 
 vi.mock('@tanstack/react-virtual', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-virtual')>();
@@ -149,6 +153,12 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         // projected range, without moving the first event used by the paginator.
         const baseWindow = instance!.getVirtualItems().map((item) => item.index);
         const firstEvent = firstThreadWindowEventIndex(instance!, 0);
+        const range = { ...instance!.range!, count: sizes.length, overscan: 10, lanes: 1 };
+        const forward = threadScrollRange(range, instance!, false, 100_000);
+        const backward = threadScrollRange(range, instance!, false, -100_000);
+        // At most 7H ahead and exactly 1H behind for reversal, even at extreme velocity.
+        expect([forward[0], forward.at(-1)]).toEqual([54, 103]);
+        expect([backward[0], backward.at(-1)]).toEqual([18, 67]);
         let now = 100;
         const clock = vi.spyOn(window.performance, 'now').mockImplementation(() => now);
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

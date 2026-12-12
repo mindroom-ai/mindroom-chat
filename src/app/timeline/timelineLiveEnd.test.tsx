@@ -342,7 +342,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
 });
 
 describe('useHeldRowsLayout', () => {
-  it.each([false, true])('holds the sizer and spacer across row reports (scrolls: %s)', (scrolls) => {
+  it('updates and clears spacer across consecutive deferred commits without getTotalSize', () => {
     stubPadding('0px', '40px');
     const content = makeBox(0, 540);
     const inner = {
@@ -433,9 +433,7 @@ describe('useHeldRowsLayout', () => {
     windowItems = [...measurementsCache, makeVirtualItem(3, 680)];
     onCommitRef.current = (commitIndex) => {
       if (commitIndex === 0) {
-        // A second report arrives before the first deferred render settles. A reader who
-        // scrolled to the newly admitted rows needs them without changing the held sizer.
-        windowMoved = scrolls;
+        // Second consecutive ResizeObserver pass arrives before the first deferred render settles.
         measurementsCache = [
           makeVirtualItem(0, 100),
           makeVirtualItem(1, 200),
@@ -443,6 +441,9 @@ describe('useHeldRowsLayout', () => {
         ];
         windowItems = [...measurementsCache, makeVirtualItem(3, 720)];
       } else if (commitIndex === 1) {
+        // Scroll into the new window while the same row-report hold still owns the sizer.
+        windowMoved = true;
+      } else if (commitIndex === 2) {
         rowMove = false;
         inRowReport = false;
         totalSize = 620;
@@ -465,7 +466,14 @@ describe('useHeldRowsLayout', () => {
         listHeight: 500,
         listHeightHeld: true,
         heldEndSpacer: 120,
-        keys: scrolls ? [0, 1, 2, 3] : [0, 1, 2],
+        keys: [0, 1, 2],
+        totalSizeCalls: 0,
+      },
+      {
+        listHeight: 500,
+        listHeightHeld: true,
+        heldEndSpacer: 120,
+        keys: [0, 1, 2, 3],
         totalSizeCalls: 0,
       },
       {

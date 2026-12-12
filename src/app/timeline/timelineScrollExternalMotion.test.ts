@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import { Virtualizer, elementScroll, observeElementOffset } from '@tanstack/react-virtual';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { appendMeasuredRow, scrollGeometry, visualTopOf } from './test-utils/virtualizerScrollFixture';
+import {
+  appendMeasuredRow,
+  scrollGeometry,
+  visualTopOf,
+} from './test-utils/virtualizerScrollFixture';
 import { readVirtualizerHoldOffset } from './timelineScrollLedgerController';
 
 let dispose: (() => void) | undefined;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+  });
 });
 
 afterEach(() => {
@@ -71,7 +77,9 @@ it('samples raw movement after stationary contact and through released-contact m
   vi.advanceTimersByTime(150);
   expect(v.isScrolling).toBe(false);
   expect(onExternalScroll.mock.calls.map(([offset, moving]) => [offset, moving])).toEqual([
-    [775, true], [550, true], [550, false],
+    [775, true],
+    [550, true],
+    [550, false],
   ]);
   expect(native).toHaveBeenCalledTimes(1);
   expect(writes()).toEqual([]);
@@ -90,10 +98,10 @@ it.each(['idle', 'explicit scroll', 'new view'] as const)(
   (release) => {
     const { element, v, move, writes, scrollTo, onExternalScroll } = mount();
     v.measureElement(appendMeasuredRow(element, 0, 100)); // Real size equals the estimate.
-    move(900);
+    move(1100);
     v.resizeItem(0, 120);
-    expect(writes()).toEqual([920]);
-    move(920); // Own write, not external motion.
+    expect(writes()).toEqual([1120]);
+    move(1120); // Own write, not external motion.
     expect(onExternalScroll).toHaveBeenCalledTimes(1);
     scrollTo.mockClear();
 
@@ -112,7 +120,9 @@ it.each(['idle', 'explicit scroll', 'new view'] as const)(
       expect(writes()).toEqual([880, 1200]);
       const movementCalls = onExternalScroll.mock.calls.filter(([, moving]) => moving).length;
       move(960); // A travelling frame of the explicit command isn't external motion.
-      expect(onExternalScroll.mock.calls.filter(([, moving]) => moving)).toHaveLength(movementCalls);
+      expect(onExternalScroll.mock.calls.filter(([, moving]) => moving)).toHaveLength(
+        movementCalls
+      );
     } else {
       v.setOptions({ ...v.options, externalScrollKey: 'second' });
       v._willUpdate();
@@ -125,11 +135,14 @@ it.each(['idle', 'explicit scroll', 'new view'] as const)(
 
 it('defers only native row observation, skipping replacements and detached rows and canceling on cleanup', () => {
   const observe = vi.fn();
-  vi.stubGlobal('ResizeObserver', class {
-    observe = observe;
-    unobserve = vi.fn();
-    disconnect = vi.fn();
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
   const { v, element } = mount(() => true);
   const detached = appendMeasuredRow(element, 14, 140);
   const replaced = appendMeasuredRow(element, 15, 150);

@@ -230,17 +230,17 @@ export const useTimelineScrollLedgerController = ({
   const leavePass = useCallback(() => {
     const tx = rowReportRef.current;
     tx.activePass -= 1;
-    if (tx.activePass !== 0 || !tx.held || tx.releaseTimer !== null) return;
+    if (tx.activePass !== 0 || (!tx.held && !tx.windowMoved) || tx.releaseTimer !== null) return;
     // The browser runs microtasks within ResizeObserver delivery. Resize the
     // sizer only in a new task, after those notifications have all finished.
     tx.releaseTimer = setTimeout(() => {
       tx.releaseTimer = null;
-      if (tx.activePass === 0 && tx.held) {
-        tx.held = false;
-        tx.windowMoved = false;
-        tx.measureScrolledRows = false;
-        requestCommit();
-      }
+      if (tx.activePass !== 0) return;
+      const wasHeld = tx.held;
+      tx.held = false;
+      tx.windowMoved = false;
+      tx.measureScrolledRows = false;
+      if (wasHeld) requestCommit();
     }, 0);
   }, [requestCommit]);
   useEffect(() => {
@@ -327,7 +327,8 @@ export const useTimelineScrollLedgerController = ({
             }
           }
         }
-        const threadGeometryChanged = observeThreadRectRef.current && (heightChanged || widthChanged);
+        const threadGeometryChanged =
+          observeThreadRectRef.current && (heightChanged || widthChanged);
         if (threadGeometryChanged) projectorRef.current.reset();
         onRect(rect);
         if (threadGeometryChanged) setViewportResizeTick((tick) => tick + 1);
@@ -356,7 +357,12 @@ export const useTimelineScrollLedgerController = ({
       void threadResizeTick;
       const base =
         threadId && virtualizerRef.current
-          ? threadScrollRange(range, virtualizerRef.current, pinThreadLeadingItem, projector.distance())
+          ? threadScrollRange(
+              range,
+              virtualizerRef.current,
+              pinThreadLeadingItem,
+              projector.distance()
+            )
           : defaultRangeExtractor(range);
       return mergeRange(base, range);
     },
@@ -377,7 +383,12 @@ export const useTimelineScrollLedgerController = ({
     previousOptions.getItemKey(0) === getItemKey(0) &&
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
   const flushScrolledRowsRef = useRef<() => void>(undefined);
-  const onExternalScroll = (offset: number, moving: boolean, timeMs: number, direction: ScrollDirection | null) => {
+  const onExternalScroll = (
+    offset: number,
+    moving: boolean,
+    timeMs: number,
+    direction: ScrollDirection | null
+  ) => {
     const tx = rowReportRef.current;
     tx.measureScrolledRows = moving && (tx.held || tx.activePass > 0);
     const admitRows = tx.measureScrolledRows && !tx.windowMoved;
@@ -408,7 +419,8 @@ export const useTimelineScrollLedgerController = ({
     activeOffsetSampling: !!threadId,
     holdExternalScrollFirstMeasurement: !!threadId,
     externalScrollKey: threadId ? viewKey : undefined,
-    shouldDeferResizeObserve: () => rowReportRef.current.activePass > 0 || rowReportRef.current.held,
+    shouldDeferResizeObserve: () =>
+      rowReportRef.current.activePass > 0 || rowReportRef.current.held,
     ...(opensAtLatest && itemCount > 0
       ? {
           // Core calls this from getScrollOffset, after setOptions, and reuses its measurements.
@@ -437,7 +449,10 @@ export const useTimelineScrollLedgerController = ({
   });
   const reflowOwnsOffset = reflow.ownsOffset();
   const mountMeasurement = useMemo(() => createScrollMountMeasurement(virtualizer), [virtualizer]);
-  const measureElement = useMemo(() => createBatchedMeasurementRef(mountMeasurement), [mountMeasurement]);
+  const measureElement = useMemo(
+    () => createBatchedMeasurementRef(mountMeasurement),
+    [mountMeasurement]
+  );
   useInsertionEffect(() => {
     flushScrolledRowsRef.current = mountMeasurement.flushAttached;
   }, [mountMeasurement]);

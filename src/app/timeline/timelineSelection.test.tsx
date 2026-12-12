@@ -424,7 +424,9 @@ it.each([true, false])(
 it('pauses a held edge drag until older rows prepend, then extends without pointermove', ({
   onTestFinished,
 }) => {
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers({
+    toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'],
+  });
   onTestFinished(() => {
     vi.useRealTimers();
   });
