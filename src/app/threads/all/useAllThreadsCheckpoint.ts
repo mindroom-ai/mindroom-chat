@@ -29,7 +29,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
-import { isRecord } from '../../lib/isRecord';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
@@ -82,19 +82,6 @@ type Projection = {
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
 };
 type RoomProjections = { membersLoaded: boolean; rows: WeakMap<AllThreadsFact, Projection> };
-
-// Checkpoint facts are JSON-shaped. Object key order and omitted optional fields carry no evidence.
-const sameFactValue = (a: unknown, b: unknown): boolean => {
-  if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((value: unknown, i) => sameFactValue(value, b[i]));
-  return (
-    isRecord(a) &&
-    isRecord(b) &&
-    Object.keys(a).every((key) => sameFactValue(a[key], b[key])) &&
-    Object.keys(b).every((key) => b[key] === undefined || Object.hasOwn(a, key))
-  );
-};
 
 const createCheckpointVisit = (sessionId: string | undefined) => ({
   sessionId,
@@ -236,7 +223,8 @@ export function useAllThreadsCheckpoint({
   const currentProjections = useLatestRef(projections);
   const onListed = useCallback(
     (room: Room) => {
-      if (currentProjections.current.delete(room)) refreshWindow();
+      currentProjections.current.delete(room);
+      refreshWindow();
     },
     [currentProjections]
   );
@@ -428,8 +416,8 @@ export function useAllThreadsCheckpoint({
         (retained.reply !== local?.reply || retained.waiting !== local?.waiting)
       )
         retained = { ...retained, reply: local?.reply, waiting: local?.waiting };
-      if (row && sameFactValue(row.fact, fact)) fact = row.fact;
-      if (!row || fact !== row.fact || retained !== row.local) rows.set(id, { fact, local: retained });
+      if (row && arePlainValuesEqual(row.fact, fact)) fact = row.fact;
+      rows.set(id, { fact, local: retained });
       visit.captured.set(fact, { live: entry, summary, membersLoaded });
       visit.dirty.add(room.roomId);
     }
