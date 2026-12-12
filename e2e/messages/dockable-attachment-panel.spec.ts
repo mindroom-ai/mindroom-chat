@@ -59,7 +59,7 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
     });
   }
 
-  await seedSettings(page, { mediaAutoLoad: false });
+  await seedSettings(page, { mediaAutoLoad: false, pageZoom: 150 });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
@@ -115,6 +115,37 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
   await expect(pdfFrame(panel)).toHaveAttribute('src', /^\/pdf-frame\.html#/);
   expect(await pdfFrame(panel).getAttribute('src')).not.toBe(modalPdfUrl);
   await close(PDF);
+
+  await test.step('keeps readable tabs and frame controls at the 200px minimum at 150% zoom', async () => {
+    await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+    const splitter = panel.getByRole('separator');
+    await splitter.press('Home');
+    await expect(splitter).toHaveAttribute('aria-valuenow', '200');
+    await expect(panel).toHaveCSS('width', '200px');
+    const tablist = panel.getByRole('tablist', { name: 'Attachments' });
+    await expect
+      .poll(() => tablist.evaluate((list) => list.scrollWidth > list.clientWidth))
+      .toBe(true);
+    await tab(HTML).press('Home');
+    await expect(tab(HTML)).toBeInViewport({ ratio: 1 });
+    const filenameWidth = await tab(HTML).evaluate((button) => {
+      const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(button);
+      return button.clientWidth - parseFloat(paddingInlineStart) - parseFloat(paddingInlineEnd);
+    });
+    expect(filenameWidth).toBeGreaterThanOrEqual(48);
+    await tab(HTML).press('End');
+    await expect(tab(TXT)).toBeFocused();
+    await expect(tab(TXT)).toBeInViewport({ ratio: 1 });
+    for (const name of [
+      'Pop out to modal',
+      'Fill the room with Attachments',
+      'Fold Attachments to the edge',
+      'Close all attachments',
+    ]) {
+      await expect(panel.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    await splitter.press('Enter');
+  });
 
   // The original rows must really leave the DOM; visibility alone does not exercise ownership.
   const scrollTimeline = (toEnd: boolean) =>

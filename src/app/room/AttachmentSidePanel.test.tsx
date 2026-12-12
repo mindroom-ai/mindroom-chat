@@ -29,7 +29,7 @@ const html = file('html', 'fixture.html');
 const text = file('text', 'fixture.txt');
 
 function Panel({ folded = false }: { folded?: boolean }) {
-  const tabs = useAttachmentTabs(userId, room);
+  const tabs = useAttachmentTabs(client, userId, room);
   return (
     <MatrixClientProvider value={client}>
       {[pdf, html, text].map((item) => (

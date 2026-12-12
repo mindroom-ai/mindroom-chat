@@ -458,7 +458,7 @@ function RoomContent() {
   const workflowPanel = useWorkflowRunPanel(roomId);
 
   const dockEnabled = !mobile && !crossRoomFork;
-  const attachments = useAttachmentTabs(ownUserId, room, !mobile);
+  const attachments = useAttachmentTabs(client, ownUserId, room, !mobile);
   const { activeTab, dock, poppedOut } = attachments;
   const attachmentsOpen = !!activeTab;
   const attachmentLabel = t('sharedUi.attachmentViewer.attachments');

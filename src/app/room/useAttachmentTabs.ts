@@ -1,8 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import {
+  ClientEvent,
   KnownMembership,
   MatrixEventEvent,
   RoomEvent,
+  type MatrixClient,
   type Room,
   type MatrixEvent,
 } from 'matrix-js-sdk';
@@ -42,7 +44,12 @@ function removeTabs(state: TabState, remove: (tab: DockedTab) => boolean): TabSt
   };
 }
 
-export function useAttachmentTabs(ownUserId: string, room: Room, enabled = true) {
+export function useAttachmentTabs(
+  client: MatrixClient,
+  ownUserId: string,
+  room: Room,
+  enabled = true
+) {
   const [state, update] = useViewScopedState(enabled ? `${ownUserId}\0${room.roomId}` : '', empty);
   const clearAll = useCallback(() => update(empty), [update]);
   const evictEvent = useCallback(
@@ -63,8 +70,15 @@ export function useAttachmentTabs(ownUserId: string, room: Room, enabled = true)
     };
     // Initial-sync events mapped before the room is stored don't forward BeforeRedaction.
     const onRedaction = (event: MatrixEvent) => {
+      // The SDK clears this ID on redactions it rejects.
       const targetId = event.getAssociatedId();
       if (targetId) evictEvent(targetId);
+    };
+    // Sync announces events after room processing, even when the redacted reply is only in cache.
+    const onClientEvent = (event: MatrixEvent) => {
+      if (!event.status && event.isRedaction() && event.getRoomId() === room.roomId) {
+        onRedaction(event);
+      }
     };
     const onMembership = (_room: Room, membership: string) => {
       if (!matchesEnum(membership, KnownMembership.Join)) clearAll();
@@ -72,12 +86,14 @@ export function useAttachmentTabs(ownUserId: string, room: Room, enabled = true)
     room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
     room.on(RoomEvent.Redaction, onRedaction);
     room.on(RoomEvent.MyMembership, onMembership);
+    client.on(ClientEvent.Event, onClientEvent);
     return () => {
+      client.removeListener(ClientEvent.Event, onClientEvent);
       room.removeListener(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
       room.removeListener(RoomEvent.Redaction, onRedaction);
       room.removeListener(RoomEvent.MyMembership, onMembership);
     };
-  }, [clearAll, enabled, evictEvent, room]);
+  }, [clearAll, client, enabled, evictEvent, room]);
 
   const dock = useCallback(
     (descriptor: AttachmentDescriptor, mode?: AttachmentMode) => {
