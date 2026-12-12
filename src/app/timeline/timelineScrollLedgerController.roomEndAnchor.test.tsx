@@ -856,9 +856,12 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
 
     vi.advanceTimersByTime(0);
-    await vi.waitFor(() => expect(getInnerHeight()).toBe('4060px'));
+    await vi.waitFor(() => expect(getRenderCount()).toBe(rendersBefore + 1));
+    expect(v.measurementsCache.at(-1)?.end).toBe(4060);
+    expect(getInnerHeight()).toBe('4000px');
     expect(scrollElement.scrollTop).toBe(1200);
     expect(readVirtualizerHoldOffset(v)).toBe(60);
+    expect(getTileTop('$ev-12')).toBe(1200);
     expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
   });
 });
