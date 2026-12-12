@@ -114,6 +114,7 @@ export const reconcileThreadReplyCount = (
     through: thread && through?.eventId && isKnownRedactedEventId(thread.room, through.eventId)
       ? { ts: through.ts }
       : through,
+    serverReply: serverPoint?.eventId ? serverPoint : undefined,
     observation,
   };
 };

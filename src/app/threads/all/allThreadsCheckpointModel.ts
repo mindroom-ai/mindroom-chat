@@ -60,7 +60,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/threads/streamFinish';
 
-const replyEvidence = (
+export const replyEvidence = (
   thread: Thread | null | undefined,
   live?: CrossRoomThreadIndexEntry,
   fact?: AllThreadsFact,
@@ -82,10 +82,7 @@ const replyEvidence = (
     : undefined;
   const exactCount = confirmed?.length ?? summary?.count;
   const through = confirmed ? latestThreadReplyPoint(confirmed) : summary?.through;
-  const latest = thread?.serverThreadSummary?.latest_event;
-  const serverReply = latest?.event_id && thread && !isKnownRedactedEventId(thread.room, latest.event_id)
-    ? { eventId: latest.event_id, ts: latest.origin_server_ts }
-    : undefined;
+  const serverReply = summary?.serverReply;
   const fallbackReply = serverReply ?? threadReplyPoint(getThreadSummaryReply(thread, through?.ts));
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
@@ -359,17 +356,6 @@ export function checkpointFact(
     },
   };
 }
-
-export const captureCheckpointFact = (
-  room: Room,
-  entry: CrossRoomThreadIndexEntry,
-  indexed: boolean,
-  cached?: AllThreadsFact,
-  projection?: CheckpointProjection
-) => {
-  const evidence = projection?.evidence ?? replyEvidence(room.getThread(entry.threadRootId), entry, cached);
-  return { fact: checkpointFact(room, entry, indexed, cached, projection, evidence), replies: evidence.observation };
-};
 
 /** Add missing evidence to the ordinary cross-room record, before filtering or grouping. */
 export const createCheckpointRoomReader = (

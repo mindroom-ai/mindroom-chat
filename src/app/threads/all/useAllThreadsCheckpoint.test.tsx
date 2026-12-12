@@ -395,7 +395,7 @@ it.each(['before', 'at'])('subtracts a redacted sync reply %s the retained count
   const room = warm.roomById.get(ORCHARD)!;
   const stop = keepThreadReplyCounts(warm.mx);
   const support = Thread.hasServerSideSupport;
-  Thread.setServerSideSupport(FeatureSupport.Stable);
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
   try {
     const event = root();
     const lastListed = reply('$listed', 150, 'Use the clay pot');
@@ -427,7 +427,7 @@ it.each(['before', 'at'])('subtracts a redacted sync reply %s the retained count
     render(setup().page(false));
     expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('51');
   } finally {
-    Thread.setServerSideSupport(support);
+    Thread.hasServerSideSupport = support;
     stop();
   }
 });
@@ -675,7 +675,7 @@ it('refreshes sender labels and capture only in the room whose members loaded', 
     const row = checkpointModel.checkpointFact(roomById.get(observed.roomId)!, observed, false);
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, observed.roomId), [row]);
   }
-  const capture = vi.spyOn(checkpointModel, 'captureCheckpointFact');
+  const capture = vi.spyOn(checkpointModel, 'checkpointFact');
   const { rerender } = render(page(false, live));
   await screen.findByText('Plant the lavender,Garden gate');
   const garden = entry(GARDEN);

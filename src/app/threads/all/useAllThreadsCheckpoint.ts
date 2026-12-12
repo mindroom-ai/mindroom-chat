@@ -49,7 +49,7 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
-import { captureCheckpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import { checkpointFact, createCheckpointRoomReader, replyEvidence } from './allThreadsCheckpointModel';
 import {
   checkpointLocation,
   clearSearchWindow,
@@ -383,14 +383,16 @@ export function useAllThreadsCheckpoint({
       if (matchesObservation(previous, entry, summary, membersLoaded)) continue;
       const projection = row && bucket?.rows.get(row.fact)?.result;
       const local = projection?.local;
-      const { fact: captured, replies } = captureCheckpointFact(
+      const thread = room.getThread(id);
+      const evidence = projection?.evidence ?? replyEvidence(thread, entry, row?.fact);
+      const captured = checkpointFact(
         room,
         entry,
         indexed.has(entry.key) || row?.fact.indexed === true,
         row?.fact,
-        projection
+        projection,
+        evidence
       );
-      const thread = room.getThread(id);
       const signals =
         (local || thread) &&
         getThreadSignalsReader(mx).read(room, projection?.entry ?? entry, userId, now, local);
@@ -424,7 +426,7 @@ export function useAllThreadsCheckpoint({
         retained = { ...retained, reply: local?.reply, waiting: local?.waiting };
       if (row && arePlainValuesEqual(row.fact, fact)) fact = row.fact;
       rows.set(id, { fact, local: retained });
-      visit.captured.set(fact, { live: entry, summary, membersLoaded, replies });
+      visit.captured.set(fact, { live: entry, summary, membersLoaded, replies: evidence.observation });
       visit.dirty.add(room.roomId);
     }
     const rooms = [...visit.rooms.values()];
