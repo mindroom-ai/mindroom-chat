@@ -1542,10 +1542,12 @@ it.each(['plaintext', 'encrypted title'])(
     const cold = setup();
     const room = cold.roomById.get(ORCHARD)!;
     const event = decrypted(root());
-    const title = decrypted(reply('$title', 30, 'Removed summary', {
-      msgtype: 'm.notice',
-      'io.mindroom.thread_summary': { version: 1, summary: 'Removed summary' },
-    }));
+    const title = decrypted(
+      reply('$title', 130, 'Removed summary', {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Removed summary' },
+      })
+    );
     const encrypted = mode === 'encrypted title';
     const decrypt = ({ mx, roomById }: ReturnType<typeof setup>) => {
       enableEncryption(roomById.get(ORCHARD)!);
@@ -1559,7 +1561,10 @@ it.each(['plaintext', 'encrypted title'])(
       decrypt(cold);
       room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
       await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, title.event]);
-      await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+      await saveLocation({
+        scrollTop: 0,
+        anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }],
+      });
     }
     const live = encrypted ? liveEntry(room, event) : liveBench(room);
     const row = fact(live.threadRootId, 'Orchard bench');
@@ -1572,7 +1577,7 @@ it.each(['plaintext', 'encrypted title'])(
         replyTs: 20,
         confirmedCount: { eventId: '$deleted-while-away', ts: 20 },
         ...(encrypted
-          ? { titleId: '$title', titleTs: 30, titleEditId: '$title-edit', presentation: undefined }
+          ? { titleId: '$title', titleTs: 130, presentation: undefined }
           : { presentation: { ...row.presentation, preview: 'Old reply' } }),
       },
     ]);
@@ -1602,9 +1607,9 @@ it.each(['plaintext', 'encrypted title'])(
       );
       const saved = (await savedRow())!;
       expect(saved.replyId).toBeUndefined();
-      expect.soft([saved.titleId, saved.titleTs, saved.titleEditId]).toEqual([
-        undefined, undefined, undefined,
-      ]);
+      expect
+        .soft([saved.titleId, saved.titleTs, saved.titleEditId])
+        .toEqual([undefined, undefined, undefined]);
       view.unmount();
       const reopened = setup();
       if (encrypted) decrypt(reopened);

@@ -326,13 +326,15 @@ export function checkpointFact(
       !superseded && keepsReply(cached, candidateReply, local?.reply) ? cached : candidateReply;
     const titleTs =
       cached?.titleTs ?? (local?.title && getThreadSummaryEventInfo(local.title)?.eventTs);
-    const keepTitle = keepsPointer(
-      cached?.titleId,
-      titleTs,
-      title?.eventId,
-      title?.eventTs,
-      (title?.eventTs ?? 0) - (titleTs ?? 0)
-    );
+    const keepTitle =
+      (indexed || !cached?.indexed) &&
+      keepsPointer(
+        cached?.titleId,
+        titleTs,
+        title?.eventId,
+        title?.eventTs,
+        (title?.eventTs ?? 0) - (titleTs ?? 0)
+      );
     const oldRootEdit = cached?.rootEdit;
     const showReply = hasReplies && chosenReply?.replyId !== title?.eventId;
     // The sender and direct thread relation are visible on the encrypted envelope. Never copy
