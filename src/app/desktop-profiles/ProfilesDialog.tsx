@@ -224,12 +224,7 @@ export default function ProfilesDialog({
                 <Button type="button" size="300" disabled={busy} onClick={closeInline}>
                   {t(`${PREFIX}.cancel`)}
                 </Button>
-                <Button
-                  type="submit"
-                  variant="Primary"
-                  size="300"
-                  disabled={busy || !name.trim()}
-                >
+                <Button type="submit" variant="Primary" size="300" disabled={busy || !name.trim()}>
                   {t(`${PREFIX}.save`)}
                 </Button>
               </div>

@@ -39,8 +39,7 @@ type DesktopProfileFields = {
 };
 /** An edit supplies only changed fields. A create supplies the initial name and launch setting. */
 export type DesktopProfileSave =
-  | ({ id?: undefined } & DesktopProfileFields)
-  | ({ id: string } & Partial<DesktopProfileFields>);
+  ({ id?: undefined } & DesktopProfileFields) | ({ id: string } & Partial<DesktopProfileFields>);
 export type DesktopProfilesBridge = {
   currentId: string;
   list: () => Promise<
