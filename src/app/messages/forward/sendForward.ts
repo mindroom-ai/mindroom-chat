@@ -34,6 +34,7 @@ export async function sendForward(
     uploadLimit,
     getActiveClient,
     signal,
+    onDispatch,
   }: {
     sourceEvent: MatrixEvent;
     targetRoomId: string;
@@ -43,6 +44,7 @@ export async function sendForward(
     uploadLimit?: number;
     getActiveClient: () => MatrixClient | undefined;
     signal?: AbortSignal;
+    onDispatch?: () => void;
   }
 ): Promise<string> {
   const eventId = sourceEvent.getId();
@@ -126,6 +128,8 @@ export async function sendForward(
     const relation = getMessageRelation(undefined, undefined, targetThreadRootId);
     if (relation) content['m.relates_to'] = relation;
     enforceForwardSize(content);
+    signal?.throwIfAborted();
+    onDispatch?.();
     try {
       const result = await mx.sendMessage(
         targetRoomId,

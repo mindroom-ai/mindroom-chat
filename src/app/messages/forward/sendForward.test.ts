@@ -117,6 +117,29 @@ it('does not dispatch if an agent joins while forwarding an attachment without o
   expect(send).not.toHaveBeenCalled();
 });
 
+it('does not dispatch after cancellation during attachment preparation', async () => {
+  const event = makeUiEvent(
+    {},
+    { content: { msgtype: 'm.image', body: 'Picture', url: 'mxc://example.org/file' } }
+  );
+  const { mx, send, args } = setup(event);
+  const controller = new AbortController();
+  const onDispatch = vi.fn();
+  let finish!: (media: { url: string }) => void;
+  vi.mocked(forwardMedia).mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  const attempt = sendForward(mx, { ...args, signal: controller.signal, onDispatch });
+  expect(forwardMedia).toHaveBeenCalledOnce();
+  controller.abort();
+  finish({ url: 'mxc://example.org/forward' });
+  await expect(attempt).rejects.toMatchObject({ name: 'AbortError' });
+  expect(onDispatch).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('sends one clean event, adding only the explicit destination-thread relation, and guards double submits', async () => {
   const { mx, destination, send, txn, args } = setup();
   let finish!: (result: { event_id: string }) => void;
@@ -125,8 +148,10 @@ it('sends one clean event, adding only the explicit destination-thread relation,
       finish = resolve;
     })
   );
-  const options = { ...args, targetThreadRootId: '$targetRoot', note: 'Note' };
+  const onDispatch = vi.fn(() => expect(send).not.toHaveBeenCalled());
+  const options = { ...args, targetThreadRootId: '$targetRoot', note: 'Note', onDispatch };
   const attempt = sendForward(mx, options);
+  expect(onDispatch).toHaveBeenCalledOnce();
   await expect(sendForward(mx, options)).rejects.toThrow('busy');
   finish({ event_id: '$forwarded' });
   await expect(attempt).resolves.toBe('$forwarded');

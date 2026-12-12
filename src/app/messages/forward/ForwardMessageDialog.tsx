@@ -88,12 +88,13 @@ export function ForwardMessageDialog({
   const [agentConsent, setAgentConsent] = useState<{ room: Room; threadId: string }>();
   const agentDisclosureId = useId();
   const [sending, setSending] = useState(false);
+  const [dispatched, setDispatched] = useState(false);
   const [error, setError] = useState<string>();
-  const attempt = useRef<AbortController>(undefined);
+  const attempt = useRef<{ controller: AbortController; dispatched: boolean }>(undefined);
   const searchRef = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     searchRef.current?.focus({ preventScroll: true });
-    return () => attempt.current?.abort();
+    return () => attempt.current?.controller.abort();
   }, [mx]);
 
   const currentEvent = room.findEventById(event.getId() ?? '') ?? event;
@@ -191,10 +192,11 @@ export function ForwardMessageDialog({
       ? selected
       : undefined;
   const close = () => {
-    const controller = attempt.current;
-    if (controller) {
+    const current = attempt.current;
+    if (current?.dispatched) return;
+    if (current) {
       attempt.current = undefined;
-      controller.abort();
+      current.controller.abort();
       setSending(false);
     }
     onClose();
@@ -202,8 +204,10 @@ export function ForwardMessageDialog({
   const send = async () => {
     if (attempt.current || !sendTarget) return;
     const controller = new AbortController();
-    attempt.current = controller;
+    const current = { controller, dispatched: false };
+    attempt.current = current;
     setSending(true);
+    setDispatched(false);
     setError(undefined);
     try {
       await sendForward(mx, {
@@ -215,28 +219,37 @@ export function ForwardMessageDialog({
         uploadLimit: mediaConfig['m.upload.size'],
         getActiveClient: () => active.current,
         signal: controller.signal,
+        onDispatch: () => {
+          current.dispatched = true;
+          setDispatched(true);
+        },
       });
       if (!controller.signal.aborted) onClose();
     } catch (problem) {
       if (!controller.signal.aborted)
         setError(problem instanceof ForwardError ? strings[problem.code] : strings.failed);
     } finally {
-      if (attempt.current === controller) {
+      if (attempt.current === current) {
         attempt.current = undefined;
+        setDispatched(false);
         if (!controller.signal.aborted) setSending(false);
       }
     }
   };
 
   return (
-    <Modal500 requestClose={close} opener={opener} narrow>
+    <Modal500 requestClose={close} opener={opener} closeDisabled={dispatched} narrow>
       <Header size="500" className={chrome.SheetTitleBar}>
         <Box grow="Yes">
           <Text as="h2" size="H4" data-dialog-title="">
             {strings.title}
           </Text>
         </Box>
-        <DialogCloseButton label={sending ? strings.cancel : strings.close} onClick={close} />
+        <DialogCloseButton
+          label={sending && !dispatched ? strings.cancel : strings.close}
+          disabled={dispatched}
+          onClick={close}
+        />
       </Header>
       <div className={css.Fields}>
         {preview !== undefined && (

@@ -159,6 +159,36 @@ it('cancels a stalled attachment forward and ignores a late result', async () =>
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
 });
 
+it('locks dismissal once delivery starts and unlocks it on a send error', async () => {
+  const { onClose } = setup();
+  let dispatch: (() => void) | undefined;
+  let signal: AbortSignal | undefined;
+  let fail!: (error: Error) => void;
+  vi.mocked(sendForward).mockImplementation((_mx, options) => {
+    dispatch = options.onDispatch;
+    signal = options.signal;
+    return new Promise((_resolve, reject) => {
+      fail = reject;
+    });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel forwarding' }).disabled
+  ).toBe(false);
+  act(() => dispatch?.());
+  expect(screen.queryByRole('button', { name: 'Cancel forwarding' })).toBeNull();
+  const close = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });
+  expect(close.disabled).toBe(true);
+  fireEvent.click(close);
+  fireEvent.keyDown(close, { key: 'Escape' });
+  expect(signal?.aborted).toBe(false);
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => fail(new Error('offline')));
+  expect(screen.getByRole('alert').textContent).toMatch(/Could not forward/);
+  expect(close.disabled).toBe(false);
+});
+
 it('requires consent when a federated MindRoom agent joins the destination', () => {
   const { mx } = setup();
   fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
