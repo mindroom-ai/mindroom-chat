@@ -34,7 +34,8 @@ const reply = (id: string, ts: number, body: string) =>
 const listRoot = (room: Room, event: MatrixEvent, latestReply?: MatrixEvent) => {
   const list = new EventTimelineSet(room);
   list.addLiveEvent(event, { addToState: false });
-  room.threadsTimelineSets.push(list);
+  const sets: EventTimelineSet[] = room.threadsTimelineSets;
+  sets.push(list);
   return buildCrossRoomThreadIndexEntry({
     room,
     threadRootId: '$root',
@@ -150,15 +151,28 @@ it('takes the surviving server preview instead of a detached reply after a count
   })!;
   const afterLastReply = read(saved, empty, { root: event, reply: detached }).entry!;
   expect(checkpointFact(room, afterLastReply, true, saved).replyId).toBeUndefined();
+  expect(matchesThreadPeopleFilter(afterLastReply.threadRecord, [ME])).toBe(false);
 });
 
-it('keeps known People and For Me results when the server only rediscovers the latest reply', () => {
+it('keeps known People and For Me when the server only rediscovers the latest reply', () => {
   const room = setup();
   const event = root();
-  const live = listRoot(room, event, reply('$reply', 302, 'Use the wooden planter'));
+  room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  const live = listRoot(room, event, reply('$reply', 300, 'Use the wooden planter'));
   live.threadRecord.status.replyCount = 4;
+  live.lastActivityTs = 300;
   expect(matchesThreadPeopleFilter(live.threadRecord, [ME])).toBe(false);
-  const merged = createCheckpointRoomReader(room, ME)(saved, live, undefined);
+  const fromPartial = checkpointFact(room, live, true);
+  const fromWarm = {
+    ...fromPartial,
+    presentation: {
+      ...fromPartial.presentation!,
+      people: [WRITER, ME],
+      involved: true,
+      forUser: true,
+    },
+  };
+  const merged = createCheckpointRoomReader(room, ME)(fromWarm, live, undefined);
   expect(merged.retire).toBe(false);
   expect(matchesThreadPeopleFilter(merged.entry!.threadRecord, [ME])).toBe(true);
   expect(merged.entry).toMatchObject({ isInvolved: true, isForUser: true });

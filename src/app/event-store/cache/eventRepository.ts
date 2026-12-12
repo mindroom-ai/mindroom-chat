@@ -85,6 +85,7 @@ export {
   THREAD_CATALOGUE_LIMIT,
   allThreadsFactReferences,
   captureAllThreadsWriteLease,
+  countAllThreadsWriteLeaseRevocations,
   isAllThreadsWriteLeaseCurrent,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,

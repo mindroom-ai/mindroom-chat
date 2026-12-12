@@ -276,29 +276,33 @@ export const createCheckpointRoomReader = (
       countDecreased && live
         ? live.lastActivityTs
         : Math.max(live?.lastActivityTs ?? 0, fact.activity);
-    // The latest event is not a census. Only full history can supersede known participants.
-    const retainParticipants = !completeReplies;
+    // The latest event is not a census. Full history or a confirmed empty thread can remove
+    // participants; a partial page contributes positive evidence only.
+    const retainParticipants = !completeReplies && !(authoritativeCount && s?.replyCount === 0);
+    const participation = live ?? reconstructed;
+    const extra = retainParticipants && live ? reconstructed : undefined;
+    const avatars = retainParticipants ? p : participation?.threadRecord.presentation;
     const isInvolved = !!(
-      live?.isInvolved ||
-      reconstructed?.isInvolved ||
+      participation?.isInvolved ||
+      extra?.isInvolved ||
       (retainParticipants && cached?.involved)
     );
     const isForUser = !!(
-      live?.isForUser ||
-      reconstructed?.isForUser ||
+      participation?.isForUser ||
+      extra?.isForUser ||
       (retainParticipants && cached?.forUser)
     );
     const peopleIds = collectThreadPeopleIds(rootSenderId, [
-      ...(livePresentation?.peopleIds ?? []),
-      ...(localPresentation?.peopleIds ?? []),
+      ...(participation?.threadRecord.presentation.peopleIds ?? []),
+      ...(extra?.threadRecord.presentation.peopleIds ?? []),
       ...((retainParticipants && cached?.people) || []),
     ]);
     const participantIds = collectThreadPeopleIds(undefined, [
-      ...(p?.participantIds ?? []),
+      ...(avatars?.participantIds ?? []),
       ...((retainParticipants && cached?.participants) || []),
     ]).slice(0, 3);
     const replyParticipantIds = collectThreadPeopleIds(undefined, [
-      ...(p?.replyParticipantIds ?? []),
+      ...(avatars?.replyParticipantIds ?? []),
       ...((retainParticipants && cached?.repliers) || []),
     ]).slice(0, 3);
     const entry: CrossRoomThreadIndexEntry = {

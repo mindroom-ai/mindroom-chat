@@ -239,11 +239,15 @@ export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) =
     checkpointRevision: mutations.get(key) ?? 0,
   };
 };
-export const isAllThreadsWriteLeaseCurrent = (
+export const countAllThreadsWriteLeaseRevocations = (
   lease: ReturnType<typeof captureAllThreadsWriteLease>
 ) =>
-  isCacheStoreWriteLeaseCurrent(lease) &&
-  lease.checkpointRevision === (mutations.get(mutationKey(lease.sessionId, lease.roomId!)) ?? 0);
+  (mutations.get(mutationKey(lease.sessionId, lease.roomId!)) ?? 0) -
+  lease.checkpointRevision +
+  Number(!isCacheStoreWriteLeaseCurrent(lease));
+export const isAllThreadsWriteLeaseCurrent = (
+  lease: ReturnType<typeof captureAllThreadsWriteLease>
+) => countAllThreadsWriteLeaseRevocations(lease) === 0;
 
 /** Part of the existing event removal transaction, including removal of bundled relations. */
 export const removeAllThreadsFactsForEvents = (

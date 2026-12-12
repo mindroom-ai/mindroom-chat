@@ -20,6 +20,7 @@ import {
   allThreadsFactReferences,
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
+  countAllThreadsWriteLeaseRevocations,
   createPreferLiveEventMapper,
   isAllThreadsWriteLeaseCurrent,
   isCacheStoreWriteLeaseCurrent,
@@ -69,6 +70,7 @@ type RoomSnapshot = {
   saved?: string;
 };
 
+// Event scrubs leave a reusable room row; a room/session clear does not.
 const needsCheckpointRead = (room: Room, snapshot: RoomSnapshot | undefined) =>
   snapshot?.room !== room ||
   (isCacheStoreWriteLeaseCurrent(snapshot.lease) && !isAllThreadsWriteLeaseCurrent(snapshot.lease));
@@ -128,7 +130,7 @@ export function useAllThreadsCheckpoint({
   const revoked = useSyncExternalStore(subscribe, () => {
     let count = 0;
     for (const { lease } of visit.rooms.values())
-      if (!isAllThreadsWriteLeaseCurrent(lease)) count++;
+      count += countAllThreadsWriteLeaseRevocations(lease);
     return count;
   });
 

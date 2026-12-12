@@ -155,7 +155,7 @@ it.each(['clear', 'remove event'] as const)(
   }
 );
 
-it('rereads surviving cards in the same room after a redaction and keeps saving that room', async () => {
+it('rereads surviving cards after a redaction and keeps saving that room', async () => {
   await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
     fact('$root', 'Orchard bench'),
     fact('$gate', 'Orchard gate'),
