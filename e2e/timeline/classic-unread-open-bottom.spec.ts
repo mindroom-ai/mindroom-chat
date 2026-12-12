@@ -39,11 +39,15 @@ const fixture = async (kind: string, project: string) => {
   };
   const prompt = async (id: string) => {
     const event = await send(id, 'Prompt 1');
-    await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(id)}/receipt/m.read/${encodeURIComponent(event)}`, {
-      method: 'POST',
-      accessToken: reader.accessToken,
-      body: JSON.stringify({ thread_id: 'main' }),
-    });
+    await matrixFetch(
+      HOMESERVER,
+      `/rooms/${encodeURIComponent(id)}/receipt/m.read/${encodeURIComponent(event)}`,
+      {
+        method: 'POST',
+        accessToken: reader.accessToken,
+        body: JSON.stringify({ thread_id: 'main' }),
+      }
+    );
   };
   const login = async (page: Page, ids: string[]) => {
     await loginWithPassword(page, { homeserver: HOMESERVER, username: reader.username, password });
@@ -124,6 +128,7 @@ test(
     const seed = await fixture('long', testInfo.project.name);
     const room = await seed.room('Room C');
     await seed.prompt(room);
+    // Taller than the viewport, but the read anchor still fits in the startup sync window.
     await seed.history(room, 17, true);
     await seed.login(page, [room]);
 

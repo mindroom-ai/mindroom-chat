@@ -164,27 +164,40 @@ const THREAD_TARGET_ATTEMPTS = 3;
 
 type UnreadMarker = NonNullable<Options['unreadInfo']>;
 
-/** An unread marker the room opened at, the view it opened in, and whether aiming at it is over. */
-type MarkerOpening = { marker: UnreadMarker; viewKey: string; over: boolean };
+/** An unread marker the room opened at, its room, and whether aiming at it is over. */
+type MarkerOpening = { marker: UnreadMarker; roomId: string; over: boolean };
+
+/** Finish at the live end only if it leaves the unread divider inside the reading band. */
+export const settleShortUnreadOpening = (root: HTMLElement, divider: HTMLElement | null) => {
+  if (!divider?.isConnected || !root.contains(divider)) return false;
+  const gap = root.scrollHeight - root.clientHeight - root.scrollTop;
+  if (gap <= 1) return false;
+  const viewTop = root.getBoundingClientRect().top + readScrollPadding(root).top;
+  if (divider.getBoundingClientRect().top - gap < viewTop - 1) return false;
+  scrollToBottom(root, 'instant');
+  return true;
+};
 
 /**
  * A room with unread rows opens with the row after its read marker at the top. Rows that load
- * above it move that row, so it is aimed at again as they load, until the reader's first gesture in
- * the room view or until the view changes. Returns what that gesture calls. Rows that run newest
- * first have their unread rows above the marker, so they open at their top instead.
+ * above it move that row, so it is aimed at again as they load, until a gesture, a view change,
+ * or a short tail settling at the bottom. Returns the callback that ends that aiming. Rows that
+ * run newest first have their unread rows above the marker, so they open at their top instead.
  */
 const useUnreadMarkerOpening = (o: Options) => {
   const { scrollToItem } = o;
   const openingRef = useRef<MarkerOpening>(undefined);
   useLayoutEffect(() => {
-    const viewKey = `${o.roomId}|${o.threadId ?? ''}`;
-    const previous = openingRef.current;
-    if (previous && previous.viewKey !== viewKey) previous.over = true;
+    let opening = openingRef.current;
+    if (opening && opening.roomId !== o.roomId) {
+      openingRef.current = undefined;
+      opening = undefined;
+    }
+    if (o.threadId && opening) opening.over = true;
     if (o.threadId || !o.unreadInfo?.readUptoEventId || o.latestAtTopRef?.current) return;
     if (!o.unreadInfo.inLiveTimeline || !o.unreadInfo.scrollTo) return;
-    let opening = previous;
     if (!opening || opening.marker !== o.unreadInfo) {
-      opening = { marker: o.unreadInfo, viewKey, over: false };
+      opening = { marker: o.unreadInfo, roomId: o.roomId, over: false };
       openingRef.current = opening;
     }
     if (opening.over || o.unreadScrollAnchorIndex === undefined) return;
@@ -652,7 +665,7 @@ const useLiveEndAtBottom = (o: Options) => {
  * matters: before paint, the thread's opening pin runs ahead of its jump target, which cancels it,
  * and the bottom-pin requests run ahead of the latest-row pin the timeline calls after this hook.
  */
-export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControllerInput): void => {
+export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControllerInput) => {
   const options: Options = { ...DEFAULT_BRANCH_OPTIONS, ...rawOptions };
   // Before paint.
   const endMarkerOpening = useUnreadMarkerOpening(options);
@@ -665,4 +678,5 @@ export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControll
   useFocusIndexTracking(options);
   useEditedRowInView(options);
   useLiveEndAtBottom(options);
+  return endMarkerOpening;
 };

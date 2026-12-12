@@ -6,6 +6,75 @@ import { createRoomAutomaticFill, useRoomAutomaticFill } from './roomAutomaticFi
 afterEach(() => vi.unstubAllGlobals());
 
 describe('classic automatic fill lifecycle', () => {
+  const initialFill = (settle: () => boolean, readGeometry = () => 'measured') => {
+    const checks: (() => void)[] = [];
+    const settleInitialGeometry = vi.fn(settle);
+    const reveal = vi.fn();
+    const owner = createRoomAutomaticFill({
+      readGeometry,
+      schedule: (check) => checks.push(check),
+      onInitialGeometryReady: reveal,
+      settleInitialGeometry,
+    });
+    const tick = () => {
+      const check = checks.shift();
+      if (!check) throw new Error('Expected a scheduled geometry check');
+      check();
+    };
+    owner.start();
+    return { owner, tick, settleInitialGeometry, reveal };
+  };
+
+  it('schedules fresh checks after adjusting scroll alone, and reveals after both', () => {
+    let scrollTop = 237;
+    const { tick, settleInitialGeometry, reveal } = initialFill(
+      () => {
+        if (scrollTop === 280) return false;
+        scrollTop = 280;
+        return true;
+      },
+      () => `800|520|${scrollTop}`
+    );
+    tick();
+    expect(settleInitialGeometry).not.toHaveBeenCalled();
+    tick();
+    expect(scrollTop).toBe(280);
+    expect(reveal).not.toHaveBeenCalled();
+    tick(); // Neither clientHeight nor scrollHeight changed, so only the scheduled check runs.
+    expect(reveal).not.toHaveBeenCalled();
+    tick();
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it('reveals as soon as geometry stabilizes when settling does not adjust scroll', () => {
+    const { tick, settleInitialGeometry, reveal } = initialFill(() => false);
+    tick();
+    expect(reveal).not.toHaveBeenCalled();
+    tick();
+    expect(settleInitialGeometry).toHaveBeenCalledTimes(1);
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it('reveals after at most two adjustments and gives a reset opening its own budget', () => {
+    const { owner, tick, settleInitialGeometry, reveal } = initialFill(() => true);
+    const settleTwice = () => {
+      for (let i = 0; i < 4; i += 1) tick();
+      expect(settleInitialGeometry).toHaveBeenCalledTimes(2);
+      expect(reveal).not.toHaveBeenCalled();
+      tick();
+      tick();
+      expect(settleInitialGeometry).toHaveBeenCalledTimes(2);
+      expect(reveal).toHaveBeenCalledTimes(1);
+    };
+    settleTwice();
+    owner.reset();
+    settleInitialGeometry.mockClear();
+    reveal.mockClear();
+    owner.start();
+    tick(); // A check queued before reset cannot consume the new opening's budget.
+    settleTwice();
+  });
+
   it('reveals the measured initial window while background history is still pending', () => {
     const checks: (() => void)[] = [];
     let pending = true;

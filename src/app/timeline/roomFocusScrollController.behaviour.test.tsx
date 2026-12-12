@@ -5,6 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import {
+  settleShortUnreadOpening,
   useRoomFocusScrollController,
   type RoomFocusScrollControllerOptions,
   type RoomTimelineFocusItem,
@@ -237,6 +238,28 @@ describe('unread marker opening', () => {
     expect(mocks.scrollToItem).toHaveBeenCalledTimes(2);
   });
 
+  it('stops aiming after a short tail settles, but opens at the next room’s marker', () => {
+    const { options, mocks } = setup(makeScrollArea(), {
+      unreadInfo: marker,
+      unreadScrollAnchorIndex: 7,
+    });
+    let endMarkerOpening!: () => void;
+    const Opening = ({ input }: { input: Options }) => {
+      endMarkerOpening = useRoomFocusScrollController(input);
+      return null;
+    };
+    const renderer = render(<Opening input={options} />);
+    expect(mocks.scrollToItem).toHaveBeenCalledWith(7, atTop);
+    endMarkerOpening();
+    act(() => renderer.update(<Opening input={{ ...options, unreadScrollAnchorIndex: 27 }} />));
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(1);
+
+    const other = { ...options, roomId: '!other:example.org', unreadScrollAnchorIndex: 4 };
+    act(() => renderer.update(<Opening input={other} />));
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(2);
+    expect(mocks.scrollToItem).toHaveBeenLastCalledWith(4, atTop);
+  });
+
   it('stops at a gesture on a scroll area that mounts after the room view', () => {
     const { options, mocks } = setup(null, { unreadInfo: marker, unreadScrollAnchorIndex: 7 });
     const renderer = render(<Harness options={options} />);
@@ -263,6 +286,39 @@ describe('unread marker opening', () => {
     act(() => renderer.update(<Harness options={{ ...options, threadId: '$thread' }} />));
     act(() => renderer.update(<Harness options={{ ...options, unreadScrollAnchorIndex: 9 }} />));
     expect(mocks.scrollToItem).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('settling a short unread opening', () => {
+  it.each([
+    { scenario: 'divider fits by one pixel of tolerance', gap: 43, dividerTop: 102, fits: true },
+    {
+      scenario: 'divider would move above the reading band',
+      gap: 43,
+      dividerTop: 101,
+      fits: false,
+    },
+    { scenario: 'already at the bottom', gap: 1, dividerTop: 200, fits: false },
+    { scenario: 'detached divider', gap: 43, dividerTop: 200, fits: false },
+    { scenario: 'divider in a different scroller', gap: 43, dividerTop: 200, fits: false },
+  ])('$scenario', ({ scenario, gap, dividerTop, fits }) => {
+    const area = makeScrollArea();
+    const divider = document.createElement('div');
+    if (scenario === 'divider in a different scroller') document.body.append(divider);
+    else if (scenario !== 'detached divider') area.append(divider);
+    area.style.scrollPaddingTop = '50px';
+    const scrollTo = vi.fn();
+    Object.defineProperties(area, {
+      scrollHeight: { value: 800 },
+      clientHeight: { value: 500 },
+      scrollTop: { value: 300 - gap },
+      scrollTo: { value: scrollTo },
+    });
+    area.getBoundingClientRect = () => new DOMRect(0, 10, 100, 500);
+    divider.getBoundingClientRect = () => new DOMRect(0, dividerTop, 100, 32);
+    expect(settleShortUnreadOpening(area, divider)).toBe(fits);
+    if (fits) expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 300, behavior: 'instant' });
+    else expect(scrollTo).not.toHaveBeenCalled();
   });
 });
 
