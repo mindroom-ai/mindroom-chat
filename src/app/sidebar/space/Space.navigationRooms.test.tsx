@@ -166,6 +166,7 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => focusRoute.navigate,
   useLocation: () => ({ pathname: focusRoute.pathname, search: '', hash: '' }),
   useMatch: () => null,
+  useSearchParams: () => [new URLSearchParams()],
 }));
 vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
 vi.mock('../../ui/page/Page', () => ({
@@ -437,8 +438,7 @@ vi.mock('../../matrix/state/archivedRooms', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/state/archivedRooms')>()),
   useVisibleRooms: (roomIds: string[]) => roomIds,
 }));
-vi.mock('../threads/ThreadNavCategory', () => ({ ThreadNavCategory: () => null }));
-vi.mock('../threads/RecentlyOpenedNavCategory', () => ({ RecentlyOpenedNavCategory: () => null }));
+vi.mock('../threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
 vi.mock('../../lib/hooks/useScreenSize', () => ({
   ScreenSize: { Desktop: 'Desktop', Tablet: 'Tablet', Mobile: 'Mobile' },
   useScreenSizeContext: () => screen.size,

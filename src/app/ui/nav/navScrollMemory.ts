@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { type RefObject, useLayoutEffect, useRef } from 'react';
 import { type VirtualItem, useVirtualizer } from '@tanstack/react-virtual';
 
 type NavScrollMemory = {
@@ -58,4 +58,24 @@ export function useNavVirtualizer<TScrollElement extends Element, TItemElement e
   );
 
   return virtualizer;
+}
+
+/** Navigation panes that show ordinary rows use the same account-scoped scroll memory. */
+export function useNavScrollPosition(memoryKey: string, scrollRef: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll) return undefined;
+    scroll.scrollTop = navScrollMemory.get(memoryKey)?.scrollOffset ?? 0;
+    // Save on scroll as the pane may already be detached when it unmounts.
+    const remember = () => navScrollMemory.set(memoryKey, { scrollOffset: scroll.scrollTop, measurements: [] });
+    scroll.addEventListener('scroll', remember, { passive: true });
+    return () => scroll.removeEventListener('scroll', remember);
+  }, [memoryKey, scrollRef]);
+}
+
+export function clearNavScrollMemory(userId: string) {
+  const prefix = makeNavScrollMemoryKey(userId, '');
+  for (const key of navScrollMemory.keys()) {
+    if (key.startsWith(prefix)) navScrollMemory.delete(key);
+  }
 }

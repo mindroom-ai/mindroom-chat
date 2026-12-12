@@ -15,9 +15,7 @@ import {
   type ClosedNavCategoriesAtom,
   makeClosedNavCategoriesAtom,
 } from '../../ui/nav/closedNavCategories';
-import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
 import * as searchFieldCss from '../../ui/SearchField.css';
-import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import * as homeSectionsCss from './HomeSections.css';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { Home } from './Home';
@@ -112,7 +110,7 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: translateFromEn }) };
 });
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
+vi.mock('react-router-dom', () => ({ useNavigate: () => navigate, useLocation: () => ({ key: 'home' }) }));
 
 vi.mock('folds', async () => {
   const reactModule = await import('react');
@@ -538,11 +536,8 @@ vi.mock('../../rooms/join/JoinAddressPrompt', async () => {
       }),
   };
 });
-vi.mock('../threads/ThreadNavCategory', () => {
-  return { ThreadNavCategory: () => React.createElement('div', { 'data-thread-nav': true }) };
-});
-vi.mock('../threads/RecentlyOpenedNavCategory', () => ({
-  RecentlyOpenedNavCategory: () => React.createElement('div', { 'data-recently-opened-nav': true }),
+vi.mock('../threads/LiveThreadsDock', () => ({
+  LiveThreadsDock: () => React.createElement('div', { 'data-live-dock': true }),
 }));
 vi.mock('../../notifications/MarkRoomsReadMenuItem', () => ({
   MarkRoomsReadMenuItem: ({ roomIds }: { roomIds: string[] }) =>
@@ -761,8 +756,6 @@ describe('Home', () => {
     homeState.createSpaceOffered = true;
     homeState.selectedRoomId = undefined;
     vi.unstubAllGlobals();
-    clearExpandedHomeDirectSectionsStore('@alice:example.org');
-    clearExpandedHomeDirectSectionsStore('@bob:example.org');
     if (typeof localStorage !== 'undefined' && typeof localStorage.clear === 'function') {
       localStorage.clear();
     }
@@ -774,6 +767,11 @@ describe('Home', () => {
   const textOf = (node: ReactTestInstance | string): string =>
     typeof node === 'string' ? node : node.children.map((child) => textOf(child)).join(' ');
 
+  const selectTab = (renderer: ReactTestRenderer, id: string) => {
+    const tab = renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
+    act(() => tab.props.onClick());
+  };
+
   const findFields = (renderer: ReactTestRenderer) =>
     renderer.root.findAllByProps({ 'data-find-anything': true });
 
@@ -783,7 +781,7 @@ describe('Home', () => {
   it('browses independent full people lists and reveals a previously filtered DM on navigation', () => {
     homeState.directRooms = Array.from({ length: 9 }, (_, index) =>
       makeDm(`!person-${index}:example.org`, `@person-${index}:example.org`)
-    ) as unknown as Room[];
+    );
     const { renderer, store } = renderHome(['!room:example.org']);
     const tab = (id: string) => renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
     const field = () => renderer.root.findByType('input');
@@ -829,12 +827,11 @@ describe('Home', () => {
 
     expectPopulatedAddRoomsMenuWorks(renderer);
     expect(findFields(renderer)).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ 'data-thread-nav': true })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ 'data-recently-opened-nav': true })).toHaveLength(1);
+    expect(renderer.root.findAllByProps({ 'data-live-dock': true })).toHaveLength(1);
     expect(
       renderer.root
         .findByProps({ 'data-page-nav-content': true })
-        .findAllByProps({ 'data-recently-opened-nav': true })
+        .findAllByProps({ 'data-live-dock': true })
     ).toHaveLength(0);
 
     act(() => renderer.unmount());
@@ -844,7 +841,7 @@ describe('Home', () => {
     const { renderer, store } = renderHome([]);
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(1);
-    expect(findAllThreadsLinks(renderer)).toHaveLength(0);
+    expect(findAllThreadsLinks(renderer)).toHaveLength(1);
     expect(
       renderer.root.findAll(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
@@ -856,7 +853,7 @@ describe('Home', () => {
     expectCreateSpaceStaysInHome(createSpace!, store, { onCreated: expect.any(Function) });
     expect(homeActions(renderer, 'new-space')).toHaveLength(0);
     expect(findFields(renderer)).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ 'data-recently-opened-nav': true })).toHaveLength(1);
+    expect(renderer.root.findAllByProps({ 'data-live-dock': true })).toHaveLength(1);
 
     act(() => renderer.unmount());
   });
@@ -934,7 +931,7 @@ describe('Home', () => {
     }
   );
 
-  it('opens a single-space all-spaced Home expanded by default without Rooms header, Home sort, or No Rooms', () => {
+  it('opens a single-space all-spaced Home expanded by default with an empty Rooms drop target and no Home sort', () => {
     const { renderer } = renderHome(
       [
         '!work:example.org',
@@ -950,7 +947,7 @@ describe('Home', () => {
     );
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ 'data-testid': 'room-nav-category' })).toHaveLength(0);
+    expect(renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']).toBe('home');
     expect(
       renderer.root.findAll(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
@@ -982,7 +979,7 @@ describe('Home', () => {
         roomPath: '/home/!sample',
         showOverview: 'true',
         quietUnread: 'true',
-        pinMode: '',
+        pinMode: 'toggle',
       },
       {
         spaceId: '!design:example.org',
@@ -1015,7 +1012,7 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
-  it('collapses multi-space all-spaced Home by default while hiding Rooms header and Home sort', () => {
+  it('collapses multi-space all-spaced Home by default without a sort menu for empty Rooms', () => {
     const { renderer } = renderHome(
       [
         '!work:example.org',
@@ -1034,7 +1031,7 @@ describe('Home', () => {
     );
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ 'data-testid': 'room-nav-category' })).toHaveLength(0);
+    expect(renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']).toBe('home');
     expect(
       renderer.root.findAll(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
@@ -1255,7 +1252,7 @@ describe('Home', () => {
     });
     const group = renderer.root.findByProps({ 'data-sortable-group': 'true' });
     const dropZone = group.find(
-      (node) => node.type === 'div' && node.props['data-section-drop'] === 'home'
+      (node) => typeof node.type === 'string' && node.props['data-section-drop'] === 'home'
     );
     const [addRooms] = homeActions(renderer, 'add');
     const [newSpace] = homeActions(renderer, 'new-space');
@@ -1280,7 +1277,7 @@ describe('Home', () => {
     act(() => empty.unmount());
   });
 
-  it('renders Direct messages and Agents sections in mindroom categories, stays in Home on click, and includes DMs in shortcuts and Mark as Read', () => {
+  it('keeps people in their own Home tabs, scopes shortcuts, and marks all Home rooms read', () => {
     homeState.directRooms = [
       makeDm('!dm-maya:example.org', '@maya:example.org', 2, 5000),
       makeDm('!dm-group:example.org', '@mindroom_dev:example.org', 3, 4500),
@@ -1304,17 +1301,10 @@ describe('Home', () => {
 
     const { renderer } = renderHome(['!room:example.org']);
 
-    // Only Rooms uses home| category prefix; Direct messages & Agents use mindroom|.
-    const homeCategories = renderer.root
-      .findAll(
-        (node) =>
-          node.type === 'button' &&
-          typeof node.props['data-category-id'] === 'string' &&
-          node.props['data-category-id'].startsWith('home|')
-      )
-      .map((node) => node.props['data-category-id']);
-    expect(homeCategories).toEqual(['home|room']);
-
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-agents-section' })).toHaveLength(0);
+    expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
+    selectTab(renderer, 'dms');
     const dmSection = renderer.root.findByProps({ 'data-testid': 'home-direct-section' });
     expect(
       dmSection
@@ -1329,6 +1319,9 @@ describe('Home', () => {
       { id: '!dm-group:example.org', link: '/home/!dm-group:example.org', direct: 'true' },
     ]);
 
+    expect(shortcutCalls.at(-1)).toEqual(['!dm-maya:example.org', '!dm-group:example.org']);
+    selectTab(renderer, 'agents');
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
     const agentsSection = renderer.root.findByProps({ 'data-testid': 'home-agents-section' });
     expect(
       agentsSection
@@ -1356,13 +1349,7 @@ describe('Home', () => {
       )
     ).toHaveLength(1);
 
-    // Shortcuts and HomeHeader Mark as Read include both ordinary rooms and DMs/agent DMs.
-    expect(shortcutCalls.at(-1)).toEqual([
-      '!room:example.org',
-      '!dm-maya:example.org',
-      '!dm-group:example.org',
-      '!dm-dev:example.org',
-    ]);
+    expect(shortcutCalls.at(-1)).toEqual(['!dm-dev:example.org']);
     const optionsButton = renderer.root.find(
       (node) => node.type === 'button' && node.props['aria-label'] === 'Home Options'
     );
@@ -1376,160 +1363,22 @@ describe('Home', () => {
       })
     ).toBeDefined();
 
-    // Collapsing Direct messages hides its DM rows and removes them from shortcuts.
-    const dmHeaderButton = dmSection.find(
-      (n) => n.type === 'button' && n.props['data-category-id'] === 'mindroom|home-direct'
-    );
-    act(() => {
-      dmHeaderButton.props.onClick({
-        currentTarget: { getAttribute: () => 'mindroom|home-direct' },
-      });
-    });
-    expect(
-      dmSection.findAll((n) => typeof n.type === 'string' && 'data-room-nav-item' in n.props)
-    ).toHaveLength(0);
-    expect(shortcutCalls.at(-1)).toEqual(['!room:example.org', '!dm-dev:example.org']);
-
     act(() => renderer.unmount());
   });
 
-  it('shows Direct messages when empty only if the Direct Messages rail button is hidden, and stays non-empty for DM-only accounts', () => {
-    const { renderer: shownRail } = renderHome(['!room:example.org']);
-    expect(shownRail.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
-    act(() => shownRail.unmount());
-
-    homeState.directTabShown = false;
-    const { renderer: hiddenRail } = renderHome(['!room:example.org']);
-    const dmSection = hiddenRail.root.findByProps({ 'data-testid': 'home-direct-section' });
-    const newDmLink = dmSection.find(
-      (n) => n.type === 'a' && n.props['data-home-dm-action'] === 'new'
-    );
-    expect(newDmLink.props.href).toBe('/direct/create');
-    act(() => hiddenRail.unmount());
-
-    // Account with only a DM (no rooms or spaces) renders populated Home, not NavEmptyLayout.
-    homeState.directTabShown = true;
+  it('keeps the room creation and move targets stable on a DM-only account', () => {
     homeState.directRooms = [makeDm('!dm-liam:example.org', '@liam:example.org')];
-    const { renderer: dmOnly, store: dmStore } = renderHome([]);
-    expect(dmOnly.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
-    expect(
-      dmOnly.root.findAll(
-        (n) => typeof n.type === 'string' && n.props['data-testid'] === 'home-direct-section'
-      )
-    ).toHaveLength(1);
-    const group = dmOnly.root.findByProps({ 'data-sortable-group': 'true' });
-    const [dmAddRooms] = homeActions(dmOnly, 'add');
-    const [dmNewSpace] = homeActions(dmOnly, 'new-space');
-    expect(group.findAll((node) => node === dmAddRooms || node === dmNewSpace)).toEqual([
-      dmAddRooms,
-      dmNewSpace,
-    ]);
-    expectPopulatedAddRoomsMenuWorks(dmOnly);
-
-    // Syncing the first Space inserts a section above the actions without replacing either opener.
-    act(() => dmStore.set(allRoomsAtom, { type: 'INITIALIZE', rooms: ['!work:example.org'] }));
-    expect(group.findByProps({ 'data-space-section': '!work:example.org' })).toBeDefined();
-    expect(homeActions(dmOnly, 'add')[0]).toBe(dmAddRooms);
-    expect(homeActions(dmOnly, 'new-space')[0]).toBe(dmNewSpace);
-    act(() => dmOnly.unmount());
-
-    // Account with only an agent DM and Direct rail shown still shows Direct messages so New direct message is reachable.
-    homeState.directTabShown = true;
-    homeState.directRooms = [makeDm('!dm-dev:example.org', '@mindroom_dev:example.org')];
-    const { renderer: agentDmOnly } = renderHome(['!room:example.org']);
-    const agentOnlyDmSection = agentDmOnly.root.findByProps({
-      'data-testid': 'home-direct-section',
-    });
-    const agentOnlyNewDm = agentOnlyDmSection.find(
-      (n) => n.type === 'a' && n.props['data-home-dm-action'] === 'new'
-    );
-    expect(agentOnlyNewDm.props.href).toBe('/direct/create');
-    act(() => agentDmOnly.unmount());
-  });
-
-  it('unifies primary/secondary section stacks, merges Rooms drop classes, and caps Agents with Show all / Show less synced to shortcuts', () => {
-    homeState.directRooms = Array.from({ length: 7 }, (_, i) =>
-      makeDm(`!dm-a${i + 1}:example.org`, `@mindroom_a${i + 1}:example.org`, 2, 7000 - i * 100)
-    );
-    homeState.homeAgents = Array.from({ length: 7 }, (_, i) => ({
-      userId: `@mindroom_a${i + 1}:example.org`,
-      name: `Agent ${i + 1}`,
-      roomIds: ['!room:example.org'],
-      direct: { roomId: `!dm-a${i + 1}:example.org`, waiting: false },
-      lastUsedTs: 7000 - i * 100,
-    }));
-
-    const { renderer } = renderHome(
-      ['!room:example.org', '!work:example.org', '!planning:example.org'],
-      { '!planning:example.org': ['!work:example.org'] }
-    );
-
-    // Primary block wraps both unspaced Rooms and space sections in one SpaceSectionStack inside SortableRoomGroup.
+    const { renderer, store } = renderHome([]);
+    expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
     const group = renderer.root.findByProps({ 'data-sortable-group': 'true' });
-    const primaryStacks = group.findAll(
-      (n) => n.type === 'div' && n.props.className === spaceSectionCss.SpaceSectionStack
-    );
-    expect(primaryStacks).toHaveLength(1);
-    const roomsCategory = primaryStacks[0]!.findByProps({ 'data-testid': 'room-nav-category' });
-    expect(roomsCategory.props.className).toContain('section-drop-class');
-    expect(roomsCategory.props.className).toContain(spaceSectionCss.SpaceSectionNode);
-    expect(roomsCategory.props['data-depth']).toBe('0');
-    expect(roomsCategory.props['data-expanded']).toBe('true');
-    expect(
-      primaryStacks[0]!.findAll(
-        (n) => typeof n.type === 'string' && n.props['data-space-section'] === '!work:example.org'
-      )
-    ).toHaveLength(1);
-
-    // Secondary block groups Direct messages, Agents, and Threads in one SecondarySectionGroup stack.
-    const secondaryStacks = renderer.root.findAll(
-      (n) =>
-        n.type === 'div' &&
-        typeof n.props.className === 'string' &&
-        n.props.className.includes(spaceSectionCss.SpaceSectionStack) &&
-        n.props.className.includes(homeSectionsCss.SecondarySectionGroup)
-    );
-    expect(secondaryStacks).toHaveLength(1);
-    expect(secondaryStacks[0]!.findByProps({ 'data-testid': 'home-direct-section' })).toBeDefined();
-    expect(secondaryStacks[0]!.findByProps({ 'data-testid': 'home-agents-section' })).toBeDefined();
-    expect(secondaryStacks[0]!.findByProps({ 'data-thread-nav': true })).toBeDefined();
-
-    // Agents starts capped at 5 rows with Show all (7); shortcuts track only visible agent DMs.
-    const agentsSection = renderer.root.findByProps({ 'data-testid': 'home-agents-section' });
-    const agentRows = () =>
-      agentsSection.findAll((n) => typeof n.type === 'string' && 'data-room-nav-item' in n.props);
-    const toggle = () =>
-      agentsSection.find(
-        (n) => n.type === 'button' && n.props['data-home-agents-action'] === 'toggle-all'
-      );
-
-    expect(agentRows()).toHaveLength(5);
-    expect(textOf(toggle())).toContain('Show all (7)');
-    expect(shortcutCalls.at(-1)).toEqual([
-      '!room:example.org',
-      '!dm-a1:example.org',
-      '!dm-a2:example.org',
-      '!dm-a3:example.org',
-      '!dm-a4:example.org',
-      '!dm-a5:example.org',
-    ]);
-
-    act(() => {
-      toggle().props.onClick();
-    });
-    expect(agentRows()).toHaveLength(7);
-    expect(textOf(toggle())).toContain('Show less');
-    expect(shortcutCalls.at(-1)).toEqual([
-      '!room:example.org',
-      '!dm-a1:example.org',
-      '!dm-a2:example.org',
-      '!dm-a3:example.org',
-      '!dm-a4:example.org',
-      '!dm-a5:example.org',
-      '!dm-a6:example.org',
-      '!dm-a7:example.org',
-    ]);
-
+    const [addRooms] = homeActions(renderer, 'add');
+    const [newSpace] = homeActions(renderer, 'new-space');
+    expect(group.findAll((node) => node === addRooms || node === newSpace)).toEqual([addRooms, newSpace]);
+    expectPopulatedAddRoomsMenuWorks(renderer);
+    act(() => store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: ['!work:example.org'] }));
+    expect(group.findByProps({ 'data-space-section': '!work:example.org' })).toBeDefined();
+    expect(homeActions(renderer, 'add')[0]).toBe(addRooms);
+    expect(homeActions(renderer, 'new-space')[0]).toBe(newSpace);
     act(() => renderer.unmount());
   });
 
@@ -1617,8 +1466,14 @@ describe('Home', () => {
             .findAll((n) => typeof n.type === 'string' && 'data-room-nav-item' in n.props)
             .map((n) => n.props['data-room-nav-item'])
         );
-    const dmRoomIds = () => sectionRoomIds('home-direct-section');
-    const agentRoomIds = () => sectionRoomIds('home-agents-section');
+    const dmRoomIds = () => {
+      selectTab(renderer, 'dms');
+      return sectionRoomIds('home-direct-section');
+    };
+    const agentRoomIds = () => {
+      selectTab(renderer, 'agents');
+      return sectionRoomIds('home-agents-section');
+    };
 
     expect(agentRoomIds()).toEqual(['!dm-unlisted:example.org']);
     expect(dmRoomIds()).toEqual(['!dm-custom:example.org']);
@@ -1719,6 +1574,7 @@ describe('Home', () => {
             .map((n) => n.props['data-home-agent-id'] ?? n.props['data-room-nav-item'])
         );
 
+    selectTab(renderer, 'agents');
     expect(agentOrder()).toEqual([
       '!dm-first:example.org',
       '!dm-unlisted:example.org',
@@ -1789,83 +1645,14 @@ describe('Home', () => {
     expect(client.listenerCount(RoomEvent.Timeline)).toBe(0);
   });
 
-  it('persists Show all per section per user across remounts and live user switches', () => {
-    const stored = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
-      removeItem: (key: string) => stored.delete(key),
-    });
-    homeState.directRooms = [
-      ...Array.from({ length: 7 }, (_, i) =>
-        makeDm(`!dm-h${i + 1}:example.org`, `@user${i + 1}:example.org`, 2, 7000 - i * 100)
-      ),
-      ...Array.from({ length: 7 }, (_, i) =>
-        makeDm(`!dm-a${i + 1}:example.org`, `@mindroom_a${i + 1}:example.org`, 2, 7000 - i * 100)
-      ),
-    ];
-
-    const rowCount = (renderer: ReactTestRenderer, testId: string) =>
-      renderer.root
-        .findByProps({ 'data-testid': testId })
-        .findAll((n) => typeof n.type === 'string' && 'data-room-nav-item' in n.props).length;
-    const dmToggle = (renderer: ReactTestRenderer) =>
-      renderer.root.find(
-        (n) => n.type === 'button' && n.props['data-home-dm-action'] === 'toggle-all'
-      );
-    const agentToggle = (renderer: ReactTestRenderer) =>
-      renderer.root.find(
-        (n) => n.type === 'button' && n.props['data-home-agents-action'] === 'toggle-all'
-      );
-
-    const first = renderHome(['!room:example.org']);
-    expect(rowCount(first.renderer, 'home-direct-section')).toBe(5);
-    expect(rowCount(first.renderer, 'home-agents-section')).toBe(5);
-    act(() => {
-      (dmToggle(first.renderer).props.onClick as () => void)();
-    });
-    expect(rowCount(first.renderer, 'home-direct-section')).toBe(7);
-    expect(rowCount(first.renderer, 'home-agents-section')).toBe(5);
-    act(() => first.renderer.unmount());
-
-    // Remounting inside the same app store preserves Alice's expanded Direct messages.
-    const remounted = renderHome(['!room:example.org'], {}, first.store);
-    expect(rowCount(remounted.renderer, 'home-direct-section')).toBe(7);
-    expect(rowCount(remounted.renderer, 'home-agents-section')).toBe(5);
-    act(() => remounted.renderer.unmount());
-
-    // Cold reload (fresh store and atom registry) hydrates Alice's preference from localStorage.
-    const persisted = new Map(stored);
-    clearExpandedHomeDirectSectionsStore('@alice:example.org');
-    persisted.forEach((value, key) => stored.set(key, value));
-    const second = renderHome(['!room:example.org']);
-    expect(rowCount(second.renderer, 'home-direct-section')).toBe(7);
-    expect(rowCount(second.renderer, 'home-agents-section')).toBe(5);
-
-    // Switching userId while mounted reads Bob's state and isolates Bob's toggles.
+  it('isolates filters on a live account switch', () => {
+    const { renderer, store } = renderHome(['!room:example.org']);
+    selectTab(renderer, 'agents');
+    act(() => renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'dev' } }));
     homeState.userId = '@bob:example.org';
-    act(() => {
-      second.renderer.update(
-        React.createElement(Provider, { store: second.store }, React.createElement(Home))
-      );
-    });
-    expect(rowCount(second.renderer, 'home-direct-section')).toBe(5);
-    expect(rowCount(second.renderer, 'home-agents-section')).toBe(5);
-    act(() => {
-      (agentToggle(second.renderer).props.onClick as () => void)();
-    });
-    expect(rowCount(second.renderer, 'home-direct-section')).toBe(5);
-    expect(rowCount(second.renderer, 'home-agents-section')).toBe(7);
-
-    // Switching back to Alice restores Alice's independent section preferences.
-    homeState.userId = '@alice:example.org';
-    act(() => {
-      second.renderer.update(
-        React.createElement(Provider, { store: second.store }, React.createElement(Home))
-      );
-    });
-    expect(rowCount(second.renderer, 'home-direct-section')).toBe(7);
-    expect(rowCount(second.renderer, 'home-agents-section')).toBe(5);
-    act(() => second.renderer.unmount());
+    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    selectTab(renderer, 'agents');
+    expect(renderer.root.findByType('input').props.value).toBe('');
+    act(() => renderer.unmount());
   });
 });

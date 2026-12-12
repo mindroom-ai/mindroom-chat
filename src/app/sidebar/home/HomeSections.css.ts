@@ -1,15 +1,9 @@
-import { globalStyle, style } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
+import { style } from '@vanilla-extract/css';
+import { color, config, DefaultReset, toRem } from 'folds';
 import { touchTarget } from '../../ui/styles/touchTarget';
-import { CategoryButton } from '../room-nav/RoomNavCategoryButton.css';
+import { Segment, Segments } from '../../ui/styles/Segmented.css';
 
 export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: toRem(4) }));
-
-/** Subtle muted icon inside Home's compact section cap toggle row (`Show all` / `Show less`). */
-export const SectionIcon = style({
-  opacity: config.opacity.P500,
-  flexShrink: 0,
-});
 
 /** Small green dot on the bottom-end corner of an agent avatar while the agent has an active run. */
 export const AgentActiveRunDot = style({
@@ -38,28 +32,49 @@ export const AgentStartError = style({
   margin: 0,
 });
 
-/** Together with the parent column gap, matches Space's spacing below its shortcuts. */
-export const TopNavCategory = style({ marginBlockEnd: config.space.S100 });
-
-/** Top divider separating Home's secondary sections (Direct messages, Agents, Threads) from rooms/spaces. */
-export const SecondarySectionGroup = style({
-  borderBlockStart: '1px solid color-mix(in srgb, currentColor 10%, transparent)',
-  paddingBlockStart: config.space.S200,
+/** Search, All threads and list controls stay above the independent list scroll area. */
+export const TopNavCategory = style({
+  flexShrink: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S100,
+  paddingInline: config.space.S200,
 });
 
-/**
- * Cap collapsed category touch-target vertical reach inside the 2px secondary stack (matching
- * SpaceSectionHeader.css.ts) so Threads' ::after hit area cannot overlap collapsed Agents above it.
- * Repeating CategoryButton via :is() gives (0,4,1) specificity, beating CategoryButton's (0,3,1)
- * touchTarget rule regardless of CSS chunk order.
- */
-globalStyle(
-  `${SecondarySectionGroup} ${CategoryButton}:is(${CategoryButton})[aria-expanded="false"]::after`,
+export const HomeTabs = style([
+  Segments,
+  { marginBlock: config.space.S100 },
+]);
+
+export const HomeTab = style([
+  Segment,
   {
-    '@media': {
-      '(pointer: coarse)': {
-        insetBlock: 'min(0px, max(calc((100% - 44px) / 2), -1px))',
+    flex: '1 1 0',
+    minInlineSize: 0,
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: config.space.S100,
+    selectors: {
+      '&[aria-selected=true]': {
+        backgroundColor: color.Surface.Container,
+        color: color.Surface.OnContainer,
+        fontWeight: 600,
       },
     },
-  }
-);
+  },
+]);
+
+export const PeopleInput = style([
+  DefaultReset,
+  {
+    minInlineSize: 0,
+    flexGrow: 1,
+    height: '100%',
+    color: 'inherit',
+    font: 'inherit',
+    textAlign: 'start',
+  },
+]);
+
+export const ListPanel = style({ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minBlockSize: 0 });

@@ -125,13 +125,3 @@ export function HomeUnspacedRoomsSection({
     </NavCategory>
   );
 }
-
-/** The existing Add rooms row doubles as the Rooms drop target when there are no unspaced rooms. */
-export function HomeEmptyRoomsDropZone({ addRoomsMenu }: { addRoomsMenu: HomeAddRoomsMenu }) {
-  const sectionDrop = useRoomSectionDrop(HOME_ROOM_LIST);
-  return (
-    <div {...sectionDrop}>
-      <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />
-    </div>
-  );
-}

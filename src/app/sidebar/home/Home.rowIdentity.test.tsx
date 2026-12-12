@@ -31,6 +31,7 @@ const { passthrough, subRooms, virtualizerKeys, directs, homeAgents } = vi.hoist
 
 vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
+  useLocation: () => ({ key: 'test' }),
   useNavigate: () => vi.fn(),
 }));
 vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
@@ -165,20 +166,13 @@ vi.mock('./HomeDirectAndAgentSections', () => ({
   HomeDirectSection: ({ visibleRooms }: { visibleRooms: Room[] }) => (
     <div data-direct-rooms={visibleRooms.map(({ roomId }) => roomId)} />
   ),
-  HomeAgentsSection: ({ agentDmRoomIds }: { agentDmRoomIds: string[] }) => (
-    <div data-agent-rooms={agentDmRoomIds} />
-  ),
+  HomeAgentsSection: () => null,
 }));
 vi.mock('../../settings/railButtons', () => ({
   useOfferedRailButtons: () => ({ createSpace: true }),
   useRailButtons: () => ({ direct: true }),
 }));
-vi.mock('../threads/ThreadNavCategory', () => ({
-  ThreadNavCategory: () => null,
-}));
-vi.mock('../threads/RecentlyOpenedNavCategory', () => ({
-  RecentlyOpenedNavCategory: () => null,
-}));
+vi.mock('../threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
 vi.mock('../../notifications/MarkRoomsReadMenuItem', () => ({
   MarkRoomsReadMenuItem: () => null,
 }));

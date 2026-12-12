@@ -22,8 +22,7 @@ vi.mock('../../ui/nav/NavItem', () => ({}));
 vi.mock('../../ui/nav/NavCategoryHeader', () => ({}));
 vi.mock('../room-nav/RoomNavCategoryButton', () => ({}));
 vi.mock('../room-nav/RoomNavItem', () => ({}));
-vi.mock('../threads/ThreadNavCategory', () => ({}));
-vi.mock('../threads/RecentlyOpenedNavCategory', () => ({}));
+vi.mock('../threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
 vi.mock('../../notifications/MarkRoomsReadMenuItem', () => ({}));
 
 const SPACE_ID = '!space:example.org';
