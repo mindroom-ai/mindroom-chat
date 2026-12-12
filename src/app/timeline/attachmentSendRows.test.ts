@@ -1,6 +1,10 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { attachmentSendRows, hiddenBeforeAttachmentSendFolding } from './attachmentSendRows';
+import {
+  attachmentSendRows,
+  expandAttachmentSendRows,
+  hiddenBeforeAttachmentSendFolding,
+} from './attachmentSendRows';
 
 const makeSend = (threaded: boolean) => {
   const events = [0, 1].map(
@@ -58,6 +62,16 @@ describe('attachmentSendRows', () => {
     expect(
       attachmentSendRows({ rows, keepsRow: (event) => event === anchor }).hiddenEventIds.size
     ).toBe(1);
+  });
+});
+
+describe('expandAttachmentSendRows', () => {
+  it('lists each Classic send member once in Threads, before the next row', () => {
+    const [anchor, member] = makeSend(false);
+    const next = new MatrixEvent({ event_id: '$next', type: 'm.room.message' });
+    const rows = [anchor, member, next];
+    const sends = attachmentSendRows({ rows });
+    expect(expandAttachmentSendRows(rows, sends)).toEqual([anchor, member, next]);
   });
 });
 

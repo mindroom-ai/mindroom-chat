@@ -69,6 +69,19 @@ export const attachmentSendRows = ({
   return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY_ATTACHMENT_SEND_ROWS;
 };
 
+/** Include a drawn anchor's members for gallery and paste matching, once each. */
+export const expandAttachmentSendRows = (
+  rows: readonly MatrixEvent[],
+  sends: AttachmentSendRows
+) => {
+  if (sends.byAnchor.size === 0) return rows;
+  return rows.flatMap((event) => {
+    const id = event.getId() ?? '';
+    if (sends.hiddenEventIds.has(id)) return [];
+    return sends.byAnchor.get(id)?.members ?? event;
+  });
+};
+
 /** Keep reactions, forks and independently started threads on their own addressable rows. */
 export const ownsAttachmentSendRow = (
   room: Room,

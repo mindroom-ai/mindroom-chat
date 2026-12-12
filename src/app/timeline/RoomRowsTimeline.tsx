@@ -33,6 +33,7 @@ import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import {
   attachmentSendRows,
   EMPTY_ATTACHMENT_SEND_ROWS,
+  expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
   loadedAttachmentSendChildren,
   ownsAttachmentSendRow,
@@ -362,13 +363,13 @@ export function RoomRowsTimeline({
     state.loadedWindowRows,
     voiceTranscripts,
   ]);
-  const roomRowsWithAttachmentMembers = useMemo(() => {
-    if (showThreadRepliesInRoom || attachmentSends.byAnchor.size === 0) return loadedRoomRows;
-    // Include each projected root's children where the room actually shows them.
-    return loadedRoomRows.flatMap(
-      (event) => attachmentSends.byAnchor.get(event.getId() ?? '')?.members ?? event
-    );
-  }, [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]);
+  const roomRowsWithAttachmentMembers = useMemo(
+    () =>
+      showThreadRepliesInRoom
+        ? loadedRoomRows
+        : expandAttachmentSendRows(loadedRoomRows, attachmentSends),
+    [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]
+  );
   const getImageSlides = useTimelineImageSlides({
     mx,
     room,
