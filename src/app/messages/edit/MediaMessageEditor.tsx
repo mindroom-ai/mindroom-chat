@@ -115,7 +115,7 @@ export function MediaMessageEditor({
   const submitInFlight = useRef(false);
   const mounted = useRef(false);
   const retainRow = useContext(MediaEditRowRetention);
-  const releaseRow = useRef<() => void>();
+  const releaseRow = useRef<(() => void) | undefined>(undefined);
 
   const packRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const [emoticonQuery, setEmoticonQuery] = useState<AutocompleteQuery<string>>();
