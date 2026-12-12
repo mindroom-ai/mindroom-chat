@@ -3,6 +3,7 @@ import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { atom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { getCollapsedSectionUnread } from '../../navigation/spaceRoomSections';
+import { localDigits } from '../../lib/localDigits';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import { ownDirectionLine } from '../../ui/directional';
 import * as searchCss from '../../ui/SearchField.css';
@@ -101,7 +102,7 @@ export function HomePeopleFilter({
   count: number;
   onChange: (value: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const label =
     list === 'dms' ? t('featureUi.homeNav.filterDms') : t('featureUi.homeNav.filterAgents');
@@ -132,7 +133,7 @@ export function HomePeopleFilter({
           role="status"
           aria-label={t('commandPalette.resultCount', { count })}
         >
-          {count}
+          {localDigits(String(count), i18n?.language)}
         </Text>
         {value && (
           <IconButton

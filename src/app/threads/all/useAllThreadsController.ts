@@ -111,7 +111,20 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
   );
   const sectionsEnabled = !outsideView && hasMindroomAgents && compactSections.on;
-  const pinnedByRoom = usePinnedEventIdsByRoom(mx, conversationRooms, !paused && !outsideView);
+  const outsidePinRoomIds = useMemo(
+    () => [...new Set(outsideNeedsYou.map(({ roomId }) => roomId))].sort().join('\0'),
+    [outsideNeedsYou]
+  );
+  const outsidePinRooms = useMemo(
+    () =>
+      outsidePinRoomIds ? outsidePinRoomIds.split('\0').flatMap((id) => mx.getRoom(id) ?? []) : [],
+    [mx, outsidePinRoomIds]
+  );
+  const pinnedByRoom = usePinnedEventIdsByRoom(
+    mx,
+    outsideView ? outsidePinRooms : conversationRooms,
+    !paused
+  );
   const pinnedKeys = useMemo(() => {
     if (pinnedByRoom.size === 0) return EMPTY_PINNED_KEYS;
     const keys: string[] = [];

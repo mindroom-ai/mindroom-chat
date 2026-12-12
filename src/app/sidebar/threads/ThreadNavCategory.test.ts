@@ -562,7 +562,7 @@ describe('LiveThreadsDock', () => {
     expect(within(list).queryByRole('link')).toBeNull();
     expect(screen.getByRole('link', { name: '60 need you elsewhere' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Live threads' }));
-    expect(screen.getByText('1 need you · 0 working')).toBeTruthy();
+    expect(screen.getByText('Needs you: 1 · Working: 0')).toBeTruthy();
     expect(screen.queryByTestId('thread-nav-list')).toBeNull();
     actDom(() => update(1));
     const elsewhere = screen.getByRole('link', { name: '1 needs you elsewhere' });
@@ -590,7 +590,7 @@ describe('LiveThreadsDock', () => {
       });
     });
     expect(screen.queryByRole('separator')).toBeNull();
-    expect(screen.getByText('3 need you · 0 working')).toBeTruthy();
+    expect(screen.getByText('Needs you: 3 · Working: 0')).toBeTruthy();
     account.userId = OTHER_ID;
     actDom(() => seedSidebarFolds(store, OTHER_ID));
     rerender(categoryTree(reopened));

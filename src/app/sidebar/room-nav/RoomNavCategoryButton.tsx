@@ -32,17 +32,19 @@ export const RoomNavCategoryButton = as<'button', RoomNavCategoryButtonProps>(
         src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
         data-directional={closed || undefined}
       />
-      <Box as="span" grow="Yes">
-        <Text
-          as="span"
-          size="L400"
-          priority="300"
-          truncate
-          {...(ownDirection ? ownDirectionLine : undefined)}
-        >
-          {children}
-        </Text>
-      </Box>
+      {children != null && (
+        <Box as="span" grow="Yes">
+          <Text
+            as="span"
+            size="L400"
+            priority="300"
+            truncate
+            {...(ownDirection ? ownDirectionLine : undefined)}
+          >
+            {children}
+          </Text>
+        </Box>
+      )}
       {after}
     </AsButton>
   )

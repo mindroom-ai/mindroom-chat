@@ -108,21 +108,22 @@ export function buildCommandPaletteThreadItems({
     const title =
       indexed && !indexed.isFallbackSummary
         ? indexed.summaryText
-        : resolveRecentThreadSummaryText({
-            room,
-            threadRootId: threadId,
-            rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
-            fallbackSummaryText: visit.summaryText,
-          });
+        : revealDirectionControls(
+            resolveRecentThreadSummaryText({
+              room,
+              threadRootId: threadId,
+              rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
+              fallbackSummaryText: visit.summaryText,
+            }) ?? ''
+          );
     items.set(id, {
       ...indexed,
       id,
       kind: 'thread',
       roomId,
       threadId,
-      summaryText: title
-        ? revealDirectionControls(title)
-        : (indexed?.summaryText ?? getRecentThreadFallbackSummary(room, room.name, t)),
+      summaryText:
+        title || (indexed?.summaryText ?? getRecentThreadFallbackSummary(room, room.name, t)),
       isFallbackSummary: !title,
       roomName: indexed?.roomName ?? room.name,
       onSelect: () => onOpenRecentThread(roomId, threadId),

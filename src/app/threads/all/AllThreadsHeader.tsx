@@ -111,7 +111,7 @@ function OutsideHeading({ spaceId }: { spaceId: string }) {
         </Text>
       </Box>
       <PageHeaderIconLink
-        label={t('home.recent.allThreads')}
+        label={t('featureUi.spaceNav.allThreadsIn', { name: spaceName })}
         icon={Icons.Thread}
         to={getSpaceThreadsPath(spaceAddress)}
       />

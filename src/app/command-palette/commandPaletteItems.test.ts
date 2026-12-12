@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next';
 import { translateFromEn } from '../../test/utils/i18n';
-import type { Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { EventType, MatrixEvent } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import { makeSpaceThreadEntry } from '../threads/all/allThreads.test.shared';
 import {
   buildCommandPaletteThreadItems,
   rankCommandPaletteThreads,
@@ -345,6 +345,40 @@ describe('rankCommandPaletteThreads', () => {
 });
 
 describe('buildCommandPaletteThreadItems', () => {
+  it('keeps translation direction isolates in indexed titles after a visit', () => {
+    const roomId = '!room:example.org';
+    const threadId = '$voice';
+    const room = new Room(
+      roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:example.org'
+    );
+    vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+    const entry = makeSpaceThreadEntry({
+      roomId,
+      threadRootId: threadId,
+      summaryText: 'Voice message',
+    });
+    entry.threadRecord.presentation.summaryText = undefined;
+    entry.threadRecord.presentation.rootPreviewText = 'Voice message';
+    entry.threadRecord.presentation.rootPreviewLocalization = { kind: 'voice' };
+    const title = '\u2068Voice message\u2069';
+    const options = {
+      index: new Map([[entry.key, entry]]),
+      t: (() => title) as unknown as TFunction,
+      getRoom: () => room,
+      isVisible: () => true,
+      onOpenThread: vi.fn(),
+      onOpenRecentThread: vi.fn(),
+    };
+    expect(buildCommandPaletteThreadItems({ ...options, visits: [] })[0]?.summaryText).toBe(title);
+    const visited = buildCommandPaletteThreadItems({
+      ...options,
+      visits: [{ roomId, threadId, openedAt: 1 }],
+    });
+    expect(visited[0]).toMatchObject({ summaryText: title, recentVisit: true });
+  });
+
   it('recovers unindexed and encrypted visits without inventing or fetching a title', () => {
     const room = (roomId: string, encrypted = false, membership = 'join') =>
       ({

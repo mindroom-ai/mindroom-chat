@@ -1,5 +1,6 @@
-import { useCallback, useId, useMemo, useRef } from 'react';
+import { useCallback, useId, useMemo, useRef, type ReactNode } from 'react';
 import { useAtom } from 'jotai';
+import { localDigits } from '../../lib/localDigits';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Button, Icon, Icons, Scroll, Text, type IconSrc } from 'folds';
@@ -77,6 +78,46 @@ type ThreadNavCategoryProps = {
   setClosedCategories: (action: ClosedNavCategoriesAction) => void;
 };
 
+/** The list saves its anchor before its DOM is removed on fold. */
+function LiveThreadList(props: {
+  userId: string;
+  memoryKey: string;
+  headingId: string;
+  listId: string;
+  ready: boolean;
+  children: ReactNode;
+}) {
+  const { userId, memoryKey, headingId, listId, ready, children } = props;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useScrollAnchorMemory({
+    memory: getThreadNavScrollMemory(userId),
+    memoryKey,
+    scrollRef,
+    contentRef,
+    ready,
+  });
+  return (
+    <div className={css.RecentlyOpenedListViewport}>
+      <Scroll
+        ref={scrollRef}
+        id={listId}
+        role="region"
+        aria-labelledby={headingId}
+        className={css.RecentlyOpenedList}
+        data-testid="thread-nav-list"
+        direction="Vertical"
+        hideTrack
+        size="300"
+        variant="Background"
+        visibility="Hover"
+      >
+        <div ref={contentRef}>{children}</div>
+      </Scroll>
+    </div>
+  );
+}
+
 export function ThreadNavCategory({
   userId,
   spaceId,
@@ -87,7 +128,7 @@ export function ThreadNavCategory({
   closedCategories,
   setClosedCategories,
 }: ThreadNavCategoryProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [preferences, updatePreferences] = useAtom(makeThreadSidebarPreferencesAtom(userId));
   const { layout, involvedOnly, pinnedThreadKeys } = preferences;
   const grouped = layout === 'sections';
@@ -105,15 +146,6 @@ export function ThreadNavCategory({
   const selectedThreadId = getRoomSearchParams(searchParams).threadId;
   const { needsYouOutside } = getSpaceThreadsSearchParams(searchParams);
   const headingId = useId();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  useScrollAnchorMemory({
-    memory: getThreadNavScrollMemory(userId),
-    memoryKey: JSON.stringify([spaceId, grouped, involvedOnly, closed]),
-    scrollRef,
-    contentRef,
-    ready: !closed && flat.length > 0,
-  });
   const renderRows = (entries: CrossRoomThreadIndexEntry[]) =>
     entries.map((entry) => (
       <ThreadNavItem
@@ -126,6 +158,7 @@ export function ThreadNavCategory({
     ));
   const sectionLabel = (id: LiveThreadWorkflowRow['section']) =>
     t(id === 'idle' ? 'thread.workflow.needsYou' : 'thread.workflow.working');
+  const digits = (count: number) => localDigits(String(count), i18n?.language);
   const toggleGroup = useCallback(
     () => updatePreferences({ type: 'SET_LAYOUT', layout: grouped ? 'recent' : 'sections' }),
     [grouped, updatePreferences]
@@ -169,68 +202,58 @@ export function ThreadNavCategory({
         <>
           <div id={listId} hidden />
           <Text className={css.CategoryState} as="p" size="T200">
-            {t('threadNav.live.counts', { needsYou: totals.idle, working: totals.working })}
+            {`${sectionLabel('idle')}: ${digits(totals.idle)} · ${sectionLabel('working')}: ${digits(totals.working)}`}
           </Text>
         </>
       ) : (
-        <div className={css.RecentlyOpenedListViewport}>
-          <Scroll
-            ref={scrollRef}
-            id={listId}
-            role="region"
-            aria-labelledby={headingId}
-            className={css.RecentlyOpenedList}
-            data-testid="thread-nav-list"
-            direction="Vertical"
-            hideTrack
-            size="300"
-            variant="Background"
-            visibility="Hover"
-          >
-            <div ref={contentRef}>
-              {flat.length === 0 && (
-                <Text className={css.CategoryState} as="p" size="T200">
-                  {t(
-                    pending
-                      ? 'threadNav.loading'
-                      : involvedOnly
-                        ? 'threadNav.live.emptyForMe'
-                        : 'threadNav.live.empty'
-                  )}
-                </Text>
+        <LiveThreadList
+          userId={userId}
+          memoryKey={JSON.stringify([spaceId, grouped, involvedOnly])}
+          headingId={headingId}
+          listId={listId}
+          ready={flat.length > 0}
+        >
+          {flat.length === 0 && (
+            <Text className={css.CategoryState} as="p" size="T200">
+              {t(
+                pending
+                  ? 'threadNav.loading'
+                  : involvedOnly
+                    ? 'threadNav.live.emptyForMe'
+                    : 'threadNav.live.empty'
               )}
-              {grouped
-                ? sections.map(({ id, entries, total }) => {
-                    const categoryId = makeNavCategoryId(THREAD_NAV_CATEGORY_ID, id);
-                    const sectionClosed = closedCategories.has(categoryId);
-                    return (
-                      <section key={id} aria-label={sectionLabel(id)}>
-                        <Button
-                          size="300"
-                          variant="Secondary"
-                          fill="None"
-                          radii="300"
-                          data-category-id={categoryId}
-                          aria-expanded={!sectionClosed}
-                          onClick={handleCategoryClick}
-                          before={
-                            <Icon
-                              size="100"
-                              src={sectionClosed ? Icons.ChevronRight : Icons.ChevronBottom}
-                              data-directional={sectionClosed || undefined}
-                            />
-                          }
-                        >
-                          <Text size="B300">{`${sectionLabel(id)} · ${total}`}</Text>
-                        </Button>
-                        {!sectionClosed && renderRows(entries)}
-                      </section>
-                    );
-                  })
-                : renderRows(flat)}
-            </div>
-          </Scroll>
-        </div>
+            </Text>
+          )}
+          {grouped
+            ? sections.map(({ id, entries, total }) => {
+                const categoryId = makeNavCategoryId(THREAD_NAV_CATEGORY_ID, id);
+                const sectionClosed = closedCategories.has(categoryId);
+                return (
+                  <section key={id} aria-label={sectionLabel(id)}>
+                    <Button
+                      size="300"
+                      variant="Secondary"
+                      fill="None"
+                      radii="300"
+                      data-category-id={categoryId}
+                      aria-expanded={!sectionClosed}
+                      onClick={handleCategoryClick}
+                      before={
+                        <Icon
+                          size="100"
+                          src={sectionClosed ? Icons.ChevronRight : Icons.ChevronBottom}
+                          data-directional={sectionClosed || undefined}
+                        />
+                      }
+                    >
+                      <Text size="B300">{`${sectionLabel(id)} · ${digits(total)}`}</Text>
+                    </Button>
+                    {!sectionClosed && renderRows(entries)}
+                  </section>
+                );
+              })
+            : renderRows(flat)}
+        </LiveThreadList>
       )}
       {spaceId && outsideCount > 0 && (
         <NavItem
