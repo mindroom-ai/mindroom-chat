@@ -710,7 +710,7 @@ function MessageMenuContent(props: MessageMenuContentProps) {
           />
         ),
         confirmed && !mEvent.status && !mEvent.isRedacted() && (
-          <MessageRemindItem key="remind" onOpen={props.onRemind} />
+          <MessageRemindItem key="remind" roomId={room.roomId} onOpen={props.onRemind} />
         ),
         getForwardSource(room, mEvent) && (
           <MenuEntry

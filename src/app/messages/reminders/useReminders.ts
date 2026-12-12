@@ -1,4 +1,4 @@
-import { useContext, useEffect } from 'react';
+import { useContext, useEffect, useMemo } from 'react';
 import {
   QueryClient,
   QueryClientContext,
@@ -44,7 +44,11 @@ const useReminderQueryContext = (route?: MindroomTransport) => {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
   const enabled = client !== fallbackClient && !isClientClosed(mx) && !!route;
-  const key = enabled ? [...clientKey(mx), reminderRouteKey(route)] : ['reminders-disabled'];
+  const routeKey = enabled ? reminderRouteKey(route) : undefined;
+  const key = useMemo(
+    () => (routeKey === undefined ? ['reminders-disabled'] : [...clientKey(mx), routeKey]),
+    [mx, routeKey]
+  );
   useEffect(() => {
     if (enabled) clientLifetime(mx, client);
   }, [mx, client, enabled]);
@@ -119,8 +123,16 @@ export function useRemindersAvailability(transport?: MindroomTransport) {
     {
       queryKey: [...key, 'probe'],
       queryFn: route
-        ? ({ signal }) =>
-            duringClient(mx, client, (s) => probeRemindersIsolated(mx, route, s), signal)
+        ? async ({ signal }) => {
+            const withMatrix = route.hasMatrix;
+            const status = await duringClient(
+              mx,
+              client,
+              (s) => probeRemindersIsolated(mx, route, s),
+              signal
+            );
+            return { status, withMatrix };
+          }
         : skipToken,
       staleTime: 60_000,
       retry: false,
@@ -131,7 +143,24 @@ export function useRemindersAvailability(transport?: MindroomTransport) {
     },
     client
   );
-  return route ? query.data : undefined;
+  useEffect(() => {
+    // An unsupported direct-only answer does not rule out the Matrix route as rooms load.
+    if (
+      route?.hasMatrix &&
+      query.status === 'success' &&
+      !query.isError &&
+      !query.isFetching &&
+      query.data?.status === 'unsupported' &&
+      !query.data.withMatrix &&
+      !isClientClosed(mx)
+    ) {
+      void client.invalidateQueries(
+        { queryKey: [...key, 'probe'], exact: true },
+        { cancelRefetch: false }
+      );
+    }
+  }, [client, key, mx, query.data, query.isError, query.isFetching, query.status, route]);
+  return route ? query.data?.status : undefined;
 }
 
 const selectReminders = ({ pages }: { pages: ReminderListResponse[] }) => {

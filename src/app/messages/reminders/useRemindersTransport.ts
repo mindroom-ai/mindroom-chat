@@ -7,14 +7,15 @@ import { isClientClosed } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
 /** Use the same account route regardless of the room the user is currently reading. */
-export function useRemindersTransport() {
+export function useRemindersTransport(enabled = true) {
   const mx = useMatrixClient();
-  const enabled = !!useContext(QueryClientContext) && !isClientClosed(mx);
+  const client = useContext(QueryClientContext);
+  const canRoute = enabled && !!client && !isClientClosed(mx);
   const { urls, discovered } = useComputerApiUrls();
-  const map = useRoomMindroomServerMap(mx, enabled);
+  const map = useRoomMindroomServerMap(mx, canRoute);
   const origin = discovered ? [...urls].sort()[0] : urls[0];
   return useMemo(() => {
-    if (!enabled) return undefined;
+    if (!canRoute) return undefined;
     const matrixRoutes = [...map.keys()].sort().flatMap((id) => {
       const route = map.get(id);
       return route?.hasMatrix ? [route] : [];
@@ -24,5 +25,5 @@ export function useRemindersTransport() {
       directMindroomTransport(mx, origin) ??
       matrixRoutes[0]
     );
-  }, [mx, enabled, map, origin]);
+  }, [mx, canRoute, map, origin]);
 }

@@ -11,7 +11,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendRoomMessage, sendThreadInRoom } from '../helpers/matrix';
+import { joinRoom, sendRoomMessage, sendThreadInRoom } from '../helpers/matrix';
 import { openMessageMenu } from '../helpers/messageMenu';
 
 const PASSWORD = 'reminders-fixture-password';
@@ -24,7 +24,7 @@ const cors = {
   'Access-Control-Allow-Methods': 'OPTIONS, GET, POST, PATCH, DELETE',
 };
 
-async function mockReminders(page: Page, userId: string) {
+async function mockReminders(page: Page, userId: string, botRoom: string) {
   const items = new Map<string, ReminderPublic>();
   const writes: Array<ReminderCreate | ReminderPatch> = [];
   let probes = 0;
@@ -63,6 +63,8 @@ async function mockReminders(page: Page, userId: string) {
       if (!supported) return json({ detail: 'No such route' }, 404);
       if (method === 'POST') {
         const input = request.postDataJSON() as ReminderCreate;
+        if (input.room_id !== botRoom)
+          return json({ detail: 'No running MindRoom bot is in this room.' }, 503);
         writes.push(input);
         const item: ReminderPublic = {
           ...input,
@@ -116,8 +118,14 @@ const rowFor = (page: Page, id: string) => page.locator(`[data-message-id="${id}
 const activityBell = (page: Page) => page.getByRole('button', { name: /^Activity(?:,|$)/ });
 
 async function fixture(page: Page) {
-  const viewer = await registerDisposableUser(`rem_${Date.now().toString(36)}`, PASSWORD);
-  const room = await createRoom(HOMESERVER, viewer.accessToken, { name: 'Dispatch reminders' });
+  const run = Date.now().toString(36);
+  const viewer = await registerDisposableUser(`rem_${run}`, PASSWORD);
+  const bot = await registerDisposableUser(`mindroom_rem_${run}`, PASSWORD);
+  const room = await createRoom(HOMESERVER, viewer.accessToken, {
+    name: 'Dispatch reminders',
+    invite: [bot.userId],
+  });
+  await joinRoom(HOMESERVER, bot.accessToken, room);
   const { rootId, replyId } = await sendThreadInRoom(HOMESERVER, viewer.accessToken, room, {
     rootBody: 'Dispatch schedule',
     replyBody: REPLY,
@@ -126,7 +134,13 @@ async function fixture(page: Page) {
     msgtype: 'm.text',
     body: TOP,
   });
-  const backend = await mockReminders(page, viewer.userId);
+  const humanRoom = await createRoom(HOMESERVER, viewer.accessToken, { name: 'Human notes' });
+  const humanMessage = 'A note without an agent';
+  const humanEvent = await sendRoomMessage(HOMESERVER, viewer.accessToken, humanRoom, {
+    msgtype: 'm.text',
+    body: humanMessage,
+  });
+  const backend = await mockReminders(page, viewer.userId, room);
   // The disposable homeserver has no TURN service; keep its unrelated SDK error out of this flow.
   await page.route('**/_matrix/client/v3/voip/turnServer', (route) =>
     route.fulfill({ json: { uris: [], ttl: 3600 } })
@@ -140,7 +154,7 @@ async function fixture(page: Page) {
     (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('threaded')),
     room
   );
-  return { room, top, rootId, replyId, backend };
+  return { room, top, rootId, replyId, humanRoom, humanEvent, humanMessage, backend };
 }
 
 async function openReminder(page: Page, id: string, body: string) {
@@ -185,7 +199,8 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
   page,
 }) => {
   test.setTimeout(150_000);
-  const { room, top, rootId, replyId, backend } = await fixture(page);
+  const { room, top, rootId, replyId, humanRoom, humanEvent, humanMessage, backend } =
+    await fixture(page);
   await page.goto(pathFor(room));
   const preset = await openReminder(page, top, TOP);
   await preset.getByRole('button', { name: 'In 20 min' }).click();
@@ -260,6 +275,26 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
   await expect(edit.getByRole('status')).toHaveText('Reminder updated.');
   await edit.getByRole('button', { name: 'Close' }).click();
   await expect(sheet.getByText('Phone follow-up')).toBeVisible();
+
+  await test.step('human-only rooms can manage reminders but do not offer to create one', async () => {
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.goto(pathFor(humanRoom));
+    const row = rowFor(page, humanEvent);
+    await expect(row.getByText(humanMessage, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await activityBell(page).click();
+    const popover = page.getByRole('dialog', { name: 'Activity', exact: true });
+    await popover.getByRole('tab', { name: 'Reminders, 1 pending' }).click();
+    await expect(popover.getByText('Phone follow-up')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+
+    const probes = backend.probes();
+    await openMessageMenu(page, row, humanMessage, false);
+    await expect(page.getByText('Save for later', { exact: true })).toBeVisible();
+    await expect(page.getByText('Remind me', { exact: true })).toBeHidden();
+    expect(backend.probes()).toBe(probes);
+    await page.keyboard.press('Escape');
+  });
 
   await test.step('a 404 probe hides reminders without application console errors', async () => {
     const errors: string[] = [];

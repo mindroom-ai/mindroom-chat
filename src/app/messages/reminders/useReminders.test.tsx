@@ -108,6 +108,7 @@ function directProbeFixture(matrixStatus?: number) {
     route,
     signIn,
     signInReply,
+    sibling,
     probeDirect,
     fetchDirect,
     sendMatrix,
@@ -146,7 +147,9 @@ it.each([
     const probeRequests =
       matrixStatus === undefined ? [remindersPath] : [healthPath, remindersPath];
     expect(fetchDirect.mock.calls.map(([input]) => String(input))).toEqual(
-      [sessionsPath, triggersPath, ...probeRequests, triggersPath].map((path) => `${probeOrigin}${path}`)
+      [sessionsPath, triggersPath, ...probeRequests, triggersPath].map(
+        (path) => `${probeOrigin}${path}`
+      )
     );
     if (matrixStatus === undefined) {
       expect(sendMatrix).not.toHaveBeenCalled();
@@ -185,6 +188,42 @@ it('treats a direct reminder endpoint 403 as unsupported without Matrix fallback
   expect(probeDirect).toHaveBeenCalledOnce();
   expect(sendMatrix).not.toHaveBeenCalled();
 });
+
+it.each([
+  { matrixStatus: 200, finalAvailability: 'available', queryStatus: 'success' },
+  { matrixStatus: 404, finalAvailability: 'unsupported', queryStatus: 'success' },
+  { matrixStatus: 503, finalAvailability: 'unsupported', queryStatus: 'error' },
+])(
+  're-probes a direct-only unsupported result once when Matrix returns $matrixStatus',
+  async ({ matrixStatus, finalAvailability, queryStatus }) => {
+    const { client, route, sibling, wrapper, signInReply, sendMatrix } =
+      directProbeFixture(matrixStatus);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    signInReply.mockImplementation(() => new Response(null, { status: 403 }));
+    const { result, rerender } = renderHook((transport) => useRemindersAvailability(transport), {
+      initialProps: sibling,
+      wrapper,
+    });
+    await waitFor(() => expect(result.current).toBe('unsupported'));
+    const probe = () => client.getQueryCache().getAll()[0]?.state;
+    expect(probe()?.data).toEqual({ status: 'unsupported', withMatrix: false });
+    expect(sendMatrix).not.toHaveBeenCalled();
+
+    rerender(route);
+    await waitFor(() => {
+      expect(sendMatrix).toHaveBeenCalledOnce();
+      expect(probe()).toMatchObject({ status: queryStatus, fetchStatus: 'idle' });
+      expect(result.current).toBe(finalAvailability);
+    });
+    rerender(route);
+    expect(probe()?.data).toEqual({
+      status: finalAvailability,
+      withMatrix: queryStatus === 'success',
+    });
+    expect(invalidate).toHaveBeenCalledOnce();
+    expect(signInReply).toHaveBeenCalledTimes(2);
+  }
+);
 
 it('rechecks a 503 at 30 seconds, then stops polling on success', async () => {
   vi.useFakeTimers();

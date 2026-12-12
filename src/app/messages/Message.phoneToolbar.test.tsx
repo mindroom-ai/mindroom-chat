@@ -4,6 +4,7 @@ import { ClientEvent, EventStatus } from 'matrix-js-sdk';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as roomServer from '../computer/useRoomMindroomServer';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -231,9 +232,20 @@ describe('Message toolbar on a phone', () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
+  function mockRoomAgent(hasAgent: boolean) {
+    vi.spyOn(roomServer, 'useRoomMindroomServer').mockReturnValue({
+      hasAgent,
+      apiUrl: undefined,
+      transport: undefined,
+      pending: false,
+      unavailable: false,
+    });
+  }
+
   it('probes only when the menu opens, opens Remind me, and returns focus to the phone toolbar', async () => {
     allowMenuFocus();
     const { route, send } = matrixRoute();
+    mockRoomAgent(true);
     send.mockResolvedValue(new Response(null, { status: 200 }));
     vi.mocked(useRemindersTransport).mockClear().mockReturnValue(route);
     const { text } = await mountMessage(
@@ -250,6 +262,7 @@ describe('Message toolbar on a phone', () => {
     const opener = screen.getByRole('button', { name: 'More Options' });
     await press(opener, 'touch', opener);
     fireEvent.click(await screen.findByText('Remind me', { exact: true }));
+    expect(useRemindersTransport).toHaveBeenCalledWith(true);
     const dialog = screen.getByRole('dialog', { name: 'Remind me' });
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
@@ -257,6 +270,28 @@ describe('Message toolbar on a phone', () => {
     await press(opener, 'touch', opener);
     expect(screen.getByText('Remind me', { exact: true })).toBeTruthy();
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer or probe Remind me in a human-only room even with a capable backend', async () => {
+    allowMenuFocus();
+    mockRoomAgent(false);
+    const { route, send } = matrixRoute();
+    send.mockResolvedValue(new Response(null, { status: 200 }));
+    vi.mocked(useRemindersTransport).mockClear().mockReturnValue(route);
+    const { text } = await mountMessage(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new QueryClient()
+    );
+    await press(text, 'touch', row());
+    fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+    expect(screen.getByText('Save for later', { exact: true })).toBeTruthy();
+    expect(screen.queryByText('Remind me', { exact: true })).toBeNull();
+    expect(useRemindersTransport).toHaveBeenCalledWith(false);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it.each([
