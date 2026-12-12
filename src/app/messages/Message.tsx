@@ -68,6 +68,7 @@ import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
 import { MessageEditor } from './edit/MessageEditor';
@@ -1139,7 +1140,10 @@ export function Message({
     : undefined;
 
   const reading = usePhoneReadingLayout(messageLayout) && !embedded;
-  const modelBadge = aiRunInfo && <ModelBadge info={aiRunInfo} inline={reading} />;
+  const modelBadge =
+    aiRunInfo && getAiRunCompactModelLabel(aiRunInfo) ? (
+      <ModelBadge info={aiRunInfo} inline={reading} />
+    ) : undefined;
   const avatarFallback = () => <Icon filled size="200" src={Icons.User} />;
   const renderAvatar = () => {
     const avatar = (
@@ -1169,6 +1173,19 @@ export function Message({
       dismissMenu();
       controls?.openDetails();
     };
+    const sender = (
+      <Username
+        as="button"
+        data-find-searchable="sender"
+        data-user-id={senderId}
+        tone={nameTone}
+        onClick={onUsernameClick}
+      >
+        <Text as="span" size="T400" truncate>
+          <UsernameBold>{senderDisplayName}</UsernameBold>
+        </Text>
+      </Username>
+    );
     const header = (
       <Box
         className={classNames(css.SenderLine, reading && css.ReadingSenderLine)}
@@ -1177,18 +1194,14 @@ export function Message({
         justifyContent="Start"
         alignItems="Center"
       >
-        <Username
-          as="button"
-          data-find-searchable="sender"
-          data-user-id={senderId}
-          tone={nameTone}
-          onClick={onUsernameClick}
-        >
-          <Text as="span" size="T400" truncate>
-            <UsernameBold>{senderDisplayName}</UsernameBold>
-          </Text>
-        </Username>
-        {reading && modelBadge}
+        {reading && modelBadge ? (
+          <div className={css.ReadingIdentity}>
+            {sender}
+            {modelBadge}
+          </div>
+        ) : (
+          sender
+        )}
         <Box
           className={classNames(controls && aiRunDetailsTarget, reading && css.ReadingTime)}
           shrink="No"

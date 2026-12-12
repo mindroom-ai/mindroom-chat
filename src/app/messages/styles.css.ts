@@ -3,7 +3,7 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
-import { InlineBadge } from './agent-run/ModelBadge.css';
+import { inlineBadgeGap } from './agent-run/ModelBadge.css';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -30,6 +30,21 @@ globalStyle(`${SenderLine} button`, {
   },
 });
 
+/** Fit both touch targets to the wider label, within the space the clock leaves. */
+export const ReadingIdentity = style({
+  display: 'contents',
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'grid',
+      gridTemplateRows: 'subgrid',
+      gridArea: '1 / 1 / span 2',
+      justifySelf: 'start',
+      minInlineSize: senderTargetPx,
+      maxInlineSize: '100%',
+    },
+  },
+});
+
 /** One header track beside the avatar, with a second row only for a model or duration. */
 export const ReadingSenderLine = style({
   alignSelf: 'stretch',
@@ -41,13 +56,25 @@ export const ReadingSenderLine = style({
       gridTemplateRows: 'auto',
       rowGap: 0,
     },
-    [`&&:has(> ${InlineBadge}, [data-reply-time-part="duration"])`]: {
+    [`&&:has(> ${ReadingIdentity}, [data-reply-time-part="duration"])`]: {
       gridTemplateRows: 'auto auto',
     },
   },
-  '@media': { '(pointer: coarse)': { minBlockSize: senderTargetPx } },
+  '@media': {
+    '(pointer: coarse)': {
+      minBlockSize: senderTargetPx,
+      selectors: {
+        [`&&:has(> ${ReadingIdentity})`]: {
+          // The header owns the gap up to the body, including when the toolbar measures it.
+          minBlockSize: `calc(${senderTargetPx}px + ${inlineBadgeGap})`,
+          marginBlockEnd: `calc(-1 * ${inlineBadgeGap})`,
+        },
+      },
+    },
+  },
 });
-globalStyle(`${ReadingSenderLine} > [data-find-searchable="sender"]`, {
+const readingSender = '[data-find-searchable="sender"]';
+globalStyle(`${ReadingSenderLine} > ${readingSender}, ${ReadingIdentity} > ${readingSender}`, {
   gridArea: '1 / 1 / -1',
   justifySelf: 'start',
   alignSelf: 'stretch',
@@ -56,10 +83,11 @@ globalStyle(`${ReadingSenderLine} > [data-find-searchable="sender"]`, {
   // Match the visual center of the avatar, whose wrapper has a 4 px top inset.
   paddingBlockStart: toRem(4),
 });
-globalStyle(`${ReadingSenderLine}:has(> ${InlineBadge}) > [data-find-searchable="sender"]`, {
+globalStyle(`${ReadingIdentity} > ${readingSender}`, {
   gridRowEnd: 'span 1',
   alignItems: 'end',
   minBlockSize: 0,
+  '@media': { '(pointer: coarse)': { justifySelf: 'stretch' } },
 });
 
 /** Let the single time control take one or both rows of the reading header. */
