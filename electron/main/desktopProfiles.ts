@@ -157,12 +157,6 @@ export function createDesktopProfiles(
         const previous = latest.profiles.find((profile) => profile.id === id);
         const baseline = input.id === undefined ? input : previous;
         if (!baseline) return { ok: false, code: 'UNKNOWN_PROFILE' } as const;
-        if (
-          input.name === undefined &&
-          input.icon === undefined &&
-          input.openOnLaunch === undefined
-        )
-          return { ok: true, value: id } as const;
         let icon: DesktopProfileRecord['icon'] = previous?.icon ?? {
           kind: 'preset',
           preset: 'teal',
