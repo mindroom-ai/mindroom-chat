@@ -169,7 +169,12 @@ describe('Live threads dock order and counts', () => {
     const { flat, sections } = dock([older, newestPin, newer, oldestPin], {
       pins: [oldestPin.key, newestPin.key],
     });
-    expect(flat.map(({ key }) => key)).toEqual(['old-pin', 'new-pin', 'newer', 'older']);
+    expect(flat).toMatchObject([
+      { entry: oldestPin, section: 'idle' },
+      { entry: newestPin, section: 'working' },
+      { entry: newer, section: 'idle' },
+      { entry: older, section: 'idle' },
+    ]);
     expect(sectionKeys(sections)).toEqual([
       ['idle', ['old-pin', 'newer', 'older']],
       ['working', ['new-pin']],

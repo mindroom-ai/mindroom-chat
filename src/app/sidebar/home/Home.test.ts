@@ -1298,24 +1298,25 @@ describe('Home', () => {
 
     act(() => renderer.unmount());
   });
-  it('offers New Space from both Add rooms menus and the inline row, even with the rail button hidden', () => {
+  it('keeps one creation action per header when Outside spaces and Spaces are folded', () => {
     const { renderer, store } = renderHome(['!room:example.org', '!work:example.org']);
-    const headerPlus = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Add rooms'
-    );
-    const [addRooms] = homeActions(renderer, 'add');
-    const [newSpace] = homeActions(renderer, 'new-space');
-    expect(textOf(newSpace!).trim()).toBe('New Space');
-    expectCreateSpaceStaysInHome(newSpace!, store);
-    for (const opener of [headerPlus, addRooms!]) {
-      act(() => {
-        opener.props.onClick(fakeAnchorEvent);
-      });
-      const [entry] = homeActions(renderer, 'create-space');
-      expect(textOf(entry!).trim()).toBe('New Space');
-      expectCreateSpaceStaysInHome(entry!, store);
-      expect(homeActions(renderer, 'create-space')).toHaveLength(0);
+    const header = (name: string) =>
+      renderer.root.find(
+        (node) => node.type === 'button' && node.props['aria-label'] === name
+      );
+    const addRooms = header('Add rooms');
+    const newSpace = header('New Space');
+    for (const categoryId of ['home|room', 'home|spaces']) {
+      act(() => store.set(closedState.atom!, { type: 'PUT', categoryId }));
     }
+    expect(homeActions(renderer, 'add')).toEqual([addRooms]);
+    expect(homeActions(renderer, 'new-space')).toEqual([newSpace]);
+    expectCreateSpaceStaysInHome(newSpace, store);
+    act(() => addRooms.props.onClick(fakeAnchorEvent));
+    const [entry] = homeActions(renderer, 'create-space');
+    expect(textOf(entry!).trim()).toBe('New Space');
+    expectCreateSpaceStaysInHome(entry!, store);
+    expect(homeActions(renderer, 'create-space')).toHaveLength(0);
     act(() => renderer.unmount());
   });
 
