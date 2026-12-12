@@ -512,6 +512,18 @@ test.describe('persistent thread navigation', () => {
         path: test.info().outputPath(`issue073-thread-nav-${viewport.width}.png`),
       });
 
+      if (viewport.label === 'desktop') {
+        const oldest = getThreadButton(page, fixtures[0]!.rootBody);
+        await oldest.scrollIntoViewIfNeeded();
+        const scrollTop = () => liveList.evaluate((list) => list.scrollTop);
+        const beforeFold = await scrollTop();
+        expect(beforeFold).toBeGreaterThan(0);
+        await liveToggle.click();
+        await expect(liveList).toHaveCount(0);
+        await liveToggle.click();
+        await expect.poll(scrollTop).toBeCloseTo(beforeFold, 0);
+        await expect(oldest).toBeInViewport();
+      }
       await liveToggle.click();
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
       await expect(liveList).toHaveCount(0);
