@@ -8,6 +8,7 @@ import {
   readCachedByteBreakdown,
   readTotalCachedBytes,
 } from '../cacheStoreAttachmentBytes';
+import * as cacheStorePages from '../cacheStorePages';
 import { requestResult, transactionComplete } from '../cacheStorePages';
 import {
   loadCachedScaledPicture,
@@ -15,9 +16,11 @@ import {
   scaledPictureKey,
 } from '../cacheStoreScaledPictures';
 import {
+  ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
   ATTACHMENTS_STORE,
   ATTACHMENT_BYTES_STAMP_KEY,
   ATTACHMENT_BYTES_SUMMARY_KEY,
+  ATTACHMENT_REFERENCES_STORE,
   EVICTION_PROTECTED_VERDICT_TTL_MS,
   EVICTION_RECENT_OPEN_WINDOW_MS,
   type CachedAttachmentBytesSummaryRecord,
@@ -233,6 +236,48 @@ it("leaves unused rooms alone when a protected room's media alone exceeds the bu
   });
   expect(await hasText('room-cold')).toBe(true);
   expect(trace.mock.calls[0]?.[1]?.protected_bytes).toBeGreaterThan(4000);
+});
+
+it('keeps cold room histories when a focused-room save makes the budget unattainable', async () => {
+  await saveText('room-cold', 1);
+  await saveText('room-other', 2);
+  await saveText('room-focused', 3);
+  await save('cold', 'room-cold');
+  await store.noteRoomOpened(session, 'room-focused');
+  await store.runCacheEvictionIfOverBudget(session);
+  store.setEvictionProtectedRoomIds(['room-focused']);
+  store.__setCacheStoreByteBudgetForTests(1500);
+
+  const scan = cacheStorePages.scanIndexKeyPages;
+  let mediaScans = 0;
+  vi.spyOn(cacheStorePages, 'scanIndexKeyPages').mockImplementation(async (...args) => {
+    const scanning = scan(...args);
+    const [, stores, index] = args;
+    if (index !== ATTACHMENTS_BY_ACCESS_BYTES_INDEX) return scanning;
+    if (!stores.includes(ATTACHMENT_REFERENCES_STORE)) return scanning;
+    mediaScans += 1;
+    if (mediaScans !== 1) return scanning;
+    // The save commits after the media snapshot, but before the planner returns.
+    const [, saved] = await Promise.all([
+      scanning,
+      store.putCachedAttachment(
+        session,
+        { mxcUri: 'mxc://test/focused', bytes: new ArrayBuffer(1450), mimeType: 'image/png' },
+        { roomId: 'room-focused' }
+      ),
+    ]);
+    expect(saved).toBe('committed');
+  });
+
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    evictedMxcUris: ['mxc://test/cold'],
+    evictedRoomIds: [],
+    underPressure: true,
+  });
+  expect(mediaScans).toBe(2);
+  expect(await store.loadCachedAttachment(session, 'mxc://test/cold')).toBeUndefined();
+  expect(await hasText('room-cold')).toBe(true);
+  expect(await hasText('room-other')).toBe(true);
 });
 
 it("counts an evicted room's attachment bytes toward the target", async () => {

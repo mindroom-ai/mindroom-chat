@@ -253,18 +253,19 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
           };
     let { bytesAfter } = media;
     const evictedRoomIds: string[] = [];
+    const roomPassCurrent = () => passCurrent() && proof.current();
     // If protected bytes alone exceed the budget, clearing other rooms cannot end pressure.
     if (
       bytesAfter > budget &&
       plan.totalProtectedBytes <= budget &&
-      passCurrent() &&
+      roomPassCurrent() &&
       !media.replan
     ) {
       let estimated = false;
-      for (const roomId of await readRoomEvictionOrder(sessionId, db, plan, passCurrent)) {
-        if (!passCurrent() || bytesAfter <= target) break;
+      for (const roomId of await readRoomEvictionOrder(sessionId, db, plan, roomPassCurrent)) {
+        if (!roomPassCurrent() || bytesAfter <= target) break;
         // eslint-disable-next-line no-await-in-loop
-        const freed = await clearRoom(db, sessionId, roomId, passCurrent);
+        const freed = await clearRoom(db, sessionId, roomId, roomPassCurrent);
         if (freed === undefined) continue;
         evictedRoomIds.push(roomId);
         bytesAfter -= freed;
