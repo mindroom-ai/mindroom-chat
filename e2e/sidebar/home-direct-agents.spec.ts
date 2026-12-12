@@ -15,8 +15,10 @@ import {
   registerAgentAccount,
   sendRoomMessage,
   sendStateEvent,
+  sendThreadInRoom,
   setAccountData,
 } from '../helpers/matrix';
+import { openThreadsCategory } from '../helpers/threadsCategory';
 
 // Home tabs preserve all DM and agent rows and their actions. Filters and inactive-tab unread
 // indicators stay scoped, while the optional Direct Messages rail shortcut still works separately.
@@ -327,8 +329,22 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await tab('DMs').click();
   await expect(dmFilter).toHaveValue('Liam');
 
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      sendThreadInRoom(HOMESERVER, viewer.accessToken, general, {
+        rootBody: `Live dock fixture ${i}`,
+        replyBody: 'Fill the Live dock while revealing People.',
+      })
+    )
+  );
   await page.setViewportSize({ width: 1280, height: 440 });
   await page.goto('/home/');
+  await openThreadsCategory(page);
+  await expect
+    .poll(() =>
+      nav.getByTestId('thread-nav-list').evaluate((el) => el.scrollHeight > el.clientHeight)
+    )
+    .toBe(true);
   for (const [label, target, userId, name] of [
     ['DMs', liamRow, liam.userId, 'Liam'],
     ['Agents', devRow, devAgent.userId, 'DevAgent'],
@@ -352,17 +368,25 @@ test('browses and filters Home lists without losing conversations or Direct Mess
       await palette.locator(`[role="option"][data-item-id="user:${userId}"]`).click();
       await expect(palette).toBeHidden();
       await expect(target).toHaveAttribute('aria-current', 'page');
-      expect(
-        await target.evaluate((link) => {
-          const chrome = link.closest('[data-y-scrollbar-width]')!.firstElementChild!;
-          const bounds = link.getBoundingClientRect();
-          const hit = document.elementFromPoint(
-            bounds.x + bounds.width / 2,
-            bounds.y + bounds.height / 2
-          );
-          return bounds.top >= chrome.getBoundingClientRect().bottom - 1 && link.contains(hit);
-        })
-      ).toBe(true);
+      const shown = await target.evaluate((link) => {
+        const frame = link.closest<HTMLElement>('[data-y-scrollbar-width]')!;
+        const chrome = frame.firstElementChild!;
+        const bounds = link.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          bounds.x + bounds.width / 2,
+          bounds.y + bounds.height / 2
+        );
+        return {
+          rowTop: bounds.top,
+          rowBottom: bounds.bottom,
+          chromeBottom: chrome.getBoundingClientRect().bottom,
+          panel: frame.clientHeight,
+          offset: frame.scrollTop,
+          hit: link.contains(hit),
+        };
+      });
+      expect(shown.rowTop, JSON.stringify(shown)).toBeGreaterThanOrEqual(shown.chromeBottom - 1);
+      expect(shown.hit, JSON.stringify(shown)).toBe(true);
     });
   }
 });

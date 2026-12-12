@@ -88,7 +88,7 @@ function HomeNavigation({ userId }: { userId: string }) {
     : createSelected
       ? 'rooms'
       : undefined;
-  const { tab, filters, selectTab, setFilter, revealRoomId, centerReveal } = useHomeBrowsing({
+  const { tab, filters, selectTab, setFilter, revealRoomId } = useHomeBrowsing({
     roomId: selectedRoomId,
     tab: selectedTab,
     ready: viewport !== null,
@@ -105,11 +105,7 @@ function HomeNavigation({ userId }: { userId: string }) {
     tab === 'rooms' || !viewport ? undefined : makeNavScrollMemoryKey(userId, `home-${tab}`),
     scrollRef
   );
-  useRevealCurrentNavLink(
-    viewport,
-    tab === 'rooms' ? undefined : revealRoomId,
-    centerReveal ? 'center' : 'nearest'
-  );
+  useRevealCurrentNavLink(viewport, tab === 'rooms' ? undefined : revealRoomId);
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];
   const visibleAgents =

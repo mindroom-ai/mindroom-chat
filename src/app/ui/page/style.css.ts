@@ -165,6 +165,9 @@ export const PageScrollbar = style({
   zIndex: 2,
 });
 
+globalStyle(`${PageNavScroll}.${PageScroll}`, {
+  vars: { [SCROLL_HEADER_HEIGHT_PROPERTY]: 'inherit' },
+});
 // Give at least one touch row a clear path when the navigation viewport is shorter than its chrome.
 const navStickyHeight = `clamp(0px, calc(100cqh - ${toRem(44)}), ${scrollHeaderHeight})`;
 globalStyle(`${PageNavScroll} > ${PageScrollViewport}`, { scrollPaddingTop: navStickyHeight });

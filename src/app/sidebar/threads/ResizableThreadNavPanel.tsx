@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { useAtom } from 'jotai';
 import { blockSelection } from '../../ui/dragSelection';
+import { scrollHeaderHeight } from '../../ui/page/scrollHeaderInset';
 import {
   DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT,
   MAX_RECENTLY_OPENED_PANEL_HEIGHT,
@@ -39,6 +40,7 @@ const clampPanelHeight = (height: number, { minHeight, maxHeight }: PanelBounds)
   Math.min(Math.max(minHeight, Math.round(height)), Math.max(minHeight, maxHeight));
 
 const MIN_NAV_LIST_HEIGHT = 64;
+const liveDockAvailableHeight = `calc(100% - max(${RECENTLY_OPENED_PANEL_RESERVED_HEIGHT}px, ${scrollHeaderHeight} + ${MIN_NAV_LIST_HEIGHT}px))`;
 
 const getPanelBounds = (panel?: HTMLElement | null, chrome?: HTMLElement | null): PanelBounds => {
   const container = panel?.parentElement?.getBoundingClientRect();
@@ -217,7 +219,7 @@ export function ResizableThreadNavPanel({
           ? undefined
           : {
               maxHeight: chromeRef
-                ? renderedPanelHeight
+                ? `min(${Math.max(panelHeight, bounds.minHeight)}px, max(${bounds.minHeight}px, ${liveDockAvailableHeight}))`
                 : `min(${panelHeight}px, calc(100% - ${RECENTLY_OPENED_PANEL_RESERVED_HEIGHT}px))`,
             }
       }

@@ -4,7 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { ScrollHeaderProvider } from '../glass/SurfaceContext';
 import { InsetScrollbar } from '../InsetScrollbar';
 import { Viewport } from '../InsetScrollbar.css';
-import { SCROLL_HEADER_HEIGHT_PROPERTY } from './scrollHeaderInset';
+import {
+  SCROLL_HEADER_HEIGHT_PROPERTY,
+  scrollHeaderInsetOwner,
+  syncScrollHeaderInset,
+} from './scrollHeaderInset';
 import * as css from './style.css';
 
 export type PageScrollViewportProps = Pick<
@@ -42,20 +46,15 @@ export const useStickyHeaderInset = (
     const header = headerRef.current;
     if (!frame) return undefined;
     if (!header || !hasHeader) return undefined;
-    let lastHeight: number | undefined;
-    const publish = () => {
-      const next = header.offsetHeight;
-      if (next === lastHeight) return;
-      lastHeight = next;
-      frame.style.setProperty(SCROLL_HEADER_HEIGHT_PROPERTY, `${next}px`);
-    };
+    const owner = scrollHeaderInsetOwner(frame);
+    const publish = () => syncScrollHeaderInset(header);
     publish();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(publish);
     observer.observe(header);
     return () => {
       observer.disconnect();
-      frame.style.removeProperty(SCROLL_HEADER_HEIGHT_PROPERTY);
+      owner.style.removeProperty(SCROLL_HEADER_HEIGHT_PROPERTY);
     };
   }, [frameRef, headerRef, hasHeader]);
 };
@@ -96,7 +95,7 @@ export function PageScroll({
         data-y-scrollbar-width={0}
       >
         {header && (
-          <div ref={headerRef} className={css.PageScrollHeader}>
+          <div ref={headerRef} className={css.PageScrollHeader} data-page-scroll-header="">
             <ScrollHeaderProvider value>{header}</ScrollHeaderProvider>
           </div>
         )}
