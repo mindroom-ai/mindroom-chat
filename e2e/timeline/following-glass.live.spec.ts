@@ -250,12 +250,12 @@ const followingGlass = async (page: Page, testInfo: TestInfo) => {
     await page.screenshot({ path: testInfo.outputPath('following-reader.png') });
     await readerButton.click();
     const readers = page
-      .getByText('Seen by', { exact: true })
+      .getByRole('heading', { name: 'Read by', exact: true })
       .locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
     await expect(readers).toBeVisible();
     await expect(readers.getByText('Avery', { exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByText('Seen by', { exact: true })).not.toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Read by', exact: true })).not.toBeVisible();
 
     const nextBody = 'A new note is waiting to be read.';
     const nextEvent = await sendRoomMessage(homeserver, author.accessToken, roomId, {

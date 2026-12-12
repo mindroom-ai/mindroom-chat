@@ -179,7 +179,10 @@
       }
     },
     "eventReaders": {
-      "close": "Kapat"
+      "close": "Kapat",
+      "readBy": "Okuyanlar",
+      "empty": "Henüz görünür bir okundu bilgisi yok.",
+      "privacyNote": "Yalnızca bu mesaj veya sonraki bir mesaj için herkese açık okundu bilgisi gönderenler gösterilir. Okundu bilgisini gizleyen veya kapatan kişiler listelenmez. Okundu bilgisi, kişinin içeriği okuduğunu veya okuduğunu teyit ettiğini garanti etmez."
     },
     "imagePackContent": {
       "uploadFailed": "Görseller yüklenemedi. Tekrar deneyin.",

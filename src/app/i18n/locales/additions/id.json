@@ -174,7 +174,10 @@
       }
     },
     "eventReaders": {
-      "close": "Tutup"
+      "close": "Tutup",
+      "readBy": "Dibaca oleh",
+      "empty": "Belum ada tanda dibaca yang terlihat.",
+      "privacyNote": "Hanya orang dengan tanda dibaca publik pada pesan ini atau pesan setelahnya yang ditampilkan. Orang yang merahasiakan atau menonaktifkan tanda dibaca tidak tercantum. Tanda ini tidak menjamin bahwa mereka telah membaca atau mengonfirmasi isi pesan."
     },
     "imagePackContent": {
       "uploadFailed": "Gambar tidak dapat diunggah. Coba lagi.",

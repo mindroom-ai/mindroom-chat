@@ -37,6 +37,7 @@ const NAMES: Record<string, string> = {
 
 type FakeRoom = EventEmitter & {
   joined: Set<string>;
+  getJoinedMembers: () => { userId: string }[];
   read: Set<string>;
   latest: { id: string; sender: string };
   liveTimeline: { getEvents: () => unknown[] };
@@ -61,8 +62,8 @@ const makeRoom = (): FakeRoom => {
     getThread: () => null,
     getJoinedMembers: () => [...emitter.joined].map((userId) => ({ userId })),
     getMember: (userId: string) => ({ rawDisplayName: NAMES[userId] }),
-    hasUserReadEvent: (userId: string, eventId: string) =>
-      eventId === emitter.latest.id && emitter.read.has(userId),
+    getReadReceiptForUserId: (userId: string) =>
+      emitter.read.has(userId) ? { eventId: emitter.latest.id, data: { ts: 1 } } : null,
   });
   return emitter;
 };
@@ -121,6 +122,10 @@ it('names a reader as their receipt arrives and lists the readers on press', asy
 
   act(() => button?.click());
   expect(view.querySelector('[data-readers-of="$latest"]')?.textContent).toBe('@avery:example.org');
+
+  room.joined.delete('@avery:example.org');
+  await emitting(() => room.emit('RoomState.members'));
+  expect(strip(view)).toBeNull();
 });
 
 it('follows the newest event, so a new message hides the names again', async () => {
@@ -159,36 +164,27 @@ it('does not draw the row again for events that leave the same readers', async (
 it('reads once for a page of older history, which brings an event for each of its events', async () => {
   const room = makeRoom();
   room.read.add('@avery:example.org');
-  const hasUserReadEvent = vi.spyOn(
-    room as unknown as { hasUserReadEvent: () => boolean },
-    'hasUserReadEvent'
-  );
   const view = render(room);
+  const scans = vi.spyOn(room, 'getJoinedMembers');
   const older = () =>
     room.emit('Room.timeline', {}, room, true, false, { timeline: room.liveTimeline });
 
-  let asked = hasUserReadEvent.mock.calls.length;
   await emitting(older);
-  const askedForOneRead = hasUserReadEvent.mock.calls.length - asked;
-  expect(askedForOneRead).toBeGreaterThan(0);
+  expect(scans).toHaveBeenCalledTimes(1);
 
-  asked = hasUserReadEvent.mock.calls.length;
+  scans.mockClear();
   await emitting(() => {
     for (let event = 0; event < 50; event += 1) older();
   });
-  expect(hasUserReadEvent.mock.calls.length - asked).toBe(askedForOneRead);
+  expect(scans).toHaveBeenCalledTimes(1);
   expect(names(view)).toContain('Avery');
 });
 
 it('asks no receipts for the events and receipts of threads the room view does not show', async () => {
   const room = makeRoom();
   room.read.add('@avery:example.org');
-  const hasUserReadEvent = vi.spyOn(
-    room as unknown as { hasUserReadEvent: () => boolean },
-    'hasUserReadEvent'
-  );
   const view = render(room);
-  const askedOnFirstDraw = hasUserReadEvent.mock.calls.length;
+  const scans = vi.spyOn(room, 'getJoinedMembers');
 
   // A streamed reply's edits land in its thread's timeline, which the room passes on, and give
   // the agent a receipt in that thread.
@@ -205,7 +201,7 @@ it('asks no receipts for the events and receipts of threads the room view does n
       room.emit('Room.receipt', threadReceipt, room);
     }
   });
-  expect(hasUserReadEvent.mock.calls.length).toBe(askedOnFirstDraw);
+  expect(scans).not.toHaveBeenCalled();
 
   // A receipt in the main timeline still counts.
   const mainReceipt = {
@@ -214,7 +210,7 @@ it('asks no receipts for the events and receipts of threads the room view does n
     }),
   };
   await emitting(() => room.emit('Room.receipt', mainReceipt, room));
-  expect(hasUserReadEvent.mock.calls.length).toBeGreaterThan(askedOnFirstDraw);
+  expect(scans).toHaveBeenCalledTimes(1);
 
   // An event of the room's own timeline still refreshes the row.
   room.latest = { id: '$newer', sender: '@sam:example.org' };
@@ -245,22 +241,18 @@ it('in a thread, reads once for a burst of updates, and again for each later one
   const room = makeRoom();
   const thread = { id: '$thread', liveTimeline: room.liveTimeline };
   Object.assign(room, { getThread: (id: string) => (id === thread.id ? thread : null) });
-  const hasUserReadEvent = vi.spyOn(
-    room as unknown as { hasUserReadEvent: () => boolean },
-    'hasUserReadEvent'
-  );
   const view = render(room, thread.id);
+  const scans = vi.spyOn(room, 'getJoinedMembers');
   expect(names(view)).toBe('');
 
   // The SDK adds the thread's first page in one go, with an update for each of its events.
-  let asked = hasUserReadEvent.mock.calls.length;
   await emitting(() => room.emit('Thread.update', thread));
-  const askedForOneRead = hasUserReadEvent.mock.calls.length - asked;
-  asked = hasUserReadEvent.mock.calls.length;
+  expect(scans).toHaveBeenCalledTimes(1);
+  scans.mockClear();
   await emitting(() => {
     for (let update = 0; update < 20; update += 1) room.emit('Thread.update', thread);
   });
-  expect(hasUserReadEvent.mock.calls.length - asked).toBe(askedForOneRead);
+  expect(scans).toHaveBeenCalledTimes(1);
 
   // A later update reads again even when the newest event stays, as when a reply that held a
   // receipt is found again after a redaction moved it.

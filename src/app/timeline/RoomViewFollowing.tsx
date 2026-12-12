@@ -12,6 +12,7 @@ import {
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { EventReaders } from '../messages/EventReaders';
+import { getJoinedEventReaders, sameReaders } from '../messages/receiptReaders';
 import { Modal500 } from '../ui/Modal500';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSetting } from '../preferences/useSetting';
@@ -65,23 +66,11 @@ const readFollowers = (
   const event = latestSyncedEvent(room, threadId);
   const eventId = event?.getId();
   if (!event || !eventId) return undefined;
-  const sender = event.getSender();
-  const userIds = room
-    .getJoinedMembers()
-    .map(({ userId }) => userId)
-    .filter(
-      (userId) => userId !== myUserId && userId !== sender && room.hasUserReadEvent(userId, eventId)
-    );
-  return { eventId, userIds };
+  return { eventId, userIds: getJoinedEventReaders(room, event, myUserId) };
 };
 
 const sameFollowing = (a: Following | undefined, b: Following | undefined): boolean =>
-  a === b ||
-  (!!a &&
-    !!b &&
-    a.eventId === b.eventId &&
-    a.userIds.length === b.userIds.length &&
-    a.userIds.every((userId, index) => userId === b.userIds[index]));
+  a === b || (!!a && !!b && a.eventId === b.eventId && sameReaders(a.userIds, b.userIds));
 
 /**
  * The followers of the room or thread, read again when receipts, events or members arrive. An
@@ -127,12 +116,14 @@ const useFollowers = (room: Room, threadId: string | undefined, myUserId: string
     room.on(ThreadEvent.Update, refreshForThread);
     // Members load lazily, so a follower may only be known once the member list arrives.
     room.on(RoomStateEvent.NewMember, refreshSoon);
+    room.on(RoomStateEvent.Members, refreshSoon);
     return () => {
       subscribed = false;
       room.removeListener(RoomEvent.Receipt, refreshForReceipt);
       room.removeListener(RoomEvent.Timeline, refreshForTimeline);
       room.removeListener(ThreadEvent.Update, refreshForThread);
       room.removeListener(RoomStateEvent.NewMember, refreshSoon);
+      room.removeListener(RoomStateEvent.Members, refreshSoon);
     };
   }, [room, threadId, myUserId]);
 
