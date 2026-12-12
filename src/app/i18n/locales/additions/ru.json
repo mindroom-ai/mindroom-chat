@@ -175,6 +175,7 @@
       "next": "Ещё превью ссылок"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Часто используемые",
       "addCustomEmojiName": "Название",
       "cancel": "Отмена",
       "skinTone": "Тон кожи",

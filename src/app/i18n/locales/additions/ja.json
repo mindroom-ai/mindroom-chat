@@ -160,6 +160,7 @@
       "next": "その他のリンクプレビュー"
     },
     "emojiBoard": {
+      "frequentlyUsed": "よく使う絵文字",
       "addCustomEmojiName": "名前",
       "cancel": "キャンセル",
       "skinTone": "肌の色",

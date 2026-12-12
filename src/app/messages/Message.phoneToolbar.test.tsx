@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ClientEvent } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
-import { makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
+import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
 import type { MessageProps } from './Message';
+import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './styles.css';
 
 vi.unmock('../ui/glass/GlassPrimitives');
 
@@ -29,7 +31,23 @@ vi.mock('../bug-reports/MessageBugReportItem', () => ({
   useCanReportMessageBug: () => false,
 }));
 vi.mock('../avatars/UserAvatar', () => ({ UserAvatar: () => null }));
-vi.mock('../emoji/board/LazyEmojiBoard', () => ({ EmojiBoard: () => 'Emoji board' }));
+vi.mock('../emoji/board/LazyEmojiBoard', () => ({
+  EmojiBoard: ({
+    recordUsage,
+    onTextReaction,
+  }: {
+    recordUsage: boolean;
+    onTextReaction: (text: string) => void;
+  }) => (
+    <button
+      type="button"
+      data-record-usage={recordUsage}
+      onClick={() => onTextReaction('free text')}
+    >
+      Emoji board
+    </button>
+  ),
+}));
 
 const loadMessage = async () => (await import('./Message')).Message;
 importBeforeTests(loadMessage);
@@ -47,12 +65,19 @@ const mountMessage = async (
   withCanvas = false,
   onKeyDown?: MessageProps['onKeyDown'],
   reactions?: ReactNode,
-  appearance?: Partial<Pick<MessageProps, 'collapse' | 'embedded' | 'messageLayout'>>
+  appearance?: Partial<
+    Pick<
+      MessageProps,
+      'collapse' | 'embedded' | 'messageLayout' | 'canSendReaction' | 'canReplyInThread'
+    >
+  >,
+  eventFields?: Record<string, unknown>
 ) => {
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
+  const onReactionToggle = vi.fn();
   const content = { msgtype: 'm.text', body: 'plain reply' };
-  const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content });
+  const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
   const message = (canvas: boolean, edit = false) => (
     <Message
       edit={edit}
@@ -64,7 +89,7 @@ const mountMessage = async (
       messageLayout={MessageLayout.Modern}
       messageSpacing="400"
       canSendReaction={withCanvas}
-      onReactionToggle={vi.fn()}
+      onReactionToggle={onReactionToggle}
       reactions={reactions}
       onReplyClick={vi.fn()}
       data-message-id="$event"
@@ -78,6 +103,8 @@ const mountMessage = async (
     wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
   });
   return {
+    mx,
+    onReactionToggle,
     text: screen.getByText('plain reply'),
     removeCanvas: () => rerender(message(false)),
     startEdit: () => rerender(message(withCanvas, true)),
@@ -180,6 +207,106 @@ describe('Message toolbar on a phone', () => {
       expect(message.querySelector('[data-message-toolbar] time')?.getAttribute('datetime')).toBe(
         new Date(100_000).toISOString()
       );
+    }
+  );
+
+  it.each([true, false])(
+    'only mounts quick reactions in the open pill on a fine hovering pointer (fine=%s)',
+    async (fine) => {
+      if (fine) vi.stubGlobal('matchMedia', undefined);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 500, 80)
+      );
+      const { mx, onReactionToggle } = await mountMessage(false, undefined, undefined, {
+        canSendReaction: true,
+      });
+      const resting = mx.listenerCount(ClientEvent.AccountData);
+      expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+      act(() => row().focus());
+      const pill = row().querySelector<HTMLElement>('[data-message-toolbar]')!;
+      const toolbar = within(pill);
+      const quick = toolbar
+        .getAllByRole('button')
+        .filter((button) => /^(👍|❤️|😂)$/.test(button.textContent ?? ''));
+      expect(quick).toHaveLength(fine ? 3 : 0);
+      const separator = `.${MessageToolbarSeparator}`;
+      expect(pill.querySelectorAll(separator)).toHaveLength(fine ? 1 : 0);
+      if (fine) {
+        expect(
+          pill.querySelector(`.${MessageToolbarQuickReactionStrip} > ${separator}`)
+        ).not.toBeNull();
+        expect(mx.listenerCount(ClientEvent.AccountData)).toBeGreaterThan(resting);
+      } else {
+        expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+      }
+      fireEvent.click(toolbar.getByRole('button', { name: 'Add Reaction' }));
+      const picker = screen.getByRole('button', { name: 'Emoji board' });
+      expect(picker.getAttribute('data-record-usage')).toBe('false');
+      fireEvent.click(picker);
+      expect(onReactionToggle).toHaveBeenCalledExactlyOnceWith('free text', undefined, false);
+      act(() => row().blur());
+      expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+    }
+  );
+
+  it.each([
+    { width: 390, zoom: 1, visible: false },
+    { width: 420, zoom: 1, visible: true },
+    { width: 420, zoom: 1.5, visible: false },
+    { width: 460, zoom: 1.5, visible: true },
+  ])(
+    'fits the full embedded pill at $width px and $zoom× Page Zoom',
+    async ({ width, zoom, visible }) => {
+      vi.stubGlobal('matchMedia', undefined);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
+        const pill = this.querySelector(':scope > [data-message-toolbar]');
+        if (!pill) return new DOMRect(0, 0, width, 80);
+        // jsdom has no layout. At 150%, the full pill takes 420 px before its end inset.
+        const buttons = [...pill.querySelectorAll('button')].filter(
+          (button) => !button.closest('[hidden]')
+        );
+        this.style.insetInlineEnd = `${16 * zoom}px`;
+        return new DOMRect(0, 0, (56 + buttons.length * 28) * zoom, 32 * zoom);
+      });
+      await mountMessage(
+        false,
+        undefined,
+        undefined,
+        { embedded: true, canSendReaction: true, canReplyInThread: false },
+        {
+          sender: agentId,
+          content: {
+            msgtype: 'm.text',
+            body: 'plain reply',
+            'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+          },
+        }
+      );
+      act(() => row().focus());
+      const pill = row().querySelector<HTMLElement>('[data-message-toolbar]')!;
+      const strip = pill.querySelector<HTMLElement>(`.${MessageToolbarQuickReactionStrip}`)!;
+      expect(strip.hidden).toBe(!visible);
+      expect(strip.lastElementChild?.classList.contains(MessageToolbarSeparator)).toBe(true);
+
+      const order = [...pill.querySelectorAll(`time, button, .${MessageToolbarSeparator}`)]
+        .filter((element) => !element.closest('[hidden]'))
+        .map((element) => {
+          if (element.tagName === 'TIME') return 'Time';
+          if (element.classList.contains(MessageToolbarSeparator)) return 'divider';
+          return strip.contains(element) ? element.textContent : element.getAttribute('aria-label');
+        });
+      expect(order).toEqual([
+        'Time',
+        'divider',
+        ...(visible ? ['👍', '❤️', '😂', 'divider'] : []),
+        'Add Reaction',
+        'Copy Text',
+        'Reply',
+        'Reply details',
+        'More Options',
+      ]);
     }
   );
 

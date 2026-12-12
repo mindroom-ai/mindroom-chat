@@ -3,13 +3,11 @@ import { AccountDataEvent } from '../matrix/types/accountData';
 import { getAccountData } from '../matrix/room';
 import type { ImagePack, PackImageReader } from './custom/ImagePack';
 import type { IEmoji } from './emoji';
+import { emojiPresentationKey } from './emojiKey';
+import type { SkinTone } from './skinTone';
 
-// Recently used emoji live in `io.element.recent_emoji` account data, which Element and other
-// clients share: `{ recent_emoji: [[emoji, count], ...] }`, most recent first. An emoji is its
-// Unicode text; a custom emoji is the mxc URL of its image. This file needs no emoji data, so the
-// composer and the message menu can use it before the data has loaded.
-
-type RecentEntry = [string, number];
+type ElementEntry = [string, number];
+type RecentEntry = { emoji: string; total: number; rank: number; order: number };
 
 /** A Unicode emoji before the emoji data has loaded: only its text, without a name. */
 export type UnnamedEmoji = Pick<IEmoji, 'unicode'>;
@@ -23,25 +21,59 @@ export const isNamedEmoji = (emoji: RecentEmoji): emoji is IEmoji => 'shortcodes
 /** How many emoji the list keeps. */
 const MAX_RECENT_EMOJI = 100;
 
-const readRecentEmoji = (mx: MatrixClient): RecentEntry[] => {
-  const content = getAccountData(mx, AccountDataEvent.ElementRecentEmoji)?.getContent();
-  const recent: unknown = content?.recent_emoji;
-  if (!Array.isArray(recent)) return [];
-  return recent.filter(
-    (entry): entry is RecentEntry =>
-      Array.isArray(entry) &&
-      typeof entry[0] === 'string' &&
-      entry[0] !== '' &&
-      typeof entry[1] === 'number' &&
-      Number.isFinite(entry[1])
-  );
+const isCustomKey = (key: string): boolean => key.startsWith('mxc://');
+const entryKey = (key: string): string => (isCustomKey(key) ? key : emojiPresentationKey(key));
+const compareRecency = (a: RecentEntry, b: RecentEntry): number =>
+  a.rank - b.rank || a.order - b.order;
+
+const readRecentEmoji = (mx: MatrixClient, includeStandard = true): RecentEntry[] => {
+  const merged = new Map<string, RecentEntry>();
+  const merge = (emoji: unknown, total: unknown, rank: number): boolean => {
+    if (
+      typeof emoji !== 'string' ||
+      !emoji ||
+      typeof total !== 'number' ||
+      !Number.isFinite(total) ||
+      total < 0
+    )
+      return false;
+    const key = entryKey(emoji);
+    const previous = merged.get(key);
+    // Keep the first spelling and order, taking the best rank and not double-counting uses.
+    if (previous) {
+      previous.total = Math.max(previous.total, total);
+      previous.rank = Math.min(previous.rank, rank);
+    } else {
+      merged.set(key, { emoji, total, rank, order: merged.size });
+    }
+    return true;
+  };
+  const read = (type: AccountDataEvent): unknown[] => {
+    const entries: unknown = getAccountData(mx, type)?.getContent().recent_emoji;
+    return Array.isArray(entries) ? entries : [];
+  };
+  // Rank valid entries within each source so a full history cannot crowd out the other source.
+  let rank = 0;
+  for (const entry of read(AccountDataEvent.ElementRecentEmoji)) {
+    if (Array.isArray(entry) && merge(entry[0], entry[1], rank)) rank += 1;
+  }
+  if (includeStandard) {
+    rank = 0;
+    for (const entry of read(AccountDataEvent.RecentEmoji)) {
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        'emoji' in entry &&
+        'total' in entry &&
+        merge(entry.emoji, entry.total, rank)
+      )
+        rank += 1;
+    }
+  }
+  return [...merged.values()].sort(compareRecency);
 };
 
-/**
- * The recently used emoji, most used first: the Unicode ones as `lookUp` gives them and the
- * custom ones as the images of `imagePacks`. An entry neither finds is left out before `limit`
- * applies.
- */
+/** Frecency-ranked emoji. Unresolved entries are skipped before applying the limit. */
 export const resolveRecentEmoji = <T>(
   mx: MatrixClient,
   lookUp: (unicode: string) => T | undefined,
@@ -55,25 +87,59 @@ export const resolveRecentEmoji = <T>(
     })
   );
   const recent = readRecentEmoji(mx)
-    // A stable sort keeps the most recent first among emoji used as often.
-    .sort(([, countA], [, countB]) => countB - countA)
-    .flatMap(([key]): Array<T | PackImageReader> => {
-      const emoji = key.startsWith('mxc://') ? customByUrl.get(key) : lookUp(key);
+    .map((entry) => ({
+      ...entry,
+      score: entry.total / (entry.total + 3) / (1 + entry.rank / 4),
+    }))
+    .sort((a, b) => b.score - a.score || compareRecency(a, b))
+    .flatMap(({ emoji: key }): Array<T | PackImageReader> => {
+      const emoji = isCustomKey(key) ? customByUrl.get(key) : lookUp(key);
       return emoji ? [emoji] : [];
     });
   return limit === undefined ? recent : recent.slice(0, limit);
 };
 
-/** Records a use of the emoji (Unicode text, or the mxc URL of a custom emoji). */
-export const addRecentEmoji = async (mx: MatrixClient, emoji: string): Promise<void> => {
-  const recent = readRecentEmoji(mx);
-  const count = recent.find(([key]) => key === emoji)?.[1] ?? 0;
-  const used: RecentEntry = [emoji, count + 1];
-  const next = [used, ...recent.filter(([key]) => key !== emoji)].slice(0, MAX_RECENT_EMOJI);
-  await mx.setAccountData(
-    AccountDataEvent.ElementRecentEmoji as never,
-    {
-      recent_emoji: next,
-    } as never
+const QUICK_REACTION_DEFAULTS = ['👍', '❤️', '😂'] as const;
+const baseEmoji = (unicode: string): string =>
+  emojiPresentationKey(unicode).replace(/[\u{1F3FB}-\u{1F3FF}]/gu, '');
+
+/** Fill three quick slots without replacing ranked emoji or repeating a default's base. */
+export const withQuickReactionDefaults = (ranked: RecentEmoji[], tone: SkinTone): RecentEmoji[] => {
+  const items = ranked.slice(0, QUICK_REACTION_DEFAULTS.length);
+  const bases = new Set(
+    items.flatMap((emoji) => ('unicode' in emoji ? [baseEmoji(emoji.unicode)] : []))
   );
+  for (const unicode of QUICK_REACTION_DEFAULTS) {
+    if (items.length === QUICK_REACTION_DEFAULTS.length) break;
+    if (bases.has(baseEmoji(unicode))) continue;
+    // Only the thumbs-up has tone variants. Apply it even before the emoji data loads.
+    items.push({
+      unicode: unicode === '👍' && tone ? unicode + String.fromCodePoint(0x1f3fa + tone) : unicode,
+    });
+  }
+  return items;
+};
+
+const pendingWrites = new WeakMap<MatrixClient, Promise<void>>();
+
+/** Records a use in MRU order, waiting for the SDK's sync echo before reading for the next write. */
+export const addRecentEmoji = (mx: MatrixClient, emoji: string): Promise<void> => {
+  const write = (pendingWrites.get(mx) ?? Promise.resolve())
+    .then(async () => {
+      const key = entryKey(emoji);
+      const count = readRecentEmoji(mx).find((entry) => entryKey(entry.emoji) === key)?.total ?? 0;
+      const used: ElementEntry = [emoji, count + 1];
+      // Keep unrelated standard entries from displacing Element's own history.
+      const remaining = readRecentEmoji(mx, false)
+        .filter((entry) => entryKey(entry.emoji) !== key)
+        .map((entry): ElementEntry => [entry.emoji, entry.total]);
+      const next = [used, ...remaining].slice(0, MAX_RECENT_EMOJI);
+      await mx.setAccountData(
+        AccountDataEvent.ElementRecentEmoji as never,
+        { recent_emoji: next } as never
+      );
+    })
+    .catch(() => undefined);
+  pendingWrites.set(mx, write);
+  return write;
 };
