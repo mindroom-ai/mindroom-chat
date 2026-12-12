@@ -2,14 +2,17 @@
 
 import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
+import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
-import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
+import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
 import backendBodies from '../__fixtures__/backendToolMarkerBodies.json';
 import {
   buildForwardContent,
   ForwardError,
   getForwardSource,
   isEncryptedForwardSource,
+  prepareForwardContent,
 } from './forwardContent';
 
 const plain = { sourceEncrypted: false };
@@ -17,6 +20,42 @@ const noMentions = { 'm.mentions': {}, 'io.mindroom.exact_mentions': true };
 const quotedLines = (body: string) => `> ${body.replace(/\r?\n/g, '$&> ')}`;
 const get = (fields: Record<string, unknown>) =>
   getForwardSource(makeUiRoom().room, makeUiEvent({}, fields));
+
+it('forwards notices as quoted text visible in Compact view', () => {
+  const { room } = makeUiRoom();
+  const source = get({ content: { msgtype: 'm.notice', body: 'Agent report' } })!;
+  const content = buildForwardContent(source, plain);
+  expect(content).toEqual({ msgtype: 'm.text', body: '> Agent report', ...noMentions });
+  const forwarded = makeUiEvent({}, { sender: viewerId, content });
+  expect(isZeroReplyStandaloneThreadRootEvent(forwarded, Date.now(), room)).toBe(true);
+});
+
+it('does not forward collapsed reasoning from a federated agent in preview or on the wire', () => {
+  const { room } = makeUiRoom();
+  const event = makeUiEvent(
+    {},
+    {
+      sender: '@mindroom_assistant:remote.example',
+      content: {
+        msgtype: 'm.text',
+        body: 'Internal draft\n\nFinal answer',
+        format: 'org.matrix.custom.html',
+        formatted_body: '<think>Internal draft</think><p>Final answer</p>',
+      },
+    }
+  );
+  const toolRows = isTrustedMindroomAgent(event.getSender(), viewerId, room);
+  expect(toolRows).toBe(false);
+  const { content, previewBody } = prepareForwardContent(getForwardSource(room, event)!, {
+    ...plain,
+    toolRows,
+  });
+  expect(previewBody).toBe('Final answer');
+  expect(content).toMatchObject({
+    body: '> Final answer',
+    formatted_body: '<blockquote><p>Final answer</p></blockquote>',
+  });
+});
 
 it.each([
   ['m.text', '/cancel_job all'],

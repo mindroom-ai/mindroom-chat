@@ -272,7 +272,7 @@ export function prepareForwardContent(
   const caption = note.trim();
   const original = source.content;
   const content: ForwardContent = {
-    msgtype: source.msgtype,
+    msgtype: source.msgtype === 'm.notice' ? 'm.text' : source.msgtype,
     body: '',
     'm.mentions': {},
     'io.mindroom.exact_mentions': true,
@@ -315,15 +315,16 @@ export function prepareForwardContent(
     const display = source.longText && hydrated ? hydrated : original;
     let body = stripReply(display, source.hasReply);
     let html = getFormattedMessageBody(display) ?? '';
+    // These blocks are collapsed by the renderer regardless of who wrote them.
+    const visibleHtml = stripHtmlBlocks(html);
+    if (visibleHtml) html = visibleHtml.innerHTML;
     if (toolRows) {
       const plain = stripPlainBlocks(body);
-      const visibleHtml = stripHtmlBlocks(html);
-      body = plain.body;
-      if (visibleHtml) {
-        html = visibleHtml.innerHTML;
-        // Only real HTML elements justify replacing a fallback with unmatched plain tags.
-        if (plain.unclosed) body = fallbackFromHtml(visibleHtml);
-      }
+      // If only the HTML identifies what was hidden, use its visible text for the fallback.
+      body =
+        visibleHtml && (plain.unclosed || plain.body === body)
+          ? fallbackFromHtml(visibleHtml)
+          : plain.body;
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
       const markers = scanForwardToolMarkerLines(body, html || undefined);
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
@@ -332,8 +333,8 @@ export function prepareForwardContent(
         // The old HTML still has tool marker elements and must not be used with rewritten text.
         html = '';
       }
-      if (!body.trim()) throw new ForwardError('noShareableText');
-    }
+    } else if (visibleHtml) body = fallbackFromHtml(visibleHtml);
+    if ((visibleHtml || toolRows) && !body.trim()) throw new ForwardError('noShareableText');
     previewBody = body;
     const quoted = quoteText(body);
     // Forward is not the command composer. Treat command-like tokens in a note as literal too.

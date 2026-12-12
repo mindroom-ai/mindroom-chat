@@ -160,7 +160,7 @@ it('sends one clean event, adding only the explicit destination-thread relation,
     destination.roomId,
     '$targetRoot',
     {
-      msgtype: 'm.notice',
+      msgtype: 'm.text',
       body: 'Note\n\n> Source text',
       'm.mentions': {},
       'io.mindroom.exact_mentions': true,
