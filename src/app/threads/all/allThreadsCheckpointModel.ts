@@ -144,7 +144,14 @@ const plaintextParticipation = (
   const knownRoot = heldRoot && !isUnreadableYet(heldRoot);
   const saved = cached?.presentation;
   const userId = room.myUserId;
-  const rootInput = { room, rootEvent: heldRoot, userId, thread: undefined, visibleReplies: [] };
+  const rootInput = {
+    room,
+    rootEvent: heldRoot,
+    userId,
+    thread: undefined,
+    visibleReplies: [],
+    bundledPreviews: {},
+  };
   const thread = room.getThread(id);
   const detached = local?.reply;
   const replies = getPreferredVisibleThreadReplyEvents(thread);
