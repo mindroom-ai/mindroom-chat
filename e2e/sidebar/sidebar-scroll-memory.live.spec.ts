@@ -265,6 +265,66 @@ test('the navigation panel keeps its scroll position across thread and room open
   });
 });
 
+test('a palette jump from Home reveals the selected room below a focused space header', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
+  const runTag = Date.now().toString(36);
+  const session = await registerDisposableUser(`space_scroll_${runTag}`, 'sidebar-scroll-spec');
+  const spaceName = `Space reveal ${runTag}`;
+  const spaceId = await createPrivateSpace(homeserver, session.accessToken, { name: spaceName });
+  const roomName = (index: number) => `${String(index).padStart(2, '0')} Space reveal ${runTag}`;
+  const roomIds: string[] = [];
+  for (let index = 0; index < FILLER_ROOM_COUNT; index += 1) {
+    const roomId = await createPrivateRoom(homeserver, session.accessToken, {
+      name: roomName(index),
+    });
+    roomIds.push(roomId);
+    await addRoomToSpace(homeserver, session.accessToken, spaceId, roomId);
+  }
+  await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', {
+    sidebar: [spaceId],
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await loginWithPassword(page, { homeserver, ...session });
+  const home = page.getByRole('button', { name: 'Home', exact: true });
+  const space = page.locator(`button[data-id="${spaceId}"]`);
+  const nav = page.getByRole('navigation', { name: spaceName, exact: true });
+  const scroller = nav.locator('[data-y-scrollbar-width]').first();
+  const first = nav.getByRole('link', { name: roomName(0), exact: true });
+  await space.click();
+  await expect(first).toBeInViewport();
+  await scroller.evaluate((viewport) => {
+    viewport.scrollTop = viewport.scrollHeight;
+  });
+  await expect(first).not.toBeInViewport();
+  await home.click();
+  // An ordinary rail visit still restores the position that the palette should override.
+  await space.click();
+  await expect.poll(() => scroller.evaluate((viewport) => viewport.scrollTop)).toBeGreaterThan(100);
+  await expect(first).not.toBeInViewport();
+  await home.click();
+  const palette = await openPaletteHistory(page, 'Rooms');
+  await palette.getByRole('combobox').fill(roomName(0));
+  await palette.getByRole('option', { name: new RegExp(roomName(0)) }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`${encodeURIComponent(spaceId)}/${encodeURIComponent(roomIds[0]!)}`)
+  );
+  await expect(first).toHaveAttribute('aria-current', 'page');
+  await expect(first).toBeInViewport();
+  await expect
+    .poll(() =>
+      first.evaluate((link) => {
+        const viewport = link.closest('[data-y-scrollbar-width]')!;
+        const stickyBottom =
+          viewport.getBoundingClientRect().top +
+          parseFloat(getComputedStyle(viewport).scrollPaddingTop);
+        return link.getBoundingClientRect().top - stickyBottom;
+      })
+    )
+    .toBeGreaterThanOrEqual(-1);
+});
+
 const RECENT_THREAD_COUNT = 10;
 const RECENT_LIST = '[data-testid="recently-opened-nav-list"]';
 

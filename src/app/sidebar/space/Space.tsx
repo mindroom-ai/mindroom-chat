@@ -1,7 +1,7 @@
 import { type ReactNode, useRef } from 'react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
 import type { IconSrc } from 'folds';
-import { Navigate, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -34,6 +34,7 @@ import {
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { getRoomSearchParams, getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
+import { getHomeRoomReveal } from '../../routes/roomNavigateState';
 import { SPACE_LOBBY_PATH, SPACE_THREADS_PATH } from '../../routes/paths';
 import {
   getDirectRoomPath,
@@ -59,6 +60,7 @@ import { RoomSortMenu } from '../room-nav/RoomSortMenu';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
+import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { TopNavCategory } from '../home/HomeSections.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
@@ -274,6 +276,7 @@ export function Space() {
   // On a phone, opening the list keeps the remembered room for the next visit.
   useNavToActivePathMapper(space.roomId, true);
   const selectedRoomId = useSelectedRoom();
+  const { key: routeKey, state: routeState } = useLocation();
   // A phone's top bar holds the same field.
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const spaceIdOrAlias = getCanonicalAliasOrRoomId(client, space.roomId);
@@ -285,6 +288,10 @@ export function Space() {
   const listScrollRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
   useNavScrollPosition(makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId), listScrollRef);
+  useRevealCurrentNavLink(
+    listScrollRef,
+    selectedRoomId && getHomeRoomReveal(routeState) === 'reveal' ? routeKey : undefined
+  );
 
   const parents = useJoinedParentSpaces(space.roomId).flatMap(
     (roomId) => client.getRoom(roomId) ?? []

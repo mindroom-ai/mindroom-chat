@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual';
 import { useNavigate } from 'react-router-dom';
@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
 import { makeNavScrollMemoryKey, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
+import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   getRoomNotificationMode,
@@ -101,10 +102,7 @@ export function HomeRoomsPane({
               : [...indexes, revealIndex].sort((a, b) => a - b);
           },
   });
-  useLayoutEffect(() => {
-    if (revealRoomId)
-      viewport.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [revealRoomId, viewport]);
+  useRevealCurrentNavLink(viewport, revealRoomId);
 
   const [pendingCreatedSpaceId, setPendingCreatedSpaceId] = useState<string>();
   const createSpaceModalOpen = useCreateSpaceModalState() !== undefined;

@@ -14,6 +14,7 @@ import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
+import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
@@ -104,11 +105,7 @@ function HomeNavigation({ userId }: { userId: string }) {
     tab === 'rooms' || !viewport ? undefined : makeNavScrollMemoryKey(userId, `home-${tab}`),
     scrollRef
   );
-  useLayoutEffect(() => {
-    if (tab !== 'rooms' && revealRoomId) {
-      viewport?.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
-    }
-  }, [tab, revealRoomId, viewport]);
+  useRevealCurrentNavLink(viewport, tab === 'rooms' ? undefined : revealRoomId);
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];
   const visibleAgents =
