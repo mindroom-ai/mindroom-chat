@@ -270,28 +270,50 @@ describe('thread pagination request ownership', () => {
     }
   });
 
-  it('requests an uninitialized first page without a cursor and persists no false start', async () => {
-    const f = fixture();
-    f.useNetwork();
-    Object.assign(f.thread, { initialEventsFetched: false });
-    f.room.getLiveTimeline().setPaginationToken(null, Direction.Backward);
-    f.paginate.mockResolvedValue(false);
-    try {
-      await act(async () => f.current().paginateBack());
-      expect(f.paginate).toHaveBeenCalledWith(
-        f.room.getLiveTimeline(),
-        expect.objectContaining({ backwards: true })
-      );
-      expect(f.runtime.beginCacheWrite()).toHaveBeenCalledWith(
-        '$a',
-        expect.any(Array),
-        undefined,
-        undefined
-      );
-    } finally {
-      f.unmount();
+  it.each(['exhausted', 'aborted', 'replaced'] as const)(
+    'distinguishes cursor-less pagination returning false (%s)',
+    async (outcome) => {
+      const f = fixture();
+      f.useNetwork();
+      Object.assign(f.thread, { initialEventsFetched: false });
+      const live = f.room.getLiveTimeline();
+      live.setPaginationToken(null, Direction.Backward);
+      const controller = new AbortController();
+      vi.spyOn(f.runtime.mx, 'getBackgroundAbortSignal').mockReturnValueOnce(controller.signal);
+      const commit = vi.spyOn(f.current().commands, 'commitPage');
+      f.paginate.mockImplementationOnce(async () => {
+        if (outcome === 'aborted') controller.abort();
+        if (outcome === 'replaced') f.room.getUnfilteredTimelineSet().resetLiveTimeline();
+        return false;
+      });
+      try {
+        await act(async () => f.current().paginateBack());
+        expect(f.paginate).toHaveBeenCalledExactlyOnceWith(
+          live,
+          expect.objectContaining({ backwards: true })
+        );
+        if (outcome === 'exhausted') {
+          expect(f.runtime.beginCacheWrite()).toHaveBeenCalledWith(
+            '$a',
+            f.thread.events,
+            undefined,
+            null
+          );
+          expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+            kind: 'back-network',
+            hasMoreCachedBack: false,
+            confirmedBackwardStart: live,
+          });
+        } else {
+          expect(f.runtime.beginCacheWrite()).not.toHaveBeenCalled();
+          expect(commit).not.toHaveBeenCalled();
+        }
+        expect(f.current().pending).toBe(false);
+      } finally {
+        f.unmount();
+      }
     }
-  });
+  );
 
   it('asks the cache with the replies the thread holds', async () => {
     vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(page('$cached'));

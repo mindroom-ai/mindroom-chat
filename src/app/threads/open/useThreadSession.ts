@@ -639,19 +639,28 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       if (!hasLoadedFirstThreadPage(thread)) return;
       const accept = () => {
         if (!active || !hasLoadedFirstThreadPage(thread)) return;
-        const start = readBackwardStart(thread);
-        const hasCursor = typeof start?.getPaginationToken(Direction.Backward) === 'string';
+        const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
+        const hasForwardGap = !!live.getPaginationToken(Direction.Forward);
+        const start = getFirstLinkedTimeline(live, Direction.Backward);
+        const hasCursor = typeof start.getPaginationToken(Direction.Backward) === 'string';
+        // Reconnect restores readiness without replaying an opening pin.
         publish((current) =>
           current.history.failedBackward !== failedBackward
             ? current
             : {
                 ...current,
+                open: {
+                  ...current.open,
+                  sdkReady: true,
+                  latestPending: hasForwardGap ? current.open.latestPending : false,
+                },
                 timelineRevision: current.timelineRevision + 1,
                 history: {
                   ...current.history,
                   failedBackward: undefined,
-                  confirmedBackwardStart: hasCursor ? undefined : (start ?? undefined),
+                  confirmedBackwardStart: hasCursor ? undefined : start,
                   hasMoreCachedBack: hasCursor,
+                  tailLoaded: hasForwardGap ? current.history.tailLoaded : true,
                 },
               }
         );

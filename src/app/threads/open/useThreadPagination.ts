@@ -115,17 +115,23 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
           do {
             if (cursor) visitedCursors.add(cursor);
             const live = timelineSet.getLiveTimeline();
+            const requested = first;
+            const signal = mx.getBackgroundAbortSignal?.();
             // eslint-disable-next-line no-await-in-loop
-            const [error, didPaginate] = await to(
+            const [error] = await to(
               Promise.resolve().then(() =>
-                mx.paginateEventTimeline(first!, { backwards: true, limit: THREAD_BATCH_SIZE })
+                mx.paginateEventTimeline(requested, { backwards: true, limit: THREAD_BATCH_SIZE })
               )
             );
+            if (signal?.aborted) return false;
             networkError = error;
             if (networkError) break;
-            if (cursor || didPaginate === true) paginatedWindow = live;
             const currentLive = timelineSet.getLiveTimeline();
-            first = getLinkedTimelines(currentLive)[0]!;
+            const linked = getLinkedTimelines(currentLive);
+            // A resolved `false` can be a terminal page, or a reset that dropped the request.
+            if (currentLive !== live || !linked.includes(requested)) return false;
+            paginatedWindow = live;
+            first = linked[0]!;
             // Accepted SDK work remains durable even if navigation changed ownership.
             persistThreadEventCache(
               lease.threadId,

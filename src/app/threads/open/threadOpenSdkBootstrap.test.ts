@@ -12,7 +12,7 @@ const flushAsyncWork = async (cycles = 5) => {
 
 describe('runThreadOpenSdkBootstrap', () => {
   it.each([false, true])(
-    'requests a first page for a tiny live slice (error: %s)',
+    'requests a cursor-less first page for a tiny live slice (offline: %s)',
     async (offline) => {
       const root = makeEvent('$root', { isThreadRoot: true });
       const replies = Array.from({ length: 8 }, (_, index) =>
@@ -64,8 +64,7 @@ describe('runThreadOpenSdkBootstrap', () => {
       if (offline) {
         expect(onBootstrap).toHaveBeenCalledWith({ kind: 'load-error' });
         expect(persistThreadEventCache).not.toHaveBeenCalled();
-      } else
-        expect(persistThreadEventCache).toHaveBeenCalledWith('$root', replies, root, undefined);
+      } else expect(persistThreadEventCache).toHaveBeenCalledWith('$root', replies, root, null);
       expect(timeline.setPaginationToken).not.toHaveBeenCalled();
     }
   );

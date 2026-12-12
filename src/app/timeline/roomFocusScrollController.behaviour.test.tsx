@@ -785,6 +785,7 @@ describe('bottom-pin requests', () => {
   ] as const)(
     'applies a held footer pin after the real core release write (%s)',
     async (result) => {
+      const roomOpening = result === 'room opening';
       const area = makeScrollArea();
       let height = 1000;
       Object.defineProperties(area, {
@@ -811,6 +812,7 @@ describe('bottom-pin requests', () => {
       const stop = viewport._didMount();
       viewport._willUpdate();
       coreWrite.mockClear();
+      const scrollToIndex = vi.spyOn(viewport, 'scrollToIndex');
       // Seed a banked adjustment; run the actual patched core's release, not a mocked notify.
       const core = viewport as unknown as {
         _holdOffset: number;
@@ -826,10 +828,11 @@ describe('bottom-pin requests', () => {
       function FooterHarness() {
         useRoomFocusScrollController(options);
         useTimelineLiveEnd({
-          surface: result === 'room opening' ? 'room' : 'thread',
-          opensAtLatest: result === 'room opening',
+          surface: roomOpening ? 'room' : 'thread',
+          opensAtLatest: roomOpening,
           itemCount: 10,
           scrollElement: area,
+          virtualizer: viewport,
           bottomFollow,
           widthReflowRef,
           scrollToBottomRef: options.scrollToBottomRef,
@@ -845,6 +848,7 @@ describe('bottom-pin requests', () => {
           footerPinDeferred: result === 'first commit is release',
         };
         if (result !== 'first commit is release') act(() => renderer.update(<FooterHarness />));
+        expect(scrollToIndex).not.toHaveBeenCalled();
         expect(scrollTo).not.toHaveBeenCalled();
         expect(area.scrollTop).toBe(600);
 
@@ -857,7 +861,13 @@ describe('bottom-pin requests', () => {
         viewport.setOptions({ ...viewport.options, onChange: notify });
         core._flushHoldIfReady(true);
         expect(notify).toHaveBeenCalledOnce();
-        expect(coreWrite).toHaveBeenCalledOnce();
+        if (roomOpening) {
+          expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(9, { align: 'end' });
+          // The opening index command runs in the release commit, before the banked offset write.
+          expect(coreWrite.mock.calls.map(([top]) => top)).toEqual([670, 630]);
+        } else {
+          expect(coreWrite).toHaveBeenCalledOnce();
+        }
         expect(area.scrollTop).toBe(630);
         expect(scrollTo).not.toHaveBeenCalled();
 

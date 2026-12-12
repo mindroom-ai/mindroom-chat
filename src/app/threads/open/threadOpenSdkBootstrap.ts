@@ -231,10 +231,11 @@ export const runThreadOpenSdkBootstrap = async ({
   let firstPageFailed = false;
   let paginated = false;
   if (firstPageRequested) {
-    const [err, didPaginate] = await to(
+    const signal = mx.getBackgroundAbortSignal?.();
+    const [err] = await to(
       Promise.resolve().then(() => mx.paginateEventTimeline(live, { backwards: true }))
     );
-    if (!isMounted()) {
+    if (!isMounted() || signal?.aborted) {
       return false;
     }
     if (err) {
@@ -248,7 +249,10 @@ export const runThreadOpenSdkBootstrap = async ({
         onBootstrap({ kind: 'load-error' });
         return false;
       }
-    } else paginated = didPaginate === true && live === loadedThreadTimelineSet.getLiveTimeline();
+    } else {
+      // The SDK's boolean reports whether another page exists, not whether this page loaded.
+      paginated = live === loadedThreadTimelineSet.getLiveTimeline();
+    }
   }
 
   let firstThreadTimeline = getLinkedTimelines(loadedThreadTimelineSet.getLiveTimeline())[0];

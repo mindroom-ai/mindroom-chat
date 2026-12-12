@@ -35,6 +35,7 @@ const mountThreadSession = async ({
   eventId?: string;
 }) => {
   let renderer!: ReactTestRenderer;
+  const requestLatestPin = vi.fn();
   function Harness({ threadId }: { threadId: string }) {
     const session = useThreadSession({ roomId: room.roomId, threadId, eventId });
     const timeline = useThreadTimelineState({
@@ -67,7 +68,7 @@ const mountThreadSession = async ({
         viewport: {
           resetForOpen: () => undefined,
           resetAfterLeave: () => undefined,
-          requestLatestPin: () => undefined,
+          requestLatestPin,
         },
       }),
       [
@@ -87,7 +88,9 @@ const mountThreadSession = async ({
     });
     return (
       <div
+        data-sdk-ready={session.snapshot.open.sdkReady}
         data-tail-loaded={session.snapshot.history.tailLoaded}
+        data-backward-boundary-confirmed={session.snapshot.history.backwardBoundaryConfirmed}
         data-backward-token={timeline.threadBackwardPaginationToken}
         data-show-older={showOlder}
         data-load-error={session.snapshot.open.loadError}
@@ -103,20 +106,32 @@ const mountThreadSession = async ({
   });
   return {
     bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
+    sdkReady: () => renderer.root.findByType('div').props['data-sdk-ready'] === true,
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
+    backwardBoundaryConfirmed: () =>
+      renderer.root.findByType('div').props['data-backward-boundary-confirmed'] === true,
     backwardToken: () => renderer.root.findByType('div').props['data-backward-token'],
     hasLoadError: () => renderer.root.findByType('div').props['data-load-error'] === true,
     showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
+    requestLatestPin,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: () => act(() => renderer.unmount()),
   };
 };
 
-it.each(['exhausted', 'failed offline', 'normal reconnect', 'direct fallback drains'] as const)(
-  'reconciles the history boundary after %s',
-  async (mode) => {
+it.each([
+  ['exhausted', false],
+  ['failed offline', false],
+  ['normal reconnect', false],
+  ['normal reconnect', true],
+  ['direct fallback drains', false],
+  ['direct fallback exhausts', false],
+] as const)(
+  'reconciles the history boundary after %s (forward gap: %s)',
+  async (mode, hasForwardGap) => {
     const failed = mode === 'failed offline' || mode === 'normal reconnect';
     const drains = mode === 'direct fallback drains';
+    const singlePage = mode === 'direct fallback exhausts';
     const support = Thread.hasServerSideSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
     const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
@@ -139,7 +154,7 @@ it.each(['exhausted', 'failed offline', 'normal reconnect', 'direct fallback dra
     const reply = new MatrixEvent({
       ...message,
       event_id: '$reply',
-      origin_server_ts: 2,
+      origin_server_ts: 3,
       content: {
         body: 'Placeholder reply',
         msgtype: 'm.text',
@@ -153,17 +168,16 @@ it.each(['exhausted', 'failed offline', 'normal reconnect', 'direct fallback dra
       content: { body: 'Placeholder root', msgtype: 'm.text' },
       unsigned: {
         'm.relations': {
-          'm.thread': { count: failed || drains ? 2 : 1, latest_event: reply.event },
+          'm.thread': { count: failed || drains || singlePage ? 2 : 1, latest_event: reply.event },
         },
       },
     });
     const thread = room.createThread('$root', root, [], false);
-    thread.initialEventsFetched = !failed && !drains;
+    thread.initialEventsFetched = !failed && !drains && !singlePage;
     thread.replayEvents = null;
-    const initialize =
-      failed || drains
-        ? vi.spyOn(thread, 'initialize').mockRejectedValue(new Error('First page unavailable'))
-        : undefined;
+    const initialize = !thread.initialEventsFetched
+      ? vi.spyOn(thread, 'initialize').mockRejectedValue(new Error('First page unavailable'))
+      : undefined;
     const exhausted = thread.liveTimeline;
     thread.timelineSet.addEventsToTimeline([reply, root], true, false, exhausted, null);
     let finishConversion!: () => void;
@@ -180,7 +194,20 @@ it.each(['exhausted', 'failed offline', 'normal reconnect', 'direct fallback dra
     const drain = new Promise<void>((resolve) => {
       finishDrain = resolve;
     });
-    if (drains) {
+    if (singlePage) {
+      relations.mockResolvedValue({
+        chunk: [
+          reply.event,
+          {
+            ...reply.event,
+            event_id: '$older',
+            origin_server_ts: 2,
+            content: { ...reply.event.content, body: 'Older reply' },
+          },
+        ],
+      });
+      vi.spyOn(mx, 'paginateEventTimeline');
+    } else if (drains) {
       vi.spyOn(mx, 'paginateEventTimeline').mockImplementation(async (timeline) => {
         if (!timeline.getPaginationToken(Direction.Backward)) {
           timeline.setPaginationToken('older-server-cursor', Direction.Backward);
@@ -193,6 +220,17 @@ it.each(['exhausted', 'failed offline', 'normal reconnect', 'direct fallback dra
     }
     const view = await mountThreadSession({ mx, room });
     try {
+      if (singlePage) {
+        const paginate = vi.mocked(mx.paginateEventTimeline);
+        expect(paginate).toHaveBeenCalledExactlyOnceWith(exhausted, { backwards: true });
+        await expect(paginate.mock.results[0]!.value).resolves.toBe(false);
+        expect(thread.initialEventsFetched).toBe(false);
+        expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBeNull();
+        expect(view.bodies()).toContain('Older reply');
+        expect(view.backwardBoundaryConfirmed()).toBe(true);
+        expect(view.showsOlder()).toBe(false);
+        return;
+      }
       if (drains) {
         expect(initialize).toHaveBeenCalledBefore(vi.mocked(mx.paginateEventTimeline));
         expect(thread.initialEventsFetched).toBe(false);
@@ -206,16 +244,23 @@ it.each(['exhausted', 'failed offline', 'normal reconnect', 'direct fallback dra
       }
       expect(view.hasLoadError()).toBe(failed);
       if (mode === 'normal reconnect') {
+        expect(view.sdkReady()).toBe(false);
+        expect(view.tailLoaded()).toBe(false);
+        view.requestLatestPin.mockClear();
         initialize?.mockRestore();
         vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
         vi.mocked(mx.paginateEventTimeline).mockImplementation(async (timeline) => {
           timeline.setPaginationToken('executable-server-cursor', Direction.Backward);
+          if (hasForwardGap) timeline.setPaginationToken('forward-cursor', Direction.Forward);
           return true;
         });
         await act(async () => {
           await thread.initialize();
         });
         expect(thread.initialEventsFetched).toBe(true);
+        expect(view.sdkReady()).toBe(true);
+        expect(view.tailLoaded()).toBe(!hasForwardGap);
+        expect(view.requestLatestPin).not.toHaveBeenCalled();
         expect(view.backwardToken()).toBe('executable-server-cursor');
         expect(view.hasLoadError()).toBe(false);
         expect(view.showsOlder()).toBe(true);
