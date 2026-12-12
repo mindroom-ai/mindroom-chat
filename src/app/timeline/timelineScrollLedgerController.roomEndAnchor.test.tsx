@@ -314,9 +314,21 @@ describe('oldest-first room anchoring with real virtualizer', () => {
                 data-key={String(item.key)}
                 ref={(node) => {
                   if (node && !Object.prototype.hasOwnProperty.call(node, 'offsetHeight')) {
+                    const rowHeight = item.key === ROOM_INTRO_KEY ? 160 : ROW_HEIGHT;
                     Object.defineProperty(node, 'offsetHeight', {
-                      value: item.key === ROOM_INTRO_KEY ? 160 : ROW_HEIGHT,
+                      value: rowHeight,
                       configurable: true,
+                    });
+                    node.getBoundingClientRect = () => ({
+                      top: 0,
+                      bottom: rowHeight,
+                      left: 0,
+                      right: scrollWidth,
+                      width: scrollWidth,
+                      height: rowHeight,
+                      x: 0,
+                      y: 0,
+                      toJSON: () => ({}),
                     });
                   }
                   controller.measureElement(node);
