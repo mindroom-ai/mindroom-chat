@@ -1537,7 +1537,7 @@ it.each(['plain', 'in the shared index'])(
 );
 
 it('uses a newer synced edit for a detached standalone card and search', async () => {
-  const { mx, page, roomById, entry } = setup(false, 'Harvest the plums');
+  const { mx, page, roomById, entry, reportViewport } = setup(false, 'Harvest the plums');
   const room = roomById.get(ORCHARD)!;
   const rootId = '$detached-edit-root';
   const event = new MatrixEvent({ ...root().event, event_id: rootId });
@@ -1562,12 +1562,20 @@ it('uses a newer synced edit for a detached standalone card and search', async (
   await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId, offset: 0 }] });
   const stop = keepSyncedEdits(mx);
   try {
-    render(page(false));
+    const view = render(page(false));
     const status = screen.getByRole('status');
     await waitFor(() => expect(status.dataset.localRoots).toBe('1'));
     const preview = () => entry(ORCHARD)?.threadRecord.presentation.rootPreviewText;
     expect(preview()).toBe('Move the lavender');
     expect(status.dataset.count).toBe('0');
+    const show = (roomId: string, id: string) =>
+      act(() =>
+        reportViewport({
+          scrollTop: 0,
+          anchors: [{ key: getCrossRoomThreadIndexKey(roomId, id), offset: 0 }],
+        })
+      );
+    show(ORCHARD, rootId);
     const newer = edit('$new-edit', 300, 'Harvest the plums');
     await act(async () => {
       await room.addLiveEvents([newer], { addToState: false });
@@ -1577,6 +1585,28 @@ it('uses a newer synced edit for a detached standalone card and search', async (
     expect(status.dataset.count).toBe('1');
     expect(room.findEventById(rootId)).toBeFalsy();
     expect(room.getThread(rootId)).toBeFalsy();
+    show(GARDEN, '$offscreen');
+    view.rerender(page(false, [], 1));
+    expect(status.dataset.localRoots).toBe('0');
+    expect.soft(preview()).toBe('Harvest the plums');
+    expect.soft(status.dataset.count).toBe('1');
+    view.unmount();
+    await expect.soft(waitFor(async () =>
+      expect(await savedRow()).toMatchObject({
+        rootEdit: { eventId: '$new-edit', ts: 300 },
+        presentation: { root: 'Harvest the plums' },
+      })
+    )).resolves.toBeUndefined();
+
+    const cold = setup(false, 'Harvest the plums');
+    const stopCold = keepSyncedEdits(cold.mx);
+    try {
+      render(cold.page(false));
+      await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('restoring'));
+      expect(screen.getByRole('status').dataset).toMatchObject({ count: '1', localRoots: '0' });
+    } finally {
+      stopCold();
+    }
   } finally {
     stop();
   }
