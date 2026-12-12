@@ -137,7 +137,7 @@ export const relayPairToMac = async (
   const nonce = createPairingNonce();
   const sasCode = await derivePairInviteSas(nonce, offer.code, ownDeviceId);
   const invite: DesktopPairInvite = {
-    // Older Macs must ignore verified shares instead of falling back to unmanaged pairing.
+    // Older Macs must ignore shares, not approve them as exempt agents without a warning.
     v:
       ownership.source === 'shared'
         ? 3
