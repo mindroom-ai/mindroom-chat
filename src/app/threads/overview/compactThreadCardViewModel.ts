@@ -260,6 +260,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     presentation.latestReplyPreviewLocalization,
     t
   );
+  const displayedReplyCount = record.status.displayedReplyCount ?? presentation.messageCount;
   const rootPreviewText = localizeThreadPreview(
     presentation.rootPreviewText,
     presentation.rootPreviewLocalization,
@@ -269,7 +270,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     room,
     replyPreviewText ??
       rootPreviewText ??
-      (presentation.messageCount > 0
+      (displayedReplyCount > 0
         ? titleText
         : (t?.('mindroomUi.threads.compactThreadCardViewModel.noRepliesYet') ?? 'No replies yet'))
   );
@@ -291,8 +292,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
       : undefined) ??
     (previewSenderId ? (getMxIdLocalPart(previewSenderId) ?? previewSenderId) : undefined);
   // A root nobody answered, which the card titles with its own text, says so rather than repeat it.
-  const repeatsTitle =
-    presentation.messageCount === 0 && !replyPreviewText && !presentation.summaryText;
+  const repeatsTitle = displayedReplyCount === 0 && !replyPreviewText && !presentation.summaryText;
   const isPlainHookAlert =
     repeatsTitle &&
     !presentation.summaryInfo &&
@@ -351,9 +351,9 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     isPlainHookAlert: isPlainHookAlert ? true : undefined,
     primarySummaryText: getThreadPrimarySummaryText(presentation),
     recentThreadSummaryText: presentation.recentThreadSummaryText,
-    messageCount: presentation.messageCount,
-    messageCountLabel: getCompactThreadMessageCountLabel(presentation.messageCount, t, locale),
-    messageCountText: formatCompactThreadMessageCount(presentation.messageCount, locale),
+    messageCount: displayedReplyCount,
+    messageCountLabel: getCompactThreadMessageCountLabel(displayedReplyCount, t, locale),
+    messageCountText: formatCompactThreadMessageCount(displayedReplyCount, locale),
     attentionState,
     attentionStatusText: getCompactThreadAttentionStatusText(attentionState, t),
     participants: getCompactThreadParticipants({

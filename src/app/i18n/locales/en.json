@@ -2529,6 +2529,13 @@
         "reporting": "Reporting...",
         "report": "Report"
       },
+      "submission": {
+        "fileOptions": "File options",
+        "copyFileLink": "Copy link to file",
+        "deleteFile": "Delete file",
+        "deleteScope": "Delete the displayed parts of this message? This cannot be undone.",
+        "keepReplies": "Thread replies will stay intact."
+      },
       "messageReactionActions": {
         "viewReactions": "View Reactions"
       },

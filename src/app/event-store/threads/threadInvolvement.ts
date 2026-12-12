@@ -1,3 +1,5 @@
+import { projectThreadSubmission } from './submissionCounts';
+import { createRoomSubmissionMemberLookup, isRoomSubmissionUpload } from './submissionGroups';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
@@ -12,6 +14,7 @@ import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
 import {
   getPreferredVisibleThreadReplyEvents,
+  getThreadRootCandidate,
   hasLoadedEveryThreadReply,
   isVisibleThreadReplyEvent,
   getVisibleThreadMessageCount,
@@ -132,6 +135,8 @@ export const resolveThreadInvolvement = ({
   rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId) ?? fallbackRootEvent,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
+  cachedSubmissionEvents,
+  roomSubmissionMembers,
   replyCount,
 }: Omit<ThreadInvolvementInput, 'thread'> & {
   thread?: Thread | null;
@@ -139,6 +144,8 @@ export const resolveThreadInvolvement = ({
   threadRootId: string;
   fallbackRootEvent?: MatrixEvent;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
+  cachedSubmissionEvents?: readonly MatrixEvent[];
+  roomSubmissionMembers?: readonly MatrixEvent[];
   replyCount?: number;
 }) => {
   const liveReplyCount =
@@ -151,7 +158,27 @@ export const resolveThreadInvolvement = ({
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
   const input = { room, rootEvent, thread, userId, visibleReplies, bundledPreviews };
-  const isInvolved = pendingOwnFirstReplyTs !== undefined || isUserInvolvedInThread(input);
+  // Resolve the caption with the same live/SDK/bundle/cache precedence as the card, not
+  // from visibleReplies: an index caller can include detached cache evidence in that list.
+  const rootCaption =
+    userId && rootEvent && isRoomSubmissionUpload(rootEvent)
+      ? projectThreadSubmission(rootEvent, thread, undefined, {
+          room,
+          bundledPreviews,
+          cachedReplies: cachedSubmissionEvents,
+          roomSubmissionMembers,
+        }).rootCaption
+      : undefined;
+  const captionId = rootCaption?.getId();
+  const isInvolved =
+    pendingOwnFirstReplyTs !== undefined ||
+    (!!userId && eventDirectlyMentionsUser(rootCaption, userId)) ||
+    isUserInvolvedInThread({
+      ...input,
+      visibleReplies: captionId
+        ? visibleReplies.filter((e) => e.getId() !== captionId)
+        : visibleReplies,
+    });
   // After redacting your only reply, the SDK may still count you until it rereads the root.
   const isForUser =
     isInvolved ||
@@ -159,24 +186,32 @@ export const resolveThreadInvolvement = ({
     (!!userId &&
       thread?.hasCurrentUserParticipated === true &&
       thread.client?.getUserId?.() === userId);
-  return { isInvolved, isForUser, pendingOwnFirstReplyTs };
+  return { isInvolved, isForUser, pendingOwnFirstReplyTs, rootCaption };
 };
 
 /** One read per root for a synchronous filter pass, including workflow counts. */
 export const createThreadForMeMatcher = (
   room: Room,
   userId = room.myUserId,
-  fallbackRootEventMap?: ReadonlyMap<string, MatrixEvent>
+  fallbackRootEventMap?: ReadonlyMap<string, MatrixEvent>,
+  cachedSubmissionEventsMap?: ReadonlyMap<string, readonly MatrixEvent[]>
 ) => {
   const matches = new Map<string, boolean>();
+  const getRoomSubmissionMembers = createRoomSubmissionMemberLookup(room);
   return (threadRootId: string): boolean => {
     const cached = matches.get(threadRootId);
     if (cached !== undefined) return cached;
+    const thread = room.getThread(threadRootId);
+    const rootEvent =
+      getThreadRootCandidate(room, threadRootId, thread) ?? fallbackRootEventMap?.get(threadRootId);
     const { isForUser } = resolveThreadInvolvement({
       room,
       threadRootId,
       userId,
-      fallbackRootEvent: fallbackRootEventMap?.get(threadRootId),
+      thread,
+      rootEvent,
+      cachedSubmissionEvents: cachedSubmissionEventsMap?.get(threadRootId),
+      roomSubmissionMembers: getRoomSubmissionMembers(rootEvent),
     });
     matches.set(threadRootId, isForUser);
     return isForUser;

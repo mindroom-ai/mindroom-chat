@@ -1,3 +1,6 @@
+import { createRoomSubmissionMemberLookup, isRoomSubmissionUpload } from './submissionGroups';
+import { projectThreadSubmission } from './submissionCounts';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -21,12 +24,14 @@ import {
 import {
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
+  getKnownThreadReplyCount,
   getPreferredVisibleThreadReplyEvents,
   getThreadParticipantSenderId,
   getThreadReplyEventsForRoot,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
   hasLoadedEveryThreadReply,
+  isVisibleThreadReplyEvent,
 } from './threadUtils';
 import { EMPTY_THREAD_SCHEDULED_STATUS, type ThreadScheduledStatus } from './threadScheduledStatus';
 import {
@@ -67,6 +72,8 @@ type BuildThreadRecordOptions = {
   fallbackLatestReplyTs?: number;
   fallbackLastSenderId?: string;
   fallbackMessageCount?: number;
+  cachedSubmissionEvents?: readonly MatrixEvent[];
+  roomSubmissionMembers?: readonly MatrixEvent[];
   fallbackLastActivityTs?: number;
   fallbackParticipantIds?: string[];
   threadResolution?: ThreadResolutionLike;
@@ -100,6 +107,7 @@ type BuildThreadRecordMapOptions = {
   fallbackLatestReplyTsMap?: ReadonlyMap<string, number>;
   fallbackLastSenderIdMap?: ReadonlyMap<string, string>;
   fallbackMessageCountMap?: ReadonlyMap<string, number>;
+  cachedSubmissionEventsMap?: ReadonlyMap<string, readonly MatrixEvent[]>;
   fallbackLastActivityTsMap?: ReadonlyMap<string, number>;
   fallbackParticipantMap?: ReadonlyMap<string, string[]>;
   threadResolutionMap?: ReadonlyMap<string, ThreadResolutionLike>;
@@ -263,6 +271,8 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   Object.is(left.fallbackReplyCount, right.fallbackReplyCount) &&
   Object.is(left.fallbackLatestReplyTs, right.fallbackLatestReplyTs) &&
   Object.is(left.fallbackMessageCount, right.fallbackMessageCount) &&
+  left.cachedSubmissionEvents === right.cachedSubmissionEvents &&
+  sameOption(left.roomSubmissionMembers, right.roomSubmissionMembers) &&
   Object.is(left.fallbackLastActivityTs, right.fallbackLastActivityTs) &&
   left.isStreaming === right.isStreaming &&
   left.bundledPreviews === right.bundledPreviews &&
@@ -320,14 +330,7 @@ export const getThreadReplyCount = (
   return replyCount > 0 || allowZeroReplyCount ? replyCount : undefined;
 };
 
-export const getKnownThreadReplyCount = (mEvent: MatrixEvent): number | undefined => {
-  const threadMeta = mEvent.getUnsigned()?.['m.relations']?.['m.thread'] as
-    { count?: unknown; c?: unknown } | undefined;
-  if (typeof threadMeta?.count === 'number') return threadMeta.count;
-  if (typeof threadMeta?.c === 'number') return threadMeta.c;
-
-  return undefined;
-};
+export { getKnownThreadReplyCount } from './threadUtils';
 
 export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent): boolean => {
   const eventId = mEvent.getId();
@@ -352,16 +355,19 @@ export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent
 export const getThreadReplyParticipantIds = (
   room: Room,
   mEvent: MatrixEvent | undefined,
-  fallbackParticipantIds?: string[]
+  fallbackParticipantIds?: string[],
+  rootChildIds: ReadonlySet<string | undefined> = new Set()
 ): string[] => {
   const eventId = mEvent?.getId();
   if (eventId) {
     const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
     if (loadedThreadEvents && loadedThreadEvents.length > 0) {
       const participants =
-        buildVisibleThreadParticipantMap(loadedThreadEvents, THREAD_PARTICIPANT_LIMIT, room).get(
-          eventId
-        ) ?? [];
+        buildVisibleThreadParticipantMap(
+          loadedThreadEvents.filter((event) => !rootChildIds.has(event.getId())),
+          THREAD_PARTICIPANT_LIMIT,
+          room
+        ).get(eventId) ?? [];
       if (participants.length > 0) return participants;
     }
   }
@@ -423,6 +429,8 @@ export const buildThreadRecord = ({
   fallbackLatestReplyTs,
   fallbackLastSenderId,
   fallbackMessageCount,
+  cachedSubmissionEvents,
+  roomSubmissionMembers,
   fallbackLastActivityTs,
   fallbackParticipantIds,
   threadResolution,
@@ -477,14 +485,23 @@ export const buildThreadRecord = ({
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
   const preferredSummaryInfo = pickLatestThreadSummaryInfo(summaryInfo, fallbackSummaryInfo);
-  const replyParticipantIds = getThreadReplyParticipantIds(
+  const cachedVisibleSubmissionEvents = cachedSubmissionEvents?.filter((event) => {
+    const id = event.getId();
+    return id && !isKnownRedactedEventId(room, id);
+  });
+  const countFallback = serverCounted
+    ? recordReplyCount
+    : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0);
+  const submission = projectThreadSubmission(resolvedThreadRootEvent, thread, countFallback, {
     room,
-    resolvedThreadRootEvent,
-    fallbackParticipantIds
-  );
+    replyEvents: visibleReplyEvents,
+    cachedReplies: cachedVisibleSubmissionEvents,
+    bundledPreviews,
+    roomSubmissionMembers,
+  });
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
-  const presentation = resolveThreadPresentationSnapshot({
+  const { displayedReplyCount, ...presentation } = resolveThreadPresentationSnapshot({
     room,
     threadRootId,
     thread,
@@ -496,26 +513,54 @@ export const buildThreadRecord = ({
     fallbackLatestReplyTs,
     fallbackLastActivityTs,
     fallbackLastSenderId,
-    fallbackMessageCount: serverCounted
-      ? recordReplyCount
-      : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
+    fallbackMessageCount: countFallback,
+    submission,
     fallbackParticipantIds,
     visibleReplyEvents,
+    cachedSubmissionEvents: cachedVisibleSubmissionEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
   });
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
   const rootSenderId = resolvedThreadRootEvent?.getSender();
+  const { rootChildIds, rootCaption, rootAttachments, observations: observedReplies } = submission;
+  const attachmentNames = [
+    ...rootAttachments,
+    ...(roomSubmissionMembers?.filter(isRoomSubmissionUpload) ?? []),
+  ].flatMap((event) => {
+    const { filename, body } = event.getContent();
+    const name: unknown = typeof filename === 'string' ? filename : body;
+    return typeof name === 'string' && name ? [name] : [];
+  });
+  const displayedReplies = visibleReplyEvents.filter((event) => !rootChildIds.has(event.getId()));
+  // A persisted writer projection may predate submission folding. Keep the root author as
+  // a participant in the whole conversation, but not as a replier without a known real reply.
+  const replyFallbackParticipants =
+    rootChildIds.size &&
+    !observedReplies.some(
+      (event) =>
+        !rootChildIds.has(event.getId()) &&
+        isVisibleThreadReplyEvent(event, room) &&
+        getThreadParticipantSenderId(event) === rootSenderId
+    )
+      ? fallbackParticipantIds?.filter((id) => id !== rootSenderId)
+      : fallbackParticipantIds;
+  const replyParticipantIds = getThreadReplyParticipantIds(
+    room,
+    resolvedThreadRootEvent,
+    replyFallbackParticipants,
+    rootChildIds
+  );
   const participantIds = collectThreadPeopleIds(undefined, [
     presentation.lastSenderId,
     ...getVisibleThreadParticipantIds(
       thread,
       undefined,
       THREAD_PARTICIPANT_LIMIT,
-      visibleReplyEvents
+      displayedReplies
     ),
-    ...(fallbackParticipantIds ?? []),
+    ...(replyFallbackParticipants ?? []),
     rootSenderId,
   ]).slice(0, THREAD_PARTICIPANT_LIMIT);
   const resolvedScheduledTaskCount = scheduledStatus.scheduledTaskCount;
@@ -587,6 +632,7 @@ export const buildThreadRecord = ({
     (hasLoadedEveryThreadReply(thread)
       ? getThreadReplyEventsForRoot(thread?.events ?? [], threadRootId).some(
           (event) =>
+            !rootChildIds.has(event.getId()) &&
             !event.isRedacted?.() &&
             !event.isRedaction?.() &&
             getThreadParticipantSenderId(event) === currentUserId
@@ -599,9 +645,11 @@ export const buildThreadRecord = ({
     rootEventId: resolvedThreadRootEvent?.getId(),
     presentation: {
       ...presentation,
+      ...(attachmentNames.length && { attachmentNames }),
       primarySummaryText: getThreadPrimarySummaryText(presentation),
       recentThreadSummaryText:
         presentation.summaryText ??
+        (rootCaption && presentation.rootPreviewText) ??
         rootPreviewText ??
         resolveRecentThreadSummaryText({
           room,
@@ -612,7 +660,7 @@ export const buildThreadRecord = ({
       participantIds,
       replyParticipantIds,
       peopleIds: collectThreadPeopleIds(rootSenderId, [
-        ...visibleReplyEvents.map(getThreadParticipantSenderId),
+        ...displayedReplies.map(getThreadParticipantSenderId),
         ...(fallbackParticipantIds ?? []),
         presentation.lastSenderId,
         currentUserParticipated ? currentUserId : undefined,
@@ -621,6 +669,7 @@ export const buildThreadRecord = ({
     status: {
       isKnownThreadRoot,
       replyCount: recordReplyCount ?? 0,
+      displayedReplyCount,
       isResolved,
       resolvedByUserId: isResolved ? getThreadResolverUserId(threadResolution) : undefined,
       isUnread,
@@ -653,6 +702,7 @@ export const buildThreadRecordMap = ({
   fallbackLatestReplyTsMap,
   fallbackLastSenderIdMap,
   fallbackMessageCountMap,
+  cachedSubmissionEventsMap,
   fallbackLastActivityTsMap,
   fallbackParticipantMap,
   threadResolutionMap,
@@ -668,6 +718,7 @@ export const buildThreadRecordMap = ({
   const roomSources = getRoomSources(room);
   const builtAt = reuse?.changes.count ?? 0;
   const pass = reuse?.pass;
+  const getRoomSubmissionMembers = createRoomSubmissionMemberLookup(room);
   const standing = (
     held: ThreadRecord | undefined,
     threadRootId: string,
@@ -682,6 +733,9 @@ export const buildThreadRecordMap = ({
       !heldFrom ||
       (fromBeside && pass !== undefined && heldFrom.pass !== pass) ||
       !unchangedSince(reuse.changes, threadRootId, heldFrom.builtAt) ||
+      options.roomSubmissionMembers?.some(
+        (event) => !unchangedSince(reuse.changes, event.getId()!, heldFrom.builtAt)
+      ) ||
       !sameRoomSources(heldFrom.roomSources, roomSources) ||
       heldFrom.seenOnDevice !== seenOnDevice ||
       !sameOptions(heldFrom.options, options)
@@ -708,10 +762,14 @@ export const buildThreadRecordMap = ({
   try {
     return withRoomActiveRunsSnapshot(room, () => {
       threadRootIds.forEach((threadRootId) => {
+        const threadRootEvent = threadRootEventMap?.get(threadRootId);
         const options: BuildThreadRecordOptions = {
           room,
           threadRootId,
-          threadRootEvent: threadRootEventMap?.get(threadRootId),
+          threadRootEvent,
+          roomSubmissionMembers: getRoomSubmissionMembers(
+            threadRootEvent ?? room.getThread(threadRootId)?.rootEvent
+          ),
           summaryInfo: summaryMap?.get(threadRootId),
           fallbackSummaryInfo: fallbackSummaryMap?.get(threadRootId),
           ignoreReplyFallback: ignoreReplyFallback?.(threadRootId),
@@ -721,6 +779,7 @@ export const buildThreadRecordMap = ({
           fallbackLatestReplyTs: fallbackLatestReplyTsMap?.get(threadRootId),
           fallbackLastSenderId: fallbackLastSenderIdMap?.get(threadRootId),
           fallbackMessageCount: fallbackMessageCountMap?.get(threadRootId),
+          cachedSubmissionEvents: cachedSubmissionEventsMap?.get(threadRootId),
           fallbackLastActivityTs: fallbackLastActivityTsMap?.get(threadRootId),
           fallbackParticipantIds: fallbackParticipantMap?.get(threadRootId),
           threadResolution: threadResolutionMap?.get(threadRootId),

@@ -14,6 +14,7 @@ import type {
   EventDecryptionResult,
 } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { createEditor } from 'slate';
+import { ReactEditor } from 'slate-react';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientPlugin } from '../../../client-sdk/core';
@@ -31,6 +32,7 @@ import {
   openUserRoomProfileMock,
   settingsState,
   threadRenderStateMock,
+  writeAtom,
 } from '../test-utils/RoomTimeline.test.shared';
 import { MessageLayout } from '../../preferences/settings';
 import { MessageEvent } from '../../matrix/types/room';
@@ -46,6 +48,8 @@ import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { planSubmissionMessageGroups } from '../submissionMessageGroups';
 
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
@@ -228,6 +232,7 @@ const mountFeature = async (
     forkTargetRoom?: Room;
     tilePlacement?: { start: number };
     replyCards?: TimelineMessageData['replyCards'];
+    submissionGroups?: TimelineMessageData['submissionGroups'];
   }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
@@ -251,6 +256,7 @@ const mountFeature = async (
     secretRequestTimeline: { hiddenEventIds: new Set<string>() },
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
     replyCards: options?.replyCards,
+    submissionGroups: options?.submissionGroups,
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
@@ -1776,6 +1782,54 @@ describe('the forks made at a message', () => {
     expect(forksByPoint.asked[0]?.[1]).toBe('$parent');
   });
 
+  it('shows old forks on the grouped row and starts new forks at its last thread member', async () => {
+    const { Message } = await import('../../messages/Message');
+    const threadId = '$parent';
+    const events = ['$first', '$second', '$caption'].map(
+      (id, i) =>
+        new MatrixEvent({
+          event_id: id,
+          room_id: '!room:example.org',
+          sender: '@alice:example.org',
+          type: 'm.room.message',
+          origin_server_ts: i + 1,
+          content: {
+            msgtype: i < 2 ? 'm.file' : 'm.text',
+            body: id,
+            'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+            [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: i < 2 },
+          },
+        })
+    );
+    const expected = [...forks, { threadId: '$f3', ts: 30 }];
+    forksByPoint.value = new Map([
+      ['$first', [expected[1]!]],
+      ['$second', [expected[0]!]],
+      ['$caption', [expected[2]!]],
+    ]);
+    startFork.mockClear();
+    const { renderer } = await mountFeature(
+      events.map((event, index) => rowFor(event, index)),
+      threadId,
+      undefined,
+      {
+        tilePlacement: { start: 0 },
+        submissionGroups: planSubmissionMessageGroups({
+          events,
+          pasteAttachments: { byCaption: new Map(), hiddenEventIds: new Set() },
+          unavailable: () => false,
+        }),
+      }
+    );
+    const chips = await forkChips(renderer);
+    expect(chips.map(({ eventId, props }) => [eventId, props.forks])).toEqual([
+      ['$first', expected],
+    ]);
+    const onForkClick = renderer.root.findByType(Message).props.onForkClick as () => void;
+    act(onForkClick);
+    expect(startFork).toHaveBeenCalledWith({ threadId, eventId: '$caption' });
+  });
+
   it("shows none on the rows of a parent shown inside a fork, only on the fork's own", async () => {
     forksByPoint.value = new Map([
       ['$p1', forks],
@@ -2301,4 +2355,68 @@ describe('cross-room fork prefix rows', () => {
     expect(renderer.root.findAllByType(LiveReplyMessageContent)).toHaveLength(1);
     expect(renderer.root.findByType(RenderMessageContent)).toBe(initialContent);
   });
+});
+
+it('room Reply targets the upload root but quotes its edited thread caption', async () => {
+  const { Message } = await import('../../messages/Message');
+  const relation = { 'm.in_reply_to': { event_id: '$earlier' } };
+  const root = new MatrixEvent({
+    event_id: '$upload',
+    room_id: '!room:example.org',
+    sender: '@alice:example.org',
+    type: 'm.room.message',
+    content: {
+      msgtype: 'm.file',
+      body: 'notes.txt',
+      'm.relates_to': relation,
+      [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+    },
+  });
+  const caption = new MatrixEvent({
+    ...root.event,
+    event_id: '$caption',
+    content: {
+      msgtype: 'm.text',
+      body: 'First caption',
+      [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false },
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$upload' },
+    },
+  });
+  caption.makeReplaced(
+    new MatrixEvent({
+      ...root.event,
+      event_id: '$edit',
+      content: {
+        msgtype: 'm.text',
+        body: '* Corrected caption',
+        'm.new_content': { msgtype: 'm.text', body: 'Corrected caption' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+      },
+    })
+  );
+  const { renderer } = await mountFeature([rowFor(root)], undefined, undefined, {
+    submissionGroups: planSubmissionMessageGroups({
+      events: [root, caption],
+      pasteAttachments: { byCaption: new Map(), hiddenEventIds: new Set() },
+      unavailable: () => false,
+    }),
+  });
+  const focus = vi.spyOn(ReactEditor, 'focus').mockImplementation(() => undefined);
+  try {
+    writeAtom.mockClear();
+    const { onReplyClick } = renderer.root.findByType(Message).props as React.ComponentProps<
+      typeof Message
+    >;
+    act(() => onReplyClick?.('$upload', false));
+    expect(writeAtom).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: '$upload',
+        body: 'Corrected caption',
+        relation,
+      })
+    );
+  } finally {
+    focus.mockRestore();
+    act(() => renderer.unmount());
+  }
 });

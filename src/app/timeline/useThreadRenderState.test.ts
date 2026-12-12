@@ -18,6 +18,7 @@ import {
   getTailLongTextSources,
 } from '../threads/open/threadOpenFirstPaint';
 import { hydrateCachedLongText } from '../event-store/cache/attachmentRepository';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 
 vi.mock('../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../event-store/cache/attachmentRepository')>()),
@@ -1609,6 +1610,41 @@ describe('useThreadRenderState in a fork draft', () => {
     // What the thread loads, counts and titles is all of it.
     expect(ids(getSnapshot().ownThreadEvents)).toEqual(['$root', '$a', '$b', '$c']);
 
+    renderer.unmount();
+  });
+
+  it('does not pull later submission members into a draft at an older wire cutoff', () => {
+    const root = makeMessageEvent('$root', 1);
+    const file = (id: string, ts: number) =>
+      makeThreadReplyEvent(id, ts, '$root', {
+        msgtype: 'm.file',
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+      });
+    const anchor = file('$first-file', 2);
+    const other = makeThreadReplyEvent('$other', 3, '$root');
+    const second = file('$second-file', 4);
+    const caption = makeThreadReplyEvent('$caption', 5, '$root', {
+      [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false },
+    });
+    const { getSnapshot, renderer } = renderHookHarness({
+      room: makeRoom(root),
+      roomTimelineSet: makeTimelineSet(),
+      threadId: '$root',
+      thread: makeThread(root, [anchor, other, second, caption]),
+      threadInitialCacheHydrated: true,
+      forkAt: '$first-file',
+    });
+
+    const { threadEvents, ownThreadEvents, forkPointIndex } = getSnapshot();
+    expect(ids(threadEvents)).toEqual(['$root', '$first-file']);
+    expect(ids(ownThreadEvents)).toEqual([
+      '$root',
+      '$first-file',
+      '$other',
+      '$second-file',
+      '$caption',
+    ]);
+    expect(threadEvents[forkPointIndex!]).toBe(anchor);
     renderer.unmount();
   });
 

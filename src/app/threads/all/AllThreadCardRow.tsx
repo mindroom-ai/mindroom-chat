@@ -1,5 +1,6 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { memo, useCallback, useEffect, useMemo } from 'react';
+import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { useRoomModels } from '../../models/useRoomModels';
@@ -8,7 +9,10 @@ import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRenderers';
-import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
+import {
+  requestCrossRoomSubmissionEvidence,
+  type CrossRoomThreadIndexEntry,
+} from '../cross-room/crossRoomThreadIndex';
 import { threadRootPluginEvent } from '../cross-room/threadSignals';
 import { getThreadSignalsReader, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
 import {
@@ -83,6 +87,13 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     if (!passive) return onRoomMounted?.(room.roomId);
     return undefined;
   }, [onRoomMounted, passive, room.roomId]);
+  const store = useStore();
+  useEffect(() => {
+    if (passive) return undefined;
+    const keys = [entry.key];
+    requestCrossRoomSubmissionEvidence(store, keys, 1);
+    return () => requestCrossRoomSubmissionEvidence(store, keys, -1);
+  }, [entry.key, passive, store]);
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();

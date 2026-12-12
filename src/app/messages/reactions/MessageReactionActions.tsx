@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import type { Relations, Room } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import classNames from 'classnames';
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -61,7 +62,7 @@ function QuickReactionItems({
   items: RecentEmoji[];
   onReaction: ReactionHandler;
   toolbar?: boolean;
-  relations?: Relations;
+  relations?: ReactionRelations;
 }) {
   const client = useMatrixClient();
   const authenticatedMedia = useMediaAuthentication();
@@ -122,7 +123,7 @@ export function MessageToolbarQuickReactions({
 }: {
   rowRef: RefObject<HTMLElement | null>;
   imagePackRooms: Room[];
-  relations?: Relations;
+  relations?: ReactionRelations;
   onReaction: ReactionHandler;
   trailingSeparator?: boolean;
 }) {
@@ -219,7 +220,7 @@ export function MessageAllReactionItem({
   onClose,
 }: {
   room: Room;
-  relations: Relations;
+  relations: ReactionRelations;
   onClose?: () => void;
 }) {
   const { t } = useTranslation();

@@ -1,3 +1,4 @@
+import type { SubmissionMessageGroup, SubmissionMessageGroups } from '../submissionMessageGroups';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
@@ -13,6 +14,7 @@ import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
 type Options = {
   events: readonly MatrixEvent[];
+  submissionGroups?: SubmissionMessageGroups;
   isSkipped: (event: MatrixEvent) => boolean;
   isQuietMarker?: (event: MatrixEvent) => boolean;
   isFoldBreak?: (event: MatrixEvent) => boolean;
@@ -28,6 +30,7 @@ type Options = {
 /** Project the loaded list with the same author grouping as the rows, before turn folding. */
 export function timelineFindEntries({
   events,
+  submissionGroups,
   isSkipped,
   isQuietMarker,
   isFoldBreak,
@@ -49,7 +52,11 @@ export function timelineFindEntries({
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
+    isSkipped: (event) =>
+      !!submissionGroups?.hiddenEventIds.has(event.getId() ?? '') ||
+      (!submissionGroups?.byAnchor.has(event.getId() ?? '') &&
+        isSkipped(event) &&
+        !isSilentFold(event)),
     isQuietMarker,
     isFoldBreak: (index) => {
       const event = events[index];
@@ -61,12 +68,14 @@ export function timelineFindEntries({
       getAbsoluteIndex && ((index) => (isDatedFold(index) ? undefined : getAbsoluteIndex(index))),
     readUptoAbsoluteIndex,
   });
-  return events.flatMap((event, index) => {
+  const entryFor = (
+    event: MatrixEvent,
+    context: ReturnType<typeof contexts.get>,
+    submission?: SubmissionMessageGroup
+  ): TimelineFindEntry[] => {
     const id = event.getId();
-    const context = contexts.get(index);
     if (
       !id ||
-      !context ||
       event.isRedacted() ||
       isSilentScheduledEvent(event, roomFor(event)) ||
       isRowlessTimelineEvent(event) ||
@@ -80,9 +89,11 @@ export function timelineFindEntries({
     const room = roomFor(event);
     const fromAgent = isTrustedMindroomAgent(sender, room.myUserId, room);
     const showSender =
-      !!alwaysShowSender ||
-      !context.collapse ||
-      (fromAgent && (!!getAiRunInfo(content) || !!getReplyTiming(event.getTs(), content, edited)));
+      context &&
+      (!!alwaysShowSender ||
+        !context.collapse ||
+        (fromAgent &&
+          (!!getAiRunInfo(content) || !!getReplyTiming(event.getTs(), content, edited))));
     const senderName = showSender
       ? (getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender)
       : undefined;
@@ -98,6 +109,28 @@ export function timelineFindEntries({
         voiceTranscript = html ? visibleHtmlText(html) : voiceTranscriptText(transcript);
       }
     }
-    return [{ event, timelineSet, senderName, voiceTranscript }];
+    return [
+      {
+        event,
+        timelineSet,
+        senderName,
+        voiceTranscript,
+        submissionAttachment: submission?.inlineFileIds.has(id)
+          ? 'inline'
+          : submission && event !== submission.caption
+            ? 'standalone'
+            : undefined,
+      },
+    ];
+  };
+  return events.flatMap((anchor, index) => {
+    const context = contexts.get(index);
+    if (!context) return [];
+    const group = submissionGroups?.byAnchor.get(anchor.getId() ?? '');
+    if (!group) return entryFor(anchor, context);
+    const members = group.caption ? [group.caption, ...group.attachments] : group.attachments;
+    return members.flatMap((member) =>
+      entryFor(member, member === anchor ? context : undefined, group)
+    );
   });
 }

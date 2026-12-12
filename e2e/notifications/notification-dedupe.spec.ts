@@ -2,7 +2,15 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
-import { joinRoom, matrixFetch, sendRoomMessage, type MatrixSession } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  seedRoomOverviewState,
+  sendRoomMessage,
+  type MatrixSession,
+} from '../helpers/matrix';
+import { seedSettings } from '../helpers/designChoices';
+import { sendComposerFiles } from '../helpers/composerFiles';
 import { createRoom } from '../helpers/createRoom';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -290,4 +298,90 @@ test('a muted room shows no unread mark on its row or on Home (WebKit)', async (
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(240_000);
   await inWebKit((browser) => checkMutedRoom(browser, baseURL ?? '', 'webkit'));
+});
+
+test('one composer submission notifies and chimes once across tabs', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(150_000);
+  const reader = await register('submission_reader');
+  const writer = await register('submission_writer');
+  const frontRoom = await createRoom(HOMESERVER, reader.accessToken, { name: 'Inbox' });
+  const roomId = await sharedRoom(reader, writer, 'Release files');
+  const context = await browser.newContext({ ...DESKTOP, baseURL });
+  const shown: Shown[] = [];
+  const tabs: Page[] = [];
+  let chimes = 0;
+  await recordNotifications(context, shown, tabs);
+  await context.exposeBinding('recordChime', () => {
+    chimes += 1;
+  });
+  await context.addInitScript(() => {
+    const { recordChime } = window as unknown as { recordChime: () => Promise<void> };
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      void recordChime();
+      return start.apply(this, args);
+    };
+  });
+  const readerTab = await context.newPage();
+  tabs.push(readerTab);
+  await seedSettings(readerTab, { showNotifications: true, isNotificationSounds: true });
+  await loginWithPassword(readerTab, {
+    homeserver: HOMESERVER,
+    username: reader.username,
+    password: PASSWORD,
+  });
+  await openRoom(readerTab, frontRoom);
+  const other = await context.newPage();
+  tabs.push(other);
+  await openRoom(other, frontRoom);
+  const writerContext = await browser.newContext({ ...DESKTOP, baseURL });
+  const writerTab = await writerContext.newPage();
+  await loginWithPassword(writerTab, {
+    homeserver: HOMESERVER,
+    username: writer.username,
+    password: PASSWORD,
+  });
+  await seedRoomOverviewState({
+    page: writerTab,
+    roomId,
+    userId: writer.userId,
+    viewMode: 'classic',
+  });
+  await openRoom(writerTab, roomId);
+  const caption = 'Here are the release notes and checklist.';
+  const delivered = Promise.all(
+    ['release-notes.txt', 'checklist.txt', caption].map((body) =>
+      writerTab.waitForResponse(
+        (response) =>
+          response.ok() &&
+          response.url().includes('/send/m.room.message/') &&
+          response.request().postDataJSON()?.body === body,
+        { timeout: 30_000 }
+      )
+    )
+  );
+  await Promise.all([
+    delivered,
+    sendComposerFiles(
+      writerTab,
+      writerTab.locator('[data-footer-of="room"]'),
+      [
+        { name: 'release-notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Release notes') },
+        { name: 'checklist.txt', mimeType: 'text/plain', buffer: Buffer.from('Checklist') },
+      ],
+      caption
+    ),
+  ]);
+  await expect
+    .poll(() => shown.map(({ body }) => body), { timeout: 30_000 })
+    .toEqual([expect.stringContaining('release-notes.txt')]);
+  await expect.poll(() => chimes).toBe(1);
+  await syncedThrough(tabs, reader, frontRoom, 'Read after the release arrived');
+  expect(titles(shown)).toEqual(['Release files']);
+  expect(chimes).toBe(1);
+  await writerContext.close();
+  await context.close();
 });

@@ -1,3 +1,4 @@
+import type { ReactionRelations } from '../matrix/protocol/reactionAnnotations';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   Fragment,
@@ -17,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { useFocusWithin, useHover } from 'react-aria';
 import { FocusTrap } from 'focus-trap-react';
-import type { MatrixEvent, Relations, Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   Avatar,
   Box,
@@ -327,14 +328,16 @@ export function MessageCopyTextItem({
 }
 
 /** "Copy Link": a matrix.to permalink of the message. */
-function MessageCopyLinkItem({
+export function MessageCopyLinkItem({
   room,
   eventId,
   onClose,
+  file,
 }: {
   room: Room;
   eventId: string;
   onClose?: () => void;
+  file?: boolean;
 }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
@@ -348,7 +351,13 @@ function MessageCopyLinkItem({
   return (
     <MenuEntry
       label={
-        failed ? t('threadActions.failed') : t('mindroomUi.messages.messageCopyActions.copyLink')
+        failed
+          ? t('threadActions.failed')
+          : t(
+              file
+                ? 'mindroomUi.messages.submission.copyFileLink'
+                : 'mindroomUi.messages.messageCopyActions.copyLink'
+            )
       }
       icon={failed ? Icons.Warning : Icons.Link}
       critical={failed}
@@ -401,23 +410,47 @@ type EventActionItemProps = {
   onClose?: () => void;
 };
 
-/** "Delete": redacts the message after a confirmation, with an optional reason. */
-function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
+type SubmissionDeleteScope = {
+  events: readonly MatrixEvent[];
+  keepReplies: boolean;
+};
+
+/** Redacts the confirmed scope after confirmation, with an optional reason. */
+export function MessageDeleteItem({
+  room,
+  mEvent,
+  onClose,
+  file,
+  submission,
+  renderTrigger,
+}: EventActionItemProps & {
+  file?: boolean;
+  renderTrigger?: (open: () => void) => ReactNode;
+  submission?: SubmissionDeleteScope;
+}) {
   const mx = useMatrixClient();
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<{ scope?: SubmissionDeleteScope }>();
   const [state, setState] = useState<ActionState>({ busy: false });
   const eventId = mEvent.getId();
   if (!eventId) return null;
   const close = () => {
-    setOpen(false);
+    setOpened(undefined);
     setState({ busy: false });
     onClose?.();
   };
   const handleDelete = async (reason: string) => {
     setState({ busy: true });
     try {
-      await mx.redactEvent(room.roomId, eventId, undefined, reason ? { reason } : undefined);
+      const displayedEvents = opened?.scope?.events ?? [mEvent];
+      await Promise.all(
+        displayedEvents.flatMap((event) => {
+          const id = event.getId();
+          return id && isConfirmedMatrixEventId(id) && !event.isRedacted()
+            ? [mx.redactEvent(room.roomId, id, undefined, reason ? { reason } : undefined)]
+            : [];
+        })
+      );
       close();
     } catch {
       setState({
@@ -428,20 +461,28 @@ function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
       });
     }
   };
+  const scope = opened?.scope;
+  const open = () => setOpened({ scope: submission });
+  const label = file
+    ? t('mindroomUi.messages.submission.deleteFile')
+    : t('mindroomUi.messages.messageModerationActions.delete');
   return (
     <>
-      <MenuEntry
-        label={t('mindroomUi.messages.messageModerationActions.delete')}
-        icon={Icons.Delete}
-        critical
-        onSelect={() => setOpen(true)}
-      />
-      {open && (
+      {renderTrigger ? (
+        renderTrigger(open)
+      ) : (
+        <MenuEntry label={label} icon={Icons.Delete} critical onSelect={open} />
+      )}
+      {opened && (
         <MessageActionDialog
-          title={t('mindroomUi.messages.messageModerationActions.deleteMessage')}
-          description={t(
-            'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
-          )}
+          title={file ? label : t('mindroomUi.messages.messageModerationActions.deleteMessage')}
+          description={
+            scope
+              ? `${t('mindroomUi.messages.submission.deleteScope')}${scope.keepReplies ? ` ${t('mindroomUi.messages.submission.keepReplies')}` : ''}`
+              : t(
+                  'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
+                )
+          }
           reasonLabel={`${t('mindroomUi.messages.messageModerationActions.reason')} ${t(
             'mindroomUi.messages.messageModerationActions.optional'
           )}`}
@@ -523,7 +564,7 @@ type MessageSubject = {
   resolvedMessageContent?: Record<string, unknown>;
   /** An agent reply's start and finish, which its header's time shows with its duration. */
   replyTiming?: ReplyTiming;
-  relations?: Relations;
+  relations?: ReactionRelations;
 };
 
 /**
@@ -552,6 +593,9 @@ type MessageAppearance = {
 export type MessageProps = MessageSubject &
   MessageAbilities &
   MessageAppearance & {
+    /** The submission caption owns text copy and edit, without replacing the row's event ID. */
+    submissionCaption?: { event: MatrixEvent; content: Record<string, unknown> };
+    submissionDeleteScope?: SubmissionDeleteScope;
     /** Shows the inline editor in place of the body. */
     edit?: boolean;
     onEditId?: (eventId: string | undefined) => void;
@@ -595,6 +639,8 @@ type MessageMenuContentProps = Pick<
   | 'onForkClick'
   | 'onForkToRoomClick'
   | 'onReactionToggle'
+  | 'submissionCaption'
+  | 'submissionDeleteScope'
 > & {
   content: Record<string, unknown>;
   resolvedLongTextContent?: Record<string, unknown>;
@@ -698,7 +744,7 @@ function MessageMenuContent(props: MessageMenuContentProps) {
           <MessageCopyTextItem
             key="copy-text"
             content={content}
-            originalContent={mEvent.getContent()}
+            originalContent={(props.submissionCaption?.event ?? mEvent).getContent()}
             resolvedContent={props.resolvedLongTextContent}
             toolRows={props.toolRows}
             loading={props.longTextLoading}
@@ -773,8 +819,14 @@ function MessageMenuContent(props: MessageMenuContentProps) {
     {
       id: 'critical',
       items: [
-        confirmed && props.canDelete && (
-          <MessageDeleteItem key="delete" room={room} mEvent={mEvent} onClose={onClose} />
+        (confirmed || props.submissionDeleteScope) && props.canDelete && (
+          <MessageDeleteItem
+            key="delete"
+            room={room}
+            mEvent={mEvent}
+            onClose={onClose}
+            submission={props.submissionDeleteScope}
+          />
         ),
         confirmed && senderId !== client.getUserId() && (
           <MessageReportItem key="report" room={room} mEvent={mEvent} onClose={onClose} />
@@ -867,6 +919,8 @@ export function Message({
   embedded,
   groupedEventIds,
   highlight,
+  submissionCaption,
+  submissionDeleteScope,
   // Editing and what the viewer may do with the message.
   edit,
   onEditId,
@@ -1047,6 +1101,8 @@ export function Message({
     void trustVersion;
     return resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>();
   }, [mEvent, resolvedMessageContent, trustVersion]);
+  const actionTextEvent = submissionCaption?.event ?? mEvent;
+  const actionTextContent = submissionCaption?.content ?? content;
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
   const {
@@ -1054,9 +1110,9 @@ export function Message({
     longTextSource,
     resolvedLongTextContent,
     longTextLoading,
-  } = useMessageControls(content, !!menuAnchor, mEvent);
+  } = useMessageControls(actionTextContent, !!menuAnchor, actionTextEvent);
   const aiRunInfo = grouped ? undefined : runInfo;
-  const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
+  const canCopyText = !!longTextSource || isCopyTextMessageContent(actionTextContent);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
@@ -1064,8 +1120,11 @@ export function Message({
       ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   // The sender edits their own confirmed text messages, long texts included.
-  const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
-  const startEdit = () => onEditId?.(eventId);
+  const canEdit =
+    !!onEditId &&
+    isConfirmedMatrixEventId(actionTextEvent.getId()) &&
+    canEditEvent(client, actionTextEvent);
+  const startEdit = () => onEditId?.(actionTextEvent.getId());
   const dismissMenu = () => setMenuAnchor(undefined);
   const menuSide = menuAnchor ? popOutSide(menuAnchor) : 'Bottom';
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
@@ -1224,7 +1283,7 @@ export function Message({
     const body = (
       <>
         {reply}
-        {onEditId && edit ? (
+        {onEditId && edit && !submissionCaption ? (
           <MessageEditor room={room} mEvent={mEvent} onDone={() => onEditId(undefined)} />
         ) : (
           children
@@ -1279,7 +1338,9 @@ export function Message({
           <MessageMenuContent
             room={room}
             mEvent={mEvent}
-            content={content}
+            content={actionTextContent}
+            submissionCaption={submissionCaption}
+            submissionDeleteScope={submissionDeleteScope}
             resolvedLongTextContent={resolvedLongTextContent}
             longTextSource={longTextSource}
             longTextLoading={longTextLoading}
@@ -1402,8 +1463,8 @@ export function Message({
             )}
             {canCopyText && (
               <MessageToolbarCopyButton
-                content={content}
-                originalContent={mEvent.getContent<Record<string, unknown>>()}
+                content={actionTextContent}
+                originalContent={actionTextEvent.getContent<Record<string, unknown>>()}
                 longTextSource={longTextSource}
                 toolRows={toolRows}
               />

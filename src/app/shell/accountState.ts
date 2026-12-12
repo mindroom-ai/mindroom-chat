@@ -15,6 +15,7 @@ import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { workflowRunPanelAtom } from '../navigation/workflowPanel';
 import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import {
+  crossRoomSubmissionDemandAtom,
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
 } from '../threads/cross-room/crossRoomThreadIndex';
@@ -136,6 +137,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(pendingSavedThreadViewsAtom),
   // Built by the pages from the account's rooms and people.
   (store) => store.set(crossRoomThreadIndexAtom, emptyCrossRoomThreadIndexSnapshot()),
+  toInitial(crossRoomSubmissionDemandAtom),
   toInitial(activityRowsAtom),
   toInitial(activityUnreadOnlyAtom),
   toInitial(activityShowAutomationsAtom),

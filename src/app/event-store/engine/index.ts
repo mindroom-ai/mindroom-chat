@@ -61,6 +61,7 @@ export { scheduleReconcile } from './reconciler';
 export type { ReconcileResult, ScheduleReconcileArgs } from './reconciler';
 export {
   fetchCostRelations,
+  fetchThreadHeadRelations,
   isThreadHistoryUnavailable,
   MAX_THREAD_FETCH_ITERATIONS,
 } from './threadRelationsFetcher';

@@ -163,7 +163,7 @@ const stopProps = (relations: MockRelations, targetEvent: MatrixEvent, onReactio
   mEventId: '$event',
   targetEvent,
   canSendReaction: true,
-  relations: relations as never,
+  relations,
   onReactionToggle,
 });
 const stopChip = (renderer: ReturnType<typeof create>) => renderer.root.findByType('button');
@@ -259,7 +259,7 @@ describe('Reactions', () => {
 
   it('does not open the reaction viewer from the Stop command', () => {
     vi.useFakeTimers();
-    const { chip, onReactionToggle } = renderChip({ relations: stops([AGENT]) as never });
+    const { chip, onReactionToggle } = renderChip({ relations: stops([AGENT]) });
     fireEvent.touchStart(chip, { touches: [{ clientX: 8, clientY: 8 }] });
     actDom(() => {
       vi.advanceTimersByTime(LONG_PRESS_MS);
@@ -283,7 +283,7 @@ describe('Reactions', () => {
           getContent: () => ({}),
         } as MatrixEvent,
         canSendReaction: true,
-        relations: relations as never,
+        relations,
         onReactionToggle,
       })
     );
@@ -310,7 +310,7 @@ describe('Reactions', () => {
           getContent: () => ({}),
         } as MatrixEvent,
         canSendReaction: true,
-        relations: relations as never,
+        relations,
         onReactionToggle,
       })
     );
@@ -355,7 +355,7 @@ describe('Reactions', () => {
           getContent: () => ({}),
         } as MatrixEvent,
         canSendReaction: true,
-        relations: relations as never,
+        relations,
         onReactionToggle: vi.fn(),
       })
     );
@@ -404,7 +404,7 @@ describe('Reactions', () => {
         mEventId: '$event',
         targetEvent,
         canSendReaction: true,
-        relations: relations as never,
+        relations,
         onReactionToggle: vi.fn(),
       })
     );
@@ -454,7 +454,7 @@ describe('Reactions', () => {
         mEventId: '$event',
         targetEvent,
         canSendReaction: true,
-        relations: relations as never,
+        relations,
         onReactionToggle: vi.fn(),
       })
     );
@@ -638,7 +638,7 @@ describe('Reactions', () => {
       mEventId: '$event',
       targetEvent,
       canSendReaction: true,
-      relations: relations as never,
+      relations,
       onReactionToggle: vi.fn(),
     };
     const renderer = render(React.createElement(Reactions, props));

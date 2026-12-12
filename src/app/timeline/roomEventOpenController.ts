@@ -34,6 +34,7 @@ import {
 } from '../event-store/timeline/timelinePagination';
 import {
   getEventElementById,
+  getSubmissionMemberElementById,
   getTimelineTargetAnchor,
   getUnreadTargetAnchor,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -134,6 +135,7 @@ export const useRoomEventOpenController = (opts: {
    * (`RoomRowProjection`). A jump to any of them unfolds the run instead of scrolling to a row.
    */
   foldedRows?: ReadonlyMap<string, number>;
+  resolveEventId?: (eventId: string) => string;
   /** Live ref to `foldedRows`, when provided by a mounted rows viewport bridge. */
   foldedRowsRef?: MutableRefObject<ReadonlyMap<string, number> | undefined>;
   threadFilterStateRef?: MutableRefObject<ThreadFilterState>;
@@ -288,9 +290,12 @@ export const useRoomEventOpenController = (opts: {
   );
 
   const handleOpenEvent = useCallback(
-    async (...[evtId, highlight = true, onScroll, options, context]: OpenRoomEventArgs) => {
+    async (...[requestedId, highlight = true, onScroll, options, context]: OpenRoomEventArgs) => {
       const o = optsRef.current;
+      const evtId = o.resolveEventId?.(requestedId) ?? requestedId;
       const { threadId, room, mx, setFocusItem, setTimeline } = o;
+      const scrollTargetId =
+        threadId && context?.fromRoute && evtId !== requestedId ? requestedId : undefined;
       if (threadId && evtId !== threadId) {
         // The render index map is authoritative thread membership: events loaded through the
         // MindRoom thread cache may be absent from the SDK room/thread structures.
@@ -311,15 +316,18 @@ export const useRoomEventOpenController = (opts: {
           threadJumpGenerationRef.current += 1;
           const behavior = options?.behavior ?? 'smooth';
           const stopInView = options?.stopInView ?? true;
-          const target = getEventElementById(o.scrollRef.current, evtId);
+          const scrollToMountedTarget = (cur: typeof o) => {
+            const row = getEventElementById(cur.scrollRef.current, evtId);
+            if (!row) return false;
+            const part = scrollTargetId && getSubmissionMemberElementById(row, scrollTargetId);
+            cur.scrollToElement(part || row, { behavior, align: 'center', stopInView });
+            onScroll?.(true);
+            return true;
+          };
           if (options?.updateFocus ?? true) {
             setFocusItem({ eventId: evtId, index: threadItemIndex, scrollTo: false, highlight });
           }
-          if (target) {
-            o.scrollToElement(target, { behavior, align: 'center', stopInView });
-            onScroll?.(true);
-            return;
-          }
+          if (scrollToMountedTarget(o)) return;
           // Under thread virtualization a loaded-but-distant row is unmounted; scroll its virtual
           // index into view and retry until the row mounts and measures.
           if (o.scrollThreadEventIntoView?.(evtId)) {
@@ -328,12 +336,7 @@ export const useRoomEventOpenController = (opts: {
             const retryScrollToMountedTarget = () => {
               const cur = optsRef.current;
               if (!cur.alive() || threadJumpGenerationRef.current !== generation) return;
-              const retryTarget = getEventElementById(cur.scrollRef.current, evtId);
-              if (retryTarget) {
-                cur.scrollToElement(retryTarget, { behavior, align: 'center', stopInView });
-                onScroll?.(true);
-                return;
-              }
+              if (scrollToMountedTarget(cur)) return;
               attempts += 1;
               if (attempts < 12) {
                 cur.scrollThreadEventIntoView?.(evtId);
@@ -395,7 +398,12 @@ export const useRoomEventOpenController = (opts: {
           onScroll?.(false);
           return;
         }
-        optsRef.current.threadTargets?.queue({ threadId, eventId: evtId, highlight, onScroll });
+        optsRef.current.threadTargets?.queue({
+          threadId,
+          eventId: scrollTargetId ?? evtId,
+          highlight,
+          onScroll,
+        });
         setTimeline((currentTimeline) => ({ ...currentTimeline }));
         optsRef.current.notifyThreadEventsChanged?.();
         return;
@@ -414,8 +422,15 @@ export const useRoomEventOpenController = (opts: {
         await handleOpenEvent(targetEventId, true, undefined, undefined, { returned: true });
         return;
       }
-      if (redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       const o = optsRef.current;
+      const anchorId = o.resolveEventId?.(targetEventId) ?? targetEventId;
+      if (anchorId !== targetEventId) {
+        await handleOpenEvent(o.threadId ? targetEventId : anchorId, true, undefined, undefined, {
+          fromRoute: true,
+        });
+        return;
+      }
+      if (redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       if (

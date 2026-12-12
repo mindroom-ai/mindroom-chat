@@ -24,6 +24,7 @@ import { shownConversationViewsAtom } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { ignoredThreadsAccountAtom } from '../preferences/roamingIgnoredThreads';
 import { FINISHED_REPLY_HOLD_MS, MessageNotificationsFeature } from './MessageNotifications';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { playChime } from './playChime';
 import { defined } from '../../test/utils/defined';
 
@@ -212,6 +213,67 @@ describe('MessageNotificationsFeature', () => {
     vi.mocked(playChime).mockClear();
     navigation.room.mockClear();
     navigation.thread.mockClear();
+  });
+
+  describe('composer submissions', () => {
+    const part = (id: string, body: string, msgtype: string, more: boolean, extra: IContent = {}) =>
+      message({ msgtype, body, [SUBMISSION_CONTENT_KEY]: { id, more }, ...extra });
+    const bodies = () => FakeNotification.shown.map(({ options }) => options.body);
+    it('notifies and chimes for the first eligible member even if the send stalls', () => {
+      render('/home/');
+      arrive(part('files', 'notes.txt', 'm.file', true));
+      expect(bodies()).toEqual([expect.stringContaining('notes.txt')]);
+      expect(playChime).toHaveBeenCalledOnce();
+      arrive(part('files', 'See the notes.', 'm.text', false));
+      arrive(part('files', 'Retry.txt', 'm.file', false));
+      expect(bodies()).toHaveLength(1);
+      expect(playChime).toHaveBeenCalledOnce();
+    });
+
+    it('lets a mentioning caption chime after a desktop-only file', () => {
+      render('/home/');
+      actions = { notify: true };
+      arrive(part('silent-file', 'notes.txt', 'm.file', true));
+      expect(bodies()).toEqual([expect.stringContaining('notes.txt')]);
+      expect(playChime).not.toHaveBeenCalled();
+      actions = { notify: true, tweaks: { sound: 'default', highlight: true } };
+      arrive(
+        part('silent-file', 'A mention in the caption', 'm.text', false, {
+          'm.mentions': { user_ids: [ME] },
+        })
+      );
+      arrive(part('silent-file', 'Retry.txt', 'm.file', false));
+      expect(bodies()).toHaveLength(1);
+      expect(playChime).toHaveBeenCalledOnce();
+    });
+
+    it('does not spend a sound-only claim on an event that cannot chime', () => {
+      const store = createStore();
+      store.set(settingsAtom, {
+        ...store.get(settingsAtom),
+        showNotifications: false,
+        isNotificationSounds: true,
+      });
+      render('/home/', true, store);
+      actions = { notify: true };
+      arrive(part('sound', 'notes.txt', 'm.file', true));
+      expect(playChime).not.toHaveBeenCalled();
+      actions = { notify: true, tweaks: { sound: 'default', highlight: true } };
+      arrive(part('sound', 'The eligible caption.', 'm.text', false));
+      expect(bodies()).toEqual([]);
+      expect(playChime).toHaveBeenCalledOnce();
+    });
+
+    it('does not claim a submission before a mention-only rule allows its caption', () => {
+      render('/home/');
+      actions = { notify: false };
+      arrive(part('mention', 'notes.txt', 'm.file', true));
+      expect(bodies()).toEqual([]);
+      actions = { notify: true, tweaks: { sound: 'default', highlight: true } };
+      arrive(part('mention', 'The eligible caption.', 'm.text', false));
+      expect(bodies()).toEqual(['Maya Chen: The eligible caption.']);
+      expect(playChime).toHaveBeenCalledOnce();
+    });
   });
 
   it('notifies for a message in another room and opens its thread on click', () => {

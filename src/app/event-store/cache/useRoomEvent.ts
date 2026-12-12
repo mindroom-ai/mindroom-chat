@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MatrixEventEvent,
   RoomEvent,
@@ -9,9 +9,17 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { getSerializedReplacementEventId } from '../../matrix/editEvent';
+import { stripRedactedRelationsFromRawEvent } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
+import {
+  loadCachedEventRedactions,
+  loadCachedRoomEvent,
+  loadCachedThreadEvent,
+} from './eventRepository';
+import { subscribeThreadCacheChanges } from './threadCacheChanges';
 
 const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
   if (!event.shouldAttemptDecryption()) return;
@@ -40,8 +48,6 @@ export const hydrateLoadedEvent = async (
   return event;
 };
 
-type FetchRoomEvent = (eventId: string, threadId?: string) => Promise<MatrixEvent>;
-
 const readCache = async <T>(read: () => Promise<T | undefined>): Promise<T | undefined> => {
   try {
     return await read();
@@ -68,24 +74,14 @@ export const fetchRoomEventFor = async (
   return hydrateLoadedEvent(mx, await mx.fetchRoomEvent(roomId, eventId));
 };
 
-export const useFetchRoomEvent = (room: Room): FetchRoomEvent => {
-  const mx = useMatrixClient();
-  const sessionId = useActiveSession()?.sessionId;
-  const { roomId } = room;
-
-  return useCallback(
-    (eventId: string, threadId?: string) =>
-      fetchRoomEventFor(mx, sessionId, roomId, eventId, threadId),
-    [mx, roomId, sessionId]
-  );
-};
-
 const isNotFound = (error: unknown): boolean =>
   (error as { errcode?: string } | null)?.errcode === 'M_NOT_FOUND';
 
 type UseRoomEventOptions = {
   /** Thread the event belongs to, so the thread cache is tried first. */
   threadId?: string;
+  /** Drop redacted events and edits from detached draft quotes after the cache commits. */
+  watchThreadRedactions?: boolean;
 };
 
 /**
@@ -98,24 +94,72 @@ export const useRoomEvent = (
   getLocally?: () => MatrixEvent | undefined,
   options?: UseRoomEventOptions
 ): MatrixEvent | null | undefined => {
+  const { roomId } = room;
   const threadId = options?.threadId;
   const localEvent = getLocally?.() ?? room.findEventById(eventId);
-  const fetchEvent = useFetchRoomEvent(room);
   const mx = useMatrixClient();
+  const queryClient = useQueryClient();
+  const sessionId = useActiveSession()?.sessionId;
+  const watchSessionId = options?.watchThreadRedactions ? sessionId : undefined;
+  const queryKey = useMemo(
+    () =>
+      watchSessionId ? [roomId, eventId, threadId, watchSessionId] : [roomId, eventId, threadId],
+    [eventId, roomId, threadId, watchSessionId]
+  );
 
-  const query = useQuery({
-    queryKey: [room.roomId, eventId, threadId],
-    queryFn: () => fetchEvent(eventId, threadId),
+  const query = useQuery<MatrixEvent | null>({
+    queryKey,
+    queryFn: () => fetchRoomEventFor(mx, sessionId, roomId, eventId, threadId),
     enabled: !localEvent,
     staleTime: Infinity,
     gcTime: 60 * 60 * 1000,
     retry: (failureCount: number, error: unknown) => !isNotFound(error) && failureCount < 3,
   });
 
-  // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
-  // repaint when they do. A local copy may still be decrypting, such as a thread reply that
-  // arrived with the first sync.
-  const shownEvent = localEvent ?? query.data;
+  const detached = !localEvent && query.data?.isRedacted() === false ? query.data : undefined;
+  useRoomEventRevision(mx, room, localEvent ?? query.data);
+  useEffect(() => {
+    if (!watchSessionId || !threadId || !detached) return undefined;
+    const checkRedaction = (changedId: string) => {
+      if (changedId !== threadId) return;
+      const ids = new Set([eventId]);
+      const appliedId = getAppliedEdit(detached)?.getId();
+      const bundledId = getSerializedReplacementEventId(detached);
+      if (appliedId) ids.add(appliedId);
+      if (bundledId) ids.add(bundledId);
+      void readCache(() => loadCachedEventRedactions(watchSessionId, roomId, ids)).then(
+        (redacted) => {
+          if (!redacted?.size || queryClient.getQueryData(queryKey) !== detached) return;
+          // A scrub can delete the row entirely. Only the committed marker proves redaction.
+          if (redacted.has(eventId)) {
+            queryClient.setQueryData(queryKey, null);
+            return;
+          }
+          const raw = stripRedactedRelationsFromRawEvent(detached.event, redacted);
+          const bundleChanged = raw !== detached.event;
+          if (bundleChanged) detached.setUnsigned(raw.unsigned ?? {});
+          const currentEditId = getAppliedEdit(detached)?.getId();
+          if (currentEditId && redacted.has(currentEditId)) detached.makeReplaced();
+          // A serialized replacement can be shown even when it isn't the SDK's applied edit.
+          else if (bundleChanged) detached.emit(MatrixEventEvent.Replaced, detached);
+        }
+      );
+    };
+    checkRedaction(threadId);
+    return subscribeThreadCacheChanges(watchSessionId, roomId, checkRedaction);
+  }, [detached, eventId, queryClient, queryKey, roomId, threadId, watchSessionId]);
+
+  if (localEvent) return localEvent;
+  if (query.isError) return null;
+  return query.data;
+};
+
+/** Repaint for SDK revisions of an already-held event, without loading it. */
+export const useRoomEventRevision = (
+  mx: MatrixClient,
+  room: Room,
+  shownEvent: MatrixEvent | null | undefined
+): void => {
   const shownEdit = shownEvent?.replacingEvent() ?? undefined;
   const [, setRevision] = useState(0);
   useEffect(() => {
@@ -148,8 +192,4 @@ export const useRoomEvent = (
       shownEdit?.removeListener(MatrixEventEvent.Decrypted, repaint);
     };
   }, [mx, room, shownEvent, shownEdit]);
-
-  if (localEvent) return localEvent;
-  if (query.isError) return null;
-  return query.data;
 };

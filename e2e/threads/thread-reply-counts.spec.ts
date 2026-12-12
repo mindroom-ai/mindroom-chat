@@ -261,3 +261,50 @@ test('thread reply counts stay right through reloads, replies, edits, redactions
     [retro]: { saved: 2, server: 2 },
   });
 });
+
+test('a bundled caption is not a reply on a Compact or All Threads card', async ({ page }) => {
+  test.setTimeout(150_000);
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const username = `submission_count_${Date.now().toString(36)}`;
+  const token = await register(username);
+  const roomId = await createPrivateRoom(HOMESERVER, token, { name: 'Checksheets', topic: '' });
+  const root = await sendRoomMessage(HOMESERVER, token, roomId, {
+    msgtype: 'm.file',
+    body: 'checksheets.txt',
+    url: 'mxc://example.org/checksheets',
+    'io.mindroom.submission': { id: 'checksheets', more: true },
+  });
+  const caption = 'Checklist for Friday';
+  await sendRoomMessage(HOMESERVER, token, roomId, {
+    ...replyTo(root, caption),
+    'io.mindroom.submission': { id: 'checksheets', more: false },
+  });
+  await blockThreadRequests(page);
+  await signIn(page, username);
+  const { user_id: userId } = await matrixFetch<{ user_id: string }>(
+    HOMESERVER,
+    '/account/whoami',
+    { accessToken: token }
+  );
+  await seedRoomOverviewState({
+    page,
+    roomId,
+    userId,
+    viewMode: 'compact',
+    filterState: createDefaultThreadFilterState(),
+  });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const card = page.getByRole('main').locator(`button[data-thread-root-id="${root}"]`).first();
+  const expectNoReplies = async () => {
+    await expect(card).toContainText(caption, { timeout: 30_000 });
+    // The card stays openable but doesn't show a reply counter at zero.
+    await expect(cardCount(page, root)).toHaveCount(0);
+  };
+  await expectNoReplies();
+  await page.reload();
+  await expectNoReplies();
+  await page.goto('/threads/');
+  await expectNoReplies();
+  await sendRoomMessage(HOMESERVER, token, roomId, replyTo(root, 'I ran through the checklist'));
+  await expectCountsHold(page, { [root]: 1 });
+});

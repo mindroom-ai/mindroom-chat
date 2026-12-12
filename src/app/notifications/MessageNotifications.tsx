@@ -106,7 +106,9 @@ const showNotice = (
   client: MatrixClient,
   notice: MessageNotice,
   settingsRef: MutableRefObject<NotifySettings | undefined>,
-  activeByRoom: Map<string, Notification>
+  activeByRoom: Map<string, Notification>,
+  desktopClaimed: boolean,
+  soundClaimed: boolean
 ) => {
   const settings = settingsRef.current;
   const room = client.getRoom(notice.roomId);
@@ -118,10 +120,11 @@ const showNotice = (
   )
     return;
 
-  if (settings.sound && notice.sound) playChime(MessageSound).catch(() => undefined);
+  if (soundClaimed && settings.sound && notice.sound)
+    playChime(MessageSound).catch(() => undefined);
 
   const SystemNotification = typeof window === 'undefined' ? undefined : window.Notification;
-  if (!settings.desktop || SystemNotification?.permission !== 'granted') return;
+  if (!desktopClaimed || !settings.desktop || SystemNotification?.permission !== 'granted') return;
   const announce = () => {
     const current = settingsRef.current;
     if (!current) return;
@@ -217,6 +220,7 @@ export function MessageNotificationsFeature() {
     // Once per device: across reloads and tabs, and however many times an agent's finished
     // reply arrives. A tab that shows the message claims it too, so no other tab announces it.
     const held = new Set<ReturnType<typeof setTimeout>>();
+    let stopped = false;
     const activeByRoom = new Map<string, Notification>();
     const isMutedByThreadIgnore = (notice: MessageNotice, event: MatrixEvent, room: Room) => {
       const ignored = store.get(effectiveIgnoredThreadsAtom)[room.roomId];
@@ -232,9 +236,24 @@ export function MessageNotificationsFeature() {
       const now = Date.now();
       const notice = readMessageNotice(client, room, event, now);
       if (!notice || isMutedByThreadIgnore(notice, event, room)) return;
-      raiseOnce(client.getUserId() ?? '', [notice.eventId], () => {
+      // A silent file can claim a banner without spending a later mention's chime.
+      const submission =
+        notice.submissionId && JSON.stringify([notice.roomId, notice.sender, notice.submissionId]);
+      const desktopKey = submission ? `submission:desktop:${submission}` : notice.eventId;
+      const soundKey = submission ? `submission:sound:${submission}` : notice.eventId;
+      const keys: string[] = [];
+      const canBanner = settings.current?.desktop && window.Notification?.permission === 'granted';
+      if (!submission || canBanner) keys.push(desktopKey);
+      if (submission && settings.current?.sound && notice.sound) keys.push(soundKey);
+      raiseOnce(client.getUserId() ?? '', keys, (claimed) => {
+        if (stopped) return;
+        const show = () => {
+          const desktop = claimed.includes(desktopKey);
+          const sound = claimed.includes(soundKey);
+          showNotice(client, notice, settings, activeByRoom, desktop, sound);
+        };
         if (!isEditEvent(event)) {
-          showNotice(client, notice, settings, activeByRoom);
+          show();
           return;
         }
         // An agent's finished reply waits for a receipt from the device that watched it finish.
@@ -245,7 +264,7 @@ export function MessageNotificationsFeature() {
             isMutedByThreadIgnore(notice, event, room)
           )
             return;
-          showNotice(client, notice, settings, activeByRoom);
+          show();
         }, FINISHED_REPLY_HOLD_MS);
         held.add(timer);
       });
@@ -281,6 +300,7 @@ export function MessageNotificationsFeature() {
     client.on(ClientEvent.Event, onSyncEvent);
     return () => {
       // A message still waiting when the account signs out or switches stays quiet.
+      stopped = true;
       decryptions.stop();
       held.forEach((timer) => clearTimeout(timer));
       activeByRoom.clear();

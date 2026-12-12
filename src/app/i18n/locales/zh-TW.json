@@ -2529,6 +2529,13 @@
         "reporting": "正在檢舉…",
         "report": "檢舉"
       },
+      "submission": {
+        "fileOptions": "檔案選項",
+        "copyFileLink": "複製檔案連結",
+        "deleteFile": "刪除檔案",
+        "deleteScope": "要刪除這則訊息目前顯示的部分嗎？此操作無法復原。",
+        "keepReplies": "討論串中的回覆會保留。"
+      },
       "messageReactionActions": {
         "viewReactions": "檢視反應"
       },

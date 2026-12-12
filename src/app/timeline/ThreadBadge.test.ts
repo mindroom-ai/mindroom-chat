@@ -1,9 +1,10 @@
 import type { ReactElement, ReactNode } from 'react';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { RoomMember, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, RoomMember, type Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { renderThreadBadge, ThreadBadge } from './ThreadBadge';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import type { ThreadBadgeViewModel, ThreadRecord } from '../event-store/threads/types';
 
 vi.mock('../messages/ThreadIndicator', () => ({
@@ -180,6 +181,43 @@ describe('renderThreadBadge', () => {
       isUnread: false,
     });
     expect((badge as React.ReactElement<any>).props.includeRecentSummaryData).toBe(true);
+  });
+
+  it('reduces a busy thread badge using both the hydrated head and the cached tail', () => {
+    const event = (id: string, submission: string, msgtype: string, threadReply = true) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: '!room:example.org',
+        sender: '@alice:example.org',
+        type: 'm.room.message',
+        content: {
+          msgtype,
+          [SUBMISSION_CONTENT_KEY]: { id: submission, more: msgtype === 'm.image' },
+          ...(threadReply && { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } }),
+        },
+      });
+    const root = event('$root', 'opening-send', 'm.image', false);
+    const caption = event('$caption', 'opening-send', 'm.text');
+    const tailFile = event('$tail-file', 'tail-send', 'm.image');
+    const tailText = event('$tail-text', 'tail-send', 'm.text');
+    const record = makeRecord();
+    record.status.replyCount = 42;
+    record.status.displayedReplyCount = 41; // The overview knows only the tail reduction.
+    const room = {
+      getThread: () => ({ length: 42, replyToEvent: tailText }),
+      findEventById: () => undefined,
+    } as unknown as Room;
+    const badge = renderThreadBadge({
+      eventId: '$root',
+      event: root,
+      threadRecordMap: new Map([['$root', record]]),
+      submissionReplies: [caption, tailFile, tailText],
+      room,
+      onClick: vi.fn(),
+    });
+    expect((badge as ReactElement<{ model: ThreadBadgeViewModel }>).props.model.replyCount).toBe(
+      40
+    );
   });
 
   it('does not render a timeline thread badge without a record', () => {

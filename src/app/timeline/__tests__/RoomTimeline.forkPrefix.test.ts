@@ -34,6 +34,9 @@ vi.mock('../../threads/fork/ThreadForkDivider', async () => {
   };
 });
 
+// These tests check the fork's structure, not when its opening scroll reveals the rows.
+vi.mock('../useThreadOpeningReveal', () => ({ useThreadOpeningReveal: () => false }));
+
 importBeforeTests(() => import('../RoomTimeline'));
 
 const summary = (id: string, threadRootId: string, text: string, ts: number) =>
@@ -323,21 +326,19 @@ describe('a fork draft', () => {
         await flushAsyncWork();
       });
 
-      const dividers = renderer!.root
-        .findAll((node) => node.type === 'div' && node.props['data-virtual-index'] !== undefined)
-        .map((tile: ReactTestInstance) => [
-          tile.props['data-virtual-index'],
-          tile
-            .findAll((node) => (node.type as unknown) === 'fork-divider')
-            .map((divider) => divider.props.variant),
-        ]);
-      expect(dividers).toEqual([
-        [0, []],
-        [1, []],
-        [2, ['forking']],
-      ]);
       const divider = renderer!.root.find((node) => (node.type as unknown) === 'fork-divider');
       expect(divider.props.parent).toEqual({ threadId: '$parent', eventId: '$b' });
+      const order = renderer!.root.findAll(
+        (node) =>
+          (node.type as unknown) === 'fork-divider' ||
+          node.props['data-fork-draft-prefix'] === 'true'
+      );
+      expect(order.map((node) => node.props.variant ?? 'context')).toEqual([
+        'context',
+        'context',
+        'context',
+        'forking',
+      ]);
 
       // What the fork will show of its parent, as the fork shows it: nothing to answer here.
       const prefixWrappers = renderer!.root.findAll(

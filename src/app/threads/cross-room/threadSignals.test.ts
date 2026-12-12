@@ -16,6 +16,7 @@ import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import {
   FINISHED_AFTER_MS,
@@ -167,6 +168,40 @@ describe('readThreadSignals', () => {
       eventId: '$new',
       senderId: BOB,
       preview: { kind: 'text', text: 'Leave at 7:45 AM' },
+    });
+  });
+
+  it('counts a grouped reply once until its last member is read, without changing news or mentions', async () => {
+    const marker = { [SUBMISSION_CONTENT_KEY]: { id: 'reply-send', more: false } };
+    const { room } = await setup(ME, [
+      event({ id: '$first', ts: 2000, content: { ...marker, msgtype: 'm.image' } }),
+      event({ id: '$second', ts: 3000, content: { ...marker, msgtype: 'm.file' } }),
+      event({ id: '$caption', ts: 4000, content: { ...marker, 'm.mentions': { user_ids: [ME] } } }),
+    ]);
+    const signals = () => readThreadSignals(room, ROOT, ME, NOW);
+    expect(signals()).toMatchObject({
+      newCount: 1,
+      mentionedMe: true,
+      newSenderIds: [BOB],
+      personNewsTs: 4000,
+      lastReply: { eventId: '$caption' },
+    });
+    readUpTo(room, '$first', 2000);
+    expect(signals().newCount).toBe(1);
+    readUpTo(room, '$caption', 4000);
+    expect(signals()).toMatchObject({ newCount: 0, mentionedMe: false, personNewsTs: 4000 });
+  });
+
+  it('does not count companions of an uploaded root as replies to that root', async () => {
+    const marker = { [SUBMISSION_CONTENT_KEY]: { id: 'root-send', more: false } };
+    const { room } = await setup(
+      BOB,
+      [event({ id: '$caption', ts: 2000, content: marker }), event({ id: '$reply', ts: 3000 })],
+      { rootContent: { ...marker, msgtype: 'm.file' } }
+    );
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      newCount: 1,
+      lastReply: { eventId: '$reply' },
     });
   });
 

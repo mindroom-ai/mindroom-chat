@@ -1,3 +1,4 @@
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 import {
   useContext,
   useId,
@@ -10,7 +11,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Avatar, Box, Icon, Icons, Text, config } from 'folds';
 import type { Room } from 'matrix-js-sdk';
-import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import { getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -18,6 +18,7 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { useRelations } from '../../matrix/hooks/useRelations';
 import {
   getActiveAnnotationsByKey,
+  getReactionSenders,
   reactionShortcode,
 } from '../../matrix/protocol/reactionAnnotations';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
@@ -34,11 +35,11 @@ import * as css from './ReactionViewer.css';
 
 type ReactionViewerProps = {
   room: Room;
-  relations: Relations;
+  relations: ReactionRelations;
   initialKey?: string;
 };
 
-const getReactionGroups = (relations: Relations) =>
+const getReactionGroups = (relations: ReactionRelations) =>
   byFirstUse(getActiveAnnotationsByKey(relations));
 
 function SenderRow({ room, userId }: { room: Room; userId: string }) {
@@ -89,11 +90,6 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
   );
   const selected = groups[selectedIndex];
   const activeKey = selected?.[0];
-  const senders = new Set<string>();
-  selected?.[1].forEach((event) => {
-    const sender = event.getSender();
-    if (sender) senders.add(sender);
-  });
 
   useLayoutEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -165,7 +161,7 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
                 fallback
               )}
               <Text as="span" size="T300" style={{ fontWeight: 'inherit' }}>
-                {events.size}
+                {getReactionSenders(events).size}
               </Text>
             </button>
           );
@@ -179,7 +175,7 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
         viewportClassName={css.SenderList}
       >
         <Box direction="Column" gap="200" style={{ padding: config.space.S400 }}>
-          {[...senders].map((userId) => (
+          {[...getReactionSenders(selected[1])].map((userId) => (
             <SenderRow key={userId} room={room} userId={userId} />
           ))}
         </Box>

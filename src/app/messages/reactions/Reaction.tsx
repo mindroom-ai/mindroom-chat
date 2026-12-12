@@ -5,7 +5,7 @@ import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Text, as } from 'folds';
 import { useAvatarImage } from '../../avatars/useAvatarImage';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
+import { getReactionSenders, reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
 import { getMemberDisplayName } from '../../matrix/room';
 import { useEmojiData } from '../../emoji/emojiData';
 import { revealDirectionControls } from '../../ui/directional';
@@ -83,10 +83,10 @@ export function ReactionTooltipMsg({ room, reaction, events }: ReactionTooltipMs
   const { t, i18n } = useTranslation();
   // A Unicode reaction shows itself until the emoji data, asked for here, gives its shortcode.
   const emojiData = useEmojiData();
-  const names = events.map((event) => {
-    const sender = event.getSender() ?? '';
-    return getMemberDisplayName(room, sender) ?? sender;
-  });
+  const names = Array.from(
+    getReactionSenders(events),
+    (sender) => getMemberDisplayName(room, sender) ?? sender
+  );
   const shown = names.slice(0, MAX_NAMED_REACTORS);
   const others = names.length - shown.length;
   const listed = others > 0 ? [...shown, t('sharedUi.reaction.others', { count: others })] : shown;

@@ -2529,6 +2529,13 @@
         "reporting": "報告中…",
         "report": "報告"
       },
+      "submission": {
+        "fileOptions": "ファイルのオプション",
+        "copyFileLink": "ファイルへのリンクをコピー",
+        "deleteFile": "ファイルを削除",
+        "deleteScope": "表示されているメッセージの部分を削除しますか？この操作は元に戻せません。",
+        "keepReplies": "スレッドの返信は削除されません。"
+      },
       "messageReactionActions": {
         "viewReactions": "反応を見る"
       },

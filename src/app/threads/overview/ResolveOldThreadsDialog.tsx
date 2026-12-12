@@ -241,7 +241,7 @@ export default function ResolveOldThreadsDialog({
                     >
                       {formatRelativeTime(lastActivityTs, language, 'short', now)} ·{' '}
                       {getCompactThreadMessageCountLabel(
-                        record.presentation.messageCount,
+                        record.status.displayedReplyCount ?? record.presentation.messageCount,
                         t,
                         language
                       )}

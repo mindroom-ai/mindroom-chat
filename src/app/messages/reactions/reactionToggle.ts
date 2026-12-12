@@ -3,10 +3,10 @@ import {
   RelationType,
   type MatrixClient,
   type MatrixEvent,
-  type Relations,
   type Room,
 } from 'matrix-js-sdk';
 import { emojiPresentationKey } from '../../emoji/emojiKey';
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 
 type ReactionToggle = {
@@ -18,34 +18,44 @@ type ReactionToggle = {
   /** The shortcode of a custom emoji, which other clients show as its name. */
   shortcode?: string;
   /** The reactions the message has, to find the user's own. */
-  relations?: Relations;
+  relations?: ReactionRelations;
   /** Sends the reaction again after taking back the user's own, as a Stop for a later run does. */
   resend?: boolean;
 };
 
-const findOwnReaction = (events: Set<MatrixEvent> | undefined, userId: string | null) => {
-  if (!events || userId === null) return undefined;
-  return [...events].find((event) => event.getSender() === userId && !event.isRedacted());
-};
+const isOwnReaction = (event: MatrixEvent, userId: string | null): boolean =>
+  userId !== null && event.getSender() === userId && !event.isRedacted();
 
-/** The ID of the user's own reaction with this exact key, unless it was taken back. */
-const ownReactionId = (relations: Relations | undefined, key: string, userId: string | null) => {
+/** Active IDs for this user and key. A submission can carry the same reaction on several events. */
+const ownReactionIds = (
+  relations: ReactionRelations | undefined,
+  key: string,
+  userId: string | null
+) => {
   const reactions = relations
     ?.getSortedAnnotationsByKey()
     ?.find(([annotationKey]) => annotationKey === key)?.[1];
-  return findOwnReaction(reactions, userId)?.getId();
+  const ids = new Set<string>();
+  for (const event of reactions ?? []) {
+    const id = event.getId();
+    if (id && isOwnReaction(event, userId)) ids.add(id);
+  }
+  return [...ids];
 };
+
+const hasOwnReaction = (events: Set<MatrixEvent> | undefined, userId: string) =>
+  events !== undefined && [...events].some((event) => isOwnReaction(event, userId));
 
 /** The user's actual annotation key for a quick reaction, preferring an exact match. */
 export const ownReactionKey = (
-  relations: Relations | undefined,
+  relations: ReactionRelations | undefined,
   key: string,
   userId: string | null
 ): string | undefined => {
   if (userId === null) return undefined;
   const annotations = relations?.getSortedAnnotationsByKey() ?? [];
   const exact = annotations.find(([annotationKey]) => annotationKey === key);
-  if (findOwnReaction(exact?.[1], userId)) return key;
+  if (hasOwnReaction(exact?.[1], userId)) return key;
   if (key.startsWith('mxc://')) return undefined;
 
   const presentation = emojiPresentationKey(key);
@@ -54,7 +64,7 @@ export const ownReactionKey = (
       typeof annotationKey === 'string' &&
       !annotationKey.startsWith('mxc://') &&
       emojiPresentationKey(annotationKey) === presentation &&
-      findOwnReaction(events, userId)
+      hasOwnReaction(events, userId)
   )?.[0];
 };
 
@@ -68,23 +78,26 @@ export const toggleReaction = async (
   mx: MatrixClient,
   { room, threadId, targetEventId, key, shortcode, relations, resend }: ReactionToggle
 ): Promise<'added' | 'removed'> => {
-  const ownId = ownReactionId(relations, key, mx.getUserId());
-  let txnId = mx.makeTxnId();
-  try {
-    if (ownId) {
-      await mx.redactEvent(room.roomId, ownId, txnId);
-      if (!resend) return 'removed';
-      // The server refuses a second equal reaction, so the earlier one goes first.
-      txnId = mx.makeTxnId();
+  const ownIds = ownReactionIds(relations, key, mx.getUserId());
+  const send = async (request: (txnId: string) => Promise<unknown>) => {
+    const txnId = mx.makeTxnId();
+    try {
+      await request(txnId);
+    } catch (error) {
+      discardFailedLocalEcho(mx, room.getEventForTxnId(txnId) ?? undefined);
+      throw error;
     }
-    const content = {
-      'm.relates_to': { rel_type: RelationType.Annotation, event_id: targetEventId, key },
-      ...(shortcode ? { shortcode } : {}),
-    };
-    await mx.sendEvent(room.roomId, threadId ?? null, EventType.Reaction, content as never, txnId);
-    return 'added';
-  } catch (error) {
-    discardFailedLocalEcho(mx, room.getEventForTxnId(txnId) ?? undefined);
-    throw error;
+  };
+  if (ownIds.length) {
+    await Promise.all(ownIds.map((id) => send((txnId) => mx.redactEvent(room.roomId, id, txnId))));
+    if (!resend) return 'removed';
   }
+  const content = {
+    'm.relates_to': { rel_type: RelationType.Annotation, event_id: targetEventId, key },
+    ...(shortcode ? { shortcode } : {}),
+  };
+  await send((txnId) =>
+    mx.sendEvent(room.roomId, threadId ?? null, EventType.Reaction, content as never, txnId)
+  );
+  return 'added';
 };

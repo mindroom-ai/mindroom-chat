@@ -8,7 +8,7 @@ import {
 
 /** The parent conversation a fork shows before its own messages. */
 export type ThreadForkPrefix = {
-  /** Each parent's messages up to its fork point, the oldest parent first. */
+  /** Each parent's messages through its stored fork point, oldest parent first. */
   events: MatrixEvent[];
   /** The root's own reference; undefined when the root is no fork. */
   parent?: ThreadForkRef;

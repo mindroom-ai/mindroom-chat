@@ -10,6 +10,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
 import { getActiveAnnotationsByKey } from '../../matrix/protocol/reactionAnnotations';
+import { aggregateSubmissionReactions } from './aggregateSubmissionReactions';
 import { ownReactionKey, toggleReaction } from './reactionToggle';
 
 const ME = '@alice:example.org';
@@ -145,6 +146,68 @@ describe('toggleReaction', () => {
         .getEvents()
         .filter((event) => event.status === EventStatus.NOT_SENT)
     ).toEqual([]);
+  });
+
+  it('takes back a quick reaction from every part of a grouped submission', async () => {
+    const { mx, room, reactions, fetchFn } = await setup(200);
+    fetchFn.mockResolvedValueOnce(new Response(JSON.stringify({ event_id: '$redacted-file' })));
+    const react = (id: string, sender: string, target: string, key = '❤') =>
+      new MatrixEvent({
+        event_id: id,
+        type: EventType.Reaction,
+        origin_server_ts: 2,
+        sender,
+        room_id: ROOM_ID,
+        content: { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: target, key } },
+      });
+    const caption = new MatrixEvent({
+      event_id: '$caption',
+      type: EventType.RoomMessage,
+      room_id: ROOM_ID,
+      sender: ME,
+      content: { msgtype: 'm.text', body: 'Caption' },
+    });
+    const first = react('$on-file', ME, '$message');
+    const second = react('$on-caption', ME, '$caption');
+    const other = react('$other-user', '@other:example.org', '$caption');
+    const otherKey = react('$other-key', ME, '$caption', '🎉');
+    await room.addLiveEvents([caption, first, second, other, otherKey], { addToState: false });
+    const captionReactions = room
+      .getUnfilteredTimelineSet()
+      .relations.getChildEventsForEvent('$caption', RelationType.Annotation, EventType.Reaction);
+    const relations = aggregateSubmissionReactions([reactions(), captionReactions]);
+    const key = ownReactionKey(relations, '❤️', ME);
+    expect(key).toBe('❤');
+    await expect(
+      toggleReaction(mx, { room, targetEventId: '$caption', key: key!, relations })
+    ).resolves.toBe('removed');
+    const urls = fetchFn.mock.calls.map((call) => String((call as unknown[])[0]));
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain('/redact/%24on-file/');
+    expect(urls[1]).toContain('/redact/%24on-caption/');
+    // The HTTP response only acknowledges a redaction. The sync echo applies it to the room.
+    await room.addLiveEvents(
+      urls.map((url, index) => {
+        const [, id, txnId] = new URL(url).pathname.match(/\/redact\/([^/]+)\/([^/]+)$/)!;
+        return new MatrixEvent({
+          event_id: index === 0 ? '$redacted-file' : '$sent',
+          type: EventType.RoomRedaction,
+          room_id: ROOM_ID,
+          sender: ME,
+          origin_server_ts: 3 + index,
+          redacts: decodeURIComponent(id!),
+          content: {},
+          unsigned: { transaction_id: decodeURIComponent(txnId!) },
+        });
+      }),
+      { addToState: false }
+    );
+    expect(new Map(getActiveAnnotationsByKey(relations))).toEqual(
+      new Map([
+        ['❤', new Set([other])],
+        ['🎉', new Set([otherKey])],
+      ])
+    );
   });
 
   it.each([false, true])(

@@ -35,10 +35,15 @@ import {
 import { useThreadHeaderInfo } from './useThreadHeaderInfo';
 import { useSnoozedUntilText } from './tags/useSnoozedUntilText';
 import { buildThreadHeaderViewModelFromRecord } from './threadHeaderViewModel';
+import {
+  createRoomSubmissionMemberLookup,
+  getSubmissionCaption,
+} from '../event-store/threads/submissionGroups';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
 import { useThreadRootEvent } from './useThreadRootEvent';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
+import { useRoomEventRevision } from '../event-store/cache/useRoomEvent';
 import { useThreadTags } from './tags/useThreadTags';
 import { useMutateThreadTags } from './tags/useMutateThreadTags';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -369,10 +374,13 @@ export function ThreadContextBanner({
   // Offline, a thread the SDK does not know takes its root from the event cache.
   const cachedThreadRootEvent = useCachedThreadRoot(room, threadRootId, liveThreadRootEvent);
   const threadRootEvent = liveThreadRootEvent ?? cachedThreadRootEvent;
+  const roomSubmissionMembers = createRoomSubmissionMemberLookup(room)(threadRootEvent);
+  useRoomEventRevision(room.client, room, getSubmissionCaption(roomSubmissionMembers));
   const headerRecord = buildThreadRecord({
     room,
     threadRootId,
     threadRootEvent,
+    roomSubmissionMembers,
     summaryInfo,
     threadResolution: {
       isResolved,

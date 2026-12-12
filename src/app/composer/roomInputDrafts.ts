@@ -31,6 +31,7 @@ import { composerStateKey } from '../navigation/conversationView';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { DictationSession } from './dictation/dictationSession';
 import type { ThreadForkRef } from '../event-store/threads/threadFork';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 
 // TUploadItem is declared with the upload state; this module keeps exporting it.
 export type { TUploadItem } from '../matrix/state/upload';
@@ -41,6 +42,8 @@ export type IReplyDraft = {
   body: string;
   formattedBody?: string;
   relation?: IEventRelation;
+  /** Caption event to quote when it is not the legal reply target (`eventId`). */
+  quoteEventId?: string;
   /** Text shown in the reply bar instead of `body`. */
   previewText?: string;
 };
@@ -455,11 +458,12 @@ const isReplyDraft = (value: unknown): value is IReplyDraft =>
   typeof value.body === 'string' &&
   isOptionalString(value.formattedBody) &&
   isOptionalString(value.previewText) &&
+  (value.quoteEventId === undefined || isConfirmedMatrixEventId(value.quoteEventId)) &&
   (value.relation === undefined || isRecord(value.relation));
 
 /**
- * A reply target as it goes to disk. In an encrypted room it names the message only, without the
- * text read out of it (P2-e2ee-F011); the reply bar reads that again from the message.
+ * A reply target as it goes to disk. In an encrypted room it keeps event IDs but not the quoted
+ * text (P2-e2ee-F011); the reply bar reads that again from the event.
  */
 export const replyDraftAtRest = (
   userId: string,
@@ -467,7 +471,13 @@ export const replyDraftAtRest = (
   draft: IReplyDraft | undefined
 ): IReplyDraft | undefined =>
   draft && isEncryptedRoomOf(userId, roomId)
-    ? { userId: draft.userId, eventId: draft.eventId, body: '', relation: draft.relation }
+    ? {
+        userId: draft.userId,
+        eventId: draft.eventId,
+        body: '',
+        relation: draft.relation,
+        ...(isConfirmedMatrixEventId(draft.quoteEventId) && { quoteEventId: draft.quoteEventId }),
+      }
     : draft;
 
 /** Keeps the reply target of an account's composer in a room for the next page, or forgets it. */

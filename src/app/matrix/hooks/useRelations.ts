@@ -1,11 +1,15 @@
+import type { ReactionRelations } from '../protocol/reactionAnnotations';
 import { useEffect, useMemo, useState } from 'react';
-import { Relations, RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
+import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 
 /**
  * Reads `select(relations)` and reads it again when a relation is added, removed or
  * redacted, or when the caller passes another relations object.
  */
-export const useRelations = <T>(relations: Relations, select: (relations: Relations) => T): T => {
+export const useRelations = <R extends Pick<ReactionRelations, 'on' | 'removeListener'>, T>(
+  relations: R,
+  select: (relations: R) => T
+): T => {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {

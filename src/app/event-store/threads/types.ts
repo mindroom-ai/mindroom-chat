@@ -12,6 +12,8 @@ export type ThreadPresentationSnapshot = {
   summaryInfo: ThreadSummaryInfo | undefined;
   summaryText: string | undefined;
   rootPreviewText: string | undefined;
+  /** Proven opening attachments, for search rather than the visible title. */
+  attachmentNames?: readonly string[];
   latestReplyPreviewText: string | undefined;
   latestReplyTs?: number;
   rootPreviewLocalization?: ThreadPreviewLocalization;
@@ -30,6 +32,8 @@ export type ThreadPresentationSnapshot = {
 export type ThreadStatusSnapshot = {
   isKnownThreadRoot: boolean;
   replyCount: number;
+  /** Present only when a submission folds replies; never a history or cache coverage fact. */
+  displayedReplyCount?: number;
   isResolved: boolean;
   resolvedByUserId?: string;
   isUnread: boolean;

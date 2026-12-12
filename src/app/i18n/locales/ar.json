@@ -2657,6 +2657,13 @@
         "reporting": "جارٍ الإبلاغ...",
         "report": "إبلاغ"
       },
+      "submission": {
+        "fileOptions": "خيارات الملف",
+        "copyFileLink": "نسخ رابط الملف",
+        "deleteFile": "حذف الملف",
+        "deleteScope": "حذف الأجزاء المعروضة من الرسالة؟ لا يمكن التراجع عن هذا الإجراء.",
+        "keepReplies": "ستبقى الردود في سلسلة المحادثة كما هي."
+      },
       "messageReactionActions": {
         "viewReactions": "عرض التفاعلات"
       },

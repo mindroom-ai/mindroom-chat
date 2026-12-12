@@ -6,7 +6,8 @@ import {
   reactionOrEditEvent,
 } from '../../matrix/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
-import { isThreadReplyEvent } from '../threads/threadUtils';
+import { isThreadReplyEvent, isVisibleThreadTextMessageEventType } from '../threads/threadUtils';
+import { getThreadReplyCount } from '../threads/threadRecord';
 import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
@@ -38,6 +39,18 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   StateEvent.RoomAvatar,
 ]);
 
+/** A deleted root's content is gone, but its surviving replies must still be reachable. */
+export const isRedactedThreadRootWithReplies = (event: MatrixEvent, room: Room): boolean => {
+  const id = event.getId();
+  return (
+    !!id &&
+    event.isRedacted() &&
+    isVisibleThreadTextMessageEventType(event.getType()) &&
+    !isThreadReplyEvent(id, event.threadRootId) &&
+    (getThreadReplyCount(room, event) ?? 0) > 0
+  );
+};
+
 export const isRenderableEvent = (
   mEvent: MatrixEvent,
   room: Room,
@@ -60,7 +73,12 @@ export const isRenderableEvent = (
   if (type === SILENT_SCHEDULE_RUN_EVENT_TYPE)
     return !threadId && silentRunTargets(mEvent).length === 0 && !!readSilentRun(mEvent);
   if (isSilentScheduledEvent(mEvent, room)) return false;
-  if (mEvent.isRedacted() && !showHiddenEvents) return false;
+  if (
+    mEvent.isRedacted() &&
+    !showHiddenEvents &&
+    (threadId || showThreadRepliesInRoom || !isRedactedThreadRootWithReplies(mEvent, room))
+  )
+    return false;
   if (reactionOrEditEvent(mEvent)) return false;
   if (mEvent.isRedaction()) return false;
   if (isHiddenReferenceEvent(mEvent) && !showHiddenEvents) return false;

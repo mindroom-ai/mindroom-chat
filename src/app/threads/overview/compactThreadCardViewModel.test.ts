@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { EventStatus, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { describe, expect, it, vi } from 'vitest';
 import { createInstance } from 'i18next';
@@ -11,6 +11,8 @@ import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cac
 import { loadRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
 import { threadForkContent } from '../../event-store/threads/threadFork';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { THREAD_SUMMARY_METADATA_KEY } from '../../matrix/protocol/threadSummary';
 import { createListingRoom, listedRoot } from './useRoomThreadList.test.shared';
 
 it('updates generated media previews without changing cached records or user-authored summaries', async () => {
@@ -298,6 +300,73 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
     );
     expect(model.previewText).toBe('Review Agent: Waiting for Alice Adams.');
   });
+
+  it.each(['loaded history', 'cached upload with a bundled title'])(
+    'shows one real reply to an upload submission in %s',
+    (source) => {
+      const reply = (id: string, sender: string, ts: number, content: Record<string, unknown>) =>
+        new MatrixEvent({
+          event_id: id,
+          sender,
+          origin_server_ts: ts,
+          room_id: '!room:server',
+          type: 'm.room.message',
+          content: {
+            ...content,
+            ...(id !== '$root' && { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } }),
+          },
+        });
+      const sender = '@me:server';
+      const agent = '@agent:server';
+      const marked = (msgtype: string, body: string, more: boolean) => ({
+        msgtype,
+        body,
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more },
+      });
+      const file = reply('$file', sender, 20, marked('m.image', 'second.png', true));
+      const caption = reply('$caption', sender, 30, marked('m.text', 'Review these photos', false));
+      const answer = reply('$answer', agent, 40, { msgtype: 'm.text', body: 'Both look good.' });
+      const title = reply('$title', agent, 50, {
+        msgtype: 'm.notice',
+        body: 'Review photos',
+        [THREAD_SUMMARY_METADATA_KEY]: { version: 1, summary: 'Review photos' },
+      });
+      const rootEvent = reply('$root', sender, 10, marked('m.image', 'first.png', true));
+      rootEvent.setUnsigned({
+        'm.relations': { 'm.thread': { count: 4, latest_event: title.event } },
+      });
+      const loaded = source === 'loaded history';
+      const events = loaded ? [rootEvent, file, caption, answer, title] : [answer];
+      const thread = {
+        id: '$root',
+        rootEvent,
+        length: 4,
+        initialEventsFetched: loaded,
+        events,
+        getUnfilteredTimelineSet: () => ({
+          getLiveTimeline: () => ({
+            getEvents: () => events,
+            getNeighbouringTimeline: () => undefined,
+          }),
+        }),
+      } as unknown as ReturnType<Room['getThread']>;
+      const room = makeRoom({ rootEvent, thread });
+      const record = buildThreadRecord({
+        room,
+        threadRootId: '$root',
+        cachedSubmissionEvents: loaded ? undefined : [file, caption],
+      });
+      const model = buildCompactThreadCardViewModelFromRecord({
+        record,
+        room,
+        mx: makeMx(),
+        useAuthentication: false,
+      });
+
+      expect(record.status.replyCount).toBe(4);
+      expect(model.messageCount).toBe(1);
+    }
+  );
 
   it('builds one compact model from summary, tags, scheduled state, and visible replies', () => {
     const rootEvent = makeEvent({

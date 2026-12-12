@@ -354,10 +354,11 @@ vi.mock('../../threads/cross-room/roomThreadEntries', () => ({
   roomEntriesAtom: () => roomEntriesStub.atom,
 }));
 
+const writeAtom = vi.hoisted(() => vi.fn());
+export { writeAtom };
 vi.mock('jotai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('jotai')>();
   const empty: never[] = [];
-  const writeAtom = vi.fn();
   return {
     ...actual,
     useAtomValue: (value: unknown, options?: Parameters<typeof actual.useAtomValue>[1]) => {
@@ -773,7 +774,8 @@ vi.mock('../../messages/Time', () => ({
 vi.mock('../../messages/layout/layout', () => ({
   MessageBase: passthrough,
 }));
-vi.mock('../../messages/content/FallbackContent', () => ({
+vi.mock('../../messages/content/FallbackContent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../messages/content/FallbackContent')>()),
   MessageUnsupportedContent: passthrough,
   MessageNotDecryptedContent: passthrough,
   MessageBrokenContent: passthrough,
@@ -813,6 +815,7 @@ vi.mock('../../messages/Message', () => ({
       children
     ),
   Event: passthrough,
+  MessageDeleteItem: passthrough,
 }));
 
 vi.mock('../RoomIntro', () => ({

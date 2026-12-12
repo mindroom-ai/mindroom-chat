@@ -4,6 +4,7 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useTimelineMinimapInView } from './TimelineMinimap';
 import { TimelineMinimapItem, deriveTimelineMinimapItems } from './timelineMinimapViewModel';
+import type { SubmissionMessageGroups } from './submissionMessageGroups';
 import type { OpenRoomEventHandler } from './roomEventOpenController';
 
 type RoomTimelineMinimapOptions = {
@@ -11,6 +12,7 @@ type RoomTimelineMinimapOptions = {
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
   handleOpenEvent: OpenRoomEventHandler;
+  submissionGroups?: SubmissionMessageGroups;
 };
 
 export const useRoomTimelineMinimap = ({
@@ -18,6 +20,7 @@ export const useRoomTimelineMinimap = ({
   scrollRef,
   contentRef,
   handleOpenEvent,
+  submissionGroups,
 }: RoomTimelineMinimapOptions) => {
   const { t } = useTranslation();
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
@@ -39,8 +42,15 @@ export const useRoomTimelineMinimap = ({
   const trustVersion = useAgentTrustVersion();
   const minimapItems = useMemo(() => {
     void trustVersion;
-    return minimapEnabled ? deriveTimelineMinimapItems(threadEvents, t) : [];
-  }, [minimapEnabled, threadEvents, t, trustVersion]);
+    if (!minimapEnabled) return [];
+    return deriveTimelineMinimapItems(
+      submissionGroups?.hiddenEventIds.size
+        ? threadEvents.filter((event) => !submissionGroups.hiddenEventIds.has(event.getId()!))
+        : threadEvents,
+      t,
+      (event) => submissionGroups?.byAnchor.get(event.getId()!)?.caption ?? event
+    );
+  }, [minimapEnabled, submissionGroups, threadEvents, t, trustVersion]);
   useTimelineMinimapInView(scrollRef, contentRef, minimapItems, minimapStripMap, minimapEnabled);
   const handleMinimapSelect = useCallback(
     (item: TimelineMinimapItem) => {

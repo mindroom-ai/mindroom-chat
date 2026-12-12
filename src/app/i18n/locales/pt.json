@@ -2561,6 +2561,13 @@
         "reporting": "A denunciar...",
         "report": "Denunciar"
       },
+      "submission": {
+        "fileOptions": "Opções do ficheiro",
+        "copyFileLink": "Copiar ligação para o ficheiro",
+        "deleteFile": "Eliminar ficheiro",
+        "deleteScope": "Eliminar as partes apresentadas da mensagem? Esta ação não pode ser anulada.",
+        "keepReplies": "As respostas na conversa serão mantidas."
+      },
       "messageReactionActions": {
         "viewReactions": "Ver reações"
       },

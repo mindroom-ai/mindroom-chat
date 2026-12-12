@@ -1,3 +1,4 @@
+import { readSubmissionMarker } from '../matrix/protocol/submission';
 /**
  * Which incoming messages notify on this device, and how: a desktop notification, a chime, or
  * both. The account's push rules decide (client-server API, "Push Rules"), evaluated here by the
@@ -41,6 +42,7 @@ export type MessageNotice = {
   sound: boolean;
   /** The push actions set the `highlight` tweak (a mention or keyword). */
   highlight: boolean;
+  submissionId?: string;
 };
 
 const relationOf = (event: MatrixEvent): Record<string, unknown> | undefined => {
@@ -180,12 +182,14 @@ export const readMessageNotice = (
   // sent its first threaded receipt in the room. A finished reply counts as new from the edit
   // that finished it, so a receipt sent while it streamed, on the reply itself, leaves it unread.
   if (isReadAlready(room, me, event, threadId)) return undefined;
+  const submissionId = readSubmissionMarker(source)?.id;
   return {
     roomId: room.roomId,
     eventId: source.getId() ?? eventId,
     threadId,
     sender,
     content: completed?.content ?? event.getContent(),
+    ...(submissionId && { submissionId }),
     sound: !!actions.tweaks?.sound,
     highlight: !!actions.tweaks?.highlight,
   };

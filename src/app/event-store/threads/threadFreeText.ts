@@ -60,5 +60,7 @@ export const threadRecordSearchText = (
   const fields = threadRecordTextFields(presentation).filter((text): text is string => !!text);
   const cleanName = (id: string) => stripSearchNameSuffix(displayName?.(id), id);
   const text = displayName ? fields.map((field) => replaceMatrixUserIds(field, cleanName)) : fields;
-  return [...text, ...status.tags].filter(Boolean).join(' ');
+  return [...text, ...(presentation.attachmentNames ?? []), ...status.tags]
+    .filter(Boolean)
+    .join(' ');
 };

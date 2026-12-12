@@ -1,8 +1,9 @@
 import { useEffect, useReducer } from 'react';
-import { RelationsEvent, type Relations } from 'matrix-js-sdk/lib/models/relations';
+import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 
 /** Follows reactions added, removed, or redacted on a message. */
-export const useRelationsUpdates = (relations: Relations | undefined): void => {
+export const useRelationsUpdates = (relations: ReactionRelations | undefined): void => {
   const [, forceUpdate] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
     if (!relations) return undefined;

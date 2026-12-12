@@ -1,5 +1,12 @@
-import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
-import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
+import type { EventTimeline, IThreadBundledRelationship, MatrixEvent, Room } from 'matrix-js-sdk';
+import { RelationType } from 'matrix-js-sdk/lib/@types/event';
+import {
+  getLinkedTimelines,
+  getThreadTimelineEvents,
+} from '../event-store/timeline/linkedTimelines';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
+import type { SubmissionMessageGroups } from './submissionMessageGroups';
 import {
   getRenderableEventEntries,
   type TimelineEventEntry,
@@ -14,7 +21,7 @@ type RowFilters = {
 };
 
 /** Sent time, then event ID, so replies of the same moment keep one order. */
-const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
+export const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
   const byTime = a.getTs() - b.getTs();
   return byTime === 0 ? (a.getId() ?? '') < (b.getId() ?? '') : byTime < 0;
 };
@@ -88,6 +95,63 @@ export const buildClassicRoomRowEntries = (
   const lastRow = roomEntries[roomEntries.length - 1];
   placeRepliesBefore(undefined, lastRow ? lastRow.absoluteIndex : -1);
   return merged;
+};
+
+/** Ordinary rows read to the window's tail; folded replies inherit the placement of their row. */
+export const classicRepliesForReceipt = (
+  room: Room,
+  rows: MatrixEvent[],
+  { byAnchor, anchorByMember, hiddenEventIds }: SubmissionMessageGroups,
+  area: HTMLElement | null | undefined
+): MatrixEvent[] => {
+  if (!byAnchor.size) return rows;
+  const mounted = new Set<string>();
+  const inReach = new Set<string>();
+  if (area) {
+    const { top } = area.getBoundingClientRect();
+    for (const node of area.querySelectorAll<HTMLElement>(
+      '[data-message-id], [data-submission-member-id]'
+    )) {
+      const { messageId, submissionMemberId } = node.dataset;
+      const id = submissionMemberId ?? messageId;
+      if (id) mounted.add(id);
+      // The live-end controller already bounds the lower edge, including the follow margin.
+      if (messageId && byAnchor.has(messageId) && node.getBoundingClientRect().bottom > top)
+        inReach.add(messageId);
+    }
+  }
+  const seen = rows.filter((event) => {
+    const id = event.getId()!;
+    return !hiddenEventIds.has(id) || inReach.has(anchorByMember.get(id)!);
+  });
+  const placed = new Set(rows.map((event) => event.getId()));
+  for (const rootId of inReach) {
+    const { anchor, members } = byAnchor.get(rootId)!;
+    const thread = room.getThread(rootId);
+    const root = thread?.rootEvent ?? anchor;
+    const bundle = root.getServerAggregatedRelation<IThreadBundledRelationship>(
+      RelationType.Thread
+    );
+    const tailId = bundle?.latest_event?.event_id;
+    if (!bundle || !tailId || placed.has(tailId) || !mounted.has(tailId)) continue;
+    const isReply = (event: MatrixEvent) =>
+      isConfirmedMatrixEventId(event.getId()) &&
+      event.getRelation()?.event_id === rootId &&
+      isVisibleThreadReplyEvent(event, room);
+    const tail = members.find((event) => event.getId() === tailId && isReply(event));
+    if (!tail) continue;
+    // Cached members are display evidence, not history coverage. Only extend to the server's
+    // bundled tail when the other replies are mounted from the Classic room window.
+    const shown = seen.filter((event) => mounted.has(event.getId()!) && isReply(event));
+    if (shown.some((event) => event.getTs() > tail.getTs())) continue;
+    const covered = new Set([tailId, ...shown.map((event) => event.getId()!)]);
+    if (covered.size !== bundle.count || (thread?.length ?? 0) > bundle.count) continue;
+    const known = thread ? [...getThreadTimelineEvents(thread), thread.replyToEvent] : [];
+    if (known.some((event) => event && isReply(event) && !covered.has(event.getId() ?? '')))
+      continue;
+    seen.push(tail);
+  }
+  return seen;
 };
 
 /** The classic window as the last commit placed it, and the state it came from. */

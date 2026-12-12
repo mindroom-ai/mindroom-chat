@@ -2529,6 +2529,13 @@
         "reporting": "Rapporteren...",
         "report": "Rapporteren"
       },
+      "submission": {
+        "fileOptions": "Bestandsopties",
+        "copyFileLink": "Link naar bestand kopiëren",
+        "deleteFile": "Bestand verwijderen",
+        "deleteScope": "De weergegeven delen van dit bericht verwijderen? Dit kan niet ongedaan worden gemaakt.",
+        "keepReplies": "Reacties in de thread blijven behouden."
+      },
       "messageReactionActions": {
         "viewReactions": "Reacties weergeven"
       },

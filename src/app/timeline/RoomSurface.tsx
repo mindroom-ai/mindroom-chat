@@ -98,6 +98,7 @@ type RoomRowsViewportApi = {
   scrollToItem: ScrollToItem;
   scrollToElement: ScrollToElement;
   followOwnSend: () => void;
+  resolveEventId?: (eventId: string) => string;
 };
 
 function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: ThreadOverviewRefresh) {
@@ -250,11 +251,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     () => loadedRoomRows.slice(stateRange.start, stateRange.end),
     [loadedRoomRows, stateRange.end, stateRange.start]
   );
-  const loadedWindowRowsRef = useLatestRef(loadedWindowRows);
-  const classicRows = useMemo(
-    () => (showThreadRepliesInRoom ? () => loadedWindowRowsRef.current : undefined),
-    [loadedWindowRowsRef, showThreadRepliesInRoom]
-  );
 
   const liveTimelineLinked = timeline.linkedTimelines.includes(getLiveTimeline(room));
 
@@ -378,6 +374,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { handleOpenEvent, openRoomEventRoute } = useRoomEventOpenController({
     ...filters,
     alive,
+    resolveEventId: (id) => viewportApiRef.current?.resolveEventId?.(id) ?? id,
     effectiveViewMode: viewMode,
     focusEventInRoom: props.focusEventInRoom,
     hasMindroomAgents,
@@ -587,7 +584,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     scrollToBottomRef,
     setTimeline,
     setUnreadInfo,
-    classicRows,
     threadResolutionMap,
     timelineAtLiveEnd: atLiveEndRef.current,
     unreadInfo,
@@ -611,9 +607,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewOrdering = compactCards
     ? threadIndex.compactOverviewOrdering
     : threadIndex.normalOverviewOrdering;
-  const overviewRecords = compactCards
-    ? threadIndex.compactThreadRecordMap
-    : threadIndex.normalThreadRecordMap;
+  const overviewRecords = threadIndex.threadRecordMap;
   const liveFindIds = useLatestRef(overviewOrdering.displayOrderedIds);
   const find = useThreadListFind({
     containerRef: props.findPaneRef ?? defaultFindPaneRef,
@@ -735,7 +729,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadIndex,
     windowState,
     loadedWindowRows,
-    classicRows,
     compactCards,
     latestAtTop,
     trusted,

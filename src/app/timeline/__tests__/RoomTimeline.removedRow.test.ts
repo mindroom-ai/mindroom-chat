@@ -1,5 +1,5 @@
 import React from 'react';
-import { Direction, EventStatus, RoomEvent } from 'matrix-js-sdk';
+import { Direction, EventStatus, RoomEvent, RoomState } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { getRangeWithoutRow } from '../../event-store/timeline/timelinePagination';
@@ -60,6 +60,8 @@ const makeEvents = (count: number, prefix = '$e') =>
 
 const renderRoom = async (liveTimeline: TestTimeline) => {
   const room = makeRoom({ liveTimeline });
+  // A room-timeline removal may also refresh the thread record’s room-state projection.
+  Object.assign(room, { currentState: new RoomState(room.roomId) });
   const emit = keepEveryListener(room);
   const { RoomTimeline } = await import('../RoomTimeline');
   const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);

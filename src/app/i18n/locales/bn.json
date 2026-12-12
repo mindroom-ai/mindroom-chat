@@ -1271,6 +1271,13 @@
         "thisActionIsIrreversibleAreYouSureThatYouWant": "এই কর্ম অপরিবর্তনীয়! আপনি কি নিশ্চিত যে আপনি এই বার্তাটি মুছতে চান?",
         "unpinMessage": "বার্তা আনপিন করুন"
       },
+      "submission": {
+        "fileOptions": "ফাইলের বিকল্প",
+        "copyFileLink": "ফাইলের লিঙ্ক কপি করুন",
+        "deleteFile": "ফাইল মুছুন",
+        "deleteScope": "বার্তার দৃশ্যমান অংশগুলি মুছবেন? এই পদক্ষেপ পূর্বাবস্থায় ফেরানো যাবে না।",
+        "keepReplies": "থ্রেডের উত্তরগুলো অক্ষত থাকবে।"
+      },
       "messageReactionActions": {
         "viewReactions": "প্রতিক্রিয়া দেখুন"
       },

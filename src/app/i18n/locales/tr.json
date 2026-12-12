@@ -2529,6 +2529,13 @@
         "reporting": "Bildiriliyor...",
         "report": "Bildir"
       },
+      "submission": {
+        "fileOptions": "Dosya seçenekleri",
+        "copyFileLink": "Dosya bağlantısını kopyala",
+        "deleteFile": "Dosyayı sil",
+        "deleteScope": "İletinin gösterilen bölümleri silinsin mi? Bu işlem geri alınamaz.",
+        "keepReplies": "Konudaki yanıtlar silinmeyecek."
+      },
       "messageReactionActions": {
         "viewReactions": "Tepkileri görüntüle"
       },

@@ -65,6 +65,7 @@ export type BackfillJobKind =
   | 'room-deep-history'
   | 'room-attachments'
   | 'thread-backfill'
+  | 'thread-submission-head'
   | 'thread-approvals'
   | 'thread-approval-repair'
   | 'thread-seed'

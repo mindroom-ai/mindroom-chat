@@ -193,6 +193,38 @@ export const sortThreadRecordRootIds = (
   });
 };
 
+export const hasIndependentThreadControls = (record: ThreadRecord | undefined): boolean => {
+  const { replyCount, isIgnored, isResolved, snoozedUntilTs, tags, scheduledTaskCount } =
+    record?.status ?? {};
+  return !!(
+    replyCount ||
+    isIgnored ||
+    isResolved ||
+    snoozedUntilTs ||
+    tags?.length ||
+    scheduledTaskCount
+  );
+};
+
+/** Fold the loaded source before filtering so peers follow the anchor's workflow state. */
+export const foldRoomSubmissionSource = (
+  ids: string[],
+  recordMap: Map<string, ThreadRecord>,
+  peerAnchors: ReadonlyMap<string, string>
+) => {
+  if (!peerAnchors.size) return { ids, recordMap };
+  const shown = new Set(ids);
+  let records: Map<string, ThreadRecord> | undefined;
+  const rootIds = ids.filter((id) => {
+    const anchor = peerAnchors.get(id);
+    if (!anchor || !shown.has(anchor) || !recordMap.has(anchor)) return true;
+    if (hasIndependentThreadControls(recordMap.get(id))) return true;
+    (records ??= new Map(recordMap)).delete(id);
+    return false;
+  });
+  return records ? { ids: rootIds, recordMap: records } : { ids, recordMap };
+};
+
 export const resolveThreadRecordOverviewRootIds = ({
   threadRootIds,
   pinnedThreadRootIds = [],

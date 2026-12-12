@@ -1,14 +1,14 @@
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 import { useState, type ComponentPropsWithRef } from 'react';
 import { Box, Text, Tooltip } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { useRelationsUpdates } from './useRelationsUpdates';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useLongPress } from '../../lib/hooks/useLongPress';
-import { reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
+import { getReactionSenders, reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
 import { Reaction, ReactionTooltipMsg } from './Reaction';
 import { ReactionsDialog } from './ReactionViewer';
 import { byFirstUse } from './reactionOrder';
@@ -26,12 +26,12 @@ type ReactionsProps = {
   /** The message the reactions annotate; its stream state decides the stop chip. */
   targetEvent?: MatrixEvent;
   canSendReaction?: boolean;
-  relations: Relations;
+  relations: ReactionRelations;
   onReactionToggle: (
     targetEventId: string,
     key: string,
     shortcode: string | undefined,
-    relations: Relations,
+    relations: ReactionRelations,
     /** Stop sends a fresh stop, taking back one an earlier run left. */
     resend?: boolean
   ) => void | Promise<boolean>;
@@ -175,7 +175,7 @@ export function Reactions({
                 mx={client}
                 useAuthentication={authenticatedMedia}
                 reaction={key}
-                count={events.length}
+                count={getReactionSenders(events).size}
                 // Both labels in one cell: the chip keeps the wider one's size.
                 label={
                   stopButton && (

@@ -258,18 +258,8 @@ const listEmbeddedEvents = (
   });
 };
 
-/**
- * Return the subset of `redactedEventIds` that have no marker row yet
- * on the room's meta store. Callers use this to gate the scrub: once
- * an id is marked, every historical repair for it has been applied and
- * re-scrubbing on later saves is pure work.
- *
- * Thin wrapper over `loadKnownRedactedRelationEventIds`: the shared
- * helper already does the exact per-id `metaStore.get` fan-in with
- * first-error-wins reject semantics; we just resolve with the set
- * complement (redactedEventIds minus the marked set).
- */
-const collectRedactedIdsWithoutMarker = async (
+/** An ID is marked only once the scrub of its cached copies and bundles is committed. */
+const readRedactionMarkers = async (
   db: IDBDatabase,
   roomId: string,
   redactedEventIds: ReadonlySet<string>
@@ -283,18 +273,21 @@ const collectRedactedIdsWithoutMarker = async (
       roomId,
       redactedEventIds,
       new Set<string>(),
-      (markedEventIds) => {
-        const unmarkedIds = new Set<string>();
-        redactedEventIds.forEach((eventId) => {
-          if (!markedEventIds.has(eventId)) unmarkedIds.add(eventId);
-        });
-        resolve(unmarkedIds);
-      },
+      resolve,
       reject
     );
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
+};
+
+export const loadCachedEventRedactions = async (
+  sessionId: string,
+  roomId: string,
+  eventIds: ReadonlySet<string>
+): Promise<Set<string>> => {
+  const db = await openCacheStore(sessionId);
+  return db ? readRedactionMarkers(db, roomId, eventIds) : new Set();
 };
 
 /**
@@ -309,8 +302,8 @@ const runScrubRedactedRelationsTxn = async (
   roomId: string,
   redactedEventIds: ReadonlySet<string>,
   tombstones: ReadonlyMap<string, Partial<IEvent>>
-): Promise<void> =>
-  new Promise<void>((resolve, reject) => {
+): Promise<Set<string>> =>
+  new Promise((resolve, reject) => {
     const transaction = db.transaction(
       [
         EVENTS_STORE,
@@ -332,6 +325,10 @@ const runScrubRedactedRelationsTxn = async (
     const summaryStore = transaction.objectStore(THREAD_SUMMARIES_STORE);
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const ledger = createLedgerTracker(roomId);
+    const changedThreads = new Set<string>();
+    const noteScope = (scope: string) => {
+      if (scope !== ROOM_SCOPE) changedThreads.add(scope);
+    };
 
     redactedEventIds.forEach((eventId) => {
       const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
@@ -397,6 +394,7 @@ const runScrubRedactedRelationsTxn = async (
         );
       if (listed) list();
       else if (nextIds.size > 0) listAfterCursors.push(list);
+      if (rawEvent !== previous.rawEvent) noteScope(previous.scope);
       if (!rawEvent) {
         ledger.noteDelete(previous);
         eventStore.delete(previous.cacheKey);
@@ -422,8 +420,10 @@ const runScrubRedactedRelationsTxn = async (
         listEmbeddedEvents(embeddedStore, roomId, EMBED_OWNER_META, metaKey, previousIds, nextIds);
       if (listed) list();
       else listAfterCursors.push(list);
-      if (rootEvent !== currentMeta.rootEvent)
+      if (rootEvent !== currentMeta.rootEvent) {
+        noteScope(currentMeta.scope);
         metaStore.put({ ...currentMeta, rootEvent, updatedAt: Date.now() });
+      }
     };
 
     /** Rows an earlier schema wrote are not listed: repair every row of the room, and list it. */
@@ -521,7 +521,7 @@ const runScrubRedactedRelationsTxn = async (
       };
     });
 
-    transaction.oncomplete = () => resolve();
+    transaction.oncomplete = () => resolve(changedThreads);
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });
@@ -1400,12 +1400,12 @@ export const loadLatestCachedThreadEvents = async (
   return buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId);
 };
 
-/** Read bounded chunks of thread tails, releasing IndexedDB between transactions. */
-export const loadLatestCachedThreadEventsBatch = async (
+const loadCachedThreadEventsBatch = async (
   sessionId: string,
   roomId: string,
   threadIds: readonly string[],
-  limit: number
+  limit: number,
+  direction: 'next' | 'prev' = 'prev'
 ): Promise<Map<string, CachedThreadEventPage>> => {
   const uniqueThreadIds = Array.from(new Set(threadIds));
   const pages = new Map<string, CachedThreadEventPage>();
@@ -1423,7 +1423,7 @@ export const loadLatestCachedThreadEventsBatch = async (
     const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
     // eslint-disable-next-line no-await-in-loop
     await enqueueBackgroundMetaRead(sessionId, () =>
-      runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages)
+      runCachedThreadEventsChunk(db, roomId, chunk, limit, pages, direction)
     );
     if (offset + chunkSize < uniqueThreadIds.length) {
       // eslint-disable-next-line no-await-in-loop
@@ -1433,12 +1433,13 @@ export const loadLatestCachedThreadEventsBatch = async (
   return pages;
 };
 
-const runLatestCachedThreadEventsChunk = async (
+const runCachedThreadEventsChunk = async (
   db: IDBDatabase,
   roomId: string,
   threadIds: readonly string[],
   limit: number,
-  pages: Map<string, CachedThreadEventPage>
+  pages: Map<string, CachedThreadEventPage>,
+  direction: 'next' | 'prev'
 ): Promise<void> => {
   const collect: (() => void)[] = [];
   await readThreadRootPage(db, (metaStore, eventsStore) => {
@@ -1450,7 +1451,7 @@ const runLatestCachedThreadEventsChunk = async (
         [roomId, threadId, 0, ''],
         [roomId, threadId, MAX_EVENT_TS, MAX_EVENT_ID]
       );
-      const cursorRequest = eventIndex.openCursor(range, 'prev');
+      const cursorRequest = eventIndex.openCursor(range, direction);
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
         if (!cursor) return;
@@ -1465,16 +1466,43 @@ const runLatestCachedThreadEventsChunk = async (
           cursor.continue();
           return;
         }
-        hasMoreBefore = true;
+        hasMoreBefore = direction === 'prev';
       };
       const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
       collect.push(() => {
         const meta = metaRequest.result as CachedMetaRecord | undefined;
-        pages.set(threadId, buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId));
+        pages.set(
+          threadId,
+          buildThreadEventPage(
+            meta,
+            direction === 'prev' ? events.reverse() : events,
+            hasMoreBefore,
+            roomId
+          )
+        );
       });
     });
   });
   collect.forEach((finish) => finish());
+};
+
+/** Read bounded chunks of thread tails, releasing IndexedDB between transactions. */
+export const loadLatestCachedThreadEventsBatch = (
+  sessionId: string,
+  roomId: string,
+  threadIds: readonly string[],
+  limit: number
+) => loadCachedThreadEventsBatch(sessionId, roomId, threadIds, limit);
+
+/** Peek at the start of cached threads, without claiming start or tail coverage. */
+export const loadEarliestCachedThreadEventsBatch = async (
+  sessionId: string,
+  roomId: string,
+  threadIds: readonly string[],
+  limit: number
+) => {
+  const pages = await loadCachedThreadEventsBatch(sessionId, roomId, threadIds, limit, 'next');
+  return new Map([...pages].map(([threadId, page]) => [threadId, page.events]));
 };
 
 /**
@@ -1609,19 +1637,25 @@ const saveCacheScopes = async (
     ];
     const redacted = collectExplicitRedactedEventIds(evidence());
     if (redacted.size) {
-      const unmarked = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
+      const marked = await readRedactionMarkers(db, roomId, redacted);
       if (!writable()) return false;
       const liveEvidence = evidence();
       const scrub = new Set(
-        [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
+        [...collectExplicitRedactedEventIds(liveEvidence)].filter(
+          (id) => redacted.has(id) && !marked.has(id)
+        )
       );
-      if (scrub.size)
-        await runScrubRedactedRelationsTxn(
+      if (scrub.size) {
+        const repaired = await runScrubRedactedRelationsTxn(
           db,
           roomId,
           scrub,
           collectRedactedTombstones(liveEvidence)
         );
+        // A room-scoped redaction can repair detached copies in other cache scopes.
+        if (current())
+          for (const threadId of repaired) notifyThreadCacheChanged(sessionId, roomId, threadId);
+      }
     }
     if (!writable()) return false;
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);

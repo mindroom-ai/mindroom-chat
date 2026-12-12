@@ -64,6 +64,13 @@ export const shouldAutoScrollThreadOnLiveEvent = ({
   isTimelineAtLiveEnd: atLiveEnd,
 }: ThreadAutoScrollOpts): boolean => relationType === 'm.thread' && isNearBottom && atLiveEnd;
 
+export const getSubmissionMemberElementById = (row: ParentNode, eventId: string) => {
+  for (const member of row.querySelectorAll<HTMLElement>('[data-submission-member-id]')) {
+    if (member.getAttribute('data-submission-member-id') === eventId) return member;
+  }
+  return null;
+};
+
 export const getEventElementById = (
   container: ParentNode | null | undefined,
   eventId: string
@@ -75,7 +82,11 @@ export const getEventElementById = (
       return item;
     }
   }
-  return null;
+  // A folded event has no row of its own; focus and visibility belong to the anchor.
+  return (
+    getSubmissionMemberElementById(container, eventId)?.closest<HTMLElement>('[data-message-id]') ??
+    null
+  );
 };
 
 export const getEventEntryIndex = (entries: TimelineEventEntry[], eventId: string): number =>

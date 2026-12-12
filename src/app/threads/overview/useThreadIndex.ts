@@ -32,6 +32,7 @@ import {
   computeThreadRecordStatusCounts,
   countIgnoredThreadRecords,
   getThreadRecordActivityTs,
+  foldRoomSubmissionSource,
   computeThreadRecordTagCounts,
   resolveThreadRecordOverviewRootIds,
 } from '../../event-store/threads/threadRecordOverview';
@@ -41,6 +42,7 @@ import {
   type FetchedRelationOverviewUpdateOptions,
 } from './threadOverviewCacheHydration';
 import { createThreadForMeMatcher } from '../../event-store/threads/threadInvolvement';
+import { getRoomSubmissionPeerAnchors } from '../../event-store/threads/submissionGroups';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
@@ -164,6 +166,7 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   compactThreadRootData: VisibleThreadRootData;
   standaloneRoots: ReturnType<typeof useRoomStandaloneRoots>;
   threadReplyCountMap: Map<string, number>;
+  cachedSubmissionEventsMap?: ReadonlyMap<string, readonly MatrixEvent[]>;
   threadParticipantMap: Map<string, string[]>;
   threadSummaryInfoMap: Map<string, ThreadSummaryInfo>;
   scheduledStatusMap: Map<string, ThreadScheduledStatus>;
@@ -201,6 +204,7 @@ export type ResolveThreadIndexSnapshotOptions = {
   visibleThreadRootIds: string[];
   compactThreadRootIds: string[];
   compactThreadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
+  cachedSubmissionEventsMap?: ReadonlyMap<string, readonly MatrixEvent[]>;
   normalThreadRecordMap: Map<string, ThreadRecord>;
   compactThreadRecordMap: Map<string, ThreadRecord>;
   threadFilterState: ThreadFilterState;
@@ -308,6 +312,7 @@ export const resolveThreadIndexSnapshot = ({
   visibleThreadRootIds,
   compactThreadRootIds,
   compactThreadRootEventMap,
+  cachedSubmissionEventsMap,
   normalThreadRecordMap,
   compactThreadRecordMap,
   threadFilterState,
@@ -320,7 +325,12 @@ export const resolveThreadIndexSnapshot = ({
 }: ResolveThreadIndexSnapshotOptions): ThreadIndexSnapshot => {
   const isForUser =
     !threadId && threadFilterState.forMe
-      ? createThreadForMeMatcher(room, undefined, compactThreadRootEventMap)
+      ? createThreadForMeMatcher(
+          room,
+          undefined,
+          compactThreadRootEventMap,
+          cachedSubmissionEventsMap
+        )
       : undefined;
   const agentContext = { viewerUserId: room.myUserId, isAgentDm, room };
   const searchQuery = threadFilterState.freeText;
@@ -335,13 +345,27 @@ export const resolveThreadIndexSnapshot = ({
     now,
   };
   const showCompactRoomView = compactViewRequested && compactThreadRootIds.length > 0;
-  const threadRecordMap = showCompactRoomView ? compactThreadRecordMap : normalThreadRecordMap;
+  // Outside Compact the root event map already aliases the normal room source.
+  const submissionPeerAnchors = getRoomSubmissionPeerAnchors(
+    room,
+    compactThreadRootEventMap,
+    pinnedThreadRootIds
+  );
+  const normal = foldRoomSubmissionSource(
+    visibleThreadRootIds,
+    normalThreadRecordMap,
+    submissionPeerAnchors
+  );
+  const compact = showCompactRoomView
+    ? foldRoomSubmissionSource(compactThreadRootIds, compactThreadRecordMap, submissionPeerAnchors)
+    : normal;
+  const { ids: rootIds, recordMap: threadRecordMap } = compact;
   const normalOverviewOrdering = threadId
     ? EMPTY_ORDERING
     : resolveThreadRecordOverviewRootIds({
         ...overviewOptions,
-        threadRootIds: visibleThreadRootIds,
-        recordMap: normalThreadRecordMap,
+        threadRootIds: normal.ids,
+        recordMap: normal.recordMap,
       });
 
   const focusedRoomOverviewBypass =
@@ -359,9 +383,9 @@ export const resolveThreadIndexSnapshot = ({
       ? normalOverviewOrdering
       : resolveThreadRecordOverviewRootIds({
           ...overviewOptions,
-          threadRootIds: compactThreadRootIds,
+          threadRootIds: compact.ids,
           pinnedThreadRootIds,
-          recordMap: compactThreadRecordMap,
+          recordMap: compact.recordMap,
         });
   const roomOverviewOrderActive = roomThreadFilterActive || showCompactRoomView;
   const activeLiveOverviewThreadRootIds = showCompactRoomView
@@ -372,7 +396,6 @@ export const resolveThreadIndexSnapshot = ({
     : roomThreadFilterActive
       ? normalOverviewOrdering.displayOrderedIds
       : [];
-  const rootIds = showCompactRoomView ? compactThreadRootIds : visibleThreadRootIds;
   const ignoredCount = countIgnoredThreadRecords(rootIds, threadRecordMap);
   const countThreadRootIds =
     ignoredCount > 0 && effectiveIgnoredFilter(threadFilterState) === 'exclude'
@@ -871,6 +894,7 @@ export const useThreadIndex = ({
         visibleThreadRootIds: visibleThreadRootData.ids,
         compactThreadRootIds: compactThreadRootData.ids,
         compactThreadRootEventMap,
+        cachedSubmissionEventsMap: cachedMetadata.submissionEventsMap,
         normalThreadRecordMap,
         compactThreadRecordMap,
         threadFilterState: requestedThreadFilterState,
@@ -893,6 +917,7 @@ export const useThreadIndex = ({
     visibleThreadRootData.ids,
     compactThreadRootData.ids,
     compactThreadRootEventMap,
+    cachedMetadata.submissionEventsMap,
     normalThreadRecordMap,
     compactThreadRecordMap,
     requestedThreadFilterState,
@@ -910,6 +935,7 @@ export const useThreadIndex = ({
     visibleThreadRootData,
     compactThreadRootData,
     threadReplyCountMap,
+    cachedSubmissionEventsMap: cachedMetadata.submissionEventsMap,
     threadParticipantMap,
     threadSummaryInfoMap,
     scheduledStatusMap,

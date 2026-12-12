@@ -2561,6 +2561,13 @@
         "reporting": "Signalement...",
         "report": "Signaler"
       },
+      "submission": {
+        "fileOptions": "Options du fichier",
+        "copyFileLink": "Copier le lien vers le fichier",
+        "deleteFile": "Supprimer le fichier",
+        "deleteScope": "Supprimer les parties affichées du message ? Cette action est irréversible.",
+        "keepReplies": "Les réponses du fil seront conservées."
+      },
       "messageReactionActions": {
         "viewReactions": "Afficher les réactions"
       },

@@ -139,6 +139,16 @@ describe('text read out of encrypted rooms stays off disk', () => {
     });
   });
 
+  it.each([{}, 'decrypted caption'])(
+    'does not restore an invalid quote event ID (%j)',
+    (quoteEventId) => {
+      const store = createStore();
+      values.set(replyKey(USER, SECRET), JSON.stringify({ ...quoted(SECRET), quoteEventId }));
+      restoreKeptReplyDraft(store, USER, SECRET);
+      expect(store.get(roomIdToReplyDraftAtomFamily(SECRET))).toBeUndefined();
+    }
+  );
+
   it('parks a voice message replying in an encrypted room without the text it quotes', async () => {
     const mx = createClient();
     stopKeeping = keepEncryptedRoomTextOffDisk(mx, []);
@@ -159,7 +169,7 @@ describe('text read out of encrypted rooms stays off disk', () => {
           roomId: SECRET,
           room: rooms.get(SECRET)!,
           threadId: undefined,
-          replyDraft: quoted(SECRET),
+          replyDraft: { ...quoted(SECRET), quoteEventId: '$caption', previewText: 'Private title' },
           threadingEnabled: true,
           signalBridgedRoom: false,
         },
@@ -179,6 +189,7 @@ describe('text read out of encrypted rooms stays off disk', () => {
       eventId: `$answer-${SECRET}`,
       body: '',
       relation: { rel_type: 'm.thread', event_id: `$root-${SECRET}` },
+      quoteEventId: '$caption',
     });
   });
 

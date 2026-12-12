@@ -74,22 +74,29 @@ export const useRoomTimelineWindowController = (o: {
 }) => {
   const skipRows = o.mode === 'none';
   const prewarm = o.mode === 'rows-and-prewarm';
+  // Keep the transport projection for submission membership; the overview can permute its rows.
+  const overviewTransportEvents = useMemo(
+    () =>
+      !skipRows && o.filteredRoomOverviewOrderActive
+        ? o.roomSurfaceEventEntries.map(({ event }) => event)
+        : undefined,
+    [o.filteredRoomOverviewOrderActive, o.roomSurfaceEventEntries, skipRows]
+  );
   const threadFilteredEvents = useMemo(() => {
     if (skipRows) return EMPTY_EVENTS;
-    return o.filteredRoomOverviewOrderActive
+    return overviewTransportEvents
       ? resolveOrderedRoomOverviewEvents({
           orderedRootIds: o.overviewThreadRootIds,
-          renderableEvents: o.roomSurfaceEventEntries.map(({ event }) => event),
+          renderableEvents: overviewTransportEvents,
           room: o.room,
           roomThreads: o.roomThreadListThreads,
         })
       : o.renderableEvents;
   }, [
-    o.filteredRoomOverviewOrderActive,
+    overviewTransportEvents,
     o.overviewThreadRootIds,
     o.renderableEvents,
     o.room,
-    o.roomSurfaceEventEntries,
     o.roomThreadListThreads,
     skipRows,
   ]);
@@ -214,6 +221,7 @@ export const useRoomTimelineWindowController = (o: {
 
   return {
     activeTimelineRange,
+    overviewTransportEvents,
     priorityThreadSeedPrewarmRoots,
     readUptoAbsoluteIndex,
     naturalHiddenThreadRootIds,

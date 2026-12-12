@@ -137,27 +137,6 @@ const markerReachesLiveTimeline = (room: Room, markerEventId: string | undefined
 type StillReading = (roomId: string, threadId: string | undefined, reach?: number) => boolean;
 
 /**
- * Reads the main timeline on the next frame, when the reader has seen its newest rows, and the
- * threads of the replies among them, each up to its newest reply there, as the open thread is.
- */
-const readRoomOnNextFrame = (
-  context: ReadContext,
-  markerEventId: string | undefined,
-  stillReading: StillReading
-): void => {
-  const { hideActivity, mx, room } = context;
-  if (context.readsMainTimeline === false || !markerReachesLiveTimeline(room, markerEventId))
-    return;
-  const { roomId } = room;
-  requestAnimationFrame(() => {
-    if (!stillReading(roomId, undefined)) return;
-    void markMainTimelineAsRead(mx, roomId, hideActivity);
-    const rows = context.classicRows?.() ?? [];
-    if (rows.length > 0) void markShownThreadRepliesAsRead(mx, roomId, rows, hideActivity);
-  });
-};
-
-/**
  * Reads the open thread on the next frame once the scroll area rests at the end of its scroll
  * range, or after the last of `THREAD_LANDING_RESTS` rests: its tail is loaded, it is past its
  * loading render, and it has a row. It reads up to the reply it
@@ -208,6 +187,7 @@ export const useTimelineReadReceiptController = (
     atBottomAnchorRef,
     atBottomRef,
     atLiveEndRef,
+    classicRows,
     getScrollElement,
     latestAtTop = false,
     hideActivity,
@@ -251,6 +231,21 @@ export const useTimelineReadReceiptController = (
     },
     [atBottomAnchorRef, atLiveEndRef, contextRef, getScrollElement, latestAtTopRef, readerSees]
   );
+  const readRoomOnNextFrame = useCallback(() => {
+    const { roomId } = contextRef.current.room;
+    requestAnimationFrame(() => {
+      if (!stillReading(roomId, undefined)) return;
+      const { classicRows, hideActivity, mx, readsMainTimeline, room } = contextRef.current;
+      if (readsMainTimeline === false) return;
+      const mainSeen = markerReachesLiveTimeline(room, readUptoEventIdRef?.current);
+      if (mainSeen) void markMainTimelineAsRead(mx, roomId, hideActivity);
+      const rows = classicRows?.() ?? [];
+      // Across a main timeline gap, only read Classic replies whose rows are in view.
+      const area = mainSeen ? null : getScrollElement();
+      const seen = mainSeen ? rows : rows.filter((event) => rowShown(area, event.getId() ?? ''));
+      if (seen.length > 0) void markShownThreadRepliesAsRead(mx, roomId, seen, hideActivity);
+    });
+  }, [contextRef, getScrollElement, readUptoEventIdRef, stillReading]);
 
   const confirmScrolledAway = useCallback(
     (anchorInReach: boolean) => {
@@ -286,7 +281,7 @@ export const useTimelineReadReceiptController = (
     if (!readerSees()) return;
     const context = contextRef.current;
     if (context.threadId) readThreadOnceLanded(context, stillReading);
-    else readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading);
+    else readRoomOnNextFrame();
   };
   const observer = useIntersectionObserver(handleAnchorReports, getObserverOptions, getAnchor);
 
@@ -301,6 +296,12 @@ export const useTimelineReadReceiptController = (
     observer.observe(anchor);
   }, [atBottomAnchorRef, observer, shownRoomId, timelineAtLiveEnd]);
 
+  // New Classic replies (including retries and decrypted/bundled copies) may change placement
+  // without moving the latest anchor. Read the same projection after the rows commit.
+  useEffect(() => {
+    if (classicRows && atBottom && timelineAtLiveEnd && readerSees()) readRoomOnNextFrame();
+  }, [atBottom, classicRows, readerSees, readRoomOnNextFrame, timelineAtLiveEnd]);
+
   const handleWindowFocus = useCallback(
     (inFocus: boolean) => {
       if (!inFocus || !readerSees() || !atBottomRef.current) return;
@@ -312,7 +313,7 @@ export const useTimelineReadReceiptController = (
       if (context.readsMainTimeline === false) return;
       const marker = context.unreadInfo;
       if (!marker?.inLiveTimeline) {
-        readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading);
+        readRoomOnNextFrame();
         return;
       }
       // Go to the read marker, without a highlight. When it was already in view nothing moved,
@@ -320,16 +321,14 @@ export const useTimelineReadReceiptController = (
       // the marker and the scroll area rests (a busy machine may let the area rest before the
       // jump moves it): the newest rows are seen when they are still within reach, and read by
       // the observer once the reader scrolls down to them when they are not.
-      const read = () =>
-        readRoomOnNextFrame(contextRef.current, readUptoEventIdRef?.current, stillReading);
       const readOnceLanded = (rests: number) => {
         void waitForScrollQuiescence(getScrollElement() ?? null).then(() => {
-          if (rowShown(getScrollElement(), marker.readUptoEventId)) read();
+          if (rowShown(getScrollElement(), marker.readUptoEventId)) readRoomOnNextFrame();
           else if (rests > 1) readOnceLanded(rests - 1);
         });
       };
       void context.handleOpenEvent(marker.readUptoEventId, false, (scrolled) => {
-        if (!scrolled) read();
+        if (!scrolled) readRoomOnNextFrame();
         else readOnceLanded(MARKER_JUMP_RESTS);
       });
     },
@@ -339,7 +338,7 @@ export const useTimelineReadReceiptController = (
       contextRef,
       getScrollElement,
       readerSees,
-      readUptoEventIdRef,
+      readRoomOnNextFrame,
       stillReading,
     ]
   );

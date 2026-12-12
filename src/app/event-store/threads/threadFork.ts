@@ -88,7 +88,7 @@ export const isThreadHistoryEvent = (event: MatrixEvent, threadId: string): bool
   return relation?.rel_type === RelationType.Thread && relation.event_id === threadId;
 };
 
-/** The thread's own events in thread order up to and including `eventId`; undefined when it is not among them. */
+/** Cut at the wire event, as the server does when reading the fork history. */
 export const cutThreadAtForkPoint = (
   threadId: string,
   events: MatrixEvent[],
@@ -97,18 +97,19 @@ export const cutThreadAtForkPoint = (
   const own = events.filter((event) => eventBelongsToThread(event, threadId));
   own.sort(compareThreadRenderOrder);
   const index = own.findIndex((event) => event.getId() === eventId);
-  return index === -1 ? undefined : own.slice(0, index + 1);
+  if (index === -1) return undefined;
+  return own.slice(0, index + 1);
 };
 
 /**
- * The fork point of "fork from here" on a thread's row: its owning thread and ID. A row without a
- * thread relation is a thread's root, also a root copied from the cache, which has no thread object
- * to say so. Undefined for a local echo and for anything a thread's readers do not count as a
- * message: an edit, a redacted message, another event type.
+ * The fork point of "fork from here" on a thread's row: its owning thread and last displayed
+ * thread member. A row without a thread relation is the root, including a cached root with no
+ * thread object yet. Edits, redactions, non-messages and local echoes cannot start forks.
  */
 export const forkTargetFor = (
   event: MatrixEvent,
-  currentRoomId?: string
+  currentRoomId?: string,
+  displayedMembers?: readonly MatrixEvent[]
 ): ThreadForkRef | undefined => {
   const eventId = event.getId();
   if (!isConfirmedMatrixEventId(eventId) || event.getType() !== 'm.room.message') return undefined;
@@ -116,7 +117,14 @@ export const forkTargetFor = (
   const eventRoomId = event.getRoomId?.();
   const roomId =
     eventRoomId && isRoomId(eventRoomId) && eventRoomId !== currentRoomId ? eventRoomId : undefined;
-  return { ...(roomId ? { roomId } : {}), threadId: ownThreadId(event) ?? eventId, eventId };
+  const threadId = ownThreadId(event) ?? eventId;
+  let cutoff = event;
+  for (const member of displayedMembers ?? []) {
+    if (isThreadHistoryEvent(member, threadId) && compareThreadRenderOrder(member, cutoff) > 0) {
+      cutoff = member;
+    }
+  }
+  return { ...(roomId ? { roomId } : {}), threadId, eventId: cutoff.getId()! };
 };
 
 /**
