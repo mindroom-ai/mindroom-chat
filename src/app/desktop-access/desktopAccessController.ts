@@ -51,6 +51,7 @@ export type PairAgentParams = {
   agentName: string;
   mode: DesktopAccessMode;
   limits?: DesktopAccessLimits;
+  sharedDisclosed?: true;
 };
 
 /** Where the helper signs in and what it claims: an eligible setup offer, or a relayed invite. */
@@ -356,13 +357,17 @@ export const completeHelperPairing = async (
  */
 export const pairAgentOnThisMac = async (
   mx: MatrixClient,
-  { agentUserId, agentName, mode, limits }: PairAgentParams,
+  { agentUserId, agentName, mode, limits, sharedDisclosed }: PairAgentParams,
   runUia: UiaRunner,
   onStep?: (step: DesktopPairingStep) => void,
   signal?: AbortSignal
 ): Promise<DesktopAccessSnapshot> => {
   const accountKey = requireDesktopAccountKey(mx);
-  const ownership = await requireOwnedAgent(mx, agentUserId, { forceRefresh: true, signal });
+  const ownership = await requireOwnedAgent(mx, agentUserId, {
+    forceRefresh: true,
+    signal,
+    sharedDisclosed: sharedDisclosed === true,
+  });
   signal?.throwIfAborted();
   await beginHelperSetup(accountKey);
   onStep?.('requesting_offer');

@@ -133,6 +133,9 @@ import { incomingPairInviteAtom } from './macPairInvite';
 import * as css from './desktopAccess.css';
 
 const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
+const SHARED_VIEWER = '@alice:mindroom.chat';
+const SHARED_DISCLOSURE =
+  'An external operator runs this shared agent. Allow access only if you trust the operator.';
 
 type SnapshotOverrides = {
   userId?: string;
@@ -405,6 +408,7 @@ describe('DesktopAccessModal', () => {
     const id = screen.getByTestId('desktop-access-agent-id');
     expect(id.textContent).toBe('@mindroom_code:example.org');
     expect(id.getAttribute('dir')).toBe('ltr');
+    expect(screen.queryByText(SHARED_DISCLOSURE)).toBeNull();
     expect(
       screen.getByText(
         'Code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
@@ -415,6 +419,94 @@ describe('DesktopAccessModal', () => {
     expect(screen.getByRole('button', { name: 'Choose limits...' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
   });
+
+  it('offers only the shared agent in a mixed room and discloses its operator before approval', async () => {
+    makeDesktopAccessMock(makeSnapshot({ userId: SHARED_VIEWER }));
+    const sharedId = '@mindroom_lark:mindroom.chat';
+    listing = () => Response.json({ connections: [], desktop_pairing_grants: [sharedId] });
+    mocks.mx = makeRoomClient(
+      [
+        { userId: sharedId, name: 'Shared Lark' },
+        { userId: '@mindroom_lark_helper:mindroom.chat', name: 'Other Lark' },
+      ],
+      { viewerUserId: SHARED_VIEWER }
+    );
+    const store = createStore();
+    store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    await screen.findByRole('button', { name: 'Allow Full Access' });
+    expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(sharedId);
+    expect(screen.queryByText(/Other Lark/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+    expect(await screen.findByRole('button', { name: 'Allow with limits' })).toBeTruthy();
+    expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(sharedId);
+    expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
+    mocks.pairAgentOnThisMac.mockResolvedValueOnce(makeSnapshot({ userId: SHARED_VIEWER }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
+    await waitFor(() =>
+      expect(mocks.pairAgentOnThisMac).toHaveBeenCalledExactlyOnceWith(
+        mocks.mx,
+        expect.objectContaining({
+          agentUserId: sharedId,
+          agentName: 'lark',
+          sharedDisclosed: true,
+        }),
+        expect.any(Function),
+        expect.any(Function),
+        expect.any(AbortSignal)
+      )
+    );
+  });
+
+  it.each(['provisioning disappeared', 'stored name differs', 'share became exempt'])(
+    'blocks shared permission edits when %s',
+    async (reason) => {
+      const userId = '@mindroom_lark:mindroom.chat';
+      const controller = {
+        controller_key: 'ctrl:lark',
+        pairing_id: 'pair-lark',
+        user_id: userId,
+        device_id: 'DEV1',
+        ed25519: 'KEY1',
+        allowed_requester_ids: [SHARED_VIEWER],
+        allowed_agent_names: [reason === 'stored name differs' ? 'other' : 'lark'],
+      };
+      const access = makeDesktopAccessMock(
+        makeSnapshot({ controllers: [controller], userId: SHARED_VIEWER })
+      );
+      listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
+      mocks.mx = makeRoomClient([{ userId, name: 'Lark' }], { viewerUserId: SHARED_VIEWER });
+      const store = createStore();
+      store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+      renderWithStore(<DesktopAccessModalRenderer />, store);
+      expect(await screen.findByText(SHARED_DISCLOSURE)).toBeTruthy();
+      const upgrade = screen.getByRole('button', { name: 'Switch to Full Access' });
+      if (reason === 'provisioning disappeared') {
+        listing = () => new Response(null, { status: 405 });
+      } else if (reason === 'share became exempt') {
+        provision.mockImplementation(async (url) =>
+          String(url).endsWith('/check-agents')
+            ? Response.json({ owned_usernames: ['mindroom_lark'] })
+            : Response.json({ connections: [{ namespace: '' }] })
+        );
+      }
+
+      fireEvent.click(upgrade);
+      if (reason === 'provisioning disappeared') {
+        expect(await screen.findByText('Could not verify agent ownership.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Switch to Full Access' })).toBeNull();
+      } else {
+        expect((await screen.findByRole('alert')).textContent).toMatch(
+          reason === 'stored name differs' ? /verified agent name/ : /does not belong/
+        );
+      }
+      expect(access.updateLimits).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    }
+  );
 
   it('shows the multi-agent picker first for multi-agent rooms and advances on click', async () => {
     makeDesktopAccessMock(
@@ -1125,10 +1217,40 @@ describe('DesktopAccessModal', () => {
     }
   );
 
-  it('in browser mode with a registered Mac sends relay and shows the 6-digit SAS code', async () => {
+  it('relays a shared agent with disclosure and 6-digit SAS, then refreshes its roster', async () => {
     mocks.bridge = undefined;
-    mocks.macDevices = [{ device_id: 'MAC1', label: "Bas's MacBook Pro", updated_at: 1000 }];
-    mocks.mx = makeRoomClient([{ userId: '@mindroom_code:example.org', name: 'Code' }]);
+    mocks.macDevices = [{ device_id: 'MAC1', label: 'Studio Mac', updated_at: 1000 }];
+    const userId = '@mindroom_code:mindroom.chat';
+    listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
+    mocks.mx = makeRoomClient([{ userId, name: 'Code' }], { viewerUserId: SHARED_VIEWER });
+
+    const travel = {
+      device_id: 'TRAVEL_HELPER',
+      device_user_id: SHARED_VIEWER,
+      pairing_ref: 'travel-pairing',
+      paired_at_ms: 1,
+      updated_at_ms: 1,
+      label: 'Travel Mac',
+      hostname: null,
+      platform: 'darwin',
+    } satisfies DesktopPairedComputer;
+    const reply = {
+      v: 1,
+      nonce: 'roster-nonce',
+      agent_name: 'code',
+      ok: true,
+      error: null,
+      multi_computer: true,
+    } as const;
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce({ ...reply, computers: [travel] })
+      .mockResolvedValueOnce({
+        ...reply,
+        computers: [
+          travel,
+          { ...travel, device_id: 'HELPER1', pairing_ref: 'studio-pairing', label: 'Studio Mac' },
+        ],
+      });
 
     let finishRelay!: () => void;
     mocks.relayPairToMac.mockImplementation(
@@ -1137,7 +1259,7 @@ describe('DesktopAccessModal', () => {
         await new Promise<void>((resolve) => {
           finishRelay = resolve;
         });
-        return { deviceId: 'HELPER1', deviceEd25519: 'ED1', multiComputer: false };
+        return { deviceId: 'HELPER1', deviceEd25519: 'ED1', multiComputer: true };
       }
     );
 
@@ -1145,22 +1267,40 @@ describe('DesktopAccessModal', () => {
     store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
     renderWithStore(<DesktopAccessModalRenderer />, store);
 
-    const sendBtn = await screen.findByRole('button', { name: "Send to Bas's MacBook Pro" });
+    const sendBtn = await screen.findByRole('button', { name: 'Send to Studio Mac' });
+    expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
+    const roster = within(await screen.findByRole('region', { name: 'Paired computers' }));
+    expect(roster.getByText('Travel Mac')).toBeTruthy();
+    expect(mocks.listAgentPairedComputers).toHaveBeenCalledExactlyOnceWith(
+      mocks.mx,
+      userId,
+      'code',
+      expect.any(AbortSignal),
+      expect.any(Number)
+    );
     fireEvent.click(sendBtn);
+    expect(mocks.relayPairToMac).toHaveBeenCalledExactlyOnceWith(
+      mocks.mx,
+      mocks.macDevices[0],
+      userId,
+      'code',
+      expect.any(Function),
+      expect.any(AbortSignal),
+      true
+    );
 
     expect(await screen.findByText('482913')).toBeTruthy();
-    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
-      '@mindroom_code:example.org'
-    );
-    expect(
-      screen.getByText("Confirm this code on Bas's MacBook Pro to approve access.")
-    ).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(userId);
+    expect(screen.getByText('Confirm this code on Studio Mac to approve access.')).toBeTruthy();
 
     await act(async () => {
       finishRelay();
     });
 
-    expect(await screen.findByText("Code is now paired with Bas's MacBook Pro.")).toBeTruthy();
+    expect(await screen.findByText('Code is now paired with Studio Mac.')).toBeTruthy();
+    expect(await roster.findByText('Studio Mac')).toBeTruthy();
+    expect(roster.getByText('Travel Mac')).toBeTruthy();
+    expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
   });
 
   it('in browser mode with no registered Mac renders Download MindRoom Chat for Mac and Homebrew command', async () => {
@@ -2025,13 +2165,15 @@ describe('DesktopAccessModal ownership', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it.each(['revoked', 'outage', 'unavailable helper'])(
+  it.each(['revoked', 'shared grant removed', 'outage', 'unavailable helper'])(
     'preserves Disconnect but blocks changes after %s',
     async (problem) => {
+      const shared = problem === 'shared grant removed';
+      const userId = shared ? '@mindroom_code:mindroom.chat' : agentUserId;
       const controller = {
         controller_key: 'ctrl:code',
         pairing_id: problem === 'outage' ? null : 'pair-code',
-        user_id: agentUserId,
+        user_id: userId,
         device_id: 'DEV1',
         ed25519: 'KEY1',
         allowed_requester_ids: [viewerUserId],
@@ -2041,10 +2183,16 @@ describe('DesktopAccessModal ownership', () => {
       const access = makeDesktopAccessMock(snapshot);
       mocks.disconnectAgentFromThisMac.mockResolvedValueOnce('disconnected');
       listing = () =>
-        Response.json({ connections: [{ namespace: 'ab12cd34', client_name: 'Studio Mac' }] });
-      open();
-      expect(await screen.findByText('Local MindRoom: Studio Mac')).toBeTruthy();
-      expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(agentUserId);
+        Response.json(
+          shared
+            ? { connections: [], desktop_pairing_grants: [userId] }
+            : { connections: [{ namespace: 'ab12cd34', client_name: 'Studio Mac' }] }
+        );
+      open([{ userId, name: 'Code' }]);
+      expect(
+        await screen.findByText(shared ? SHARED_DISCLOSURE : 'Local MindRoom: Studio Mac')
+      ).toBeTruthy();
+      expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(userId);
       const fullAccessAction =
         problem === 'outage' ? 'Reconnect for Full Access' : 'Switch to Full Access';
       expect(screen.getByRole('button', { name: fullAccessAction })).toBeTruthy();
@@ -2062,7 +2210,9 @@ describe('DesktopAccessModal ownership', () => {
         listing = () =>
           problem === 'outage'
             ? new Response(null, { status: 503 })
-            : Response.json({ connections: [{ namespace: 'ab12cd34', revoked_at: '2026-11-01' }] });
+            : Response.json({
+                connections: shared ? [] : [{ namespace: 'ab12cd34', revoked_at: '2026-11-01' }],
+              });
         act(() => notifyLocalMindroomConnectionsChanged(viewerUserId));
       }
       expect(await screen.findByText(warning)).toBeTruthy();
@@ -2089,7 +2239,7 @@ describe('DesktopAccessModal ownership', () => {
         expect(mocks.disconnectAgentFromThisMac).toHaveBeenCalledWith(
           mocks.mx,
           controller.controller_key,
-          agentUserId,
+          userId,
           'code',
           undefined
         )
@@ -2131,6 +2281,47 @@ describe('IncomingPairInviteModal', () => {
     expect(screen.getByText('Device: AGENTDEV')).toBeTruthy();
     expect(screen.getByText('Local MindRoom: Studio Mac')).toBeTruthy();
   };
+
+  it('discloses the verified shared agent and its operator before Mac approval', async () => {
+    makeDesktopAccessMock(makeSnapshot({ userId: SHARED_VIEWER }));
+    mocks.mx = makeRoomClient([], { viewerUserId: SHARED_VIEWER });
+    const store = createStore();
+    const incoming = {
+      ...sampleIncoming,
+      installName: undefined,
+      shared: true,
+      invite: {
+        ...sampleIncoming.invite,
+        v: 3 as const,
+        user_id: SHARED_VIEWER,
+        agent_user_id: '@mindroom_code:mindroom.chat',
+        controller: {
+          ...sampleIncoming.invite.controller,
+          user_id: '@mindroom_code:mindroom.chat',
+        },
+      },
+    };
+    store.set(incomingPairInviteAtom, incoming);
+    renderWithStore(<IncomingPairInviteModal />, store);
+
+    const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
+    expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
+      incoming.invite.agent_user_id
+    );
+    expect(mocks.approveIncomingPairInvite).not.toHaveBeenCalled();
+    mocks.approveIncomingPairInvite.mockResolvedValueOnce(makeSnapshot({ userId: SHARED_VIEWER }));
+    fireEvent.click(allow);
+    await waitFor(() =>
+      expect(mocks.approveIncomingPairInvite).toHaveBeenCalledWith(
+        mocks.mx,
+        incoming,
+        expect.any(Function),
+        'full',
+        undefined
+      )
+    );
+  });
 
   it('does not show an invite for the same Matrix ID at another homeserver', () => {
     const access = makeDesktopAccessMock(makeSnapshot());
@@ -2292,12 +2483,19 @@ describe('paired computers in the Desktop Access modal', () => {
     multi_computer: true,
     computers,
   });
-  const open = (resumeControllerKey?: string) => {
-    mocks.mx = makeRoomClient([{ userId: agent.userId, name: agent.displayName }]);
+  const sharedAgent = { ...agent, userId: '@mindroom_code:mindroom.chat' };
+  const open = (resumeControllerKey?: string, shared = false) => {
+    const target = shared ? sharedAgent : agent;
+    if (shared) {
+      listing = () => Response.json({ connections: [], desktop_pairing_grants: [target.userId] });
+    }
+    mocks.mx = makeRoomClient([{ userId: target.userId, name: target.displayName }], {
+      viewerUserId: shared ? SHARED_VIEWER : undefined,
+    });
     const store = createStore();
     store.set(desktopAccessModalAtom, {
-      agentUserId: agent.userId,
-      agentName: agent.agentName,
+      agentUserId: target.userId,
+      agentName: target.agentName,
       resumeControllerKey,
     });
     renderWithStore(<DesktopAccessModalRenderer />, store);
@@ -2695,9 +2893,10 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(within(await findRoster()).getByText('This Mac')).toBeTruthy();
   });
 
-  it.each([
+  const repairCases = [
     {
       mode: 'restricted',
+      shared: false,
       others: [],
       otherLocalControllers: [],
       newController: controller,
@@ -2707,6 +2906,7 @@ describe('paired computers in the Desktop Access modal', () => {
     },
     {
       mode: 'full',
+      shared: false,
       others: [travel],
       otherLocalControllers: [
         {
@@ -2727,21 +2927,35 @@ describe('paired computers in the Desktop Access modal', () => {
       warning:
         'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry so you can reconnect.',
     },
-  ] as const)(
-    'removes the stale controller on Pair this Mac again before fresh $mode consent',
-    async ({ mode, others, otherLocalControllers, newController, resume, warning }) => {
+  ] as const;
+  it.each([...repairCases, { ...repairCases[1], shared: true }])(
+    'removes the stale controller on Pair this Mac again before fresh $mode consent (shared: $shared)',
+    async ({ mode, others, otherLocalControllers, newController, resume, shared, warning }) => {
+      const viewerUserId = shared ? SHARED_VIEWER : '@alice:example.org';
+      const agentUserId = shared ? sharedAgent.userId : agent.userId;
+      const accountKey = desktopAccountKey('https://matrix.example.org', viewerUserId);
+      const scopeController = (entry: DesktopAccessControllerConfig) => ({
+        ...entry,
+        allowed_requester_ids: [viewerUserId],
+      });
+      const staleController = scopeController({ ...controller, user_id: agentUserId });
+      const replacement = scopeController({ ...newController, user_id: agentUserId });
+      const unrelated = otherLocalControllers.map(scopeController);
+      const localComputer = { ...local, device_user_id: viewerUserId };
       const sharedSettings = {
         fileRoots: ['/Users/alice/Projects'],
         browserConfigured: true,
       };
       const stale = makeSnapshot({
         ...sharedSettings,
-        controllers: [controller, ...otherLocalControllers],
+        userId: viewerUserId,
+        controllers: [staleController, ...unrelated],
         consent: { [controller.controller_key]: { mode: 'full', grantedAt: 1 } },
       });
       const afterRemoval = makeSnapshot({
-        controllers: [...otherLocalControllers],
-        ...(otherLocalControllers.length > 0
+        userId: viewerUserId,
+        controllers: unrelated,
+        ...(unrelated.length > 0
           ? sharedSettings
           : {
               enabled: false,
@@ -2773,7 +2987,8 @@ describe('paired computers in the Desktop Access modal', () => {
         ...(mode === 'full'
           ? sharedSettings
           : { shellEnabled: false, browserConfigured: false, bridgeState: 'observe_only' }),
-        controllers: [newController, ...otherLocalControllers],
+        userId: viewerUserId,
+        controllers: [replacement, ...unrelated],
       });
       const { pairAgentOnThisMac } = await vi.importActual<
         typeof import('./desktopAccessController')
@@ -2786,13 +3001,13 @@ describe('paired computers in the Desktop Access modal', () => {
           agent_name: 'code',
           eligible: true,
           homeserver: 'https://matrix.example.org',
-          user_id: '@alice:example.org',
+          user_id: viewerUserId,
           code: 'pair-token',
           cloudflare_access: false,
           multi_computer: true,
           error: null,
         },
-        controller: newController,
+        controller: replacement,
       });
       mocks.confirmAgentPairing.mockResolvedValueOnce({
         v: 1,
@@ -2804,8 +3019,8 @@ describe('paired computers in the Desktop Access modal', () => {
       vi.mocked(access.pair).mockResolvedValueOnce({
         ok: true,
         value: {
-          controllerKey: newController.controller_key,
-          deviceId: local.device_id,
+          controllerKey: replacement.controller_key,
+          deviceId: localComputer.device_id,
           deviceEd25519: 'helper-key',
           verification: 'verification',
           confirmationCommand: 'confirmation',
@@ -2823,21 +3038,22 @@ describe('paired computers in the Desktop Access modal', () => {
       mocks.disconnectAgentComputer.mockResolvedValueOnce({ ok: true });
       mocks.listAgentPairedComputers
         .mockResolvedValueOnce(roster(...others))
-        .mockResolvedValueOnce(roster(...others, local))
+        .mockResolvedValueOnce(roster(...others, localComputer))
         .mockResolvedValueOnce(roster(...others));
-      open(resume ? controller.controller_key : undefined);
+      open(resume ? staleController.controller_key : undefined, shared);
 
       const missingWarning = await screen.findByText(
         /^This Mac is no longer paired with this agent/
       );
       expect(missingWarning.textContent).toBe(warning);
+      if (shared) expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
       const pairAgain = screen.getByRole('button', { name: 'Pair this Mac again' });
       const disconnect = screen.getByRole('button', { name: 'Disconnect' });
       expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();
       fireEvent.click(pairAgain);
       expect(access.removeController).toHaveBeenCalledExactlyOnceWith(
-        controller.controller_key,
-        ACCOUNT_KEY
+        staleController.controller_key,
+        accountKey
       );
       expect(pairAgain).toHaveProperty('disabled', true);
       expect(pairAgain.querySelector('svg')).toBeTruthy();
@@ -2848,6 +3064,7 @@ describe('paired computers in the Desktop Access modal', () => {
 
       act(() => finishRemoval());
       const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
+      if (shared) expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
       const limits = screen.getByRole('button', { name: 'Choose limits...' });
       if (others.length) expect(within(await findRoster()).getByText('Travel Mac')).toBeTruthy();
       expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
@@ -2862,20 +3079,20 @@ describe('paired computers in the Desktop Access modal', () => {
       expect(access.pair).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           controller: {
-            userId: agent.userId,
-            deviceId: newController.device_id,
-            ed25519: newController.ed25519,
+            userId: agentUserId,
+            deviceId: replacement.device_id,
+            ed25519: replacement.ed25519,
           },
         }),
-        ACCOUNT_KEY
+        accountKey
       );
       expect(access.finishSetup).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
-          controllerKey: newController.controller_key,
+          controllerKey: replacement.controller_key,
           mode,
           ...(mode === 'restricted' ? { fileRoots: [], shellEnabled: false } : {}),
         }),
-        ACCOUNT_KEY
+        accountKey
       );
       expect(access.updateLimits).not.toHaveBeenCalled();
       expect(mocks.disconnectAgentFromThisMac).not.toHaveBeenCalled();
@@ -2883,8 +3100,8 @@ describe('paired computers in the Desktop Access modal', () => {
       fireEvent.click(within(await findRoster()).getByRole('button', { name: 'Disconnect' }));
       await waitFor(() => expect(screen.queryByText('This Mac')).toBeNull());
       expect(vi.mocked(access.removeController).mock.calls).toEqual([
-        [controller.controller_key, ACCOUNT_KEY],
-        [newController.controller_key, ACCOUNT_KEY],
+        [staleController.controller_key, accountKey],
+        [replacement.controller_key, accountKey],
       ]);
       expect(screen.getByRole('button', { name: 'Allow Full Access' })).toHaveProperty(
         'disabled',

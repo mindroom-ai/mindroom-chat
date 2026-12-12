@@ -113,9 +113,14 @@ export const relayPairToMac = async (
   agentUserId: string,
   agentName: string,
   onState?: (state: RelayPairState) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requireShared?: true
 ): Promise<{ deviceId: string; deviceEd25519: string; multiComputer: boolean }> => {
-  const ownership = await requireOwnedAgent(mx, agentUserId, { forceRefresh: true, signal });
+  const ownership = await requireOwnedAgent(mx, agentUserId, {
+    forceRefresh: true,
+    signal,
+    sharedDisclosed: requireShared,
+  });
   const { userId, deviceId: ownDeviceId, name } = await thisDevice(mx);
   const mac: OlmTarget = { userId, deviceId: targetMacDevice.device_id };
   onState?.({ phase: 'requesting_offer' });
@@ -132,8 +137,13 @@ export const relayPairToMac = async (
   const nonce = createPairingNonce();
   const sasCode = await derivePairInviteSas(nonce, offer.code, ownDeviceId);
   const invite: DesktopPairInvite = {
-    // Hosted names and partial browser policies require independent ownership checks on the Mac.
-    v: ownership.source === 'hosted' || ownership.unverifiedCrossOriginBrowser ? 2 : 1,
+    // Older Macs must ignore shares, not approve them as exempt agents without a warning.
+    v:
+      ownership.source === 'shared'
+        ? 3
+        : ownership.source === 'hosted' || ownership.unverifiedCrossOriginBrowser
+          ? 2
+          : 1,
     nonce,
     agent_name: offer.agent_name,
     agent_user_id: agentUserId,

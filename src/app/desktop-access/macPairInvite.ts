@@ -52,8 +52,17 @@ const isInviteAgentValid = (invite: DesktopPairInvite, viewerUserId: string): bo
   (!isLocalOnlyDesktopAccount(viewerUserId) ||
     isValidAgentNameForUserId(invite.agent_name, invite.agent_user_id, UNVERIFIED_AGENT_NAME));
 
-const verifyInviteOwnership = async (mx: MatrixClient, invite: DesktopPairInvite) => {
-  const ownership = await requireOwnedAgent(mx, invite.agent_user_id, { forceRefresh: true });
+const verifyInviteOwnership = async (
+  mx: MatrixClient,
+  invite: DesktopPairInvite,
+  sharedDisclosed: boolean | undefined = invite.v === 3 ? true : undefined
+) => {
+  if (invite.v === 3 && sharedDisclosed === false)
+    throw new Error('The shared agent was not disclosed.');
+  const ownership = await requireOwnedAgent(mx, invite.agent_user_id, {
+    forceRefresh: true,
+    sharedDisclosed,
+  });
   if (
     !isValidAgentNameForUserId(
       invite.agent_name,
@@ -62,7 +71,7 @@ const verifyInviteOwnership = async (mx: MatrixClient, invite: DesktopPairInvite
     )
   )
     throw new Error(
-      ownership.source === 'hosted'
+      ownership.agentName !== undefined
         ? 'The pairing invite name does not match the verified agent name.'
         : 'The pairing invite name does not match the agent’s Matrix ID.'
     );
@@ -128,7 +137,7 @@ export const approveIncomingPairInvite = async (
       const userId = mx.getUserId();
       if (!userId || !isInviteAgentValid(invite, userId))
         throw new Error('The pairing invite does not identify a valid agent.');
-      await verifyInviteOwnership(mx, invite);
+      await verifyInviteOwnership(mx, invite, incoming.shared === true);
       await beginHelperSetup(accountKey);
       return pairHelperWithController(mx, invite, runUia, accountKey);
     })().catch(async (error: unknown) => {
@@ -209,9 +218,9 @@ export function DesktopMacRelayFeature(): null {
       const { device_id: senderDeviceId, ed25519: senderEd25519 } = sender;
       const incoming = { invite, senderDeviceId, senderEd25519, receivedAt: Date.now() };
       try {
-        const { installName } = await verifyInviteOwnership(mx, invite);
+        const { installName, source } = await verifyInviteOwnership(mx, invite);
         if (!mounted) return;
-        setInvite({ ...incoming, installName });
+        setInvite({ ...incoming, installName, shared: source === 'shared' });
       } catch (error) {
         if (mounted) await answerFailure(mx, incoming, error);
         return;

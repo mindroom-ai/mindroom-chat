@@ -85,7 +85,7 @@ export type DesktopComputersResult = DesktopAgentRequest &
 export type MacDeviceEntry = { device_id: string; label: string; updated_at: number };
 export type MacDevicesAccountData = { v: 1; devices: MacDeviceEntry[] };
 export type DesktopPairInvite = Omit<DesktopAgentRequest, 'v'> & {
-  v: 1 | 2;
+  v: 1 | 2 | 3;
   agent_user_id: string;
   controller: PinnedDevice;
   homeserver: string;
@@ -365,7 +365,7 @@ export const parseMacDevicesAccountData = (raw: unknown): MacDevicesAccountData 
 };
 
 export const parseDesktopPairInvite = (raw: unknown): DesktopPairInvite | null => {
-  if (!isRecord(raw) || (raw.v !== 1 && raw.v !== 2)) return null;
+  if (!isRecord(raw) || (raw.v !== 1 && raw.v !== 2 && raw.v !== 3)) return null;
   const nonce = readNonce(raw);
   const cloudflare = cloudflareOf(raw);
   const controller = strings(raw.controller, { user_id: 512, device_id: 256, ed25519: 256 });

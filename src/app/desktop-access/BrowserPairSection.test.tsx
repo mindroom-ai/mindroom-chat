@@ -114,11 +114,17 @@ it('shows a roster mutation error even after a relay failed', async () => {
   expect(screen.getByText('Rename failed').getAttribute('role')).toBe('alert');
 });
 
-it('preselects the next unused Chat session after consecutive successful relays', async () => {
+it('requires shared eligibility for each relay and preselects the next unused Chat session', async () => {
   for (const deviceId of ['HELPER_STUDIO', 'HELPER_TRAVEL', 'HELPER_SPARE']) {
     mocks.relay.mockResolvedValueOnce({ deviceId, deviceEd25519: 'key', multiComputer: true });
   }
-  const props = { mx, agent, onClose: vi.fn(), onRelayTargetChange: vi.fn() };
+  const props = {
+    mx,
+    agent,
+    requireShared: true as const,
+    onClose: vi.fn(),
+    onRelayTargetChange: vi.fn(),
+  };
   const { rerender } = render(<BrowserPairSection {...props} />);
 
   fireEvent.click(screen.getByRole('button', { name: 'Send to Studio Mac' }));
@@ -138,10 +144,14 @@ it('preselects the next unused Chat session after consecutive successful relays'
   expect(screen.getByRole('radio', { name: 'Spare Mac', checked: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Send to Spare Mac' }));
   await screen.findByText('Code is now paired with Spare Mac.');
-  expect(mocks.relay.mock.calls.slice(-3).map(([, mac]) => mac.device_id)).toEqual([
-    'CHAT_STUDIO',
-    'CHAT_TRAVEL',
-    'CHAT_SPARE',
+  expect(
+    mocks.relay.mock.calls
+      .slice(-3)
+      .map(([, mac, , , , , requireShared]) => [mac.device_id, requireShared])
+  ).toEqual([
+    ['CHAT_STUDIO', true],
+    ['CHAT_TRAVEL', true],
+    ['CHAT_SPARE', true],
   ]);
   expect(screen.queryByRole('button', { name: 'Pair another Mac' })).toBeNull();
 });

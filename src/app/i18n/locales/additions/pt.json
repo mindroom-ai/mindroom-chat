@@ -253,7 +253,14 @@
     "textViewer": {
       "close": "Fechar"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Documento HTML"
+    },
+    "htmlViewer": {
+      "reload": "Recarregar",
+      "escaped": "A prévia de HTML tentou sair do ambiente isolado e foi interrompida."
+    },
+    "attachmentViewer": {
       "viewMode": "Modo de visualização",
       "rendered": "Formatado",
       "raw": "Texto original",
@@ -1261,6 +1268,7 @@
         "statusRuntimeMissing": "Runtime ausente"
       },
       "consent": {
+        "sharedDisclosure": "Um operador externo gerencia este agente compartilhado. Permita o acesso somente se você confiar nesse operador.",
         "fullDisclosure": "{{agent}} pode ver o seu ecrã, controlar qualquer app e executar comandos shell como o seu utilizador macOS sem perguntar, incluindo após reiniciar. Pare a qualquer momento pela barra de menus.",
         "reconnectDescription": "Esta ligação foi configurada com uma versão anterior do MindRoom. Volte a ligar {{agent}} uma vez para reativar o acesso total persistente.",
         "reconnectHeading": "É necessário voltar a ligar para ativar o acesso total",

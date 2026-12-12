@@ -253,7 +253,14 @@
     "textViewer": {
       "close": "Fermer"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Document HTML"
+    },
+    "htmlViewer": {
+      "reload": "Recharger",
+      "escaped": "L’aperçu HTML a tenté de quitter son bac à sable et a été arrêté."
+    },
+    "attachmentViewer": {
       "viewMode": "Mode d’affichage",
       "rendered": "Mis en forme",
       "raw": "Brut",
@@ -1261,6 +1268,7 @@
         "statusRuntimeMissing": "Environnement manquant"
       },
       "consent": {
+        "sharedDisclosure": "Un opérateur externe gère cet agent partagé. N’autorisez l’accès que si vous faites confiance à cet opérateur.",
         "fullDisclosure": "{{agent}} peut voir votre écran, contrôler chaque application et exécuter des commandes shell en tant que votre utilisateur macOS sans demander, y compris après redémarrage. Arrêtez à tout moment depuis la barre des menus.",
         "reconnectDescription": "Cette connexion a été configurée avec une ancienne version de MindRoom. Reconnectez {{agent}} une fois pour réactiver l’accès complet persistant.",
         "reconnectHeading": "Reconnexion requise pour l’accès complet",

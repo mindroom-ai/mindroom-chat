@@ -110,6 +110,7 @@ export function DesktopAccessModalContent({
         (verifyingLimits ? selectedAgent : undefined))
       : defaultAgent);
   const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
+  const shared = ownedAgent?.source === 'shared';
   const pairedController = activeAgent
     ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeKey)
     : undefined;
@@ -191,6 +192,7 @@ export function DesktopAccessModalContent({
           agentUserId: activeAgent.userId,
           agentName: activeAgent.agentName,
           mode,
+          ...(shared ? { sharedDisclosed: true } : {}),
           ...(limits ? { limits } : {}),
         },
         runUia,
@@ -232,10 +234,12 @@ export function DesktopAccessModalContent({
   const updateLimits = (mode: 'full' | 'restricted', limits?: ChooseLimitsResult['limits']) => {
     if (!accountKey || !activeAgent || !ownedAgent || !pairedController || unavailable) return;
     void runMutation('update', async () => {
-      await requireOwnedPairedController(mx, snapshot, pairedController).catch((cause: unknown) => {
-        ownership.retry();
-        throw cause;
-      });
+      await requireOwnedPairedController(mx, snapshot, pairedController, shared).catch(
+        (cause: unknown) => {
+          ownership.retry();
+          throw cause;
+        }
+      );
       unwrapDesktopResult(
         await updateDesktopAccessLimits(
           {
@@ -395,6 +399,7 @@ export function DesktopAccessModalContent({
           key={activeAgent.userId}
           mx={mx}
           agent={activeAgent}
+          requireShared={shared || undefined}
           roster={roster}
           rosterBusy={busy}
           rosterError={error}
@@ -503,6 +508,7 @@ export function DesktopAccessModalContent({
         title={title}
         agentUserId={activeAgent?.userId}
         installName={ownedAgent ? ownedAgent.installName : undefined}
+        shared={shared}
         onClose={handleClose}
       />
       {renderContent()}

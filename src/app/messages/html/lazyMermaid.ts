@@ -1,5 +1,6 @@
 import { color } from 'folds';
 import { isDesktopApp } from '../../lib/nativeShell';
+import { WEBRTC_LOCKDOWN_SCRIPT } from '../canvas/canvasDocument';
 import { CANVAS_FRAME_READY, CANVAS_FRAME_SRC } from '../canvas/canvasFrame';
 import { canvasLibraryDirectory } from '../canvas/canvasLibraries';
 
@@ -119,9 +120,7 @@ export const buildMermaidSandboxDocument = (scriptUrl: string): string => {
   const safeUrl = escapeAttr(scriptUrl);
   const secureJson = JSON.stringify(SECURE_CONFIG_KEYS);
   const runner = `(() => {
-    ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate'].forEach((k) => {
-      try { Object.defineProperty(window, k, { value: undefined, configurable: false }); } catch {}
-    });
+    ${WEBRTC_LOCKDOWN_SCRIPT}
     const SECURE = ${secureJson};
     let port = null;
     let counter = 0;

@@ -16,6 +16,7 @@ import * as css from './desktopAccess.css';
 type BrowserPairSectionProps = {
   mx: MatrixClient;
   agent: RoomMindroomAgent;
+  requireShared?: true;
   roster?: PairedComputersSectionProps;
   rosterBusy?: boolean;
   rosterError?: string | null;
@@ -31,6 +32,7 @@ type BrowserPairState =
 export function BrowserPairSection({
   mx,
   agent,
+  requireShared,
   roster,
   rosterBusy,
   rosterError,
@@ -96,7 +98,8 @@ export function BrowserPairSection({
         agent.userId,
         agent.agentName,
         setRelayState,
-        controller.signal
+        controller.signal,
+        requireShared
       );
       if (controller.signal.aborted) return;
       setPairedMacs((current) => new Map(current).set(selectedMac.device_id, deviceId));
