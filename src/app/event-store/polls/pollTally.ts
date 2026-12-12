@@ -1,5 +1,4 @@
 import {
-  EventType,
   M_POLL_END,
   M_POLL_RESPONSE,
   RelationType,
@@ -63,7 +62,7 @@ export const derivePollResults = ({
       undecryptable.add(event.getId());
       continue;
     }
-    if (event.isEncrypted() && event.getType() === EventType.RoomMessageEncrypted) continue;
+    if (event.isEncrypted() && event.getType() === 'm.room.encrypted') continue;
     decrypted.add(event.getId());
     const sender = event.getSender();
     if (!sender) continue;

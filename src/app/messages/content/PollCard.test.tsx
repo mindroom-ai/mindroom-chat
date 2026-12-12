@@ -4,40 +4,44 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import type { ParsedPollStart } from '../../event-store/polls/pollTypes';
 import { PollCard } from './PollCard';
 
-const fixtures = vi.hoisted(() => ({
-  parsed: {
+const fixtures = vi.hoisted(() => {
+  const parsed: ParsedPollStart = {
     question: 'Which environment?',
     answers: [
       { id: 'a', text: 'Staging' },
       { id: 'b', text: 'Production' },
     ],
-    kind: 'undisclosed' as 'disclosed' | 'undisclosed',
+    kind: 'undisclosed',
     maxSelections: 1,
-  },
-  state: {
-    results: {
-      isEnded: false as boolean,
-      hasResponses: true as boolean,
-      showResults: false as boolean,
-      totalVoters: 2,
-      myAnswers: ['a'],
-      undecryptableCount: 0,
-      answers: [
-        { id: 'a', count: 2, percent: 100, voters: ['@reader:example.org'] },
-        { id: 'b', count: 0, percent: 0, voters: [] },
-      ],
-      winnerIds: [],
+  };
+  return {
+    parsed,
+    state: {
+      results: {
+        isEnded: false,
+        hasResponses: true,
+        showResults: false,
+        totalVoters: 2,
+        myAnswers: ['a'],
+        undecryptableCount: 0,
+        answers: [
+          { id: 'a', count: 2, percent: 100, voters: ['@reader:example.org'] },
+          { id: 'b', count: 0, percent: 0, voters: [] },
+        ],
+        winnerIds: [],
+      },
+      responsesLoaded: true,
+      loadFailed: false,
+      retry: vi.fn(),
+      voteUnconfirmed: false,
+      votePending: false,
+      endPending: false,
     },
-    responsesLoaded: true,
-    loadFailed: false,
-    retry: vi.fn(),
-    voteUnconfirmed: false,
-    votePending: false,
-    endPending: false,
-  },
-}));
+  };
+});
 vi.mock('../../avatars/UserAvatar', () => ({
   UserAvatar: ({ userId }: { userId: string }) => <span data-user-id={userId} />,
 }));
@@ -81,7 +85,7 @@ describe('PollCard', () => {
   const render = (kind: 'disclosed' | 'undisclosed', ended = false) => {
     fixtures.parsed.kind = kind;
     fixtures.state.results = {
-      ...fixtures.state.results!,
+      ...fixtures.state.results,
       isEnded: ended,
       showResults: kind === 'disclosed' || ended,
     };

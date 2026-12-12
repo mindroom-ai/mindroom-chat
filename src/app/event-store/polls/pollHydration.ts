@@ -116,8 +116,7 @@ export class PollObserver {
   private onEvent = (event: MatrixEvent) => {
     if (event.getRoomId() !== this.room.roomId) return;
     if (event.isRedaction()) this.onRedaction(event);
-    if (event.getId() === this.pollId || event.getType() === EventType.RoomPowerLevels)
-      this.refresh();
+    if (event.getId() === this.pollId || event.getType() === 'm.room.power_levels') this.refresh();
     const id = event.getId();
     if (!id?.startsWith('$') || !referencesPoll(event, this.pollId)) return;
     if (event.isEncrypted() || isPollRelationEventType(event.getType())) {
