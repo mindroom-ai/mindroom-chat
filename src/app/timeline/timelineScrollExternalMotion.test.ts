@@ -261,6 +261,35 @@ it('releases the iOS hold when sampling is disabled before touchend on a detache
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('releases a held mouse drag on window blur without treating descendant blur as release', () => {
+  const { element, v, move, writes } = mount();
+  const button = document.createElement('button');
+  element.append(button);
+  button.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', pointerId: 1 })
+  );
+  move(800);
+  v.resizeItem(0, 160);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+
+  button.dispatchEvent(new FocusEvent('blur'));
+  vi.advanceTimersByTime(150);
+  expect(v.isScrolling).toBe(false);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(writes()).toEqual([]);
+  expect(vi.getTimerCount()).toBe(1);
+
+  // Focus left the window, so the pointer release is never delivered here.
+  const blur = new Event('blur');
+  // Vitest aliases defaultView to its global object, but jsdom targets its underlying Window.
+  Object.defineProperty(blur, 'target', { value: window });
+  window.dispatchEvent(blur);
+  vi.advanceTimersByTime(150);
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([860]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('notifies when a stationary pointer releases a negative hold clamped at the top', () => {
   const { element, v, move, writes, onChange } = mount();
   element.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 1 }));
