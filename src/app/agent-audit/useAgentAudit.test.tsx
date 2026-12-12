@@ -143,7 +143,9 @@ describe('audit origin selection', () => {
 
 describe('audit availability', () => {
   const queryKey = ['agent-audit', 'availability', 'https://matrix.example.test', userId, originA];
-  const stubAudit = (reply: (url: URL) => Response) => {
+  const stubAudit = (
+    reply: (url: URL, signal?: AbortSignal | null) => Response | Promise<Response>
+  ) => {
     vi.spyOn(openidAudience, 'requestAudienceOpenIdToken').mockResolvedValue({
       access_token: 'fixture-openid',
       token_type: 'Bearer',
@@ -151,11 +153,11 @@ describe('audit availability', () => {
       expires_in: 60,
     });
     const probe = vi.fn(reply);
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input));
       return url.pathname === '/api/client-sessions'
         ? Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 })
-        : probe(url);
+        : probe(url, init?.signal);
     });
     return probe;
   };
@@ -193,6 +195,32 @@ describe('audit availability', () => {
     const origin = renderHook(useAgentAuditOrigin, { wrapper });
     expect(origin.result.current.selectedOrigin).toBe(originB);
     expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels an in-flight probe on client close without caching a late success', async () => {
+    mocks.urls = { urls: [originA], pending: false, unavailable: false };
+    let respond!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => {
+      respond = resolve;
+    });
+    // Hold the backend response even after the request signal is aborted.
+    const probe = stubAudit(() => response);
+    const mx = makeClient();
+    const client = new QueryClient();
+    const { result } = renderHook(() => useAgentAuditAvailable(), {
+      wrapper: wrapOrigin(mx, client),
+    });
+    await waitFor(() => expect(probe).toHaveBeenCalledOnce());
+    const signal = probe.mock.lastCall?.[1];
+    expect(signal?.aborted).toBe(false);
+
+    await act(async () => closeClient(mx));
+    expect(signal?.aborted).toBe(true);
+    expect(client.getQueryState(queryKey)).toMatchObject({ fetchStatus: 'idle', data: undefined });
+
+    await act(async () => respond(page([])));
+    expect(client.getQueryData(queryKey)).toBeUndefined();
+    expect(result.current).toBe(false);
   });
 
   it.each([401, 403, 404])('caches %s as unavailable without polling', async (status) => {

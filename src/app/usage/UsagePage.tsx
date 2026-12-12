@@ -10,6 +10,7 @@ import { PageScroll } from '../ui/page/PageScroll';
 import { ProviderModelIcon } from '../ui/ProviderModelIcon';
 import { AgentActivityView } from '../agent-audit/AgentActivityView';
 import { auditStrings } from '../agent-audit/strings';
+import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
 import type { ProviderAccountUsage } from './providerUsageProtocol';
 import { accountChartColor, accountDisplayTitle, QuotaBar } from './QuotaBar';
 import { buildUsageCalendar7d, formatCompactTokens, formatUsd } from './usageCalendar';
@@ -136,7 +137,11 @@ export function UsagePage() {
   const [selectedView, setSelectedView] = useState<'usage' | 'activity'>();
   const usage = useProviderUsage();
   const { ensureLoaded, snapshot } = usage;
-  const activeView = selectedView ?? (usage.status === 'unavailable' ? 'activity' : 'usage');
+  const checkingUsage = usage.loading || !usage.initialCheckComplete;
+  const auditAvailable = useAgentAuditAvailable(
+    !selectedView && !checkingUsage && !usage.available
+  );
+  const activeView = selectedView ?? (auditAvailable ? 'activity' : 'usage');
 
   useEffect(() => {
     ensureLoaded();
@@ -251,7 +256,7 @@ export function UsagePage() {
         <PageContent>
           {activeView === 'activity' ? (
             <AgentActivityView />
-          ) : usage.loading && !usage.available ? (
+          ) : checkingUsage && !usage.available ? (
             <div className={css.CenterState} role="status">
               <Spinner size="300" variant="Secondary" />
               <Text size="T300" priority="300">

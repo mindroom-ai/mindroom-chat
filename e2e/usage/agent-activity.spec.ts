@@ -237,6 +237,8 @@ test('shows the older-backend fallback only after an audit endpoint 404', async 
   await expect(usageEntry).toHaveCount(0);
   // Without either API, only a direct visit to the URL opens the Usage page.
   await page.goto('/usage/');
+  await expect(usageView.getByRole('button', { name: 'Usage', pressed: true })).toBeVisible();
+  await usageView.getByRole('button', { name: 'Agent Activity' }).click();
   await expect(
     usageView.getByText('This MindRoom server does not support agent activity yet.')
   ).toBeVisible();

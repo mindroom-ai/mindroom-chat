@@ -17,8 +17,13 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn<(path: string, origin: string) => Promise<Response>>(),
   urls: [] as string[],
   usage: {} as UseProviderUsageResult,
+  auditAvailable: true,
 }));
 vi.mock('../usage/useProviderUsage', () => ({ useProviderUsage: () => mocks.usage }));
+vi.mock('./useAgentAudit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./useAgentAudit')>()),
+  useAgentAuditAvailable: (enabled: boolean) => enabled && mocks.auditAvailable,
+}));
 vi.mock('../computer/useComputerApiUrl', () => ({
   useComputerApiUrls: () => ({
     urls: mocks.urls,
@@ -49,15 +54,17 @@ const runtime = {
 const makeRoom = (id: string, name: string, membership = 'join', space = false) =>
   ({ roomId: id, name, getMyMembership: () => membership, isSpaceRoom: () => space }) as Room;
 const clients: ReturnType<typeof createClient>[] = [];
-const renderUsage = () => {
-  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
-  clients.push(mx);
-  vi.spyOn(mx, 'getRooms').mockReturnValue([
+const renderUsage = (
+  rooms = [
     makeRoom(roomId, 'Workshop'),
     makeRoom('!annex:example.test', 'Annex'),
     makeRoom('!invite:example.test', 'Invite', 'invite'),
     makeRoom('!space:example.test', 'Space', 'join', true),
-  ]);
+  ]
+) => {
+  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
+  clients.push(mx);
+  vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
   const client = new QueryClient();
   const usagePage = () => (
     <MatrixClientProvider value={mx}>
@@ -77,8 +84,10 @@ const switchTo = (name: string) =>
 beforeEach(() => {
   mocks.send.mockReset().mockImplementation(async () => page([action]));
   mocks.urls = [serverA];
+  mocks.auditAvailable = true;
   mocks.usage = {
     status: 'unavailable',
+    initialCheckComplete: true,
     available: false,
     hasLowQuota: false,
     loading: false,
@@ -140,33 +149,49 @@ it.each([
   }
 );
 
-it('keeps Usage selected without fetching activity while the provider usage check is idle', () => {
-  mocks.usage.status = 'idle';
+it('keeps Usage selected without fetching activity before the provider usage check starts', () => {
+  Object.assign(mocks.usage, { status: 'idle', initialCheckComplete: false });
   renderUsage();
   expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
+  expect(screen.getByText('Checking provider usage…')).toBeTruthy();
   expect(mocks.usage.ensureLoaded).toHaveBeenCalledOnce();
   expect(mocks.send).not.toHaveBeenCalled();
 });
 
 it('defaults to Agent Activity once the provider usage check finishes without data', async () => {
-  Object.assign(mocks.usage, { status: 'loading', loading: true });
+  Object.assign(mocks.usage, { status: 'loading', loading: true, initialCheckComplete: false });
   const { rerender } = renderUsage();
   expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
   expect(mocks.send).not.toHaveBeenCalled();
 
-  Object.assign(mocks.usage, { status: 'unavailable', loading: false });
+  Object.assign(mocks.usage, { status: 'unavailable', loading: false, initialCheckComplete: true });
   rerender();
   expect(screen.getByRole('button', { name: 'Agent Activity', pressed: true })).toBeTruthy();
   expect(screen.queryByText('Usage data unavailable')).toBeNull();
   expect(await screen.findByRole('button', { name: /Read the checklist/ })).toBeTruthy();
 });
 
+it('defaults to Agent Activity after an idle provider usage check settles with no joined rooms', async () => {
+  Object.assign(mocks.usage, { status: 'idle', initialCheckComplete: false });
+  mocks.send.mockImplementation(async () => page([]));
+  const { rerender } = renderUsage([]);
+  expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
+  expect(mocks.send).not.toHaveBeenCalled();
+
+  mocks.usage.initialCheckComplete = true;
+  rerender();
+  expect(screen.getByRole('button', { name: 'Agent Activity', pressed: true })).toBeTruthy();
+  expect(screen.queryByText('Usage data unavailable')).toBeNull();
+  expect(await screen.findByText('No agent activity matches these filters.')).toBeTruthy();
+  expect(mocks.send).toHaveBeenCalledExactlyOnceWith('/api/audit/agent-actions?limit=50', serverA);
+});
+
 it('respects an explicit choice of Usage when its check finishes without data', () => {
-  Object.assign(mocks.usage, { status: 'loading', loading: true });
+  Object.assign(mocks.usage, { status: 'loading', loading: true, initialCheckComplete: false });
   const { rerender } = renderUsage();
   switchTo('Usage');
 
-  Object.assign(mocks.usage, { status: 'unavailable', loading: false });
+  Object.assign(mocks.usage, { status: 'unavailable', loading: false, initialCheckComplete: true });
   rerender();
   expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
   expect(screen.getByText('Usage data unavailable')).toBeTruthy();
@@ -175,7 +200,11 @@ it('respects an explicit choice of Usage when its check finishes without data', 
 
 it('shows the older-server message for endpoint 404 without replacing provider usage', async () => {
   mocks.send.mockResolvedValue(new Response(null, { status: 404 }));
+  mocks.auditAvailable = false;
   renderUsage();
+  expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
+  expect(mocks.send).not.toHaveBeenCalled();
+  switchTo('Agent Activity');
   expect(
     await screen.findByText('This MindRoom server does not support agent activity yet.')
   ).toBeTruthy();

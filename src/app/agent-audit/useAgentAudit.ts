@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   type Query,
+  type QueryFunctionContext,
   useInfiniteQuery,
   useQueries,
   useQuery,
@@ -14,7 +15,7 @@ import {
   isDirectOriginEligible,
   MindroomTransport,
 } from '../computer/mindroomTransport';
-import { onClientClose } from '../matrix/client/closeClient';
+import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import type { MindroomFetch } from '../lib/mindroomHttp';
 import {
@@ -38,6 +39,16 @@ const directAuditTransport = (mx: MatrixClient, origin: string | undefined) => {
   return new MindroomTransport(key, directOrigin, clientSessions(mx, directOrigin));
 };
 
+const bindAuditTransportToClient = (
+  mx: MatrixClient,
+  transport: MindroomTransport,
+  onClose?: () => void
+) =>
+  onClientClose(mx, () => {
+    transport.dispose();
+    onClose?.();
+  });
+
 const availabilityKey = (mx: MatrixClient, userId: string | null, origin: string) =>
   ['agent-audit', 'availability', mx.getHomeserverUrl(), userId, origin] as const;
 
@@ -48,7 +59,7 @@ export const useAgentAuditAvailable = (enabled = true): boolean => {
   const { urls } = useComputerApiUrls();
   return useQueries({
     queries:
-      enabled && userId
+      enabled && userId && !isClientClosed(mx)
         ? directOrigins(urls).map((origin) => ({
             queryKey: availabilityKey(mx, userId, origin),
             staleTime: 60_000,
@@ -56,9 +67,18 @@ export const useAgentAuditAvailable = (enabled = true): boolean => {
             // Keep checking in the foreground after an outage, but never poll a confirmed answer.
             refetchInterval: ({ state }: Pick<Query, 'state'>) =>
               state.status === 'error' ? 30_000 : false,
-            queryFn: async ({ signal }: { signal: AbortSignal }) => {
+            queryFn: async ({ client, queryKey, signal }: QueryFunctionContext) => {
+              const cancelProbe = () => {
+                if (!signal.aborted) void client.cancelQueries({ queryKey, exact: true });
+              };
+              // A still-mounted observer can refetch while logout is in progress.
+              if (isClientClosed(mx)) {
+                cancelProbe();
+                return false;
+              }
               const transport = directAuditTransport(mx, origin);
               if (!transport) return false;
+              const unbind = bindAuditTransportToClient(mx, transport, cancelProbe);
               try {
                 const result = await fetchAgentActions(transport, { limit: 1 }, undefined, signal);
                 if (result.ok) return true;
@@ -67,6 +87,7 @@ export const useAgentAuditAvailable = (enabled = true): boolean => {
                   throw new AgentAuditError(result);
                 return false;
               } finally {
+                unbind();
                 transport.dispose();
               }
             },
@@ -102,7 +123,7 @@ export const useAgentAuditOrigin = () => {
         ? 'unavailable'
         : 'no_direct';
   const transport = useMemo(() => directAuditTransport(mx, selectedOrigin), [mx, selectedOrigin]);
-  useEffect(() => transport && onClientClose(mx, () => transport.dispose()), [mx, transport]);
+  useEffect(() => transport && bindAuditTransportToClient(mx, transport), [mx, transport]);
   const selectOrigin = (origin: string) => {
     if (origins.includes(origin)) setSelection({ userId, mx, origin });
   };

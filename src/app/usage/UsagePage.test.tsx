@@ -27,6 +27,8 @@ vi.mock('./useProviderUsage', () => ({
   useProviderUsage: () => mocks.usage,
 }));
 
+vi.mock('../agent-audit/useAgentAudit', () => ({ useAgentAuditAvailable: () => false }));
+
 vi.mock('../i18n/useAppLanguageCode', () => ({
   useAppLanguageCode: () => 'en',
 }));
@@ -76,6 +78,7 @@ const makeUsageState = (patch: Partial<UseProviderUsageResult> = {}): UseProvide
   const snapshot = 'snapshot' in patch ? patch.snapshot : cloneFixture();
   return {
     status: snapshot ? 'ready' : 'unavailable',
+    initialCheckComplete: true,
     available: !!snapshot,
     hasLowQuota: true,
     loading: false,
