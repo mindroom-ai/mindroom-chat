@@ -1,6 +1,7 @@
 import { MatrixEvent, Room, type Thread } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
+import { ForwardError } from './forwardContent';
 import { forwardMedia } from './forwardMedia';
 import { sendForward } from './sendForward';
 
@@ -128,6 +129,25 @@ it('rejects expired accounts, room departures, missing threads, and encrypted-ro
   sourceEncrypted.mockReturnValue(true);
   targetEncrypted.mockReturnValue(true);
   await expect(sendForward(mx, args)).rejects.toThrow('encryptedText');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('does not send a nested encrypted long-text sidecar from a plaintext room', async () => {
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.file',
+        body: 'Preview',
+        'm.new_content': {
+          file: { url: 'mxc://example.org/sidecar', v: 'v2' },
+          'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+        },
+      },
+    }
+  );
+  const { mx, args, send } = setup(event);
+  await expect(sendForward(mx, args)).rejects.toThrow(new ForwardError('encryptedText'));
   expect(send).not.toHaveBeenCalled();
 });
 

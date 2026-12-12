@@ -5,6 +5,7 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
 import {
   contentBytes,
+  getLongTextSource,
   hasLongTextMetadata,
   MAX_EVENT_CONTENT_BYTES,
 } from '../../matrix/protocol/longText';
@@ -83,11 +84,20 @@ export const isEncryptedForwardSource = (
   room: Room,
   event: MatrixEvent,
   source?: ForwardSource
-): boolean =>
-  room.hasEncryptionStateEvent() ||
-  event.isEncrypted() ||
-  ((source?.kind === 'media' || (source?.kind === 'text' && source.longText === true)) &&
-    source.content.file !== undefined);
+): boolean => {
+  if (room.hasEncryptionStateEvent() || event.isEncrypted()) return true;
+  if (!source) return false;
+  if (source.kind === 'media') return source.content.file !== undefined;
+  if (source.longText !== true) return false;
+
+  const newContent = source.content['m.new_content'];
+  // Treat file fields as encrypted even if the sidecar metadata cannot be parsed.
+  return (
+    source.content.file !== undefined ||
+    getLongTextSource(source.content)?.encryptedFile !== undefined ||
+    (isRecord(newContent) && newContent.file !== undefined)
+  );
+};
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const stripBlockTags = (body: string) =>

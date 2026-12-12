@@ -2,7 +2,12 @@ import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import backendBodies from '../__fixtures__/backendToolMarkerBodies.json';
-import { buildForwardContent, getForwardSource, isEncryptedForwardSource } from './forwardContent';
+import {
+  buildForwardContent,
+  ForwardError,
+  getForwardSource,
+  isEncryptedForwardSource,
+} from './forwardContent';
 
 const plain = { sourceEncrypted: false };
 const get = (fields: Record<string, unknown>) =>
@@ -291,26 +296,33 @@ it('treats a file sidecar as text and never forwards its JSON envelope or encryp
   }
 });
 
-it('blocks encrypted long-text sidecars even in a plaintext room', () => {
-  const { room } = makeUiRoom();
-  const event = makeUiEvent(
-    {},
+const encryptedLongTextSidecar = {
+  file: { url: 'mxc://example.org/sidecar', v: 'v2' },
+  'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+};
+
+it.each([
+  ['top-level', encryptedLongTextSidecar],
+  ['nested', { 'm.new_content': encryptedLongTextSidecar }],
+  [
+    'nested with unsupported metadata',
     {
-      content: {
-        msgtype: 'm.file',
-        body: 'preview',
-        file: { url: 'mxc://example.org/sidecar', v: 'v2' },
-        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      'm.new_content': {
+        ...encryptedLongTextSidecar,
+        'io.mindroom.long_text': { version: 1 },
       },
-    }
-  );
+    },
+  ],
+] as const)('blocks encrypted long-text sidecars in a plaintext room (%s)', (_, sidecar) => {
+  const { room } = makeUiRoom();
+  const event = makeUiEvent({}, { content: { msgtype: 'm.file', body: 'preview', ...sidecar } });
   const source = getForwardSource(room, event)!;
   expect(source).toMatchObject({ kind: 'text', longText: true });
   const sourceEncrypted = isEncryptedForwardSource(room, event, source);
   expect(sourceEncrypted).toBe(true);
   expect(() =>
     buildForwardContent(source, { sourceEncrypted, hydrated: { body: 'private' } })
-  ).toThrow('encryptedText');
+  ).toThrow(new ForwardError('encryptedText'));
 });
 
 it('sets an MSC2530 caption while allowlisting media metadata and keeping the original name', () => {
