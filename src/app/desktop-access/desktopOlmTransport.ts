@@ -29,6 +29,7 @@ import {
   DESKTOP_SETUP_REQUEST_EVENT,
   createPairingNonce,
   desktopPairingMetadata,
+  matchesDesktopComputer,
   normalizeDesktopComputerLabel,
   parseDesktopComputersResult,
   parseDesktopDeviceUpdateConfirmed,
@@ -317,9 +318,8 @@ export const confirmAgentPairing = async (
     signal?.throwIfAborted();
     if (
       !roster?.ok ||
-      roster.computers.some(
-        ({ device_id, device_user_id }) =>
-          device_id === claimed.deviceId && device_user_id === mx.getUserId()
+      roster.computers.some((computer) =>
+        matchesDesktopComputer(computer, mx.getUserId(), claimed.deviceId)
       )
     ) {
       delete metadata.label;

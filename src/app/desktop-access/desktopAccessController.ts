@@ -38,9 +38,11 @@ import {
 } from './desktopOlmTransport';
 import {
   desktopPairingMetadata,
+  matchesDesktopComputer,
   sameHomeserver,
   type DesktopComputerTarget,
   type DesktopComputersResult,
+  type DesktopPairedComputer,
   type DesktopPairInvite,
 } from './desktopPairingProtocol';
 import { mintDesktopLoginToken } from './mintDesktopLoginToken';
@@ -465,7 +467,7 @@ export const disconnectAgentFromThisMac = async (
   controllerKey: string,
   agentUserId: string,
   agentName: string,
-  knownTarget?: DesktopComputerTarget
+  knownTarget?: DesktopPairedComputer
 ): Promise<'disconnected' | 'local-only'> => {
   const access = requireDesktopAccess();
   const accountKey = requireDesktopAccountKey(mx);
@@ -475,13 +477,15 @@ export const disconnectAgentFromThisMac = async (
       .status()
       .then(unwrapDesktopResult)
       .catch(() => null));
-  const deviceId =
-    selectAccountSnapshot(before, accountKey)?.status.pairing.device_id ?? knownTarget?.device_id;
-  let target = knownTarget?.device_id === deviceId ? knownTarget : undefined;
+  const localPairing = selectAccountSnapshot(before, accountKey)?.status.pairing;
+  const hasIdentity = Boolean(localPairing?.user_id && localPairing.device_id);
+  const isLocal = (computer: DesktopPairedComputer) =>
+    matchesDesktopComputer(computer, localPairing?.user_id, localPairing?.device_id);
+  let target = knownTarget && isLocal(knownTarget) ? knownTarget : undefined;
   unwrapDesktopResult(await access.removeController(controllerKey, accountKey));
 
   const roster =
-    !target && (deviceId || !agentSupportsMultipleComputers(mx, agentUserId))
+    !target && (hasIdentity || !agentSupportsMultipleComputers(mx, agentUserId))
       ? await listAgentPairedComputers(
           mx,
           agentUserId,
@@ -490,14 +494,14 @@ export const disconnectAgentFromThisMac = async (
           ROSTER_PROBE_TIMEOUT_MS
         ).catch(() => null)
       : null;
-  if (roster?.ok) target = roster.computers.find((computer) => computer.device_id === deviceId);
+  if (roster?.ok) target = roster.computers.find(isLocal);
   if (target) {
     return forgetRemoteAgentComputer(mx, agentUserId, roster?.agent_name ?? agentName, target).then(
       () => 'disconnected',
       () => 'local-only'
     );
   }
-  if (roster?.ok && (deviceId || roster.computers.length === 0)) return 'disconnected';
+  if (roster?.ok && (hasIdentity || roster.computers.length === 0)) return 'disconnected';
   // A valid error response also proves the agent knows the roster protocol.
   if (roster || knownTarget || agentSupportsMultipleComputers(mx, agentUserId)) return 'local-only';
   return disconnectAgentPairing(mx, agentUserId, agentName, undefined, MANAGEMENT_TIMEOUT_MS).then(

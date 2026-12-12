@@ -986,8 +986,21 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
 
 describe('disconnectAgentFromThisMac', () => {
   const { user_id: agentId } = ELIGIBLE_OFFER.controller;
-  const localTarget = { device_id: 'HELPER_DEV', pairing_ref: 'this-generation' };
-  const remoteTarget = { device_id: 'OTHER_HELPER', pairing_ref: 'other-generation' };
+  const localTarget = {
+    device_id: 'HELPER_DEV',
+    device_user_id: '@alice:example.org',
+    pairing_ref: 'this-generation',
+    paired_at_ms: 1,
+    updated_at_ms: 1,
+    label: null,
+    hostname: null,
+    platform: null,
+  };
+  const remoteTarget = {
+    ...localTarget,
+    device_user_id: '@bridge:example.org',
+    pairing_ref: 'other-generation',
+  };
   const disconnect = (target?: typeof localTarget) =>
     disconnectAgentFromThisMac(mockMx, 'controller', agentId, 'general', target);
 
@@ -1026,7 +1039,7 @@ describe('disconnectAgentFromThisMac', () => {
     );
   });
 
-  it('uses the pre-revocation helper ID to look up and disconnect only this Mac', async () => {
+  it('uses the pre-revocation helper identity when another user has the same device ID', async () => {
     const { desktopAccess } = createMockBridge(makeSnapshot());
     vi.mocked(desktopAccess.removeController).mockResolvedValueOnce({
       ok: true,
@@ -1054,6 +1067,42 @@ describe('disconnectAgentFromThisMac', () => {
     );
     expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'rejects a known target from another user with the same device ID (local identity available: %s)',
+    async (identityAvailable) => {
+      const snapshot = makeSnapshot();
+      const { desktopAccess } = createMockBridge(
+        identityAvailable ? snapshot : { ...snapshot, accounts: {} }
+      );
+      olmMocks.listAgentPairedComputers.mockResolvedValueOnce({
+        ok: true,
+        multi_computer: true,
+        computers: [remoteTarget, localTarget],
+      });
+
+      await expect(disconnect(remoteTarget)).resolves.toBe(
+        identityAvailable ? 'disconnected' : 'local-only'
+      );
+
+      expect(desktopAccess.removeController).toHaveBeenCalledBefore(
+        olmMocks.listAgentPairedComputers
+      );
+      if (identityAvailable) {
+        expect(olmMocks.disconnectAgentComputer).toHaveBeenCalledExactlyOnceWith(
+          mockMx,
+          agentId,
+          'general',
+          localTarget,
+          undefined,
+          8000
+        );
+      } else {
+        expect(olmMocks.disconnectAgentComputer).not.toHaveBeenCalled();
+      }
+      expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+    }
+  );
 
   it('uses a known target without a probe, and never downgrades after targeted failure', async () => {
     const { desktopAccess } = createMockBridge(makeSnapshot());

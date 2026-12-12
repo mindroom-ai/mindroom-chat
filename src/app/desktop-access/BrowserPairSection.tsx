@@ -9,13 +9,20 @@ import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { relayPairToMac, useRegisteredMacDevices, type RelayPairState } from './browserPairRelay';
 import { useDesktopT, type RoomMindroomAgent } from './desktopAccessHelpers';
-import type { MacDeviceEntry } from './desktopPairingProtocol';
+import {
+  matchesDesktopComputer,
+  type DesktopPairedComputer,
+  type MacDeviceEntry,
+} from './desktopPairingProtocol';
 import * as css from './desktopAccess.css';
 
 type BrowserPairSectionProps = {
   mx: MatrixClient;
   agent: RoomMindroomAgent;
-  renderRoster?: (relayBusy: boolean, onForgotten: (deviceId: string) => void) => ReactNode;
+  renderRoster?: (
+    relayBusy: boolean,
+    onForgotten: (computer: DesktopPairedComputer) => void
+  ) => ReactNode;
   rosterBusy?: boolean;
   rosterError?: string | null;
   onPaired?: () => void;
@@ -102,8 +109,13 @@ export function BrowserPairSection({
 
   const roster = renderRoster?.(
     relayState !== null && relayState.phase !== 'paired',
-    (deviceId) => {
-      if (relayState?.phase === 'paired' && relayState.deviceId === deviceId) resetRelay();
+    (computer) => {
+      if (
+        relayState?.phase === 'paired' &&
+        matchesDesktopComputer(computer, mx.getUserId(), relayState.deviceId)
+      ) {
+        resetRelay();
+      }
     }
   );
   const failure = (error ?? rosterError) && (

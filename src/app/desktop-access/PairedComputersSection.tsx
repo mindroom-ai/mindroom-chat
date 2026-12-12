@@ -16,14 +16,14 @@ const ComputerAction = (props: ComponentProps<typeof Button>) => (
 
 export function PairedComputersSection({
   computers,
-  localDeviceId,
+  localPairingRef,
   hasLocalController,
   disabled,
   onRename,
   onRemove,
 }: {
   computers: DesktopPairedComputer[];
-  localDeviceId?: string | null;
+  localPairingRef?: string;
   hasLocalController: boolean;
   disabled: boolean;
   onRename: (computer: DesktopPairedComputer, label: string | null) => Promise<boolean>;
@@ -56,7 +56,7 @@ export function PairedComputersSection({
               (value) => value && value !== name
             );
             const nameId = `${id}-name-${index}`;
-            const isLocal = deviceId === localDeviceId;
+            const isLocal = ref === localPairingRef;
             const disconnectsLocally = isLocal && hasLocalController;
             return (
               <li key={ref} className={css.PermissionItem}>
@@ -171,7 +171,7 @@ export function PairedComputersSection({
         </ul>
       )}
       {computers.some(
-        (computer) => !hasLocalController || computer.device_id !== localDeviceId
+        (computer) => !hasLocalController || computer.pairing_ref !== localPairingRef
       ) && (
         <Text size="T200" priority="300" id={hint}>
           {dt(

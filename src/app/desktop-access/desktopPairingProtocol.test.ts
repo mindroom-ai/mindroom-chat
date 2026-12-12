@@ -488,7 +488,11 @@ describe('multi-computer pairing wire formats', () => {
   it('parses complete public roster rows, stripping unrecognized fields', () => {
     expect(parseDesktopComputersRequest(request)).toEqual(request);
     expect(parseDesktopComputersRequest({ ...request, v: 2 })).toBeNull();
-    const second = { ...computer, device_id: 'OTHER', pairing_ref: 'generation-2' };
+    const second = {
+      ...computer,
+      device_user_id: '@bridge:example.org',
+      pairing_ref: 'generation-2',
+    };
     const reply = { ...success, multi_computer: true, computers: [computer, second] };
     expect(
       parseDesktopComputersResult({

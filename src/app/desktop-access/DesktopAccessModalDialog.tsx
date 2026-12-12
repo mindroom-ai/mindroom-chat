@@ -53,6 +53,7 @@ import {
   DesktopAccessConsent,
   DesktopAccessManage,
 } from './DesktopAccessModalViews';
+import { matchesDesktopComputer, type DesktopPairedComputer } from './desktopPairingProtocol';
 import { PairedComputersSection } from './PairedComputersSection';
 import * as css from './desktopAccess.css';
 
@@ -134,9 +135,12 @@ export function DesktopAccessModal({
     requestedRosterName
   );
   const rosterAgentName = canonicalAgentName ?? requestedRosterName;
-  const localDeviceId = desktopAvailable ? snapshot?.status?.pairing.device_id : undefined;
-  const localComputer = computers?.find((computer) => computer.device_id === localDeviceId);
-  const hasOtherComputer = computers?.some((computer) => computer.device_id !== localDeviceId);
+  const localPairing = desktopAvailable ? snapshot?.status?.pairing : undefined;
+  const localComputer = computers?.find((computer) =>
+    matchesDesktopComputer(computer, localPairing?.user_id, localPairing?.device_id)
+  );
+  const localPairingRef = localComputer?.pairing_ref;
+  const hasOtherComputer = computers?.some((computer) => computer.pairing_ref !== localPairingRef);
   const needsReconnectForFull =
     !!pairedController && controllerNeedsReconnectForFullAccess(pairedController);
   const unavailable =
@@ -338,14 +342,17 @@ export function DesktopAccessModal({
     });
   };
 
-  const renderRoster = (relayBusy = false, onForgotten?: (deviceId: string) => void) =>
+  const renderRoster = (
+    relayBusy = false,
+    onForgotten?: (computer: DesktopPairedComputer) => void
+  ) =>
     activeAgent &&
     rosterAgentName &&
     computers && (
       <PairedComputersSection
         key={activeAgent.userId}
         computers={computers}
-        localDeviceId={localDeviceId}
+        localPairingRef={localPairingRef}
         hasLocalController={Boolean(pairedController)}
         disabled={busy || relayBusy}
         onRename={(computer, label) =>
@@ -357,14 +364,14 @@ export function DesktopAccessModal({
           )
         }
         onRemove={(computer) => {
-          if (computer.device_id === localDeviceId && pairedController) disconnectLocal();
+          if (computer.pairing_ref === localPairingRef && pairedController) disconnectLocal();
           else
             void runMutation(
               'roster',
               () => forgetRemoteAgentComputer(mx, activeAgent.userId, rosterAgentName, computer),
               () => {
                 refreshRoster();
-                onForgotten?.(computer.device_id);
+                onForgotten?.(computer);
               }
             );
         }}

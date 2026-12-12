@@ -64,6 +64,14 @@ export type DesktopPairedComputer = DesktopComputerTarget & {
   hostname: string | null;
   platform: string | null;
 };
+
+/** Matrix device IDs are unique only within a user's account. */
+export const matchesDesktopComputer = (
+  computer: DesktopPairedComputer,
+  userId: string | null | undefined,
+  deviceId: string | null | undefined
+): boolean => computer.device_user_id === userId && computer.device_id === deviceId;
+
 type RosterFailure = Failed & { code?: string };
 type RosterOutcome = { ok: true; error: null } | RosterFailure;
 export type DesktopDisconnectConfirmedV2 = DesktopAgentRequest<2> & RosterOutcome;

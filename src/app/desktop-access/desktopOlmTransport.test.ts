@@ -462,6 +462,12 @@ describe('desktopOlmTransport', () => {
         platform: null,
         label: oldLabel,
       };
+      const bridge = {
+        ...row,
+        device_user_id: '@bridge:example.org',
+        pairing_ref: 'bridge-ref',
+        label: 'Bridge Mac',
+      };
       let savedLabel: string | null | undefined;
       const respond = (type: string, content: Record<string, unknown>) =>
         env.emitToDevice({
@@ -481,7 +487,11 @@ describe('desktopOlmTransport', () => {
             ...reply,
             ...(scenario === 'roster unavailable'
               ? { ok: false, error: 'Roster unavailable' }
-              : { ok: true, multi_computer: true, computers: oldLabel === undefined ? [] : [row] }),
+              : {
+                  ok: true,
+                  multi_computer: true,
+                  computers: oldLabel === undefined ? [bridge] : [bridge, row],
+                }),
           });
         } else if (eventType === DESKTOP_PAIRING_CONFIRM_EVENT) {
           const confirm = parseDesktopPairingConfirm(payload);

@@ -2248,6 +2248,13 @@ describe('paired computers in the Desktop Access modal', () => {
   });
   const local = computer('HELPERDEV', 'Studio');
   const travel = computer('TRAVEL', 'Travel Mac');
+  const bridge = {
+    ...local,
+    device_user_id: '@bridge:example.org',
+    pairing_ref: 'dedicated-bridge',
+    label: 'Bridge Mac',
+    hostname: 'bridge.local',
+  };
   const roster = (...computers: DesktopPairedComputer[]): DesktopComputersResult => ({
     v: 1,
     nonce: 'test-pairing-nonce',
@@ -2266,21 +2273,64 @@ describe('paired computers in the Desktop Access modal', () => {
   };
   const findRoster = () => screen.findByRole('region', { name: 'Paired computers' });
 
-  it('shows the additive note on consent and refreshes to include This Mac after pairing', async () => {
+  it('offers additive pairing when another account has the same device ID', async () => {
     makeDesktopAccessMock(makeSnapshot());
     mockPairAndPush(makeSnapshot({ controllers: [controller] }));
     mocks.listAgentPairedComputers
-      .mockResolvedValueOnce(roster(travel))
-      .mockResolvedValueOnce(roster(travel, local));
+      .mockResolvedValueOnce(roster(bridge))
+      .mockResolvedValueOnce(roster(bridge, local));
     open();
 
     expect(await screen.findByText(/Pairing this Mac adds it alongside/)).toBeTruthy();
-    expect(within(await findRoster()).getByText('Travel Mac')).toBeTruthy();
+    expect(within(await findRoster()).getByText('Bridge Mac')).toBeTruthy();
+    expect(screen.queryByText('This Mac')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Allow Full Access' }));
 
     expect(await screen.findByText('This Mac')).toBeTruthy();
-    expect(within(await findRoster()).getByText('Travel Mac')).toBeTruthy();
+    expect(within(await findRoster()).getByText('Bridge Mac')).toBeTruthy();
     expect(mocks.listAgentPairedComputers).toHaveBeenCalledTimes(2);
+  });
+
+  it('disconnects only the local pairing when a dedicated bridge shares its device ID', async () => {
+    makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce(roster(bridge, local))
+      .mockResolvedValueOnce(roster(bridge))
+      .mockResolvedValueOnce(roster());
+    mocks.disconnectAgentFromThisMac.mockImplementationOnce(async () => {
+      publishSnapshot(makeSnapshot());
+      return 'disconnected';
+    });
+    open();
+
+    const region = await findRoster();
+    expect(within(region).getAllByText('This Mac')).toHaveLength(1);
+    expect(
+      within(region).getByRole('button', { name: 'Forget', description: /^Bridge Mac / })
+    ).toBeTruthy();
+    fireEvent.click(
+      within(region).getByRole('button', { name: 'Disconnect', description: 'Studio' })
+    );
+
+    await waitFor(() => expect(screen.queryByText('Studio')).toBeNull());
+    expect(mocks.disconnectAgentFromThisMac).toHaveBeenCalledExactlyOnceWith(
+      mocks.mx,
+      'ctrl:code',
+      agent.userId,
+      'code',
+      local
+    );
+    expect(screen.getByText('Bridge Mac')).toBeTruthy();
+    expect(screen.queryByText('This Mac')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Forget', description: /^Bridge Mac / }));
+    await waitFor(() => expect(screen.queryByText('Bridge Mac')).toBeNull());
+    expect(mocks.forgetRemoteAgentComputer).toHaveBeenCalledExactlyOnceWith(
+      mocks.mx,
+      agent.userId,
+      'code',
+      bridge
+    );
+    expect(mocks.disconnectAgentFromThisMac).toHaveBeenCalledOnce();
   });
 
   it('renames one row, forgets another, and sends only the local pairing target to local Disconnect', async () => {
@@ -2384,7 +2434,7 @@ describe('paired computers in the Desktop Access modal', () => {
     );
   });
 
-  it('clears browser pairing success only when forgetting the helper that just paired', async () => {
+  it('keeps browser pairing success when forgetting the same device ID on another account', async () => {
     mocks.macDevices = [{ device_id: 'CHAT_MAC', label: 'Studio', updated_at: 1 }];
     mocks.relayPairToMac.mockResolvedValueOnce({
       deviceId: local.device_id,
@@ -2392,8 +2442,8 @@ describe('paired computers in the Desktop Access modal', () => {
       multiComputer: true,
     });
     mocks.listAgentPairedComputers
-      .mockResolvedValueOnce(roster(travel))
-      .mockResolvedValueOnce(roster(travel, local))
+      .mockResolvedValueOnce(roster(bridge))
+      .mockResolvedValueOnce(roster(bridge, local))
       .mockResolvedValueOnce(roster(local))
       .mockResolvedValueOnce(roster());
     open();
@@ -2403,8 +2453,8 @@ describe('paired computers in the Desktop Access modal', () => {
     const heading = 'code is now paired with Studio.';
     expect(await screen.findByText(heading)).toBeTruthy();
     expect(await within(await findRoster()).findByText('Studio')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Forget', description: /^Travel Mac / }));
-    await waitFor(() => expect(screen.queryByText('Travel Mac')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Forget', description: /^Bridge Mac / }));
+    await waitFor(() => expect(screen.queryByText('Bridge Mac')).toBeNull());
     expect(screen.getByText(heading)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Forget', description: /^Studio / }));
