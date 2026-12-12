@@ -1,6 +1,7 @@
 import {
   createClient,
   MatrixEvent,
+  MatrixScheduler,
   MemoryStore,
   Room,
   SyncState,
@@ -43,7 +44,13 @@ export const encryptRoom = (room: Room) =>
   seedState(room, 'm.room.encryption', { algorithm: 'm.megolm.v1.aes-sha2' });
 
 export const makeClient = () => {
-  const mx = createClient({ baseUrl: 'https://example.org', userId: ME, store: new MemoryStore() });
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: ME,
+    store: new MemoryStore(),
+    // Tests exercise the dialog's explicit retry, not the SDK's timed retries.
+    scheduler: new MatrixScheduler(() => -1),
+  });
   vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
   return mx;
 };

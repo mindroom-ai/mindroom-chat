@@ -83,6 +83,18 @@ describe('excerpt delivery', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('does not reuse a prepared sidecar or transaction across an encryption change', async () => {
+    const { mx, dest, send } = setup();
+    upload.mockResolvedValue(file);
+    send.mockRejectedValueOnce(new Error('Response lost'));
+    const attempt = createExcerptSender(mx, SOURCE, FIRST, large);
+    await expect(attempt()).rejects.toThrow('Response lost');
+    encryptRoom(dest);
+    await expect(attempt()).rejects.toThrow('have changed');
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('fails closed if the client is stopped, a room is unavailable or no longer joined, or permissions change', () => {
     const { mx, source, dest } = setup();
     expect(() => validateShareTarget(mx, SOURCE, '!missing:example.org')).toThrow('have changed');
