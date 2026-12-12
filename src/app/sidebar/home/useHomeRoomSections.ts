@@ -40,7 +40,7 @@ const SPACES_CATEGORY = makeNavCategoryId('home', 'spaces');
 const BRIDGES_CATEGORY = makeNavCategoryId('home', 'bridges');
 
 /** Standard/legacy bridge-info state on a space, not its display name, alias or members. */
-export const hasSpaceBridgeInfo = (space: Room | undefined) => {
+const hasSpaceBridgeInfo = (space: Room | undefined) => {
   const state = space?.getLiveTimeline().getState(EventTimeline.FORWARDS);
   return BRIDGE_INFO_TYPES.some((type) =>
     state?.getStateEvents(type)?.some((event) => {
@@ -295,7 +295,6 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   return {
     allVisibleHomeRooms,
     unspaced: unspacedByName,
-    closedCategories,
     roomsCategoryId,
     roomsClosed,
     unspacedShownRoomIds: unspacedList.shownRoomIds,

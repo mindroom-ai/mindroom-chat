@@ -236,14 +236,12 @@ vi.mock('../../ui/MenuEntry', () => ({
 vi.mock('../room-nav/RoomNavCategoryButton', () => ({
   RoomNavCategoryButton: function MockRoomNavCategoryButton({
     closed,
-    ownDirection,
     after,
     children,
     ref,
     ...props
   }: React.ComponentPropsWithRef<'button'> & {
     closed?: boolean;
-    ownDirection?: boolean;
     after?: React.ReactNode;
     children?: React.ReactNode;
     'data-category-id'?: string;
@@ -271,7 +269,6 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
         type="button"
         data-section-button
         data-closed={closed ? 'true' : 'false'}
-        data-own-direction-prop={ownDirection ? 'true' : 'false'}
         {...props}
       >
         {children}
@@ -574,7 +571,6 @@ describe('Space navigation', () => {
       makeNavCategoryId(space, 'subspace', design),
       makeNavCategoryId(space, 'subspace', research),
     ]);
-    expect(sectionButtons()[0]?.props['data-own-direction-prop']).toBe('false');
     expect(spaceNameButtons().map(spaceNameText)).toEqual(['Design Team', 'Research Group']);
     expect(
       spaceNameButtons().every((node) => node.findAllByProps({ dir: 'auto' }).length > 0)

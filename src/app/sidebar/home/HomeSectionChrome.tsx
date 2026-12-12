@@ -1,4 +1,4 @@
-import { type MouseEventHandler, type ReactNode, useCallback, useState } from 'react';
+import { type MouseEventHandler, useCallback, useState } from 'react';
 import { Avatar, Box, Icon, Icons, Line, Text, type IconSrc, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconMessage2 } from '@tabler/icons-react';
@@ -21,19 +21,14 @@ export function HomeActionRowContent({
   icon,
   label,
   tintedTile = false,
-  iconClassName,
   quiet = true,
-  after,
 }: {
   icon: IconSrc;
   label: string;
   /** Render the subtle rounded tile behind `+` action icons. */
   tintedTile?: boolean;
-  iconClassName?: string;
   /** Use muted `300` text priority (default for inline rows); empty-state rows omit priority. */
   quiet?: boolean;
-  /** Optional trailing slot aligned to the end edge (such as a hidden-unread badge). */
-  after?: ReactNode;
 }) {
   return (
     <NavItemContent>
@@ -43,14 +38,13 @@ export function HomeActionRowContent({
           radii="400"
           className={tintedTile ? roomNavCss.SubtleAvatarTile : undefined}
         >
-          <Icon size="100" src={icon} className={iconClassName} aria-hidden="true" />
+          <Icon size="100" src={icon} aria-hidden="true" />
         </Avatar>
         <Box as="span" grow="Yes">
           <Text as="span" size="Inherit" priority={quiet ? '300' : undefined} truncate>
             {label}
           </Text>
         </Box>
-        {after}
       </Box>
     </NavItemContent>
   );
@@ -90,7 +84,6 @@ export type HomeSectionHeaderProps = {
   addAction?: {
     label: string;
     action: 'add' | 'new-space';
-    hasMenu?: boolean;
     menuOpen?: boolean;
     onClick: MouseEventHandler<HTMLButtonElement>;
   };
@@ -109,10 +102,7 @@ export function HomeSectionHeader({
   addAction,
 }: HomeSectionHeaderProps) {
   return (
-    <NavCategoryHeader
-      style={COMPACT_HEADER_STYLE}
-      data-menu-open={addAction?.menuOpen ? 'true' : undefined}
-    >
+    <NavCategoryHeader style={COMPACT_HEADER_STYLE}>
       <SectionHeaderButton
         label={label}
         categoryId={categoryId}
@@ -129,7 +119,6 @@ export function HomeSectionHeader({
             icon={Icons.Plus}
             data-home-room-action={addAction.action}
             label={addAction.label}
-            hasMenu={addAction.hasMenu}
             menuOpen={addAction.menuOpen}
             onClick={addAction.onClick}
           />

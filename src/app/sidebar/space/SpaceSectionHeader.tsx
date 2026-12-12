@@ -30,8 +30,6 @@ import {
   SpaceAddMenuEntries,
   SpaceMenuGroups,
   type SpaceMenuGroupsProps,
-  type SpaceQuickDialogHandlers,
-  type SpaceQuickPermissions,
   useSpaceQuickDialogs,
   useSpaceQuickPermissions,
 } from '../../spaces/SpaceActions';
@@ -157,7 +155,7 @@ export type SectionActionButtonProps = {
   label: string;
   className?: string;
   'data-home-room-action'?: 'add' | 'new-space';
-  hasMenu?: boolean;
+  /** Omit for a direct action; pass the expanded state for a menu trigger. */
   menuOpen?: boolean;
   onClick: MouseEventHandler<HTMLButtonElement>;
 };
@@ -167,7 +165,6 @@ export function SectionActionButton({
   icon,
   label,
   className,
-  hasMenu,
   menuOpen,
   onClick,
   ...props
@@ -181,8 +178,8 @@ export function SectionActionButton({
       className={classNames(css.ActionButton, className)}
       aria-label={label}
       title={label}
-      aria-haspopup={hasMenu ? 'menu' : undefined}
-      aria-expanded={hasMenu ? Boolean(menuOpen) : undefined}
+      aria-haspopup={menuOpen === undefined ? undefined : 'menu'}
+      aria-expanded={menuOpen}
       {...props}
       onClick={onClick}
     >
@@ -193,35 +190,14 @@ export function SectionActionButton({
 
 /** Sub-space options menu with live immediate-parent permissions; mounts only while open. */
 function SubspaceOptionsWithParent({
-  subspace,
   parentSpace,
-  permissions,
-  dialogs,
-  showAdd,
-  pinMode,
-  showOverview,
-  onClose,
-}: {
-  subspace: Room;
-  parentSpace: Room;
-  permissions: SpaceQuickPermissions;
-  dialogs: SpaceQuickDialogHandlers;
-  showAdd: boolean;
-  pinMode?: SpaceMenuGroupsProps['pinMode'];
-  showOverview?: boolean;
-  onClose: () => void;
-}) {
+  ...props
+}: SpaceMenuGroupsProps & { parentSpace: Room }) {
   const parentName = useRoomName(parentSpace);
   const { canAdd: canEditParent } = useSpaceQuickPermissions(parentSpace);
   return (
     <SpaceMenuGroups
-      space={subspace}
-      permissions={permissions}
-      dialogs={dialogs}
-      onClose={onClose}
-      showAdd={showAdd}
-      showOverview={showOverview}
-      pinMode={pinMode}
+      {...props}
       removeFromParent={
         canEditParent ? { parentSpaceId: parentSpace.roomId, parentName } : undefined
       }
@@ -328,7 +304,6 @@ export function SpaceSectionHeader({
   };
   const closeMenu = useCallback(() => setMenu(undefined), []);
 
-  const canOpenContextMenu = !isRoot || permissions.canAdd;
   const contextKind: SectionMenuKind = isRoot ? 'add' : 'context';
   const actionCount = (permissions.canAdd ? 1 : 0) + (!isRoot ? 1 : 0);
   const hasActions = actionCount > 0;
@@ -345,7 +320,7 @@ export function SpaceSectionHeader({
     });
   }, [contextKind]);
 
-  const longPress = useLongPress(openAtHeader, () => canOpenContextMenu);
+  const longPress = useLongPress(openAtHeader, () => hasActions);
 
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -364,24 +339,24 @@ export function SpaceSectionHeader({
     });
   };
 
-  const openAddFromButton = (event: MouseEvent<HTMLButtonElement>) => {
+  const openFromButton = (kind: SectionMenuKind, opener: HTMLButtonElement) => {
     setMenu({
-      kind: 'add',
-      anchor: event.currentTarget.getBoundingClientRect(),
+      kind,
+      anchor: opener.getBoundingClientRect(),
       position: 'Bottom',
       align: 'End',
-      opener: event.currentTarget,
+      opener,
     });
   };
 
-  const openOptionsFromButton = (event: MouseEvent<HTMLButtonElement>) => {
-    setMenu({
-      kind: isTouchOrNoHover(event) ? 'context' : 'options',
-      anchor: event.currentTarget.getBoundingClientRect(),
-      position: 'Bottom',
-      align: 'End',
-      opener: event.currentTarget,
-    });
+  const optionsProps: SpaceMenuGroupsProps = {
+    space,
+    permissions,
+    dialogs,
+    onClose: closeMenu,
+    showAdd: menu?.kind === 'context',
+    showOverview,
+    pinMode,
   };
 
   return (
@@ -395,7 +370,7 @@ export function SpaceSectionHeader({
         data-empty-add={isEmpty && permissions.canAdd ? 'true' : undefined}
         data-menu-open={menu ? 'true' : undefined}
         {...longPress}
-        onContextMenu={canOpenContextMenu ? handleContextMenu : undefined}
+        onContextMenu={hasActions ? handleContextMenu : undefined}
       >
         <SectionHeaderButton
           buttonRef={headingButtonRef}
@@ -419,18 +394,21 @@ export function SpaceSectionHeader({
                   !isRoot && css.SubspaceAddButton,
                   isEmpty && css.EmptyAddButton
                 )}
-                hasMenu
                 menuOpen={menu?.kind === 'add'}
-                onClick={openAddFromButton}
+                onClick={(event) => openFromButton('add', event.currentTarget)}
               />
             )}
             {!isRoot && (
               <SectionActionButton
                 icon={Icons.VerticalDots}
                 label={t('featureUi.spaceNav.subspaceOptions', { name: spaceName })}
-                hasMenu
                 menuOpen={menu?.kind === 'options' || menu?.kind === 'context'}
-                onClick={openOptionsFromButton}
+                onClick={(event) =>
+                  openFromButton(
+                    isTouchOrNoHover(event) ? 'context' : 'options',
+                    event.currentTarget
+                  )
+                }
               />
             )}
           </div>
@@ -484,26 +462,9 @@ export function SpaceSectionHeader({
                 </>
               )}
               {parentSpace ? (
-                <SubspaceOptionsWithParent
-                  subspace={space}
-                  parentSpace={parentSpace}
-                  permissions={permissions}
-                  dialogs={dialogs}
-                  showAdd={menu.kind === 'context'}
-                  pinMode={pinMode}
-                  showOverview={showOverview}
-                  onClose={closeMenu}
-                />
+                <SubspaceOptionsWithParent {...optionsProps} parentSpace={parentSpace} />
               ) : (
-                <SpaceMenuGroups
-                  space={space}
-                  permissions={permissions}
-                  dialogs={dialogs}
-                  onClose={closeMenu}
-                  showAdd={menu.kind === 'context'}
-                  showOverview={showOverview}
-                  pinMode={pinMode}
-                />
+                <SpaceMenuGroups {...optionsProps} />
               )}
             </>
           )}

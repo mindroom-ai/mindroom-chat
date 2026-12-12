@@ -85,7 +85,6 @@ export function HomeUnspacedRoomsSection({
         addAction={{
           action: 'add',
           label: t('featureUi.homeNav.addRooms'),
-          hasMenu: true,
           menuOpen: addRoomsMenu.isOpen,
           onClick: addRoomsMenu.open,
         }}
