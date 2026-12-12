@@ -115,6 +115,7 @@ vi.mock('./threadNav.css', () => ({
   HeaderControls: 'HeaderControls',
   CategoryState: 'CategoryState',
   HeaderToggle: 'HeaderToggle',
+  HeaderToggleIcon: 'HeaderToggleIcon',
   HeaderToggleLabel: 'HeaderToggleLabel',
   RecentlyOpenedPanel: 'RecentlyOpenedPanel',
   RecentlyOpenedCategory: 'RecentlyOpenedCategory',
