@@ -7,6 +7,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { setAccountData } from '../helpers/matrix';
 
 const apiUrl = 'http://127.0.0.1:29598';
 const auditPath = '/api/audit/agent-actions';
@@ -38,17 +39,21 @@ const fixtureAction = (roomId: string) => ({
   source_kind: 'tool',
 });
 
-const openActivity = async (
+const signInForActivity = async (
   page: Page,
-  audit: (url: URL, action: ReturnType<typeof fixtureAction>) => { json: unknown; status?: number }
+  audit: (url: URL, action: ReturnType<typeof fixtureAction>) => { json: unknown; status?: number },
+  { showUsageInSidebar = true } = {}
 ) => {
   const user = await registerDisposableUser(
     `audit_${randomUUID().slice(0, 8)}`,
     'audit-spec-password'
   );
+  await setAccountData(HOMESERVER, user.accessToken, user.userId, 'io.mindroom.settings', {
+    showUsageInSidebar,
+  });
   const roomId = await createRoom(HOMESERVER, user.accessToken, { name: roomName });
   const action = fixtureAction(roomId);
-  const hits = { sessions: 0, list: [] as URL[], detail: [] as URL[] };
+  const hits = { sessions: 0, probes: [] as URL[], list: [] as URL[], detail: [] as URL[] };
 
   // As in mockEmptyRoomTriggers, leave the rest of the deployment config in place.
   await page.route('**/config.json', async (route) => {
@@ -78,6 +83,8 @@ const openActivity = async (
             expires_at: Math.floor(Date.now() / 1000) + 3600,
           },
         });
+      case 'GET /api/usage/limits':
+        return route.fulfill({ status: 403, headers });
       default:
         return route.fulfill({ status: 404, headers });
     }
@@ -92,25 +99,26 @@ const openActivity = async (
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       expect(request.method()).toBe('GET');
       const url = new URL(request.url());
-      (url.pathname === auditPath ? hits.list : hits.detail).push(url);
+      if (url.pathname !== auditPath) hits.detail.push(url);
+      else if (url.searchParams.get('limit') === '1') hits.probes.push(url);
+      else hits.list.push(url);
       return route.fulfill({ headers, ...audit(url, action) });
     }
   );
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...user });
-  await page.goto('/usage/');
   const usageView = page.getByTestId('usage-view');
-  await expect(usageView.getByRole('button', { name: 'Usage', pressed: true })).toBeVisible();
-  expect(hits.list).toHaveLength(0);
-  await usageView.getByRole('button', { name: 'Agent Activity' }).click();
-  return { usageView, roomId, hits };
+  const usageEntry = page
+    .getByRole('navigation', { name: 'Main', exact: true })
+    .getByRole('button', { name: 'Usage', exact: true });
+  return { usageView, usageEntry, roomId, hits };
 };
 
-test('filters and paginates activity, recovers from an invalid cursor, and jumps from detail', async ({
+test('opens Agent Activity from the sidebar without provider usage, filters pages and jumps from detail', async ({
   page,
 }) => {
   const result = '<script>fixture result</script>';
-  const { usageView, roomId, hits } = await openActivity(page, (url, action) => {
+  const { usageView, usageEntry, roomId, hits } = await signInForActivity(page, (url, action) => {
     if (url.pathname !== auditPath)
       return {
         json: {
@@ -139,6 +147,13 @@ test('filters and paginates activity, recovers from an invalid cursor, and jumps
         return { json: { items: [action], has_more: true, next_cursor: 'page_2' } };
     }
   });
+  await expect(usageEntry).toBeVisible();
+  expect(hits.probes).toHaveLength(1);
+  expect(hits.list).toHaveLength(0);
+  await usageEntry.click();
+  await expect(
+    usageView.getByRole('button', { name: 'Agent Activity', pressed: true })
+  ).toBeVisible();
   const first = usageView.getByRole('button', { name: /Read the checklist/ });
   await expect(first).toBeVisible();
   expect(hits.list).toHaveLength(1);
@@ -193,11 +208,35 @@ test('filters and paginates activity, recovers from an invalid cursor, and jumps
   expect(hits.sessions).toBeGreaterThan(0);
 });
 
+test('opens Agent Activity from Home Options when Usage is hidden from the rail', async ({
+  page,
+}) => {
+  const { usageView, usageEntry, hits } = await signInForActivity(
+    page,
+    (_url, action) => ({ json: { items: [action], has_more: false, next_cursor: null } }),
+    { showUsageInSidebar: false }
+  );
+  await expect(usageEntry).toHaveCount(0);
+  await page.getByRole('button', { name: 'Home Options' }).click();
+  const usageOption = page.getByRole('menuitem', { name: 'Usage', exact: true });
+  await expect(usageOption).toBeVisible();
+  await usageOption.click();
+  await expect(
+    usageView.getByRole('button', { name: 'Agent Activity', pressed: true })
+  ).toBeVisible();
+  await expect(usageView.getByRole('button', { name: /Read the checklist/ })).toBeVisible();
+  expect(hits.probes).toHaveLength(1);
+});
+
 test('shows the older-backend fallback only after an audit endpoint 404', async ({ page }) => {
-  const { usageView, hits } = await openActivity(page, () => ({
+  const { usageView, usageEntry, hits } = await signInForActivity(page, () => ({
     status: 404,
     json: { detail: 'Not Found' },
   }));
+  await expect.poll(() => hits.probes.length).toBe(1);
+  await expect(usageEntry).toHaveCount(0);
+  // Without either API, only a direct visit to the URL opens the Usage page.
+  await page.goto('/usage/');
   await expect(
     usageView.getByText('This MindRoom server does not support agent activity yet.')
   ).toBeVisible();

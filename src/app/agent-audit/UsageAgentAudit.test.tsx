@@ -103,7 +103,6 @@ it.each([
     patch: { status: 'loading', loading: true },
     hint: 'Checking provider usage…',
   },
-  { name: 'unavailable', patch: {}, hint: 'Usage data unavailable' },
   // Usage shows the unavailable body and retry action when a runtime has no usable snapshot.
   {
     name: 'runtime without a snapshot',
@@ -141,10 +140,34 @@ it.each([
   }
 );
 
+it('defaults to Agent Activity once the provider usage check finishes without data', async () => {
+  Object.assign(mocks.usage, { status: 'loading', loading: true });
+  const { rerender } = renderUsage();
+  expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
+  expect(mocks.send).not.toHaveBeenCalled();
+
+  Object.assign(mocks.usage, { status: 'unavailable', loading: false });
+  rerender();
+  expect(screen.getByRole('button', { name: 'Agent Activity', pressed: true })).toBeTruthy();
+  expect(screen.queryByText('Usage data unavailable')).toBeNull();
+  expect(await screen.findByRole('button', { name: /Read the checklist/ })).toBeTruthy();
+});
+
+it('respects an explicit choice of Usage when its check finishes without data', () => {
+  Object.assign(mocks.usage, { status: 'loading', loading: true });
+  const { rerender } = renderUsage();
+  switchTo('Usage');
+
+  Object.assign(mocks.usage, { status: 'unavailable', loading: false });
+  rerender();
+  expect(screen.getByRole('button', { name: 'Usage', pressed: true })).toBeTruthy();
+  expect(screen.getByText('Usage data unavailable')).toBeTruthy();
+  expect(mocks.send).not.toHaveBeenCalled();
+});
+
 it('shows the older-server message for endpoint 404 without replacing provider usage', async () => {
   mocks.send.mockResolvedValue(new Response(null, { status: 404 }));
   renderUsage();
-  switchTo('Agent Activity');
   expect(
     await screen.findByText('This MindRoom server does not support agent activity yet.')
   ).toBeTruthy();
@@ -157,7 +180,6 @@ it.each(['leaves', 'is deleted'] as const)(
   'clears the selected room from the picker and query when it %s',
   async (change) => {
     const { mx } = renderUsage();
-    switchTo('Agent Activity');
     await screen.findByRole('button', { name: /Read the checklist/ });
     const picker = screen.getByRole('combobox', { name: 'Room' });
     const lastQuery = () =>
@@ -184,7 +206,6 @@ it.each(['leaves', 'is deleted'] as const)(
 
 it('blocks invalid date ranges and applies text filters on Enter', async () => {
   renderUsage();
-  switchTo('Agent Activity');
   await screen.findByRole('button', { name: /Read the checklist/ });
   fireEvent.change(screen.getByLabelText('Since'), { target: { value: '2026-12-02T00:00' } });
   await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
@@ -210,7 +231,6 @@ it('does not send applied or pending filters to a new origin after server discov
   try {
     mocks.urls = [serverA, serverB];
     const { rerender } = renderUsage();
-    switchTo('Agent Activity');
     expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
       'value',
       serverA

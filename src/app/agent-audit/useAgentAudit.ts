@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { clientSessions } from '../computer/clientSessions';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
 import {
@@ -21,17 +22,62 @@ import type { AgentAction, AgentActionFilters, AgentActionListResponse } from '.
 
 type AuditOriginStatus = 'pending' | 'unavailable' | 'no_direct' | 'ready';
 
+const directOrigins = (urls: string[]) => [...new Set(urls.filter(isDirectOriginEligible))];
+
+const directAuditTransport = (mx: MatrixClient, origin: string | undefined) => {
+  const direct = directMindroomTransport(mx, origin);
+  if (!direct?.hasDirect || !direct.directOrigin) return undefined;
+  const { key, directOrigin } = direct;
+  // Older servers can block audit CORS while allowing client routes. Share sign-in, not health.
+  return new MindroomTransport(key, directOrigin, clientSessions(mx, directOrigin));
+};
+
+const availabilityKey = (mx: MatrixClient, userId: string | null, origin: string) =>
+  ['agent-audit', 'availability', mx.getHomeserverUrl(), userId, origin] as const;
+
+/** Check only trusted direct origins. Cache the answer, not the activity row. */
+export const useAgentAuditAvailable = (enabled = true): boolean => {
+  const mx = useMatrixClient();
+  const userId = mx.getUserId();
+  const { urls } = useComputerApiUrls();
+  return useQueries({
+    queries:
+      enabled && userId
+        ? directOrigins(urls).map((origin) => ({
+            queryKey: availabilityKey(mx, userId, origin),
+            staleTime: 60_000,
+            retry: false,
+            queryFn: async ({ signal }: { signal: AbortSignal }) => {
+              const transport = directAuditTransport(mx, origin);
+              if (!transport) return false;
+              try {
+                return (await fetchAgentActions(transport, { limit: 1 }, undefined, signal)).ok;
+              } finally {
+                transport.dispose();
+              }
+            },
+          }))
+        : [],
+    combine: (results) => results.some(({ data }) => data === true),
+  });
+};
+
 export const useAgentAuditOrigin = () => {
   const mx = useMatrixClient();
   const userId = mx.getUserId();
   const { urls, pending, unavailable } = useComputerApiUrls();
-  const origins = [...new Set(urls.filter(isDirectOriginEligible))];
-  const [selection, setSelection] = useState({ userId, mx, origin: origins[0] });
+  const origins = directOrigins(urls);
+  const client = useQueryClient();
+  // When the sidebar found a reachable server, open it by default without probing again here.
+  const defaultOrigin =
+    origins.find((origin) => client.getQueryData(availabilityKey(mx, userId, origin)) === true) ??
+    origins[0];
+  const [selection, setSelection] = useState({ userId, mx, origin: defaultOrigin });
   const sameSession = selection.mx === mx && selection.userId === userId;
   const selectedOrigin =
     sameSession && selection.origin !== undefined && origins.includes(selection.origin)
       ? selection.origin
-      : origins[0];
+      : defaultOrigin;
   if (!sameSession || selection.origin !== selectedOrigin)
     setSelection({ userId, mx, origin: selectedOrigin });
   const status: AuditOriginStatus = selectedOrigin
@@ -41,13 +87,7 @@ export const useAgentAuditOrigin = () => {
       : unavailable
         ? 'unavailable'
         : 'no_direct';
-  const transport = useMemo(() => {
-    const direct = directMindroomTransport(mx, selectedOrigin);
-    if (!direct?.hasDirect || !direct.directOrigin) return undefined;
-    const { key, directOrigin } = direct;
-    // Older servers can block audit CORS while allowing client routes. Share sign-in, not health.
-    return new MindroomTransport(key, directOrigin, clientSessions(mx, directOrigin));
-  }, [mx, selectedOrigin]);
+  const transport = useMemo(() => directAuditTransport(mx, selectedOrigin), [mx, selectedOrigin]);
   useEffect(() => transport && onClientClose(mx, () => transport.dispose()), [mx, transport]);
   const selectOrigin = (origin: string) => {
     if (origins.includes(origin)) setSelection({ userId, mx, origin });

@@ -11,7 +11,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import * as openidAudience from '../matrix/openidAudience';
 import { fetchClientTriggers } from '../triggers/roomTriggersApi';
 import { action, page, userId } from './agentAudit.test.shared';
-import { useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
+import { useAgentAuditAvailable, useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
 
 const originA = 'https://first.example.test';
 const originB = 'https://second.example.test';
@@ -22,8 +22,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../computer/useComputerApiUrl', () => ({ useComputerApiUrls: () => mocks.urls }));
 
 const clients: MatrixClient[] = [];
-const makeClient = () => {
-  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
+const makeClient = (reader = userId) => {
+  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId: reader });
   clients.push(mx);
   return mx;
 };
@@ -137,6 +137,102 @@ describe('audit origin selection', () => {
       auditPath,
       triggersPath,
     ]);
+  });
+});
+
+describe('audit availability', () => {
+  const stubAudit = (reply: (url: URL) => Response) => {
+    vi.spyOn(openidAudience, 'requestAudienceOpenIdToken').mockResolvedValue({
+      access_token: 'fixture-openid',
+      token_type: 'Bearer',
+      matrix_server_name: 'matrix.example.test',
+      expires_in: 60,
+    });
+    const probe = vi.fn(reply);
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      return url.pathname === '/api/client-sessions'
+        ? Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 })
+        : probe(url);
+    });
+    return probe;
+  };
+
+  it('does not probe without a discovered direct server', () => {
+    mocks.urls = { urls: [], pending: false, unavailable: false };
+    const request = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', request);
+    const { result } = renderHook(() => useAgentAuditAvailable(), { wrapper: wrapOrigin() });
+    expect(result.current).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('accepts an empty audit response, shares and reuses probes, and prefers a reachable origin', async () => {
+    mocks.urls = { urls: [originA, originB], pending: false, unavailable: false };
+    const probe = stubAudit((url) =>
+      url.origin === originA ? new Response(null, { status: 404 }) : page([])
+    );
+    const client = new QueryClient();
+    const wrapper = wrapOrigin(makeClient(), client);
+    const first = renderHook(() => useAgentAuditAvailable(), { wrapper });
+    const second = renderHook(() => useAgentAuditAvailable(), { wrapper });
+    await waitFor(() => expect(first.result.current).toBe(true));
+    expect(second.result.current).toBe(true);
+    first.unmount();
+    second.unmount();
+
+    const again = renderHook(() => useAgentAuditAvailable(), { wrapper });
+    expect(again.result.current).toBe(true);
+    expect(client.isFetching()).toBe(0);
+    expect(probe.mock.calls.map(([url]) => url.href).sort()).toEqual([
+      `${originA}/api/audit/agent-actions?limit=1`,
+      `${originB}/api/audit/agent-actions?limit=1`,
+    ]);
+    const origin = renderHook(useAgentAuditOrigin, { wrapper });
+    expect(origin.result.current.selectedOrigin).toBe(originB);
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403, 404, 'unreachable'] as const)('caches %s as unavailable', async (failure) => {
+    mocks.urls = { urls: [originA], pending: false, unavailable: false };
+    const probe = stubAudit(() => {
+      if (failure === 'unreachable') throw new TypeError('Failed to fetch');
+      return new Response(null, { status: failure });
+    });
+    const client = new QueryClient();
+    const wrapper = wrapOrigin(makeClient(), client);
+    const first = renderHook(() => useAgentAuditAvailable(), { wrapper });
+    await waitFor(() => {
+      expect(client.getQueriesData({ queryKey: ['agent-audit', 'availability'] })).toEqual([
+        [['agent-audit', 'availability', 'https://matrix.example.test', userId, originA], false],
+      ]);
+    });
+    expect(first.result.current).toBe(false);
+    first.unmount();
+    probe.mockClear();
+
+    const again = renderHook(() => useAgentAuditAvailable(), { wrapper });
+    expect(again.result.current).toBe(false);
+    expect(client.isFetching()).toBe(0);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('checks again for a different user on the same server', async () => {
+    mocks.urls = { urls: [originA], pending: false, unavailable: false };
+    const probe = stubAudit(() => page([]));
+    const client = new QueryClient();
+    const first = renderHook(() => useAgentAuditAvailable(), {
+      wrapper: wrapOrigin(makeClient(), client),
+    });
+    await waitFor(() => expect(first.result.current).toBe(true));
+    first.unmount();
+
+    const second = renderHook(() => useAgentAuditAvailable(), {
+      wrapper: wrapOrigin(makeClient('@another:example.test'), client),
+    });
+    expect(second.result.current).toBe(false);
+    await waitFor(() => expect(second.result.current).toBe(true));
+    expect(probe).toHaveBeenCalledTimes(2);
   });
 });
 

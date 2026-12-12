@@ -133,9 +133,10 @@ export function UsagePage() {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const [activeView, setActiveView] = useState<'usage' | 'activity'>('usage');
+  const [selectedView, setSelectedView] = useState<'usage' | 'activity'>();
   const usage = useProviderUsage();
   const { ensureLoaded, snapshot } = usage;
+  const activeView = selectedView ?? (usage.available || usage.loading ? 'usage' : 'activity');
 
   useEffect(() => {
     ensureLoaded();
@@ -193,7 +194,7 @@ export function UsagePage() {
                 type="button"
                 className={css.SegmentTab}
                 aria-pressed={activeView === 'usage'}
-                onClick={() => setActiveView('usage')}
+                onClick={() => setSelectedView('usage')}
               >
                 {t('nav.usage')}
               </button>
@@ -201,7 +202,7 @@ export function UsagePage() {
                 type="button"
                 className={css.SegmentTab}
                 aria-pressed={activeView === 'activity'}
-                onClick={() => setActiveView('activity')}
+                onClick={() => setSelectedView('activity')}
               >
                 {auditStrings.activity}
               </button>

@@ -653,6 +653,10 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     act(() => findTab('Accounts')!.click());
     expect(container.querySelector('[data-idle-account="ollama:local"]')).toBeNull();
 
+    const usageViewButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Usage'
+    )!;
+    act(() => usageViewButton.click());
     const unavailable = makeUsageState({ snapshot: undefined, available: false });
     renderPage(unavailable);
     expect(container.querySelector('[data-testid="usage-unavailable"]')).not.toBeNull();
