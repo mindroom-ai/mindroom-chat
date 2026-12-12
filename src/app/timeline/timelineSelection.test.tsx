@@ -196,7 +196,7 @@ it.each([false, true])(
       selected = selection().toString();
       scrollTo(0); // Fast scroll before selectionchange, inserting a disjoint window before the range.
     });
-    expect(selected).toBe(first.textContent! + last.textContent!);
+    expect(selected).toBe(first.textContent + last.textContent);
     expect(tile('row-0')).not.toBeNull();
     expect(selection().toString()).toBe(selected);
     expect((backwards ? last : first).contains(selection().anchorNode)).toBe(true);
