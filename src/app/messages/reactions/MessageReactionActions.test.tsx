@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ImageUsage } from '../../emoji/custom/types';
 import { ImagePack } from '../../emoji/custom/ImagePack';
+import { loadEmojiData } from '../../emoji/emojiData';
 import { AuthenticatedImage } from '../../avatars/AuthenticatedImage';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
@@ -243,6 +244,7 @@ it.each([
 );
 
 it('freezes quick reaction keys while open, tracks own reactions and hides the whole strip when narrow', async () => {
+  await loadEmojiData();
   const history = (key: string) =>
     new MatrixEvent({
       type: 'io.element.recent_emoji',
@@ -292,12 +294,12 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
   const hidden = () => renderer!.root.findByType('div').props.hidden;
   const buttons = () => renderer!.root.findAllByType('button');
   const keys = () => buttons().map((button) => button.findByType('span').children.join(''));
-  expect(keys()).toEqual(['👍️', '❤️', '😂']);
+  expect(keys()).toEqual(['👍', '❤️', '😂']);
   expect(hidden()).toBe(false);
   expect(buttons()[0]!.props).toMatchObject({ 'aria-pressed': false });
   expect(buttons()[0]!.props.role).toBeUndefined();
   await act(() => buttons()[0]!.props.onClick());
-  expect(react).toHaveBeenCalledWith('👍️', undefined);
+  expect(react).toHaveBeenCalledExactlyOnceWith('👍', undefined);
 
   const rerank = mx.on.mock.calls.find(([event]) => event === ClientEvent.AccountData)?.[1] as (
     event: MatrixEvent
@@ -305,7 +307,7 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
   const sync = history('🎉');
   mx.getAccountData.mockReturnValue(sync);
   act(() => rerank(sync));
-  expect(keys()).toEqual(['👍️', '❤️', '😂']);
+  expect(keys()).toEqual(['👍', '❤️', '😂']);
 
   mine.add(new MatrixEvent({ event_id: '$mine', sender: mx.getUserId() }));
   const repaint = listeners.mock.calls.find(
@@ -313,13 +315,15 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
   )?.[1] as () => void;
   act(repaint);
   expect(buttons()[0]!.props['aria-pressed']).toBe(true);
+  await act(() => buttons()[0]!.props.onClick());
+  expect(react).toHaveBeenLastCalledWith('👍️', undefined);
   width = 419;
   act(resize);
   expect(hidden()).toBe(true);
   width = 420;
   act(resize);
   expect(hidden()).toBe(false);
-  expect(keys()).toEqual(['👍️', '❤️', '😂']);
+  expect(keys()).toEqual(['👍', '❤️', '😂']);
 
   act(() => renderer!.unmount());
   act(mount);
