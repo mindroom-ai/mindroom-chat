@@ -189,8 +189,7 @@ for (const [themeId, width] of [
       expect(await typingBar.evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(
         /(?:rgba|color\().*(?:0\.[0-9]+\))$/
       );
-      // Protect the shared material boundary across attachment, voice, format,
-      // sticker, emoji and send controls; failures include the offending styles.
+      // Check every visible composer button's shared glass styling and report offending styles.
       expect(
         await buttons.evaluateAll((nodes) =>
           nodes.flatMap((node) => {
