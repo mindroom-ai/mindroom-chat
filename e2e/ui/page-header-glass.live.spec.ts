@@ -8,7 +8,12 @@ import {
 } from '../helpers/disposableAccounts';
 import { expectFloatingNavHeader } from '../helpers/glassVisual';
 import { expectInsetScrollbar } from '../helpers/insetScrollbar';
-import { addRoomToSpace, createPrivateRoom, createPrivateSpace, matrixFetch } from '../helpers/matrix';
+import {
+  addRoomToSpace,
+  createPrivateRoom,
+  createPrivateSpace,
+  matrixFetch,
+} from '../helpers/matrix';
 
 // Directory results are local fixtures; the service worker must not bypass routing.
 test.use({ serviceWorkers: 'block' });

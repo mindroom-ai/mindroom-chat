@@ -402,7 +402,9 @@ test.describe.serial('Space Threads overview', () => {
 
       await switcherTrigger.click();
       await page.locator(`[data-space-switcher-option="${workspace.designSpaceId}"]`).click();
-      await expect(threadsPage.getByText('Typography scale adjustments')).toBeVisible({ timeout: 20_000 });
+      await expect(threadsPage.getByText('Typography scale adjustments')).toBeVisible({
+        timeout: 20_000,
+      });
 
       await switcherTrigger.click();
       await page.locator(`[data-space-switcher-option="${workspace.spaceId}"]`).click();
@@ -457,9 +459,8 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page).toHaveURL(new RegExp(encodeURIComponent(infraRoomId)), {
         timeout: 20_000,
       });
-      await expect(page.getByRole('main').getByText('Rotate staging TLS certificates').first()).toBeVisible({
-        timeout: 20_000,
-      });
+      const post = page.getByRole('main').getByText('Rotate staging TLS certificates').first();
+      await expect(post).toBeVisible({ timeout: 20_000 });
     } finally {
       await context.close();
     }
