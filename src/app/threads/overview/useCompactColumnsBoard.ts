@@ -57,7 +57,7 @@ export const seedCompactColumnsPosition = (
   position: ColumnViewport
 ) => {
   const scope = getScopeColumnsMemory(memory, scopeKey);
-  if (scope.scrollLeft !== undefined || scope.scrollTops.size || scope.limits.size) return;
+  if (scope.scrollLeft !== undefined || scope.scrollTops.size || scope.limits.size) return false;
   scope.scrollLeft = position.left;
   for (const panel of position.panels) {
     const id = COMPACT_THREAD_SECTION_ORDER.find((section) => section === panel.id);
@@ -66,6 +66,7 @@ export const seedCompactColumnsPosition = (
     if (panel.limit && panel.limit > COMPACT_COLUMN_INITIAL_CARDS)
       scope.limits.set(id, panel.limit);
   }
+  return true;
 };
 
 export type UseCompactColumnsBoardOptions = {

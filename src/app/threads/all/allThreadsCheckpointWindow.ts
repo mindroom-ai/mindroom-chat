@@ -132,10 +132,9 @@ export const readCheckpointWindow = async (
         if (isKnownRedactedEventId(room, id)) continue;
         const root = events.get(id);
         const related = (pointer?: string) => {
-          const event = pointer && events.get(pointer);
-          return event && event.threadRootId === id && !isKnownRedactedEventId(room, pointer!)
-            ? event
-            : undefined;
+          if (!pointer || isKnownRedactedEventId(room, pointer)) return undefined;
+          const event = events.get(pointer);
+          return event?.threadRootId === id ? event : undefined;
         };
         const reply = window.has(id) ? related(replyId) : undefined;
         const title = window.has(id) ? related(titleId) : undefined;
