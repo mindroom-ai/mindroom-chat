@@ -353,6 +353,7 @@ export function RoomNavItem({
       ref={rowRef}
       {...engagementProps}
       {...longPress}
+      className={css.RoomRow}
       style={pressableRow}
       data-menu-open={optionsAnchor ? 'true' : undefined}
       onContextMenu={openContextMenu}

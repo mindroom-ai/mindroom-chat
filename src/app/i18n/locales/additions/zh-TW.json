@@ -760,6 +760,7 @@
       "failed": "無法開始聊天，請再試一次。"
     },
     "homeNav": {
+      "outsideSpaces": "空間之外",
       "dmsTab": "私訊",
       "lists": "首頁清單",
       "filterDms": "篩選私人訊息",

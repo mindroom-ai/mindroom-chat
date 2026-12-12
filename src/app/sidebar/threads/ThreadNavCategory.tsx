@@ -3,11 +3,9 @@ import { useAtom } from 'jotai';
 import { localDigits } from '../../lib/localDigits';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Button, Icon, Icons, Scroll, Text, type IconSrc } from 'folds';
-import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import { Icon, Icons, Scroll, Text } from 'folds';
 import { makeThreadSidebarPreferencesAtom } from '../../threads/cross-room/threadSidebarPreferences';
 import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
-import { GroupThreadsIcon } from '../../threads/overview/GroupThreadsIcon';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { phoneNavDrawerClosedState } from '../../navigation/phoneNavDrawer';
 import {
@@ -30,17 +28,17 @@ import { ThreadNavItem } from './ThreadNavItem';
 import * as css from './threadNav.css';
 
 export const THREAD_NAV_CATEGORY_ID = makeNavCategoryId('mindroom', 'threads');
+const groupCategoryId = (id: LiveThreadWorkflowRow['section']) =>
+  makeNavCategoryId(THREAD_NAV_CATEGORY_ID, id);
 
 function HeaderToggle({
   label,
   hint,
-  icon,
   pressed,
   onClick,
 }: {
   label: string;
   hint: string;
-  icon: IconSrc;
   pressed: boolean;
   onClick: () => void;
 }) {
@@ -54,14 +52,13 @@ function HeaderToggle({
         type="button"
         className={css.HeaderToggle}
         aria-label={label}
+        title={hint}
         aria-describedby={hintId}
         aria-pressed={pressed}
         onClick={onClick}
       >
-        <Icon className={css.HeaderToggleIcon} size="50" src={icon} aria-hidden />
-        <span className={css.HeaderToggleLabel} aria-hidden>
-          {label}
-        </span>
+        <span className={css.SwitchMark} aria-hidden />
+        <span aria-hidden>{label}</span>
       </button>
     </>
   );
@@ -147,14 +144,25 @@ export function ThreadNavCategory({
   const selectedThreadId = getRoomSearchParams(searchParams).threadId;
   const { needsYouOutside } = getSpaceThreadsSearchParams(searchParams);
   const headingId = useId();
-  const renderRows = (entries: CrossRoomThreadIndexEntry[]) =>
-    entries.map((entry) => (
+  const selected =
+    !closed && selectedThreadId && selectedRoomId
+      ? flat.find(
+          ({ entry }) => entry.roomId === selectedRoomId && entry.threadRootId === selectedThreadId
+        )
+      : undefined;
+  const visibleSelected =
+    selected && (!grouped || !closedCategories.has(groupCategoryId(selected.section)))
+      ? selected
+      : undefined;
+  const renderRows = (rows: LiveThreadWorkflowRow[]) =>
+    rows.map((row) => (
       <ThreadNavItem
-        key={entry.key}
-        entry={entry}
-        selected={entry.roomId === selectedRoomId && entry.threadRootId === selectedThreadId}
-        pinned={pinned.has(entry.key)}
-        onTogglePin={() => updatePreferences({ type: 'TOGGLE_PIN', threadKey: entry.key })}
+        key={row.entry.key}
+        entry={row.entry}
+        section={row.section}
+        selected={row === visibleSelected}
+        pinned={pinned.has(row.entry.key)}
+        onTogglePin={() => updatePreferences({ type: 'TOGGLE_PIN', threadKey: row.entry.key })}
       />
     ));
   const sectionLabel = (id: LiveThreadWorkflowRow['section']) =>
@@ -166,8 +174,12 @@ export function ThreadNavCategory({
   );
 
   return (
-    <NavCategory className={css.RecentlyOpenedCategory} data-testid="thread-nav-category">
-      <NavCategoryHeader className={css.CategoryHeader}>
+    <NavCategory
+      className={css.RecentlyOpenedCategory}
+      data-testid="thread-nav-category"
+      data-live-selection={visibleSelected ? '' : undefined}
+    >
+      <NavCategoryHeader className={css.CategoryHeader} style={{ paddingInline: 0 }}>
         <RoomNavCategoryButton
           id={headingId}
           data-category-id={THREAD_NAV_CATEGORY_ID}
@@ -183,14 +195,12 @@ export function ThreadNavCategory({
             <HeaderToggle
               label={t('threadNav.group')}
               hint={t('threadNav.live.groupHint')}
-              icon={GroupThreadsIcon}
               pressed={grouped}
               onClick={toggleGroup}
             />
             <HeaderToggle
               label={t('threadNav.forMe')}
               hint={t('threadNav.forMeHint')}
-              icon={Icons.User}
               pressed={involvedOnly}
               onClick={() =>
                 updatePreferences({ type: 'SET_INVOLVED_ONLY', involvedOnly: !involvedOnly })
@@ -227,30 +237,28 @@ export function ThreadNavCategory({
             </Text>
           )}
           {grouped
-            ? sections.map(({ id, entries, total }) => {
-                const categoryId = makeNavCategoryId(THREAD_NAV_CATEGORY_ID, id);
+            ? sections.map(({ id, rows, total }) => {
+                const categoryId = groupCategoryId(id);
                 const sectionClosed = closedCategories.has(categoryId);
+                const label = sectionLabel(id);
+                const count = digits(total);
                 return (
-                  <section key={id} aria-label={sectionLabel(id)}>
-                    <Button
-                      size="300"
-                      variant="Secondary"
-                      fill="None"
-                      radii="300"
+                  <section key={id} aria-label={label}>
+                    <RoomNavCategoryButton
+                      className={css.GroupToggle}
                       data-category-id={categoryId}
-                      aria-expanded={!sectionClosed}
+                      aria-label={`${label} · ${count}`}
+                      closed={sectionClosed}
                       onClick={handleCategoryClick}
-                      before={
-                        <Icon
-                          size="100"
-                          src={sectionClosed ? Icons.ChevronRight : Icons.ChevronBottom}
-                          data-directional={sectionClosed || undefined}
-                        />
+                      after={
+                        <span className={css.GroupCount} aria-hidden>
+                          {count}
+                        </span>
                       }
                     >
-                      <Text size="B300">{`${sectionLabel(id)} · ${digits(total)}`}</Text>
-                    </Button>
-                    {!sectionClosed && renderRows(entries)}
+                      {label}
+                    </RoomNavCategoryButton>
+                    {!sectionClosed && renderRows(rows)}
                   </section>
                 );
               })

@@ -80,9 +80,12 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
   RoomNavCategoryButton: ({
     children,
     closed,
+    after: _after,
     ...props
-  }: React.ButtonHTMLAttributes<HTMLButtonElement> & { closed?: boolean }) =>
-    React.createElement('button', { ...props, 'aria-expanded': !closed }, children),
+  }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+    closed?: boolean;
+    after?: React.ReactNode;
+  }) => React.createElement('button', { ...props, 'aria-expanded': !closed }, children),
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: (() => {
@@ -115,8 +118,9 @@ vi.mock('./threadNav.css', () => ({
   HeaderControls: 'HeaderControls',
   CategoryState: 'CategoryState',
   HeaderToggle: 'HeaderToggle',
-  HeaderToggleIcon: 'HeaderToggleIcon',
-  HeaderToggleLabel: 'HeaderToggleLabel',
+  SwitchMark: 'SwitchMark',
+  GroupToggle: 'GroupToggle',
+  GroupCount: 'GroupCount',
   RecentlyOpenedPanel: 'RecentlyOpenedPanel',
   RecentlyOpenedCategory: 'RecentlyOpenedCategory',
   RecentlyOpenedList: 'RecentlyOpenedList',
@@ -445,16 +449,20 @@ describe('LiveThreadsDock', () => {
   it.each([
     ['Group', 'Group live threads by status'],
     ['For me', 'Only threads you take part in, that an agent posted for you, or that you pinned'],
-  ])('gives %s an accessible toggle name and a separate reveal label', (name, description) => {
-    render(categoryTree());
-    const toggle = screen.getByRole('button', { name, description });
-    const label = within(toggle).getByText(name, { selector: 'span' });
-    expect(label.getAttribute('aria-hidden')).toBe('true');
-    expect(label.classList.contains('HeaderToggleLabel')).toBe(true);
-    toggle.focus();
-    fireEvent.keyUp(toggle, { key: 'Tab' });
-    expect(screen.queryByRole('tooltip')).toBeNull();
-  });
+  ])(
+    'shows the %s label and provides the hint without changing its accessible name',
+    (name, description) => {
+      render(categoryTree());
+      const toggle = screen.getByRole('button', { name, description });
+      const label = within(toggle).getByText(name, { selector: 'span' });
+      expect(label.getAttribute('aria-hidden')).toBe('true');
+      expect(label.hidden).toBe(false);
+      expect(toggle.title).toBe(description);
+      toggle.focus();
+      fireEvent.keyUp(toggle, { key: 'Tab' });
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    }
+  );
 
   it('shows a distinct empty state when the default For me hides every thread', () => {
     store.set(crossRoomThreadIndexAtom, {

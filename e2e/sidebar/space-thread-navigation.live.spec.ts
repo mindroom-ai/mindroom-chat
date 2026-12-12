@@ -45,9 +45,7 @@ test('thread navigation retains the selected space', async ({ page }, testInfo) 
   const roomPath = `/${encodeURIComponent(spaceId)}/${encodeURIComponent(fixture.roomId)}`;
   await page.goto(roomPath);
   const panel = page.getByTestId('resizable-page-nav');
-  const spaceHeader = panel
-    .locator('header')
-    .getByText('Thread navigation space', { exact: true });
+  const spaceHeader = panel.locator('header').getByText('Thread navigation space', { exact: true });
   const roomLink = panel.getByRole('link', { name: 'Space navigation room', exact: true });
   const assertSpace = async () => {
     await expect(spaceHeader).toBeVisible();
@@ -59,11 +57,30 @@ test('thread navigation retains the selected space', async ({ page }, testInfo) 
   };
 
   await openThreadsCategory(page);
-  await page
-    .getByTestId('thread-nav-list')
-    .getByRole('button', { name: /^Open thread: Keep this thread in its space/ })
-    .click();
+  const dock = panel.getByTestId('live-threads-dock');
+  const thread = dock.getByRole('button', { name: /^Open thread: Keep this thread in its space/ });
+  await thread.click();
   await assertSpace();
+
+  const roomRow = roomLink.locator('xpath=..');
+  const transparent = 'rgba(0, 0, 0, 0)';
+  await expect(thread).toHaveAttribute('aria-current', 'true');
+  await expect(roomLink).toHaveAttribute('aria-current', 'page');
+  await expect(roomRow).toHaveCSS('background-color', transparent);
+  const group = dock.getByRole('button', { name: 'Group', exact: true });
+  if ((await group.getAttribute('aria-pressed')) === 'false') await group.click();
+  await expect(thread).toBeVisible();
+  const needsYou = dock.getByRole('button', { name: 'Needs you · 1', exact: true });
+  await needsYou.click();
+  await expect(thread).toHaveCount(0);
+  await expect(roomLink).toHaveAttribute('aria-current', 'page');
+  await expect(roomRow).not.toHaveCSS('background-color', transparent);
+  await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(fixture.rootId);
+
+  await needsYou.click();
+  await expect(roomRow).toHaveCSS('background-color', transparent);
+  await dock.getByRole('button', { name: 'Live threads', exact: true }).click();
+  await expect(roomRow).not.toHaveCSS('background-color', transparent);
 
   await page.goto(roomPath);
   await page.locator(`[data-thread-root-id="${fixture.rootId}"]`).click();

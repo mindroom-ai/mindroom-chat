@@ -1,34 +1,123 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { transition } from '../../ui/styles/transition';
-import { Segment, Segments } from '../../ui/styles/Segmented.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
-const compactHeader = '(max-width: 13rem)';
+export const CategoryHeader = style({
+  flexWrap: 'wrap',
+  gap: toRem(3),
+  marginInlineEnd: toRem(11),
+});
+export const CategoryToggle = style({
+  flex: '1 0 max-content',
+  maxInlineSize: '100%',
+  minBlockSize: toRem(34),
+});
+globalStyle(`${CategoryToggle} > span > span`, {
+  fontSize: toRem(13),
+  fontWeight: 650,
+  opacity: 1,
+  letterSpacing: '-0.02em',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+});
+export const HeaderControls = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: toRem(4),
+  maxInlineSize: '100%',
+});
 
-export const CategoryHeader = style({ containerType: 'inline-size' });
-export const CategoryToggle = style({ minInlineSize: 0, whiteSpace: 'nowrap' });
-export const HeaderControls = style([Segments, { flexShrink: 0 }]);
-
-// Use the gap to the first thread row without increasing the dock header's height.
 export const HeaderToggle = style([
-  Segment,
-  touchTarget(toRem(1), '', { blockReach: toRem(2) }),
-  { display: 'flex', alignItems: 'center', whiteSpace: 'nowrap' },
+  touchTarget(toRem(1), '', { blockReach: toRem(3) }),
+  {
+    display: 'flex',
+    alignItems: 'center',
+    gap: toRem(4),
+    minBlockSize: toRem(28),
+    paddingInline: toRem(2),
+    border: 0,
+    borderRadius: toRem(5),
+    background: 'none',
+    color: 'inherit',
+    font: 'inherit',
+    fontSize: toRem(11.5),
+    fontWeight: 530,
+    textAlign: 'start',
+    overflowWrap: 'anywhere',
+    cursor: 'pointer',
+    ':focus-visible': { outline: `2px solid ${color.Primary.Main}` },
+    '@media': {
+      '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
+    },
+  },
 ]);
 
-// At normal widths, labels alone leave room for the dock title. Icons are the narrow fallback.
-export const HeaderToggleIcon = style({
-  display: 'none',
-  '@container': {
-    [compactHeader]: { display: 'block' },
+const slide = createVar();
+export const SwitchMark = style({
+  position: 'relative',
+  flex: 'none',
+  inlineSize: toRem(18),
+  blockSize: toRem(11),
+  boxSizing: 'border-box',
+  border: `1px solid ${color.Background.ContainerLine}`,
+  borderRadius: config.radii.Pill,
+  backgroundColor: color.Background.ContainerActive,
+  vars: { [slide]: toRem(7) },
+  selectors: {
+    '&:dir(rtl)': { vars: { [slide]: toRem(-7) } },
+    '&::after': {
+      content: '""',
+      position: 'absolute',
+      insetInlineStart: toRem(1),
+      insetBlockStart: toRem(1),
+      inlineSize: toRem(7),
+      blockSize: toRem(7),
+      backgroundColor: color.Background.OnContainer,
+      borderRadius: config.radii.Pill,
+    },
+    [`${HeaderToggle}[aria-pressed=true] &`]: {
+      backgroundColor: color.Primary.Main,
+      borderColor: color.Primary.Main,
+    },
+    [`${HeaderToggle}[aria-pressed=true] &::after`]: {
+      transform: `translateX(${slide})`,
+      backgroundColor: color.Primary.OnMain,
+    },
+  },
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      selectors: { '&::after': { transition: transition(['transform']) } },
+    },
+    '(forced-colors: active)': {
+      forcedColorAdjust: 'none',
+      backgroundColor: 'Canvas',
+      borderColor: 'ButtonText',
+      selectors: {
+        '&::after': { backgroundColor: 'ButtonText' },
+        [`${HeaderToggle}[aria-pressed=true] &`]: {
+          backgroundColor: 'Highlight',
+          borderColor: 'Highlight',
+        },
+        [`${HeaderToggle}[aria-pressed=true] &::after`]: { backgroundColor: 'HighlightText' },
+      },
+    },
   },
 });
 
-export const HeaderToggleLabel = style({
-  '@container': {
-    [compactHeader]: { display: 'none' },
+export const GroupToggle = style({
+  inlineSize: '100%',
+  minBlockSize: toRem(29),
+  borderRadius: toRem(5),
+  '@media': {
+    '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
   },
+});
+export const GroupCount = style({
+  fontSize: toRem(11),
+  fontVariantNumeric: 'tabular-nums',
+  opacity: 0.78,
+  paddingInlineEnd: toRem(4),
 });
 
 export const CategoryState = style({
@@ -54,6 +143,9 @@ export const RecentlyOpenedPanel = style({
       backgroundColor: color.Background.ContainerLine,
       pointerEvents: 'none',
     },
+    '&[data-live-dock]': { paddingInlineStart: toRem(11) },
+    '&[data-live-dock]::before': { insetInline: 0 },
+    '&[data-live-dock]:has(> [role=separator])': { paddingBlockStart: toRem(12) },
     '&[data-collapsed=true]': {
       maxHeight: 'none',
     },
@@ -72,6 +164,7 @@ export const RecentlyOpenedResizeHandle = style({
   cursor: 'row-resize',
   touchAction: 'none',
   userSelect: 'none',
+  selectors: { '[data-live-dock] > &': { top: 0, height: toRem(10) } },
   ':focus-visible': {
     outline: `${config.borderWidth.B300} solid ${color.Primary.Main}`,
     outlineOffset: `calc(-1 * ${config.borderWidth.B300})`,
@@ -85,6 +178,11 @@ export const RecentlyOpenedResizeGrip = style({
   backgroundColor: color.Background.ContainerLine,
   transition: transition(['background-color']),
   selectors: {
+    '[data-live-dock] &': {
+      width: toRem(23),
+      height: toRem(2),
+      backgroundColor: `color-mix(in srgb, ${color.Background.OnContainer} 42%, transparent)`,
+    },
     [`.${RecentlyOpenedResizeHandle}:hover &, .${RecentlyOpenedResizeHandle}:focus-visible &`]: {
       backgroundColor: color.Primary.Main,
     },
@@ -145,8 +243,34 @@ export const RecentlyOpenedEntry = style({
   },
 });
 
+const liveSelection = `color-mix(in srgb, ${color.Primary.Container} 84%, ${color.Background.ContainerActive})`;
 export const Entry = style({
   position: 'relative',
+  selectors: {
+    '&&': { borderRadius: toRem(8), fontSize: toRem(13) },
+    '&&[data-selected=true]': {
+      backgroundColor: liveSelection,
+      color: `color-mix(in srgb, ${color.Primary.OnContainer} 65%, ${color.Background.OnContainer})`,
+    },
+  },
+  '@media': {
+    '(forced-colors: active)': {
+      selectors: {
+        '&&[data-selected=true]': { outline: '1px solid Highlight', outlineOffset: '-1px' },
+      },
+    },
+  },
+});
+export const EntryContent = style({ selectors: { '&&': { paddingInlineStart: toRem(5) } } });
+export const EntryStatus = style({
+  fontSize: toRem(16),
+  flexShrink: 0,
+  color: `color-mix(in srgb, ${color.Warning.Main} 82%, ${color.Background.OnContainer})`,
+  selectors: {
+    '&[data-working]': {
+      color: `color-mix(in srgb, ${color.Success.Main} 82%, ${color.Primary.Main})`,
+    },
+  },
 });
 
 export const EntrySummary = style({
@@ -159,6 +283,7 @@ export const EntryUnreadDot = style({
   flexShrink: 0,
   borderRadius: '999px',
   backgroundColor: color.Primary.Main,
+  '@media': { '(forced-colors: active)': { border: '2px solid Highlight' } },
 });
 
 export const EntryActions = style({
@@ -180,13 +305,13 @@ export const EntryActions = style({
       pointerEvents: 'auto',
     },
     [`.${Entry}[data-selected='true'] &`]: {
-      background: `linear-gradient(to right, transparent, ${color.Background.ContainerActive} 45%)`,
+      background: `linear-gradient(to right, transparent, ${liveSelection} 45%)`,
     },
     'html[dir=rtl] &': {
       background: `linear-gradient(to left, transparent, ${color.Background.ContainerHover} 45%)`,
     },
     [`html[dir=rtl] .${Entry}[data-selected='true'] &`]: {
-      background: `linear-gradient(to left, transparent, ${color.Background.ContainerActive} 45%)`,
+      background: `linear-gradient(to left, transparent, ${liveSelection} 45%)`,
     },
   },
 });

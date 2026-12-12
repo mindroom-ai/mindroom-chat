@@ -1,4 +1,5 @@
 import classNames from 'classnames';
+import { IconActivity, IconAlertCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -16,6 +17,7 @@ import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { preserveHomeRoomsScrollState } from '../../routes/roomNavigateState';
 import { usePinnedEventIds as useRoomPinnedEvents } from '../../event-store/threads/useThreadPinning';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
@@ -30,6 +32,7 @@ import { rowControlsShift } from '../../ui/nav/NavItem.css';
 
 type ThreadNavItemProps = {
   entry: CrossRoomThreadIndexEntry;
+  section: LiveThreadWorkflowRow['section'];
   /** Pinned to the top of this user's sidebar list (not a room pin). */
   pinned: boolean;
   onTogglePin: () => void;
@@ -77,7 +80,7 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, options?: Na
  * pin it in the sidebar and resolve it.
  */
 export const ThreadNavItem = memo(
-  ({ entry, pinned, onTogglePin, selected }: ThreadNavItemProps) => {
+  ({ entry, section, pinned, onTogglePin, selected }: ThreadNavItemProps) => {
     const { t } = useTranslation();
     const mx = useMatrixClient();
     const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry, {
@@ -100,6 +103,7 @@ export const ThreadNavItem = memo(
     return (
       <ThreadNavItemRow
         entry={entry}
+        section={section}
         room={room}
         title={viewModel?.displayTitleText ?? entry.summaryText}
         streaming={viewModel?.isStreaming === true}
@@ -131,6 +135,7 @@ const rowWeightStyle = { fontWeight: 'inherit' } as const;
 
 type RowProps = {
   entry: CrossRoomThreadIndexEntry;
+  section: LiveThreadWorkflowRow['section'];
   room: Room;
   title: string;
   /** An agent streams a reply in the thread, which its Compact card shows too. */
@@ -152,6 +157,7 @@ type RowProps = {
 
 function ThreadNavItemRow({
   entry,
+  section,
   room,
   title,
   streaming,
@@ -174,6 +180,8 @@ function ThreadNavItemRow({
   // A thread pinned in the room is kept there on purpose, so the sidebar offers no Resolve for it.
   const roomPinned = roomPinnedIds.includes(entry.threadRootId);
   const pinLabel = pinned ? t('threadNav.unpin') : t('threadNav.pin');
+  const working = section === 'working';
+  const StatusIcon = working ? IconActivity : IconAlertCircle;
 
   const details = (
     <Box direction="Column" gap="200">
@@ -245,6 +253,7 @@ function ThreadNavItemRow({
             onClick={onOpen}
             aria-label={[
               t('thread.aria.openThread', { title }),
+              t(working ? 'thread.workflow.working' : 'thread.workflow.needsYou'),
               streaming && t('thread.aria.agentStreaming'),
               triggerLabel,
               revealDirectionControls(entry.roomName),
@@ -253,12 +262,19 @@ function ThreadNavItemRow({
               .filter(Boolean)
               .join('. ')}
           >
-            <NavItemContent as="span">
-              <Box as="span" alignItems="Center" gap="200" style={{ minWidth: 0 }}>
+            <NavItemContent as="span" className={css.EntryContent}>
+              <StatusIcon
+                className={css.EntryStatus}
+                data-working={working || undefined}
+                size="1em"
+                stroke={1.8}
+                aria-hidden
+              />
+              <Box as="span" alignItems="Center" gap="100" grow="Yes" style={{ minWidth: 0 }}>
                 <Text
                   as="span"
                   size="T300"
-                  priority={entry.isUnread ? '500' : '300'}
+                  priority={entry.isUnread || selected ? '500' : '300'}
                   truncate
                   {...ownDirectionLine}
                   className={css.EntrySummary}

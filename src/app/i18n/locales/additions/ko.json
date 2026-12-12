@@ -760,6 +760,7 @@
       "failed": "채팅을 시작하지 못했습니다. 다시 시도하세요."
     },
     "homeNav": {
+      "outsideSpaces": "스페이스 외부",
       "dmsTab": "DM",
       "lists": "홈 목록",
       "filterDms": "다이렉트 메시지 필터링",

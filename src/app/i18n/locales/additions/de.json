@@ -776,6 +776,7 @@
       "failed": "Der Chat konnte nicht gestartet werden. Versuche es erneut."
     },
     "homeNav": {
+      "outsideSpaces": "Außerhalb von Spaces",
       "dmsTab": "Direkt",
       "lists": "Startlisten",
       "filterDms": "Direktnachrichten filtern",

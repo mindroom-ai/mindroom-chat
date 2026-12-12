@@ -37,8 +37,8 @@ const createRoom = async (accessToken: string, name: string): Promise<void> => {
 };
 
 const expectSignedInHome = async (page: Page): Promise<void> => {
-  // The home sidebar lists joined rooms under a "Rooms" section heading.
-  await expect(page.getByRole('button', { name: 'Rooms', exact: true })).toBeVisible({
+  // The home sidebar lists joined rooms under the "Outside spaces" section heading.
+  await expect(page.getByRole('button', { name: 'Outside spaces', exact: true })).toBeVisible({
     timeout: 30_000,
   });
   await expect(page.locator('input[name="passwordInput"]')).toHaveCount(0);

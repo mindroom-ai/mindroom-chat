@@ -19,12 +19,7 @@ import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { RetainedSpaceRoomRow } from '../space/RetainedSpaceRoomRow';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
-import {
-  HomeEmptyRoomAction,
-  HomeNewSpaceRow,
-  HomeSectionHeader,
-  useHomeAddRoomsMenu,
-} from './HomeSectionChrome';
+import { HomeEmptyRoomAction, HomeSectionHeader, useHomeAddRoomsMenu } from './HomeSectionChrome';
 import { HomeUnspacedRoomsSection } from './HomeUnspacedRoomsSection';
 import type { useHomeRoomSections } from './useHomeRoomSections';
 
@@ -192,48 +187,60 @@ export function HomeRoomsPane({
               onCategoryClick={onCategoryClick}
               roomPath={homeRoomPath}
             />
-            {spaceGroups.map(({ id, kind, closed, roomIds, nodes }) => (
-              <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
-                <HomeSectionHeader
-                  label={
-                    kind === 'spaces'
-                      ? t('commandPalette.sections.spaces')
-                      : t('featureUi.homeNav.chatBridges')
-                  }
-                  categoryId={id}
-                  closed={closed}
-                  roomIds={roomIds}
-                  selectedRoomId={selectedRoomId}
-                  onCategoryClick={onCategoryClick}
-                />
-                {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
-                  <RetainedSpaceRoomRow
-                    room={selectedRoom}
-                    owner={findSelectedDescendantSection(nodes, selectedRoomId)}
-                    roomPath={getHomeRoomPath}
+            {spaceGroups.map(({ id, kind, closed, roomIds, nodes }) => {
+              const createHere = kind === 'spaces' && canCreateSpace;
+              if (!nodes.length && !createHere) return null;
+              return (
+                <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
+                  <HomeSectionHeader
+                    label={
+                      kind === 'spaces'
+                        ? t('commandPalette.sections.spaces')
+                        : t('featureUi.homeNav.chatBridges')
+                    }
+                    categoryId={id}
+                    closed={closed}
+                    roomIds={roomIds}
+                    selectedRoomId={selectedRoomId}
+                    onCategoryClick={onCategoryClick}
+                    addAction={
+                      createHere
+                        ? {
+                            action: 'new-space',
+                            label: t('featureUi.createSpace.createSpaceModal.newSpace'),
+                            onClick: handleCreateSpace,
+                          }
+                        : undefined
+                    }
                   />
-                )}
-                {!closed &&
-                  nodes.map((node) => (
-                    <SpaceRoomSection
-                      key={node.section.categoryId}
-                      section={node.section}
-                      childNodes={node.children}
-                      subtreeShownRoomIds={node.subtreeShownRoomIds}
-                      spaceId={node.section.spaceId}
-                      spaceIdOrAlias={node.section.spaceId}
-                      selectedRoomId={selectedRoomId}
-                      onCategoryClick={onCategoryClick}
-                      onReorder={onReorder}
+                  {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
+                    <RetainedSpaceRoomRow
+                      room={selectedRoom}
+                      owner={findSelectedDescendantSection(nodes, selectedRoomId)}
                       roomPath={getHomeRoomPath}
-                      showOverview
-                      quietUnread
-                      pinMode="toggle"
                     />
-                  ))}
-              </NavCategory>
-            ))}
-            {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
+                  )}
+                  {!closed &&
+                    nodes.map((node) => (
+                      <SpaceRoomSection
+                        key={node.section.categoryId}
+                        section={node.section}
+                        childNodes={node.children}
+                        subtreeShownRoomIds={node.subtreeShownRoomIds}
+                        spaceId={node.section.spaceId}
+                        spaceIdOrAlias={node.section.spaceId}
+                        selectedRoomId={selectedRoomId}
+                        onCategoryClick={onCategoryClick}
+                        onReorder={onReorder}
+                        roomPath={getHomeRoomPath}
+                        showOverview
+                        quietUnread
+                        pinMode="toggle"
+                      />
+                    ))}
+                </NavCategory>
+              );
+            })}
           </div>
         )}
       </SortableRoomGroup>

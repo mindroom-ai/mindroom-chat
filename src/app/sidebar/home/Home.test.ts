@@ -857,7 +857,7 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
-  it('replaces top create/join rows with the inline + Add rooms menu when rooms exist', () => {
+  it('offers create and join from the Outside spaces header when rooms exist', () => {
     const { renderer } = renderHome(['!room:example.org']);
 
     expectPopulatedAddRoomsMenuWorks(renderer);
@@ -1301,9 +1301,7 @@ describe('Home', () => {
   it('keeps one creation action per header when Outside spaces and Spaces are folded', () => {
     const { renderer, store } = renderHome(['!room:example.org', '!work:example.org']);
     const header = (name: string) =>
-      renderer.root.find(
-        (node) => node.type === 'button' && node.props['aria-label'] === name
-      );
+      renderer.root.find((node) => node.type === 'button' && node.props['aria-label'] === name);
     const addRooms = header('Add rooms');
     const newSpace = header('New Space');
     for (const categoryId of ['home|room', 'home|spaces']) {

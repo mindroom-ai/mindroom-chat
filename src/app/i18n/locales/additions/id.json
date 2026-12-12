@@ -760,6 +760,7 @@
       "failed": "Obrolan tidak dapat dimulai. Coba lagi."
     },
     "homeNav": {
+      "outsideSpaces": "Di luar Space",
       "dmsTab": "DM",
       "lists": "Daftar Beranda",
       "filterDms": "Filter pesan langsung",

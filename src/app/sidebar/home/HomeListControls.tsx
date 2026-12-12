@@ -6,7 +6,6 @@ import { getCollapsedSectionUnread } from '../../navigation/spaceRoomSections';
 import { localDigits } from '../../lib/localDigits';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import { ownDirectionLine } from '../../ui/directional';
-import * as searchCss from '../../ui/SearchField.css';
 import { UnreadBadge } from '../../ui/UnreadBadge';
 import * as css from './HomeSections.css';
 
@@ -39,7 +38,12 @@ export function HomeListTabs({
   const unreads = useAtomValue(unreadAtom);
   const labels = [t('nav.rooms'), t('featureUi.homeNav.dmsTab'), t('featureUi.homeNav.agents')];
   return (
-    <div role="tablist" aria-label={t('featureUi.homeNav.lists')} className={css.HomeTabs}>
+    <div
+      role="tablist"
+      aria-label={t('featureUi.homeNav.lists')}
+      className={css.HomeTabs}
+      data-active-tab={active}
+    >
       {HOME_LISTS.map((tab, index) => {
         const selected = tab === active;
         const unread = selected ? undefined : unreads[index];
@@ -107,8 +111,8 @@ export function HomePeopleFilter({
   const label =
     list === 'dms' ? t('featureUi.homeNav.filterDms') : t('featureUi.homeNav.filterAgents');
   return (
-    <div className={searchCss.SearchField}>
-      <Icon src={Icons.Search} size="100" aria-hidden="true" />
+    <div className={css.PeopleFilter}>
+      <Icon src={Icons.Filter} size="50" aria-hidden="true" />
       <input
         ref={inputRef}
         type="text"
@@ -138,6 +142,7 @@ export function HomePeopleFilter({
         {value && (
           <IconButton
             size="300"
+            radii="300"
             variant="Background"
             fill="None"
             aria-label={t('commandPalette.clearSearch')}

@@ -1,5 +1,4 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Icons } from 'folds';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -18,6 +17,7 @@ import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
+import { ListInset, ListNavigation } from '../ListNavigation.css';
 import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
@@ -31,7 +31,7 @@ import {
   type HomeList,
   type HomePeopleList,
 } from './HomeListControls';
-import { HomeActionRowContent } from './HomeSectionChrome';
+import { AllThreadsIcon, HomeActionRowContent } from './HomeSectionChrome';
 import * as homeSectionsCss from './HomeSections.css';
 import { HomeHeader } from './HomeHeader';
 import { HomeRoomsPane } from './HomeRoomsPane';
@@ -140,7 +140,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   };
 
   return (
-    <PageNav label={t('nav.home')}>
+    <PageNav label={t('nav.home')} className={ListNavigation}>
       {joinPrompt && (
         <JoinAddressPrompt
           returnFocusTo={joinPrompt.returnFocusTo}
@@ -153,6 +153,7 @@ function HomeNavigation({ userId }: { userId: string }) {
       )}
       <PageNavContent
         scrollRef={scrollRef}
+        className={ListInset}
         header={
           <div ref={chromeRef}>
             <HomeHeader
@@ -164,7 +165,7 @@ function HomeNavigation({ userId }: { userId: string }) {
               <NavItem radii="400" variant="Background">
                 <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
                   <HomeActionRowContent
-                    icon={Icons.Thread}
+                    icon={AllThreadsIcon}
                     label={t('home.recent.allThreads')}
                     quiet={false}
                   />
@@ -205,7 +206,7 @@ function HomeNavigation({ userId }: { userId: string }) {
                 createSelected={createSelected}
                 isEmptyHome={
                   rooms.unspaced.length === 0 &&
-                  rooms.spaceGroups.length === 0 &&
+                  rooms.sectionTree.length === 0 &&
                   humanDms.length === 0 &&
                   agents.length === 0
                 }

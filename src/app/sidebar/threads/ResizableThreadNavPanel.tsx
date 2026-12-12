@@ -213,6 +213,7 @@ export function ResizableThreadNavPanel({
       ref={panelRef}
       className={css.RecentlyOpenedPanel}
       data-collapsed={closed}
+      data-live-dock={chromeRef ? '' : undefined}
       data-testid={panelTestId}
       style={
         !resizable

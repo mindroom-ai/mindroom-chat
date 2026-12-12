@@ -170,6 +170,7 @@ vi.mock('./threadNav.css', () => ({
   EntryTooltip: 'EntryTooltip',
   EntryTooltipDetails: 'EntryTooltipDetails',
   EntryUnreadDot: 'EntryUnreadDot',
+  EntryStatus: 'EntryStatus',
 }));
 vi.mock('../../ui/nav/NavItem.css', () => ({
   rowControlsHidden: {},
@@ -221,7 +222,7 @@ describe('ThreadNavItem', () => {
     vi.clearAllMocks();
   });
 
-  const renderItem = (pinned = false, shown = entry) => {
+  const renderItem = (pinned = false, shown = entry, section: 'working' | 'idle' = 'idle') => {
     const onTogglePin = vi.fn();
     act(() => {
       renderer = create(
@@ -230,6 +231,7 @@ describe('ThreadNavItem', () => {
           { engine } as SyncEngineProviderProps,
           React.createElement(ThreadNavItem, {
             entry: shown,
+            section,
             onTogglePin,
             pinned,
             selected: false,
@@ -263,7 +265,15 @@ describe('ThreadNavItem', () => {
     );
   });
 
-  it('keeps the row summary-first without an inline thread icon or activity time', () => {
+  it('names Working independently of streaming and keeps the unread mark', () => {
+    renderItem(false, entry, 'working');
+    const button = getOpenButton();
+    expect(button.props['aria-label']).toContain('Working');
+    expect(button.props['aria-label']).not.toContain('Needs you');
+    expect(button.findAllByProps({ className: 'EntryUnreadDot' })).toHaveLength(1);
+  });
+
+  it('keeps the row compact without an inline room icon or activity time', () => {
     renderItem();
 
     expect(renderer!.root.findAllByProps({ 'data-icon-src': 'Thread' })).toHaveLength(0);

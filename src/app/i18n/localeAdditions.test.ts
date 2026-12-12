@@ -46,9 +46,10 @@ const overlayCodes = readdirSync(ADDITIONS_DIR)
 
 describe('language overlays (locales/additions/<code>.json)', () => {
   it.each([DEFAULT_LANGUAGE_CODE, ...overlayCodes])(
-    '%s has localized Live threads and workflow labels',
+    '%s has localized sidebar and workflow labels',
     (code) => {
       const values = new Map(leaves(readTree(`${ADDITIONS_DIR}${code}.json`)));
+      expect(values.get('featureUi.homeNav.outsideSpaces')).toBeTruthy();
       expect(values.get('threadNav.live.title')).toBeTruthy();
       expect(values.get('thread.workflow.needsYou')).toBeTruthy();
       expect(values.get('thread.workflow.working')).toBeTruthy();

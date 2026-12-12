@@ -251,7 +251,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
       { id: SPACES_CATEGORY, nodes: ordinary, kind: 'spaces' as const },
       { id: BRIDGES_CATEGORY, nodes: bridges, kind: 'bridges' as const },
     ].flatMap(({ id, nodes, kind }) => {
-      if (nodes.length === 0) return [];
+      if (kind === 'bridges' && nodes.length === 0) return [];
       const closed = closedCategories.has(id);
       return [
         {

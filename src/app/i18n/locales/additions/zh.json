@@ -760,6 +760,7 @@
       "failed": "无法开始聊天，请重试。"
     },
     "homeNav": {
+      "outsideSpaces": "空间之外",
       "dmsTab": "私聊",
       "lists": "主页列表",
       "filterDms": "筛选私聊",

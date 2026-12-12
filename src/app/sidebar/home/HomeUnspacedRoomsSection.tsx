@@ -21,7 +21,7 @@ import {
 } from '../room-nav/SortableRoomList';
 import { SubRoomRows, type SubRoomTree } from '../room-nav/SubRoomRows';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
-import { type HomeAddRoomsMenu, HomeAddRoomsRow, HomeSectionHeader } from './HomeSectionChrome';
+import { type HomeAddRoomsMenu, HomeSectionHeader } from './HomeSectionChrome';
 
 type HomeUnspacedRoomsSectionProps = {
   roomsCategoryId: string;
@@ -76,17 +76,18 @@ export function HomeUnspacedRoomsSection({
       data-expanded={!roomsClosed || listedRoomIds.length > 0 ? 'true' : undefined}
     >
       <HomeSectionHeader
-        label={t('nav.rooms')}
+        label={t('featureUi.homeNav.outsideSpaces')}
         categoryId={roomsCategoryId}
         closed={roomsClosed}
         roomIds={shownRoomIds}
         selectedRoomId={selectedRoomId}
         onCategoryClick={onCategoryClick}
         addAction={{
+          action: 'add',
           label: t('featureUi.homeNav.addRooms'),
           hasMenu: true,
-          menuOpen: addRoomsMenu.source === 'header',
-          onClick: addRoomsMenu.openFromHeader,
+          menuOpen: addRoomsMenu.isOpen,
+          onClick: addRoomsMenu.open,
         }}
       />
       <SortableRoomList
@@ -121,7 +122,6 @@ export function HomeUnspacedRoomsSection({
           })}
         </div>
       </SortableRoomList>
-      {!roomsClosed && <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />}
     </NavCategory>
   );
 }

@@ -44,9 +44,9 @@ export function buildLiveThreadDockRows(
     .sort(pinnedFirst(pinnedRanks, byWorkflowPriority))
     .slice(0, Math.max(0, limit));
   const sections = (['idle', 'working'] as const).flatMap((id) => {
-    const entries = capped.filter(({ section }) => section === id).map(({ entry }) => entry);
-    return entries.length ? [{ id, entries, total: totals[id] }] : [];
+    const rows = capped.filter(({ section }) => section === id);
+    return rows.length ? [{ id, rows, total: totals[id] }] : [];
   });
-  const flat = capped.sort(pinnedFirst(pinnedRanks, byRecentActivity)).map(({ entry }) => entry);
+  const flat = capped.sort(pinnedFirst(pinnedRanks, byRecentActivity));
   return { totals, flat, sections };
 }

@@ -792,6 +792,7 @@
       "failed": "Impossibile avviare la chat. Riprova."
     },
     "homeNav": {
+      "outsideSpaces": "Fuori dagli spazi",
       "dmsTab": "Diretti",
       "lists": "Elenchi della Home",
       "filterDms": "Filtra i messaggi diretti",

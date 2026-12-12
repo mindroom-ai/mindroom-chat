@@ -12,6 +12,7 @@ import { useStateEvents } from '../../matrix/hooks/useStateEvents';
 import { isRoomId } from '../../matrix/matrix';
 import { StateEvent, type RoomToParents } from '../../matrix/types/room';
 import { withSearchParam } from '../../routes/pathUtils';
+import { SubRoomBranch } from './RoomNavItem.css';
 
 /** A section's rooms: the ones it shows on their own, and the sub-rooms under each room. */
 export type SubRoomTree = { top: string[]; children: ReadonlyMap<string, string[]> };
@@ -178,7 +179,7 @@ export function SubRoomRows({ parent, tree, renderRoom, previewPath }: SubRoomRo
   if (joined.length === 0 && toJoin.length === 0) return null;
 
   return (
-    <div data-sub-rooms-of={parent.roomId} style={{ paddingInlineStart: config.space.S400 }}>
+    <div data-sub-rooms-of={parent.roomId} className={SubRoomBranch}>
       {joined.map((room) => (
         <Fragment key={room.roomId}>
           {renderRoom(room)}

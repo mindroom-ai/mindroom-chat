@@ -60,7 +60,9 @@ import { RoomSortMenu } from '../room-nav/RoomSortMenu';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
-import { TopNavCategory } from '../home/HomeSections.css';
+import { AllThreadsLink, TopNavCategory } from '../home/HomeSections.css';
+import { AllThreadsIcon } from '../home/HomeSectionChrome';
+import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
 
@@ -174,7 +176,7 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   });
   const [parent, ...otherParents] = parents;
   return (
-    <PageNavHeader className={spaceHeaderCss.SpaceHeader}>
+    <PageNavHeader className={`${spaceHeaderCss.SpaceHeader} ${ListChrome}`}>
       <Box gap="100" grow="Yes" alignItems="Center">
         {parent ? (
           <ParentSpaceBack parent={parent} others={otherParents} />
@@ -261,7 +263,9 @@ function SpacePageLink({ icon, label, to, selected }: SpacePageLinkProps) {
   );
   return (
     <NavItem aria-selected={selected} radii="400" variant="Background">
-      <NavLink to={to}>{content}</NavLink>
+      <NavLink className={AllThreadsLink} to={to}>
+        {content}
+      </NavLink>
     </NavItem>
   );
 }
@@ -327,16 +331,17 @@ export function Space() {
   );
 
   return (
-    <PageNav label={title}>
+    <PageNav label={title} className={ListNavigation}>
       <PageNavContent
         scrollRef={listScrollRef}
+        className={ListInset}
         header={
           <div ref={chromeRef}>
             <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
             <NavCategory className={TopNavCategory}>
               {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
               <SpacePageLink
-                icon={Icons.Thread}
+                icon={AllThreadsIcon}
                 label={t('featureUi.spaceNav.allThreadsIn', { name: title })}
                 to={getSpaceThreadsPath(spaceIdOrAlias)}
                 selected={threadsSelected}

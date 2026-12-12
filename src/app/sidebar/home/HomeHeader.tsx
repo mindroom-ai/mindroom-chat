@@ -7,6 +7,7 @@ import { PageNavHeader } from '../../ui/page/Page';
 import { PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import type { RoomOrder } from '../room-nav/roomOrder';
 import { RoomSortMenu } from '../room-nav/RoomSortMenu';
+import { ListChrome } from '../ListNavigation.css';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
 
@@ -19,10 +20,10 @@ export type HomeHeaderProps = {
 export function HomeHeader({ roomIds, sort }: HomeHeaderProps) {
   const { t } = useTranslation();
   return (
-    <PageNavHeader>
+    <PageNavHeader className={ListChrome}>
       <Box gap="300" grow="Yes" alignItems="Center">
         <Box grow="Yes">
-          <Text as="h2" truncate size="H4">
+          <Text as="h2" truncate size="H5">
             {t('nav.home')}
           </Text>
         </Box>

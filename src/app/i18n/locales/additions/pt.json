@@ -792,6 +792,7 @@
       "failed": "Não foi possível iniciar a conversa. Tente novamente."
     },
     "homeNav": {
+      "outsideSpaces": "Fora dos espaços",
       "dmsTab": "Diretas",
       "lists": "Listas do início",
       "filterDms": "Filtrar mensagens diretas",

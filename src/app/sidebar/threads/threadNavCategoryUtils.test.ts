@@ -120,7 +120,7 @@ const makeSectionEntry = ({
 const NO_SIGNALS = (): ThreadSignals | undefined => undefined;
 
 const sectionKeys = (sections: ReturnType<typeof buildLiveThreadDockRows>['sections']) =>
-  sections.map(({ id, entries }) => [id, entries.map((entry) => entry.key)]);
+  sections.map(({ id, rows }) => [id, rows.map(({ entry }) => entry.key)]);
 
 const dock = (
   entries: CrossRoomThreadIndexEntry[],
@@ -152,9 +152,9 @@ describe('Live threads dock order and counts', () => {
     const { flat, sections, totals } = dock([...idle, pin, job], { pins: [pin.key] });
     expect(totals).toEqual({ idle: idle.length + 1, working: 1 });
     expect(flat).toHaveLength(MAX_SIDEBAR_THREADS);
-    expect(flat[0]).toBe(pin);
-    expect(flat.at(-1)).toBe(job);
-    expect(new Set(sections.flatMap(({ entries }) => entries))).toEqual(new Set(flat));
+    expect(flat[0]?.entry).toBe(pin);
+    expect(flat.at(-1)?.entry).toBe(job);
+    expect(new Set(sections.flatMap(({ rows }) => rows))).toEqual(new Set(flat));
   });
 
   it('keeps pins first in saved order and sorts the others by latest activity in the flat list', () => {
@@ -185,7 +185,9 @@ describe('Live threads dock order and counts', () => {
     const thread = makeSectionEntry({ key: 'old', lastActivityTs: 100 });
     const now = 101 + QUIET_AFTER_MS;
     expect(dock([thread], { now }).flat).toEqual([]);
-    expect(dock([thread], { now, pins: [thread.key] }).flat).toEqual([thread]);
+    expect(dock([thread], { now, pins: [thread.key] }).flat.map(({ entry }) => entry)).toEqual([
+      thread,
+    ]);
   });
 
   it('orders Working by when each thread started, whatever its replies do', () => {
@@ -291,8 +293,8 @@ describe('the Live threads dock projection', () => {
     expect(result.outsideNeedsYou.map(({ key }) => key)).toEqual(outside.map(({ key }) => key));
     const rows = buildLiveThreadDockRows(result.scoped, [], 2);
     expect(rows.totals).toEqual({ idle: 1, working: 1 });
-    expect(rows.flat.map(({ key }) => key)).toEqual(['working', 'idle']);
-    expect(rows.sections.map(({ id, entries }) => [id, entries.map(({ key }) => key)])).toEqual([
+    expect(rows.flat.map(({ entry }) => entry.key)).toEqual(['working', 'idle']);
+    expect(sectionKeys(rows.sections)).toEqual([
       ['idle', ['idle']],
       ['working', ['working']],
     ]);

@@ -760,6 +760,7 @@
       "failed": "チャットを開始できませんでした。もう一度試してください。"
     },
     "homeNav": {
+      "outsideSpaces": "スペース外",
       "dmsTab": "DM",
       "lists": "ホームの一覧",
       "filterDms": "ダイレクトメッセージを絞り込む",

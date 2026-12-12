@@ -1,6 +1,7 @@
 import {
   type MouseEvent,
   type MouseEventHandler,
+  type ReactNode,
   type Ref,
   useCallback,
   useMemo,
@@ -12,6 +13,7 @@ import { Icon, IconButton, Icons, Line, Text, type IconSrc, type RectCords } fro
 import { atom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
 import { type RoomSortInheritOption, RoomSortMenuContent } from '../room-nav/RoomSortMenu';
@@ -46,7 +48,7 @@ export const COMPACT_HEADER_STYLE = { minHeight: undefined };
 export type SectionHeaderButtonProps = {
   buttonRef?: Ref<HTMLButtonElement>;
   label: string;
-  ownDirection?: boolean;
+  avatar?: ReactNode;
   categoryId: string;
   closed: boolean;
   shownRoomIds: readonly string[];
@@ -64,7 +66,7 @@ export type SectionHeaderButtonProps = {
 export function SectionHeaderButton({
   buttonRef,
   label,
-  ownDirection,
+  avatar,
   categoryId,
   closed,
   shownRoomIds,
@@ -89,9 +91,7 @@ export function SectionHeaderButton({
     [closed, shownRoomIds, selectedRoomId]
   );
   const unread = useAtomValue(unreadAtom);
-  const unreadLabel = unread
-    ? t('featureUi.spaceNav.subspaceUnread', { name: label })
-    : undefined;
+  const unreadLabel = unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : undefined;
   const badge = unread && (
     <span className={css.UnreadSlot} aria-hidden="true">
       <UnreadBadgeCenter>
@@ -124,7 +124,8 @@ export function SectionHeaderButton({
           onClick={onFocusSpace}
           data-space-focus
         >
-          <Text as="span" size="L400" priority="300" truncate {...ownDirectionLine}>
+          {avatar}
+          <Text as="span" size="T300" className={css.SpaceName} truncate {...ownDirectionLine}>
             {label}
           </Text>
           {badge}
@@ -138,7 +139,6 @@ export function SectionHeaderButton({
       ref={buttonRef}
       className={css.HeaderButton}
       closed={closed}
-      ownDirection={ownDirection}
       data-category-id={categoryId}
       aria-label={unreadLabel}
       after={badge}
@@ -153,6 +153,7 @@ export type SectionActionButtonProps = {
   icon: IconSrc;
   label: string;
   className?: string;
+  'data-home-room-action'?: 'add' | 'new-space';
   hasMenu?: boolean;
   menuOpen?: boolean;
   onClick: MouseEventHandler<HTMLButtonElement>;
@@ -166,6 +167,7 @@ export function SectionActionButton({
   hasMenu,
   menuOpen,
   onClick,
+  ...props
 }: SectionActionButtonProps) {
   return (
     <IconButton
@@ -175,8 +177,10 @@ export function SectionActionButton({
       fill="None"
       className={classNames(css.ActionButton, className)}
       aria-label={label}
+      title={label}
       aria-haspopup={hasMenu ? 'menu' : undefined}
       aria-expanded={hasMenu ? Boolean(menuOpen) : undefined}
+      {...props}
       onClick={onClick}
     >
       <Icon size="50" src={icon} />
@@ -219,6 +223,15 @@ function SubspaceOptionsWithParent({
         canEditParent ? { parentSpaceId: parentSpace.roomId, parentName } : undefined
       }
     />
+  );
+}
+
+function SpaceTreeAvatar({ space, name }: { space: Room; name: string }) {
+  const src = useSpaceAvatarSrc(space);
+  return (
+    <span className={css.TreeAvatar} aria-hidden>
+      <SpaceAvatar roomId={space.roomId} name={name} src={src} compact alt="" />
+    </span>
   );
 }
 
@@ -384,7 +397,7 @@ export function SpaceSectionHeader({
         <SectionHeaderButton
           buttonRef={headingButtonRef}
           label={label}
-          ownDirection={!isRoot}
+          avatar={isRoot ? undefined : <SpaceTreeAvatar space={space} name={spaceName} />}
           categoryId={categoryId}
           closed={closed}
           shownRoomIds={shownRoomIds}

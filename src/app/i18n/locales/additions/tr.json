@@ -776,6 +776,7 @@
       "failed": "Sohbet başlatılamadı. Tekrar deneyin."
     },
     "homeNav": {
+      "outsideSpaces": "Alanların dışında",
       "dmsTab": "DM’ler",
       "lists": "Ana sayfa listeleri",
       "filterDms": "Doğrudan mesajları filtrele",

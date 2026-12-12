@@ -792,6 +792,7 @@
       "failed": "Impossible de démarrer la discussion. Réessayez."
     },
     "homeNav": {
+      "outsideSpaces": "Hors des espaces",
       "dmsTab": "Privés",
       "lists": "Listes de l’accueil",
       "filterDms": "Filtrer les messages privés",

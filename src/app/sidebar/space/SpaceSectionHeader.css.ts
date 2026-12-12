@@ -1,4 +1,4 @@
-import { createVar, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
@@ -6,18 +6,24 @@ import { touchTarget } from '../../ui/styles/touchTarget';
 const revealTransition = `opacity ${motion.duration.Normal} ${motion.easing.Standard}`;
 const actionsEndPad = createVar();
 
-/** Section header row: compact 28px desktop pitch, touch fallback, and long-press suppression. */
+/** Half the disclosure width, also used to place its branch guide. */
+export const spaceJoint = createVar();
+
 export const Header = style({
   position: 'relative',
-  minHeight: toRem(28),
+  minBlockSize: toRem(35),
+  borderRadius: toRem(8),
   userSelect: 'none',
   WebkitUserSelect: 'none',
   WebkitTouchCallout: 'none',
+  selectors: { '&&': { paddingInline: 0, gap: 0 } },
   '@media': {
-    '(hover: none)': {
-      minHeight: toRem(32),
-    },
+    '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
   },
+});
+
+export const GroupHeader = style({
+  selectors: { '&&': { paddingInline: 0 } },
 });
 
 const activeHeader = (extra = '') =>
@@ -72,7 +78,7 @@ export const QuietHighlightDot = style({
 /**
  * Collapsible heading button: uses full row width at rest, reserves inline-end space when hover
  * overlay actions appear (or empty `+` is shown), and caps coarse-pointer vertical hit expansion
- * so stacked 28px collapsed rows do not overlap.
+ * so stacked rows do not overlap.
  */
 export const HeaderButton = style({
   alignSelf: 'stretch',
@@ -119,16 +125,11 @@ export const DisclosureButton = style({
       justifyContent: 'center',
       flex: 'none',
       gap: 0,
-      width: toRem(18),
+      width: `calc(${spaceJoint} * 2)`,
     },
     [`${Header} &&::after`]: {
       insetInline: 0,
       insetBlock: 0,
-    },
-  },
-  '@media': {
-    '(pointer: coarse)': {
-      selectors: { [`${Header} &&`]: { width: toRem(32) } },
     },
   },
 });
@@ -137,18 +138,33 @@ export const DisclosureButton = style({
 export const SpaceNameButton = style({
   display: 'flex',
   alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S100,
+  alignSelf: 'stretch',
+  gap: toRem(7),
   minWidth: 0,
   flexGrow: 1,
   padding: 0,
   paddingInlineEnd: toRem(4),
   background: 'none',
+  borderRadius: toRem(6),
   border: 0,
   color: 'inherit',
   textAlign: 'start',
   cursor: 'pointer',
 });
+
+export const SpaceName = style({
+  flexGrow: 1,
+  letterSpacing: '-0.018em',
+  selectors: { '&&': { fontWeight: 630 } },
+});
+
+export const TreeAvatar = style({ display: 'inline-flex', flex: 'none' });
+globalStyle(`${TreeAvatar} > *`, {
+  inlineSize: toRem(21),
+  blockSize: toRem(21),
+  borderRadius: toRem(6),
+});
+globalStyle(`${TreeAvatar} > * span`, { fontSize: toRem(11) });
 
 /**
  * Trailing action buttons (`+` and `⋮`): overlaid at the inline end on desktop so collapsed rows
@@ -198,6 +214,9 @@ export const ActionButton = style([
     },
   },
 ]);
+
+export const GroupActions = style({ display: 'flex', flexShrink: 0 });
+globalStyle(`${GroupActions} > ${ActionButton}`, { opacity: 1 });
 
 /**
  * On touch/non-hover devices, sub-space `+` is hidden because its entries are folded into `⋮`,
