@@ -4,7 +4,9 @@ import {
   getLatestEdit,
   getLatestMessageContent,
   isHiddenReferenceEvent,
+  isEventOrderedAfter,
 } from '../../matrix/room';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import type { CachedThreadEventPage } from '../cache/eventRepository';
 import { applySerializedCachedReplaceRelations } from '../cache/eventCacheEditUtils';
 import { createIsKnownRedacted } from '../../matrix/eventRevision';
@@ -162,12 +164,17 @@ export const getCompactThreadRootPreviewInfo = (
 ): CompactThreadRootPreviewInfo | undefined => {
   if (!event) return undefined;
 
-  const editedEvent =
-    options?.editedEvent ??
-    event.replacingEvent() ??
-    (options?.eventId && options.room
-      ? getEditedEvent(options.eventId, event, options.room.getUnfilteredTimelineSet?.())
-      : undefined);
+  let editedEvent = options?.editedEvent ?? event.replacingEvent() ?? undefined;
+  if (!options?.editedEvent && options?.eventId && options.room) {
+    const synced = getSyncedEdit(options.eventId);
+    if (
+      !editedEvent ||
+      (synced && synced.getRoomId() === event.getRoomId() && isEventOrderedAfter(synced, editedEvent))
+    )
+      editedEvent =
+        getEditedEvent(options.eventId, event, options.room.getUnfilteredTimelineSet?.()) ??
+        editedEvent;
+  }
   const content = getLatestMessageContent(event, editedEvent) as
     Record<string, unknown> | null | undefined;
   const previewText = getThreadMessagePreviewText(content);

@@ -38,6 +38,7 @@ import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCounts';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
+import { onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { StateEvent } from '../../matrix/types/room';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
@@ -58,6 +59,7 @@ import {
 import {
   checkpointLocation,
   clearSearchWindow,
+  hasCheckpointThreadEvidence,
   createCheckpointWindow,
   reportCheckpointViewport,
   readCheckpointWindow,
@@ -109,7 +111,6 @@ export function useAllThreadsCheckpoint({
   mx,
   roomById,
   live,
-  indexed,
   paused,
   global,
   scrollMemory,
@@ -122,7 +123,6 @@ export function useAllThreadsCheckpoint({
   mx: MatrixClient;
   roomById: ReadonlyMap<string, Room>;
   live: readonly CrossRoomThreadIndexEntry[];
-  indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   paused: boolean;
   global: boolean;
   scrollMemory: ScrollAnchorMemory;
@@ -152,7 +152,7 @@ export function useAllThreadsCheckpoint({
   // A cold active visit restores position first; a passive pane can always show current data.
   const ready = paused || !needsRead || !!visit.placement;
   const userId = mx.getSafeUserId();
-  const current = useLatestRef({ paused, indexed, roomById, live, userId });
+  const current = useLatestRef({ paused, roomById, live, userId });
   const subscribe = useCallback(
     (notify: () => void) =>
       sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
@@ -323,6 +323,15 @@ export function useAllThreadsCheckpoint({
     };
     const stopTrust = subscribeAgentTrust((id) => (id ? refreshRoom(id) : refresh()), mx);
     const stopSeen = onSeenThreadRootsChange(refreshRoom);
+    const stopEdits = onSyncedEdit((client, edit, targetId) => {
+      const roomId = edit.getRoomId();
+      if (mx !== client || !roomId) return;
+      const held = visit.rooms.get(roomId);
+      const row = held?.read().get(targetId);
+      if (!held || !row?.local?.root || row.fact.indexed) return;
+      currentProjections.current.get(held.room)?.rows.delete(row.fact);
+      refreshWindow();
+    });
     const onReceipt = (event: MatrixEvent, room: Room) => {
       if (
         visit.rooms.get(room.roomId)?.read().size &&
@@ -338,10 +347,11 @@ export function useAllThreadsCheckpoint({
     return () => {
       stopTrust();
       stopSeen();
+      stopEdits();
       mx.removeListener(RoomEvent.Receipt, onReceipt);
       mx.removeListener(RoomStateEvent.Events, onState);
     };
-  }, [mx, sessionId, userId, visit]);
+  }, [currentProjections, mx, sessionId, userId, visit]);
 
   const flush = useCallback(() => {
     clearTimeout(visit.timer);
@@ -407,7 +417,7 @@ export function useAllThreadsCheckpoint({
       const captured = checkpointFact(
         room,
         entry,
-        indexed.has(entry.key) || row?.fact.indexed === true,
+        hasCheckpointThreadEvidence(room, id, row?.fact),
         row?.fact,
         projection,
         evidence
@@ -470,16 +480,16 @@ export function useAllThreadsCheckpoint({
         );
     });
     if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
-  }, [current, flush, indexed, merged, mx, paused, projections, ready, roomById, sessionId, visit]);
+  }, [current, flush, merged, mx, paused, projections, ready, roomById, sessionId, visit]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
   }, [scopeKey, scrollMemory, searchRoomIds, visit]);
 
   const onViewport = useCallback(
     (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
-      const { paused, indexed, roomById } = current.current;
+      const { paused, roomById } = current.current;
       if (!engine || (paused && !departing)) return;
-      void reportCheckpointViewport(visit, mx, engine, roomById, indexed, snapshot, departing)
+      void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing)
         .then((changed) => {
           if (changed) refreshWindow();
         })

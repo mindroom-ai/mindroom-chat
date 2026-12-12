@@ -29,10 +29,11 @@ import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import {
   getCrossRoomThreadIndexKey,
   parseCrossRoomThreadIndexKey,
-  type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { getThreadListRoot } from '../../event-store/threads/roomThreadList';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import { persistThreadListRoot } from '../overview/threadRootPersistence';
 import type { AllThreadsLocalEvents, createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
@@ -80,6 +81,19 @@ export const preferCheckpointEvent = (
   live: MatrixEvent | undefined,
   local: MatrixEvent | undefined
 ) => (local && !isUnreadableYet(local) && supersedesLiveEvent(local, live) ? local : live);
+
+/** Tagged standalones can enter the shared index without ever becoming threads. */
+export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: AllThreadsFact) => {
+  if (retained?.indexed) return true;
+  const root = getThreadRootCandidate(room, id);
+  const thread = room.getThread(id);
+  return (
+    !!getThreadListRoot(room, id) ||
+    !!thread?.serverThreadSummary ||
+    (thread?.length ?? 0) > pendingThreadReplyCount(thread) ||
+    (!!root && (getKnownThreadReplyCount(root) ?? 0) > 0)
+  );
+};
 
 /** Cache-only: visible cards and the few events that may change workflow grouping offscreen. */
 export const readCheckpointWindow = async (
@@ -277,7 +291,6 @@ export const reportCheckpointViewport = async (
   mx: MatrixClient,
   engine: SyncEngine,
   rooms: ReadonlyMap<string, Room>,
-  indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
   snapshot: ScrollAnchorSnapshot,
   departing?: boolean
 ) => {
@@ -316,7 +329,8 @@ export const reportCheckpointViewport = async (
     ) {
       const persist = engine.persist.forRoom(room);
       // A standalone is room history, not a thread to recreate from cache.
-      if (!indexed.has(key) && !row?.fact.indexed) persist.persistRoomEventCache([root]);
+      if (!hasCheckpointThreadEvidence(room, rootId, row?.fact))
+        persist.persistRoomEventCache([root]);
       else {
         let mapper = readers.get(room);
         if (!mapper) {

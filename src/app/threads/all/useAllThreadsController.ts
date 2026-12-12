@@ -171,7 +171,6 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     mx,
     roomById,
     live: liveEntries,
-    indexed: indexSnapshot.entries,
     paused,
     global,
     scrollMemory,

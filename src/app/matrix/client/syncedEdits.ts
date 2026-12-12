@@ -34,6 +34,16 @@ import { isRecord } from '../../lib/isRecord';
 const REMEMBERED_LIMIT = 5000;
 
 const forgottenListeners = new Set<(messageId: string) => void>();
+type EditListener = (mx: MatrixClient, edit: MatrixEvent, targetId: string) => void;
+const editListeners = new Set<EditListener>();
+
+/** A reader of detached events cannot wait for the SDK to apply their replacement. */
+export const onSyncedEdit = (listener: EditListener) => {
+  editListeners.add(listener);
+  return () => {
+    editListeners.delete(listener);
+  };
+};
 
 /**
  * Calls `listener` with each message a full map drops: what this module says of that message may
@@ -223,7 +233,12 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
     const relation: unknown = event.getWireContent()['m.relates_to'];
     if (!isRecord(relation) || relation.rel_type !== RelationType.Replace) return;
     if (typeof relation.event_id !== 'string' || event.isRedacted()) return;
-    if (!isRedactedBundledEdit(event)) keepNewer(newestEdits, relation.event_id, event);
+    if (!isRedactedBundledEdit(event)) {
+      const targetId = relation.event_id;
+      keepNewer(newestEdits, targetId, event);
+      if (newestEdits.get(targetId) === event)
+        editListeners.forEach((listener) => listener(mx, event, targetId));
+    }
     if (!isFinishingEdit(event)) return;
     keepNewer(finishingEdits, relation.event_id, event);
     const sender = event.getSender();

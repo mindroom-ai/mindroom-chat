@@ -112,7 +112,6 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [...roomById.keys()] });
   const scrollMemory: ScrollAnchorMemory = new Map();
   const noEntries = [] as const;
-  const indexed = new Map();
   const searchRoomIds = freeText.trim() ? new Set([ORCHARD]) : undefined;
   let invalidate: ((room: Room) => void) | undefined;
   let projected: readonly CrossRoomThreadIndexEntry[] = noEntries;
@@ -130,7 +129,6 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
       mx,
       roomById,
       live,
-      indexed,
       paused,
       global: true,
       scrollMemory,
@@ -212,7 +210,6 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     frames,
     roomById,
     scrollMemory,
-    index: (entry: CrossRoomThreadIndexEntry) => indexed.set(entry.key, entry),
     entry: (roomId: string) => projected.find((entry) => entry.roomId === roomId),
     invalidate: (roomId: string) => invalidate?.(roomById.get(roomId)!),
     reportViewport: (s: ScrollAnchorSnapshot, departing?: boolean) =>
@@ -880,7 +877,6 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
   await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, removed.event]);
   await room.addLiveEvents([event], { addToState: false, fromCache: true });
   const live = liveEntry(room);
-  warm.index(live);
   const view = render(warm.page(false, [live]));
   expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
     badge: '4',
@@ -1130,7 +1126,6 @@ it.each(['only own reply', 'another own reply survives', 'server-only participat
     const stop = keepThreadReplyCounts(warm.mx);
     try {
       const live = liveEntry(room);
-      warm.index(live);
       const view = render(warm.page(false, [live]));
       await screen.findByText('Plant the lavender');
       await waitFor(async () =>
@@ -1226,7 +1221,6 @@ it.each(['approved', 'denied'] as const)(
     room.processListedThreadRoots([event], true, [event.event]);
     const thread = room.getThread('$root')!;
     const live = liveEntry(room);
-    warm.index(live);
     const view = render(warm.page(false, [live]));
     await waitFor(() =>
       expect(viewerMatches(room, warm.entry(ORCHARD)!)).toEqual([true, true, true])
@@ -1499,7 +1493,6 @@ it.each(['plain', 'in the shared index'])(
         expect(warm.store.get(crossRoomThreadIndexAtom).entries.has(live.key)).toBe(true)
       );
       live = warm.store.get(crossRoomThreadIndexAtom).entries.get(live.key)!;
-      warm.index(live);
       unmount();
     }
     expect(room.getThread('$bench')).toBeFalsy();
