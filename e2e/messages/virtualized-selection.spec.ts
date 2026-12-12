@@ -208,9 +208,7 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     const end = await hit(banner, ROOT_TITLE);
     await page.mouse.move(end.x, end.y);
     await expect
-      .poll(() =>
-        banner.evaluate((el) => el.contains(document.getSelection()?.focusNode ?? null))
-      )
+      .poll(() => banner.evaluate((el) => el.contains(document.getSelection()?.focusNode ?? null)))
       .toBe(true);
     await expectWholeThread(page);
     const text = await selection(page);
