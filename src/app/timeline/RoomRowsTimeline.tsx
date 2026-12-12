@@ -636,9 +636,8 @@ export function RoomRowsTimeline({
     readAhead: !latestAtTop,
   });
   useRetryAfterPageWithoutRows(settledRoomPage, roomRowsRef, paginator.retryPagination);
-  const { scrollToItem, scrollToElement } = useTimelineRowJumps({
-    paginatorScrollToItem: paginator.scrollToItem,
-    paginatorScrollToElement: paginator.scrollToElement,
+  const { scrollToItem, scrollToElement, cancelRowJump } = useTimelineRowJumps({
+    paginator,
     activeRangeRef,
     virtualizerRef,
     roomLeadingOffsetRef,
@@ -730,9 +729,12 @@ export function RoomRowsTimeline({
     )
       return false;
     const root = getScrollElement();
-    if (!root || !settleShortUnreadOpening(root, unreadMarkerNodeRef.current)) return false;
-    endMarkerOpening();
-    return true;
+    if (!root) return false;
+    return settleShortUnreadOpening(root, unreadMarkerNodeRef.current, () => {
+      // Ending the opening stops future jumps; cancel the current alignment before scrolling.
+      endMarkerOpening();
+      cancelRowJump();
+    });
   }
   // Publish live viewport operations to RoomSurface's persistent data controllers.
   state.atLiveEndRef.current = timelineAtLiveEnd;

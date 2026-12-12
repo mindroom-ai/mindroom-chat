@@ -168,12 +168,17 @@ type UnreadMarker = NonNullable<Options['unreadInfo']>;
 type MarkerOpening = { marker: UnreadMarker; roomId: string; over: boolean };
 
 /** Finish at the live end only if it leaves the unread divider inside the reading band. */
-export const settleShortUnreadOpening = (root: HTMLElement, divider: HTMLElement | null) => {
+export const settleShortUnreadOpening = (
+  root: HTMLElement,
+  divider: HTMLElement | null,
+  beforeScroll?: () => void
+) => {
   if (!divider?.isConnected || !root.contains(divider)) return false;
   const gap = root.scrollHeight - root.clientHeight - root.scrollTop;
   if (gap <= 1) return false;
   const viewTop = root.getBoundingClientRect().top + readScrollPadding(root).top;
   if (divider.getBoundingClientRect().top - gap < viewTop - 1) return false;
+  beforeScroll?.();
   scrollToBottom(root, 'instant');
   return true;
 };

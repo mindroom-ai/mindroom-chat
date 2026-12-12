@@ -4,12 +4,15 @@ import { createRoot } from 'react-dom/client';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { createRoomAutomaticFill } from './roomAutomaticFill';
 import {
   settleShortUnreadOpening,
   useRoomFocusScrollController,
   type RoomFocusScrollControllerOptions,
   type RoomTimelineFocusItem,
 } from './roomFocusScrollController';
+import { useTimelineRowJumps } from './roomTimelineScroll';
+import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 
 type Options = RoomFocusScrollControllerOptions;
@@ -260,6 +263,98 @@ describe('unread marker opening', () => {
     expect(mocks.scrollToItem).toHaveBeenLastCalledWith(4, atTop);
   });
 
+  it('keeps a fitting tail at the bottom through reveal when its anchor starts unmounted', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    const area = makeScrollArea();
+    const anchor = makeRow('$row-7');
+    const divider = document.createElement('div');
+    area.append(divider);
+    area.style.scrollPaddingTop = '50px';
+    Object.defineProperties(area, {
+      scrollHeight: { value: 800 },
+      clientHeight: { value: 500 },
+      scrollTo: {
+        value: ({ top }: ScrollToOptions) => {
+          area.scrollTop = top ?? 0;
+        },
+      },
+      scrollBy: {
+        value: ({ top }: ScrollToOptions) => {
+          area.scrollTop += top ?? 0;
+        },
+      },
+    });
+    area.getBoundingClientRect = () => new DOMRect(0, 0, 100, 500);
+    anchor.getBoundingClientRect = () => new DOMRect(0, 275 - area.scrollTop, 100, 76);
+    divider.getBoundingClientRect = () => new DOMRect(0, 351 - area.scrollTop, 100, 32);
+
+    const rows = makeRows(9);
+    const range = { start: 0, end: rows.length };
+    const { options } = setup(area, { unreadInfo: marker, unreadScrollAnchorIndex: 7 });
+    const getScrollElement = () => area;
+    const getRowElement = (index: number) =>
+      index === 7 && anchor.isConnected ? anchor : undefined;
+    const scrollToIndex = vi.fn(() => {
+      area.scrollTop = 225;
+    });
+    let settle!: () => boolean;
+    function Opening() {
+      const paginator = useVirtualPaginator({
+        getScrollElement,
+        getItemElement: getRowElement,
+        range,
+        count: rows.length,
+        limit: rows.length,
+        onRangeChange: () => undefined,
+      });
+      const jumps = useTimelineRowJumps({
+        paginator,
+        activeRangeRef: { current: range },
+        virtualizerRef: { current: { scrollToIndex, cancelScroll: () => undefined } },
+        rows: { getScrollElement, getRowElement, roomRowsRef: { current: rows } },
+      });
+      const endMarkerOpening = useRoomFocusScrollController({
+        ...options,
+        scrollToItem: jumps.scrollToItem,
+        scrollToElement: jumps.scrollToElement,
+      });
+      settle = () =>
+        settleShortUnreadOpening(area, divider, () => {
+          endMarkerOpening();
+          jumps.cancelRowJump();
+        });
+      return null;
+    }
+    render(<Opening />);
+    expect(scrollToIndex).toHaveBeenCalledWith(7, { align: 'start', behavior: 'auto' });
+    area.prepend(anchor);
+
+    const gap = () => area.scrollHeight - area.clientHeight - area.scrollTop;
+    const reveal = vi.fn();
+    const checks: (() => void)[] = [];
+    const fill = createRoomAutomaticFill({
+      readGeometry: () => `${area.scrollHeight}|${area.clientHeight}|${area.scrollTop}`,
+      schedule: (check) => checks.push(check),
+      onInitialGeometryReady: reveal,
+      settleInitialGeometry: settle,
+    });
+    const tick = () => {
+      vi.advanceTimersToNextFrame();
+      checks.shift()?.();
+    };
+    fill.start();
+    tick();
+    expect(gap()).toBe(75);
+    tick();
+    expect(gap()).toBe(0);
+    expect(reveal).not.toHaveBeenCalled();
+    tick();
+    expect(gap()).toBe(0);
+    tick();
+    expect(gap()).toBe(0);
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
   it('stops at a gesture on a scroll area that mounts after the room view', () => {
     const { options, mocks } = setup(null, { unreadInfo: marker, unreadScrollAnchorIndex: 7 });
     const renderer = render(<Harness options={options} />);
@@ -316,9 +411,15 @@ describe('settling a short unread opening', () => {
     });
     area.getBoundingClientRect = () => new DOMRect(0, 10, 100, 500);
     divider.getBoundingClientRect = () => new DOMRect(0, dividerTop, 100, 32);
-    expect(settleShortUnreadOpening(area, divider)).toBe(fits);
-    if (fits) expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 300, behavior: 'instant' });
-    else expect(scrollTo).not.toHaveBeenCalled();
+    const beforeScroll = vi.fn();
+    expect(settleShortUnreadOpening(area, divider, beforeScroll)).toBe(fits);
+    if (fits) {
+      expect(beforeScroll).toHaveBeenCalledBefore(scrollTo);
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 300, behavior: 'instant' });
+    } else {
+      expect(beforeScroll).not.toHaveBeenCalled();
+      expect(scrollTo).not.toHaveBeenCalled();
+    }
   });
 });
 

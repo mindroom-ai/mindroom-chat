@@ -193,8 +193,11 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       roomRowsRef.current = keys.map((id) => ({ getId: () => id }));
 
       const jumps = useTimelineRowJumps({
-        paginatorScrollToItem: () => false,
-        paginatorScrollToElement: () => true,
+        paginator: {
+          scrollToItem: () => false,
+          scrollToElement: () => true,
+          cancelScroll: () => undefined,
+        },
         activeRangeRef,
         virtualizerRef,
         threadEventIndexMapRef,
