@@ -82,13 +82,14 @@ const setup = (
 const loud: Actions = { notify: true, tweaks: { sound: 'default', highlight: true } };
 
 describe('readMessageNotice', () => {
-  it('shares a desktop dedup slot between v2 parts, not genuine replies or highlights', () => {
+  it.each([false, true])('bounds v2 desktop dedup keys (oversized: %s)', (oversized) => {
     const { client, room } = setup({ notify: true });
+    const id = `abcd1234-1234-4abc-8abc-123456789abc${oversized ? 'x' : ''}`;
     const root = makeEvent({
       body: 'file.txt',
       'io.mindroom.submission': {
         version: 2,
-        id: 'send',
+        id,
         index: 0,
         total: 2,
         role: 'attachment',
@@ -100,7 +101,7 @@ describe('readMessageNotice', () => {
       'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
       'io.mindroom.submission': {
         version: 2,
-        id: 'send',
+        id,
         index: 1,
         total: 2,
         role: 'caption',
@@ -116,7 +117,12 @@ describe('readMessageNotice', () => {
         defined(readMessageNotice(client, room, event, NOW), 'message notice'),
         event
       );
-    expect(key(root)).toEqual(key(child));
+    if (oversized) {
+      expect(key(root)).toBe(root.getId());
+      expect(key(child)).toBe(child.getId());
+    } else {
+      expect(key(root)).toEqual(key(child));
+    }
     expect(key(reply)).toBe(reply.getId());
     const highlighted = defined(
       readMessageNotice(setup(loud).client, room, child, NOW),

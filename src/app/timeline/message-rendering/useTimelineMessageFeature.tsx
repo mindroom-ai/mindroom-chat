@@ -878,6 +878,9 @@ export const useTimelineMessageFeature = ({
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
           editDraft: editing ? editDraft : undefined,
+          liveExpansionIds,
+          consumeLiveExpansion,
+          isAgentReply,
         });
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (

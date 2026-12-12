@@ -231,8 +231,8 @@ export const getSubmissionMarker = (
   activeFiles: TUploadContent[],
   sending: TUploadContent | undefined
 ): SubmissionMarker | SubmissionPart | undefined => {
+  if (session.orderedFiles.length === 0) return undefined;
   const { files, total } = session.submissionPlan;
-  if (files.length === 0) return undefined;
 
   let more = false;
   if (sending !== undefined) {

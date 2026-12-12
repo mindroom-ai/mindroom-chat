@@ -9,6 +9,7 @@ import {
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import { getPasteAttachmentFile } from '../../matrix/protocol/pasteAttachmentMarker';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { FileDownloadButton } from '../../messages/content/FileHeader';
@@ -33,8 +34,6 @@ import {
 import type { TimelineMessageData } from './types';
 import * as css from './attachmentSendContent.css';
 
-const NO_LIVE_EXPANSIONS = new Set<string>();
-
 /** Only consecutive images share a grid. Files always stay in slot order. */
 export const renderAttachmentSendContent = ({
   group,
@@ -44,6 +43,9 @@ export const renderAttachmentSendContent = ({
   pasteAttachments,
   renderedEvents,
   editDraft,
+  liveExpansionIds,
+  consumeLiveExpansion,
+  isAgentReply,
 }: {
   group: CompleteAttachmentSend;
   room: Room;
@@ -52,6 +54,9 @@ export const renderAttachmentSendContent = ({
   pasteAttachments: TimelineMessageData['pasteAttachments'];
   renderedEvents?: MatrixEvent[];
   editDraft?: MessageEditDraft;
+  liveExpansionIds: Set<string>;
+  consumeLiveExpansion: (id: string) => void;
+  isAgentReply: boolean;
 }) => {
   const captionId = group.caption?.getId() ?? '';
   const pastes = pasteAttachments?.byCaption.get(captionId);
@@ -102,12 +107,14 @@ export const renderAttachmentSendContent = ({
   }
   const drawFile = (file: (typeof members)[number]) => {
     const { event, id, content, body } = file;
-    const filename = readFileName(content) ?? '';
+    const shownInline = inline(id);
+    const filename =
+      (shownInline ? getPasteAttachmentFile(content)?.fileName : readFileName(content)) ?? '';
     const source = readMediaSource(content);
-    const showName = !inline(id) && !visibleAttachmentFilename(content);
+    const showName = shownInline || !visibleAttachmentFilename(content);
     return (
       <div key={id} className={css.file}>
-        {!inline(id) && body(true)}
+        {!shownInline && body(true)}
         {file.editWarning}
         <Box alignItems="Center" gap="100">
           {showName && filename && (
@@ -115,7 +122,7 @@ export const renderAttachmentSendContent = ({
               {revealDirectionControls(filename)}
             </Text>
           )}
-          {showName && source && (
+          {!shownInline && showName && source && (
             <FileDownloadButton
               {...source}
               owner={getEventAttachmentOwner(event)}
@@ -141,13 +148,14 @@ export const renderAttachmentSendContent = ({
       );
     }
     if (pastes) return body(true);
-    const mode = getCollapsibleMessageMode(id, content, NO_LIVE_EXPANSIONS);
+    const mode = getCollapsibleMessageMode(id, content, liveExpansionIds, isAgentReply);
     return (
       <CollapsibleMessage
         expansionKey={id}
         collapseMode={mode}
         forceOverflowing={shouldForceCollapsibleMessageOverflow(content)}
         measurementKey={getCollapsibleMessageMeasurementKey(event, mode, edit)}
+        onInitialExpandConsumed={() => consumeLiveExpansion(id)}
       >
         {({ loadFullContent }) => body(loadFullContent)}
       </CollapsibleMessage>

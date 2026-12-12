@@ -2565,12 +2565,15 @@ describe('useRoomInputSendSessionController submission markers', () => {
     ]);
   });
 
-  it('keeps the original slots when a 413 releases a file from an active send', async () => {
+  it.each([false, true])('handles 413 release from an active send (all files: %s)', async (all) => {
     const { api, mx } = renderHarness();
     const first = createFile('first.png');
     const second = createFile('too-large.png');
-    api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
-    api.uploadsRef.current = [successUpload(first), loadingUpload(second)];
+    const retained = all ? [] : [successUpload(first)];
+    api.selectedFilesRef.current = (all ? [second] : [first, second]).map((file) =>
+      createUploadItem(file)
+    );
+    api.uploadsRef.current = [...retained, loadingUpload(second)];
 
     await act(async () => {
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
@@ -2578,7 +2581,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(mx.sendMessage).not.toHaveBeenCalled();
 
     api.uploadsRef.current = [
-      successUpload(first),
+      ...retained,
       {
         file: second,
         status: UploadStatus.Error,
@@ -2589,6 +2592,11 @@ describe('useRoomInputSendSessionController submission markers', () => {
       await api.processSendSession();
     });
     expect(api.clearEnrollment).toHaveBeenCalledWith([second]);
+    if (all) {
+      expect(sentBodies(mx)).toEqual(['Caption']);
+      expect(markerOf(mx, 0)).toBeUndefined();
+      return;
+    }
     expect(sentBodies(mx)).toEqual(['first.png', 'Caption']);
     const { id } = markerOf(mx, 0) as { id: string };
     expect([markerOf(mx, 0), markerOf(mx, 1)]).toEqual([

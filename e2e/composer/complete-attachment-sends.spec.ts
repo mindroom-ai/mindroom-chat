@@ -81,6 +81,7 @@ const setup = async (
   const fixture = existing
     ? await createThreadFixture(HOMESERVER, user.accessToken, {
         name,
+        invite,
         rootBody: 'Existing conversation',
         replyBody: 'An earlier answer',
       })
@@ -108,11 +109,13 @@ const send = async (footer: Locator, caption?: string) => {
 const sendThreadReply = (
   { roomId, accessToken }: { roomId: string; accessToken: string },
   rootId: string,
-  body: string
+  body: string,
+  extra?: Record<string, unknown>
 ) =>
   sendRoomMessage(HOMESERVER, accessToken, roomId, {
     msgtype: 'm.text',
     body,
+    ...extra,
     'm.relates_to': {
       rel_type: 'm.thread',
       event_id: rootId,
@@ -490,6 +493,85 @@ test('the grouped row copies the full long caption from its toolbar and menu', a
   await page.getByRole('menuitem', { name: 'Copy Text', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Copy Text', exact: true })).toHaveCount(0);
   await expect.poll(clipboard).toBe(caption);
+});
+
+test('a long grouped caption expands on live arrival but folds in history', async ({ page }) => {
+  const writer = await registerDisposableUser(`attach_live_writer_${run}`, password);
+  const world = await setup(page, 'live_caption', 'compact', true, [writer.userId]);
+  await joinRoom(HOMESERVER, writer.accessToken, world.roomId);
+  await expect(editorOf(footerOf(page, 'thread'))).toBeVisible();
+
+  const fileName = 'field-notes.txt';
+  const upload = await page.request.post(`${HOMESERVER}/_matrix/media/v3/upload`, {
+    headers: { Authorization: `Bearer ${writer.accessToken}`, 'Content-Type': 'text/plain' },
+    data: 'Fictional field notes',
+  });
+  expect(upload.ok()).toBe(true);
+  const { content_uri: url } = (await upload.json()) as { content_uri: string };
+  const part = { id: 'field-notes', version: 2, total: 2 };
+  const sender = { roomId: world.roomId, accessToken: writer.accessToken };
+  const anchor = await sendThreadReply(sender, world.rootId, fileName, {
+    msgtype: 'm.file',
+    url,
+    'io.mindroom.submission': { ...part, index: 0, more: true, role: 'attachment' },
+  });
+  const caption = 'Survey report\n\n'.repeat(100);
+  await sendThreadReply(sender, world.rootId, caption, {
+    'io.mindroom.submission': { ...part, index: 1, more: false, role: 'caption' },
+  });
+  const row = rowOf(page, anchor);
+  await expect(copyFileLink(row, fileName)).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Show less', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(row.getByRole('button', { name: 'Show full message', exact: true })).toBeVisible();
+});
+
+test('two inline pastes keep a visible filename beside each event link', async ({
+  context,
+  page,
+  browserName,
+}) => {
+  await context.grantPermissions(
+    browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read']
+  );
+  const world = await setup(page, 'paste_links', 'classic');
+  const footer = footerOf(page, 'room');
+  const composer = editorOf(footer);
+  await composer.fill('Logs from the fictional harbor survey');
+  const markers = composer.locator('[data-editor-inline="paste-marker"]');
+  for (const [index, text] of [
+    'Day shift: checked the buoy.',
+    'Night shift: recorded the tide.',
+  ].entries()) {
+    await composer.press('End');
+    await composer.press('Shift+Enter');
+    await composer.evaluate((element, line) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', `${line}\n`.repeat(2_500));
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+      );
+    }, text);
+    await expect(markers).toHaveCount(index + 1);
+  }
+  const filenames = await markers.allTextContents();
+  await send(footer);
+  const files = await Promise.all(filenames.map((name) => eventByBody(world, name.trim())));
+  const row = rowOf(page, files[0]!.event_id);
+  await expect(row.locator('[data-paste-preview]')).toHaveCount(2);
+  for (const file of files) {
+    const filename = String(file.content.body);
+    const label = row.getByText(filename, { exact: true });
+    await expect(label).toBeVisible();
+    await expect(
+      row.getByRole('button', { name: `Download ${filename}`, exact: true })
+    ).toHaveCount(1);
+    await copyFileLink(label.locator('..'), filename).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toContain(file.event_id);
+  }
+  await row.screenshot({ path: test.info().outputPath('inline-paste-links.png') });
 });
 
 for (const surface of ['room', 'thread'] as const) {

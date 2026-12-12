@@ -54,11 +54,14 @@ const relationOf = (event: MatrixEvent): Record<string, unknown> | undefined => 
 export const isEditEvent = (event: MatrixEvent): boolean =>
   relationOf(event)?.rel_type === RelationType.Replace;
 
+// The composer's UUID is 32 hex digits and four hyphens; don't persist longer remote IDs.
+const MAX_SUBMISSION_NOTICE_ID_LENGTH = 36;
+
 /** On this device, an ordinary v2 part need not chime again. Keep each actual highlight. */
 export const messageNoticeDedupId = (notice: MessageNotice, event: MatrixEvent): string => {
   if (notice.highlight || isEditEvent(event)) return notice.eventId;
   const part = readSubmissionPart(event.getOriginalContent()[SUBMISSION_CONTENT_KEY]);
-  return part
+  return part && part.id.length <= MAX_SUBMISSION_NOTICE_ID_LENGTH
     ? `submission:${JSON.stringify([notice.roomId, notice.sender, part.id])}`
     : notice.eventId;
 };
