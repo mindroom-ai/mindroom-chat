@@ -1536,54 +1536,86 @@ it.each(['plain', 'in the shared index'])(
   }
 );
 
-it('keeps the saved-sync root but clears its only reply after an empty complete listing', async () => {
-  const cold = setup();
-  const room = cold.roomById.get(ORCHARD)!;
-  const live = liveBench(room);
-  const row = fact(live.threadRootId, 'Orchard bench');
-  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    {
-      ...row,
-      indexed: true,
-      replyCount: 1,
-      replyId: '$deleted-while-away',
-      replyTs: 20,
-      confirmedCount: { eventId: '$deleted-while-away', ts: 20 },
-      presentation: { ...row.presentation, preview: 'Old reply' },
-    },
-  ]);
-  const previous = Thread.hasServerSideListSupport;
-  Thread.hasServerSideListSupport = FeatureSupport.Stable;
-  try {
-    const list = new EventTimelineSet(room);
-    const sets: EventTimelineSet[] = room.threadsTimelineSets;
-    sets.push(list);
-    const view = render(cold.page(false, [live]));
-    const status = await screen.findByText('Orchard bench');
-    expect(status.dataset.preview).toBe('Old reply');
-    expect(room.getThread(live.threadRootId)).toBeFalsy();
-    list.getLiveTimeline().setPaginationToken(null, Direction.Backward);
-    vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
-    await loadRoomThreads(room);
-    expect(roomThreadListIsListed(room)).toBe(true);
-    act(() => cold.invalidate(ORCHARD));
-    expect.soft(cold.entry(ORCHARD)?.threadRecord.status.replyCount).toBe(0);
-    expect.soft(status.dataset.preview).not.toBe('Old reply');
-    await waitFor(async () =>
-      expect(await savedRow()).toMatchObject({
-        id: live.threadRootId,
-        indexed: false,
-        replyCount: 0,
-      })
-    );
-    expect((await savedRow())?.replyId).toBeUndefined();
-    view.unmount();
-    render(setup().page(false));
-    expect((await screen.findByText('Orchard bench')).dataset.preview).not.toBe('Old reply');
-  } finally {
-    Thread.hasServerSideListSupport = previous;
+it.each(['plaintext', 'encrypted title'])(
+  'keeps the saved-sync root but clears omitted thread details (%s)',
+  async (mode) => {
+    const cold = setup();
+    const room = cold.roomById.get(ORCHARD)!;
+    const event = decrypted(root());
+    const title = decrypted(reply('$title', 30, 'Removed summary', {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Removed summary' },
+    }));
+    const encrypted = mode === 'encrypted title';
+    const decrypt = ({ mx, roomById }: ReturnType<typeof setup>) => {
+      enableEncryption(roomById.get(ORCHARD)!);
+      vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
+        const clear = e.getId() === '$title' ? title : event;
+        e['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
+      });
+    };
+    if (encrypted) {
+      decrypt(cold);
+      room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+      await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, title.event]);
+      await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+    }
+    const live = encrypted ? liveEntry(room, event) : liveBench(room);
+    const row = fact(live.threadRootId, 'Orchard bench');
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        ...row,
+        indexed: true,
+        replyCount: 1,
+        replyId: '$deleted-while-away',
+        replyTs: 20,
+        confirmedCount: { eventId: '$deleted-while-away', ts: 20 },
+        ...(encrypted
+          ? { titleId: '$title', titleTs: 30, titleEditId: '$title-edit', presentation: undefined }
+          : { presentation: { ...row.presentation, preview: 'Old reply' } }),
+      },
+    ]);
+    const previous = Thread.hasServerSideListSupport;
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    try {
+      const list = new EventTimelineSet(room);
+      const sets: EventTimelineSet[] = room.threadsTimelineSets;
+      sets.push(list);
+      const view = render(cold.page(false, [live]));
+      const status = await screen.findByText(encrypted ? 'Removed summary' : 'Orchard bench');
+      if (!encrypted) expect(status.dataset.preview).toBe('Old reply');
+      expect(room.getThread(live.threadRootId)).toBeFalsy();
+      list.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+      vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+      await loadRoomThreads(room);
+      expect(roomThreadListIsListed(room)).toBe(true);
+      act(() => cold.invalidate(ORCHARD));
+      expect.soft(cold.entry(ORCHARD)?.threadRecord.status.replyCount).toBe(0);
+      expect.soft(status.dataset.preview).not.toBe('Old reply');
+      await waitFor(async () =>
+        expect(await savedRow()).toMatchObject({
+          id: live.threadRootId,
+          indexed: false,
+          replyCount: 0,
+        })
+      );
+      const saved = (await savedRow())!;
+      expect(saved.replyId).toBeUndefined();
+      expect.soft([saved.titleId, saved.titleTs, saved.titleEditId]).toEqual([
+        undefined, undefined, undefined,
+      ]);
+      view.unmount();
+      const reopened = setup();
+      if (encrypted) decrypt(reopened);
+      render(reopened.page(false));
+      const rootText = encrypted ? 'Plant the lavender' : 'Orchard bench';
+      expect((await screen.findByText(rootText)).dataset.preview).not.toBe('Old reply');
+    } finally {
+      Thread.hasServerSideListSupport = previous;
+    }
   }
-});
+);
 
 it.each([
   ['hydrated', true, false],
