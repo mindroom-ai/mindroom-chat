@@ -10,10 +10,8 @@ import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomStatePermissions } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
-import {
-  getCrossRoomThreadIndexKey,
-  type CrossRoomThreadIndexEntry,
-} from '../../threads/cross-room/crossRoomThreadIndex';
+import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndexKey';
 import type {
   CompactThreadSection,
   CompactThreadSectionId,

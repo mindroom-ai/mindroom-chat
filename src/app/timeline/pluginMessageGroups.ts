@@ -9,9 +9,8 @@ import {
 } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
-import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
-import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';

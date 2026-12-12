@@ -86,8 +86,7 @@ import {
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
-import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { eventBelongsToThread } from '../event-store/threads/threadUtils';
+import { eventBelongsToThread, getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';

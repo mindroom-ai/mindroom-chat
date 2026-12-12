@@ -12,7 +12,7 @@ import {
   restartThreadReconcileContinuationFromHead,
   type ThreadReconcileContinuation,
 } from '../cache/db';
-import { getKnownThreadReplyCount } from '../threads/threadRecord';
+import { getKnownThreadReplyCount } from '../threads/threadUtils';
 import type { HydratedThreadCachePage } from '../threads/types';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 

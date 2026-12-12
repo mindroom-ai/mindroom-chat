@@ -21,6 +21,7 @@ import {
 import {
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
+  getKnownThreadReplyCount,
   getPreferredVisibleThreadReplyEvents,
   getVisibleThreadEventBodyPreviewText,
   getThreadParticipantSenderId,
@@ -322,15 +323,6 @@ export const getThreadReplyCount = (
     Math.max(getKnownThreadReplyCount(mEvent) ?? 0, fallbackReplyCount ?? 0)
   );
   return replyCount > 0 || allowZeroReplyCount ? replyCount : undefined;
-};
-
-export const getKnownThreadReplyCount = (mEvent: MatrixEvent): number | undefined => {
-  const threadMeta = mEvent.getUnsigned()?.['m.relations']?.['m.thread'] as
-    { count?: unknown; c?: unknown } | undefined;
-  if (typeof threadMeta?.count === 'number') return threadMeta.count;
-  if (typeof threadMeta?.c === 'number') return threadMeta.c;
-
-  return undefined;
 };
 
 export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent): boolean => {
