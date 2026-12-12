@@ -5,6 +5,9 @@ const line = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 const focusRing = { outline: `0.125rem solid ${color.Primary.Main}`, outlineOffset: '0.125rem' };
 const wrap = { minInlineSize: 0, overflowWrap: 'anywhere' } as const;
 
+export const Header = style({ gap: config.space.S200 });
+export const HeaderIcon = style({ flexShrink: 0 });
+
 export const Activity = style({
   display: 'grid',
   gap: '1rem',

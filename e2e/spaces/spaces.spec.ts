@@ -38,6 +38,12 @@ const railEntries = (page: Page) =>
       })
     );
 
+const pinFocusedSpace = async (page: Page) => {
+  const sidebar = page.getByTestId('resizable-page-nav');
+  await sidebar.getByRole('button', { name: 'Space Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
+};
+
 const lobbyCard = (page: Page, name: string) =>
   page.locator('[data-lobby-entry]').filter({ has: page.getByText(name, { exact: true }) });
 
@@ -71,6 +77,8 @@ test('a space is created from the rail and filled from its lobby', async ({ page
   );
   expect(spaceId.startsWith('!')).toBe(true);
   const railTile = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
+  await expect(railTile).toHaveCount(0);
+  await pinFocusedSpace(page);
   await expect(railTile).toBeVisible();
   // Without a picture the rail shows the first two characters of the space's name; the button
   // itself is named by the whole name.
@@ -183,9 +191,10 @@ test('a member opens a shared space from a link and joins its rooms from the lob
   await expect(reading.getByRole('button', { name: 'Open Room' })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(
-    page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`)
-  ).toBeVisible();
+  const shortcut = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
+  await expect(shortcut).toHaveCount(0);
+  await pinFocusedSpace(page);
+  await expect(shortcut).toBeVisible();
 });
 
 test('an invited member accepts a space invite and lands in its lobby', async ({ page }) => {
@@ -204,9 +213,13 @@ test('an invited member accepts a space invite and lands in its lobby', async ({
   const card = (await invite.count()) > 0 ? invite : page.getByText('Night owls').first();
   await expect(card).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Accept', exact: true }).first().click();
-  await expect(
-    page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`)
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(spaceId)}/lobby/?$`), {
+    timeout: 30_000,
+  });
+  const shortcut = page.getByRole('group', { name: 'Spaces' }).locator(`[data-id="${spaceId}"]`);
+  await expect(shortcut).toHaveCount(0);
+  await pinFocusedSpace(page);
+  await expect(shortcut).toBeVisible();
 });
 
 /** Drags `from` with the mouse onto the upper or lower edge, or the middle, of `to`. */
@@ -234,10 +247,16 @@ test('the rail lists spaces in their saved order and reorders them by drag and d
   test.setTimeout(240_000);
   const owner = await registerAndLogin('order');
   const first = await createRoom(HOMESERVER, owner.accessToken, { name: 'Alpha', space: true });
-  const second = await createRoom(HOMESERVER, owner.accessToken, { name: 'Bravo', space: true });
-  const third = await createRoom(HOMESERVER, owner.accessToken, { name: 'Charlie', space: true });
+  const second = await createRoom(HOMESERVER, owner.accessToken, {
+    name: 'Bravo',
+    space: true,
+  });
+  const third = await createRoom(HOMESERVER, owner.accessToken, {
+    name: 'Charlie',
+    space: true,
+  });
   await setAccountData(HOMESERVER, owner.accessToken, owner.userId, 'io.mindroom.spaces', {
-    sidebar: [third, first],
+    sidebar: [third, first, second],
   });
 
   const readSavedSidebar = async () => {

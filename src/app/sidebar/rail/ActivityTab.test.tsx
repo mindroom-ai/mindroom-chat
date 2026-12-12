@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -8,16 +9,30 @@ import { ActivityTab } from './ActivityTab';
 
 const badge = vi.hoisted(() => ({ value: { count: 0, needsYou: false } }));
 vi.mock('../../activity/useActivityRows', () => ({ useActivityBadge: () => badge.value }));
-vi.mock('../../activity/ActivityPopover', () => ({
-  ActivityPopover: ({ onExpand, onNavigate }: { onExpand: () => void; onNavigate: () => void }) => (
-    <div role="dialog" aria-label="Activity popover">
+vi.mock('focus-trap-react', () => ({
+  FocusTrap: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock('../../activity/ActivityList', () => ({
+  ActivityList: ({
+    onExpand,
+    onNavigate,
+    onClose,
+  }: {
+    onExpand: () => void;
+    onNavigate: () => void;
+    onClose: () => void;
+  }) => (
+    <>
       <button type="button" onClick={onExpand}>
         Open as page
       </button>
       <button type="button" onClick={onNavigate}>
         Open a row
       </button>
-    </div>
+      <button type="button" onClick={onClose}>
+        Close list
+      </button>
+    </>
   ),
 }));
 
@@ -64,7 +79,7 @@ describe('the rail Activity bell', () => {
     renderTab(ScreenSize.Desktop);
     fireEvent.click(bell());
     expect(bell().getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('dialog', { name: 'Activity popover' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Activity' })).toBeTruthy();
     expect(currentPath()).toBe('/home/');
 
     fireEvent.click(bell());
@@ -96,6 +111,16 @@ describe('the rail Activity bell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open a row' }));
     expect(onSelect).toHaveBeenCalledWith(false);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('lets the list close the popover without expanding the navigation panel', () => {
+    const onSelect = vi.fn(() => false);
+    renderTab(ScreenSize.Desktop, '/home/', onSelect);
+    fireEvent.click(bell());
+    fireEvent.click(screen.getByRole('button', { name: 'Close list' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bell().getAttribute('aria-expanded')).toBe('false');
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('toggles the navigation panel while Activity shows, keeping the open thread', () => {

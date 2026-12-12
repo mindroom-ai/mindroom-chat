@@ -62,7 +62,12 @@ export function ActivityPopover({ anchor, onClose, onExpand, onNavigate }: Activ
           >
             <Scroll size="300" hideTrack visibility="Hover">
               <DialogOpenerContext value={pauseTrap}>
-                <ActivityList variant="popover" onExpand={onExpand} onNavigate={onNavigate} />
+                <ActivityList
+                  variant="popover"
+                  onExpand={onExpand}
+                  onNavigate={onNavigate}
+                  onClose={onClose}
+                />
               </DialogOpenerContext>
             </Scroll>
           </Menu>

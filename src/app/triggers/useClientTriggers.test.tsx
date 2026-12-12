@@ -306,6 +306,24 @@ it('falls back from one failed direct list to independently attributed Matrix ro
   expect(result.current.has(b.roomId)).toBe(false);
 });
 
+it('starts no routes for an empty scope and watches only the requested Matrix rooms', async () => {
+  const mx = createMatrixClient();
+  const live = makeRoom(mx, '!live:example.org', undefined, 'join', true);
+  makeRoom(mx, '!no-entries:example.org', undefined, 'join', true);
+  matrixSend.mockImplementation(async () => Response.json({ triggers: row(live, 'matrix') }));
+  const { result, rerender } = renderHook(({ rooms }) => useAllRoomTriggers(true, rooms), {
+    initialProps: { rooms: [] as string[] },
+    wrapper: makeWrapper(new QueryClient(), () => mx, {}),
+  });
+  expect(result.current.size).toBe(0);
+  expect(binding.read).not.toHaveBeenCalled();
+  expect(matrixSend).not.toHaveBeenCalled();
+  rerender({ rooms: [live.roomId] });
+  await waitFor(() => expect(result.current.get(live.roomId)?.[0]?.triggerId).toBe('matrix'));
+  expect(send).not.toHaveBeenCalled();
+  expect(matrixSend.mock.calls.map(([roomId]) => roomId)).toEqual([live.roomId]);
+});
+
 it('uses an unadvertised Matrix route only after the configured direct origin fails', async () => {
   const mx = createMatrixClient();
   const room = makeRoom(mx, '!unpublished:example.org');
@@ -545,7 +563,7 @@ it('skips a backed-off aggregate only where there are Matrix fallback rooms', as
   );
 });
 
-it('fetches the backed-off aggregate when a direct-only room shares an origin with a hybrid room', async () => {
+it('shares the backed-off aggregate between scoped and global watches when a room needs direct', async () => {
   matrixHasPeer.mockReturnValue(true);
   const mx = createMatrixClient();
   const hybrid = makeRoom(mx, '!has-matrix:example.org', primary, 'join', true);
@@ -564,14 +582,18 @@ it('fetches the backed-off aggregate when a direct-only room shares an origin wi
     })
   );
   matrixSend.mockResolvedValue(Response.json({ triggers: row(hybrid, 'matrix') }));
-  const { result } = renderHook(() => useAllRoomTriggers(true), {
-    wrapper: makeWrapper(new QueryClient(), () => mx),
-  });
+  const liveRoomIds = [hybrid.roomId];
+  const { result } = renderHook(
+    () => ({ live: useAllRoomTriggers(true, liveRoomIds), all: useAllRoomTriggers(true) }),
+    { wrapper: makeWrapper(new QueryClient(), () => mx) }
+  );
 
   await waitFor(() => {
-    expect(result.current.get(directOnly.roomId)?.[0]?.triggerId).toBe('direct');
-    expect(result.current.get(hybrid.roomId)?.[0]?.triggerId).toBe('aggregate');
+    expect(result.current.all.get(directOnly.roomId)?.[0]?.triggerId).toBe('direct');
+    expect(result.current.all.get(hybrid.roomId)?.[0]?.triggerId).toBe('aggregate');
+    expect(result.current.live.get(hybrid.roomId)?.[0]?.triggerId).toBe('aggregate');
   });
+  expect(result.current.live.has(directOnly.roomId)).toBe(false);
   expect(send).toHaveBeenCalledExactlyOnceWith(primary, '/api/client/triggers');
   expect(matrixSend).not.toHaveBeenCalled();
 });

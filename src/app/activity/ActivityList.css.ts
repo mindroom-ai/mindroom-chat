@@ -48,6 +48,22 @@ export const Tabs = style({
 // 44 px vertically inside the strip's coarse padding.
 globalTouchTarget(`${Tabs} > [role="tab"]`, '2px');
 
+export const AuditLink = style({
+  ...strip,
+  columnGap: space.S200,
+  minBlockSize: toRem(36),
+  marginBlock: space.S100,
+  marginInline: space.S200,
+  paddingInline: space.S200,
+  borderRadius: radii.R300,
+  color: 'inherit',
+  textDecoration: 'none',
+  overflowWrap: 'anywhere',
+  ':hover': { backgroundColor: color.Background.ContainerHover },
+  ':focus-visible': { outline: `${borderWidth.B400} solid ${color.Primary.Main}` },
+  '@media': { '(pointer: coarse)': { minBlockSize: toRem(44) } },
+});
+
 /** The rows, a little apart, so the tinted ones that wait for an answer read as cards. */
 // Positioned: a row that left fades at its old place in the list (`useListMotion`).
 export const Rows = style({ ...stack, position: 'relative', rowGap: toRem(4) });

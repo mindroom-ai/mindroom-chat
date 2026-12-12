@@ -259,6 +259,19 @@ describe('ThreadActionsMenu rows', () => {
     });
   });
 
+  it('offers the personal sidebar action on a resolved thread without room pin permissions', () => {
+    state.resolved = true;
+    state.canPin = false;
+    const onToggle = vi.fn();
+    const items = renderMenu({ sidebarPin: { pinned: true, onToggle } });
+
+    expect(rowOf(items, 'pin')).toBeUndefined();
+    const personalPin = rowOf(items, 'sidebarPin');
+    expect(personalPin?.textContent).toBe('Unpin from Sidebar');
+    act(() => personalPin?.click());
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
   it('advertises no resolve shortcut in the menu of a view the keys do not act on', () => {
     const items = renderMenu({ shortcutless: true });
     expect(rowOf(items, 'resolve')?.hasAttribute('aria-keyshortcuts')).toBe(false);

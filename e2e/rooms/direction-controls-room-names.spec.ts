@@ -18,9 +18,11 @@ import {
   seedRoomOverviewState,
   sendRoomMessage,
   sendStateEvent,
+  setAccountData,
   type MatrixSession,
 } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { openThreadsCategory } from '../helpers/threadsCategory';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -111,6 +113,9 @@ const seed = async (engine: string): Promise<World> => {
   });
   await joinRoom(HOMESERVER, member.accessToken, roomId);
   await addRoomToSpace(HOMESERVER, reader.accessToken, spaceId, roomId);
+  await setAccountData(HOMESERVER, reader.accessToken, reader.userId, 'io.mindroom.spaces', {
+    sidebar: [spaceId],
+  });
   // Any member may join a call in the room, as in a room made for calls.
   const levelsPath = `/rooms/${encodeURIComponent(roomId)}/state/m.room.power_levels/`;
   const levels = await matrixFetch<{ events?: Record<string, number> }>(HOMESERVER, levelsPath, {
@@ -289,14 +294,10 @@ const check = async (page: Page, world: World, label: string) => {
 
   // The sidebar's thread list, whose tooltip names the room (desktop: a phone shows no tooltips).
   if (!phone) {
-    const threadsCategory = page
-      .locator('nav [aria-expanded]')
-      .filter({ hasText: /^Threads$/i })
-      .first();
-    if ((await threadsCategory.getAttribute('aria-expanded')) === 'false') {
-      await threadsCategory.click();
-    }
-    const entry = page.getByRole('button', { name: `Open thread: ${SUMMARY_SHOWN}` }).first();
+    await openThreadsCategory(page);
+    const entry = page
+      .getByTestId('live-threads-dock')
+      .getByRole('button', { name: `Open thread: ${SUMMARY_SHOWN}` });
     await expect(entry).toBeVisible({ timeout: 30_000 });
     expect(await entry.getAttribute('aria-label')).toContain(ROOM_NAME_SHOWN);
     expect(await entry.getAttribute('aria-label')).not.toMatch(CONTROL);

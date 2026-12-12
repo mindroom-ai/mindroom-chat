@@ -779,11 +779,17 @@
       "failed": "Sohbet başlatılamadı. Tekrar deneyin."
     },
     "homeNav": {
+      "outsideSpaces": "Alanların dışında",
+      "dmsTab": "DM’ler",
+      "lists": "Ana sayfa listeleri",
+      "filterDms": "Doğrudan mesajları filtrele",
+      "filterAgents": "Aracıları filtrele",
+      "noPeople": "Henüz kişi yok.",
+      "chatBridges": "Sohbet köprüleri",
       "options": "Ana sayfa seçenekleri",
       "addRooms": "Oda ekle",
       "directMessages": "Doğrudan mesajlar",
       "newDirectMessage": "Yeni doğrudan mesaj",
-      "showAllDirectMessages": "Tümünü göster ({{count}})",
       "agents": "Ajanlar",
       "agentActive": "Ajan etkin"
     },
@@ -791,6 +797,8 @@
       "options": "Doğrudan mesaj seçenekleri"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
+      "allThreadsIn": "{{name}} içindeki tüm ileti dizileri",
       "options": "Alan seçenekleri",
       "subspaceUnread": "{{name}}, okunmamış mesajlar",
       "backToParent": "{{name}} alanına dön",
@@ -2473,6 +2481,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Ajan eylemleri"
+  },
   "commandPalette": {
     "state": {
       "on": "Açık",
@@ -2503,6 +2514,9 @@
     "actions": {
       "goActivity": "Etkinliğe git",
       "goActivityDescription": "Bahsetmeler, yanıtlar ve sizi bekleyenler",
+      "goAgentActions": "Ajan eylemlerine git",
+      "goAgentActionsDescription": "Farklı odalardaki araç çağrılarını ve ajanların diğer eylemlerini inceleyin",
+      "goAgentActionsKeywords": "denetim, günlük, geçmiş, araç çağrıları, ajan etkinliği, harici sistemlere yazma",
       "openCurrentRoomMindroomSettings": "MindRoom oda ayarlarını aç",
       "openCurrentRoomMindroomSettingsDescription": "{{room}} için MindRoom ayarlarını aç"
     },
@@ -2981,23 +2995,22 @@
     "forMe": "Benim için",
     "forMeHint": "Yalnızca katıldığınız, bir ajanın sizin adınıza mesaj gönderdiği veya sabitlediğiniz konular",
     "roomForMeHint": "Yalnızca katıldığınız veya bir ajanın sizin adınıza mesaj gönderdiği konular",
-    "emptyForMe": "Henüz sizin için konu yok",
     "group": "Grupla",
-    "groupHint": "Duruma göre grupla",
     "columns": "Sütunlar",
     "columnsHint": "Durum sütunlarını göster",
     "collapseColumn": "{{section}} sütununu daralt ({{count}})",
     "expandColumn": "{{section}} sütununu genişlet ({{count}})",
     "foldColumn": "Daralt",
     "showMoreInColumn": "{{count}} tane daha göster",
-    "sections": {
-      "working": "Çalışıyor",
-      "later": "Sonra",
-      "idle": "Boşta",
-      "quiet": "Sakin",
-      "resolved": "Çözülenler"
-    },
     "live": {
+      "title": "Etkin ileti dizileri",
+      "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",
+      "groupHint": "Etkin ileti dizilerini duruma göre grupla",
+      "empty": "Burada etkin ileti dizisi yok.",
+      "emptyForMe": "Burada sizinle ilgili etkin ileti dizisi yok.",
+      "outsideTitle": "Başka yerlerde sizi bekleyenler",
+      "outsideSpace": "{{spaceName}} dışında",
+      "outsideEmpty": "Başka yerlerde sizi bekleyen ileti dizisi yok.",
       "tools": "Araçlar",
       "toolsRunning_one": "{{count}} çalışıyor",
       "toolsRunning_other": "{{count}} çalışıyor",

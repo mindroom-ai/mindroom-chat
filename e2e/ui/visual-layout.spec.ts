@@ -604,8 +604,10 @@ const checkAddExisting = async (run: Run) => {
     await setLook(page, scheme, direction);
     await expect(page.getByText(ARABIC_ROOM).last()).toBeVisible({ timeout: 60_000 });
     await page
-      .getByRole('button', { name: tr(direction, 'featureUi.spaceNav.add'), exact: true })
-      .first()
+      .getByRole('button', {
+        name: tr(direction, 'featureUi.spaceNav.addToSpace').replace('{{name}}', 'Product Space'),
+        exact: true,
+      })
       .click();
     await page
       .getByRole('menuitem', {

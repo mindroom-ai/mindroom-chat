@@ -1,22 +1,25 @@
-import { createVar, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
+import { quietNavInk } from '../ListNavigation.css';
 
 const revealTransition = `opacity ${motion.duration.Normal} ${motion.easing.Standard}`;
 const actionsEndPad = createVar();
 
-/** Section header row: compact 28px desktop pitch, touch fallback, and long-press suppression. */
+/** Half the disclosure width, also used to place its branch guide. */
+export const spaceJoint = createVar();
+
 export const Header = style({
   position: 'relative',
-  minHeight: toRem(28),
+  minBlockSize: toRem(35),
+  borderRadius: toRem(8),
   userSelect: 'none',
   WebkitUserSelect: 'none',
   WebkitTouchCallout: 'none',
+  selectors: { '&&': { gap: 0 } },
   '@media': {
-    '(hover: none)': {
-      minHeight: toRem(32),
-    },
+    '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
   },
 });
 
@@ -72,7 +75,7 @@ export const QuietHighlightDot = style({
 /**
  * Collapsible heading button: uses full row width at rest, reserves inline-end space when hover
  * overlay actions appear (or empty `+` is shown), and caps coarse-pointer vertical hit expansion
- * so stacked 28px collapsed rows do not overlap.
+ * so stacked rows do not overlap.
  */
 export const HeaderButton = style({
   alignSelf: 'stretch',
@@ -110,6 +113,60 @@ export const HeaderButton = style({
     },
   },
 });
+
+globalStyle(`${HeaderButton}:not([data-space-focus]) > span:not(.${UnreadSlot}) > span`, {
+  color: quietNavInk,
+  opacity: 1,
+});
+
+/** A space's chevron folds without overlapping the adjacent name's touch target. */
+export const DisclosureButton = style({
+  selectors: {
+    [`${Header} &&`]: {
+      alignSelf: 'stretch',
+      justifyContent: 'center',
+      flex: 'none',
+      gap: 0,
+      width: `calc(${spaceJoint} * 2)`,
+    },
+    [`${Header} &&::after`]: {
+      insetInline: 0,
+      insetBlock: 0,
+    },
+  },
+});
+
+/** The other half of a space heading, whose name opens the focused space. */
+export const SpaceNameButton = style({
+  display: 'flex',
+  alignItems: 'center',
+  alignSelf: 'stretch',
+  gap: toRem(7),
+  minWidth: 0,
+  flexGrow: 1,
+  padding: 0,
+  paddingInlineEnd: toRem(4),
+  background: 'none',
+  borderRadius: toRem(6),
+  border: 0,
+  color: 'inherit',
+  textAlign: 'start',
+  cursor: 'pointer',
+});
+
+export const SpaceName = style({
+  flexGrow: 1,
+  letterSpacing: '-0.018em',
+  selectors: { '&&': { fontWeight: 630 } },
+});
+
+export const TreeAvatar = style({ display: 'inline-flex', flex: 'none' });
+globalStyle(`${TreeAvatar} > *`, {
+  inlineSize: toRem(21),
+  blockSize: toRem(21),
+  borderRadius: toRem(6),
+});
+globalStyle(`${TreeAvatar} > * span`, { fontSize: toRem(11) });
 
 /**
  * Trailing action buttons (`+` and `⋮`): overlaid at the inline end on desktop so collapsed rows
@@ -156,9 +213,30 @@ export const ActionButton = style([
       '(hover: none)': {
         opacity: 0.75,
       },
+      '(pointer: coarse)': {
+        selectors: {
+          // The first space header paints over the end of New Space's hit layer.
+          '&[data-home-room-action="new-space"]': { zIndex: 1 },
+        },
+      },
     },
   },
 ]);
+
+export const HomeHeader = style({});
+// Home groups have a 4px gap at default zoom; unlike the flush Live folds, share that gap.
+globalStyle(`${HomeHeader} > ${HeaderButton}.${HeaderButton}[aria-expanded]::after`, {
+  '@media': {
+    '(pointer: coarse)': { insetBlock: `min(0px, max(calc((100% - 44px) / 2), -${toRem(2)}))` },
+  },
+});
+
+export const GroupActions = style({ display: 'flex', flexShrink: 0 });
+// The wider Home action stays clear of the scroll gutter and meets the fold button without overlap.
+globalStyle(`${GroupActions} > ${ActionButton}`, {
+  opacity: 1,
+  '@media': { '(pointer: coarse)': { minInlineSize: toRem(32), marginInlineEnd: toRem(6) } },
+});
 
 /**
  * On touch/non-hover devices, sub-space `+` is hidden because its entries are folded into `⋮`,

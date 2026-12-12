@@ -2,7 +2,9 @@ import { act, create } from 'react-test-renderer';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NavToActivePathProvider } from './useNavToActivePath';
-import { makeNavToActivePathAtom } from './navToActivePath';
+import { getStoredNavToActivePath, makeNavToActivePathAtom } from './navToActivePath';
+import { getOutsideNeedsYouPath } from './pathSearchParam';
+import { getSpaceRoomPath, getSpaceThreadsPath } from './pathUtils';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { useNavToActivePathMapper } from './useNavToActivePathMapper';
 
@@ -68,4 +70,28 @@ describe('remembered navigation content', () => {
       act(() => renderer.unmount());
     }
   );
+
+  it('keeps the last space destination for the outside-needs-you view but remembers All threads', () => {
+    const userId = '@alice:example.org';
+    const spaceId = '!space:example.org';
+    const room = getSpaceRoomPath(spaceId, '!room:example.org');
+    const allThreads = getSpaceThreadsPath(spaceId);
+    const atom = makeNavToActivePathAtom(userId);
+    const savedPath = () => getStoredNavToActivePath(userId).get(spaceId);
+    let renderer: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        <MemoryRouter initialEntries={[room]}>
+          <NavToActivePathProvider value={atom}>
+            <Mapper navId={spaceId} preserveMobileContent />
+          </NavToActivePathProvider>
+        </MemoryRouter>
+      );
+    });
+    act(() => void navigate(getOutsideNeedsYouPath(spaceId)));
+    expect(savedPath()).toEqual({ pathname: room, search: '', hash: '' });
+    act(() => void navigate(allThreads));
+    expect(savedPath()).toEqual({ pathname: allThreads, search: '', hash: '' });
+    act(() => renderer.unmount());
+  });
 });

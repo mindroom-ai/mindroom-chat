@@ -1,9 +1,6 @@
 import type { AgentActionCategory, AgentActionStatus } from './agentAuditTypes';
 
 export const auditStrings = {
-  views: 'Usage views',
-  activity: 'Agent Activity',
-  results: 'Agent actions',
   filters: 'Agent activity filters',
   server: 'MindRoom server',
   room: 'Room',

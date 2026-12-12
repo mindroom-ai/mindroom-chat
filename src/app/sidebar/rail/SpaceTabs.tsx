@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
-import { atom, useAtom, useAtomValue } from 'jotai';
+import { atom, useAtom } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -30,16 +30,13 @@ import { UnreadBadge } from '../../ui/UnreadBadge';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
-import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { roomToParentsAtom } from '../../matrix/state/roomToParents';
-import { useNavToActivePathAtom } from '../../routes/useNavToActivePath';
-import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { getRoomAvatarUrl } from '../../matrix/room';
 import { preventClickDefaultsDuringPointerDrag } from '../../lib/sortableDrag';
 import { LongPressTouchSensor } from '../../lib/longPressTouchSensor';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { moveStep } from '../../shortcuts/shortcuts';
-import { getHomePath, getSpacePath, joinPathComponent } from '../../routes/pathUtils';
+import { getHomePath } from '../../routes/pathUtils';
+import { useFocusSpace } from '../../navigation/useFocusSpace';
 import { useSpaceRailRooms } from './spaceRailRooms';
 import { revealRailEntry } from './RailScrollArea';
 import { SidebarContextMenu, useSidebarContextMenu } from './SidebarContextMenu';
@@ -51,12 +48,15 @@ import {
 } from '../../spaces/SpaceActions';
 import {
   type SidebarDragItem,
-  type SidebarFolder,
   type SidebarInstructionType,
-  type SidebarItem as SidebarEntry,
   commitSidebarReorder,
 } from '../../spaces/sidebarReorder';
-import { getShownSidebarItems, useShownSidebarItems } from '../../spaces/sidebarSpaces';
+import {
+  getPinnedSidebarItems,
+  type SidebarFolder,
+  type SidebarItem as SidebarEntry,
+  usePinnedSidebarItems,
+} from '../../navigation/sidebarSpaces';
 import * as css from './SpaceTabs.css';
 import { revealDirectionControls } from '../../ui/directional';
 
@@ -85,11 +85,10 @@ export const openFoldersAtom = atom<ReadonlySet<string>>(new Set<string>());
 function SpaceTabMenu(props: {
   space: Room;
   spaceRooms: string[];
-  pinned: boolean;
   dialogs: SpaceQuickDialogHandlers;
   onClose: () => void;
 }) {
-  const { space, spaceRooms, pinned, dialogs, onClose } = props;
+  const { space, spaceRooms, dialogs, onClose } = props;
   const permissions = useSpaceQuickPermissions(space);
   return (
     <SpaceMenuGroups
@@ -98,7 +97,7 @@ function SpaceTabMenu(props: {
       dialogs={dialogs}
       onClose={onClose}
       showOverview
-      pinMode={pinned ? 'unpin' : undefined}
+      pinMode="unpin"
       beforeMain={<MarkRoomsReadMenuItem roomIds={spaceRooms} onClose={onClose} />}
     />
   );
@@ -142,12 +141,10 @@ type SpaceTabProps = {
   onSelect?: (selected: boolean) => boolean;
   drag: SidebarDragItem;
   hint?: DropAt;
-  /** Shown because the saved rail names it although it sits in another space. */
-  pinned: boolean;
   onMove: MoveEntry;
 };
 
-function SpaceTab({ space, selected, onSelect, drag, hint, pinned, onMove }: SpaceTabProps) {
+function SpaceTab({ space, selected, onSelect, drag, hint, onMove }: SpaceTabProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const { roomId, name } = space;
@@ -161,9 +158,8 @@ function SpaceTab({ space, selected, onSelect, drag, hint, pinned, onMove }: Spa
     </Text>
   );
   const navigate = useNavigate();
-  const isMobile = useScreenSizeContext() === ScreenSize.Mobile;
+  const focusSpace = useFocusSpace();
   const useAuthentication = useMediaAuthentication();
-  const activePaths = useAtomValue(useNavToActivePathAtom());
   const { unread, rooms: spaceRooms } = useSpaceRailRooms(roomId);
   const avatarUrl = getRoomAvatarUrl(client, space, 96, useAuthentication);
   const { anchor: menuAnchor, close: closeMenu, buttonProps } = useSidebarContextMenu();
@@ -184,14 +180,7 @@ function SpaceTab({ space, selected, onSelect, drag, hint, pinned, onMove }: Spa
     // A click another handler already claimed (such as the end of a drag) changes nothing here.
     if (event.defaultPrevented) return;
     if (onSelect?.(selected)) return;
-    const spacePath = getSpacePath(getCanonicalAliasOrRoomId(client, roomId));
-    // On phones the first tap shows the space's list; a second one returns to its last room.
-    if (isMobile && !selected) {
-      void navigate(spacePath);
-      return;
-    }
-    const lastPath = activePaths.get(roomId);
-    void navigate(lastPath ? joinPathComponent(lastPath) : spacePath);
+    focusSpace(roomId);
   };
 
   // The button's name says what the badge shows, so the badge itself stays out of the reading.
@@ -233,13 +222,7 @@ function SpaceTab({ space, selected, onSelect, drag, hint, pinned, onMove }: Spa
         </SidebarItem>
       </div>
       <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={220}>
-        <SpaceTabMenu
-          space={space}
-          spaceRooms={spaceRooms}
-          pinned={pinned}
-          dialogs={dialogs}
-          onClose={closeMenu}
-        />
+        <SpaceTabMenu space={space} spaceRooms={spaceRooms} dialogs={dialogs} onClose={closeMenu} />
       </SidebarContextMenu>
       {dialogs.dialog}
     </>
@@ -353,16 +336,15 @@ type SpaceTabsProps = {
 };
 
 /**
- * The spaces in the icon rail, in the order saved in `io.mindroom.spaces`, folders included.
+ * The explicit space shortcuts in the icon rail, in the order saved in `io.mindroom.spaces`, folders included.
  * Dragging a space reorders the rail; dropping it on another space or a folder groups them in a
  * folder.
  */
 export function SpaceTabs({ onSelect }: SpaceTabsProps = {}) {
   const client = useMatrixClient();
   const { t } = useTranslation();
-  const parentsByRoom = useAtomValue(roomToParentsAtom);
   const selectedSpaceId = useSelectedSpace();
-  const { items: serverItems, saved, topLevelSpaces, joinedSpaces } = useShownSidebarItems();
+  const { items: serverItems, saved, joinedSpaces } = usePinnedSidebarItems();
   const [pending, setPending] = useState<{
     client: MatrixClient;
     items: SidebarEntry[];
@@ -376,13 +358,12 @@ export function SpaceTabs({ onSelect }: SpaceTabsProps = {}) {
   const items = useMemo(
     () =>
       pendingSaved
-        ? getShownSidebarItems({
+        ? getPinnedSidebarItems({
             saved: pendingSaved,
-            topLevelSpaces,
             isJoinedSpace: (roomId) => joinedSpaces.has(roomId),
           })
         : serverItems,
-    [pendingSaved, topLevelSpaces, joinedSpaces, serverItems]
+    [pendingSaved, joinedSpaces, serverItems]
   );
 
   // A mouse drags after a short move; a finger moves on after a long press (which opens a space's
@@ -402,7 +383,6 @@ export function SpaceTabs({ onSelect }: SpaceTabsProps = {}) {
 
   if (items.length === 0) return null;
 
-  const isPinned = (roomId: string) => (parentsByRoom.get(roomId)?.size ?? 0) > 0;
   const draggedCenterY = (event: DragMoveEvent) => {
     const rect = event.active.rect.current.translated;
     return rect ? rect.top + rect.height / 2 : 0;
@@ -427,7 +407,6 @@ export function SpaceTabs({ onSelect }: SpaceTabsProps = {}) {
   ) => {
     const result = commitSidebarReorder({
       mx: client,
-      orphanSpaces: topLevelSpaces,
       savedItems: effectiveSaved,
       item,
       containerItem,
@@ -510,7 +489,6 @@ export function SpaceTabs({ onSelect }: SpaceTabsProps = {}) {
         onSelect={onSelect}
         drag={drag}
         hint={hintFor(drag)}
-        pinned={isPinned(spaceId)}
         onMove={(direction) => moveBy(drag, direction)}
       />
     );
