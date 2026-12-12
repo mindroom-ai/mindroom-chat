@@ -19,7 +19,8 @@ import { Segment, Segments } from '../../../ui/styles/Segmented.css';
 import { ExcerptEditor } from './ExcerptEditor';
 import { ExcerptPreview } from './ExcerptPreview';
 import { formatExcerpt, type ExcerptContent } from './formatExcerpt';
-import { useShareRooms } from './ShareRoomPicker';
+import type { ShareRoomCandidate } from './roomCandidates';
+import { ShareRoomLabel, useShareRooms } from './ShareRoomPicker';
 import {
   addExcerptDraft,
   createInitialDrafts,
@@ -40,8 +41,7 @@ type DialogProps = {
 
 type ShareItem = {
   id: number;
-  roomId: string;
-  roomName: string;
+  room: ShareRoomCandidate;
   content: ExcerptContent;
 };
 
@@ -118,7 +118,6 @@ function ShareDialogSession({
       previous.map((item) => (item.id === activeId ? { ...item, ...patch } : item))
     );
   const switchTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
     let next: ExcerptDraft | undefined;
     switch (event.key) {
       case 'Home':
@@ -129,6 +128,8 @@ function ShareDialogSession({
         break;
       case 'ArrowLeft':
       case 'ArrowRight': {
+        const tabList = event.currentTarget.parentElement;
+        const rtl = tabList !== null && getComputedStyle(tabList).direction === 'rtl';
         const step = (event.key === 'ArrowRight') !== rtl ? 1 : -1;
         next = drafts[(index + step + drafts.length) % drafts.length];
         break;
@@ -154,8 +155,7 @@ function ShareDialogSession({
       if (!room || !item.title.trim() || !item.selectedIndices.size) return;
       snapshot.push({
         id: item.id,
-        roomId: room.roomId,
-        roomName: room.name,
+        room,
         content: formatExcerpt(sourceRoom, transcript, item),
       });
     }
@@ -178,7 +178,7 @@ function ShareDialogSession({
           const eventId = await sendTranscriptExcerpt(
             mx,
             sourceRoom.roomId,
-            item.roomId,
+            item.room.roomId,
             item.content,
             () => alive.current
           );
@@ -292,7 +292,7 @@ function ShareDialogSession({
                 return (
                   <section key={item.id} className={`${SheetRow} ${css.Stack}`}>
                     <Text as="h4" size="H6">
-                      {s.destination}: <bdi>{item.roomName}</bdi>
+                      {s.destination}: <ShareRoomLabel room={item.room} />
                     </Text>
                     <ExcerptPreview content={item.content} />
                     <div className={css.Controls}>
@@ -303,7 +303,7 @@ function ShareDialogSession({
                       </Text>
                       {result.status === 'sent' && routed && (
                         <OpenRoom
-                          roomId={item.roomId}
+                          roomId={item.room.roomId}
                           eventId={result.eventId}
                           close={close}
                           disabled={isSending}

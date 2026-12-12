@@ -28,16 +28,25 @@ const MATRIX_ID =
 const OPAQUE_ROOM_ID = /(?<![\p{L}\p{N}._%+@-])![A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/gu;
 const MATRIX_LINK =
   /(?<![\p{L}\p{N}.@-])(?:(?:https?:\/\/)?(?:www\.)?matrix\.to(?=[/?#]|[\s<>()[\]{}"']|$)|matrix:(?:u|user|r|room|roomid)\/)[^\s<>()[\]{}"']*/giu;
+const WEB_LINK = /https?:\/\/[^\s<>(){}"'`]+/giu;
+const ADDRESS_TOKEN = /(?<![\p{L}\p{N}._%+@-])(?:[@!#]|%40|%21|%23)[^\s<>()[\]{}"'`,;!?@#]+/giu;
+
+const decodeAddress = (text: string): string => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
 
 const roomRedactor = (room: Room) => {
-  const alias: unknown = getStateEvent(room, EventType.RoomCanonicalAlias)?.getContent()
+  const altAliases: unknown = getStateEvent(room, EventType.RoomCanonicalAlias)?.getContent()
     .alt_aliases;
-  const labels = [
-    room.roomId,
-    room.name,
-    room.getCanonicalAlias(),
-    ...(Array.isArray(alias) ? alias : []),
-  ]
+  const aliases = Array.isArray(altAliases)
+    ? altAliases.filter((alias: unknown): alias is string => typeof alias === 'string')
+    : [];
+  const addresses = [room.roomId, room.getCanonicalAlias(), ...aliases];
+  const labels = [...addresses, room.name]
     .filter((label): label is string => typeof label === 'string' && label.trim() !== '')
     .sort((a, b) => b.length - a.length)
     .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -45,9 +54,22 @@ const roomRedactor = (room: Room) => {
     `(?<![\\p{L}\\p{N}._%+@-])(?:${labels.join('|')})(?![\\p{L}\\p{N}_@-])`,
     'giu'
   );
+  const isMatrixAddress = (text: string) => {
+    const id = decodeAddress(text);
+    return addresses.includes(id) || id.search(MATRIX_ID) === 0 || id.search(OPAQUE_ROOM_ID) === 0;
+  };
+
   return (text: string, replacement: string) =>
     text
+      // Redact the whole URL, including thread/event IDs and routing parameters. Classify
+      // decoded path segments so both Copy Link and section/space routes are covered.
+      .replace(WEB_LINK, (link) =>
+        link.split(/[/?]/).slice(3).some(isMatrixAddress) ? replacement : link
+      )
       .replace(MATRIX_LINK, replacement)
+      .replace(ADDRESS_TOKEN, (token) =>
+        token.includes('%') && isMatrixAddress(token) ? replacement : token
+      )
       .replace(MATRIX_ID, replacement)
       .replace(OPAQUE_ROOM_ID, replacement)
       .replace(source, replacement);

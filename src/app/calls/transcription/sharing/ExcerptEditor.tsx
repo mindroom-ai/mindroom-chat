@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Button, Input, Text } from 'folds';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { formatCallOffset } from '../../../lib/time';
@@ -42,6 +42,7 @@ export function ExcerptEditor({
   rooms,
   sourceEncrypted,
 }: ExcerptEditorProps) {
+  const titleId = useId();
   const [anchor, setAnchor] = useState<number>();
   const resolveSpeaker = useMemo(() => excerptSpeakerResolver(sourceRoom), [sourceRoom]);
   const { turns, moreTurns } = transcript;
@@ -57,11 +58,12 @@ export function ExcerptEditor({
   return (
     <div className={css.Editor}>
       <div className={css.Stack}>
-        <label className={css.Stack}>
+        <label className={css.Stack} htmlFor={titleId}>
           <Text as="span" size="T200">
             {s.title}
           </Text>
           <Input
+            id={titleId}
             className={InsetField}
             dir="auto"
             value={draft.title}

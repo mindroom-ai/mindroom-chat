@@ -6,6 +6,7 @@ import { isJoined } from '../../../matrix/state/roomList';
 export type ShareRoomCandidate = {
   roomId: string;
   name: string;
+  disambiguator?: string;
   direct: boolean;
   encrypted: boolean;
   blockedByE2ee: boolean;
@@ -20,8 +21,10 @@ export const isShareDestination = (room: Room, userId: string): boolean =>
   !isRoomArchived(room.getAccountData('io.mindroom.archived')?.getContent()) &&
   canSendMessageInRoom(room, userId);
 
-export const matchesRoomQuery = (room: ShareRoomCandidate, query: string): boolean =>
-  room.name.toLowerCase().includes(query.trim().toLowerCase());
+export const matchesRoomQuery = ({ name, disambiguator }: ShareRoomCandidate, query: string) => {
+  const search = query.trim().toLowerCase();
+  return name.toLowerCase().includes(search) || !!disambiguator?.toLowerCase().includes(search);
+};
 
 /** Recent destinations in visit order, then the rest by activity. Never preselect a room. */
 export const listShareRooms = (
@@ -34,6 +37,8 @@ export const listShareRooms = (
   query: string
 ): ShareRoomCandidate[] => {
   const rank = new Map(recentRoomIds.map((id, index) => [id, index]));
+  const nameCounts = new Map<string, number>();
+  const aliasCounts = new Map<string, number>();
   return [...new Set(roomIds)]
     .flatMap((roomId) => {
       const room = mx.getRoom(roomId);
@@ -47,9 +52,10 @@ export const listShareRooms = (
         blockedByE2ee: source.encrypted && !encrypted,
         isSourceRoom: roomId === source.roomId,
       };
-      return matchesRoomQuery(candidate, query)
-        ? [{ candidate, activity: room.getLastActiveTimestamp() }]
-        : [];
+      const alias = room.getCanonicalAlias();
+      nameCounts.set(room.name, (nameCounts.get(room.name) ?? 0) + 1);
+      if (alias) aliasCounts.set(alias, (aliasCounts.get(alias) ?? 0) + 1);
+      return [{ candidate, activity: room.getLastActiveTimestamp(), alias }];
     })
     .sort(
       (a, b) =>
@@ -58,5 +64,13 @@ export const listShareRooms = (
         b.activity - a.activity ||
         a.candidate.name.localeCompare(b.candidate.name)
     )
-    .map(({ candidate }) => candidate);
+    .map(({ candidate, alias }) =>
+      nameCounts.get(candidate.name) === 1
+        ? candidate
+        : {
+            ...candidate,
+            disambiguator: alias && aliasCounts.get(alias) === 1 ? alias : candidate.roomId,
+          }
+    )
+    .filter((room) => matchesRoomQuery(room, query));
 };

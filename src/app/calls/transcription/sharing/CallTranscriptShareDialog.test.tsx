@@ -8,7 +8,7 @@ import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
 import { uploadLongTextSidecar } from '../../../matrix/send/longTextSidecarUpload';
 import CallTranscriptShareDialog from './CallTranscriptShareDialog';
 import { ExcerptPreview } from './ExcerptPreview';
-import { FIRST, SECOND, SOURCE, makeClient, makeRoom, transcript } from './testFixtures';
+import { FIRST, SECOND, SOURCE, makeClient, makeRoom, seedState, transcript } from './testFixtures';
 
 vi.mock('../../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
@@ -39,11 +39,12 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-const setup = (data = { ...transcript, moreTurns: 2 }) => {
+const setup = (data = { ...transcript, moreTurns: 2 }, duplicateNames = false) => {
   const mx = makeClient();
   const source = makeRoom(mx, SOURCE, 'Source room');
-  makeRoom(mx, FIRST, 'First destination');
-  makeRoom(mx, SECOND, 'Second destination');
+  const first = makeRoom(mx, FIRST, duplicateNames ? 'General' : 'First destination');
+  makeRoom(mx, SECOND, duplicateNames ? 'General' : 'Second destination');
+  if (duplicateNames) seedState(first, 'm.room.canonical_alias', { alias: '#desk:example.org' });
   const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$excerpt' });
   const requestClose = vi.fn();
   const dialog = (client = mx) => (
@@ -72,7 +73,10 @@ it('edits a split by turn index, holds the exact review until confirmation, and 
   fireEvent.click(turn(3), { shiftKey: true });
   expect(turn(2).checked).toBe(true);
   expect(turn(4).checked).toBe(false);
-  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Plan' } });
+  const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
+  expect(title.id).not.toBe('');
+  expect(title.labels?.[0]?.htmlFor).toBe(title.id);
+  fireEvent.change(title, { target: { value: 'Plan' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Intro note (optional)' }), {
     target: { value: 'For review.' },
   });
@@ -119,6 +123,51 @@ it('edits a split by turn index, holds the exact review until confirmation, and 
   expect(send.mock.calls[1]?.[1]).toBe(send.mock.calls[2]?.[1]);
   expect(screen.queryByRole('button', { name: 'Open room' })).toBeNull();
 });
+
+it('shows the same unique destination labels in the picker and review, not in the sent content', async () => {
+  const { send } = setup(undefined, true);
+  const first = 'General (#desk:example.org)';
+  const second = `General (${SECOND})`;
+  expect(button(first)).toBeTruthy();
+  click(second);
+  click('Review excerpts');
+  expect(screen.getByRole('heading', { name: `Destination: ${second}` })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: `Destination: ${first}` })).toBeNull();
+  await act(async () => click('Confirm and share'));
+  expect(send).toHaveBeenCalledTimes(1);
+  const [roomId, content] = send.mock.calls[0]!;
+  expect(roomId).toBe(SECOND);
+  expect(JSON.stringify(content)).not.toMatch(/General|example\.org/);
+});
+
+it.each([
+  ['ltr', 'ArrowRight'],
+  ['rtl', 'ArrowLeft'],
+])(
+  'navigates %s tabs by layout direction even with mixed-direction titles',
+  (direction, forwardKey) => {
+    setup();
+    click('Add excerpt');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'ملاحظات' },
+    });
+    click('Add excerpt');
+
+    // jsdom does not compute auto/inherited CSS directions, so model the browser's values here.
+    screen.getByRole('tablist').style.direction = direction;
+    const [first, second, third] = screen.getAllByRole('tab');
+    expect(second?.textContent).toBe('ملاحظات');
+    expect(screen.getAllByRole('tab').map((tab) => tab.dir)).toEqual(['auto', 'auto', 'auto']);
+    first!.style.direction = 'ltr';
+    second!.style.direction = 'rtl';
+    first!.focus();
+    fireEvent.keyDown(first!, { key: forwardKey });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second!, { key: forwardKey });
+    expect(document.activeElement).toBe(third);
+    expect(third!.getAttribute('aria-selected')).toBe('true');
+  }
+);
 
 it('discloses oversized text, uploads only after confirmation, and abandons delivery on a client change', async () => {
   const data = {

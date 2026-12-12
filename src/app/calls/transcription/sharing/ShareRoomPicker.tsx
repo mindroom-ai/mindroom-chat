@@ -55,6 +55,21 @@ export const useShareRooms = (mx: MatrixClient, sourceRoomId: string) => {
   return { rooms, sourceEncrypted };
 };
 
+export function ShareRoomLabel({ room }: { room: ShareRoomCandidate }) {
+  const { name, disambiguator } = room;
+  return (
+    <>
+      <bdi>{name}</bdi>
+      {disambiguator && (
+        <>
+          {' '}
+          (<bdi>{disambiguator}</bdi>)
+        </>
+      )}
+    </>
+  );
+}
+
 type ShareRoomPickerProps = {
   mx: MatrixClient;
   rooms: readonly ShareRoomCandidate[];
@@ -80,7 +95,13 @@ export function ShareRoomPicker({
         {s.destination}
       </Text>
       <Text as="p" size="T200" {...ownDirectionLine}>
-        {selected ? `${s.destination}: ${selected.name}` : s.chooseRoom}
+        {selected ? (
+          <>
+            {s.destination}: <ShareRoomLabel room={selected} />
+          </>
+        ) : (
+          s.chooseRoom
+        )}
       </Text>
       {sourceEncrypted && (
         <Text as="p" size="T200" className={css.Warning}>
@@ -123,8 +144,11 @@ export function ShareRoomPicker({
                   renderFallback={() => <RoomIcon joinRule={sdkRoom?.getJoinRule()} />}
                 />
               </Avatar>
-              <span className={css.RoomName} {...ownDirectionLine}>
-                {room.name}
+              <span
+                className={room.disambiguator ? css.DisambiguatedRoomName : css.RoomName}
+                {...ownDirectionLine}
+              >
+                <ShareRoomLabel room={room} />
               </span>
               {direct && <span className={css.Badge}>{s.direct}</span>}
               {room.isSourceRoom && <span className={css.Badge}>{s.source}</span>}

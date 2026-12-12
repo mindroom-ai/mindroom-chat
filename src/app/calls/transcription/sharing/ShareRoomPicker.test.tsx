@@ -44,7 +44,7 @@ it('searches without retargeting and reacts to an encryption update, blocking pl
   );
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'private' } });
   expect(screen.queryByRole('button', { name: 'Public notes' })).toBeNull();
-  expect(screen.getByText('Destination: Public notes')).toBeTruthy();
+  expect(screen.getByText(/^Destination:/).textContent).toBe('Destination: Public notes');
   expect(pick).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: /Private notes.*DM.*Encrypted/ }));
   expect(pick).toHaveBeenCalledExactlyOnceWith(SECOND);

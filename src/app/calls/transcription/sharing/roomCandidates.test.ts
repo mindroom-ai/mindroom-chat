@@ -98,4 +98,27 @@ describe('share destinations', () => {
     ]);
     expect(list('missing')).toEqual([]);
   });
+
+  it('disambiguates duplicate names before search, preferring unique canonical aliases', () => {
+    const mx = makeClient();
+    const first = makeRoom(mx, FIRST, 'General');
+    const second = makeRoom(mx, SECOND, 'General');
+    const alias = '#desk:example.org';
+    seedState(first, 'm.room.canonical_alias', { alias });
+    const list = (query: string) =>
+      listShareRooms(
+        mx,
+        [FIRST, SECOND],
+        new Set(),
+        [FIRST, SECOND],
+        ME,
+        { roomId: SOURCE, encrypted: false },
+        query
+      );
+    expect(list('').map(({ disambiguator }) => disambiguator)).toEqual([alias, SECOND]);
+    expect(list('#desk')).toMatchObject([{ roomId: FIRST, disambiguator: alias }]);
+    expect(list(SECOND)).toMatchObject([{ roomId: SECOND, disambiguator: SECOND }]);
+    seedState(second, 'm.room.canonical_alias', { alias });
+    expect(list('').map(({ disambiguator }) => disambiguator)).toEqual([FIRST, SECOND]);
+  });
 });

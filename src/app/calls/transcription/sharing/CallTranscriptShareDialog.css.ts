@@ -110,6 +110,8 @@ export const RoomName = style({
   whiteSpace: 'nowrap',
 });
 
+export const DisambiguatedRoomName = style({ flex: 1, minInlineSize: 0, overflowWrap: 'anywhere' });
+
 export const Badge = style({
   flexShrink: 0,
   display: 'inline-flex',

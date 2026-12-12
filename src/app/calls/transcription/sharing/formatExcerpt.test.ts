@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import { getMatrixToRoom, getMatrixToRoomEvent } from '../../../matrix/matrix-to';
 import { getMemberDisplayName } from '../../../matrix/room';
 import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
+import { getHomeRoomPath, getSpaceRoomPath } from '../../../routes/pathUtils';
 import { excerptSpeakerResolver, formatExcerpt, needsLongTextSidecar } from './formatExcerpt';
 import {
   AGENT,
@@ -54,6 +57,43 @@ describe('excerpt formatting', () => {
       expect(value).toContain('work_call+notes@example.org');
       expect(value).toContain('Helper');
       expect(value).toContain('redacted');
+    }
+  });
+
+  it('redacts Copy Link and address-bar URLs, plus encoded IDs, without changing normal emails', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const alias = '#planning:example.org';
+    seedState(room, 'm.room.canonical_alias', { alias });
+    const origin = window.location.origin;
+    const copyLink = getMatrixToRoom(alias);
+    const eventLink = getMatrixToRoomEvent(SOURCE, '$copied-event');
+    const addressBar = `${origin}${getHomeRoomPath(SOURCE)}?threadId=%24private-thread`;
+    const spaceRoute = `${origin}${getSpaceRoomPath('!space:example.org', alias)}`;
+    const encodedUser = encodeURIComponent('@reader:example.org');
+    const encodedRoom = encodeURIComponent(SOURCE);
+    const email = 'work_call+notes@example.org';
+    const publicUrl = 'https://docs.example.org/guide';
+    const result = formatExcerpt(
+      room,
+      {
+        ...transcript,
+        turns: [
+          { sender: ME, text: `${spaceRoute}, ${encodedUser}, ${encodedRoom}, ${publicUrl}` },
+        ],
+      },
+      {
+        ...draft,
+        title: `From ${copyLink}`,
+        note: `See ${addressBar} or ${eventLink}. Email ${email}.`,
+      }
+    );
+    expect(copyLink).toContain('%23planning');
+    expect(addressBar).toContain('%3Aexample.org');
+    for (const value of [result.body, result.formatted_body]) {
+      expect(value).not.toMatch(/planning|!source|private-thread|copied-event|%40reader|%3a/iu);
+      expect(value).not.toContain(origin);
+      expect(value).toContain(email);
+      expect(value).toContain(publicUrl);
     }
   });
 
