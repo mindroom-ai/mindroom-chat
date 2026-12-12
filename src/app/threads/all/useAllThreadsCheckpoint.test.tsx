@@ -443,63 +443,78 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
-it('drops People and For Me after an older participation reply is redacted', async () => {
-  const older = new MatrixEvent({ ...reply('$older', 200, 'My reply').event, sender: ME });
-  const latestSender = '@gardener:example.org';
-  const row = fact('$root', 'Plant the lavender');
-  const senderId = root().getSender()!;
-  await saveRoomEventsToCache(SESSION, ORCHARD, [older.event]);
-  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    {
-      ...row,
-      senderId,
-      indexed: true,
-      replyCount: 2,
-      replyId: '$latest',
-      replyTs: 300,
-      confirmedCount: { eventId: '$latest', ts: 300, viewerParticipated: true },
-      presentation: {
-        ...row.presentation,
-        involved: false,
-        latestSender,
-        preview: 'Surviving reply',
-        people: [senderId, ME, latestSender],
-        participants: [senderId, ME, latestSender],
-        replyParticipation: { eventId: '$older' },
-      },
-    },
-  ]);
-  const mount = async () => {
-    const client = setup();
-    const view = render(client.page(false));
-    await screen.findByText('Plant the lavender');
-    return {
-      view,
-      matches: () => viewerMatches(client.roomById.get(ORCHARD)!, client.entry(ORCHARD)!),
-    };
-  };
-  const warm = await mount();
-  expect(warm.matches().slice(0, 2)).toEqual([true, true]);
-  await act(async () => {
-    await saveRoomEventsToCache(SESSION, ORCHARD, [
+it.each(['viewer', 'third-party mention'])(
+  'retains only surviving attribution after an older reply is redacted (%s)',
+  async (source) => {
+    const own = source === 'viewer';
+    const replySender = own ? ME : '@helper:example.org';
+    const older = new MatrixEvent({
+      ...reply('$older', 200, 'Earlier reply').event,
+      sender: replySender,
+    });
+    const independent = '@orchard-bot:example.org';
+    const latestSender = '@gardener:example.org';
+    const row = fact('$root', 'Plant the lavender');
+    const senderId = root().getSender()!;
+    await saveRoomEventsToCache(SESSION, ORCHARD, [older.event]);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
       {
-        room_id: ORCHARD,
-        event_id: '$redaction',
-        origin_server_ts: 400,
-        sender: ME,
-        type: 'm.room.redaction',
-        redacts: '$older',
-        content: {},
+        ...row,
+        senderId,
+        indexed: true,
+        replyCount: 3,
+        ...(own && { ownReplyId: '$older' }),
+        replyId: '$latest',
+        replyTs: 300,
+        confirmedCount: { eventId: '$latest', ts: 300, viewerParticipated: true },
+        presentation: {
+          ...row.presentation,
+          involved: false,
+          latestSender,
+          preview: 'Surviving reply',
+          people: [...new Set([senderId, ME, replySender, independent, latestSender])],
+          participants: [...new Set([senderId, ME, replySender, independent, latestSender])],
+          replyParticipation: { eventId: '$older', senderId: replySender },
+        },
       },
     ]);
-  });
-  expect.soft(warm.matches().slice(0, 2)).toEqual([false, false]);
-  warm.view.unmount();
-  expect.soft((await mount()).matches().slice(0, 2)).toEqual([false, false]);
-  const saved = (await savedRow())!;
-  expect.soft(saved.confirmedCount).toEqual({ eventId: '$latest', ts: 300 });
-  expect(saved.presentation?.people).toEqual([senderId, latestSender]);
-});
+    const mount = async () => {
+      const client = setup();
+      const view = render(client.page(false));
+      await screen.findByText('Plant the lavender');
+      return {
+        view,
+        matches: () => viewerMatches(client.roomById.get(ORCHARD)!, client.entry(ORCHARD)!),
+      };
+    };
+    const warm = await mount();
+    expect(warm.matches().slice(0, 2)).toEqual([true, true]);
+    await act(async () => {
+      await saveRoomEventsToCache(SESSION, ORCHARD, [
+        {
+          room_id: ORCHARD,
+          event_id: '$redaction',
+          origin_server_ts: 400,
+          sender: replySender,
+          type: 'm.room.redaction',
+          redacts: '$older',
+          content: {},
+        },
+      ]);
+    });
+    expect.soft(warm.matches().slice(0, 2)).toEqual([!own, !own]);
+    warm.view.unmount();
+    expect.soft((await mount()).matches().slice(0, 2)).toEqual([!own, !own]);
+    const saved = (await savedRow())!;
+    expect.soft(saved.confirmedCount).toEqual({
+      eventId: '$latest',
+      ts: 300,
+      ...(!own && { viewerParticipated: true }),
+    });
+    const surviving = [senderId, ...(!own ? [ME] : []), independent, latestSender];
+    expect(saved.presentation).toMatchObject({ people: surviving, participants: surviving });
+  }
+);
 
 it.each(['before', 'at', 'saved sync'] as const)(
   'subtracts a redacted sync reply against a retained count (%s)',
@@ -1800,7 +1815,7 @@ it.each([
           localRoots: '0',
         });
         expect(cold.entry(ORCHARD)?.isForUser).toBe(mentions);
-        expect(cold.entry(ORCHARD)?.rootPreviewText).toBe(expectedPreview);
+        expect(cold.entry(ORCHARD)?.rootPreviewText).toBe(expectedPreview ?? '');
         if (hydrated) {
           const coldRoom = cold.roomById.get(ORCHARD)!;
           const sdkRoot = new MatrixEvent(event.event);
@@ -1830,7 +1845,7 @@ it.each([
                 }
               : retained;
           expect(read(prior, correctedLive, undefined).entry).toMatchObject({
-            rootPreviewText: body === '---' ? undefined : 'Harvest the apples',
+            rootPreviewText: body === '---' ? '' : 'Harvest the apples',
             isForUser: !mentions,
           });
         }

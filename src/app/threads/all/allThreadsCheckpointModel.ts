@@ -265,14 +265,16 @@ const plaintextParticipation = (
         hasAgentPostForUser({ room, thread: undefined, userId, visibleReplies: [event] })
       )
     : undefined;
-  const eventId = (involvedReply ?? attributed)?.getId();
+  const source = involvedReply ?? attributed;
+  const eventId = source?.getId();
+  const replyParticipation = eventId
+    ? { eventId, agentId: attributed?.getSender(), senderId: source?.getSender() }
+    : missingReplyParticipation(room, cached, evidence, local?.reply);
   return {
     // Root and reply evidence expire independently. A readable root can disprove an old mention.
     involved: knownRoot ? isUserInvolvedInThread(rootInput) : (saved?.involved ?? false),
     forUser: knownRoot ? hasAgentPostForUser(rootInput) : (saved?.forUser ?? false),
-    replyParticipation: eventId
-      ? { eventId, agentId: attributed?.getSender() }
-      : missingReplyParticipation(room, cached, evidence, local?.reply),
+    replyParticipation,
   };
 };
 
@@ -373,11 +375,24 @@ export function checkpointFact(
     };
   }
   const heldRoot = projection?.staleRoot ? undefined : preferCheckpointEvent(root, local?.root);
+  const participation = plaintextParticipation(
+    room,
+    heldRoot,
+    evidence,
+    cached,
+    local,
+    thread,
+    selected
+  );
   return {
     ...pointer,
     ...(hasReplies && reply),
+    ownReplyId:
+      participation.replyParticipation?.senderId === room.myUserId
+        ? participation.replyParticipation?.eventId
+        : undefined,
     presentation: {
-      ...plaintextParticipation(room, heldRoot, evidence, cached, local, thread, selected),
+      ...participation,
       latestSender: p.lastSenderId,
       people: p.peopleIds ?? [],
       participants: p.participantIds,

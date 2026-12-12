@@ -32,7 +32,7 @@ type AllThreadsPointer = {
   activity: number;
   replyId?: string;
   replyTs?: number;
-  /** A confirmed encrypted reply with the session viewer as its wire sender. */
+  /** A confirmed reply with the session viewer as its wire sender. */
   ownReplyId?: string;
   titleId?: string;
   titleTs?: number;
@@ -53,7 +53,7 @@ type AllThreadsPresentation = {
   involved: boolean;
   forUser: boolean;
   /** A missing reply that proves involvement, or attribution from the named trusted agent. */
-  replyParticipation?: { eventId: string; agentId?: string };
+  replyParticipation?: { eventId: string; agentId?: string; senderId?: string };
   latestSender?: string;
   people: string[];
   participants: string[];
@@ -170,7 +170,13 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
         isEventId(p.replyParticipation.eventId) &&
         p.replyParticipation.eventId !== id &&
         (p.replyParticipation.agentId === undefined || isUserId(p.replyParticipation.agentId))
-          ? { eventId: p.replyParticipation.eventId, agentId: p.replyParticipation.agentId }
+          ? {
+              eventId: p.replyParticipation.eventId,
+              agentId: p.replyParticipation.agentId,
+              senderId: isUserId(p.replyParticipation.senderId)
+                ? p.replyParticipation.senderId
+                : undefined,
+            }
           : undefined,
       latestSender: isUserId(p.latestSender) ? p.latestSender : undefined,
       people: userIds(p.people),
@@ -287,10 +293,11 @@ export const scrubAllThreadsFact = (
   const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
   const source = fact.presentation?.replyParticipation?.eventId;
   const participationGone = gone(source);
-  const ownReplyGone = gone(fact.ownReplyId);
-  if (ownReplyGone) delete next.ownReplyId;
-  if ((ownReplyGone || participationGone) && counted?.viewerParticipated)
-    next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
+  if (gone(fact.ownReplyId)) {
+    delete next.ownReplyId;
+    if (counted?.viewerParticipated)
+      next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
+  }
   const countedGone = !!counted && gone(counted.eventId);
   if (countedGone && fact.replyCount !== undefined) {
     next.confirmedCount = { ts: counted.ts };
@@ -324,13 +331,14 @@ export const scrubAllThreadsFact = (
       p.forUser = false;
     }
     if (replyChanged) delete p.preview;
-    if (replyGone || participationGone) {
-      // With the source gone, only the root and surviving latest reply still identify senders.
+    const removedSender = participationGone
+      ? fact.presentation.replyParticipation?.senderId
+      : undefined;
+    if (replyGone || removedSender) {
       const independent = (id: string) =>
         id === fact.senderId ||
-        (participationGone
-          ? !replyGone && !!fact.replyId && id === p.latestSender
-          : id !== p.latestSender);
+        ((!replyGone || id !== p.latestSender) &&
+          (id !== removedSender || (!replyGone && id === p.latestSender && !!fact.replyId)));
       p.people = p.people.filter(independent);
       p.participants = p.participants.filter(independent);
     }
