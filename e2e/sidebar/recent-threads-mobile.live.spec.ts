@@ -315,6 +315,27 @@ test.describe('persistent thread navigation', () => {
     test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${DISPOSABLE_HOMESERVER}`);
   });
 
+  test('keeps the localized outside count visible in a 200px panel', async ({ page }) => {
+    const { homeserver, password, spaceId, username } = await prepareThreadFixtures(2, 'count');
+    await loginWithPassword(page, { homeserver, username, password });
+    await page.evaluate(() => localStorage.setItem('i18nextLng', 'pt'));
+    await page.goto(`/${encodeURIComponent(spaceId)}/`);
+    const panel = page.getByTestId('resizable-page-nav');
+    await panel.locator('[role="separator"][aria-orientation="vertical"]').press('Home');
+    await expect(panel).toHaveCSS('width', '200px');
+    const outside = dock(page).getByRole('link', { name: 'Precisa de você em outro lugar: 1' });
+    const digitIsHittable = await outside.getByText(/1$/).evaluate((label) => {
+      const text = label.lastChild!;
+      const end = text.textContent!.length;
+      const range = document.createRange();
+      range.setStart(text, end - 1);
+      range.setEnd(text, end);
+      const { right, top, height, width } = range.getBoundingClientRect();
+      return width > 0 && label.contains(document.elementFromPoint(right - 1, top + height / 2));
+    });
+    expect(digitIsHittable, 'the rendered digit is not clipped').toBe(true);
+  });
+
   test('keeps two-line rows grouped at a 42px pitch with dividers only between entries', async ({
     page,
   }) => {

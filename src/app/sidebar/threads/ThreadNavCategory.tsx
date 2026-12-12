@@ -264,11 +264,18 @@ export function ThreadNavCategory({
           className={css.OutsideLink}
           aria-selected={needsYouOutside}
         >
-          <NavLink to={getOutsideNeedsYouPath(spaceId)} state={phoneNavDrawerClosedState}>
+          <NavLink
+            to={getOutsideNeedsYouPath(spaceId)}
+            state={phoneNavDrawerClosedState}
+            aria-label={t('threadNav.live.outside', { count: outsideCount })}
+          >
             <NavItemContent as="span">
               <Icon size="100" src={Icons.Thread} aria-hidden />
               <Text as="span" size="T200" truncate>
-                {t('threadNav.live.outside', { count: outsideCount })}
+                {t('threadNav.live.outsideTitle')}
+              </Text>
+              <Text as="span" size="T200" style={{ flexShrink: 0 }}>
+                {digits(outsideCount)}
               </Text>
               <Icon size="50" src={Icons.ChevronRight} aria-hidden data-directional />
             </NavItemContent>
