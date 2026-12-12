@@ -23,40 +23,39 @@ export type ExcerptContent = {
   'm.mentions': Record<string, never>;
 };
 
-const ID_START = String.raw`(?<![\p{L}\p{N}.%+$@-])`;
+const LATIN_WORD = String.raw`\p{Script=Latin}\p{N}`;
+const ID_START = String.raw`(?<![${LATIN_WORD}.%+$@-])`;
 const ID_LOCALPART = String.raw`[\p{L}\p{N}._=+/'(),;-]{1,255}`;
 const HOST_LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`;
+const SINGLE_HOST = String.raw`[a-z](?:[a-z\d-]{0,61}[a-z\d])?`;
+const SINGLE_SERVER = new RegExp(String.raw`^[!#][^:]+:(${SINGLE_HOST})(?::\d{1,5})?$`, 'iu');
 const QUALIFIED_HOST = String.raw`(?:\[[\da-f.]*:[\da-f:.]*\]|localhost|${HOST_LABEL}(?:\.${HOST_LABEL})+)`;
 const QUALIFIED_SERVER = new RegExp(String.raw`^${QUALIFIED_HOST}(?::\d{1,5})?$`, 'iu');
-// Accept single-label hosts for users, rooms and legacy events, but not spoken tags or prices.
-const MATRIX_ID = new RegExp(
-  String.raw`${ID_START}(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!$]${ID_LOCALPART}:(?!\d+(?![a-z\d-]))${HOST_LABEL})(?::\d{1,5})?(?![\p{L}\p{N}%@-]|\.[\p{L}\p{N}-]|:\d)`,
-  'giu'
-);
-const OPAQUE_ID = new RegExp(
-  String.raw`${ID_START}(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![\p{L}\p{N}%+/-])`,
-  'gu'
-);
+const OPAQUE_ID = String.raw`(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![\p{L}\p{N}%+/-])`;
 const HTTP_START = String.raw`https?(?:://|%3a%2f%2f)`;
-const MATRIX_TO_START =
-  /(?:www\.)?matrix\.to(?=[/?#\s<>()[\]{}"'`,;:!?\u2013\u2014\u2018\u2019\u201c\u201d]|%2f|%23|%3f|\.(?![\p{L}\p{N}])|$)/u;
-const MATRIX_URI_START = /matrix(?::|%3a)(?:u|user|r|room|roomid)(?:\/|%2f)/u;
+const MATRIX_TO = String.raw`(?:www\.)?matrix\.to`;
+const MATRIX_PATH = String.raw`[/?#]|%2f|%23|%3f`;
+const CJK_PUNCTUATION = String.raw`\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65`;
+const PROSE_BREAK = String.raw`[()[\]{}\s<>"\x60\u2013\u2014\u2018\u2019\u201c\u201d${CJK_PUNCTUATION}]`;
+const MATRIX_TO_START = String.raw`${MATRIX_TO}(?=${MATRIX_PATH}|${PROSE_BREAK}|[',;:!?]|\.(?![\p{L}\p{N}])|$)`;
+const MATRIX_URI_START = String.raw`matrix(?::|%3a)(?:u|user|r|room|roomid)(?:/|%2f)`;
 const LINK_START = new RegExp(
-  String.raw`(?<![\p{L}\p{N}.@-])(?:((?:${HTTP_START})?${MATRIX_TO_START.source}|${MATRIX_URI_START.source})|${HTTP_START})`,
+  String.raw`(?<![${LATIN_WORD}.@-])(?:((?:${HTTP_START})?${MATRIX_TO_START}|${MATRIX_URI_START})|${HTTP_START})`,
   'giu'
 );
 const ADDRESS_START = new RegExp(`${ID_START}(?:[@!#$]|%40|%21|%23|%24)`, 'giu');
-const LINK_BREAK = /[\s<>"`\u2013\u2014\u2018\u2019\u201c\u201d]/u;
-const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[,;!?]`, 'u');
+// Do not scan the rest of a comma-joined link list. A bare matrix.to can be a routing host.
+const LINK_BREAK = new RegExp(
+  `${PROSE_BREAK}|[,;](?=${HTTP_START}|${MATRIX_URI_START}|${MATRIX_TO}(?:${MATRIX_PATH}))`,
+  'giu'
+);
+const ADDRESS_BREAK = new RegExp(`${PROSE_BREAK}|[,;!?*~]`, 'gu');
 const TRAILING_PROSE = /[.,;:!?']/u;
 const BRACKETS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' };
 
 const EMAIL =
   /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}]+(?:[._%+-][\p{L}\p{N}]+)*@[a-zA-Z\d-]+(?:\.[a-zA-Z\d-]+)+/u;
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const atWordBoundary = (pattern: string): string =>
-  `(?<![\\p{L}\\p{N}.%+@-])(?:${pattern})(?![\\p{L}\\p{N}@-])`;
-
 const decodeAddress = (text: string): string => {
   try {
     return decodeURIComponent(text);
@@ -66,21 +65,19 @@ const decodeAddress = (text: string): string => {
 };
 
 const ENCODED_LINK = /^(?:https?|matrix)%3a/iu;
-// Decode a whole encoded URL before splitting it, but keep escapes in ordinary URLs.
-const decodeLink = (token: string): string =>
-  ENCODED_LINK.test(token) ? decodeAddress(token) : token;
 
 // Keep balanced punctuation in a link, but stop at a bracket that belongs to the prose.
 const tokenEnd = (text: string, start: number, breakAt: RegExp): number => {
+  breakAt.lastIndex = start;
   const closing: string[] = [];
-  let end = start;
-  for (; end < text.length; end += 1) {
-    const char = text.charAt(end);
-    if (breakAt.test(char)) break;
+  let marker = breakAt.exec(text);
+  for (; marker; marker = breakAt.exec(text)) {
+    const char = marker[0];
     const closer = BRACKETS[char];
     if (closer) closing.push(closer);
-    else if (')]}'.includes(char) && closing.pop() !== char) break;
+    else if (!')]}'.includes(char) || closing.pop() !== char) break;
   }
+  let end = marker?.index ?? text.length;
   while (end > start && TRAILING_PROSE.test(text.charAt(end - 1))) end -= 1;
   return end;
 };
@@ -90,18 +87,20 @@ const redactTokens = (
   starts: RegExp,
   breakAt: RegExp,
   replacement: string,
-  isPrivate: (token: string, match: RegExpExecArray) => boolean,
-  tokenLength?: (token: string) => number
+  classify: (token: string, match: RegExpExecArray) => [length: number, redact: boolean]
 ): string => {
   const tokens = new RegExp(starts);
   let result = '';
   let cursor = 0;
   for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
     const start = match.index;
-    const untrimmed = tokenEnd(text, tokens.lastIndex, breakAt);
-    const end = tokenLength ? start + tokenLength(text.slice(start, untrimmed)) : untrimmed;
+    const [length, redact] = classify(
+      text.slice(start, tokenEnd(text, tokens.lastIndex, breakAt)),
+      match
+    );
+    const end = start + length;
     tokens.lastIndex = end;
-    if (isPrivate(text.slice(start, end), match)) {
+    if (redact) {
       result += text.slice(cursor, start) + replacement;
       cursor = end;
     }
@@ -112,48 +111,47 @@ const redactTokens = (
 const addressRedactor = (room: Room) => {
   const altAliases: unknown = getStateEvent(room, EventType.RoomCanonicalAlias)?.getContent()
     .alt_aliases;
-  const aliases = Array.isArray(altAliases)
-    ? altAliases.filter((alias: unknown): alias is string => typeof alias === 'string')
-    : [];
-  const addresses = [room.roomId, room.getCanonicalAlias(), ...aliases];
-  const labels = addresses
-    .filter((label): label is string => typeof label === 'string' && label.trim() !== '')
-    .sort((a, b) => b.length - a.length)
-    .map(escapeRegex);
-  const source = new RegExp(atWordBoundary(labels.join('|')), 'giu');
+  const aliases: unknown[] = Array.isArray(altAliases) ? altAliases : [];
+  const addresses = [room.roomId, room.getCanonicalAlias(), ...aliases]
+    .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+    .sort((a, b) => b.length - a.length);
+  // Single-label aliases need a known homeserver to distinguish them from spoken tags.
+  const hosts = addresses.flatMap((id) => id.match(SINGLE_SERVER)?.slice(1) ?? []);
+  const knownAlias = hosts.length ? `|#${ID_LOCALPART}:(?:${hosts.join('|')})` : '';
+  const serverId = String.raw`(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!$]${ID_LOCALPART}:${SINGLE_HOST}${knownAlias})(?::\d{1,5})?(?![\p{L}\p{N}%@-]|\.[\p{L}\p{N}-]|:\d)`;
+  const sourceId = addresses.length
+    ? String.raw`|(?:${addresses.map(escapeRegex).join('|')})(?![\p{L}\p{N}@-])`
+    : '';
+  const matrixId = new RegExp(`${ID_START}(?:${serverId}|${OPAQUE_ID}${sourceId})`, 'giu');
+  const matchAddress = (id: string) => (addresses.includes(id) ? id : id.match(matrixId)?.[0]);
   const isMatrixAddress = (text: string) => {
     const id = decodeAddress(text);
-    return (
-      addresses.includes(id) || id.match(MATRIX_ID)?.[0] === id || id.match(OPAQUE_ID)?.[0] === id
-    );
+    return matchAddress(id) === id;
   };
 
   const linkLength = (token: string): number => {
-    const firstDelimiter = token.search(/[,;]/u);
-    if (firstDelimiter < 0) return token.length;
+    const separators = /[,;]/gu;
+    const first = separators.exec(token);
+    if (!first) return token.length;
     // Only raw punctuation can end a whole encoded link.
-    if (ENCODED_LINK.test(token)) return firstDelimiter;
+    if (ENCODED_LINK.test(token)) return first.index;
 
     const queryStart = token.indexOf('?');
-    if (queryStart < 0 || firstDelimiter < queryStart) {
-      const path = queryStart < 0 ? token : token.slice(0, queryStart);
+    if (queryStart < 0 || first.index < queryStart) {
+      const path = token.slice(0, queryStart < 0 ? undefined : queryStart);
       const aliasStart = /^matrix:(?:r|room)\//iu.exec(path)?.[0].length;
       for (const { 0: segment, index } of path.matchAll(/[^/]+/gu)) {
-        const delimiters = /[,;]/gu;
-        const delimiter = delimiters.exec(segment)?.index;
+        separators.lastIndex = 0;
+        const delimiter = separators.exec(segment)?.index;
         if (delimiter === undefined) continue;
-        const sigil = index === aliasStart ? '#' : '';
-        if (isMatrixAddress(sigil + segment)) continue;
-
         // An alias can contain punctuation before its server and still be followed by prose.
         const colon = segment.search(/:|%3a/iu);
-        if (delimiter < colon) {
-          delimiters.lastIndex = colon + 1;
-          const end = delimiters.exec(segment)?.index;
-          if (end !== undefined && isMatrixAddress(sigil + segment.slice(0, end)))
-            return index + end;
-        }
-        return index + delimiter;
+        if (colon <= delimiter) return index + delimiter;
+        separators.lastIndex = colon + 1;
+        const end = separators.exec(segment)?.index ?? segment.length;
+        const sigil = index === aliasStart ? '#' : '';
+        if (!isMatrixAddress(sigil + segment.slice(0, end))) return index + delimiter;
+        if (end < segment.length) return index + end;
       }
     }
 
@@ -184,25 +182,26 @@ const addressRedactor = (room: Room) => {
       LINK_BREAK,
       replacement,
       (token, [, matrixLink]) => {
-        if (matrixLink !== undefined) return true;
-        const link = decodeLink(token);
-        return (
+        const length = linkLength(token);
+        if (matrixLink !== undefined) return [length, true];
+        const url = token.slice(0, length);
+        const link = ENCODED_LINK.test(url) ? decodeAddress(url) : url;
+        return [
+          length,
           testMatrixTo(link, { allowExtraParams: true }) ||
-          link.split(/[/?]/).slice(3).some(isMatrixAddress)
-        );
-      },
-      linkLength
+            link.split(/[/?]/).slice(3).some(isMatrixAddress),
+        ];
+      }
     );
-    return redactTokens(
-      withoutLinks,
-      ADDRESS_START,
-      ADDRESS_BREAK,
-      replacement,
-      (token) => token.includes('%') && isMatrixAddress(token)
-    )
-      .replace(MATRIX_ID, replacement)
-      .replace(OPAQUE_ID, replacement)
-      .replace(source, replacement);
+    return redactTokens(withoutLinks, ADDRESS_START, ADDRESS_BREAK, replacement, (token) => {
+      if (!token.includes('%')) return [token.length, false];
+      const id = decodeAddress(token);
+      const address = matchAddress(id);
+      if (!address || !id.startsWith(address)) return [token.length, false];
+      // Preserve literal trailing underscores without stripping ones that are part of the ID.
+      const length = token.length - (id.length - address.length);
+      return /^_*$/u.test(token.slice(length)) ? [length, true] : [token.length, false];
+    }).replace(matrixId, replacement);
   };
 };
 
@@ -211,7 +210,10 @@ const roomNameRedactor = (room: Room) => {
   // actual title from state, with its original casing so e.g. Design does not eat "design".
   const name: unknown = getStateEvent(room, EventType.RoomName)?.getContent().name;
   if (typeof name !== 'string' || !name.trim()) return (text: string) => text;
-  const pattern = new RegExp(`(${EMAIL.source})|${atWordBoundary(escapeRegex(name.trim()))}`, 'gu');
+  const pattern = new RegExp(
+    String.raw`(${EMAIL.source})|(?<![\p{L}\p{N}])${escapeRegex(name.trim())}(?![\p{L}\p{N}])`,
+    'gu'
+  );
   return (text: string) =>
     text.replace(pattern, (_, email: string | undefined) => email ?? s.redacted);
 };

@@ -161,7 +161,7 @@ describe('excerpt formatting', () => {
 
   it('keeps comma-separated routing servers but stops before comma-separated prose', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
-    const route = `${window.location.origin}${getHomeRoomPath(SOURCE)}?viaServers=example.org,relay.example.org`;
+    const route = `${window.location.origin}${getHomeRoomPath(SOURCE)}?viaServers=example.org,matrix.to,relay.example.org`;
     const encoded = encodeURIComponent(`${route}&threadId=$private,event`);
     const note = `See ${route},then email team@example.org. See ${route}. See ${encoded};next.`;
     const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
@@ -173,14 +173,22 @@ describe('excerpt formatting', () => {
     );
   });
 
-  it('redacts a 120 KB routing list without quadratic slowdown', () => {
-    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
-    const note = `https://matrix.to/#/${SOURCE}?viaServers=a.b${',a.b'.repeat(30_000)}`;
+  const publicLinks = 'https://example.com/page,'.repeat(3_000);
+  it.each([
+    ['public links', publicLinks, publicLinks],
+    ['Matrix links', `https://matrix.to/#/${SOURCE},`.repeat(3_000), '[redacted],'.repeat(3_000)],
+    [
+      'routing servers',
+      `https://matrix.to/#/${SOURCE}?viaServers=a.b${',a.b'.repeat(30_000)}`,
+      '[redacted]',
+    ],
+  ])('scans comma-separated %s without quadratic slowdown', (_, note, expected) => {
+    const room = makeRoom(makeClient(), SOURCE);
     const start = performance.now();
     const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
     // Allow for slower CI runners while catching the old multi-second loop.
     expect(performance.now() - start).toBeLessThan(500);
-    expect(result.formatted_body).toContain('<p>[redacted]</p>');
+    expect(result.formatted_body.endsWith(`<p>${expected}</p>`)).toBe(true);
   });
 
   it.each([
@@ -195,9 +203,24 @@ describe('excerpt formatting', () => {
       `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol, ${roomHash}x and ${eventHash}x.`,
     ],
     [
+      'times, Matrix IDs and emails with Latin localparts',
+      'Meet @3:30pm or @10:00am. Keep $5:30pm and müller@example.org and user@example.org:443. Ask @robin:server in !room:server about $legacy:server.',
+      'Meet @3:30pm or @10:00am. Keep $5:30pm and müller@example.org and user@example.org:443. Ask [redacted] in [redacted] about [redacted].',
+    ],
+    [
       'emphasized opaque IDs',
       `See _${roomHash}_ and _${eventHash}_.`,
       'See _[redacted]_ and _[redacted]_.',
+    ],
+    [
+      'encoded IDs inside literal Markdown delimiters',
+      `Read **%40lia%3Aexample.org**, _%40lia%3Aexample.org_, *%40lia%3Aexample.org*, ~~%40lia%3Aexample.org~~, %40user_name%3Aexample.org and _%21${'a'.repeat(42)}__.`,
+      'Read **[redacted]**, _[redacted]_, *[redacted]*, ~~[redacted]~~, [redacted] and _[redacted]_.',
+    ],
+    [
+      'Matrix IDs and links next to CJK prose and punctuation',
+      '联系人是@alice:example.org。Go to https://matrix.to/#/!source:server。请确认。次はhttps://matrix.to/#/!source:server、こちらは「%40lia%3Aexample.org」。続いてmatrix.to。',
+      '联系人是[redacted]。Go to [redacted]。请确认。次は[redacted]、こちらは「[redacted]」。続いて[redacted]。',
     ],
     [
       'whole encoded permalinks, without decoding surrounding text',
@@ -294,8 +317,25 @@ describe('excerpt formatting', () => {
       'Call duration: 2 min',
       expected,
     ]);
-    const unescapedBody = result.body.replace(/\\([()[\]{}#$_])/gu, '$1');
+    const unescapedBody = result.body.replace(/\\([()[\]{}#$_*~])/gu, '$1');
     expect(unescapedBody).toBe(`### Call excerpt\n\nCall duration: 2 min\n\n${expected}`);
+  });
+
+  it('redacts aliases on the homeservers of the source ID and its canonical and alternate aliases', () => {
+    const room = makeRoom(makeClient(), '!source:server');
+    seedState(room, 'm.room.canonical_alias', {
+      alias: '#source:primary:8448',
+      alt_aliases: ['#source:backup'],
+    });
+    const note =
+      'Follow #finance:server and %23finance%3Aserver, *%23finance%3Aserver*, #dev:primary:8448 and #design:backup. Keep #tag:word and #1/#2:abc.';
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(
+      String.raw`Follow \[redacted\] and \[redacted\], \*\[redacted\]\*, \[redacted\] and \[redacted\]. Keep \#tag:word and \#1/\#2:abc.`
+    );
+    expect(result.formatted_body).toContain(
+      '<p>Follow [redacted] and [redacted], *[redacted]*, [redacted] and [redacted]. Keep #tag:word and #1/#2:abc.</p>'
+    );
   });
 
   it('finds another copied link immediately after a closing bracket or dash', () => {
@@ -329,7 +369,12 @@ describe('excerpt formatting', () => {
       room,
       {
         ...transcript,
-        turns: [{ sender: ME, text: 'A design review for _#desk:example.org_ in _Design_.' }],
+        turns: [
+          {
+            sender: ME,
+            text: 'A design review for _#desk:example.org_ in _Design_. Keep Redesign and Designer.',
+          },
+        ],
       },
       {
         ...draft,
@@ -338,10 +383,26 @@ describe('excerpt formatting', () => {
       }
     );
     for (const value of [result.body, result.formatted_body]) {
-      expect(value).not.toMatch(/[@!#][\w-]+:|Design(?!_team)/);
+      expect(value).not.toMatch(/[@!#][\w-]+:|_Design_/);
       expect(value).toContain('A design review');
       expect(value).toContain('Design_team+notes@example.org');
+      expect(value).toContain('Keep Redesign and Designer.');
     }
+    expect(result.body).toContain(String.raw`in \_\[redacted\]\_.`);
+    expect(result.formatted_body).toContain('in _[redacted]_.');
+  });
+
+  it('redacts an exact source room title next to a hyphen, leaving the compound and email intact', () => {
+    const room = makeRoom(makeClient(), '!opaqueId', 'Project Juniper');
+    const note =
+      'Budget for Project Juniper-related travel. Keep project.juniper@example.org. See _!opaqueId_.';
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(
+      String.raw`Budget for \[redacted\]-related travel. Keep project.juniper@example.org. See \_\[redacted\]\_.`
+    );
+    expect(result.formatted_body).toContain(
+      '<p>Budget for [redacted]-related travel. Keep project.juniper@example.org. See _[redacted]_.</p>'
+    );
   });
 
   it('removes hidden name disguises and falls back to a localpart, never a full ID', () => {
