@@ -1,12 +1,13 @@
-import { useContext, useEffect, useMemo } from 'react';
+import { useContext, useEffect } from 'react';
 import {
   QueryClient,
   QueryClientContext,
+  queryOptions,
   skipToken,
   useInfiniteQuery,
   useIsMutating,
   useMutation,
-  useQuery,
+  useQueries,
 } from '@tanstack/react-query';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { clientSessions } from '../../computer/clientSessions';
@@ -44,11 +45,7 @@ const useReminderQueryContext = (route?: MindroomTransport) => {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
   const enabled = client !== fallbackClient && !isClientClosed(mx) && !!route;
-  const routeKey = enabled ? reminderRouteKey(route) : undefined;
-  const key = useMemo(
-    () => (routeKey === undefined ? ['reminders-disabled'] : [...clientKey(mx), routeKey]),
-    [mx, routeKey]
-  );
+  const key = enabled ? [...clientKey(mx), reminderRouteKey(route)] : ['reminders-disabled'];
   useEffect(() => {
     if (enabled) clientLifetime(mx, client);
   }, [mx, client, enabled]);
@@ -117,50 +114,75 @@ async function probeRemindersIsolated(
   }
 }
 
-export function useRemindersAvailability(transport?: MindroomTransport) {
-  const { mx, client, key, route } = useReminderQueryContext(transport);
-  const query = useQuery(
+type ReminderAvailability = Awaited<ReturnType<typeof probeReminders>>;
+const PROBE_STALE_TIME = 60_000;
+const probeKey = (mx: MatrixClient, key: string) => [...clientKey(mx), key, 'probe'];
+
+export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
+  const mx = useMatrixClient();
+  const client = useContext(QueryClientContext) ?? fallbackClient;
+  const active = client !== fallbackClient && !isClientClosed(mx) ? candidates : [];
+  const hasCandidates = active.length > 0;
+  useEffect(() => {
+    if (hasCandidates) clientLifetime(mx, client);
+  }, [mx, client, hasCandidates]);
+
+  const states = active.map((route) =>
+    client.getQueryState<ReminderAvailability>(probeKey(mx, route.key))
+  );
+  const availableIndex = states.findIndex((state) => state?.data === 'available');
+  const confirmedIndex =
+    availableIndex === -1
+      ? states.findIndex((state) => state?.data === 'unsupported')
+      : availableIndex;
+  let tryNext = confirmedIndex === -1;
+  const results = useQueries(
     {
-      queryKey: [...key, 'probe'],
-      queryFn: route
-        ? async ({ signal }) => {
-            const withMatrix = route.hasMatrix;
-            const status = await duringClient(
-              mx,
-              client,
-              (s) => probeRemindersIsolated(mx, route, s),
-              signal
-            );
-            return { status, withMatrix };
-          }
-        : skipToken,
-      staleTime: 60_000,
-      retry: false,
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-      refetchInterval: ({ state }) =>
-        state.status === 'error' && !isClientClosed(mx) ? 30_000 : false,
+      queries: active.map((route, index) => {
+        const enabled = confirmedIndex === -1 ? tryNext : index === confirmedIndex;
+        // Only a failed probe can fall through, not an explicit response from this backend.
+        tryNext &&= states[index]?.status === 'error';
+        const { key, directOrigin } = route;
+        const directState =
+          index === 0 && directOrigin && key !== directOrigin
+            ? client.getQueryState<ReminderAvailability>(probeKey(mx, directOrigin))
+            : undefined;
+        // Preserve a fresh positive answer as rooms load. A direct sign-in refusal says nothing
+        // about the hybrid route, so that route must run its own probe instead.
+        const seed =
+          directState?.data === 'available' &&
+          Date.now() - directState.dataUpdatedAt < PROBE_STALE_TIME
+            ? { initialData: directState.data, initialDataUpdatedAt: directState.dataUpdatedAt }
+            : {};
+        return queryOptions({
+          ...seed,
+          queryKey: probeKey(mx, key),
+          queryFn: ({ signal }) =>
+            duringClient(mx, client, (s) => probeRemindersIsolated(mx, route, s), signal),
+          enabled: enabled && !isClientClosed(mx),
+          staleTime: PROBE_STALE_TIME,
+          retry: false,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+          // An error can enable the next query even though the current result's data is unchanged.
+          notifyOnChangeProps: ['data', 'status'],
+          refetchInterval: ({ state }) =>
+            state.status === 'error' && !isClientClosed(mx) ? 30_000 : false,
+        });
+      }),
     },
     client
   );
-  useEffect(() => {
-    // An unsupported direct-only answer does not rule out the Matrix route as rooms load.
-    if (
-      route?.hasMatrix &&
-      query.status === 'success' &&
-      !query.isError &&
-      !query.isFetching &&
-      query.data?.status === 'unsupported' &&
-      !query.data.withMatrix &&
-      !isClientClosed(mx)
-    ) {
-      void client.invalidateQueries(
-        { queryKey: [...key, 'probe'], exact: true },
-        { cancelRefetch: false }
-      );
-    }
-  }, [client, key, mx, query.data, query.isError, query.isFetching, query.status, route]);
-  return route ? query.data?.status : undefined;
+  const available = results.findIndex(({ data }) => data === 'available');
+  if (available !== -1) return { route: active[available], availability: 'available' as const };
+  const unsupported = results.findIndex(({ data }) => data === 'unsupported');
+  if (unsupported !== -1)
+    return { route: active[unsupported], availability: 'unsupported' as const };
+  return { route: active[0], availability: undefined };
+}
+
+export function useRemindersAvailability(transport?: MindroomTransport) {
+  return useRemindersRoute(transport ? [transport] : []).availability;
 }
 
 const selectReminders = ({ pages }: { pages: ReminderListResponse[] }) => {

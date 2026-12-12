@@ -13,7 +13,7 @@ import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServerMap } from '../../computer/useRoomMindroomServer';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { makeUiRoom } from '../../ui-actions/testUtils';
-import { useRemindersTransport } from './useRemindersTransport';
+import { useRemindersTransports } from './useRemindersTransport';
 
 vi.mock('../../computer/useComputerApiUrl', () => ({ useComputerApiUrls: vi.fn() }));
 vi.mock('../../computer/useRoomMindroomServer', () => ({ useRoomMindroomServerMap: vi.fn() }));
@@ -34,7 +34,7 @@ function fixture(urls: string[], discovered = false) {
   });
   vi.mocked(useRoomMindroomServerMap).mockReturnValue(map);
   const render = () =>
-    renderHook(useRemindersTransport, {
+    renderHook(useRemindersTransports, {
       wrapper: ({ children }: { children: ReactNode }) => (
         <MatrixClientProvider value={mx}>
           <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -53,7 +53,7 @@ it('uses the configured direct backend when no hybrid matches, even in a human-o
   const origin = 'https://preferred.example.org';
   const { mx, render, add } = fixture([origin, 'https://other.example.org']);
   add('!a:x', 'https://other.example.org');
-  expect(render().result.current).toBe(directMindroomTransport(mx, origin));
+  expect(render().result.current).toEqual([directMindroomTransport(mx, origin)]);
 });
 
 it.each([
@@ -61,31 +61,35 @@ it.each([
   ['https://z.example.org', 'https://a.example.org'],
 ])('chooses the same discovered backend from %s and %s', (first, second) => {
   const { mx, render } = fixture([first, second], true);
-  expect(render().result.current).toBe(directMindroomTransport(mx, 'https://a.example.org'));
+  expect(render().result.current).toEqual([directMindroomTransport(mx, 'https://a.example.org')]);
 });
 
-it('prefers the matching hybrid route with the lexically first room id', () => {
+it('offers only same-origin hybrids, lexically by room when peers are equally warm', () => {
   const origin = 'https://backend.example.org';
   const { add, render } = fixture([origin]);
-  add('!z:x', origin);
+  const last = add('!z:x', origin);
   add('!a:x', 'https://other.example.org');
-  const hybrid = add('!b:x', origin);
-  expect(render().result.current).toBe(hybrid);
+  const first = add('!b:x', origin);
+  expect(render().result.current).toEqual([first, last]);
 });
 
-it('chooses the first Matrix-capable route when no direct URL exists', () => {
+it('returns every Matrix-only candidate with warm peers first, then lexical room order', () => {
   const { add, render } = fixture([]);
-  add('!z:x');
-  const first = add('!a:x');
-  expect(render().result.current).toBe(first);
+  const warmZ = add('!z:x');
+  const coldX = add('!x:x');
+  const coldA = add('!a:x');
+  const warmB = add('!b:x');
+  vi.spyOn(warmZ, 'hasMatrixPeer', 'get').mockReturnValue(true);
+  vi.spyOn(warmB, 'hasMatrixPeer', 'get').mockReturnValue(true);
+  expect(render().result.current).toEqual([warmB, warmZ, coldA, coldX]);
 });
 
-it('falls back to the first Matrix-capable route when native cannot use the configured loopback', () => {
+it('uses Matrix-only candidates when native cannot use the configured loopback', () => {
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
   const origin = 'http://127.0.0.1:8765';
   const { mx, add, render } = fixture([origin]);
-  add('!z:x', origin);
+  const last = add('!z:x', origin);
   const first = add('!a:x');
   expect(directMindroomTransport(mx, origin)).toBeUndefined();
-  expect(render().result.current).toBe(first);
+  expect(render().result.current).toEqual([first, last]);
 });

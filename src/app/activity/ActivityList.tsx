@@ -31,10 +31,10 @@ import {
 import type { MindroomTransport } from '../computer/mindroomTransport';
 import {
   reminderRouteKey,
-  useRemindersAvailability,
+  useRemindersRoute,
   useRemindersList,
 } from '../messages/reminders/useReminders';
-import { useRemindersTransport } from '../messages/reminders/useRemindersTransport';
+import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { useListMotion } from '../ui/listMotion';
 import {
   activityDay,
@@ -101,9 +101,9 @@ export function ActivityList(props: ActivityListProps) {
 }
 
 function ActivityListWithReminders(props: ActivityListProps) {
-  const transport = useRemindersTransport();
-  const availability = useRemindersAvailability(transport);
-  const route = availability === 'available' ? transport : undefined;
+  const candidates = useRemindersTransports();
+  const { route: selectedRoute, availability } = useRemindersRoute(candidates);
+  const route = availability === 'available' ? selectedRoute : undefined;
   const { items } = useRemindersList(route, 'pending');
   return <ActivityListContent {...props} route={route} pendingRemindersCount={items?.length} />;
 }

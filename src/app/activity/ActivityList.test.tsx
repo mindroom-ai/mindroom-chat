@@ -17,7 +17,7 @@ import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import type { RegisteredPlugin } from '../plugins/registry';
 import { matrixRoute, reminder } from '../messages/reminders/__tests__/fixtures';
-import { useRemindersTransport } from '../messages/reminders/useRemindersTransport';
+import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { buildActivityRows, type ActivityRow, type ActivityRowsResult } from './activityRows';
 import { activityRowsAtom, activityShowAutomationsAtom } from './activityState';
@@ -59,7 +59,9 @@ const mocks = vi.hoisted(() => ({
   >(),
 }));
 
-vi.mock('../messages/reminders/useRemindersTransport', () => ({ useRemindersTransport: vi.fn() }));
+vi.mock('../messages/reminders/useRemindersTransport', () => ({
+  useRemindersTransports: vi.fn().mockReturnValue([]),
+}));
 
 vi.mock('../agent-audit/useAgentAudit', () => ({
   useAgentAuditAvailable: () => mocks.auditAvailable,
@@ -1549,7 +1551,7 @@ describe('Activity reminders', () => {
   function setup(origin?: string) {
     const client = new QueryClient();
     const { route, send } = matrixRoute(origin, origin);
-    vi.mocked(useRemindersTransport).mockReturnValue(route);
+    vi.mocked(useRemindersTransports).mockReturnValue([route]);
     send.mockImplementation(async (path) =>
       path.endsWith('?limit=1')
         ? new Response(null, { status: 200 })
@@ -1559,6 +1561,7 @@ describe('Activity reminders', () => {
   }
 
   it('shares Pending data with the badge, hides read controls, and falls back to All if support drops', async () => {
+    mocks.auditAvailable = true;
     const { client, send } = setup();
     render(
       <QueryClientProvider client={client}>
@@ -1569,6 +1572,9 @@ describe('Activity reminders', () => {
     );
     fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending' }));
     expect(await screen.findByText('Follow up')).toBeTruthy();
+    const auditLink = screen.getByRole('link', { name: 'Agent actions' });
+    expect(auditLink.getAttribute('href')).toBe('/audit/');
+    expect(screen.getByRole('tablist').contains(auditLink)).toBe(false);
     expect(screen.queryByRole('switch', { name: 'Unread' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
     expect(send.mock.calls.map(([path]) => path)).toEqual([
@@ -1606,7 +1612,7 @@ describe('Activity reminders', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delivered' }));
     await screen.findByText('No delivered reminders.');
 
-    vi.mocked(useRemindersTransport).mockReturnValue(hybrid.route);
+    vi.mocked(useRemindersTransports).mockReturnValue([hybrid.route]);
     rerender(view());
     expect(screen.getByRole('tab', { name: 'Reminders, 1 pending', selected: true })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Delivered', pressed: true })).toBeTruthy();

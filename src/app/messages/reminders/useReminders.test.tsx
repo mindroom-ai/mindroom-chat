@@ -16,6 +16,7 @@ import {
   useCreateReminder,
   useRemindersAvailability,
   useRemindersList,
+  useRemindersRoute,
   useUpdateReminder,
 } from './useReminders';
 
@@ -189,41 +190,107 @@ it('treats a direct reminder endpoint 403 as unsupported without Matrix fallback
   expect(sendMatrix).not.toHaveBeenCalled();
 });
 
+it('retains the working Matrix-only sibling for mounted and reopened consumers', async () => {
+  vi.useFakeTimers();
+  const { route: roomA, send: sendA, wrapper } = fixture();
+  const { route: roomB, send: sendB } = matrixRoute('matrix-peer:!sibling:example.org');
+  const candidates = [roomA, roomB];
+  sendA.mockRejectedValue(new MindroomServerError('No trusted Matrix HTTP peer answered', 0));
+  sendB.mockResolvedValue(new Response(null, { status: 200 }));
+
+  const activity = renderHook(() => useRemindersRoute(candidates), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(20));
+  expect(activity.result.current).toEqual({ route: roomB, availability: 'available' });
+  expect(sendA).toHaveBeenCalledOnce();
+  expect(sendB).toHaveBeenCalledOnce();
+
+  const menu = renderHook(() => useRemindersRoute(candidates), { wrapper });
+  expect(menu.result.current).toEqual({ route: roomB, availability: 'available' });
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(sendA).toHaveBeenCalledOnce();
+  expect(sendB).toHaveBeenCalledOnce();
+  activity.unmount();
+  menu.unmount();
+
+  const reopened = renderHook(() => useRemindersRoute(candidates), { wrapper });
+  expect(reopened.result.current).toEqual({ route: roomB, availability: 'available' });
+  expect(sendA).toHaveBeenCalledOnce();
+  expect(sendB).toHaveBeenCalledOnce();
+});
+
+it('does not try sibling carriers after a Matrix-only backend confirms it lacks reminders', async () => {
+  const { route: roomA, send: sendA, wrapper } = fixture();
+  const { route: roomB, send: sendB } = matrixRoute('matrix-peer:!sibling:example.org');
+  sendA.mockResolvedValue(new Response(null, { status: 404 }));
+  const { result } = renderHook(() => useRemindersRoute([roomA, roomB]), { wrapper });
+  await waitFor(() =>
+    expect(result.current).toEqual({ route: roomA, availability: 'unsupported' })
+  );
+  expect(sendA).toHaveBeenCalledOnce();
+  expect(sendB).not.toHaveBeenCalled();
+});
+
 it.each([
   { matrixStatus: 200, finalAvailability: 'available', queryStatus: 'success' },
   { matrixStatus: 404, finalAvailability: 'unsupported', queryStatus: 'success' },
-  { matrixStatus: 503, finalAvailability: 'unsupported', queryStatus: 'error' },
+  { matrixStatus: 503, finalAvailability: undefined, queryStatus: 'error' },
 ])(
-  're-probes a direct-only unsupported result once when Matrix returns $matrixStatus',
+  'starts a separate hybrid probe after a direct sign-in 403 (Matrix $matrixStatus)',
   async ({ matrixStatus, finalAvailability, queryStatus }) => {
     const { client, route, sibling, wrapper, signInReply, sendMatrix } =
       directProbeFixture(matrixStatus);
-    const invalidate = vi.spyOn(client, 'invalidateQueries');
     signInReply.mockImplementation(() => new Response(null, { status: 403 }));
     const { result, rerender } = renderHook((transport) => useRemindersAvailability(transport), {
       initialProps: sibling,
       wrapper,
     });
+    const cachedProbe = (key: string) =>
+      client
+        .getQueryCache()
+        .getAll()
+        .find((query) => query.queryKey.at(-2) === key)?.state;
     await waitFor(() => expect(result.current).toBe('unsupported'));
-    const probe = () => client.getQueryCache().getAll()[0]?.state;
-    expect(probe()?.data).toEqual({ status: 'unsupported', withMatrix: false });
+    expect(cachedProbe(sibling.key)?.data).toBe('unsupported');
     expect(sendMatrix).not.toHaveBeenCalled();
 
     rerender(route);
     await waitFor(() => {
-      expect(sendMatrix).toHaveBeenCalledOnce();
-      expect(probe()).toMatchObject({ status: queryStatus, fetchStatus: 'idle' });
+      expect(cachedProbe(route.key)).toMatchObject({ status: queryStatus, fetchStatus: 'idle' });
       expect(result.current).toBe(finalAvailability);
     });
     rerender(route);
-    expect(probe()?.data).toEqual({
-      status: finalAvailability,
-      withMatrix: queryStatus === 'success',
-    });
-    expect(invalidate).toHaveBeenCalledOnce();
+    expect(cachedProbe(sibling.key)?.data).toBe('unsupported');
+    expect(sendMatrix).toHaveBeenCalledOnce();
     expect(signInReply).toHaveBeenCalledTimes(2);
   }
 );
+
+it('switches from fresh direct availability to a hybrid without flicker or a second probe', async () => {
+  const { client, route, sibling, wrapper, probeDirect, sendMatrix } = directProbeFixture(200);
+  const { result, rerender } = renderHook((transport) => useRemindersRoute([transport]), {
+    initialProps: sibling,
+    wrapper,
+  });
+  await waitFor(() =>
+    expect(result.current).toEqual({ route: sibling, availability: 'available' })
+  );
+  const updatedAt = client.getQueryCache().getAll()[0]?.state.dataUpdatedAt;
+
+  rerender(route);
+  expect(result.current).toEqual({ route, availability: 'available' });
+  expect(
+    client
+      .getQueryCache()
+      .getAll()
+      .find((query) => query.queryKey.at(-2) === route.key)?.state
+  ).toMatchObject({
+    data: 'available',
+    dataUpdatedAt: updatedAt,
+    fetchStatus: 'idle',
+  });
+  expect(probeDirect).toHaveBeenCalledOnce();
+  expect(sendMatrix).not.toHaveBeenCalled();
+});
 
 it('rechecks a 503 at 30 seconds, then stops polling on success', async () => {
   vi.useFakeTimers();

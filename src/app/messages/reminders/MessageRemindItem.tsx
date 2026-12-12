@@ -6,16 +6,16 @@ import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { reminderStrings } from './strings';
-import { useRemindersAvailability } from './useReminders';
-import { useRemindersTransport } from './useRemindersTransport';
+import { useRemindersRoute } from './useReminders';
+import { useRemindersTransports } from './useRemindersTransport';
 
 type RemindItemProps = { roomId: string; onOpen: (route: MindroomTransport) => void };
 
 function AvailableRemindItem({ roomId, onOpen }: RemindItemProps) {
   const mx = useMatrixClient();
   const { hasAgent } = useRoomMindroomServer(mx, roomId);
-  const route = useRemindersTransport(hasAgent);
-  const availability = useRemindersAvailability(hasAgent ? route : undefined);
+  const candidates = useRemindersTransports(hasAgent);
+  const { route, availability } = useRemindersRoute(hasAgent ? candidates : []);
   if (!route || availability !== 'available') return null;
   return (
     <MenuEntry

@@ -14,12 +14,14 @@ import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
 import { matrixRoute } from './reminders/__tests__/fixtures';
-import { useRemindersTransport } from './reminders/useRemindersTransport';
+import { useRemindersTransports } from './reminders/useRemindersTransport';
 import type { MessageProps } from './Message';
 import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './styles.css';
 
 vi.unmock('../ui/glass/GlassPrimitives');
-vi.mock('./reminders/useRemindersTransport', () => ({ useRemindersTransport: vi.fn() }));
+vi.mock('./reminders/useRemindersTransport', () => ({
+  useRemindersTransports: vi.fn().mockReturnValue([]),
+}));
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
@@ -247,7 +249,7 @@ describe('Message toolbar on a phone', () => {
     const { route, send } = matrixRoute();
     mockRoomAgent(true);
     send.mockResolvedValue(new Response(null, { status: 200 }));
-    vi.mocked(useRemindersTransport).mockClear().mockReturnValue(route);
+    vi.mocked(useRemindersTransports).mockClear().mockReturnValue([route]);
     const { text } = await mountMessage(
       false,
       undefined,
@@ -256,13 +258,13 @@ describe('Message toolbar on a phone', () => {
       undefined,
       new QueryClient()
     );
-    expect(useRemindersTransport).not.toHaveBeenCalled();
+    expect(useRemindersTransports).not.toHaveBeenCalled();
     await press(text, 'touch', row());
     expect(send).not.toHaveBeenCalled();
     const opener = screen.getByRole('button', { name: 'More Options' });
     await press(opener, 'touch', opener);
     fireEvent.click(await screen.findByText('Remind me', { exact: true }));
-    expect(useRemindersTransport).toHaveBeenCalledWith(true);
+    expect(useRemindersTransports).toHaveBeenCalledWith(true);
     const dialog = screen.getByRole('dialog', { name: 'Remind me' });
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
@@ -277,7 +279,7 @@ describe('Message toolbar on a phone', () => {
     mockRoomAgent(false);
     const { route, send } = matrixRoute();
     send.mockResolvedValue(new Response(null, { status: 200 }));
-    vi.mocked(useRemindersTransport).mockClear().mockReturnValue(route);
+    vi.mocked(useRemindersTransports).mockClear().mockReturnValue([route]);
     const { text } = await mountMessage(
       false,
       undefined,
@@ -290,7 +292,7 @@ describe('Message toolbar on a phone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
     expect(screen.getByText('Save for later', { exact: true })).toBeTruthy();
     expect(screen.queryByText('Remind me', { exact: true })).toBeNull();
-    expect(useRemindersTransport).toHaveBeenCalledWith(false);
+    expect(useRemindersTransports).toHaveBeenCalledWith(false);
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -302,7 +304,7 @@ describe('Message toolbar on a phone', () => {
     'does not discover reminders for an unconfirmed or redacted event %#',
     async (fields, status) => {
       allowMenuFocus();
-      vi.mocked(useRemindersTransport).mockClear();
+      vi.mocked(useRemindersTransports).mockClear();
       const { text } = await mountMessage(
         false,
         undefined,
@@ -315,7 +317,7 @@ describe('Message toolbar on a phone', () => {
       await press(text, 'touch', row());
       fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
       expect(screen.queryByText('Remind me', { exact: true })).toBeNull();
-      expect(useRemindersTransport).not.toHaveBeenCalled();
+      expect(useRemindersTransports).not.toHaveBeenCalled();
     }
   );
 
