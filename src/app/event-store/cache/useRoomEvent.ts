@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MatrixEventEvent,
@@ -11,9 +11,11 @@ import {
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import { getActiveSession } from '../../matrix/session/sessions';
-import { isCachedEventRedacted } from './db/cacheStoreEvents';
-import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
+import {
+  isCachedEventRedacted,
+  loadCachedRoomEvent,
+  loadCachedThreadEvent,
+} from './eventRepository';
 import { subscribeThreadCacheChanges } from './threadCacheChanges';
 
 const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
@@ -43,8 +45,6 @@ export const hydrateLoadedEvent = async (
   return event;
 };
 
-type FetchRoomEvent = (eventId: string, threadId?: string) => Promise<MatrixEvent>;
-
 const readCache = async <T>(read: () => Promise<T | undefined>): Promise<T | undefined> => {
   try {
     return await read();
@@ -71,18 +71,6 @@ export const fetchRoomEventFor = async (
   return hydrateLoadedEvent(mx, await mx.fetchRoomEvent(roomId, eventId));
 };
 
-export const useFetchRoomEvent = (room: Room): FetchRoomEvent => {
-  const mx = useMatrixClient();
-  const sessionId = useActiveSession()?.sessionId;
-  const { roomId } = room;
-
-  return useCallback(
-    (eventId: string, threadId?: string) =>
-      fetchRoomEventFor(mx, sessionId, roomId, eventId, threadId),
-    [mx, roomId, sessionId]
-  );
-};
-
 const isNotFound = (error: unknown): boolean =>
   (error as { errcode?: string } | null)?.errcode === 'M_NOT_FOUND';
 
@@ -106,37 +94,40 @@ export const useRoomEvent = (
   const { roomId } = room;
   const threadId = options?.threadId;
   const localEvent = getLocally?.() ?? room.findEventById(eventId);
-  const fetchEvent = useFetchRoomEvent(room);
   const mx = useMatrixClient();
   const queryClient = useQueryClient();
-  const sessionId = options?.watchThreadRedactions ? getActiveSession()?.sessionId : undefined;
+  const sessionId = useActiveSession()?.sessionId;
+  const watchSessionId = options?.watchThreadRedactions ? sessionId : undefined;
   const queryKey = useMemo(
-    () => (sessionId ? [roomId, eventId, threadId, sessionId] : [roomId, eventId, threadId]),
-    [eventId, roomId, sessionId, threadId]
+    () =>
+      watchSessionId ? [roomId, eventId, threadId, watchSessionId] : [roomId, eventId, threadId],
+    [eventId, roomId, threadId, watchSessionId]
   );
 
   const query = useQuery<MatrixEvent | null>({
     queryKey,
-    queryFn: () => fetchEvent(eventId, threadId),
+    queryFn: () => fetchRoomEventFor(mx, sessionId, roomId, eventId, threadId),
     enabled: !localEvent,
     staleTime: Infinity,
     gcTime: 60 * 60 * 1000,
     retry: (failureCount: number, error: unknown) => !isNotFound(error) && failureCount < 3,
   });
 
-  const watchDetached = !localEvent && !!query.data && !query.data.isRedacted();
+  const watchDetached = !!watchSessionId && !localEvent && !!query.data && !query.data.isRedacted();
   useEffect(() => {
-    if (!sessionId || !threadId || !watchDetached) return undefined;
+    if (!watchSessionId || !threadId || !watchDetached) return undefined;
     const checkRedaction = (changedId: string) => {
       if (changedId !== threadId) return;
       // A scrub can delete the row entirely. Only the committed marker proves redaction.
-      void readCache(() => isCachedEventRedacted(sessionId, roomId, eventId)).then((redacted) => {
-        if (redacted) queryClient.setQueryData(queryKey, null);
-      });
+      void readCache(() => isCachedEventRedacted(watchSessionId, roomId, eventId)).then(
+        (redacted) => {
+          if (redacted) queryClient.setQueryData(queryKey, null);
+        }
+      );
     };
     checkRedaction(threadId);
-    return subscribeThreadCacheChanges(sessionId, roomId, checkRedaction);
-  }, [eventId, queryClient, queryKey, roomId, sessionId, threadId, watchDetached]);
+    return subscribeThreadCacheChanges(watchSessionId, roomId, checkRedaction);
+  }, [eventId, queryClient, queryKey, roomId, threadId, watchDetached, watchSessionId]);
 
   // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
   // repaint when they do. A local copy may still be decrypting, such as a thread reply that

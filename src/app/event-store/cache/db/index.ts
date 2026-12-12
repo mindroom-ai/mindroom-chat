@@ -76,6 +76,7 @@ export {
   deleteRoomEventsFromCache,
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
+  isCachedEventRedacted,
   loadCachedRoomEvent,
   loadCachedEventsAcrossRoomScopes,
   loadCachedRoomEventsBefore,
