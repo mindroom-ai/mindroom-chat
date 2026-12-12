@@ -145,6 +145,14 @@ export const useCompactScrollFallback = (
   const latestRowsRef = useRef(rows);
   const rowsInViewRef = useRef<RowsInView>(undefined);
   const layoutRef = useRef<AnchorLayout>(undefined);
+  // A parked Activity disconnects effect lifetimes without discarding refs. Back owns the
+  // first placement on reveal; do not compensate against the pane's departed geometry.
+  useLayoutEffect(
+    () => () => {
+      layoutRef.current = rowsInViewRef.current = undefined;
+    },
+    [viewRef]
+  );
   // Every commit: a card's thread that loads above the view changes its height without an order
   // change.
   useLayoutEffect(() => {

@@ -265,7 +265,8 @@ export const removeAllThreadsFactsForEvents = (
     const facts = normalizeFacts(row.allThreads.facts, false).filter(
       (fact) => !allThreadsFactReferences(fact, (id) => ids.has(id))
     );
-    if (facts.length !== row.allThreads.facts.length)
+    if (!facts.length) meta.delete(key);
+    else if (facts.length !== row.allThreads.facts.length)
       meta.put({ ...row, allThreads: { v: 2, facts } });
   };
 };
