@@ -275,6 +275,62 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     liveReplies.clear();
   });
 
+  it.each([false, true])(
+    'follows growth after footer resize only if the reader scrolls to the end (%s)',
+    (scrollToEnd) => {
+      const ro = stubResizeObserver();
+      const { scroller } = createTrackedScroller();
+      scroller.setScrollTopSilent(500);
+      const content = {} as HTMLElement;
+      const probe = {} as HTMLElement;
+      const liveReplies = new LiveReplyStore();
+
+      function Harness() {
+        useTimelineLiveEnd({
+          scrollElement: scroller as unknown as HTMLElement,
+          contentRef: { current: content },
+          footerProbeRef: { current: probe },
+          atLiveEndRef: { current: true },
+          liveReplies,
+          roomId: ROOM,
+          matchesReply: (replyId) => replyId === '$reply',
+        });
+        return null;
+      }
+
+      let renderer: ReactTestRenderer | undefined;
+      act(() => {
+        renderer = create(<Harness />);
+      });
+      act(() => ro.resize?.([{ target: content, contentRect: { height: 1000 } } as never]));
+
+      // Footer padding increases scrollHeight without changing the content box.
+      scroller.scrollHeight = 1080;
+      act(() => ro.resize?.([{ target: probe } as never]));
+      expect(scroller.scrollTo).not.toHaveBeenCalled();
+      expect(scroller.scrollTop).toBe(500);
+
+      if (scrollToEnd) {
+        scroller.setScrollTopSilent(680);
+        act(() => scroller.dispatch('scroll'));
+      }
+
+      ingestLiveFrame(liveReplies, 0);
+      scroller.scrollHeight = 1230;
+      act(() => ro.resize?.([{ target: content, contentRect: { height: 1150 } } as never]));
+
+      if (scrollToEnd) {
+        expect(scroller.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 830, behavior: 'instant' });
+      } else {
+        expect(scroller.scrollTo).not.toHaveBeenCalled();
+      }
+      expect(scroller.scrollTop).toBe(scrollToEnd ? 830 : 500);
+
+      act(() => renderer?.unmount());
+      liveReplies.clear();
+    }
+  );
+
   it('skips follow during an active disclosure reveal while still running end clamp', () => {
     const ro = stubResizeObserver();
 

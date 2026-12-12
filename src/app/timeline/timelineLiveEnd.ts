@@ -581,6 +581,9 @@ export const useTimelineLiveEnd = ({
               pinned = followsNow();
             }
             atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
+          } else {
+            seenScrollHeight = scrollElement.scrollHeight;
+            lastViewportHeight = scrollElement.clientHeight;
           }
         }
         if (probe && !held) {
