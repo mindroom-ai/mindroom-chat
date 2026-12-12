@@ -188,18 +188,32 @@ it('restores a submission caption from the unopened thread cache without changin
   expect(encryptedRoom.findEventById('$caption')).toBeUndefined();
   expect(fetchEvent).not.toHaveBeenCalled();
 
-  // Sync sees the redaction in the room, but the SDK never held the caption.
-  await saveRoomEventsToCache(sessionId, roomId, [
-    {
-      ...base,
-      event_id: '$redaction',
-      origin_server_ts: 3,
-      type: 'm.room.redaction',
-      redacts: '$caption',
-      content: {},
-    },
-  ]);
-  expect(await loadCachedThreadEvent(sessionId, roomId, '$upload', '$caption')).toBeUndefined();
+  // Sync sees the redactions, but the SDK never held the caption or its edit.
+  const redact = (id: string, ts: number) =>
+    saveRoomEventsToCache(sessionId, roomId, [
+      {
+        ...base,
+        event_id: `$redaction-${ts}`,
+        origin_server_ts: ts,
+        type: 'm.room.redaction',
+        redacts: id,
+        content: {},
+      },
+    ]);
+  await act(async () => {
+    await redact('$edit', 3);
+    const cached = await loadCachedThreadEvent(sessionId, roomId, '$upload', '$caption');
+    expect(cached?.content?.body).toBe('Original caption');
+    expect(cached?.unsigned?.['m.relations']?.[RelationType.Replace]).toBeUndefined();
+  });
+  await waitFor(() => expect(text()).toContain('Original caption'));
+  expect(text()).not.toContain('Edited caption');
+  expect(encryptedRoom.redactedBundledEdits.has('$edit')).toBe(false);
+
+  await act(async () => {
+    await redact('$caption', 4);
+    expect(await loadCachedThreadEvent(sessionId, roomId, '$upload', '$caption')).toBeUndefined();
+  });
   await waitFor(() => expect(text()).toContain('report.pdf'));
   expect(text()).not.toContain('Edited caption');
   expect(encryptedRoom.redactedBundledEdits.has('$caption')).toBe(false);

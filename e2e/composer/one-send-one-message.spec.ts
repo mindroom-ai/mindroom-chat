@@ -434,6 +434,34 @@ test('a composer retry rejoins the existing thread’s media-only submission', a
   await expect(page.locator(roomRows).getByRole('button', { name: /1 reply/ })).toBeVisible();
 });
 
+test('Reply in Thread retains a room caption and its sole retried upload', async ({ page }) => {
+  const caption = 'Caption delivered before the upload retry';
+  let fileId = '';
+  await start(page, 'classic', async (roomId, writer) => {
+    // Both events are sent to the room when the sole upload fails and is retried after the caption.
+    const send = (content: Record<string, unknown>) =>
+      sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+        ...content,
+        'io.mindroom.submission': { id: 'sole-retry', more: false },
+      });
+    await send({ msgtype: 'm.text', body: caption });
+    fileId = await send({
+      msgtype: 'm.file',
+      body: notes.name,
+      url: 'mxc://example.org/checklist',
+    });
+  });
+  const grouped = page.locator(roomRows).locator(group).filter({ hasText: caption });
+  await expect(grouped.locator(files)).toHaveCount(1);
+  const row = inRow(grouped);
+  await row.hover();
+  await row.getByRole('button', { name: 'Reply in Thread', exact: true }).click();
+  await expect(editor(composer(page, 'thread'))).toBeVisible();
+  const opened = page.getByTestId('thread-column').locator(group).filter({ hasText: caption });
+  await expect(opened.locator(files)).toHaveCount(1);
+  expect(new URL(page.url()).searchParams.get('threadId')).toBe(fileId);
+});
+
 // The composer sends exactly this sequence after an initial upload preparation fails.
 // Seed the events directly so the retry and room-row projection are independent of upload timing.
 test('forking a grouped upload copies through its last thread member, not its room-only caption', async ({

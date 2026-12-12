@@ -9,6 +9,7 @@ import {
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import { getThreadSubmissionDisplay } from '../../event-store/threads/submissionCounts';
 import {
   collectThreadReceiptEdits,
   getFinishingEdit,
@@ -80,6 +81,7 @@ export type ThreadSignals = {
   mentionedMe: boolean;
   /** Who sent the newest unread reply that names the person. */
   mentionedBy?: string;
+  /** Logical replies among the unread news in this window. */
   newCount: number;
   /** The senders of the new replies, newest first. */
   newSenderIds: string[];
@@ -491,7 +493,10 @@ export const readThreadSignals = (
     ...(unansweredQuestion ? { hasUnansweredQuestion: true } : {}),
     mentionedMe,
     ...(mentionedBy ? { mentionedBy } : {}),
-    newCount: unread.length,
+    newCount: getThreadSubmissionDisplay(
+      root,
+      unread.map(({ event }) => event)
+    ).visibleLogicalReplyCount,
     newSenderIds: [...new Set(unread.map(({ event }) => event.getSender() ?? '').reverse())],
     ...(lastReply ? { lastReply } : {}),
     ...(lastOtherReply ? { lastOtherReply } : {}),

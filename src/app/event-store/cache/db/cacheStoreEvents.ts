@@ -258,18 +258,8 @@ const listEmbeddedEvents = (
   });
 };
 
-/**
- * Return the subset of `redactedEventIds` that have no marker row yet
- * on the room's meta store. Callers use this to gate the scrub: once
- * an id is marked, every historical repair for it has been applied and
- * re-scrubbing on later saves is pure work.
- *
- * Thin wrapper over `loadKnownRedactedRelationEventIds`: the shared
- * helper already does the exact per-id `metaStore.get` fan-in with
- * first-error-wins reject semantics; we just resolve with the set
- * complement (redactedEventIds minus the marked set).
- */
-const collectRedactedIdsWithoutMarker = async (
+/** An ID is marked only once the scrub of its cached copies and bundles is committed. */
+const readRedactionMarkers = async (
   db: IDBDatabase,
   roomId: string,
   redactedEventIds: ReadonlySet<string>
@@ -283,13 +273,7 @@ const collectRedactedIdsWithoutMarker = async (
       roomId,
       redactedEventIds,
       new Set<string>(),
-      (markedEventIds) => {
-        const unmarkedIds = new Set<string>();
-        redactedEventIds.forEach((eventId) => {
-          if (!markedEventIds.has(eventId)) unmarkedIds.add(eventId);
-        });
-        resolve(unmarkedIds);
-      },
+      resolve,
       reject
     );
     transaction.onerror = () => reject(transaction.error);
@@ -297,13 +281,13 @@ const collectRedactedIdsWithoutMarker = async (
   });
 };
 
-export const isCachedEventRedacted = async (
+export const loadCachedEventRedactions = async (
   sessionId: string,
   roomId: string,
-  eventId: string
-): Promise<boolean> => {
+  eventIds: ReadonlySet<string>
+): Promise<Set<string>> => {
   const db = await openCacheStore(sessionId);
-  return !!db && (await collectRedactedIdsWithoutMarker(db, roomId, new Set([eventId]))).size === 0;
+  return db ? readRedactionMarkers(db, roomId, eventIds) : new Set();
 };
 
 /**
@@ -1653,11 +1637,13 @@ const saveCacheScopes = async (
     ];
     const redacted = collectExplicitRedactedEventIds(evidence());
     if (redacted.size) {
-      const unmarked = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
+      const marked = await readRedactionMarkers(db, roomId, redacted);
       if (!writable()) return false;
       const liveEvidence = evidence();
       const scrub = new Set(
-        [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
+        [...collectExplicitRedactedEventIds(liveEvidence)].filter(
+          (id) => redacted.has(id) && !marked.has(id)
+        )
       );
       if (scrub.size) {
         const repaired = await runScrubRedactedRelationsTxn(

@@ -123,6 +123,13 @@ it('keeps would-be folded captions and files with their own threads on standalon
     expect(plan.hiddenEventIds.has(owner.getId()!)).toBe(false);
     expect(plan.byAnchor.get('$file')?.members).toEqual(events.filter((event) => event !== owner));
   }
+  const retry = planSubmissionMessageGroups({
+    events: [caption, file],
+    pasteAttachments,
+    unavailable: () => false,
+    ownsThread: (event) => event === caption,
+  });
+  expect(retry.hiddenEventIds.size).toBe(0);
 });
 
 it('keeps a parent prefix group displayed without offering its caption for Arrow Up', () => {

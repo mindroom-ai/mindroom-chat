@@ -83,7 +83,7 @@ export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db
 export {
   deleteRoomEventsFromCache,
   getRoomCursorAnchor,
-  isCachedEventRedacted,
+  loadCachedEventRedactions,
   loadCachedRoomEvent,
   loadCachedRoomEventsBefore,
   loadCachedRoomPaginationToken,

@@ -9,10 +9,13 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { getSerializedReplacementEventId } from '../../matrix/editEvent';
+import { stripRedactedRelationsFromRawEvent } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import {
-  isCachedEventRedacted,
+  loadCachedEventRedactions,
   loadCachedRoomEvent,
   loadCachedThreadEvent,
 } from './eventRepository';
@@ -77,7 +80,7 @@ const isNotFound = (error: unknown): boolean =>
 type UseRoomEventOptions = {
   /** Thread the event belongs to, so the thread cache is tried first. */
   threadId?: string;
-  /** Keep detached draft quotes from outliving a committed redaction in the thread cache. */
+  /** Drop redacted events and edits from detached draft quotes after the cache commits. */
   watchThreadRedactions?: boolean;
 };
 
@@ -113,23 +116,39 @@ export const useRoomEvent = (
     retry: (failureCount: number, error: unknown) => !isNotFound(error) && failureCount < 3,
   });
 
-  const watchDetached = !!watchSessionId && !localEvent && !!query.data && !query.data.isRedacted();
+  const detached = !localEvent && query.data?.isRedacted() === false ? query.data : undefined;
+  useRoomEventRevision(mx, room, localEvent ?? query.data);
   useEffect(() => {
-    if (!watchSessionId || !threadId || !watchDetached) return undefined;
+    if (!watchSessionId || !threadId || !detached) return undefined;
     const checkRedaction = (changedId: string) => {
       if (changedId !== threadId) return;
-      // A scrub can delete the row entirely. Only the committed marker proves redaction.
-      void readCache(() => isCachedEventRedacted(watchSessionId, roomId, eventId)).then(
+      const ids = new Set([eventId]);
+      const appliedId = getAppliedEdit(detached)?.getId();
+      const bundledId = getSerializedReplacementEventId(detached);
+      if (appliedId) ids.add(appliedId);
+      if (bundledId) ids.add(bundledId);
+      void readCache(() => loadCachedEventRedactions(watchSessionId, roomId, ids)).then(
         (redacted) => {
-          if (redacted) queryClient.setQueryData(queryKey, null);
+          if (!redacted?.size || queryClient.getQueryData(queryKey) !== detached) return;
+          // A scrub can delete the row entirely. Only the committed marker proves redaction.
+          if (redacted.has(eventId)) {
+            queryClient.setQueryData(queryKey, null);
+            return;
+          }
+          const raw = stripRedactedRelationsFromRawEvent(detached.event, redacted);
+          const bundleChanged = raw !== detached.event;
+          if (bundleChanged) detached.setUnsigned(raw.unsigned ?? {});
+          const currentEditId = getAppliedEdit(detached)?.getId();
+          if (currentEditId && redacted.has(currentEditId)) detached.makeReplaced();
+          // A serialized replacement can be shown even when it isn't the SDK's applied edit.
+          else if (bundleChanged) detached.emit(MatrixEventEvent.Replaced, detached);
         }
       );
     };
     checkRedaction(threadId);
     return subscribeThreadCacheChanges(watchSessionId, roomId, checkRedaction);
-  }, [eventId, queryClient, queryKey, roomId, threadId, watchDetached, watchSessionId]);
+  }, [detached, eventId, queryClient, queryKey, roomId, threadId, watchSessionId]);
 
-  useRoomEventRevision(mx, room, localEvent ?? query.data);
   if (localEvent) return localEvent;
   if (query.isError) return null;
   return query.data;

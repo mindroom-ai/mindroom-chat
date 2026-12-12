@@ -74,6 +74,9 @@ it('joins a room caption sent before a retried upload root only in its own quote
   const quote = { 'm.in_reply_to': { event_id: '$original-message' } };
   const caption = member('$caption', 'm.text', quote);
   const root = member('$root', 'm.image', quote);
+  expect(planSubmissions([caption, root])).toEqual([
+    { anchor: root, caption, members: [caption, root], attachments: [root] },
+  ]);
   const file = member('$file', 'm.file', rootRelation);
   expect(planSubmissions([caption, root, file])).toEqual([
     { anchor: root, caption, members: [caption, root, file], attachments: [root, file] },

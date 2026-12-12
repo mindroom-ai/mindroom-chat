@@ -176,7 +176,15 @@ export const planSubmissions = (
     group.members.push(event);
     groups.set(key, group);
   }
-  return [...groups.values()].filter(({ members }) => members.length > 1);
+  return [...groups.values()].flatMap((group) => {
+    if (group.members.length < 2) return [];
+    const { anchor, caption, attachments } = group;
+    // A sole room upload can arrive after its caption without any children to establish its root.
+    // Choose the upload as in the bridged case, without moving the members in transport order.
+    if (anchor === caption && attachments.length === 1 && !byId.get(anchor.getId()!)!.threadId)
+      group.anchor = attachments[0]!;
+    return [group];
+  });
 };
 
 /** Display-only companions of the anchor in its loaded room segment, never thread replies. */
@@ -190,18 +198,14 @@ export const createRoomSubmissionMemberLookup = (room: Room) => {
     let companions = segments.get(timeline);
     if (!companions) {
       companions = new Map();
-      for (const { anchor, caption, attachments, members } of planSubmissions(
+      for (const { anchor, members } of planSubmissions(
         timeline.getEvents().filter((event) => !submissionMember(event)?.threadId)
       )) {
-        // A caption that arrived before a retry can only belong to an unambiguous upload root.
-        const owner =
-          anchor !== caption ? anchor : attachments.length === 1 ? attachments[0] : undefined;
-        if (!owner) continue;
         companions.set(
-          owner.getId()!,
+          anchor.getId()!,
           members.filter(
             (event) =>
-              event !== owner &&
+              event !== anchor &&
               (getKnownThreadReplyCount(event) ?? 0) <= 0 &&
               (room.getThread(event.getId()!)?.length ?? 0) <= 0
           )
