@@ -142,9 +142,11 @@ async function request(
     if (error instanceof MindroomServerError && error.outcomeUnknown)
       throw new ReminderApiError('outcome_unknown');
     if (signal?.aborted || isMindroomAbort(error)) throw new ReminderApiError('cancelled');
-    throw new ReminderApiError(
-      error instanceof MindroomServerError ? statusKind(endpoint, error.status) : 'network'
-    );
+    if (!(error instanceof MindroomServerError)) throw new ReminderApiError('network');
+    // Matrix HTTP rejects a stale epoch before the request reaches the reminders endpoint.
+    if (isRecord(error.body) && error.body.code === 'epoch_mismatch')
+      throw new ReminderApiError('unavailable');
+    throw new ReminderApiError(statusKind(endpoint, error.status));
   });
   if (!ok) throw new ReminderApiError(statusKind(endpoint, status));
   if (endpoint === 'probe' && status === 200) return undefined;

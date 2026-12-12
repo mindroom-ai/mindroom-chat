@@ -138,6 +138,26 @@ it.each([
   expect(reminderErrorText(new Error('Example private traceback'))).not.toContain('traceback');
 });
 
+it('treats a stale Matrix HTTP handshake as unavailable without replaying POST or PATCH', async () => {
+  const { route, send } = matrixRoute();
+  const message = 'Server restarted.';
+  send.mockRejectedValue(
+    new MindroomServerError(message, 409, { code: 'epoch_mismatch', message, retryable: true })
+  );
+  await expect(createReminder(route, input)).rejects.toMatchObject({
+    kind: 'unavailable',
+    message: 'unavailable',
+  });
+  await expect(updateReminder(route, reminder, { note: null })).rejects.toMatchObject({
+    kind: 'unavailable',
+    message: 'unavailable',
+  });
+  expect(send.mock.calls.map(([, init]) => [init?.method, init?.idempotent])).toEqual([
+    ['POST', false],
+    ['PATCH', false],
+  ]);
+});
+
 it('distinguishes unknown outcomes from failure before dispatch and preserves cancellation', async () => {
   const { route, send } = matrixRoute();
   send
