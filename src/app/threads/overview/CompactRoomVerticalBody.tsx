@@ -155,8 +155,9 @@ export function CompactRoomVerticalBody({
   const placeList = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
-    passive: variant === 'room' ? passivePeek : undefined,
+    passive: variant === 'room' || onViewport ? passivePeek : undefined,
     onViewport: passive ? undefined : onViewport,
+    viewportRevision: onViewport ? records : undefined,
   });
 
   // A link followed to the mounted list (a pin's) places its card once the card shows, as a mount

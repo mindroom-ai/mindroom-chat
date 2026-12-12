@@ -1,11 +1,13 @@
 import type { Room } from 'matrix-js-sdk';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getMemberDisplayName } from '../../matrix/room';
+import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
+import { contextReceiptReadTs, unthreadedReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import type { CheckpointEvents } from './allThreadsCheckpointWindow';
-import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
+import { allThreadsFactReferences, type AllThreadsFact } from '../../event-store/cache/eventRepository';
 import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
@@ -76,11 +78,14 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
   const snapshot = createCrossRoomThreadEntrySnapshot(room, statusMap);
   const jobs = roomThreadBackgroundJobs(room);
   const complete = hasCompleteServerThreadList(room);
+  const receipts: RoomReceiptLookup = { room, targets: new Map() };
+  const mainReadTs = getMainTimelineReadTs(room, userId, receipts);
+  const unthreadedReadTs = unthreadedReceiptReadTs(room, userId, room, receipts) ?? -Infinity;
   return (
     fact: AllThreadsFact,
     live: CrossRoomThreadIndexEntry | undefined,
     restored: CheckpointEvents | undefined,
-    explicitlyRemoved: boolean,
+    removed?: ReadonlySet<string>,
   ): { entry?: CrossRoomThreadIndexEntry; retire: boolean } => {
     const id = fact.id;
     const root = getThreadRootCandidate(room, id);
@@ -88,8 +93,10 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
     const knownRoot = root ?? restoredRoot;
     const thread = room.getThread(id);
     const authoritativeCount = isServerListedThreadRoot(room, id) || hasLoadedEveryThreadReply(thread);
-    if (explicitlyRemoved || knownRoot?.isRedacted() || isNestedThreadReplyEvent(knownRoot) ||
-        isKnownRedactedEventId(room, id) || fact.presentation?.sources.some((source) => isKnownRedactedEventId(room, source)) ||
+    if (removed?.has(id) || knownRoot?.isRedacted() || isNestedThreadReplyEvent(knownRoot) ||
+        isKnownRedactedEventId(room, id)) return { retire: true };
+    if ((removed && allThreadsFactReferences(fact, removed)) ||
+        fact.presentation?.sources.some((source) => isKnownRedactedEventId(room, source)) ||
         (!live && knownRoot && !fact.indexed && !isZeroReplyStandaloneThreadRootEvent(knownRoot, undefined, room)) ||
         (fact.indexed && complete && !authoritativeCount && !live)) return { entry: live, retire: true };
 
@@ -109,7 +116,8 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
     const p = (live ?? reconstructed)?.threadRecord.presentation;
     const s = live?.threadRecord.status;
     const sameOrNewerReply = p?.latestReplyTs !== undefined && p.latestReplyTs >= (cached?.latestTs ?? 0);
-    const definitiveReply = authoritativeCount || sameOrNewerReply;
+    const countDecreased = authoritativeCount && !!s && s.replyCount < (cached?.replyCount ?? 0);
+    const definitiveReply = countDecreased || sameOrNewerReply;
     const definitiveRoot = !!p && !!root && !root.isDecryptionFailure() && root.getType() !== 'm.room.encrypted';
     const rootPreviewText = definitiveRoot ? p?.rootPreviewText : p?.rootPreviewText ?? cached?.root;
     const replyText = definitiveReply ? p?.latestReplyPreviewText : cached?.preview ?? p?.latestReplyPreviewText;
@@ -125,9 +133,15 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
     const isStreaming = current.activeRunThreads.has(id);
     const replyCount = authoritativeCount && s ? s.replyCount : Math.max(s?.replyCount ?? 0, cached?.replyCount ?? 0);
     const scheduled = current.scheduledStatus;
-    const freshRead = isSeenThreadRoot(userId, room.roomId, id) ? false : undefined;
-    const isUnread = (definitiveReply || (!fact.indexed && definitiveRoot) ? s?.isUnread : undefined) ?? freshRead ?? cached?.unread ?? false;
-    const activity = authoritativeCount && live ? live.lastActivityTs : Math.max(live?.lastActivityTs ?? 0, fact.activity);
+    const rootRead = (cached?.rootTs ?? knownRoot?.getTs() ?? Infinity) <= mainReadTs ||
+      isSeenThreadRoot(userId, room.roomId, id);
+    const replyReadTs = thread ? (contextReceiptReadTs(room, userId, thread, receipts) ?? -Infinity) : unthreadedReadTs;
+    const readByReceipt = rootRead && (cached?.latestTs ?? -Infinity) <= replyReadTs;
+    const isUnread = (definitiveReply || (!fact.indexed && definitiveRoot) ? s?.isUnread : undefined) ??
+      (readByReceipt ? false : cached?.unread ?? s?.isUnread ?? false);
+    // A server count can arrive before its newest event or edit. Don't turn an older
+    // timestamp from that page into a move unless there is actual evidence of a decrease.
+    const activity = countDecreased && live ? live.lastActivityTs : Math.max(live?.lastActivityTs ?? 0, fact.activity);
     const entry: CrossRoomThreadIndexEntry = {
       roomId: room.roomId, roomName: room.name, threadRootId: id,
       key: getCrossRoomThreadIndexKey(room.roomId, id), indexedEventIds: [id],
@@ -167,6 +181,7 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
     entry.searchableText = normalizeThreadSearchText(threadRecordSearchText(entry.threadRecord, (sender) => getMemberDisplayName(room, sender)));
     // Keep a richer summary/profile through rediscovery, not a vanished fact after handoff.
     const samePresentation = !cached || (p?.summaryText === summaryText && p?.lastSenderDisplayName === lastSenderDisplayName && p?.latestReplyPreviewText === replyText);
-    return { entry, retire: !!live && definitiveRoot && (authoritativeCount || !fact.indexed) && samePresentation };
+    return { entry, retire: !!live && definitiveRoot && (authoritativeCount || !fact.indexed) &&
+      samePresentation && live.lastActivityTs === activity && live.isUnread === isUnread };
   };
 };

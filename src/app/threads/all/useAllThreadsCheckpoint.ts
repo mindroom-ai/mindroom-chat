@@ -23,6 +23,7 @@ import { StateEvent } from '../../matrix/types/room';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { getCrossRoomThreadIndexKey, type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { persistThreadListRoot } from '../overview/threadRootPersistence';
+import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { checkpointLocation, readCheckpointWindow, scrollSnapshot, type CheckpointEvents } from './allThreadsCheckpointWindow';
 
@@ -117,7 +118,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       const removed = visit.removed.get(roomId);
       facts.forEach((fact) => {
         const key = getCrossRoomThreadIndexKey(roomId, fact.id);
-        const { entry, retire: consumed } = read(fact, entries.get(key), visit.roots.get(key), !!removed && allThreadsFactReferences(fact, removed));
+        const { entry, retire: consumed } = read(fact, entries.get(key), visit.roots.get(key), removed);
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (consumed) retire.push([roomId, fact.id]);
@@ -150,15 +151,8 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       visit.roots.forEach(({ root }, key) => { if (root.getRoomId() === room.roomId) visit.roots.delete(key); });
       refresh();
     };
-    const onTimeline = (event: MatrixEvent, room?: Room, _start?: boolean, removed?: boolean) => {
-      if (!removed || !room || !current.current.roomById.has(room.roomId)) return;
-      const id = event.getId();
-      if (!id) return;
-      const ids = visit.removed.get(room.roomId) ?? new Set<string>();
-      ids.add(id);
-      visit.removed.set(room.roomId, ids);
-      visit.roots.delete(getCrossRoomThreadIndexKey(room.roomId, id));
-      refresh();
+    const onReceipt = (event: MatrixEvent, room: Room) => {
+      if (visit.held.has(room.roomId) && receiptThreadIds(event, userId)?.length !== 0) refresh();
     };
     const onState = (event: MatrixEvent) => {
       if (event.getType() === (StateEvent.RoomEncryption as string)) refresh();
@@ -167,17 +161,17 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       if ([...visit.roots.values()].some(({ root, reply, title }) => root === event || reply === event || title === event)) refresh();
     };
     mx.on(RoomEvent.Redaction, onRedaction);
-    mx.on(RoomEvent.Timeline, onTimeline);
+    mx.on(RoomEvent.Receipt, onReceipt);
     mx.on(RoomStateEvent.Events, onState);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     return () => {
       stop();
       mx.removeListener(RoomEvent.Redaction, onRedaction);
-      mx.removeListener(RoomEvent.Timeline, onTimeline);
+      mx.removeListener(RoomEvent.Receipt, onReceipt);
       mx.removeListener(RoomStateEvent.Events, onState);
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [current, mx, sessionId, visit]);
+  }, [current, mx, sessionId, userId, visit]);
 
   const latest = useLatestRef({ ...merged, indexed });
   useEffect(() => {
@@ -197,7 +191,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
         const cached = frame.keep?.get(entry.key);
         const fact = checkpointFact(room, entry, frame.indexed.has(entry.key) || cached?.indexed === true, cached);
         const removed = visit.removed.get(room.roomId);
-        if (removed?.has(fact.id) || fact.presentation?.sources.some((id) => removed?.has(id) || isKnownRedactedEventId(room, id))) continue;
+        if ((removed && allThreadsFactReferences(fact, removed)) || fact.presentation?.sources.some((id) => isKnownRedactedEventId(room, id))) continue;
         const group = groups.get(room.roomId) ?? [];
         group.push(fact);
         groups.set(room.roomId, group);

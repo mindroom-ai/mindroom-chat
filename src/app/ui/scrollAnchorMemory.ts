@@ -124,6 +124,8 @@ type ScrollAnchorMemoryOptions = {
   getRowId?: RowKey;
   /** Read the actual visible rows as the reader scrolls or the list resizes. */
   onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
+  /** Content can change without changing the layout, e.g. an edit to a fixed-height card. */
+  viewportRevision?: unknown;
 };
 
 /**
@@ -145,6 +147,7 @@ export function useScrollAnchorMemory({
   progress,
   getRowId = getAnchorKey,
   onViewport,
+  viewportRevision,
 }: ScrollAnchorMemoryOptions): (place: ScrollAnchorSnapshot) => void {
   const restoreRef = useRef<RestoreState>(undefined);
   const [restarts, setRestarts] = useState(0);
@@ -241,7 +244,7 @@ export function useScrollAnchorMemory({
       observer.disconnect();
       view.removeEventListener('scroll', schedule);
     };
-  }, [contentRef, getRowId, onViewport, passive, ready, scrollRef]);
+  }, [contentRef, getRowId, onViewport, passive, ready, scrollRef, viewportRevision]);
 
   const saveAndReset = useCallback(
     (view: HTMLElement | null) => {

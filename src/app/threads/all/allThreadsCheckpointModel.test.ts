@@ -25,7 +25,7 @@ const saved: AllThreadsFact = {
 it('keeps an indexed fact through absent or weaker live evidence without claiming history coverage', () => {
   const room = setup();
   const read = createCheckpointRoomReader(room, ME);
-  const cached = read(saved, undefined, undefined, false);
+  const cached = read(saved, undefined, undefined);
   expect(cached.retire).toBe(false);
   expect(cached.entry).toMatchObject({
     rootSenderId: WRITER, isUnread: true, lastActivityTs: 300,
@@ -36,8 +36,8 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
   });
   const event = root();
   const live = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', threadRootEvent: event, currentUserId: ME })!;
-  expect(read(saved, live, undefined, false).entry?.threadRecord.status.replyCount).toBe(4);
-  expect(read(saved, undefined, { root: event }, false).entry?.threadRecord.presentation.rootPreviewText).toBe('Plant the lavender');
+  expect(read(saved, live, undefined).entry?.threadRecord.status.replyCount).toBe(4);
+  expect(read(saved, undefined, { root: event }).entry?.threadRecord.presentation.rootPreviewText).toBe('Plant the lavender');
 });
 
 it('takes a server-listed decrease and replaces a promoted standalone under the same key', () => {
@@ -52,10 +52,13 @@ it('takes a server-listed decrease and replaces a promoted standalone under the 
   live.threadRecord.presentation.messageCount = 1;
   live.lastActivityTs = 200;
   const read = createCheckpointRoomReader(room, ME);
-  const lower = read(saved, live, undefined, false);
+  const lower = read(saved, live, undefined);
   expect(lower.entry?.lastActivityTs).toBe(200);
   expect(lower.entry?.threadRecord.status.replyCount).toBe(1);
-  const standalone = read({ ...saved, indexed: false, presentation: { ...saved.presentation!, replyCount: 0 } }, live, undefined, false);
+  const sameCount = read({ ...saved, presentation: { ...saved.presentation!, replyCount: 1 } }, live, undefined);
+  expect(sameCount.entry?.lastActivityTs).toBe(300);
+  expect(sameCount.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Use the wooden planter');
+  const standalone = read({ ...saved, indexed: false, presentation: { ...saved.presentation!, replyCount: 0 } }, live, undefined);
   expect(standalone.entry?.key).toBe(lower.entry?.key);
   expect(standalone.entry?.threadRecord.status.replyCount).toBe(1);
 });
@@ -67,10 +70,10 @@ it('projects current room tags including an explicit clear, then honors removal'
     type: 'com.mindroom.thread.tags', state_key: JSON.stringify(['$root', 'planting']), content,
   });
   room.currentState.setStateEvents([tags({ set_by: ME, set_at: new Date().toISOString() }, 10)]);
-  expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined, false).entry?.tags).toEqual(['planting']);
+  expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined).entry?.tags).toEqual(['planting']);
   room.currentState.setStateEvents([tags({}, 20)]);
-  expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined, false).entry?.tags).toEqual([]);
-  expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined, true)).toEqual({ entry: undefined, retire: true });
+  expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined).entry?.tags).toEqual([]);
+  expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined, new Set(['$root']))).toEqual({ retire: true });
 });
 
 it('does not reconstruct earlier plaintext in a room that is now encrypted', () => {
@@ -82,5 +85,5 @@ it('does not reconstruct earlier plaintext in a room that is now encrypted', () 
     type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' },
   })]);
   expect(checkpointFact(room, live, true)).not.toHaveProperty('presentation');
-  expect(createCheckpointRoomReader(room, ME)(saved, undefined, { root: event }, false).entry?.rootPreviewText).toBe('');
+  expect(createCheckpointRoomReader(room, ME)(saved, undefined, { root: event }).entry?.rootPreviewText).toBe('');
 });

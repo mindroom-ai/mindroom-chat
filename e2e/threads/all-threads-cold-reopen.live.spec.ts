@@ -8,12 +8,13 @@ import {
 import {
   createPrivateRoom,
   joinRoom,
+  matrixFetch,
   registerAgentAccount,
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
 
-const LIST = 'main [data-space-threads-list]';
+const LIST = '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-space-threads-list]';
 const SHOTS = process.env.ALL_THREADS_REOPEN_SHOTS;
 const PASSWORD = 'synthetic-thread-reopen';
 const REPLIES = [37, 34];
@@ -23,6 +24,7 @@ type Frame = {
   count: string | null;
   keys: string[];
   cards: string[];
+  badges: string[];
   sections: string[];
   offset: number;
   scrollTop: number;
@@ -35,7 +37,7 @@ function recordFrames(selector: string) {
   Object.assign(window, { reopenFrames: frames });
   const sample = () => {
     const list = document.querySelector(selector);
-    if (list && getComputedStyle(list).opacity !== '0') {
+    if (list && getComputedStyle(list).opacity !== '0' && getComputedStyle(list).visibility === 'visible') {
       const { top, bottom } = list.getBoundingClientRect();
       const cards = [...list.querySelectorAll<HTMLElement>('[data-thread-root-id]')].filter(
         (card) => {
@@ -48,6 +50,9 @@ function recordFrames(selector: string) {
           count: list.getAttribute('data-compact-card-count'),
           keys: cards.map((card) => card.dataset.threadRootId!),
           cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
+          badges: cards.map((card) => [card.dataset.threadUnread, card.dataset.attentionState,
+            !!card.querySelector('[data-compact-card-resolved-badge]'),
+            card.querySelector('[data-space-thread-room-badge]')?.textContent].join(':')),
           sections: [...list.querySelectorAll('[data-compact-section]')].map(
             (section) => `${section.getAttribute('data-compact-section')}:${section.textContent}`
           ),
@@ -85,6 +90,13 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   test.setTimeout(180_000);
   const reader = await registerDisposableUser(`reopen_reader_${Date.now().toString(36)}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'orchard');
+  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
+    method: 'PUT', token: agent.accessToken, body: JSON.stringify({ displayname: 'Orchard Helper' }),
+  });
+  const tag = (roomId: string, rootId: string, name: string) => sendStateEvent(
+    HOMESERVER, reader.accessToken, roomId, 'com.mindroom.thread.tags', JSON.stringify([rootId, name]),
+    { set_by: reader.userId, set_at: new Date().toISOString() },
+  );
   const fixtures = new Map<string, { roomId: string; title: string }>();
   const send = (roomId: string, body: string, rootId?: string) =>
     sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
@@ -110,7 +122,8 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
           const rootId = await send(roomId, title);
           fixtures.set(rootId, { roomId, title });
           await send(roomId, `Label the garden stakes for row ${index + 1}.`, rootId);
-          await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'com.mindroom.thread.tags', JSON.stringify([rootId, 'planting']), { set_by: reader.userId, set_at: new Date().toISOString() });
+          await tag(roomId, rootId, 'planting');
+          if (index < 2) await tag(roomId, rootId, 'resolved');
         })
       );
       const title = `${roomName}: check the potting bench`;
@@ -127,7 +140,7 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   await expect(page).toHaveURL(/\/threads\//);
   const list = page.locator(LIST);
   await expect(list).toHaveAttribute('data-compact-card-count', String(TOTAL), { timeout: 60_000 });
-  await expect(list.locator('[data-compact-section]').first()).toBeVisible();
+  await expect(list.locator('[data-compact-section="done"]')).toHaveText(/Done · 4/);
   await page.evaluate(recordFrames, LIST);
   await list.evaluate((view) => { view.scrollTop = 2500; });
   await expect.poll(async () => (await readFrames(page)).at(-1)?.cards[0]).toContain('planting');
@@ -174,14 +187,19 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     expect(first.count).toBe(warm.count);
     expect(first.keys).toEqual(warm.keys);
     expect(first.cards).toEqual(warm.cards);
+    expect(first.badges).toEqual(warm.badges);
     expect(first.sections).toEqual(warm.sections);
     expect(Math.abs(first.offset - warm.offset)).toBeLessThanOrEqual(2);
-    const target = warm.keys[1]!;
+    const target = warm.keys[3]!;
     await cold.locator(`[data-thread-root-id="${target}"]`).tap();
     await expect(cold.locator('[data-thread-context-root-title]')).toHaveText(fixtures.get(target)!.title);
     await shot(cold, 'offline-thread');
     await cold.locator('[data-thread-context-banner]').getByRole('button', { name: 'Back' }).tap();
     await expect(cold).toHaveURL(/\/threads\//);
+    await expect(cold.locator(LIST)).toBeVisible();
+    await cold.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const returned = (await readFrames(cold)).at(-1)!;
+    await test.info().attach('offline-return', { body: JSON.stringify(returned, null, 2), contentType: 'application/json' });
     const replied = cold.waitForResponse((response) => response.url().includes('/threads?') && response.ok());
     release();
     await replied;
@@ -190,8 +208,12 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     const frames = await readFrames(cold);
     await test.info().attach('frame-transitions', { body: JSON.stringify({ warm, frames }, null, 2), contentType: 'application/json' });
     expect([...new Set(frames.map(({ count }) => count))]).toEqual([warm.count]);
-    expect(frames.at(-1)?.keys).toEqual(warm.keys);
+    expect(frames.at(-1)?.keys).toEqual(returned.keys);
+    expect(frames.at(-1)?.sections).toEqual(returned.sections);
+    expect(Math.abs(frames.at(-1)!.offset - returned.offset)).toBeLessThanOrEqual(2);
     await shot(cold, 'unchanged-refresh');
+    await tag(fixtures.get(target)!.roomId, target, 'resolved');
+    await expect(cold.locator(`${LIST} [data-compact-section="done"]`)).toHaveText(/Done · 5/);
     await send(rooms[0]!, 'New orchard notebook for tomorrow');
     await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL + 1));
     await cold.locator(LIST).evaluate((view) => { view.scrollTop = 0; });
