@@ -145,7 +145,14 @@ export const useThreadEntryRow = (
  * pin it in the sidebar and resolve it.
  */
 export const ThreadNavItem = memo(
-  ({ entry, section, pinned, onTogglePin, selected, rootFallback = 'adopt' }: ThreadNavItemProps) => {
+  ({
+    entry,
+    section,
+    pinned,
+    onTogglePin,
+    selected,
+    rootFallback = 'adopt',
+  }: ThreadNavItemProps) => {
     const { t } = useTranslation();
     const mx = useMatrixClient();
     const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
