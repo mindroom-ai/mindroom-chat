@@ -1,12 +1,13 @@
 import { expect, test, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
-import { recordRide, type Ride } from './fastScrollCoverageFixture';
+import { recordRide } from './fastScrollCoverageFixture';
 import {
   inspectPng,
   readFastScrollPoint,
   round,
   summarize,
   type Point,
+  type Ride,
   type Shot,
 } from './fastScrollCoverageMetrics';
 import { startFastScrollFixture } from './fastScrollMatrixFixture';

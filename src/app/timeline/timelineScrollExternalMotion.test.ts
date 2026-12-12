@@ -70,6 +70,45 @@ const mount = (shouldDeferResizeObserve?: () => boolean, activeOffsetSampling = 
   return { ...geometry, v, onExternalScroll, onChange, move };
 };
 
+it('measures scroll quiet after the synchronous scroll callback finishes', () => {
+  const { v, move, onExternalScroll, writes } = mount();
+  onExternalScroll.mockImplementation((_offset, moving) => {
+    if (!moving) return;
+    v.resizeItem(0, 160); // A cold row measures in the scroll callback.
+    vi.advanceTimersByTime(110);
+  });
+
+  move(800);
+  vi.advanceTimersByTime(40); // 150 ms after the event, but only 40 ms after the callback.
+  expect(v.isScrolling).toBe(true);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(writes()).toEqual([]);
+
+  vi.advanceTimersByTime(109);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(writes()).toEqual([]);
+  vi.advanceTimersByTime(1);
+  expect(v.isScrolling).toBe(false);
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([860]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not arm the quiet timer after unmount inside the scroll callback', () => {
+  const { v, move, onExternalScroll, writes } = mount();
+  onExternalScroll.mockImplementation((_offset, moving) => {
+    if (moving) {
+      dispose?.();
+      dispose = undefined;
+    }
+  });
+
+  move(800);
+  expect(v.scrollElement).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(writes()).toEqual([]);
+});
+
 it('samples raw movement after stationary contact and through released-contact momentum', () => {
   const { element, v, onExternalScroll, writes } = mount();
   const native = vi.fn();

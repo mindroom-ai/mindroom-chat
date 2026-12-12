@@ -1,5 +1,20 @@
 import type { Page } from '@playwright/test';
 
+export type Ride = 'A' | 'B' | 'C' | 'D';
+export type RideInput = {
+  ride: Ride;
+  rowlessIds: string[];
+  flightPx: number;
+  speed: number;
+  blankPx: number;
+};
+export type SampleOptions = {
+  frameDeltaMs?: number | null;
+  event?: Event | null;
+  suppressed?: boolean;
+  dispatchMs?: number | null;
+};
+
 type Source = 'frame' | 'pre' | 'post' | 'gap-release' | 'row-report';
 type Bounds = { top: number; bottom: number; left: number; right: number };
 type Geometry = { band: Bounds; jump: Bounds | null };
@@ -34,6 +49,7 @@ type Item = { key: unknown; size: number };
 type Virtualizer = {
   scrollElement: HTMLElement | null;
   scrollOffset: number | null;
+  isScrolling: boolean;
   _holdOffset?: number;
   getVirtualItems: () => Item[];
   measurementsCache: Item[];

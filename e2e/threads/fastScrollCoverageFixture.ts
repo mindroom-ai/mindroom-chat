@@ -1,20 +1,12 @@
-import type { Fiber, Point, ProbeWindow, Sample } from './fastScrollCoverageMetrics';
-
-export type Ride = 'A' | 'B' | 'C' | 'D';
+import type * as Coverage from './fastScrollCoverageMetrics';
 
 // This function runs as one page.evaluate so the ride is timed in the browser, not over CDP.
-export async function recordRide(input: {
-  ride: Ride;
-  rowlessIds: string[];
-  flightPx: number;
-  speed: number;
-  blankPx: number;
-}) {
+export async function recordRide(input: Coverage.RideInput) {
   const { ride, rowlessIds, flightPx, speed, blankPx } = input;
-  const probe = window as unknown as ProbeWindow;
+  const probe = window as unknown as Coverage.ProbeWindow;
   const rows = document.querySelector<HTMLElement>('[data-timeline-rows][data-thread-count]');
   const key = rows && Object.keys(rows).find((name) => name.startsWith('__reactFiber$'));
-  let fiber = key ? (rows as unknown as Record<string, Fiber>)[key] : null;
+  let fiber = key ? (rows as unknown as Record<string, Coverage.Fiber>)[key] : null;
   while (fiber && !fiber.memoizedProps?.list?.virtualizer) fiber = fiber.return;
   const v = fiber?.memoizedProps?.list?.virtualizer;
   const scroller = v?.scrollElement;
@@ -24,12 +16,26 @@ export async function recordRide(input: {
   const list = () => {
     let root = viewportFiber;
     while (root.return) root = root.return;
-    const current = (root as Fiber & { stateNode?: { current: Fiber } }).stateNode?.current;
+    const current = (root as Coverage.Fiber & { stateNode?: { current: Coverage.Fiber } }).stateNode
+      ?.current;
     return (current === root ? viewportFiber : viewportFiber.alternate)?.memoizedProps?.list;
   };
 
   const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
   const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+  const readHold = () => v._holdOffset ?? 0;
+  const waitForSettledReset = async () => {
+    const deadline = performance.now() + 2_000;
+    let quietFrames = 0;
+    while (performance.now() < deadline) {
+      // eslint-disable-next-line no-await-in-loop
+      await nextFrame();
+      const synced = Math.abs((v.scrollOffset ?? -1) - scroller.scrollTop) < 1;
+      quietFrames = synced && !v.isScrolling && readHold() === 0 ? quietFrames + 1 : 0;
+      if (quietFrames >= 2) return;
+    }
+    throw new Error('Warm reset did not settle within 2 seconds');
+  };
   const maxTop = () => scroller.scrollHeight - scroller.clientHeight;
   const composer = document.querySelector('[data-composer-expanded]');
   const header = scroller.querySelector('[data-thread-header]');
@@ -102,10 +108,9 @@ export async function recordRide(input: {
       else nativeScrollTo(x);
     };
   }
-  const samples: Sample[] = [];
+  const samples: Coverage.Sample[] = [];
   const busyBursts: number[] = [];
-  const captureRequests: Promise<void>[] = [];
-  const screenshotsRequested = new Set<string>();
+  const captureRequests = new Map<string, Promise<void>>();
   const messageHeights = new Map<string, number>();
   const turns = new Set<number>();
   const rowless = new Set(rowlessIds);
@@ -121,7 +126,7 @@ export async function recordRide(input: {
       if (message) messageHeights.set(message, height);
     }
   };
-  const point = (): Point => ({
+  const point = (): Coverage.Point => ({
     ...geometry(),
     atMs: performance.now() - startAt,
     scrollTop: scroller.scrollTop,
@@ -130,25 +135,19 @@ export async function recordRide(input: {
   });
   probe.fastScrollPoint = point;
   const capture = (label: string) => {
-    if (screenshotsRequested.has(label)) return undefined;
-    screenshotsRequested.add(label);
+    if (captureRequests.has(label)) return undefined;
     const request = probe.captureFastScroll(label, point());
-    captureRequests.push(request);
+    captureRequests.set(label, request);
     return request;
   };
   const sample = (
-    source: Sample['source'],
+    source: Coverage.Sample['source'],
     {
       frameDeltaMs = null,
       event = null,
       suppressed = false,
       dispatchMs = null,
-    }: {
-      frameDeltaMs?: number | null;
-      event?: Event | null;
-      suppressed?: boolean;
-      dispatchMs?: number | null;
-    } = {}
+    }: Coverage.SampleOptions = {}
   ) => {
     const atMs = performance.now() - startAt;
     const { band } = geometry();
@@ -175,7 +174,7 @@ export async function recordRide(input: {
     const visibleHeight = bottom - top;
     if (visibleHeight <= 0) throw new Error('Thread has no readable message viewport');
     const current = list();
-    const record: Sample = {
+    const record: Coverage.Sample = {
       source,
       phase,
       atMs,
@@ -189,7 +188,7 @@ export async function recordRide(input: {
       maxGapPx: Math.max(maxGapPx, bottom - end),
       scrollTop,
       scrollLagPx: (v.scrollOffset ?? 0) - scrollTop,
-      holdOffset: v._holdOffset ?? 0,
+      holdOffset: readHold(),
       windowItemCount: v.getVirtualItems().length,
       mountedDomCount: tiles.length,
       committedItemCount: current?.heldLayout.virtualItems.length ?? -1,
@@ -297,6 +296,7 @@ export async function recordRide(input: {
     const started = performance.now();
     let lastMove = started;
     let lastTop = origin;
+    let stationaryFrames = 0;
     const startNative = () => {
       smoothAttempts.push({
         phase,
@@ -308,7 +308,7 @@ export async function recordRide(input: {
     };
     startNative();
     // Observe the original command on cold rows. Any corrective scroll can cancel it; resume
-    // with another native command only after 140 ms stationary, and report the two phases apart.
+    // only after sustained stillness so one slow screenshot frame does not look like cancellation.
     while (performance.now() - started < (resumeCold ? 14_000 : 3_000)) {
       // eslint-disable-next-line no-await-in-loop
       await nextFrame();
@@ -317,9 +317,10 @@ export async function recordRide(input: {
       if (Math.abs(lastTop - top) >= 1) {
         lastTop = top;
         lastMove = now;
-      }
+        stationaryFrames = 0;
+      } else stationaryFrames += 1;
       if (Math.abs(top - target) <= 2) break;
-      if (now - lastMove < 140) continue;
+      if (now - lastMove < 200 || stationaryFrames < 3) continue;
       if (!resumeCold) break;
       if (phase === 'smooth-first') {
         smoothFirstTravelPx = origin - top;
@@ -327,6 +328,7 @@ export async function recordRide(input: {
       }
       startNative();
       lastMove = now;
+      stationaryFrames = 0;
     }
     if (phase === 'smooth-first') smoothFirstTravelPx = origin - scroller.scrollTop;
     return origin - scroller.scrollTop;
@@ -406,16 +408,16 @@ export async function recordRide(input: {
       // screenshot is not queued behind the first during WebKit's very short animation.
       for (let pass = 0; pass < 2; pass += 1) {
         // eslint-disable-next-line no-await-in-loop
-        await Promise.all(captureRequests);
+        await Promise.all(captureRequests.values());
         changePhase('warm-reset');
         scroller.scrollTop = maxTop();
         // eslint-disable-next-line no-await-in-loop
-        await wait(300);
+        await waitForSettledReset();
         changePhase('smooth-warm');
         // eslint-disable-next-line no-await-in-loop
         const travel = await smooth(flightPx);
         // eslint-disable-next-line no-await-in-loop
-        await Promise.all(captureRequests);
+        await Promise.all(captureRequests.values());
         warmSmoothTravelPx.push(travel);
       }
     }
@@ -441,7 +443,7 @@ export async function recordRide(input: {
     resizeObserver?.disconnect();
     if (ride === 'C') Reflect.deleteProperty(scroller, 'scrollTo');
   }
-  await Promise.all(captureRequests);
+  await Promise.all(captureRequests.values());
   delete probe.fastScrollPoint;
   census();
   // Cold ride first. Afterwards, census the whole measured fixture in A without sampling this
@@ -468,9 +470,7 @@ export async function recordRide(input: {
   const heights = [...messageHeights.values()];
   let virtualRowlessEvents = 0;
   for (const { key: itemKey, size } of v.measurementsCache) {
-    if (typeof itemKey === 'string' && rowless.has(itemKey) && size === 0) {
-      virtualRowlessEvents += 1;
-    }
+    if (size === 0 && typeof itemKey === 'string' && rowless.has(itemKey)) virtualRowlessEvents++;
   }
   return {
     samples,
