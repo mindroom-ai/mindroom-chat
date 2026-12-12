@@ -97,6 +97,7 @@ const mount = (thread = false) => {
     });
     return (
       <>
+        <div data-banner="">banner</div>
         <div ref={controller.virtualInnerRef} data-list="">
           {controller.virtualizer.getVirtualItems().map(({ index, key }) => (
             <div data-index={index} data-key={key} key={key}>
@@ -117,6 +118,7 @@ const mount = (thread = false) => {
     tile: (key: string) => scroll.querySelector(`[data-key="${key}"]`),
     text: (key: string) => scroll.querySelector(`[data-key="${key}"] span`)!.firstChild!,
     list: () => scroll.querySelector('[data-list]')!,
+    banner: () => scroll.querySelector('[data-banner]')!,
     composer: () => scroll.querySelector('[data-slate-editor]')!,
     prepend: () => {
       const added = rowKeys('prepended', 50);
@@ -213,6 +215,39 @@ it.each([false, true])(
     });
     expect(tile('row-115')).not.toBeNull();
     expect(tile('row-2')).toBeNull();
+  }
+);
+
+it.each([true, false])(
+  'keeps rows selected on release outside the list (above: %s)',
+  (above) => {
+    const { text, tile, banner, composer, scrollTo, getLedger } = mount(above);
+    act(() => scrollTo(above ? 140 : 0));
+    const startKey = above ? 'row-140' : 'row-2';
+    const anchor = text(startKey);
+    const focus = (above ? banner() : composer()).firstChild!;
+    act(() => {
+      pointerdown(anchor);
+      selection().setBaseAndExtent(anchor, 2, focus, 3);
+      scrollTo(above ? 0 : 140);
+    });
+    const selected = selection().toString();
+    expect(selected).toContain('row-70');
+    act(() => {
+      window.dispatchEvent(new Event('pointerup'));
+    });
+    expect(getLedger().getPinnedSelectionRange()).toEqual(
+      above ? { start: 1, end: 142 } : { start: 2, end: 160 }
+    );
+    expect(selection().anchorNode).toBe(anchor);
+    expect(selection().focusNode).toBe(focus);
+    expect(selection().toString()).toBe(selected);
+
+    act(() => {
+      selection().collapse(focus, 0);
+      notifySelection();
+    });
+    expect(tile(startKey)).toBeNull();
   }
 );
 

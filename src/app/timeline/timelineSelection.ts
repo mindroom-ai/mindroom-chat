@@ -103,18 +103,16 @@ const liveEndpoints = (
     stabilizeBoundaries &&
     anchorNode &&
     focusNode &&
-    nativeAnchor &&
-    nativeFocus &&
-    (nativeAnchor.tileBoundary || nativeFocus.tileBoundary)
+    (nativeAnchor?.tileBoundary || nativeFocus?.tileBoundary)
   ) {
     selection.setBaseAndExtent(
-      nativeAnchor.tileBoundary?.node ?? anchorNode,
-      nativeAnchor.tileBoundary?.offset ?? anchorOffset,
-      nativeFocus.tileBoundary?.node ?? focusNode,
-      nativeFocus.tileBoundary?.offset ?? focusOffset
+      nativeAnchor?.tileBoundary?.node ?? anchorNode,
+      nativeAnchor?.tileBoundary?.offset ?? anchorOffset,
+      nativeFocus?.tileBoundary?.node ?? focusNode,
+      nativeFocus?.tileBoundary?.offset ?? focusOffset
     );
   }
-  return { anchor: nativeAnchor?.key, focus: nativeFocus?.key };
+  return { anchor: nativeAnchor?.key, focus: nativeFocus?.key, backwards };
 };
 
 const selectionPins = (
@@ -122,15 +120,32 @@ const selectionPins = (
   drag: Drag | undefined,
   stabilizeBoundaries = false
 ) => {
-  const { anchor, focus } =
-    liveEndpoints(list, list.inner.ownerDocument.getSelection(), stabilizeBoundaries) ?? {};
+  const { inner, keys, minSelectableIndex } = list;
+  const selection = inner.ownerDocument.getSelection();
+  const { anchor, focus, backwards } = liveEndpoints(list, selection, stabilizeBoundaries) ?? {};
+  let edgeKey: Key | undefined;
+  if (selection && !selection.isCollapsed && (anchor === undefined) !== (focus === undefined)) {
+    // An endpoint in the sticky banner or footer can leave a range crossing the list edge.
+    // Pin to the logical edge of the rows, not the currently mounted edge or the overlay itself.
+    const atEnd = anchor === undefined ? backwards : !backwards;
+    if (selection.getRangeAt(0).comparePoint(inner, atEnd ? inner.childNodes.length : 0) === 0) {
+      edgeKey = atEnd ? keys.at(-1) : keys[minSelectableIndex];
+    }
+  }
+  const anchorKey = anchor ?? edgeKey;
+  const focusKey = focus ?? edgeKey;
   // Pointerdown precedes the browser's new caret. Keep an unrelated selection pinned as-is
   // (a control can leave it intact), but do not bridge it to the newly pressed row.
-  if (drag && (anchor === undefined || drag.extending || anchor === drag.anchor)) {
-    const focusKey = anchor === undefined ? drag.anchor : (focus ?? drag.anchor);
-    return { pinned: { anchor: drag.anchor, focus: focusKey }, dragging: true };
+  if (
+    drag &&
+    (anchor === drag.anchor || drag.extending || (anchor === undefined && focus === undefined))
+  ) {
+    return { pinned: { anchor: drag.anchor, focus: focusKey ?? drag.anchor }, dragging: true };
   }
-  const pinned = anchor !== undefined && focus !== undefined ? { anchor, focus } : undefined;
+  const pinned =
+    anchorKey !== undefined && focusKey !== undefined
+      ? { anchor: anchorKey, focus: focusKey }
+      : undefined;
   return { pinned, dragging: false };
 };
 

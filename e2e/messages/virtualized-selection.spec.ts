@@ -13,6 +13,7 @@ import { loadAllOlderThreadMessages } from '../helpers/threadTimeline';
 import { wordPoint } from '../helpers/wordPoint';
 
 const REPLIES = 72;
+const ROOT_TITLE = 'Long thread selection';
 const label = (index: number) => `SelectionMarker${String(index).padStart(3, '0')}`;
 const before = 'Opening';
 const after = 'Closing';
@@ -35,7 +36,7 @@ const seed = async () => {
   });
   const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
     msgtype: 'm.text',
-    body: 'Long thread selection',
+    body: ROOT_TITLE,
   });
   for (let i = 1; i <= REPLIES; i += 1) {
     // Avoid timestamp ties, which the timeline breaks by event ID, not send order.
@@ -186,6 +187,38 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     await page.mouse.up();
     await page.keyboard.up('Shift');
     await expectWholeThread(page);
+  });
+
+  test('releasing a drag over the sticky banner keeps the selected rows copyable', async ({
+    page,
+  }) => {
+    const { rows, scroller } = await open(page, fixture);
+    const last = target(rows, REPLIES);
+    await scrollEnd(scroller, true);
+    await expect(target(rows, 1)).toHaveCount(0);
+    const start = await hit(last, after);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x, start.y - 30, { steps: 4 });
+    await scrollEnd(scroller, false);
+
+    const first = await hit(target(rows, 1), before);
+    await page.mouse.move(first.x, first.y);
+    const banner = scroller.locator('[data-thread-context-root-title]');
+    const end = await hit(banner, ROOT_TITLE);
+    await page.mouse.move(end.x, end.y);
+    await expect
+      .poll(() =>
+        banner.evaluate((el) => el.contains(document.getSelection()?.focusNode ?? null))
+      )
+      .toBe(true);
+    await expectWholeThread(page);
+    const text = await selection(page);
+    await page.mouse.up();
+
+    await expect(last).toHaveCount(1);
+    await expect.poll(() => selection(page)).toBe(text);
+    expect(normalize(await copiedText(page))).toBe(normalize(text));
   });
 
   for (const down of [false, true]) {
