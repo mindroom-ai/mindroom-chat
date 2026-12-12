@@ -99,7 +99,6 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
   fireEvent.click(screen.getByRole('checkbox', { name: 'Open on launch' }));
   await act(() => fireEvent.click(button('Save')));
   expect(profiles.save).toHaveBeenCalledWith({
-    id: undefined,
     name: 'Personal',
     icon: { preset: 'cobalt' },
     openOnLaunch: true,
@@ -110,9 +109,7 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
   await act(() => fireEvent.click(button('Save')));
   expect(profiles.save).toHaveBeenLastCalledWith({
     id: 'default',
-    name: 'Default',
     icon: { stageToken: 'opaque' },
-    openOnLaunch: false,
   });
   await act(() => fireEvent.click(button('Close')));
 });

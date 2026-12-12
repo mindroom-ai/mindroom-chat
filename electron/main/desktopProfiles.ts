@@ -28,10 +28,8 @@ function parseSave(args: unknown[]): DesktopProfileSave | undefined {
   const { id, name, icon, openOnLaunch } = args[0] as Partial<DesktopProfileSave>;
   if (
     (id !== undefined && !validProfileId(id)) ||
-    typeof name !== 'string' ||
-    !name.trim() ||
-    name.length > 80 ||
-    typeof openOnLaunch !== 'boolean'
+    (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 80)) ||
+    (openOnLaunch !== undefined && typeof openOnLaunch !== 'boolean')
   )
     return undefined;
   if (
@@ -41,7 +39,10 @@ function parseSave(args: unknown[]): DesktopProfileSave | undefined {
       !('preset' in icon ? validPreset(icon.preset) : validStageToken(icon.stageToken)))
   )
     return undefined;
-  return { id, name: name.trim(), icon, openOnLaunch };
+  if (id !== undefined) return { id, name: name?.trim(), icon, openOnLaunch };
+  if (name !== undefined && openOnLaunch !== undefined)
+    return { name: name.trim(), icon, openOnLaunch };
+  return undefined;
 }
 
 export function createDesktopProfiles(
@@ -154,7 +155,10 @@ export function createDesktopProfiles(
         const latest = registry.read();
         const id = input.id ?? randomUUID();
         const previous = latest.profiles.find((profile) => profile.id === id);
-        if (input.id && !previous) return { ok: false, code: 'UNKNOWN_PROFILE' } as const;
+        const baseline = input.id === undefined ? input : previous;
+        if (!baseline) return { ok: false, code: 'UNKNOWN_PROFILE' } as const;
+        if (input.name === undefined && input.icon === undefined && input.openOnLaunch === undefined)
+          return { ok: true, value: id } as const;
         let icon: DesktopProfileRecord['icon'] = previous?.icon ?? {
           kind: 'preset',
           preset: 'teal',
@@ -171,9 +175,9 @@ export function createDesktopProfiles(
         }
         const profile = {
           id,
-          name: input.name,
+          name: input.name ?? baseline.name,
           icon,
-          openOnLaunch: id !== PRIMARY_PROFILE && input.openOnLaunch,
+          openOnLaunch: id !== PRIMARY_PROFILE && (input.openOnLaunch ?? baseline.openOnLaunch),
         };
         const profiles = previous
           ? latest.profiles.map((record) => (record.id === id ? profile : record))

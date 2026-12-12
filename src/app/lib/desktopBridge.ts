@@ -32,12 +32,15 @@ export type DesktopProfileRecord = {
   openOnLaunch?: boolean;
 };
 export type DesktopProfilePreview = { stageToken: string; previewDataUrl: string };
-export type DesktopProfileSave = {
-  id?: string;
+type DesktopProfileFields = {
   name: string;
   icon?: { preset: DesktopProfilePreset } | { stageToken: string };
   openOnLaunch: boolean;
 };
+/** An edit supplies only changed fields. A create supplies the initial name and launch setting. */
+export type DesktopProfileSave =
+  | ({ id?: undefined } & DesktopProfileFields)
+  | ({ id: string } & Partial<DesktopProfileFields>);
 export type DesktopProfilesBridge = {
   currentId: string;
   list: () => Promise<

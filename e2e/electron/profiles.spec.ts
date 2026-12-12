@@ -135,20 +135,28 @@ test('desktop profiles isolate instances and live-sync independent native identi
     });
     await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Work');
 
-    await primaryPage.evaluate(async (id) => {
-      const saved = await window.mindroomDesktop?.profiles?.save({
-        id,
-        name: 'Operations',
-        icon: { preset: 'crimson' },
-        openOnLaunch: false,
-      });
-      if (!saved?.ok) throw new Error('Could not rename Work');
+    // Both editors open before either saves. A later icon-only save must preserve the other edit.
+    await primaryDialog.getByRole('button', { name: 'Edit' }).nth(1).click();
+    await secondaryDialog.getByRole('button', { name: 'Edit' }).nth(1).click();
+    await secondaryDialog.getByRole('textbox', { name: 'Profile name' }).fill('Operations');
+    await secondaryDialog.getByRole('checkbox', { name: 'Open on launch' }).check();
+    await secondaryDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(primaryDialog.getByText('Operations', { exact: true })).toBeVisible();
+    const cobaltIcon = await iconApplied(secondaryApp);
+    await primaryDialog.getByRole('radio', { name: 'Crimson' }).check();
+    await primaryDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(primaryDialog.getByRole('button', { name: 'Save' })).toBeHidden();
+    const savedWork = await primaryPage.evaluate(async (id) => {
+      const res = await window.mindroomDesktop?.profiles?.list();
+      return res?.ok ? res.value.profiles.find((record) => record.id === id) : undefined;
     }, work.id);
+    expect(savedWork).toMatchObject({ name: 'Operations', openOnLaunch: true, preset: 'crimson' });
     await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Operations');
     await expect(secondaryDialog.getByText('Operations', { exact: true })).toBeVisible();
     await expect
       .poll(() => profileMenu(secondaryApp))
       .toContainEqual({ label: 'Operations', checked: true });
+    await expect.poll(() => iconApplied(secondaryApp)).not.toBe(cobaltIcon);
     const workIcon = await iconApplied(secondaryApp);
     expect(workIcon).toMatch(/^data:image\/png;/);
 
@@ -168,7 +176,6 @@ test('desktop profiles isolate instances and live-sync independent native identi
         id: 'default',
         name: 'Personal',
         icon: { stageToken: image.value.stageToken },
-        openOnLaunch: false,
       });
       if (!saved?.ok) throw new Error('Could not save custom icon');
     });

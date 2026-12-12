@@ -21,16 +21,7 @@ import * as css from './ProfilesDialog.css';
 import { type ProfileRow, useDesktopProfiles } from './useDesktopProfiles';
 
 const PREFIX = 'featureUi.desktopProfiles' as const;
-type Draft = DesktopProfileSave & { previewDataUrl?: string };
-const toDraft = (row?: ProfileRow): Draft =>
-  row
-    ? {
-        id: row.id,
-        name: row.name,
-        openOnLaunch: !!row.openOnLaunch,
-        previewDataUrl: row.previewDataUrl,
-      }
-    : { name: '', openOnLaunch: false, icon: { preset: 'teal' } };
+type Draft = Partial<DesktopProfileSave> & { previewDataUrl?: string };
 
 export default function ProfilesDialog({
   bridge,
@@ -56,13 +47,18 @@ export default function ProfilesDialog({
   };
   const startEditing = (row?: ProfileRow) => {
     closeInline();
-    setDraft(toDraft(row));
+    setDraft(row ? { id: row.id } : { icon: { preset: 'teal' } });
   };
+  // Unedited fields follow the shared registry; the draft contains only this editor's changes.
+  const editing = list?.profiles.find((record) => record.id === draft?.id);
+  const name = draft?.name ?? editing?.name ?? '';
+  const openOnLaunch = draft?.openOnLaunch ?? editing?.openOnLaunch ?? false;
+  const previewDataUrl = draft?.previewDataUrl ?? editing?.previewDataUrl;
   const selectedPreset = draft?.icon
     ? 'preset' in draft.icon
       ? draft.icon.preset
       : undefined
-    : list?.profiles.find((record) => record.id === draft?.id)?.preset;
+    : editing?.preset;
   const removed = list?.profiles.find(({ id }) => id === confirm);
 
   return (
@@ -116,10 +112,14 @@ export default function ProfilesDialog({
               className={css.Panel}
               onSubmit={(event) => {
                 event.preventDefault();
-                const { id, name, icon, openOnLaunch } = draft;
                 if (!name.trim()) return;
+                const { id, icon } = draft;
+                const input: DesktopProfileSave =
+                  id === undefined
+                    ? { name, icon, openOnLaunch }
+                    : { id, name: draft.name, icon, openOnLaunch: draft.openOnLaunch };
                 void run(
-                  () => profiles.save({ id, name, icon, openOnLaunch }),
+                  () => profiles.save(input),
                   () => {
                     closeInline();
                     void refresh();
@@ -134,7 +134,7 @@ export default function ProfilesDialog({
                 className={InsetField}
                 id={nameId}
                 dir="auto"
-                value={draft.name}
+                value={name}
                 maxLength={80}
                 required
                 disabled={busy}
@@ -172,8 +172,8 @@ export default function ProfilesDialog({
                 })}
               </div>
               <div className={css.Actions}>
-                {!selectedPreset && draft.previewDataUrl && (
-                  <img className={css.Icon} src={draft.previewDataUrl} alt="" />
+                {!selectedPreset && previewDataUrl && (
+                  <img className={css.Icon} src={previewDataUrl} alt="" />
                 )}
                 <Button
                   type="button"
@@ -197,7 +197,7 @@ export default function ProfilesDialog({
                 <Text as="label" className={css.Actions} size="T300">
                   <input
                     type="checkbox"
-                    checked={draft.openOnLaunch}
+                    checked={openOnLaunch}
                     disabled={busy}
                     onChange={(event) =>
                       setDraft({ ...draft, openOnLaunch: event.currentTarget.checked })
@@ -228,7 +228,7 @@ export default function ProfilesDialog({
                   type="submit"
                   variant="Primary"
                   size="300"
-                  disabled={busy || !draft.name.trim()}
+                  disabled={busy || !name.trim()}
                 >
                   {t(`${PREFIX}.save`)}
                 </Button>
