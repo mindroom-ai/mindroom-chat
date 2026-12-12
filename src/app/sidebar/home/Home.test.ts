@@ -612,8 +612,8 @@ const renderHome = (
     renderer = create(React.createElement(Provider, { store }, React.createElement(Home)), {
       createNodeMock: (element) =>
         (element.props as { 'data-page-nav-content'?: boolean })['data-page-nav-content']
-        ? document.createElement('div')
-        : null,
+          ? document.createElement('div')
+          : null,
     });
   });
   return { renderer, store };
