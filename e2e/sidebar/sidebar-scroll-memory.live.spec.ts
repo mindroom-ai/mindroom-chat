@@ -154,6 +154,7 @@ test('the navigation panel keeps its scroll position across thread and room open
     await expectNavScrollRestored(page, before);
 
     await openPaletteHistory(page);
+    expect(await navScrollTop(page)).toBe(before);
     await paletteHistoryThread(page, current.roomId, current.rootId).click();
     await expect.poll(() => navScrollTop(page)).toBeLessThan(before);
     await expect(roomLink(0)).toBeInViewport();

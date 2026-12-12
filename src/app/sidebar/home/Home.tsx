@@ -64,7 +64,10 @@ import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteS
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
-import { shouldPreserveHomeRoomsScroll, shouldRevealHomeRoom } from '../../routes/roomNavigateState';
+import {
+  shouldPreserveHomeRoomsScroll,
+  shouldRevealHomeRoom,
+} from '../../routes/roomNavigateState';
 import { THREADS_PATH } from '../../routes/paths';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';

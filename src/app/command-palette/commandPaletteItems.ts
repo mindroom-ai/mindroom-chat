@@ -39,10 +39,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { threadTitleText } from '../threads/cross-room/threadText';
-import {
-  makeRecentThreadsAtom,
-  type RecentThreadItem,
-} from '../event-store/threads/recentThreads';
+import { makeRecentThreadsAtom, type RecentThreadItem } from '../event-store/threads/recentThreads';
 import {
   getRecentThreadFallbackSummary,
   getResolvedRecentThreadRootId,
