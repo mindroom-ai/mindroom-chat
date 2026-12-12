@@ -61,6 +61,8 @@ const makeRoom = (): FakeRoom => {
     getThread: () => null,
     getJoinedMembers: () => [...emitter.joined].map((userId) => ({ userId })),
     getMember: (userId: string) => ({ rawDisplayName: NAMES[userId] }),
+    getReadReceiptForUserId: (userId: string) =>
+      emitter.read.has(userId) ? { eventId: emitter.latest.id, data: { ts: 1 } } : null,
     hasUserReadEvent: (userId: string, eventId: string) =>
       eventId === emitter.latest.id && emitter.read.has(userId),
   });

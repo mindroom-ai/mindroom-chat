@@ -7,11 +7,11 @@ export const AVERY = '@avery:example.org';
 export const SAM = '@sam:example.org';
 const ROOM_ID = '!room:example.org';
 
-export const message = (id: string, ts: number, threadId?: string) =>
+export const message = (id: string, ts: number, threadId?: string, sender = SENDER) =>
   new MatrixEvent({
     room_id: ROOM_ID,
     type: 'm.room.message',
-    sender: SENDER,
+    sender,
     event_id: id,
     origin_server_ts: ts,
     content: {
