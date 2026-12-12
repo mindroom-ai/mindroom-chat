@@ -129,10 +129,18 @@ export const useRoomEvent = (
     return subscribeThreadCacheChanges(watchSessionId, roomId, checkRedaction);
   }, [eventId, queryClient, queryKey, roomId, threadId, watchDetached, watchSessionId]);
 
-  // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
-  // repaint when they do. A local copy may still be decrypting, such as a thread reply that
-  // arrived with the first sync.
-  const shownEvent = localEvent ?? query.data;
+  useRoomEventRevision(mx, room, localEvent ?? query.data);
+  if (localEvent) return localEvent;
+  if (query.isError) return null;
+  return query.data;
+};
+
+/** Repaint for SDK revisions of an already-held event, without loading it. */
+export const useRoomEventRevision = (
+  mx: MatrixClient,
+  room: Room,
+  shownEvent: MatrixEvent | null | undefined
+): void => {
   const shownEdit = shownEvent?.replacingEvent() ?? undefined;
   const [, setRevision] = useState(0);
   useEffect(() => {
@@ -165,8 +173,4 @@ export const useRoomEvent = (
       shownEdit?.removeListener(MatrixEventEvent.Decrypted, repaint);
     };
   }, [mx, room, shownEvent, shownEdit]);
-
-  if (localEvent) return localEvent;
-  if (query.isError) return null;
-  return query.data;
 };

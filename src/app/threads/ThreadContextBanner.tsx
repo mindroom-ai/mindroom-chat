@@ -40,6 +40,7 @@ import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
 import { useThreadRootEvent } from './useThreadRootEvent';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
+import { useRoomEventRevision } from '../event-store/cache/useRoomEvent';
 import { useThreadTags } from './tags/useThreadTags';
 import { useMutateThreadTags } from './tags/useMutateThreadTags';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -370,11 +371,13 @@ export function ThreadContextBanner({
   // Offline, a thread the SDK does not know takes its root from the event cache.
   const cachedThreadRootEvent = useCachedThreadRoot(room, threadRootId, liveThreadRootEvent);
   const threadRootEvent = liveThreadRootEvent ?? cachedThreadRootEvent;
+  const roomSubmissionCaption = createRoomSubmissionCaptionLookup(room)(threadRootEvent);
+  useRoomEventRevision(room.client, room, roomSubmissionCaption);
   const headerRecord = buildThreadRecord({
     room,
     threadRootId,
     threadRootEvent,
-    roomSubmissionCaption: createRoomSubmissionCaptionLookup(room)(threadRootEvent),
+    roomSubmissionCaption,
     summaryInfo,
     threadResolution: {
       isResolved,

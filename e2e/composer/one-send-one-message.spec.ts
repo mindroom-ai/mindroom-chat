@@ -293,16 +293,7 @@ for (const withCaption of [true, false]) {
     );
     const content = page.locator(roomRows).locator(group);
     await expect(content.locator(files)).toHaveCount(2, { timeout: 30_000 });
-    const caption = content.locator('[data-submission-caption]');
     const edited = 'Site inspection passed';
-    if (withCaption) {
-      await editor(roomComposer).press('ArrowUp');
-      const edit = caption.locator('[contenteditable="true"]');
-      await expect(edit).toBeFocused();
-      await edit.fill(edited);
-      await inRow(content).getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(caption).toHaveText(`${edited} (edited)`);
-    }
     const root = inRow(content);
     const rootId = await root.getAttribute('data-message-id');
     await root.hover();
@@ -316,8 +307,17 @@ for (const withCaption of [true, false]) {
     const opened = column.locator(group);
     await expect(opened.locator(files)).toHaveCount(2);
     if (withCaption) {
-      await expect(opened.locator('[data-submission-caption]')).toHaveText(`${edited} (edited)`);
-      await expect(column.locator('[data-thread-context-root-title]')).toHaveText(edited);
+      const title = column.locator('[data-thread-context-root-title]');
+      await expect(title).toHaveText('Site inspection');
+      await inRow(opened).hover();
+      await inRow(opened).getByRole('button', { name: 'Edit Message', exact: true }).click();
+      const caption = opened.locator('[data-submission-caption]');
+      const edit = caption.locator('[contenteditable="true"]');
+      await expect(edit).toBeFocused();
+      await edit.fill(edited);
+      await inRow(opened).getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(caption).toHaveText(`${edited} (edited)`);
+      await expect(title).toHaveText(edited);
     } else {
       await expect(opened.locator('[data-submission-caption]')).toHaveCount(0);
     }
@@ -358,6 +358,15 @@ for (const withCaption of [true, false]) {
       await root.hover();
       await root.getByRole('button', { name: 'Reply', exact: true }).click();
       await expect(roomComposer).toContainText(edited);
+      const captionId = await content
+        .locator('[data-submission-caption]')
+        .getAttribute('data-submission-member-id');
+      await root.hover();
+      await root.getByRole('button', { name: 'Reply in Thread', exact: true }).click();
+      const title = column.locator('[data-thread-context-root-title]');
+      await expect(title).toHaveText(edited);
+      await redactEvent(HOMESERVER, writer.accessToken, roomId, captionId!);
+      await expect(title).not.toHaveText(edited);
     }
   });
 }
