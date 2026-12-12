@@ -742,7 +742,6 @@
       "addRooms": "Oda ekle",
       "directMessages": "Doğrudan mesajlar",
       "newDirectMessage": "Yeni doğrudan mesaj",
-      "showAllDirectMessages": "Tümünü göster ({{count}})",
       "agents": "Ajanlar",
       "agentActive": "Ajan etkin"
     },
@@ -2922,22 +2921,13 @@
     "forMe": "Benim için",
     "forMeHint": "Yalnızca katıldığınız, bir ajanın sizin adınıza mesaj gönderdiği veya sabitlediğiniz konular",
     "roomForMeHint": "Yalnızca katıldığınız veya bir ajanın sizin adınıza mesaj gönderdiği konular",
-    "emptyForMe": "Henüz sizin için konu yok",
     "group": "Grupla",
-    "groupHint": "Duruma göre grupla",
     "columns": "Sütunlar",
     "columnsHint": "Durum sütunlarını göster",
     "collapseColumn": "{{section}} sütununu daralt ({{count}})",
     "expandColumn": "{{section}} sütununu genişlet ({{count}})",
     "foldColumn": "Daralt",
     "showMoreInColumn": "{{count}} tane daha göster",
-    "sections": {
-      "working": "Çalışıyor",
-      "later": "Sonra",
-      "idle": "Boşta",
-      "quiet": "Sakin",
-      "resolved": "Çözülenler"
-    },
     "live": {
       "title": "Etkin ileti dizileri",
       "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",

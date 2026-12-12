@@ -758,7 +758,6 @@
       "addRooms": "Aggiungi stanze",
       "directMessages": "Messaggi diretti",
       "newDirectMessage": "Nuovo messaggio diretto",
-      "showAllDirectMessages": "Mostra tutti ({{count}})",
       "agents": "Agenti",
       "agentActive": "Agente attivo"
     },
@@ -3028,22 +3027,13 @@
     "forMe": "Per me",
     "forMeHint": "Solo i thread a cui partecipi, in cui un agente ha scritto per te o che hai fissato",
     "roomForMeHint": "Solo i thread a cui partecipi o in cui un agente ha scritto per te",
-    "emptyForMe": "Non ci sono ancora thread per te",
     "group": "Raggruppa",
-    "groupHint": "Raggruppa per stato",
     "columns": "Colonne",
     "columnsHint": "Mostra colonne di stato",
     "collapseColumn": "Comprimi {{section}} ({{count}})",
     "expandColumn": "Espandi {{section}} ({{count}})",
     "foldColumn": "Riduci",
     "showMoreInColumn": "Mostra altri {{count}}",
-    "sections": {
-      "working": "In corso",
-      "later": "Più tardi",
-      "idle": "Inattivi",
-      "quiet": "Tranquilli",
-      "resolved": "Risolti"
-    },
     "live": {
       "title": "Discussioni attive",
       "resize": "Ridimensiona le discussioni attive",

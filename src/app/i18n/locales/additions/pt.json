@@ -758,7 +758,6 @@
       "addRooms": "Adicionar salas",
       "directMessages": "Mensagens diretas",
       "newDirectMessage": "Nova mensagem direta",
-      "showAllDirectMessages": "Mostrar tudo ({{count}})",
       "agents": "Agentes",
       "agentActive": "Agente ativo"
     },
@@ -3028,22 +3027,13 @@
     "forMe": "Para mim",
     "forMeHint": "Apenas tópicos em que participa, em que um agente publicou em seu nome ou que fixou",
     "roomForMeHint": "Apenas tópicos em que participa ou em que um agente publicou em seu nome",
-    "emptyForMe": "Ainda não há tópicos para si",
     "group": "Agrupar",
-    "groupHint": "Agrupar por estado",
     "columns": "Colunas",
     "columnsHint": "Mostrar colunas de status",
     "collapseColumn": "Recolher {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Recolher",
     "showMoreInColumn": "Mostrar mais {{count}}",
-    "sections": {
-      "working": "Em curso",
-      "later": "Mais tarde",
-      "idle": "Inativos",
-      "quiet": "Calmos",
-      "resolved": "Resolvidos"
-    },
     "live": {
       "title": "Tópicos ativos",
       "resize": "Redimensionar tópicos ativos",

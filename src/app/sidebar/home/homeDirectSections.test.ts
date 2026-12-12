@@ -1,13 +1,9 @@
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import type { Room } from 'matrix-js-sdk';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import type { RoomToUnread } from '../../matrix/types/room';
+import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
 import type { HomeAgent } from './homeAgents';
-import {
-  getHiddenSectionUnread,
-  getOneToOneAgentPartnerId,
-  splitHomeDirectSections,
-} from './homeDirectSections';
+import { splitHomeDirectSections } from './homeDirectSections';
 
 const ME = '@maya:example.org';
 const LIAM = '@liam:example.org';
@@ -453,29 +449,6 @@ describe('homeDirectSections', () => {
       tie_lo: 1,
       tie_hi: 1,
       fast: 1,
-    });
-  });
-
-  it('aggregates hidden section unreads only across hiddenRoomIds', () => {
-    const unreads: RoomToUnread = new Map([
-      ['!dm-visible:example.org', { total: 9, highlight: 2 }],
-      ['!dm-6:example.org', { total: 2, highlight: 0 }],
-      ['!dm-7:example.org', { total: 3, highlight: 1 }],
-      ['!dm-dot:example.org', { total: 0, highlight: 0 }],
-    ]);
-    expect(getHiddenSectionUnread([], unreads)).toBeUndefined();
-    expect(getHiddenSectionUnread(['!dm-clean:example.org'], unreads)).toBeUndefined();
-    expect(getHiddenSectionUnread(['!dm-6:example.org'], unreads)).toEqual({
-      total: 2,
-      highlight: false,
-    });
-    expect(getHiddenSectionUnread(['!dm-6:example.org', '!dm-7:example.org'], unreads)).toEqual({
-      total: 5,
-      highlight: true,
-    });
-    expect(getHiddenSectionUnread(['!dm-dot:example.org'], unreads)).toEqual({
-      total: 0,
-      highlight: false,
     });
   });
 });

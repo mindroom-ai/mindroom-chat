@@ -742,7 +742,6 @@
       "addRooms": "Add rooms",
       "directMessages": "Direct messages",
       "newDirectMessage": "New direct message",
-      "showAllDirectMessages": "Show all ({{count}})",
       "agents": "Agents",
       "agentActive": "Agent active"
     },
@@ -2922,22 +2921,13 @@
     "forMe": "For me",
     "forMeHint": "Only threads you take part in, that an agent posted for you, or that you pinned",
     "roomForMeHint": "Only threads you take part in or that an agent posted for you",
-    "emptyForMe": "No threads for you yet",
     "group": "Group",
-    "groupHint": "Group by status",
     "columns": "Columns",
     "columnsHint": "Show status columns",
     "collapseColumn": "Collapse {{section}} ({{count}})",
     "expandColumn": "Expand {{section}} ({{count}})",
     "foldColumn": "Fold",
     "showMoreInColumn": "Show {{count}} more",
-    "sections": {
-      "working": "Working",
-      "later": "Later",
-      "idle": "Idle",
-      "quiet": "Quiet",
-      "resolved": "Resolved"
-    },
     "live": {
       "title": "Live threads",
       "resize": "Resize Live threads",

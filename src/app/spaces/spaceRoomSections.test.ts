@@ -420,6 +420,11 @@ describe('getCollapsedSectionUnread', () => {
     );
   });
 
+  it('returns undefined when no hidden room is unread', () => {
+    expect(getCollapsedSectionUnread(true, [], undefined, unreads)).toBeUndefined();
+    expect(getCollapsedSectionUnread(true, ['!read'], undefined, unreads)).toBeUndefined();
+  });
+
   it('reports unread and highlight for hidden rooms and skips the lone visible selected room', () => {
     expect(getCollapsedSectionUnread(true, ['!quiet', '!read'], undefined, unreads)).toEqual({
       highlight: false,

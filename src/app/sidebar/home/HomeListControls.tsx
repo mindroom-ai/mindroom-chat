@@ -2,11 +2,11 @@ import { useMemo, useRef } from 'react';
 import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { atom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { getCollapsedSectionUnread } from '../../navigation/spaceRoomSections';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import { ownDirectionLine } from '../../ui/directional';
 import * as searchCss from '../../ui/SearchField.css';
 import { UnreadBadge } from '../../ui/UnreadBadge';
-import { getHiddenSectionUnread } from './homeDirectSections';
 import * as css from './HomeSections.css';
 
 export const HOME_LISTS = ['rooms', 'dms', 'agents'] as const;
@@ -29,7 +29,9 @@ export function HomeListTabs({
     () =>
       atom((get) => {
         const unreads = get(navigationRoomToUnreadAtom);
-        return HOME_LISTS.map((tab) => getHiddenSectionUnread(roomIds[tab], unreads));
+        return HOME_LISTS.map((tab) =>
+          getCollapsedSectionUnread(true, roomIds[tab], undefined, unreads)
+        );
       }),
     [roomIds]
   );
@@ -50,9 +52,7 @@ export function HomeListTabs({
             role="tab"
             aria-selected={selected}
             aria-controls={`${prefix}-panel`}
-            aria-label={
-              unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : label
-            }
+            aria-label={unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : label}
             tabIndex={selected ? 0 : -1}
             className={css.HomeTab}
             onClick={() => onSelect(tab)}

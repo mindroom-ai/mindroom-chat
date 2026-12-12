@@ -24,14 +24,11 @@ import {
 } from '../../ui/nav/closedNavCategories';
 import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
 import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { buildLiveThreadDockRows, type SidebarThreadSectionId } from './threadNavCategoryUtils';
+import { buildLiveThreadDockRows } from './threadNavCategoryUtils';
 import { ThreadNavItem } from './ThreadNavItem';
 import * as css from './threadNav.css';
 
 export const THREAD_NAV_CATEGORY_ID = makeNavCategoryId('mindroom', 'threads');
-/** Preserve existing folds when switching layouts. */
-export const threadNavSectionCategoryId = (id: SidebarThreadSectionId): string =>
-  makeNavCategoryId('mindroom', 'threads', id);
 
 function HeaderToggle({
   label,
@@ -204,7 +201,7 @@ export function ThreadNavCategory({
               )}
               {grouped
                 ? sections.map(({ id, entries, total }) => {
-                    const categoryId = threadNavSectionCategoryId(id);
+                    const categoryId = makeNavCategoryId(THREAD_NAV_CATEGORY_ID, id);
                     const sectionClosed = closedCategories.has(categoryId);
                     return (
                       <section key={id} aria-label={sectionLabel(id)}>

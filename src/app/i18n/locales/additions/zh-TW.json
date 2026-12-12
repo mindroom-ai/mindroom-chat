@@ -726,7 +726,6 @@
       "addRooms": "新增房間",
       "directMessages": "私訊",
       "newDirectMessage": "新增私訊",
-      "showAllDirectMessages": "顯示全部 ({{count}})",
       "agents": "代理",
       "agentActive": "代理正在執行"
     },
@@ -2816,22 +2815,13 @@
     "forMe": "與我相關",
     "forMeHint": "只顯示你參與過、代理程式代你發過訊息或你已釘選的討論串",
     "roomForMeHint": "只顯示你參與過或代理程式代你發過訊息的討論串",
-    "emptyForMe": "目前沒有與你相關的討論串",
     "group": "分組",
-    "groupHint": "依狀態分組",
     "columns": "分欄",
     "columnsHint": "依狀態分欄顯示",
     "collapseColumn": "摺疊{{section}} ({{count}})",
     "expandColumn": "展開{{section}} ({{count}})",
     "foldColumn": "摺疊",
     "showMoreInColumn": "再顯示 {{count}} 項",
-    "sections": {
-      "working": "進行中",
-      "later": "稍後",
-      "idle": "閒置",
-      "quiet": "安靜",
-      "resolved": "已解決"
-    },
     "live": {
       "title": "活躍討論串",
       "resize": "調整活躍討論串面板大小",

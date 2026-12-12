@@ -5,11 +5,9 @@ export const MAX_SIDEBAR_THREADS = 50;
 type Compare = (left: LiveThreadWorkflowRow, right: LiveThreadWorkflowRow) => number;
 
 /** Pinned threads first, by pin rank, then the rest by `compare`. */
-const pinnedFirst = (pinnedThreadKeys: string[], compare: Compare): Compare => {
-  const pinnedRanks = new Map(
-    pinnedThreadKeys.map((threadKey, index) => [threadKey, index] as const)
-  );
-  return (left, right) => {
+const pinnedFirst =
+  (pinnedRanks: ReadonlyMap<string, number>, compare: Compare): Compare =>
+  (left, right) => {
     const leftPinnedRank = pinnedRanks.get(left.entry.key);
     const rightPinnedRank = pinnedRanks.get(right.entry.key);
 
@@ -21,10 +19,6 @@ const pinnedFirst = (pinnedThreadKeys: string[], compare: Compare): Compare => {
 
     return compare(left, right);
   };
-};
-
-/** Earlier group fold IDs still used by the sidebar's shared storage defaults. */
-export type SidebarThreadSectionId = 'working' | 'later' | 'idle' | 'quiet' | 'resolved';
 
 const byRecentActivity: Compare = (left, right) =>
   compareCrossRoomThreadEntries(left.entry, right.entry);
@@ -42,18 +36,17 @@ export function buildLiveThreadDockRows(
   pinnedThreadKeys: string[],
   limit = MAX_SIDEBAR_THREADS
 ) {
+  const pinnedRanks = new Map(pinnedThreadKeys.map((threadKey, index) => [threadKey, index]));
   const totals = { idle: 0, working: 0 };
   for (const { section } of scoped) totals[section] += 1;
   // Pins reserve space first; running work takes priority over unpinned Needs you rows.
   const capped = [...scoped]
-    .sort(pinnedFirst(pinnedThreadKeys, byWorkflowPriority))
+    .sort(pinnedFirst(pinnedRanks, byWorkflowPriority))
     .slice(0, Math.max(0, limit));
   const sections = (['idle', 'working'] as const).flatMap((id) => {
     const entries = capped.filter(({ section }) => section === id).map(({ entry }) => entry);
     return entries.length ? [{ id, entries, total: totals[id] }] : [];
   });
-  const flat = capped
-    .sort(pinnedFirst(pinnedThreadKeys, byRecentActivity))
-    .map(({ entry }) => entry);
+  const flat = capped.sort(pinnedFirst(pinnedRanks, byRecentActivity)).map(({ entry }) => entry);
   return { totals, flat, sections };
 }

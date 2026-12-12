@@ -75,9 +75,14 @@ export const PeopleInput = style([
     minInlineSize: 0,
     flexGrow: 1,
     height: '100%',
+    background: 'transparent',
     color: 'inherit',
     font: 'inherit',
     textAlign: 'start',
+    selectors: {
+      '&::placeholder': { color: 'inherit', opacity: 0.7 },
+      '&:focus-visible': { outline: `${toRem(2)} solid ${color.Primary.Main}`, outlineOffset: 0 },
+    },
   },
 ]);
 

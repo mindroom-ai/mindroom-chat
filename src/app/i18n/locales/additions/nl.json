@@ -742,7 +742,6 @@
       "addRooms": "Kamers toevoegen",
       "directMessages": "Directe berichten",
       "newDirectMessage": "Nieuw direct bericht",
-      "showAllDirectMessages": "Alles tonen ({{count}})",
       "agents": "Agenten",
       "agentActive": "Agent actief"
     },
@@ -2922,22 +2921,13 @@
     "forMe": "Voor mij",
     "forMeHint": "Alleen threads waaraan je deelneemt, waarin een agent namens jou heeft gepost of die je hebt vastgezet",
     "roomForMeHint": "Alleen threads waaraan je deelneemt of waarin een agent namens jou heeft gepost",
-    "emptyForMe": "Nog geen threads voor jou",
     "group": "Groeperen",
-    "groupHint": "Groeperen op status",
     "columns": "Kolommen",
     "columnsHint": "Statuskolommen tonen",
     "collapseColumn": "{{section}} inklappen ({{count}})",
     "expandColumn": "{{section}} uitklappen ({{count}})",
     "foldColumn": "Inklappen",
     "showMoreInColumn": "Nog {{count}} tonen",
-    "sections": {
-      "working": "Bezig",
-      "later": "Later",
-      "idle": "Inactief",
-      "quiet": "Stil",
-      "resolved": "Opgelost"
-    },
     "live": {
       "title": "Actieve threads",
       "resize": "Grootte van actieve threads aanpassen",

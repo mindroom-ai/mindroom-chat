@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getOrdinaryRooms, isOrdinaryRoom, mergeHomeSearchRoomSources } from './useHomeRooms';
+import { getOrdinaryRooms, isOrdinaryRoom } from './useHomeRooms';
 
 /** A room whose m.room.create event has the given `type`. */
 const roomOfType = (type: string) =>
@@ -49,14 +49,5 @@ describe('getOrdinaryRooms', () => {
         new Set(['!dm:example.org'])
       )
     ).toEqual(['!root:example.org', '!child:example.org']);
-  });
-
-  it('deduplicates room ids when multiple room sources are merged upstream', () => {
-    expect(
-      mergeHomeSearchRoomSources(
-        ['!root:example.org', '!sdk-only:example.org'],
-        ['!root:example.org', '!other:example.org']
-      )
-    ).toEqual(['!root:example.org', '!sdk-only:example.org', '!other:example.org']);
   });
 });

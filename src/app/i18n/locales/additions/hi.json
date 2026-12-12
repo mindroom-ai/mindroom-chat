@@ -742,7 +742,6 @@
       "addRooms": "रूम जोड़ें",
       "directMessages": "सीधे संदेश",
       "newDirectMessage": "नया सीधा संदेश",
-      "showAllDirectMessages": "सभी दिखाएँ ({{count}})",
       "agents": "एजेंट",
       "agentActive": "एजेंट सक्रिय है"
     },
@@ -2922,22 +2921,13 @@
     "forMe": "मेरे लिए",
     "forMeHint": "सिर्फ़ वे थ्रेड जिनमें आप हिस्सा लेते हैं, जिनमें किसी एजेंट ने आपकी ओर से पोस्ट किया है या जिन्हें आपने पिन किया है",
     "roomForMeHint": "सिर्फ़ वे थ्रेड जिनमें आप हिस्सा लेते हैं या जिनमें किसी एजेंट ने आपकी ओर से पोस्ट किया है",
-    "emptyForMe": "अभी आपके लिए कोई थ्रेड नहीं हैं",
     "group": "समूह",
-    "groupHint": "स्थिति के अनुसार समूह बनाएँ",
     "columns": "कॉलम",
     "columnsHint": "स्थिति कॉलम दिखाएं",
     "collapseColumn": "{{section}} समेटें ({{count}})",
     "expandColumn": "{{section}} फैलाएं ({{count}})",
     "foldColumn": "समेटें",
     "showMoreInColumn": "{{count}} और दिखाएं",
-    "sections": {
-      "working": "काम जारी",
-      "later": "बाद में",
-      "idle": "निष्क्रिय",
-      "quiet": "शांत",
-      "resolved": "सुलझे हुए"
-    },
     "live": {
       "title": "सक्रिय थ्रेड",
       "resize": "सक्रिय थ्रेड का आकार बदलें",

@@ -8,9 +8,6 @@ import { navigationRoomsAtom } from './archivedRooms';
 import { isEmojiRoom, isSpace } from '../room';
 import { mergeSearchRoomSources } from './useSpaceSearchRooms';
 
-/** Joins room ID lists in order, keeping the first occurrence of each ID. */
-export const mergeHomeSearchRoomSources = mergeSearchRoomSources;
-
 /** Whether `roomId` is a regular chat room (not a DM, space, or server emoji room). */
 export const isOrdinaryRoom = (
   client: MatrixClient,
@@ -50,6 +47,6 @@ export const useHomeSearchRooms = (): string[] => {
   const directRoomIds = useAtomValue(mDirectAtom);
   return useMemo(() => {
     const sdkRooms = client.getRooms().map((room) => room.roomId);
-    return getOrdinaryRooms(client, mergeHomeSearchRoomSources(rooms, sdkRooms), directRoomIds);
+    return getOrdinaryRooms(client, mergeSearchRoomSources(rooms, sdkRooms), directRoomIds);
   }, [client, rooms, directRoomIds]);
 };

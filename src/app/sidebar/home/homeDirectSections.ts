@@ -1,13 +1,6 @@
 import type { Room } from 'matrix-js-sdk';
 import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
-export {
-  getDirectPartnerUserId,
-  getOneToOneAgentPartnerId,
-} from '../../matrix/protocol/agentDirectRoom';
-import type { RoomToUnread } from '../../matrix/types/room';
 import { agentNameIn, type HomeAgent } from './homeAgents';
-
-export type HiddenSectionUnread = { readonly total: number; readonly highlight: boolean };
 
 export type HomeSidebarAgent = {
   userId: string;
@@ -105,22 +98,4 @@ export const splitHomeDirectSections = (
   const agents = rankedAgents.map(({ agent }) => agent);
   const agentDmRoomIds = agents.flatMap((agent) => (agent.dmRoom ? [agent.dmRoom.roomId] : []));
   return { humanDms, agents, agentDmRoomIds };
-};
-
-/** Aggregated unread count and highlight across rooms hidden behind a section's compact cap. */
-export const getHiddenSectionUnread = (
-  hiddenRoomIds: readonly string[],
-  unreads: RoomToUnread
-): HiddenSectionUnread | undefined => {
-  let hasUnread = false;
-  let total = 0;
-  let highlight = false;
-  for (const roomId of hiddenRoomIds) {
-    const unread = unreads.get(roomId);
-    if (!unread) continue;
-    hasUnread = true;
-    total += unread.total ?? 0;
-    highlight ||= unread.highlight > 0;
-  }
-  return hasUnread ? { total, highlight } : undefined;
 };

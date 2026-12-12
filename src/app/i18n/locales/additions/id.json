@@ -726,7 +726,6 @@
       "addRooms": "Tambah ruang",
       "directMessages": "Pesan langsung",
       "newDirectMessage": "Pesan langsung baru",
-      "showAllDirectMessages": "Tampilkan semua ({{count}})",
       "agents": "Agen",
       "agentActive": "Agen aktif"
     },
@@ -2816,22 +2815,13 @@
     "forMe": "Untuk saya",
     "forMeHint": "Hanya utas yang Anda ikuti, yang berisi pesan dari agen atas nama Anda, atau yang Anda sematkan",
     "roomForMeHint": "Hanya utas yang Anda ikuti atau yang berisi pesan dari agen atas nama Anda",
-    "emptyForMe": "Belum ada utas untuk Anda",
     "group": "Kelompokkan",
-    "groupHint": "Kelompokkan menurut status",
     "columns": "Kolom",
     "columnsHint": "Tampilkan kolom status",
     "collapseColumn": "Ciutkan {{section}} ({{count}})",
     "expandColumn": "Luaskan {{section}} ({{count}})",
     "foldColumn": "Lipat",
     "showMoreInColumn": "Tampilkan {{count}} lainnya",
-    "sections": {
-      "working": "Sedang berjalan",
-      "later": "Nanti",
-      "idle": "Tidak aktif",
-      "quiet": "Tenang",
-      "resolved": "Selesai"
-    },
     "live": {
       "title": "Utas aktif",
       "resize": "Ubah ukuran panel utas aktif",
