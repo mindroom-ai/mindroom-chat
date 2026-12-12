@@ -16,7 +16,6 @@ import { useNavToActivePathAtom } from '../../routes/useNavToActivePath';
 import { useRoomsUnread } from '../../matrix/state/useUnread';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { joinPathComponent } from '../../routes/pathUtils';
-import { preserveHomeRoomsScrollState } from '../../routes/roomNavigateState';
 import { SidebarContextMenu, useSidebarContextMenu } from './SidebarContextMenu';
 import type { RailButtonContextMenuProps } from './railVisibilityMenuContext';
 
@@ -86,11 +85,7 @@ export function SectionTab({
     }
     // Switching sections on a phone shows the list instead of restoring the last room.
     const lastPath = phone && !selected ? undefined : lastPaths.get(section);
-    if (lastPath && section === 'home') {
-      void navigate(joinPathComponent(lastPath), { state: preserveHomeRoomsScrollState });
-    } else {
-      void navigate(lastPath ? joinPathComponent(lastPath) : path);
-    }
+    void navigate(lastPath ? joinPathComponent(lastPath) : path);
   };
 
   return (

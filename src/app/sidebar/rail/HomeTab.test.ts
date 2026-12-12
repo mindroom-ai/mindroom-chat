@@ -212,9 +212,7 @@ describe('HomeTab', () => {
       renderer.root.findByType('button').props.onClick();
     });
 
-    expect(navigate).toHaveBeenCalledWith('/home/%23room%3Amindroom.chat?threadId=%24thread', {
-      state: { homeRoomReveal: 'preserve' },
-    });
+    expect(navigate).toHaveBeenCalledWith('/home/%23room%3Amindroom.chat?threadId=%24thread');
   });
 
   it('preserves the current route when the navigation panel handles the click', async () => {

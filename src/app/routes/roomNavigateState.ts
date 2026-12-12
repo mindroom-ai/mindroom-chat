@@ -19,7 +19,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export type HomeRoomReveal = 'default' | 'preserve' | 'reveal';
 
-/** The dock and rail restore keep scroll; a palette/search jump reveals even the same room. */
+/** The dock keeps scroll; a palette/search jump reveals even the same room. */
 export const preserveHomeRoomsScrollState = { homeRoomReveal: 'preserve' } as const;
 export const revealHomeRoomOptions = { state: { homeRoomReveal: 'reveal' } } as const;
 
