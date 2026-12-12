@@ -3,7 +3,11 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { Virtualizer, type VirtualizerOptions } from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
-import { useTimelineScrollLedgerController } from '../timeline/timelineScrollLedgerController';
+import {
+  readVirtualizerHoldOffset,
+  useTimelineScrollLedgerController,
+} from '../timeline/timelineScrollLedgerController';
+import { appendMeasuredRow, scrollGeometry } from '../timeline/test-utils/virtualizerScrollFixture';
 import {
   createThreadScrollProjector,
   firstThreadWindowEventIndex,
@@ -218,6 +222,78 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
       expect(observers.size).toBe(0);
     }
   );
+
+  it('puts row zero back at the top after a stationary drag when there is no older page', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const { element, writes, scrollTo } = scrollGeometry(() => 10_000, 600);
+    let instance: Virtualizer<HTMLDivElement, Element>;
+    let measureElement: (node: Element | null) => void;
+    let rowZeroTop: number | undefined;
+    const getScrollElement = () => element;
+    const getItemKey = (index: number) => index;
+    const estimateSize = () => 100;
+    const Harness = () => {
+      const controller = useTimelineScrollLedgerController({
+        estimateSize,
+        getItemKey,
+        getScrollElement,
+        itemCount: 100,
+        roomId: '!room:example.org',
+        threadId: '$thread',
+        canLoadOlder: false,
+      });
+      instance = controller.virtualizer;
+      measureElement = controller.measureElement;
+      const rowZero = instance.getVirtualItems().find(({ index }) => index === 0);
+      rowZeroTop = rowZero && rowZero.start - element.scrollTop;
+      return null;
+    };
+    const move = (offset: number) => {
+      element.scrollTop = offset;
+      element.dispatchEvent(new Event('scroll'));
+    };
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      act(() => {
+        renderer = create(React.createElement(Harness));
+      });
+      act(() => {
+        move(6000); // Initial write readback.
+        vi.advanceTimersByTime(150);
+      });
+      scrollTo.mockClear();
+      await act(async () => {
+        element.dispatchEvent(
+          new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 1 })
+        );
+        move(800);
+        measureElement!(appendMeasuredRow(element, 0, 25));
+        await Promise.resolve(); // The controller batches cold rows mounted during a scroll.
+        expect(readVirtualizerHoldOffset(instance!)).toBe(-75);
+        move(0);
+        vi.advanceTimersByTime(150);
+        await Promise.resolve();
+      });
+      expect(instance!.isScrolling).toBe(false);
+      expect(readVirtualizerHoldOffset(instance!)).toBe(-75);
+      expect(rowZeroTop).toBe(75);
+
+      act(() => {
+        window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse', pointerId: 1 }));
+        vi.advanceTimersByTime(150);
+      });
+      expect(readVirtualizerHoldOffset(instance!)).toBe(0);
+      expect(rowZeroTop).toBe(0);
+      expect(element.scrollTop).toBe(0);
+      expect(writes()).toEqual([]);
+    } finally {
+      act(() => renderer?.unmount());
+      element.remove();
+      vi.useRealTimers();
+    }
+  });
 
   it('keeps two screens of messages ready across dense invisible streaming edits', () => {
     const sizes = Array.from({ length: 200 }, () => [100, ...Array<number>(80).fill(0)]).flat();

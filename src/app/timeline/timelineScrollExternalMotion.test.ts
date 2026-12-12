@@ -27,6 +27,7 @@ afterEach(() => {
 const mount = (shouldDeferResizeObserve?: () => boolean) => {
   const geometry = scrollGeometry(() => 5000, 600);
   const { element, scrollTo } = geometry;
+  const onChange = vi.fn();
   const onExternalScroll = vi.fn<(offset: number, moving: boolean) => void>();
   const v = new Virtualizer<HTMLDivElement, Element>({
     count: 50,
@@ -43,6 +44,7 @@ const mount = (shouldDeferResizeObserve?: () => boolean) => {
     externalScrollKey: 'first',
     shouldDeferResizeObserve,
     onExternalScroll,
+    onChange,
   });
   dispose = v._didMount();
   v._willUpdate();
@@ -53,7 +55,7 @@ const mount = (shouldDeferResizeObserve?: () => boolean) => {
     element.scrollTop = offset;
     element.dispatchEvent(new Event('scroll'));
   };
-  return { ...geometry, v, onExternalScroll, move };
+  return { ...geometry, v, onExternalScroll, onChange, move };
 };
 
 it('samples raw movement after stationary contact and through released-contact momentum', () => {
@@ -91,6 +93,111 @@ it('samples raw movement after stationary contact and through released-contact m
   element.dispatchEvent(new Event('touchstart'));
   v._didMount()();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['touchend', 'touchcancel'])(
+  'retires sampling and the measurement hold after %s on a detached row',
+  (release) => {
+    const { element, v, move, writes } = mount();
+    const row = appendMeasuredRow(element, 10, 100);
+    row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
+    move(800);
+    v.resizeItem(0, 160);
+    expect(readVirtualizerHoldOffset(v)).toBe(60);
+    expect(writes()).toEqual([]);
+
+    row.remove();
+    vi.advanceTimersByTime(150);
+    expect(v.isScrolling).toBe(false);
+    expect(readVirtualizerHoldOffset(v)).toBe(60);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    // The original target still receives the event, but it cannot bubble to window.
+    row.dispatchEvent(new TouchEvent(release, { bubbles: true }));
+    vi.advanceTimersByTime(150);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(writes()).toEqual([860]);
+
+    move(860); // Read back the hold write before measuring another cold row.
+    v.resizeItem(1, 125);
+    expect(writes()).toEqual([860, 885]);
+  }
+);
+
+it('retires each detached touch target without ending contact until the last finger lifts', () => {
+  const { element, v, move, writes } = mount();
+  const row = appendMeasuredRow(element, 10, 100);
+  const otherRow = appendMeasuredRow(element, 11, 100);
+  const otherTouch = { identifier: 2, target: otherRow } as Touch;
+  const removeListener = vi.spyOn(row, 'removeEventListener');
+  row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
+  otherRow.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
+  move(800);
+  v.resizeItem(0, 160);
+  row.remove();
+  row.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [otherTouch] }));
+  expect(removeListener.mock.calls.map(([type]) => type)).toEqual(['touchend', 'touchcancel']);
+  vi.advanceTimersByTime(150);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(writes()).toEqual([]);
+
+  otherRow.remove();
+  otherRow.dispatchEvent(new TouchEvent('touchend', { bubbles: true }));
+  vi.advanceTimersByTime(150);
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([860]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['disconnect', 'disable sampling', 'replace', 'unmount'] as const)(
+  'clears contact listeners and pending sampling on %s',
+  (change) => {
+    const { element, v, move } = mount();
+    const row = appendMeasuredRow(element, 10, 100);
+    const removeListener = vi.spyOn(row, 'removeEventListener');
+    row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
+    move(800);
+    v.resizeItem(0, 160);
+    expect(readVirtualizerHoldOffset(v)).toBe(60);
+    vi.advanceTimersByTime(150); // No quiet timer is pending, just the contact sampler.
+    expect(vi.getTimerCount()).toBe(1);
+
+    if (change === 'disconnect') element.remove();
+    else if (change === 'disable sampling') {
+      v.setOptions({ ...v.options, activeOffsetSampling: false });
+      v._willUpdate();
+    } else if (change === 'replace') {
+      const replacement = scrollGeometry(() => 5000, 600).element;
+      v.setOptions({ ...v.options, getScrollElement: () => replacement });
+      v._willUpdate();
+    } else dispose?.();
+
+    vi.advanceTimersByTime(150);
+    expect(removeListener.mock.calls.map(([type]) => type)).toEqual(['touchend', 'touchcancel']);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  }
+);
+
+it('notifies when a stationary pointer releases a negative hold clamped at the top', () => {
+  const { element, v, move, writes, onChange } = mount();
+  element.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 1 }));
+  move(800);
+  v.resizeItem(0, 25);
+  move(0);
+  vi.advanceTimersByTime(150);
+  expect(v.isScrolling).toBe(false);
+  expect(readVirtualizerHoldOffset(v)).toBe(-75);
+  expect(writes()).toEqual([]);
+  onChange.mockClear();
+
+  window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse', pointerId: 1 }));
+  vi.advanceTimersByTime(150);
+  expect(v.isScrolling).toBe(false);
+  expect(readVirtualizerHoldOffset(v)).toBe(-75); // The list decides whether older rows can prepend.
+  expect(writes()).toEqual([]);
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
 });
 
 it.each(['idle', 'explicit scroll', 'new view'] as const)(
