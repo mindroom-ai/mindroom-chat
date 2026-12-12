@@ -247,13 +247,13 @@ export type OrderedSpaceEntry = {
 };
 
 /**
- * Ordered, cycle-safe joined space entries: walks `railSpaceIds` with each space's joined
+ * Ordered, cycle-safe joined space entries: walks `orderedSpaceIds` with each space's joined
  * descendant sub-spaces in pre-order DFS (siblings sorted A to Z), then sweeps any remaining
  * joined spaces (parentless roots first, then mutual cycles/orphans, sorted A to Z).
  */
 export const getOrderedSpaceEntries = (
   mx: MatrixClient,
-  railSpaceIds: readonly string[],
+  orderedSpaceIds: readonly string[],
   joinedRoomIds: readonly string[],
   roomToParents: RoomToParents
 ): OrderedSpaceEntry[] => {
@@ -290,7 +290,7 @@ export const getOrderedSpaceEntries = (
     );
   };
 
-  railSpaceIds.forEach(emitTree);
+  orderedSpaceIds.forEach(emitTree);
   const remaining = sortRoomIdsByName(
     mx,
     joinedSpaceIds.filter((id) => !emitted.has(id))
@@ -305,21 +305,21 @@ export const getOrderedSpaceEntries = (
 export type HomeSpaceSections = {
   /** Visible ordinary rooms outside every joined space, sorted A to Z. */
   unspacedByName: string[];
-  /** Ordered joined space sections for Home (rail order + DFS sub-spaces + remaining sweep). */
+  /** Ordered joined space sections for Home (saved order + roots + DFS sub-spaces + remaining sweep). */
   sections: SpaceRoomSection[];
 };
 
 /**
  * Splits Home's visible ordinary rooms into unspaced rooms and ordered space sections:
- * spaces follow `railSpaceIds` with each space's joined descendants immediately below in pre-order
- * DFS, then any remaining joined spaces (e.g. mutual cycles or sub-spaces whose parent was left).
+ * spaces follow `orderedSpaceIds` with each space's joined descendants immediately below in
+ * pre-order DFS, then any remaining joined spaces (e.g. mutual cycles or spaces whose parent was left).
  * Rooms listed in any Matrix descendant sub-space are omitted from ancestor spaces regardless of
- * rail pin order. Read-only spaces with 0 direct rooms are kept when they have at least one kept
+ * saved shortcut order. Read-only spaces with 0 direct rooms are kept when they have at least one kept
  * descendant section so parent containers stay collapsible in Home's nested tree.
  */
 export const getHomeSpaceSections = (
   mx: MatrixClient,
-  railSpaceIds: readonly string[],
+  orderedSpaceIds: readonly string[],
   joinedRoomIds: string[],
   visibleRoomIds: string[],
   homeRoomsByName: string[],
@@ -337,7 +337,7 @@ export const getHomeSpaceSections = (
     chatRooms
   );
 
-  const built = getOrderedSpaceEntries(mx, railSpaceIds, joinedRoomIds, roomToParents).map(
+  const built = getOrderedSpaceEntries(mx, orderedSpaceIds, joinedRoomIds, roomToParents).map(
     ({ spaceId, parentSpaceId, ancestorSpaceIds }) =>
       build(
         spaceId,

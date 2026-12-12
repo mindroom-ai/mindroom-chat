@@ -111,6 +111,45 @@ export const HeaderButton = style({
   },
 });
 
+/** A space's chevron folds without overlapping the adjacent name's touch target. */
+export const DisclosureButton = style({
+  selectors: {
+    [`${Header} &&`]: {
+      alignSelf: 'stretch',
+      justifyContent: 'center',
+      flex: 'none',
+      gap: 0,
+      width: toRem(18),
+    },
+    [`${Header} &&::after`]: {
+      insetInline: 0,
+      insetBlock: 0,
+    },
+  },
+  '@media': {
+    '(pointer: coarse)': {
+      selectors: { [`${Header} &&`]: { width: toRem(32) } },
+    },
+  },
+});
+
+/** The other half of a space heading, whose name opens the focused space. */
+export const SpaceNameButton = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: config.space.S100,
+  minWidth: 0,
+  flexGrow: 1,
+  padding: 0,
+  paddingInlineEnd: toRem(4),
+  background: 'none',
+  border: 0,
+  color: 'inherit',
+  textAlign: 'start',
+  cursor: 'pointer',
+});
+
 /**
  * Trailing action buttons (`+` and `⋮`): overlaid at the inline end on desktop so collapsed rows
  * keep full label width and right-aligned unread dots at rest; stays in flex flow on touch.

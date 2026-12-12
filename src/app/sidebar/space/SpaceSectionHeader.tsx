@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import classNames from 'classnames';
-import { Icon, IconButton, Icons, Line, type IconSrc, type RectCords } from 'folds';
+import { Icon, IconButton, Icons, Line, Text, type IconSrc, type RectCords } from 'folds';
 import { atom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -17,10 +17,11 @@ import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
 import { type RoomSortInheritOption, RoomSortMenuContent } from '../room-nav/RoomSortMenu';
 import type { RoomSortMode } from '../room-nav/roomOrder';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
-import { revealDirectionControls } from '../../ui/directional';
+import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { MenuGroup } from '../../ui/MenuEntry';
 import { useLongPress } from '../../lib/hooks/useLongPress';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
+import { useFocusSpace } from '../../navigation/useFocusSpace';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import {
   SpaceAddMenuEntries,
@@ -52,6 +53,8 @@ export type SectionHeaderButtonProps = {
   selectedRoomId: string | undefined;
   quietUnread?: boolean;
   onClick: MouseEventHandler<HTMLElement>;
+  /** Render the space name as a separate focus action, leaving just the chevron to fold. */
+  onFocusSpace?: MouseEventHandler<HTMLButtonElement>;
 };
 
 /**
@@ -68,6 +71,7 @@ export function SectionHeaderButton({
   selectedRoomId,
   quietUnread = false,
   onClick,
+  onFocusSpace,
 }: SectionHeaderButtonProps) {
   const { t } = useTranslation();
   const unreadAtom = useMemo(
@@ -85,6 +89,47 @@ export function SectionHeaderButton({
     [closed, shownRoomIds, selectedRoomId]
   );
   const unread = useAtomValue(unreadAtom);
+  const unreadLabel = unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : undefined;
+  const badge = unread && (
+    <span className={css.UnreadSlot} aria-hidden="true">
+      <UnreadBadgeCenter>
+        <span data-unread data-highlight={unread.highlight ? 'true' : undefined}>
+          {quietUnread ? (
+            <span className={unread.highlight ? css.QuietHighlightDot : css.QuietUnreadDot} />
+          ) : (
+            <UnreadBadge count={0} highlight={unread.highlight > 0} />
+          )}
+        </span>
+      </UnreadBadgeCenter>
+    </span>
+  );
+
+  if (onFocusSpace) {
+    return (
+      <>
+        <RoomNavCategoryButton
+          className={css.DisclosureButton}
+          closed={closed}
+          data-category-id={categoryId}
+          aria-label={t('featureUi.spaceNav.toggleSpaceRooms', { name: label })}
+          onClick={onClick}
+        />
+        <button
+          type="button"
+          ref={buttonRef}
+          className={classNames(css.SpaceNameButton, css.HeaderButton)}
+          aria-label={unreadLabel}
+          onClick={onFocusSpace}
+          data-space-focus
+        >
+          <Text as="span" size="L400" priority="300" truncate {...ownDirectionLine}>
+            {label}
+          </Text>
+          {badge}
+        </button>
+      </>
+    );
+  }
 
   return (
     <RoomNavCategoryButton
@@ -93,25 +138,8 @@ export function SectionHeaderButton({
       closed={closed}
       ownDirection={ownDirection}
       data-category-id={categoryId}
-      aria-label={unread ? t('featureUi.spaceNav.subspaceUnread', { name: label }) : undefined}
-      after={
-        unread && (
-          <span className={css.UnreadSlot}>
-            <UnreadBadgeCenter>
-              <span data-unread data-highlight={unread.highlight ? 'true' : undefined}>
-                {quietUnread ? (
-                  <span
-                    className={unread.highlight ? css.QuietHighlightDot : css.QuietUnreadDot}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <UnreadBadge count={0} highlight={unread.highlight} />
-                )}
-              </span>
-            </UnreadBadgeCenter>
-          </span>
-        )
-      }
+      aria-label={unreadLabel}
+      after={badge}
       onClick={onClick}
     >
       {label}
@@ -270,12 +298,16 @@ export function SpaceSectionHeader({
   const { t } = useTranslation();
   const spaceName = revealDirectionControls(useRoomName(space));
   const label = isRoot ? t('sharedUi.space.rooms') : spaceName;
+  const focusSpace = useFocusSpace();
   const permissions = useSpaceQuickPermissions(space);
   const dialogs = useSpaceQuickDialogs(space);
 
   const [menu, setMenu] = useState<OpenSectionMenu>();
   const headerRef = useRef<HTMLDivElement>(null);
   const headingButtonRef = useRef<HTMLButtonElement>(null);
+  const handleFocusSpace: MouseEventHandler<HTMLButtonElement> = (event) => {
+    if (!event.defaultPrevented && !menu) focusSpace(space.roomId);
+  };
   const closeMenu = useCallback(() => setMenu(undefined), []);
 
   const canOpenContextMenu = !isRoot || permissions.canAdd;
@@ -308,7 +340,9 @@ export function SpaceSectionHeader({
       anchor: pointerAnchor(event),
       position: 'Right',
       align: 'Start',
-      opener: headingButtonRef.current,
+      opener:
+        (event.target instanceof Element ? event.target.closest('button') : null) ??
+        headingButtonRef.current,
     });
   };
 
@@ -355,6 +389,7 @@ export function SpaceSectionHeader({
           selectedRoomId={selectedRoomId}
           quietUnread={quietUnread}
           onClick={onCategoryClick}
+          onFocusSpace={isRoot ? undefined : handleFocusSpace}
         />
         {hasActions && (
           <div className={css.SectionActions}>

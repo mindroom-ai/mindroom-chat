@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AccountDataEvent } from '../../matrix/types/accountData';
-import { commitSidebarReorder, type SidebarFolder } from '../../spaces/sidebarReorder';
-import { getShownSidebarItems } from '../../spaces/sidebarSpaces';
+import { commitSidebarReorder } from '../../spaces/sidebarReorder';
+import { getPinnedSidebarItems, type SidebarFolder } from '../../navigation/sidebarSpaces';
 
 const ALPHA = '!alpha:example.org';
 const BRAVO = '!bravo:example.org';
@@ -31,7 +31,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: [],
       savedItems: [ALPHA, BRAVO],
       item: ALPHA,
       containerItem: BRAVO,
@@ -53,7 +52,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: [],
       savedItems: [folder, BRAVO],
       item: { folder },
       containerItem: BRAVO,
@@ -74,7 +72,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: [],
       savedItems: [folder, CHARLIE],
       item: { folder, spaceId: ALPHA },
       containerItem: { folder, spaceId: BRAVO },
@@ -97,7 +94,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: [],
       savedItems: [folder, BRAVO],
       item: { folder, spaceId: ALPHA },
       containerItem: BRAVO,
@@ -115,27 +111,26 @@ describe('SpaceTabs sidebar reorder persistence', () => {
   });
 
   it('round-trips plain reorders, dragging a folder below the lowest space, and dragging the lowest space above the folder', () => {
-    const topLevelSpaces = [ALPHA, BRAVO, CHARLIE];
     const isJoinedSpace = joined(ALPHA, BRAVO, CHARLIE);
     const mx = makeMatrixClient([ALPHA, BRAVO, CHARLIE]);
 
     // Plain-space reorder: move Charlie above Alpha.
     const afterPlain = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: [ALPHA, BRAVO, CHARLIE],
       item: CHARLIE,
       containerItem: ALPHA,
       instructionType: 'reorder-above',
     });
-    expect(
-      getShownSidebarItems({ saved: afterPlain.items, topLevelSpaces, isJoinedSpace })
-    ).toEqual([CHARLIE, ALPHA, BRAVO]);
+    expect(getPinnedSidebarItems({ saved: afterPlain.items, isJoinedSpace })).toEqual([
+      CHARLIE,
+      ALPHA,
+      BRAVO,
+    ]);
 
     // Group Alpha onto Charlie into a folder, leaving Bravo as the lowest standalone space.
     const afterGroup = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: afterPlain.items,
       item: ALPHA,
       containerItem: CHARLIE,
@@ -147,59 +142,55 @@ describe('SpaceTabs sidebar reorder persistence', () => {
       ALPHA,
     ]);
     if (!folder || typeof folder === 'string') throw new Error('Expected created folder');
-    expect(
-      getShownSidebarItems({ saved: afterGroup.items, topLevelSpaces, isJoinedSpace })
-    ).toEqual([folder, BRAVO]);
+    expect(getPinnedSidebarItems({ saved: afterGroup.items, isJoinedSpace })).toEqual([folder, BRAVO]);
 
     // Drag the folder below the lowest space.
     const afterFolderBelow = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: afterGroup.items,
       item: { folder },
       containerItem: BRAVO,
       instructionType: 'reorder-below',
     });
-    expect(
-      getShownSidebarItems({ saved: afterFolderBelow.items, topLevelSpaces, isJoinedSpace })
-    ).toEqual([BRAVO, folder]);
+    expect(getPinnedSidebarItems({ saved: afterFolderBelow.items, isJoinedSpace })).toEqual([
+      BRAVO,
+      folder,
+    ]);
 
     // Move the folder back to the top, then drag the lowest space above the folder.
     const afterFolderAbove = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: afterFolderBelow.items,
       item: { folder },
       containerItem: BRAVO,
       instructionType: 'reorder-above',
     });
-    expect(
-      getShownSidebarItems({ saved: afterFolderAbove.items, topLevelSpaces, isJoinedSpace })
-    ).toEqual([folder, BRAVO]);
+    expect(getPinnedSidebarItems({ saved: afterFolderAbove.items, isJoinedSpace })).toEqual([
+      folder,
+      BRAVO,
+    ]);
 
     const afterSpaceAbove = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: afterFolderAbove.items,
       item: BRAVO,
       containerItem: { folder },
       instructionType: 'reorder-above',
     });
-    expect(
-      getShownSidebarItems({ saved: afterSpaceAbove.items, topLevelSpaces, isJoinedSpace })
-    ).toEqual([BRAVO, folder]);
+    expect(getPinnedSidebarItems({ saved: afterSpaceAbove.items, isJoinedSpace })).toEqual([
+      BRAVO,
+      folder,
+    ]);
   });
 
   it('preserves unjoined spaces in saved data when dragging a folder below the lowest joined space', () => {
     const folder: SidebarFolder = { id: 'folder-1', content: [ALPHA, BRAVO] };
     const saved = [folder, CHARLIE, DELTA];
-    const topLevelSpaces = [ALPHA, BRAVO, CHARLIE];
     const isJoinedSpace = joined(ALPHA, BRAVO, CHARLIE);
     const mx = makeMatrixClient(saved);
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: saved,
       item: { folder },
       containerItem: CHARLIE,
@@ -212,7 +203,7 @@ describe('SpaceTabs sidebar reorder persistence', () => {
       existing: true,
       sidebar: [CHARLIE, folder, DELTA],
     });
-    expect(getShownSidebarItems({ saved: result.items, topLevelSpaces, isJoinedSpace })).toEqual([
+    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual([
       CHARLIE,
       folder,
     ]);
@@ -224,7 +215,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: [ALPHA, BRAVO],
       savedItems: [ALPHA, BRAVO],
       item: ALPHA,
       containerItem: BRAVO,
@@ -237,16 +227,25 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     expect(onEmptyFolder).not.toHaveBeenCalled();
   });
 
+  it('cannot reorder an unpinned space or use it as a target', () => {
+    const savedItems = [ALPHA, BRAVO];
+    const mx = makeMatrixClient(savedItems);
+    for (const [item, containerItem] of [[CHARLIE, ALPHA], [BRAVO, CHARLIE]] as const) {
+      expect(
+        commitSidebarReorder({ mx, savedItems, item, containerItem, instructionType: 'reorder-above' })
+      ).toEqual({ items: savedItems, changed: false });
+    }
+    expect(mx.setAccountData).not.toHaveBeenCalled();
+  });
+
   it('treats dropping a sole space inside a folder onto its own folder header as make-child as a no-op', () => {
     const folder: SidebarFolder = { id: 'folder-1', content: [ALPHA] };
-    const topLevelSpaces = [ALPHA, BRAVO];
     const isJoinedSpace = joined(ALPHA, BRAVO);
     const mx = makeMatrixClient([folder, BRAVO]);
     const onEmptyFolder = vi.fn();
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: [folder, BRAVO],
       item: { folder, spaceId: ALPHA },
       containerItem: { folder },
@@ -257,7 +256,7 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     expect(result).toEqual({ items: [folder, BRAVO], changed: false });
     expect(mx.setAccountData).not.toHaveBeenCalled();
     expect(onEmptyFolder).not.toHaveBeenCalled();
-    expect(getShownSidebarItems({ saved: result.items, topLevelSpaces, isJoinedSpace })).toEqual([
+    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual([
       folder,
       BRAVO,
     ]);
@@ -265,13 +264,11 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
   it('moves the first space of a multi-child folder to the end when dropped onto its own folder header as make-child', () => {
     const folder: SidebarFolder = { id: 'folder-1', content: [ALPHA, BRAVO] };
-    const topLevelSpaces = [ALPHA, BRAVO, CHARLIE];
     const isJoinedSpace = joined(ALPHA, BRAVO, CHARLIE);
     const mx = makeMatrixClient([folder, CHARLIE]);
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: [folder, CHARLIE],
       item: { folder, spaceId: ALPHA },
       containerItem: { folder },
@@ -285,20 +282,18 @@ describe('SpaceTabs sidebar reorder persistence', () => {
       existing: true,
       sidebar: expected,
     });
-    expect(getShownSidebarItems({ saved: result.items, topLevelSpaces, isJoinedSpace })).toEqual(
+    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual(
       expected
     );
   });
 
   it('treats dragging an open folder onto its own child as a no-op', () => {
     const folder: SidebarFolder = { id: 'folder-1', content: [ALPHA, BRAVO] };
-    const topLevelSpaces = [ALPHA, BRAVO, CHARLIE];
     const isJoinedSpace = joined(ALPHA, BRAVO, CHARLIE);
     const mx = makeMatrixClient([folder, CHARLIE]);
 
     const result = commitSidebarReorder({
       mx,
-      orphanSpaces: topLevelSpaces,
       savedItems: [folder, CHARLIE],
       item: { folder },
       containerItem: { folder, spaceId: ALPHA },
@@ -307,7 +302,7 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
     expect(result).toEqual({ items: [folder, CHARLIE], changed: false });
     expect(mx.setAccountData).not.toHaveBeenCalled();
-    expect(getShownSidebarItems({ saved: result.items, topLevelSpaces, isJoinedSpace })).toEqual([
+    expect(getPinnedSidebarItems({ saved: result.items, isJoinedSpace })).toEqual([
       folder,
       CHARLIE,
     ]);
@@ -335,7 +330,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     // Move Bravo above Alpha, then immediately undo before the first save settles.
     const first = commitSidebarReorder({
       mx,
-      orphanSpaces: [ALPHA, BRAVO],
       savedItems: [ALPHA, BRAVO],
       item: BRAVO,
       containerItem: ALPHA,
@@ -343,7 +337,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     });
     const second = commitSidebarReorder({
       mx,
-      orphanSpaces: [ALPHA, BRAVO],
       savedItems: first.items,
       item: BRAVO,
       containerItem: ALPHA,
@@ -386,7 +379,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
 
     const first = commitSidebarReorder({
       mx,
-      orphanSpaces: [ALPHA, BRAVO, CHARLIE],
       savedItems: [ALPHA, BRAVO, CHARLIE],
       item: BRAVO,
       containerItem: ALPHA,
@@ -394,7 +386,6 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     });
     const second = commitSidebarReorder({
       mx,
-      orphanSpaces: [ALPHA, BRAVO, CHARLIE],
       savedItems: first.items,
       item: CHARLIE,
       containerItem: BRAVO,

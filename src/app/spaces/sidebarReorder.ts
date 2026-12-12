@@ -1,11 +1,9 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AccountDataEvent } from '../matrix/types/accountData';
+import type { SidebarFolder, SidebarItem } from '../navigation/sidebarSpaces';
 
 // Sidebar entries are space room IDs or folders of space room IDs, synced
 // across devices in the `io.mindroom.spaces` account data.
-
-import type { SidebarFolder, SidebarItem } from '../navigation/sidebarSpaces';
-export type { SidebarFolder, SidebarItem } from '../navigation/sidebarSpaces';
 
 /** What is dragged or dropped on: a top-level space, a folder, or a space inside a folder. */
 export type SidebarDragItem = string | { folder: SidebarFolder; spaceId?: string };
@@ -19,8 +17,6 @@ type SidebarAccountData = {
 
 type CommitSidebarReorderOptions = {
   mx: MatrixClient;
-  /** Joined spaces with no parent space that the sidebar lists after its saved items. */
-  orphanSpaces: string[];
   /** The order saved in account data (or optimistic pending order). */
   savedItems: SidebarItem[];
   item: SidebarDragItem;
@@ -61,15 +57,15 @@ const sameSidebarItems = (a: SidebarItem[], b: SidebarItem[]): boolean =>
     );
   });
 
-/** Adds orphan spaces the saved list does not mention yet, so indexes match what is shown. */
-const withOrphans = (items: SidebarItem[], orphanSpaces: string[]): SidebarItem[] => {
-  const known = new Set<string>();
-  items.forEach((item) => {
-    if (isFolder(item)) item.content.forEach((id) => known.add(id));
-    else known.add(item);
+const hasEntry = (items: SidebarItem[], drag: SidebarDragItem): boolean =>
+  items.some((item) => {
+    if (typeof drag === 'string') return item === drag;
+    return (
+      isFolder(item) &&
+      item.id === drag.folder.id &&
+      (drag.spaceId === undefined || item.content.includes(drag.spaceId))
+    );
   });
-  return [...items, ...orphanSpaces.filter((id) => !known.has(id))];
-};
 
 const insertRelative = <T>(list: T[], value: T, index: number, below: boolean): T[] => {
   const next = [...list];
@@ -234,17 +230,17 @@ const enqueueSidebarSave = (mx: MatrixClient, items: SidebarItem[]): Promise<unk
 
 export const commitSidebarReorder = ({
   mx,
-  orphanSpaces,
   savedItems,
   item,
   containerItem,
   instructionType,
   onEmptyFolder,
 }: CommitSidebarReorderOptions): CommitSidebarReorderResult => {
-  const base = withOrphans(savedItems, orphanSpaces);
-  const { items, emptiedFolderId } = applyReorder(base, item, containerItem, instructionType);
-
-  if (sameSidebarItems(items, base)) return { items: base, changed: false };
+  if (!hasEntry(savedItems, item) || !hasEntry(savedItems, containerItem)) {
+    return { items: savedItems, changed: false };
+  }
+  const { items, emptiedFolderId } = applyReorder(savedItems, item, containerItem, instructionType);
+  if (sameSidebarItems(items, savedItems)) return { items: savedItems, changed: false };
 
   if (emptiedFolderId) onEmptyFolder?.(emptiedFolderId);
 

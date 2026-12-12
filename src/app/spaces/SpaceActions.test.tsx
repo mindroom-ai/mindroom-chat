@@ -30,7 +30,6 @@ const mocks = vi.hoisted(() => {
     pinSpaceToSidebar: vi.fn(async () => undefined),
     unpinSpaceFromSidebar: vi.fn(async () => undefined),
     savedSidebarItems: [] as string[],
-    topLevelSpaces: ['!root:example.org'],
     creators: new Set<string>(),
     powerLevels,
     latestLeaveProps: undefined as { onLeft?: () => void; requestClose?: () => void } | undefined,
@@ -94,12 +93,11 @@ vi.mock('../navigation/useRoomSettingsState', () => ({
   useOpenRoomSettings: () => mocks.openRoomSettings,
 }));
 vi.mock('./lobby/spaceChildren', () => ({ removeSpaceChild: mocks.removeSpaceChild }));
-vi.mock('./sidebarSpaces', () => ({
+vi.mock('../navigation/sidebarSpaces', () => ({
   isSpaceInSidebar: (items: string[], id: string) => items.includes(id),
   pinSpaceToSidebar: mocks.pinSpaceToSidebar,
   unpinSpaceFromSidebar: mocks.unpinSpaceFromSidebar,
   useSavedSidebarItems: () => mocks.savedSidebarItems,
-  useTopLevelSpaceIds: () => mocks.topLevelSpaces,
 }));
 vi.mock('../ui/MenuEntry', () => ({
   MenuGroup: ({ children }: { children?: React.ReactNode }) => (
@@ -310,11 +308,7 @@ describe('SpaceActions', () => {
     expect(mocks.openRoomSettings).toHaveBeenCalledWith('!sub:example.org');
 
     clickEntry('Pin to Sidebar');
-    expect(mocks.pinSpaceToSidebar).toHaveBeenCalledWith(
-      mockClient,
-      '!sub:example.org',
-      mocks.topLevelSpaces
-    );
+    expect(mocks.pinSpaceToSidebar).toHaveBeenCalledWith(mockClient, '!sub:example.org');
 
     clickEntry('Remove from Operations');
     expect(mocks.removeSpaceChild).toHaveBeenCalledWith(
