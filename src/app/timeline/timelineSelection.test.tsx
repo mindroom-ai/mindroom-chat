@@ -181,6 +181,29 @@ it.each([false, true])(
   }
 );
 
+it.each([false, true])(
+  'keeps the native text and direction when scrolling above list-level endpoints (backwards: %s)',
+  (backwards) => {
+    const { list, tile, scrollTo } = mount();
+    act(() => scrollTo(140));
+    expect(tile('row-0')).toBeNull();
+    const boundary = list();
+    const first = boundary.children.item(1)!;
+    const last = boundary.children.item(2)!;
+    let selected = '';
+    act(() => {
+      selection().setBaseAndExtent(boundary, backwards ? 3 : 1, boundary, backwards ? 1 : 3);
+      selected = selection().toString();
+      scrollTo(0); // Fast scroll before selectionchange, inserting a disjoint window before the range.
+    });
+    expect(selected).toBe(first.textContent! + last.textContent!);
+    expect(tile('row-0')).not.toBeNull();
+    expect(selection().toString()).toBe(selected);
+    expect((backwards ? last : first).contains(selection().anchorNode)).toBe(true);
+    expect((backwards ? first : last).contains(selection().focusNode)).toBe(true);
+  }
+);
+
 it('resolves boundary endpoints and only invalidates the cached range when the pinned keys change', () => {
   const { list, tile, text, scrollTo, composer, getLedger } = mount();
   const boundary = list();

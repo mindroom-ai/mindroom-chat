@@ -21,6 +21,7 @@ export const mergeSelectionIntoRange = (
 
 type Key = VirtualItem['key'];
 type Endpoints = { anchor: Key; focus: Key };
+type ResolvedEndpoint = { key: Key; tileBoundary?: { node: Node; offset: number } };
 type CommittedList = {
   inner: HTMLDivElement;
   scroll: HTMLDivElement;
@@ -38,36 +39,55 @@ const tileKey = (list: CommittedList, node: Node | null): Key | undefined => {
 };
 
 /** Text nodes, tile elements, and DOM boundaries between tiles can all be endpoints. */
-const endpointKey = (
+const resolveEndpoint = (
   list: CommittedList,
   node: Node | null,
   offset = 0,
   atEnd = false
-): Key | undefined => {
+): ResolvedEndpoint | undefined => {
   const { inner, scroll } = list;
   if (!node || !scroll.contains(node)) return undefined;
   if (node.contains(inner)) {
-    const children = Array.from(inner.childNodes);
+    const { childNodes } = inner;
     if (node !== inner) {
       // The boundary is on a wrapper further up the scroll content.
       const branch = Array.from(node.childNodes).findIndex((child) => child.contains(inner));
-      offset = offset > branch ? children.length : 0;
+      offset = offset > branch ? childNodes.length : 0;
     }
-    const left = children.slice(0, offset).reverse();
-    const right = children.slice(offset);
-    for (const child of atEnd ? left.concat(right) : right.concat(left)) {
-      const key = tileKey(list, child);
-      if (key !== undefined) return key;
-    }
-    return undefined;
+    const findTile = (before: boolean): ResolvedEndpoint | undefined => {
+      let equivalent = node === inner;
+      for (
+        let i = before ? offset - 1 : offset;
+        i >= 0 && i < childNodes.length;
+        i += before ? -1 : 1
+      ) {
+        const child = childNodes.item(i);
+        const key = tileKey(list, child);
+        if (key !== undefined) {
+          const tileBoundary = equivalent
+            ? { node: child, offset: before ? child.childNodes.length : 0 }
+            : undefined;
+          return { key, tileBoundary };
+        }
+        // Empty sentinels can be skipped, but don't move an endpoint past a control's text.
+        equivalent &&= child.textContent === '';
+      }
+      return undefined;
+    };
+    return findTile(atEnd) ?? findTile(!atEnd);
   }
   let element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
   if (!inner.contains(element) || element?.closest('[data-slate-editor]')) return undefined;
   while (element && element.parentElement !== inner) element = element.parentElement;
-  return tileKey(list, element);
+  const key = tileKey(list, element);
+  return key === undefined ? undefined : { key };
 };
 
-const liveEndpoints = (list: CommittedList, dragAnchor: Key | undefined): Endpoints | undefined => {
+const liveEndpoints = (
+  list: CommittedList,
+  dragAnchor: Key | undefined,
+  stabilizeBoundaries = false
+): Endpoints | undefined => {
   const selection = list.inner.ownerDocument.getSelection();
   if (!selection?.rangeCount) {
     return dragAnchor === undefined ? undefined : { anchor: dragAnchor, focus: dragAnchor };
@@ -76,9 +96,29 @@ const liveEndpoints = (list: CommittedList, dragAnchor: Key | undefined): Endpoi
   const bound = selection.getRangeAt(0);
   const backwards =
     !isCollapsed && bound.endContainer === anchorNode && bound.endOffset === anchorOffset;
-  const anchor = dragAnchor ?? endpointKey(list, anchorNode, anchorOffset, backwards);
-  const focus = endpointKey(list, focusNode, focusOffset, !isCollapsed && !backwards);
+  const nativeAnchor = resolveEndpoint(list, anchorNode, anchorOffset, backwards);
+  const nativeFocus = resolveEndpoint(list, focusNode, focusOffset, !isCollapsed && !backwards);
+  const anchor = dragAnchor ?? nativeAnchor?.key;
+  const focus = nativeFocus?.key;
   if (anchor === undefined || (focus === undefined && dragAnchor === undefined)) return undefined;
+
+  // A boundary on the list itself stays before siblings inserted at its child offset.
+  // Move it inside the selected tile before React can insert rows there, without reversing it.
+  if (
+    stabilizeBoundaries &&
+    anchorNode &&
+    focusNode &&
+    nativeAnchor &&
+    nativeFocus &&
+    (nativeAnchor.tileBoundary || nativeFocus.tileBoundary)
+  ) {
+    selection.setBaseAndExtent(
+      nativeAnchor.tileBoundary?.node ?? anchorNode,
+      nativeAnchor.tileBoundary?.offset ?? anchorOffset,
+      nativeFocus.tileBoundary?.node ?? focusNode,
+      nativeFocus.tileBoundary?.offset ?? focusOffset
+    );
+  }
   return { anchor, focus: focus ?? anchor };
 };
 
@@ -159,7 +199,7 @@ export const useTimelineSelectionRange = ({
   const reported = useRef<{ pinned?: Endpoints; dragging: boolean }>({ dragging: false });
   const report = useCallback(() => {
     const list = committed.current;
-    const pinned = list && liveEndpoints(list, drag.current);
+    const pinned = list && liveEndpoints(list, drag.current, true);
     const dragging = drag.current !== undefined;
     const prev = reported.current;
     if (
@@ -204,7 +244,7 @@ export const useTimelineSelectionRange = ({
       )
         return;
       if (event.target === list.inner || !list.inner.contains(event.target)) return;
-      const clicked = endpointKey(list, event.target);
+      const clicked = resolveEndpoint(list, event.target)?.key;
       if (clicked === undefined) return;
       const extending = event.shiftKey ? liveEndpoints(list, drag.current)?.anchor : undefined;
       drag.current = extending ?? clicked;
@@ -234,8 +274,8 @@ export const useTimelineSelectionRange = ({
         shiftCaret &&
         selection?.isCollapsed &&
         selection.focusNode &&
-        endpointKey(list, selection.focusNode, selection.focusOffset) === shiftCaret.target &&
-        endpointKey(list, shiftCaret.node, shiftCaret.offset) === drag.current
+        resolveEndpoint(list, selection.focusNode, selection.focusOffset)?.key === shiftCaret.target &&
+        resolveEndpoint(list, shiftCaret.node, shiftCaret.offset)?.key === drag.current
       ) {
         selection.setBaseAndExtent(
           shiftCaret.node,
@@ -286,7 +326,7 @@ export const useTimelineSelectionRange = ({
       void revision;
       const list = committed.current;
       if (!list || list.viewKey !== viewKey) return base;
-      const pinned = resolveBounds(indexes, liveEndpoints(list, drag.current));
+      const pinned = resolveBounds(indexes, liveEndpoints(list, drag.current, true));
       return mergeSelectionIntoRange(
         base,
         range,

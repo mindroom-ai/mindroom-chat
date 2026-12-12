@@ -142,6 +142,29 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     await expect(last).toHaveCount(0);
   });
 
+  test('scrolling above a selection at list boundaries does not change native copy', async ({
+    page,
+  }) => {
+    const { rows, scroller } = await open(page, fixture);
+    await scrollEnd(scroller, true);
+    const last = target(rows, REPLIES);
+    await expect(target(rows, 1)).toHaveCount(0);
+    const selected = await last.evaluate((tile) => {
+      const list = tile.parentNode!;
+      const offset = Array.from(list.childNodes).indexOf(tile);
+      const nativeSelection = document.getSelection()!;
+      nativeSelection.setBaseAndExtent(list, offset - 1, list, offset + 1);
+      return nativeSelection.toString();
+    });
+    expect(selected.match(/SelectionMarker\d{3}/g)).toEqual([label(REPLIES - 1), label(REPLIES)]);
+
+    await scrollEnd(scroller, false);
+    await hit(target(rows, 1), before);
+    await expect(last).toHaveCount(1);
+    await expect.poll(() => selection(page)).toBe(selected);
+    expect(normalize(await copiedText(page))).toBe(normalize(selected));
+  });
+
   test('Shift-click extends a collapsed caret from an offscreen message', async ({ page }) => {
     const { rows, scroller } = await open(page, fixture);
     await scrollEnd(scroller, true);
