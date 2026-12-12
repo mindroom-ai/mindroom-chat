@@ -57,6 +57,7 @@ vi.mock('folds', async () => {
     DefaultReset: 'reset',
     color: {
       Critical: { Main: '#f00' },
+      Other: { Shadow: '#0002' },
       Primary: { Main: '#00f' },
       Success: { Main: '#0f0' },
       Background: { Container: '#fff' },
@@ -64,6 +65,7 @@ vi.mock('folds', async () => {
       SurfaceVariant: { Container: '#eee', OnContainer: '#111' },
     },
     config: {
+      fontSize: { T200: '0.8125rem' },
       opacity: { P300: 0.3, P500: 0.5 },
       fontWeight: { W400: 400 },
       radii: { Pill: '999px' },
@@ -454,9 +456,7 @@ describe('HomeAgentsSection', () => {
     }));
     renderAgents({ visibleAgents: agents, filtered: true });
     expect(
-      renderer!.root.findAll(
-        (node) => node.type === 'button' && node.props['data-home-agent-id']
-      )
+      renderer!.root.findAll((node) => node.type === 'button' && node.props['data-home-agent-id'])
     ).toHaveLength(8);
   });
 });

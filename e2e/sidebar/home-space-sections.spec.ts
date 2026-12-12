@@ -45,7 +45,12 @@ const homeSectionLabels = (page: Page) =>
     .locator(
       'button[data-category-id="home|room"], button[data-category-id="home|spaces"], button[data-space-focus]'
     )
-    .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? ''));
+    .evaluateAll((buttons) =>
+      buttons.map(
+        (button) =>
+          (button.querySelector('[data-own-direction]') ?? button).textContent?.trim() ?? ''
+      )
+    );
 
 const captureShot = async (page: Page, name: string) => {
   if (!SHOTS) return;

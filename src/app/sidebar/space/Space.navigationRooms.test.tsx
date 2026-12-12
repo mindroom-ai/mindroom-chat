@@ -494,8 +494,12 @@ describe('Space navigation', () => {
 
   const spaceNameButtons = () =>
     renderer!.root.findAll((node) => node.type === 'button' && 'data-space-focus' in node.props);
+  const spaceNameText = (button: ReactTestInstance) =>
+    textOf(
+      button.find((node) => typeof node.type === 'string' && 'data-own-direction' in node.props)
+    ).trim();
   const spaceNameButton = (label: string) =>
-    spaceNameButtons().find((node) => textOf(node).trim() === label)!;
+    spaceNameButtons().find((node) => spaceNameText(node) === label)!;
 
   const unreadDots = (node: ReactTestInstance) =>
     node.findAll((child) => typeof child.type === 'string' && 'data-unread' in child.props);
@@ -571,10 +575,7 @@ describe('Space navigation', () => {
       makeNavCategoryId(space, 'subspace', research),
     ]);
     expect(sectionButtons()[0]?.props['data-own-direction-prop']).toBe('false');
-    expect(spaceNameButtons().map((node) => textOf(node).trim())).toEqual([
-      'Design Team',
-      'Research Group',
-    ]);
+    expect(spaceNameButtons().map(spaceNameText)).toEqual(['Design Team', 'Research Group']);
     expect(
       spaceNameButtons().every((node) => node.findAllByProps({ dir: 'auto' }).length > 0)
     ).toBe(true);
@@ -963,7 +964,7 @@ describe('Space navigation', () => {
     });
 
     // Organizer is hidden, yet Research inherits Recent and showTimes from root space!
-    expect(spaceNameButtons().map((node) => textOf(node).trim())).toEqual(['Research Group']);
+    expect(spaceNameButtons().map(spaceNameText)).toEqual(['Research Group']);
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([readingList, interviews]);
     expect(
       renderer!.root.findByProps({ 'data-sortable-list': research }).props['data-reorder-disabled']

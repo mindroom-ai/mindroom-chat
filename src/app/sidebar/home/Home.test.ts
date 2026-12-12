@@ -162,6 +162,7 @@ vi.mock('folds', async () => {
       reactModule.createElement('span', { 'data-switch': String(Boolean(value)) }),
     Text: passthrough,
     config: {
+      fontSize: { T200: '0.8125rem' },
       space: { S100: '4px', S200: '8px' },
       opacity: { Disabled: 0.4, P300: 0.3, P500: 0.5 },
       radii: { Pill: '999px' },
