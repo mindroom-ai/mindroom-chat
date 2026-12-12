@@ -86,6 +86,53 @@ describe('MindRoomParticleBackground', () => {
     });
   });
 
+  it('skips the WebGL probe and canvas while reduced motion is active', () => {
+    const motion = Object.assign(new EventTarget(), { matches: true });
+    const subscribe = vi.spyOn(motion, 'addEventListener');
+    const unsubscribe = vi.spyOn(motion, 'removeEventListener');
+    vi.stubGlobal('window', {
+      matchMedia: (query: string) =>
+        query === '(prefers-reduced-motion: reduce)' ? motion : { matches: false },
+    });
+    const getContext = vi.fn(() => null);
+    stubWebGL2(getContext, new Set(['green-theme']));
+    let renderer: ReactTestRenderer;
+    act(() => {
+      renderer = create(<MindRoomParticleBackground position="fixed" selfContained />);
+    });
+
+    expect(getContext).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByType('canvas')).toHaveLength(0);
+    const background = renderer!.root.findByType('div');
+    expect(background.props.style).toMatchObject({
+      position: 'fixed',
+      inset: 0,
+      pointerEvents: 'none',
+      background: PARTICLE_THEMES.green.backgroundRadialGradient,
+    });
+
+    act(() => {
+      motion.matches = false;
+      motion.dispatchEvent(new Event('change'));
+    });
+    expect(getContext).toHaveBeenCalledTimes(1);
+    expect(renderer!.root.findByType('canvas').props['data-options']).toMatchObject({
+      interactive: true,
+    });
+
+    act(() => {
+      motion.matches = true;
+      motion.dispatchEvent(new Event('change'));
+    });
+    expect(getContext).toHaveBeenCalledTimes(1);
+    expect(renderer!.root.findAllByType('canvas')).toHaveLength(0);
+    expect(renderer!.root.findByType('div')).toBe(background);
+
+    act(() => renderer!.unmount());
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(unsubscribe.mock.calls).toEqual(subscribe.mock.calls);
+  });
+
   it('animates fewer particles when the browser reports a WebGL2 performance caveat', () => {
     const getContext = vi.fn(() => null);
     stubWebGL2(getContext);

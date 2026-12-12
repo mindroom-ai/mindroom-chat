@@ -148,7 +148,9 @@ describe('inline message images', () => {
     act(() => {
       renderer = create(<div>{parse('<img src="mxc://example/chart" alt="chart">', options)}</div>);
     });
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => {
+      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+    });
 
     expect(fetchMock).toHaveBeenCalledWith(url, {
       headers: { Authorization: 'Bearer cap-token' },
@@ -161,7 +163,9 @@ describe('inline message images', () => {
     act(() => {
       renderer!.root.findByType('button').props.onClick(event());
     });
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => {
+      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2));
+    });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const overlay = renderer!.root.findByType(ImageOverlay);

@@ -124,8 +124,8 @@ for (const [themeId, width] of [
       const editor = page.locator('[data-editable-name="RoomInput"]');
       const composer = editor.locator('xpath=../../..');
       const buttons = composer.getByRole('button');
-      // Phones show More actions, voice and Send; wider screens keep all five buttons in the row.
-      const buttonCount = width <= 480 ? 3 : 5;
+      // Phones show More actions, voice and Send; wider screens show six, including Create poll.
+      const buttonCount = width <= 480 ? 3 : 6;
       await expect(buttons).toHaveCount(buttonCount);
       const typing = page.getByText('Avery is typing...', { exact: true });
       const setTyping = async (active: boolean) => {
@@ -189,8 +189,7 @@ for (const [themeId, width] of [
       expect(await typingBar.evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(
         /(?:rgba|color\().*(?:0\.[0-9]+\))$/
       );
-      // Protect the shared material boundary across attachment, voice, format,
-      // sticker, emoji and send controls; failures include the offending styles.
+      // Check every visible composer button's shared glass styling and report offending styles.
       expect(
         await buttons.evaluateAll((nodes) =>
           nodes.flatMap((node) => {

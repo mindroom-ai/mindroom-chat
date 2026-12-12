@@ -58,6 +58,8 @@ export type CrossRoomThreadIndexEntry = {
   isInvolved: boolean;
   // For me before any sidebar pin exception.
   isForUser: boolean;
+  /** The cached root names the viewer as sender, while the SDK has no root. */
+  cachedOwnRoot?: boolean;
   summaryText: string;
   rootPreviewText: string;
   searchableText: string;

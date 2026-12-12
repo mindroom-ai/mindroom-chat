@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
+import { SyncState } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   crossRoomThreadIndexAtom,
@@ -12,11 +13,15 @@ import { HomeRecentThreads } from './HomeRecentThreads';
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
-    getUserId: () => '@robin:example.org',
-    getRoom: (roomId: string) =>
-      roomId === '!gone' ? null : { getThread: () => null, findEventById: () => undefined },
-  }),
+  useMatrixClient: (() => {
+    const mx = {
+      getUserId: () => '@robin:example.org',
+      getSyncState: () => SyncState.Syncing,
+      getRoom: (roomId: string) =>
+        roomId === '!gone' ? null : { getThread: () => null, findEventById: () => undefined },
+    };
+    return () => mx;
+  })(),
 }));
 vi.mock('../sidebar/threads/ThreadNavItem', () => ({
   useThreadEntryRow: () => ({ room: {}, relativeTime: 'now', open: vi.fn() }),

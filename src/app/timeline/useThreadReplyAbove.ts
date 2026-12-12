@@ -22,7 +22,7 @@ import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { useReaderSees } from './useReaderSees';
-import { readVirtualizerHoldOffset } from './widthReflowAnchor';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 
 type Candidate = {
   replyId: string;
@@ -178,7 +178,8 @@ export const useThreadReplyAbove = ({
       thread && byReply.size
         ? events
             .filter(
-              (event) => event.threadRootId === threadId && isVisibleThreadReplyEvent(event, eventRoom)
+              (event) =>
+                event.threadRootId === threadId && isVisibleThreadReplyEvent(event, eventRoom)
             )
             .map((event) => ({
               edit: getEditedEvent(event.getId()!, event, thread.timelineSet),

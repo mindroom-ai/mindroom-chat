@@ -294,9 +294,9 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await expect(rows).toHaveCount(0);
     await reader.tap();
     await expect(tip).toBeHidden();
-    await expect(page.getByText('Seen by', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Read by', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByText('Seen by', { exact: true })).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Read by', exact: true })).toBeHidden();
 
     await setTyping(false);
     await expect(inline).toHaveCount(0);
