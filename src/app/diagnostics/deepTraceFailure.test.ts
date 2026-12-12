@@ -665,6 +665,32 @@ describe('deep diagnostic trace storage failure', () => {
       expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
     });
 
+    it('wipes both stores on Debug Mode off after the archive connection closes', async () => {
+      const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      let archive: IDBPDatabase | undefined;
+      const openArchive = vi.fn(async (...args: Parameters<typeof openDB>) => {
+        archive = await openDB(...args);
+        return archive;
+      });
+      mocks.openDB.mockImplementation((...args: Parameters<typeof openDB>) =>
+        args[0] === trace.DEEP_TRACE_ABNORMAL_DB_NAME ? openArchive(...args) : openDB(...args)
+      );
+      storage.setItem(DEBUG_MODE_KEY, '1');
+      await trace.setDeepTraceEnabled(true);
+      expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+      expect(await live.count('events')).toBeGreaterThan(0);
+      forceCloseDatabase(unwrap(archive!) as never);
+
+      await expect(setDebugModeEnabled(false)).resolves.toBe(true);
+
+      expect(storage.getItem(DEBUG_MODE_KEY)).toBeNull();
+      expect(openArchive).toHaveBeenCalledTimes(2);
+      expect(await live.count('events')).toBe(0);
+      expect(await archive!.count('events')).toBe(0);
+      expect(await archive!.count('meta')).toBe(0);
+    });
+
     it('flushes live events during a stalled archive open and preserves the original tail', async () => {
       const { openArchive, resumeOpen } = await stallArchiveOpen();
       const activated = vi.fn();

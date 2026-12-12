@@ -1492,13 +1492,19 @@ const clearLiveStore = async (): Promise<void> => {
 };
 
 const clearAbnormalStore = async (storage: Storage | undefined): Promise<void> => {
-  const clearing = withAbnormalDatabase((db) => {
-    const abnormal = readAbnormalFlightRecorderSession(storage);
-    const tx = db.transaction(ABNORMAL_STORES, 'readwrite');
-    // Do not let a clean reload attach new events to a crash the user already cleared.
-    if (!abnormal) return replaceAbnormalTrace(tx);
-    const { sessionId: abnormalSessionId, detectedAt } = abnormal;
-    return replaceAbnormalTrace(tx, { abnormalSessionId, detectedAt, stats: EMPTY_STATS });
+  const wipe = () =>
+    withAbnormalDatabase((db) => {
+      const abnormal = readAbnormalFlightRecorderSession(storage);
+      const tx = db.transaction(ABNORMAL_STORES, 'readwrite');
+      // Do not let a clean reload attach new events to a crash the user already cleared.
+      if (!abnormal) return replaceAbnormalTrace(tx);
+      const { sessionId: abnormalSessionId, detectedAt } = abnormal;
+      return replaceAbnormalTrace(tx, { abnormalSessionId, detectedAt, stats: EMPTY_STATS });
+    });
+  const clearing = wipe().catch((error: unknown) => {
+    // withAbnormalDatabase already released the failed connection.
+    if (error instanceof DOMException && error.name === 'InvalidStateError') return wipe();
+    throw error;
   });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
