@@ -1,0 +1,160 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import {
+  createPrivateRoom,
+  createThreadFixture,
+  matrixFetch,
+  redactEvent,
+  type RoomEvent,
+} from '../helpers/matrix';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+
+const password = 'attachment-send-test-password';
+const run = Date.now().toString(36);
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'base64'
+);
+const textFile = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('Notes') });
+const imageFile = (name: string) => ({ name, mimeType: 'image/png', buffer: png });
+const editorOf = (footer: Locator) => footer.locator('[data-editable-name="RoomInput"]');
+const footerOf = (page: Page, surface: 'room' | 'thread') =>
+  page.locator(`[data-footer-of="${surface}"]`);
+const rowOf = (page: Page, eventId: string) => page.locator(`[data-message-id="${eventId}"]`);
+const copyFileLink = (row: Locator, filename: string) =>
+  row.getByRole('button', { name: `Copy link: ${filename}`, exact: true });
+const cardOf = (page: Page, rootId: string) =>
+  page.locator(`[data-compact-room-view] button[data-thread-root-id="${rootId}"]`);
+
+const setup = async (page: Page, label: string, view: 'compact' | 'classic', existing = false) => {
+  const user = await registerDisposableUser(`attach_${label}_${run}`, password);
+  const name = `Attachment sends: ${label}`;
+  const fixture = existing
+    ? await createThreadFixture(HOMESERVER, user.accessToken, {
+        name,
+        rootBody: 'Existing conversation',
+        replyBody: 'An earlier answer',
+      })
+    : { roomId: await createPrivateRoom(HOMESERVER, user.accessToken, { name }), rootId: '' };
+  await loginWithPassword(page, { homeserver: HOMESERVER, username: user.username, password });
+  await page.evaluate(
+    ({ roomId, view }) => localStorage.setItem(`roomViewMode:${roomId}`, JSON.stringify(view)),
+    { roomId: fixture.roomId, view }
+  );
+  const path = `/home/${encodeURIComponent(fixture.roomId)}`;
+  await page.goto(fixture.rootId ? `${path}?threadId=${encodeURIComponent(fixture.rootId)}` : path);
+  return { ...fixture, ...user, path };
+};
+
+const send = async (footer: Locator, caption?: string) => {
+  if (caption) await editorOf(footer).fill(caption);
+  await footer.getByRole('button', { name: 'Send message', exact: true }).click();
+};
+
+const sendFiles = async (
+  page: Page,
+  footer: Locator,
+  files: ReturnType<typeof textFile>[],
+  caption?: string
+) => {
+  await expect(editorOf(footer)).toBeVisible({ timeout: 60_000 });
+  const chooser = page.waitForEvent('filechooser');
+  const more = footer.getByRole('button', { name: 'More actions', exact: true });
+  if (await more.isVisible()) {
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+  } else {
+    await footer.getByRole('button', { name: 'Attach files', exact: true }).click();
+  }
+  await (await chooser).setFiles(files);
+  await expect(footer.getByText(files[0]!.name, { exact: true })).toBeVisible();
+  await send(footer, caption);
+};
+
+const eventByBody = async (world: { roomId: string; accessToken: string }, body: string) => {
+  let event: RoomEvent | undefined;
+  await expect.poll(async () => {
+    const { chunk } = await matrixFetch<{ chunk: RoomEvent[] }>(
+      HOMESERVER,
+      `/rooms/${encodeURIComponent(world.roomId)}/messages?dir=b&limit=30`,
+      { accessToken: world.accessToken }
+    );
+    event = chunk.find((item) => item.type === 'm.room.message' && item.content.body === body);
+    return event?.event_id;
+  }, { timeout: 25_000, message: `server has ${body}` }).toBeTruthy();
+  return event!;
+};
+
+test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+test.beforeEach(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), `No Tuwunel at ${HOMESERVER}`);
+});
+
+test('a new upload-root thread shows its caption and ordered files, then counts only the answer', async ({ page }) => {
+  const world = await setup(page, 'root', 'compact');
+  const caption = 'Review this crossing plan';
+  await sendFiles(page, footerOf(page, 'room'), [imageFile('route-map.png'), textFile('crossing.txt')], caption);
+  const root = await eventByBody(world, 'route-map.png');
+  const thread = footerOf(page, 'thread');
+  await expect(editorOf(thread)).toBeVisible();
+  const row = rowOf(page, root.event_id);
+  await expect(row.getByText(caption, { exact: true })).toBeVisible();
+  await expect(row.getByRole('img', { name: 'route-map.png' })).toBeVisible();
+  await expect(row.getByRole('button', { name: /Copy link: /i })).toHaveCount(2);
+  expect(await row.getByRole('button', { name: /Copy link: /i }).evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute('aria-label')?.split(': ')[1])
+  )).toEqual(['route-map.png', 'crossing.txt']);
+  const card = cardOf(page, root.event_id);
+  await expect(card.getByText(caption, { exact: true })).toBeVisible();
+  await expect(card.getByTitle(/\d+ msgs?/i)).toHaveCount(0);
+
+  await send(thread, 'The crossing is approved');
+  const answer = await eventByBody(world, 'The crossing is approved');
+  expect(answer.content['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: root.event_id });
+  await expect(rowOf(page, answer.event_id)).toContainText('The crossing is approved');
+  await expect(card.getByTitle('1 msg')).toBeVisible();
+});
+
+test('media-only sends are one reply in an existing thread, with the member deep link still available', async ({ page }) => {
+  const world = await setup(page, 'existing', 'compact', true);
+  await sendFiles(page, footerOf(page, 'thread'), [imageFile('north.png'), imageFile('south.png')]);
+  const first = await eventByBody(world, 'north.png');
+  const second = await eventByBody(world, 'south.png');
+  const row = rowOf(page, first.event_id);
+  await expect(row.getByRole('img', { name: 'north.png' })).toBeVisible();
+  await expect(row.getByRole('img', { name: 'south.png' })).toBeVisible();
+  await expect(rowOf(page, second.event_id)).toHaveCount(0);
+  await expect(cardOf(page, world.rootId).getByTitle('2 msgs')).toBeVisible();
+
+  await page.goto(`${world.path}/${encodeURIComponent(second.event_id)}?threadId=${encodeURIComponent(world.rootId)}`);
+  await expect(rowOf(page, second.event_id).getByRole('img', { name: 'south.png' })).toBeVisible({ timeout: 30_000 });
+});
+
+test('Classic keeps grouped caption editing and falls back to separate rows after a file is redacted', async ({ page }) => {
+  const world = await setup(page, 'classic', 'classic');
+  const footer = footerOf(page, 'room');
+  await sendFiles(page, footer, [textFile('agenda.txt'), textFile('appendix.txt')], 'Meeting packet');
+  const first = await eventByBody(world, 'agenda.txt');
+  const second = await eventByBody(world, 'appendix.txt');
+  const caption = await eventByBody(world, 'Meeting packet');
+  const row = rowOf(page, first.event_id);
+  await expect(row.getByText('Meeting packet', { exact: true })).toBeVisible();
+  await expect(copyFileLink(row, 'appendix.txt')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Download agenda.txt', exact: true })).toBeVisible();
+
+  await editorOf(footer).press('ArrowUp');
+  const editor = row.locator('[contenteditable="true"]');
+  await expect(editor).toHaveText('Meeting packet');
+  await editor.fill('Updated meeting packet');
+  await row.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(row.getByText('Updated meeting packet', { exact: true })).toBeVisible();
+
+  await redactEvent(HOMESERVER, world.accessToken, world.roomId, second.event_id, 'Removed appendix');
+  await expect(rowOf(page, caption.event_id)).toContainText('Updated meeting packet');
+  await expect(row.getByText('agenda.txt', { exact: true })).toBeVisible();
+  await expect(row.getByText('Updated meeting packet', { exact: true })).toHaveCount(0);
+});
