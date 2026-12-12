@@ -344,6 +344,7 @@ export type DesktopAccessBridge = {
     request: DesktopAccessUpdateLimitsRequest,
     accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  /** Disconnects this controller and superseded devices of the same agent in its requester scope. */
   removeController: (
     controllerKey: string,
     accountKey: string

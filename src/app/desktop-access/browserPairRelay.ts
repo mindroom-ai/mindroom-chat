@@ -54,15 +54,14 @@ const macDevicesOf = (mx: MatrixClient): MacDeviceEntry[] =>
 
 /**
  * In the Mac app: lists this device first among the account's Macs and drops the entries of
- * devices that are gone. The label defaults to the session's name.
+ * devices that are gone. Account data isn't encrypted; use only the Matrix session name.
  */
 export const registerThisMacDevice = async (
   mx: MatrixClient,
-  label?: string,
   now: () => number = Date.now
 ): Promise<void> => {
   const { deviceId, devices: known, name } = await thisDevice(mx);
-  const entry = { device_id: deviceId, label: label ?? (name || 'Mac'), updated_at: now() };
+  const entry = { device_id: deviceId, label: name || 'Mac', updated_at: now() };
   const listed = macDevicesOf(mx);
   const others = listed.filter((d) => d.device_id !== deviceId && known.has(d.device_id));
   const [first] = listed;

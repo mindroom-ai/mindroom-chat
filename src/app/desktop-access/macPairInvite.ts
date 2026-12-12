@@ -3,7 +3,6 @@ import { useSetAtom, type createStore } from 'jotai';
 import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { UiaRunner } from '../account/watch/connectWatch';
-import { desktopComputerLabel } from '../lib/desktopAccessStatus';
 import type { DesktopAccessMode, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge, isDesktopAccessAvailable } from '../lib/nativeShell';
@@ -26,7 +25,6 @@ import {
   pairHelperWithController,
   requireDesktopAccountKey,
   requireOwnAccount,
-  useDesktopAccessSnapshot,
   type DesktopAccessLimits,
 } from './desktopAccessController';
 import {
@@ -195,15 +193,10 @@ export function DesktopMacRelayFeature(): null {
   const mx = useMatrixClient();
   const setInvite = useSetAtom(incomingPairInviteAtom);
   const accountKey = activeDesktopAccountKey(mx);
-  const { deviceSnapshot, loading } = useDesktopAccessSnapshot({
-    accountKey,
-    enabled: !!accountKey,
-  });
-  const label = desktopComputerLabel(deviceSnapshot)?.slice(0, 256);
   useEffect(() => {
-    if (isDesktopAccessAvailable() && accountKey && !loading)
-      void registerThisMacDevice(mx, label).catch(() => undefined);
-  }, [mx, accountKey, loading, label]);
+    if (isDesktopAccessAvailable() && accountKey)
+      void registerThisMacDevice(mx).catch(() => undefined);
+  }, [mx, accountKey]);
   useEffect(() => {
     const userId = mx.getUserId();
     if (!isDesktopAccessAvailable() || !userId) return undefined;

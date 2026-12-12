@@ -61,6 +61,7 @@ type DeviceSpec = {
   curveKey: string;
   ed25519: string;
   signedByOwner: boolean;
+  displayName?: string;
 };
 
 const USER_ID = '@alice:example.org';
@@ -143,6 +144,7 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
             map.set(d.deviceId, {
               getIdentityKey: () => d.curveKey,
               getFingerprint: () => d.ed25519,
+              displayName: d.displayName,
             });
           }
           result.set(uid, map);
@@ -383,7 +385,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('registerThisMacDevice and useRegisteredMacDevices', () => {
   it('merges mac_devices account data, prunes stale devices, and excludes the current device', async () => {
-    const net = createRelayNetwork([MAC_DEVICE, BROWSER_DEVICE]);
+    const device = { ...MAC_DEVICE, displayName: 'Example Mac' };
+    const net = createRelayNetwork([device, BROWSER_DEVICE]);
     net.accountData.set(DESKTOP_MAC_DEVICES_ACCOUNT_DATA, {
       v: 1,
       devices: [
@@ -394,7 +397,7 @@ describe('registerThisMacDevice and useRegisteredMacDevices', () => {
     const mac = net.makeNode(MAC_DEVICE);
     const browser = net.makeNode(BROWSER_DEVICE);
 
-    await registerThisMacDevice(mac.mx, 'Example Mac', () => 1_700_000_000_000);
+    await registerThisMacDevice(mac.mx, () => 1_700_000_000_000);
 
     expect(mac.setAccountDataMock).toHaveBeenCalledWith(DESKTOP_MAC_DEVICES_ACCOUNT_DATA, {
       v: 1,
@@ -414,6 +417,38 @@ describe('registerThisMacDevice and useRegisteredMacDevices', () => {
 });
 
 describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () => {
+  it('registers an unpaired Mac using only its Matrix session name, not private system metadata', async () => {
+    const { desktopAccess, snapshot } = installMacBridge(undefined, undefined, {
+      computer_name: 'Private Computer Name',
+      hostname: 'private-hostname.local',
+      platform: 'darwin',
+    });
+    vi.mocked(desktopAccess.status).mockResolvedValue({
+      ok: true,
+      value: { ...snapshot, accounts: {} },
+    });
+    const device = { ...MAC_DEVICE, displayName: 'Matrix Session Name' };
+    const mac = createRelayNetwork([device]).makeNode(device);
+    renderMacRelay(mac.mx, createStore());
+
+    await waitFor(() =>
+      expect(mac.setAccountDataMock).toHaveBeenCalledExactlyOnceWith(
+        DESKTOP_MAC_DEVICES_ACCOUNT_DATA,
+        {
+          v: 1,
+          devices: [
+            {
+              device_id: device.deviceId,
+              label: 'Matrix Session Name',
+              updated_at: expect.any(Number),
+            },
+          ],
+        }
+      )
+    );
+    expect(desktopAccess.pair).not.toHaveBeenCalled();
+  });
+
   it('rejects unencrypted, other-user, unsigned, tampered-SAS, and foreign-homeserver pair_invite.v1 events', async () => {
     const { showMainWindow } = installMacBridge();
     const net = createRelayNetwork([MAC_DEVICE, BROWSER_DEVICE, UNSIGNED_BROWSER]);

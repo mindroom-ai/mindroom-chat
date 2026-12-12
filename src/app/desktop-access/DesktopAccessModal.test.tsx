@@ -2526,7 +2526,7 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(region.queryByRole('alert')).toBeNull();
   });
 
-  it.each(['Cancel', 'Save'])('returns focus to Rename after %s', async (action) => {
+  it.each(['Cancel', 'Save', 'Escape'])('returns focus to Rename after %s', async (action) => {
     makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
     mocks.listAgentPairedComputers
       .mockResolvedValueOnce(roster(local, travel))
@@ -2537,7 +2537,20 @@ describe('paired computers in the Desktop Access modal', () => {
     fireEvent.click(rename());
     const input = region.getByRole('textbox', { name: 'Computer name' });
     expect(document.activeElement).toBe(input);
-    await act(async () => fireEvent.click(region.getByRole('button', { name: action })));
+    if (action === 'Escape') {
+      const bubbledEscape = vi.fn();
+      document.addEventListener('keydown', bubbledEscape, { once: true });
+      try {
+        expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false);
+        expect(bubbledEscape).not.toHaveBeenCalled();
+      } finally {
+        document.removeEventListener('keydown', bubbledEscape);
+      }
+      expect(region.queryByRole('textbox')).toBeNull();
+      expect(mocks.renameAgentComputerPairing).not.toHaveBeenCalled();
+    } else {
+      await act(async () => fireEvent.click(region.getByRole('button', { name: action })));
+    }
     expect(document.activeElement).toBe(rename());
   });
 

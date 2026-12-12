@@ -165,6 +165,12 @@ export function PairedComputersSection({
                       aria-describedby={
                         editedLabel === undefined ? `${nameId} ${validationId}` : nameId
                       }
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Escape') return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeEditor(ref);
+                      }}
                       onChange={(event) => setEdit({ ref, value: event.target.value })}
                     />
                     {editedLabel === undefined && (

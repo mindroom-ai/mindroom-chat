@@ -1729,15 +1729,111 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
   );
 
-  const pairAgent = async (access: ReturnType<typeof createDesktopAccess>, deviceId = 'AGENT1') => {
+  const pairAgent = async (
+    access: ReturnType<typeof createDesktopAccess>,
+    deviceId = 'AGENT1',
+    userId = pairReq.controller.userId
+  ) => {
     access.noteGesture();
     const result = await access.pair(
-      { ...pairReq, controller: { ...pairReq.controller, deviceId } },
+      { ...pairReq, controller: { ...pairReq.controller, deviceId, userId } },
       testAccountKey
     );
     if (!result.ok) throw new Error(result.message ?? result.code);
     return result.value.controllerKey;
   };
+
+  it.each(['full', 'restricted'] as const)(
+    'retires a rotated controller and its consent only after confirmed %s setup',
+    async (mode) => {
+      // A remote Forget does not remove the helper's local controller or its saved consent.
+      const h = await grantFullAccess();
+      const { access, fake, userDataDir, storagePath, controllerKey: oldKey } = h;
+      const saved = () => loadConsent(userDataDir).accounts[testAccountKey]?.controllers;
+      const scope = () =>
+        fake.currentStatus().config.controllers.map((entry) => entry.controller_key);
+      expect(saved()?.[oldKey]?.mode).toBe('full');
+      const before = fake.currentStatus();
+      const old = before.config.controllers.find((entry) => entry.controller_key === oldKey)!;
+      const otherRequester = {
+        ...old,
+        controller_key: 'other-requester',
+        device_id: 'OTHER_REQUESTER',
+        pairing_id: 'pair-other-requester',
+        allowed_requester_ids: [...old.allowed_requester_ids, '@other:example.test'],
+      };
+      fake.pushStatus({ config: { ...before.config, controllers: [old, otherRequester] } });
+
+      const abandoned = await pairAgent(access, 'ABANDONED');
+      expect(scope()).toContain(oldKey);
+      expect(saved()?.[oldKey]?.mode).toBe('full');
+      expect(await access.abortSetup(abandoned, testAccountKey)).toMatchObject({ ok: true });
+      expect(scope()).toEqual([oldKey, otherRequester.controller_key]);
+      expect(saved()?.[oldKey]?.mode).toBe('full');
+
+      const rotated = await pairAgent(access, 'ROTATED');
+      expect(scope()).toContain(oldKey);
+      const config = {
+        controllerKey: rotated,
+        mode,
+        ...(mode === 'restricted' && {
+          allowedAppIds: ['com.apple.Safari'],
+          shellEnabled: false,
+        }),
+      };
+      expect(await access.finishSetup(config, testAccountKey)).toMatchObject({ ok: true });
+      expect(scope()).toEqual([otherRequester.controller_key, rotated]);
+      expect(Object.keys(saved() ?? {})).toEqual(mode === 'full' ? [rotated] : []);
+      if (mode === 'restricted') {
+        // The obsolete Full Access consent must not keep the shared capabilities enabled.
+        expect(fake.currentStatus().config).toMatchObject({
+          allowed_app_ids: ['com.apple.Safari'],
+          shell_enabled: false,
+        });
+      }
+      expect(fake.currentStatus().authority.controllers[oldKey]).toBeUndefined();
+      expect(fake.currentStatus().shell.controllers[oldKey]).toBeUndefined();
+
+      access.noteGesture();
+      expect(await access.removeController(rotated, testAccountKey)).toMatchObject({ ok: true });
+      expect(scope()).toEqual([otherRequester.controller_key]);
+      expect(saved()).toBeUndefined();
+      await h.goOffline();
+      writeSavedAccountConfig(storagePath, testAccountKey);
+      fake.pushStatus({ bridge: { state: 'stopped', active_action: null, last_error: null } });
+      fake.calls.length = 0;
+      const restarted = h.makeAccess();
+      await restarted.start();
+      expect(fake.calls.map(({ action }) => action)).toContain('start');
+      expect(fake.calls.filter(({ action }) => action.startsWith('grant_'))).toEqual([]);
+      expect(scope()).toEqual([otherRequester.controller_key]);
+      await restarted.stop();
+    }
+  );
+
+  it('removes previously installed duplicate controllers with one Disconnect gesture', async () => {
+    const { access, fake, userDataDir, controllerKey } = await grantFullAccess();
+    const status = fake.currentStatus();
+    const original = status.config.controllers.find(
+      (entry) => entry.controller_key === controllerKey
+    )!;
+    const duplicate = {
+      ...original,
+      controller_key: 'duplicate',
+      device_id: 'ALREADY_ROTATED',
+      pairing_id: 'pair-duplicate',
+    };
+    fake.pushStatus({ config: { ...status.config, controllers: [original, duplicate] } });
+    seedFullConsent(userDataDir, fake.currentStatus(), duplicate.controller_key, 'General');
+
+    access.noteGesture();
+    expect(await access.removeController(controllerKey, testAccountKey)).toMatchObject({
+      ok: true,
+    });
+    expect(fake.currentStatus().config.controllers).toEqual([]);
+    expect(loadConsent(userDataDir).accounts).toEqual({});
+    await access.stop();
+  });
 
   it.each(['fresh setup', 'Disconnect'] as const)(
     'unblocks an expired pairing abandoned by its renderer via %s',
@@ -1778,11 +1874,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         userDataDir,
         onStatusChange,
       } = await grantFullAccess();
-      const controllerKey = await pairAgent(access, 'SECOND');
+      const controllerKey = await pairAgent(access, 'SECOND', '@different-agent:example.test');
       const finish = () => access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey);
       if (scenario === 'existing') {
         expect((await finish()).ok).toBe(true);
-        await pairAgent(access, 'SECOND');
+        await pairAgent(access, 'SECOND', '@different-agent:example.test');
       }
       const request = vi.mocked(fake.client.request);
       const original = request.getMockImplementation()!;
