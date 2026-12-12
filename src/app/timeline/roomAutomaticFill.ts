@@ -43,14 +43,12 @@ export const createRoomAutomaticFill = ({
       if (!initialGeometryReady && onInitialGeometryReady) {
         if (initialSettleCount < 2 && settleInitialGeometry?.()) {
           initialSettleCount += 1;
-          previousGeometry = undefined;
-          // A scroll by itself may not produce another ResizeObserver notification.
-          queue();
-          return;
+        } else {
+          initialGeometryReady = true;
+          onInitialGeometryReady();
         }
-        initialGeometryReady = true;
-        onInitialGeometryReady();
         previousGeometry = undefined;
+        // A scroll by itself may not produce another ResizeObserver notification.
         queue();
         return;
       }
@@ -71,17 +69,6 @@ export const createRoomAutomaticFill = ({
   };
   return {
     isActive: () => active,
-    reset: () => {
-      active = true;
-      queued = false;
-      paused = false;
-      generation += 1;
-      retry = undefined;
-      previousGeometry = undefined;
-      attemptedGeometry = undefined;
-      initialGeometryReady = false;
-      initialSettleCount = 0;
-    },
     start: () => {
       retry ??= () => false;
       queue();

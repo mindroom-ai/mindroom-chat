@@ -22,7 +22,7 @@ describe('classic automatic fill lifecycle', () => {
       check();
     };
     owner.start();
-    return { owner, tick, settleInitialGeometry, reveal };
+    return { tick, settleInitialGeometry, reveal };
   };
 
   it('schedules fresh checks after adjusting scroll alone, and reveals after both', () => {
@@ -55,24 +55,15 @@ describe('classic automatic fill lifecycle', () => {
     expect(reveal).toHaveBeenCalledTimes(1);
   });
 
-  it('reveals after at most two adjustments and gives a reset opening its own budget', () => {
-    const { owner, tick, settleInitialGeometry, reveal } = initialFill(() => true);
-    const settleTwice = () => {
-      for (let i = 0; i < 4; i += 1) tick();
-      expect(settleInitialGeometry).toHaveBeenCalledTimes(2);
-      expect(reveal).not.toHaveBeenCalled();
-      tick();
-      tick();
-      expect(settleInitialGeometry).toHaveBeenCalledTimes(2);
-      expect(reveal).toHaveBeenCalledTimes(1);
-    };
-    settleTwice();
-    owner.reset();
-    settleInitialGeometry.mockClear();
-    reveal.mockClear();
-    owner.start();
-    tick(); // A check queued before reset cannot consume the new opening's budget.
-    settleTwice();
+  it('reveals after at most two adjustments', () => {
+    const { tick, settleInitialGeometry, reveal } = initialFill(() => true);
+    for (let i = 0; i < 4; i += 1) tick();
+    expect(settleInitialGeometry).toHaveBeenCalledTimes(2);
+    expect(reveal).not.toHaveBeenCalled();
+    tick();
+    tick();
+    expect(settleInitialGeometry).toHaveBeenCalledTimes(2);
+    expect(reveal).toHaveBeenCalledTimes(1);
   });
 
   it('reveals the measured initial window while background history is still pending', () => {

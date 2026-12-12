@@ -719,13 +719,9 @@ export function RoomRowsTimeline({
       !timelineAtLiveEnd ||
       eventId ||
       threadReturnPlace ||
-      latestAtTop ||
       isSameRoomViewSwitch ||
       state.focusItem?.scrollTo ||
-      readerScrolledRef.current.value ||
-      !state.unreadInfo?.scrollTo ||
-      !state.unreadInfo.inLiveTimeline ||
-      unreadAnchorRowIndex === undefined
+      readerScrolledRef.current.value
     )
       return false;
     const root = getScrollElement();
