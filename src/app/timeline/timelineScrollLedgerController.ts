@@ -496,6 +496,33 @@ export const useTimelineScrollLedgerController = ({
     };
   });
   useLayoutEffect(() => {
+    if (!staleKeys?.size) return;
+    const core = virtualizer as unknown as {
+      _measureElement: (row: Element, index: number) => void;
+      _resizeBatch: { sync: boolean; notify?: boolean } | null;
+    };
+    // A surviving row may neither reattach its ref nor report a resize. Use core's
+    // measurement path (including measureRow and scroll compensation), without the
+    // public ref's isScrolling guard or a flushSync notification from this effect.
+    const previousBatch = core._resizeBatch;
+    const batch = { sync: false, notify: false };
+    core._resizeBatch = previousBatch ?? batch;
+    try {
+      for (const key of staleKeys) {
+        if (virtualizer.itemSizeCache.has(key)) continue; // A newly attached ref measured it.
+        const row = virtualizer.elementsCache.get(key);
+        if (!row?.isConnected) continue;
+        const index = virtualizer.indexFromElement(row);
+        if (index >= 0 && index < virtualizer.options.count && getItemKey(index) === key)
+          core._measureElement(row, index);
+      }
+    } finally {
+      core._resizeBatch = previousBatch;
+    }
+    // Re-render the corrected positions before paint; core checks holds and clamps on update.
+    if (batch.notify) requestCommit();
+  }, [getItemKey, requestCommit, staleKeys, virtualizer]);
+  useLayoutEffect(() => {
     if (survivorAnchorKeyRef.current === undefined) return undefined;
     // First paint and its ResizeObserver cascade can still measure prepended rows.
     let frame = requestAnimationFrame(() => {

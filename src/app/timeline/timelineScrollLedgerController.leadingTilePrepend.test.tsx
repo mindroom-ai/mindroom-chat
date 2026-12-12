@@ -56,11 +56,29 @@ class NoopObserver {
 const setHeight = (node: HTMLElement | null, value: number) => {
   if (node) Object.defineProperty(node, 'offsetHeight', { value, configurable: true });
 };
+// Model a DOM height that can change on commit without reattaching the measurement ref.
+const useTileMeasurement = (
+  measureElement: (node: Element | null) => void,
+  onAttach?: (node: Element) => void
+) =>
+  useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node) {
+        Object.defineProperty(node, 'offsetHeight', {
+          get: () => Number(node.dataset.height),
+          configurable: true,
+        });
+        onAttach?.(node);
+      }
+      measureElement(node);
+    },
+    [measureElement, onAttach]
+  );
 const renderTiles = (
   items: ReturnType<
     ReturnType<typeof useTimelineScrollLedgerController>['virtualizer']['getVirtualItems']
   >,
-  measureElement: (node: Element | null) => void,
+  measureElement: (node: HTMLDivElement | null) => void,
   heightFor: (key: string) => number
 ) =>
   items.map((item) => (
@@ -68,10 +86,8 @@ const renderTiles = (
       key={String(item.key)}
       data-index={item.index}
       data-key={String(item.key)}
-      ref={(node) => {
-        setHeight(node, heightFor(String(item.key)));
-        measureElement(node);
-      }}
+      data-height={heightFor(String(item.key))}
+      ref={measureElement}
       style={{ position: 'absolute', top: item.start }}
     >
       {String(item.key)}
@@ -147,10 +163,17 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   }) => {
     const leadingKey = thread ? THREAD_LOAD_OLDER_KEY : ROOM_INTRO_KEY;
     const leadingHeight = thread ? THREAD_LOAD_OLDER_PX : EXPAND_ALL_LINE_ESTIMATE_PX;
+    const onAttach = vi.fn<(node: Element) => void>();
+    const onResizeReport = vi.fn();
     const resizeReports = new Map<Element, ResizeObserverCallback>();
     class Observer extends NoopObserver {
-      constructor(private report: ResizeObserverCallback) {
+      private report: ResizeObserverCallback;
+      constructor(report: ResizeObserverCallback) {
         super();
+        this.report = (entries, observer) => {
+          onResizeReport();
+          report(entries, observer);
+        };
       }
       override observe(...[target]: [] | [Element]) {
         if (target) resizeReports.set(target, this.report);
@@ -207,6 +230,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       });
       virtualizer = controller.virtualizer;
       totalHeight = virtualizer.getTotalSize();
+      const measureTile = useTileMeasurement(controller.measureElement, onAttach);
 
       return (
         <>
@@ -221,11 +245,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
             ref={controller.virtualInnerRef}
             style={{ position: 'relative', height: totalHeight }}
           >
-            {renderTiles(
-              controller.virtualizer.getVirtualItems(),
-              controller.measureElement,
-              tileHeight
-            )}
+            {renderTiles(virtualizer.getVirtualItems(), measureTile, tileHeight)}
           </div>
         </>
       );
@@ -287,8 +307,12 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     return {
       scrollElement,
       flushKeys,
+      getTile,
       getTileY,
+      onAttach,
+      onResizeReport,
       reportTile,
+      isScrolling: () => virtualizer.isScrolling,
       readCachedSize: (key: string) => virtualizer.itemSizeCache.get(key),
       getTileHeight: (key: string) => getTile(key).offsetHeight,
     };
@@ -354,8 +378,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
               : key === '$question'
                 ? 230
                 : ROW_HEIGHT,
-        estimateHeightFor: (key, height) =>
-          key === '$answer' && height > ROW_HEIGHT ? ROW_HEIGHT + 68 : height,
+        estimateHeightFor: (key, height) => (key === '$answer' ? ROW_HEIGHT : height),
       });
       const before = view.getTileY('$reader');
       if (timing === 'delayed') {
@@ -367,6 +390,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       expect(view.readCachedSize('$answer')).toBe(ROW_HEIGHT);
       answerHeight += 68;
       const expectStill = () => {
+        expect(view.readCachedSize('$answer')).toBe(answerHeight);
         expect(view.getTileY('$reader')).toBe(before);
         expect(view.getTileY('$answer') + view.getTileHeight('$answer')).toBe(before);
       };
@@ -380,13 +404,82 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       // A late ResizeObserver correction must move the top of the answer, not its body or reader.
       answerHeight += 2;
       await view.reportTile('$answer', answerHeight);
-      expect(view.readCachedSize('$answer')).toBe(answerHeight);
       expectStill();
       vi.advanceTimersToNextFrame();
       vi.advanceTimersToNextFrame();
       expectStill();
     }
   );
+
+  it('keeps an already-headered answer with reactions measured through an automatic fold', async () => {
+    const initialKeys = [
+      '$thread-root',
+      '$progress-1',
+      '$progress-2',
+      '$answer',
+      '$reader',
+      ...rangeKeys('$tail-', 20),
+    ];
+    const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+    // The gap between messages already gave this answer a header; its reactions exceed the estimate.
+    const answerHeight = ROW_HEIGHT + 54;
+    const view = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 140,
+      thread: true,
+      heightFor: (key) => (key === '$answer' ? answerHeight : ROW_HEIGHT),
+      estimateHeightFor: (key, height) => (key === '$answer' ? ROW_HEIGHT : height),
+    });
+    const answer = view.getTile('$answer');
+    const before = view.getTileY('$reader');
+    expect(view.readCachedSize('$answer')).toBe(answerHeight);
+    view.onAttach.mockClear();
+    view.scrollElement.dispatchEvent(new Event('scroll'));
+    expect(view.isScrolling()).toBe(true);
+    const expectStill = () => {
+      expect(view.getTile('$answer')).toBe(answer);
+      expect(view.onAttach).not.toHaveBeenCalledWith(answer);
+      expect(view.onResizeReport).not.toHaveBeenCalled();
+      expect(view.getTileHeight('$answer')).toBe(answerHeight);
+      expect(view.readCachedSize('$answer')).toBe(answerHeight);
+      expect(view.getTileY('$answer') + answerHeight).toBe(view.getTileY('$reader'));
+      expect(view.getTileY('$reader')).toBe(before);
+    };
+    await view.flushKeys(prepended, {
+      close: ['$progress-1'],
+      fold: ['$progress-2'],
+      onCommit: expectStill,
+    });
+    expectStill();
+  });
+
+  it('leaves an offscreen answer evicted when its predecessor folds', async () => {
+    const initialKeys = [
+      ...rangeKeys('$lead-', 80),
+      '$progress',
+      '$answer',
+      ...rangeKeys('$tail-', 20),
+    ];
+    const view = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 80 * ROW_HEIGHT,
+      thread: true,
+      heightFor: (key) => (key === '$answer' ? ROW_HEIGHT + 54 : ROW_HEIGHT),
+      estimateHeightFor: (key, height) => (key === '$answer' ? ROW_HEIGHT : height),
+    });
+    const answer = view.getTile('$answer');
+    view.scrollElement.scrollTop = 0;
+    view.scrollElement.dispatchEvent(new Event('scroll'));
+    await view.flushKeys(initialKeys);
+    expect(answer.isConnected).toBe(false);
+    expect(view.readCachedSize('$answer')).toBe(ROW_HEIGHT + 54);
+    await view.flushKeys(initialKeys, { fold: ['$progress'] });
+    expect(view.readCachedSize('$answer')).toBeUndefined();
+    view.scrollElement.scrollTop = 80 * ROW_HEIGHT;
+    view.scrollElement.dispatchEvent(new Event('scroll'));
+    await view.flushKeys(initialKeys);
+    expect(view.readCachedSize('$answer')).toBe(ROW_HEIGHT + 54);
+  });
 
   it('keeps the reheadered final answer as the fallback anchor', async () => {
     const initialKeys = ['$thread-root', '$progress-1', '$progress-2', '$answer'];
@@ -560,6 +653,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       });
       mounted.virtualizer = controller.virtualizer;
       totalHeight = controller.virtualizer.getTotalSize();
+      const measureTile = useTileMeasurement(controller.measureElement);
 
       const paginator = useVirtualPaginator({
         count: allRows.length,
@@ -589,11 +683,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
               style={{ position: 'absolute', top: -holdOffset, height: 1 }}
             />
           )}
-          {renderTiles(
-            controller.virtualizer.getVirtualItems(),
-            controller.measureElement,
-            tileHeight
-          )}
+          {renderTiles(controller.virtualizer.getVirtualItems(), measureTile, tileHeight)}
         </div>
       );
     }
