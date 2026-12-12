@@ -2828,7 +2828,6 @@
       "groupHint": "Kelompokkan utas aktif menurut status",
       "empty": "Tidak ada utas aktif di sini.",
       "emptyForMe": "Tidak ada utas aktif untuk Anda di sini.",
-      "counts": "Butuh Anda: {{needsYou}} · Dikerjakan: {{working}}",
       "outsideTitle": "Membutuhkan Anda di tempat lain",
       "outsideSpace": "Di luar {{spaceName}}",
       "outsideEmpty": "Tidak ada utas yang membutuhkan Anda di tempat lain.",

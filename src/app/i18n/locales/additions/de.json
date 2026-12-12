@@ -2934,7 +2934,6 @@
       "groupHint": "Aktive Threads nach Status gruppieren",
       "empty": "Hier gibt es keine aktiven Threads.",
       "emptyForMe": "Hier gibt es keine aktiven Threads für dich.",
-      "counts": "{{needsYou}} brauchen dich · {{working}} in Arbeit",
       "outsideTitle": "Anderswo gefragt",
       "outsideSpace": "Außerhalb von {{spaceName}}",
       "outsideEmpty": "Anderswo braucht dich kein Thread.",

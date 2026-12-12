@@ -2934,7 +2934,6 @@
       "groupHint": "Actieve threads groeperen op status",
       "empty": "Hier zijn geen actieve threads.",
       "emptyForMe": "Hier zijn geen actieve threads voor jou.",
-      "counts": "{{needsYou}} hebben je nodig · {{working}} bezig",
       "outsideTitle": "Elders nodig",
       "outsideSpace": "Buiten {{spaceName}}",
       "outsideEmpty": "Elders heeft geen thread je nodig.",

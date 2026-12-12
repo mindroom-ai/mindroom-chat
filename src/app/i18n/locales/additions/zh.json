@@ -2828,7 +2828,6 @@
       "groupHint": "按状态对活跃话题分组",
       "empty": "这里没有活跃话题。",
       "emptyForMe": "这里没有与你相关的活跃话题。",
-      "counts": "{{needsYou}} 个待你处理 · {{working}} 个进行中",
       "outsideTitle": "其他位置待你处理",
       "outsideSpace": "{{spaceName}} 之外",
       "outsideEmpty": "其他位置没有待你处理的话题。",

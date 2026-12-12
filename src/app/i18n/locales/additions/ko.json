@@ -2828,7 +2828,6 @@
       "groupHint": "활성 스레드를 상태별로 그룹화",
       "empty": "여기에 활성 스레드가 없습니다.",
       "emptyForMe": "여기에 나와 관련된 활성 스레드가 없습니다.",
-      "counts": "응답 필요 {{needsYou}}개 · 작업 중 {{working}}개",
       "outsideTitle": "다른 곳에서 응답 필요",
       "outsideSpace": "{{spaceName}} 외부",
       "outsideEmpty": "다른 곳에 응답이 필요한 스레드가 없습니다.",

@@ -3040,7 +3040,6 @@
       "groupHint": "Raggruppa le discussioni attive per stato",
       "empty": "Nessuna discussione attiva qui.",
       "emptyForMe": "Nessuna discussione attiva per te qui.",
-      "counts": "Ti aspettano: {{needsYou}} · In corso: {{working}}",
       "outsideTitle": "Ti aspettano altrove",
       "outsideSpace": "Fuori da {{spaceName}}",
       "outsideEmpty": "Nessuna discussione ti aspetta altrove.",

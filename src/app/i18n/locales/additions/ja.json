@@ -2828,7 +2828,6 @@
       "groupHint": "進行中のスレッドを状態でグループ化",
       "empty": "ここには進行中のスレッドがありません。",
       "emptyForMe": "ここにはあなたに関連する進行中のスレッドがありません。",
-      "counts": "対応待ち {{needsYou}} 件 · 作業中 {{working}} 件",
       "outsideTitle": "他の場所で対応待ち",
       "outsideSpace": "{{spaceName}} の外",
       "outsideEmpty": "他の場所に対応待ちのスレッドはありません。",

@@ -3040,7 +3040,6 @@
       "groupHint": "Regrouper les fils actifs par état",
       "empty": "Aucun fil actif ici.",
       "emptyForMe": "Aucun fil actif pour vous ici.",
-      "counts": "Vous attendent : {{needsYou}} · En cours : {{working}}",
       "outsideTitle": "On vous attend ailleurs",
       "outsideSpace": "En dehors de {{spaceName}}",
       "outsideEmpty": "Aucun fil ne vous attend ailleurs.",

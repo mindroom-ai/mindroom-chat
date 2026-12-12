@@ -2828,7 +2828,6 @@
       "groupHint": "依狀態將活躍討論串分組",
       "empty": "這裡沒有活躍討論串。",
       "emptyForMe": "這裡沒有與你相關的活躍討論串。",
-      "counts": "{{needsYou}} 個待你處理 · {{working}} 個進行中",
       "outsideTitle": "其他位置待你處理",
       "outsideSpace": "{{spaceName}} 以外",
       "outsideEmpty": "其他位置沒有待你處理的討論串。",

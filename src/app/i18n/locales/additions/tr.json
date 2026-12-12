@@ -2934,7 +2934,6 @@
       "groupHint": "Etkin ileti dizilerini duruma göre grupla",
       "empty": "Burada etkin ileti dizisi yok.",
       "emptyForMe": "Burada sizinle ilgili etkin ileti dizisi yok.",
-      "counts": "Sizi bekleyen: {{needsYou}} · Sürüyor: {{working}}",
       "outsideTitle": "Başka yerlerde sizi bekleyenler",
       "outsideSpace": "{{spaceName}} dışında",
       "outsideEmpty": "Başka yerlerde sizi bekleyen ileti dizisi yok.",

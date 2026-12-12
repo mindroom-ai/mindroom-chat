@@ -2934,7 +2934,6 @@
       "groupHint": "Group live threads by status",
       "empty": "No live threads here.",
       "emptyForMe": "No live threads for you here.",
-      "counts": "{{needsYou}} need you · {{working}} working",
       "outsideTitle": "Needs you elsewhere",
       "outsideSpace": "Outside {{spaceName}}",
       "outsideEmpty": "No threads need you elsewhere.",

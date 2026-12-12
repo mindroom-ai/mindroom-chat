@@ -3040,7 +3040,6 @@
       "groupHint": "Agrupar los hilos activos por estado",
       "empty": "Aquí no hay hilos activos.",
       "emptyForMe": "Aquí no hay hilos activos para ti.",
-      "counts": "Te necesitan: {{needsYou}} · En curso: {{working}}",
       "outsideTitle": "Te necesitan en otros lugares",
       "outsideSpace": "Fuera de {{spaceName}}",
       "outsideEmpty": "Ningún hilo te necesita en otros lugares.",
