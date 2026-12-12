@@ -29,7 +29,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import type { SyncEngine } from '../../event-store/engine/types';
-import { eventDirectlyMentionsUser } from '../../event-store/threads/threadInvolvement';
+import { directlyMentions } from '../../event-store/threads/threadInvolvement';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
@@ -187,8 +187,7 @@ export function useAllThreadsCheckpoint({
         return;
       const root = getThreadMessagePreviewText(edit.getContent());
       if (!root) return;
-      const userId = room.myUserId;
-      const involved = senderId === userId || eventDirectlyMentionsUser(edit, userId);
+      const involved = senderId === room.myUserId || directlyMentions(edit, room.myUserId);
       row.fact = { ...fact, rootEdit, presentation: { ...presentation, root, involved } };
       visit.dirty.add(room.roomId);
     },

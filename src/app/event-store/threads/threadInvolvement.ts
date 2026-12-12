@@ -20,7 +20,7 @@ import {
 import { getThreadReplyCount } from './threadRecord';
 import { roomThreadListIsListed } from './roomThreadList';
 
-export const eventDirectlyMentionsUser = (event: MatrixEvent | undefined, userId: string): boolean => {
+export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
   const replacement: unknown = event?.replacingEvent?.()?.getContent?.();
   const content: unknown = isRecord(replacement) ? replacement : event?.getContent?.();
   if (!isRecord(content)) return false;
@@ -70,10 +70,10 @@ export const isUserInvolvedInThread = ({
 }: ThreadInvolvementInput): boolean => {
   if (!userId) return false;
   if (rootEvent?.getSender?.() === userId) return true;
-  if (eventDirectlyMentionsUser(rootEvent, userId)) return true;
+  if (directlyMentions(rootEvent, userId)) return true;
 
   return (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
-    (event) => event.getSender?.() === userId || eventDirectlyMentionsUser(event, userId)
+    (event) => event.getSender?.() === userId || directlyMentions(event, userId)
   );
 };
 
