@@ -1,8 +1,9 @@
 import { EventStatus, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
-import { createRoomSubmissionCaptionLookup } from '../event-store/threads/submissionGroups';
+import { createRoomSubmissionMemberLookup } from '../event-store/threads/submissionGroups';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { sentBefore } from './roomTimelineClassicRows';
+import { submissionQuoteTarget } from './roomTimelineReplyDraft';
 import {
   editableSubmissionCaptions,
   planSubmissionMessageGroups,
@@ -146,7 +147,7 @@ it('uses the whole placed root segment without taking members of another thread'
     },
   });
   const threadEvents = [file, reply];
-  const plan = (rows: MatrixEvent[] | undefined, ownCaption = false) => {
+  const plan = (rows: MatrixEvent[] | undefined, ownThread?: MatrixEvent) => {
     const roomSet = {
       getTimelineForEvent: (id: string) =>
         id === file.getId() && rows ? { getEvents: () => rows } : undefined,
@@ -155,18 +156,20 @@ it('uses the whole placed root segment without taking members of another thread'
     const room = {
       roomId: file.getRoomId(),
       getUnfilteredTimelineSet: () => roomSet,
-      getThread: (id: string) => (ownCaption && id === caption.getId() ? { length: 1 } : undefined),
+      getThread: (id: string) => (id === ownThread?.getId() ? { length: 1 } : undefined),
     } as unknown as Room;
-    const companion = createRoomSubmissionCaptionLookup(room)(file);
     return planSubmissionMessageGroups({
-      ...projectSubmissionEvidence(threadEvents, companion ? [companion] : []),
+      ...projectSubmissionEvidence(
+        threadEvents,
+        createRoomSubmissionMemberLookup(room)(file) ?? []
+      ),
       windowEvents: threadEvents,
       pasteAttachments,
       unavailable: () => false,
     }).byAnchor.get(file.getId()!);
   };
   expect(plan([caption, file])?.members).toEqual([file, reply, caption]);
-  expect(plan([caption, file], true)?.members).toEqual(threadEvents);
+  expect(plan([caption, file], caption)?.members).toEqual(threadEvents);
   expect(plan([caption, image, file])?.members).toEqual(threadEvents);
   const laterRoomMessages = Array.from(
     { length: 100 },
@@ -175,4 +178,34 @@ it('uses the whole placed root segment without taking members of another thread'
   expect(plan([caption, file, ...laterRoomMessages])?.members).toEqual([file, reply, caption]);
   expect(plan(undefined)?.members).toEqual(threadEvents);
   expect(threadEvents).toEqual([file, reply]);
+});
+
+it('supplies only companions of the room anchor, not siblings with their own thread or foreign context', () => {
+  const foreign = new MatrixEvent({ ...image.event, event_id: '$foreign', room_id: '!other:test' });
+  const quoted = new MatrixEvent({
+    ...image.event,
+    event_id: '$quoted',
+    content: {
+      ...image.event.content,
+      'm.relates_to': { 'm.in_reply_to': { event_id: '$other' } },
+    },
+  });
+  const timeline = { getEvents: () => [file, image, caption, foreign, quoted] };
+  const members = (threadedSibling?: MatrixEvent) =>
+    createRoomSubmissionMemberLookup({
+      roomId: file.getRoomId(),
+      getUnfilteredTimelineSet: () => ({ getTimelineForEvent: () => timeline }),
+      getThread: (id: string) => (id === threadedSibling?.getId() ? { length: 1 } : undefined),
+    } as unknown as Room);
+  expect(members()(file)).toEqual([image, caption]);
+  expect(members(image)(file)).toEqual([caption]);
+  expect(members(caption)(file)).toEqual([image]);
+  expect(members()(image)).toBeUndefined();
+  expect(members()(foreign)).toBeUndefined();
+});
+
+it('quotes a peer caption in the room but not on the wire inside the upload thread', () => {
+  expect(submissionQuoteTarget(file, caption, undefined, false)).toBe(caption);
+  expect(submissionQuoteTarget(file, caption, undefined, true)).toBe(file);
+  expect(submissionQuoteTarget(file, caption, file.getId(), false)).toBe(file);
 });

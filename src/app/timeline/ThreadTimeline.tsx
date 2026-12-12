@@ -1,4 +1,4 @@
-import { createRoomSubmissionCaptionLookup } from '../event-store/threads/submissionGroups';
+import { createRoomSubmissionMemberLookup } from '../event-store/threads/submissionGroups';
 import {
   editableSubmissionCaptions,
   projectSubmissionEvidence,
@@ -450,15 +450,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // The feature revision includes trust changes in this room and cross-room fork prefixes.
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
-  const roomCompanion = useMemo(() => {
+  const roomCompanions = useMemo(() => {
     void rowDataRevision;
     return !forkAt
-      ? createRoomSubmissionCaptionLookup(room)(liveThreadRoot ?? cachedThreadRoot)
+      ? createRoomSubmissionMemberLookup(room)(liveThreadRoot ?? cachedThreadRoot)
       : undefined;
   }, [room, forkAt, liveThreadRoot, cachedThreadRoot, rowDataRevision]);
   const submissionEvidence = useMemo(
-    () => projectSubmissionEvidence(threadEvents, roomCompanion ? [roomCompanion] : []),
-    [roomCompanion, threadEvents]
+    () => projectSubmissionEvidence(threadEvents, roomCompanions ?? []),
+    [roomCompanions, threadEvents]
   );
   const forkPrefixEventIds = useMemo(
     () => new Set((forkAt ? threadEvents : forkPrefix.events).flatMap((e) => e.getId() ?? [])),
@@ -466,13 +466,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const timelineSetForRow = useCallback(
     (event: MatrixEvent) => {
-      if (event === roomCompanion) return room.getUnfilteredTimelineSet();
+      if (roomCompanions?.includes(event)) return room.getUnfilteredTimelineSet();
       const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
       return prefix
         ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
         : rowTimelineSet;
     },
-    [forkPrefixEventIds, mx, room, roomCompanion, rowTimelineSet]
+    [forkPrefixEventIds, mx, room, roomCompanions, rowTimelineSet]
   );
   const getRowContent = useMemo(() => {
     void rowDataRevision;
@@ -868,7 +868,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         windowEvents: threadEvents,
         pasteAttachments,
         segment: (event: MatrixEvent) =>
-          (event !== roomCompanion &&
+          (!roomCompanions?.includes(event) &&
             forkPrefixThreadId(event, event.getId()!, forkPrefixEventIds)) ||
           threadId,
         viewerId,
@@ -891,7 +891,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       [
         submissionEvidence,
         threadEvents,
-        roomCompanion,
+        roomCompanions,
         pasteAttachments,
         forkPrefixEventIds,
         threadId,

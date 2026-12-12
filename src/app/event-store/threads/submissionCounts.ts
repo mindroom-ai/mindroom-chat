@@ -130,7 +130,7 @@ export const projectThreadSubmission = (
         );
   return {
     rootChildIds,
-    rootCaption: rootCaption ?? (rootChildIds.size ? roomSubmissionCaption : undefined),
+    rootCaption: rootCaption ?? roomSubmissionCaption,
     displayedReplyCount,
     observations,
   };

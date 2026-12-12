@@ -550,9 +550,12 @@ export const useTimelineMessageFeature = ({
     (replyEventId: string, startThread = false, source?: TimelineReplySource) => {
       const reply = buildRoomTimelineReplyDraft(room, replyEventId, startThread, source);
       if (!reply) return;
-      setReplyDraft(reply.draft);
-      if (startThread && threadIdRef.current !== reply.threadRootId) {
+      const opensThread = startThread && threadIdRef.current !== reply.threadRootId;
+      // A grouped row opens the upload thread, not a quote in the room composer it leaves.
+      if (!opensThread || !source) setReplyDraft(reply.draft);
+      if (opensThread) {
         navigateRoomThread(room.roomId, reply.threadRootId);
+        if (source) return;
       }
       // The composer of this timeline, which shares its editor.
       ReactEditor.focus(editor);

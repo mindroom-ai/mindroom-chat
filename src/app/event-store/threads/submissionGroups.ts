@@ -179,33 +179,44 @@ export const planSubmissions = (
   return [...groups.values()].filter(({ members }) => members.length > 1);
 };
 
-/** Make one lookup per synchronous projection pass, not one scan per root. */
-export const createRoomSubmissionCaptionLookup = (room: Room) => {
-  const segments = new Map<EventTimeline, Map<string, MatrixEvent>>();
+/** Display-only companions of the anchor in its loaded room segment, never thread replies. */
+export const createRoomSubmissionMemberLookup = (room: Room) => {
+  const segments = new Map<EventTimeline, Map<string, MatrixEvent[]>>();
   return (root: MatrixEvent | undefined) => {
     if (!root || root.getRoomId?.() !== room.roomId || !isRoomSubmissionUpload(root)) return;
     const id = root.getId()!;
     const timeline = room.getUnfilteredTimelineSet?.().getTimelineForEvent?.(id);
     if (!timeline) return;
-    let captions = segments.get(timeline);
-    if (!captions) {
-      captions = new Map();
-      for (const { anchor, caption, attachments } of planSubmissions(
+    let companions = segments.get(timeline);
+    if (!companions) {
+      companions = new Map();
+      for (const { anchor, caption, attachments, members } of planSubmissions(
         timeline.getEvents().filter((event) => !submissionMember(event)?.threadId)
       )) {
-        // The caption preceded the retried root, has no competing file, and owns no thread.
-        if (!caption || anchor !== caption || attachments.length !== 1) continue;
-        if (
-          (getKnownThreadReplyCount(caption) ?? 0) > 0 ||
-          (room.getThread(caption.getId()!)?.length ?? 0) > 0
-        )
-          continue;
-        captions.set(attachments[0]!.getId()!, caption);
+        // A caption that arrived before a retry can only belong to an unambiguous upload root.
+        const owner =
+          anchor !== caption ? anchor : attachments.length === 1 ? attachments[0] : undefined;
+        if (!owner) continue;
+        companions.set(
+          owner.getId()!,
+          members.filter(
+            (event) =>
+              event !== owner &&
+              (getKnownThreadReplyCount(event) ?? 0) <= 0 &&
+              (room.getThread(event.getId()!)?.length ?? 0) <= 0
+          )
+        );
       }
-      segments.set(timeline, captions);
+      segments.set(timeline, companions);
     }
-    return captions.get(id);
+    return companions.get(id);
   };
+};
+
+export const createRoomSubmissionCaptionLookup = (room: Room) => {
+  const membersFor = createRoomSubmissionMemberLookup(room);
+  return (root: MatrixEvent | undefined) =>
+    membersFor(root)?.find((event) => submissionMember(event)?.caption);
 };
 
 export const getRootSubmissionGroup = (

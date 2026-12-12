@@ -62,6 +62,9 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
   test.setTimeout(120_000);
 });
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'wait' });
+});
 
 test('a threaded upload root retains its caption, gallery, and zero-reply thread after reload', async ({
   page,
@@ -275,6 +278,89 @@ test('Classic displays a mixed submission with caption edit, reactions, and per-
     'm.in_reply_to': { event_id: captionId },
   });
 });
+
+for (const withCaption of [true, false]) {
+  test(`Classic Reply in Thread keeps the whole ${withCaption ? 'captioned' : 'media-only'} upload`, async ({
+    page,
+  }) => {
+    const { roomId, writer } = await start(page, 'classic');
+    const roomComposer = composer(page, 'room');
+    await sendComposerFiles(
+      page,
+      roomComposer,
+      [image('north.png'), notes],
+      withCaption ? 'Site inspection' : undefined
+    );
+    const content = page.locator(roomRows).locator(group);
+    await expect(content.locator(files)).toHaveCount(2, { timeout: 30_000 });
+    const caption = content.locator('[data-submission-caption]');
+    const edited = 'Site inspection passed';
+    if (withCaption) {
+      await editor(roomComposer).press('ArrowUp');
+      const edit = caption.locator('[contenteditable="true"]');
+      await expect(edit).toBeFocused();
+      await edit.fill(edited);
+      await inRow(content).getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(caption).toHaveText(`${edited} (edited)`);
+    }
+    const root = inRow(content);
+    const rootId = await root.getAttribute('data-message-id');
+    await root.hover();
+    await root.getByRole('button', { name: 'Reply in Thread', exact: true }).click();
+
+    const column = page.getByTestId('thread-column');
+    const thread = composer(page, 'thread');
+    await expect(editor(thread)).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
+    await expect(thread.getByRole('button', { name: 'Cancel reply' })).toHaveCount(0);
+    const opened = column.locator(group);
+    await expect(opened.locator(files)).toHaveCount(2);
+    if (withCaption) {
+      await expect(opened.locator('[data-submission-caption]')).toHaveText(`${edited} (edited)`);
+      await expect(column.locator('[data-thread-context-root-title]')).toHaveText(edited);
+    } else {
+      await expect(opened.locator('[data-submission-caption]')).toHaveCount(0);
+    }
+
+    const followUp = 'Thanks for the files';
+    const sent = page.waitForResponse(
+      (response) =>
+        response.ok() &&
+        response.url().includes('/send/m.room.message/') &&
+        response.request().postDataJSON()?.body?.includes(followUp)
+    );
+    await editor(thread).fill(followUp);
+    await thread.getByRole('button', { name: 'Send message', exact: true }).click();
+    const response = await sent;
+    expect(response.request().postDataJSON()['m.relates_to']).toEqual({
+      rel_type: 'm.thread',
+      event_id: rootId,
+      'm.in_reply_to': { event_id: rootId },
+      is_falling_back: true,
+    });
+    await expect(column.locator(roomRows).getByText(followUp, { exact: true })).toBeVisible();
+    const { chunk } = await matrixFetch<{ chunk: { event_id: string }[] }>(
+      HOMESERVER,
+      `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(rootId!)}/m.thread`,
+      { accessToken: writer.accessToken, apiVersion: 'v1' }
+    );
+    expect(chunk.map((event) => event.event_id)).toEqual([(await response.json()).event_id]);
+
+    if (withCaption) {
+      await inRow(opened).hover();
+      await inRow(opened).getByRole('button', { name: 'Reply', exact: true }).click();
+      await expect(thread).toContainText(edited);
+    }
+    await column.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(editor(roomComposer)).toBeVisible();
+    await expect(roomComposer.getByRole('button', { name: 'Cancel reply' })).toHaveCount(0);
+    if (withCaption) {
+      await root.hover();
+      await root.getByRole('button', { name: 'Reply', exact: true }).click();
+      await expect(roomComposer).toContainText(edited);
+    }
+  });
+}
 
 test('a rejected Classic caption keeps Retry off the delivered file row', async ({ page }) => {
   await start(page, 'classic');

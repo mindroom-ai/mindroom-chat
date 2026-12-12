@@ -35,6 +35,7 @@ import {
 import { useThreadHeaderInfo } from './useThreadHeaderInfo';
 import { useSnoozedUntilText } from './tags/useSnoozedUntilText';
 import { buildThreadHeaderViewModelFromRecord } from './threadHeaderViewModel';
+import { createRoomSubmissionCaptionLookup } from '../event-store/threads/submissionGroups';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
 import { useThreadRootEvent } from './useThreadRootEvent';
@@ -373,6 +374,7 @@ export function ThreadContextBanner({
     room,
     threadRootId,
     threadRootEvent,
+    roomSubmissionCaption: createRoomSubmissionCaptionLookup(room)(threadRootEvent),
     summaryInfo,
     threadResolution: {
       isResolved,

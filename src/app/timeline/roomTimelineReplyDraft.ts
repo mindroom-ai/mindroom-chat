@@ -59,7 +59,7 @@ export const buildRoomTimelineReplyDraft = (
   return { draft, threadRootId };
 };
 
-/** A room-level quote cannot target a child of the thread it displays beneath its root. */
+/** Quote the caption on the wire only when it belongs to the same timeline as the reply. */
 export const submissionQuoteTarget = (
   anchor: MatrixEvent,
   caption: MatrixEvent | undefined,
@@ -69,9 +69,6 @@ export const submissionQuoteTarget = (
   if (!caption) return anchor;
   const rootId = anchor.getId();
   const anchorThread = anchor.threadRootId === rootId ? undefined : anchor.threadRootId;
-  return !caption.threadRootId ||
-    caption.threadRootId === anchorThread ||
-    caption.threadRootId === (startThread ? (anchorThread ?? rootId) : activeThreadId)
-    ? caption
-    : anchor;
+  const replyThread = startThread ? (anchorThread ?? rootId) : (activeThreadId ?? anchorThread);
+  return caption.threadRootId === replyThread ? caption : anchor;
 };
