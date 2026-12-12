@@ -142,10 +142,12 @@ for (const [layout, viewport] of Object.entries(LAYOUTS)) {
       await page.keyboard.press('Escape');
       await expect(leave).toHaveCount(0);
       // On a phone the sidebar is not beside the room.
-      const appRowClasses =
-        layout === 'wide'
-          ? await rowClasses(page.locator('[data-home-room-action]').first())
-          : undefined;
+      let appRowClasses: string[] | undefined;
+      if (layout === 'wide') {
+        await page.locator('[data-home-tab="dms"]').click();
+        appRowClasses = await rowClasses(page.locator('[data-home-dm-action="new"]'));
+        await page.locator('[data-home-tab="rooms"]').click();
+      }
 
       await openExamplePanel(page);
       for (const direction of ['ltr', 'rtl'] as const) {
