@@ -169,7 +169,9 @@ export function buildCommandPaletteThreadItems({
       roomId,
       threadId,
       summaryText:
-        title || (indexed?.summaryText ?? getRecentThreadFallbackSummary(room, room.name, t)),
+        title ||
+        (indexed?.summaryText ??
+          getRecentThreadFallbackSummary(room, revealDirectionControls(room.name), t)),
       isFallbackSummary: !title,
       roomName: indexed?.roomName ?? room.name,
       onSelect: () => onOpenRecentThread(roomId, threadId),
