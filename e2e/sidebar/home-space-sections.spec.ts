@@ -176,6 +176,11 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   const roomUrl = page.url();
   await workShortcut.click();
   await expect(page).toHaveURL(roomUrl);
+  // Selecting the active rail item still toggles the resizable sidebar, not the conversation.
+  await expect(focused).toHaveCount(0);
+  await workShortcut.click();
+  await expect(focused).toBeVisible();
+  await expect(page).toHaveURL(roomUrl);
   await focused.getByRole('button', { name: 'Space Options' }).click();
   await page.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true }).click();
   await expect(workShortcut).toHaveCount(0);
@@ -203,13 +208,11 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await page.getByRole('menuitem', { name: 'Message Search', exact: true }).click();
   await expect(page).toHaveURL(/\/home\/search/);
 
-  // 5. Home space section options menu: no Match space / Pin on top-level, WITH Space overview; Recent + times apply.
+  // 5. A top-level Space has no inherited sort, but does have shortcut and overview actions.
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).hover();
   await homeNav(page).getByRole('button', { name: 'Work options' }).click();
   await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
-  await expect(
-    page.getByRole('menuitem', { name: /Pin to Sidebar|Unpin from Sidebar/ })
-  ).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
 
   const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
@@ -347,7 +350,7 @@ test('creates a space without leaving Home and drags rooms across editable secti
   await expect(section('New Studio').locator('[data-room-id]')).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
 
-  const drag = async (from: string, to: string, allowed = true) => {
+  const drag = async (from: string, to: string, allowed = true, ontoDock = false) => {
     await header(to).scrollIntoViewIfNeeded();
     await section(from).locator(notesRow).scrollIntoViewIfNeeded();
     const start = await section(from).locator(notesRow).boundingBox();
@@ -362,6 +365,12 @@ test('creates a space without leaving Home and drags rooms across editable secti
     const highlight = expect(section(to));
     if (allowed) await highlight.toHaveAttribute('data-section-drop-target', 'true');
     else await expect(home.locator('[data-section-drop-target]')).toHaveCount(0);
+    if (ontoDock) {
+      const dock = await home.getByTestId('live-threads-dock').boundingBox();
+      if (!dock) throw new Error('Live threads dock is unavailable');
+      await page.mouse.move(dock.x + dock.width / 2, dock.y + dock.height / 2, { steps: 12 });
+      await expect(home.locator('[data-section-drop-target]')).toHaveCount(0);
+    }
     await page.mouse.up();
   };
 
@@ -374,6 +383,9 @@ test('creates a space without leaving Home and drags rooms across editable secti
 
   await disclosure('Work').click();
   await disclosure('Design').click();
+  await drag('New Studio', 'Design', true, true);
+  await expect(section('New Studio').locator(notesRow)).toBeVisible();
+  await expect.poll(() => listedRooms(HOMESERVER, account.accessToken, design)).toEqual([]);
   await drag('New Studio', 'Design');
   await expect(section('Design').locator(notesRow)).toBeVisible();
   await expect(section('New Studio').locator(notesRow)).toHaveCount(0);

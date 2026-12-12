@@ -227,7 +227,7 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await devRow.click();
   await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toBe(`/home/${devDm}`);
   await expect(nav).toBeVisible();
-  await expect(devRow.locator('xpath=..')).toHaveAttribute('aria-selected', 'true');
+  await expect(devRow.locator('xpath=..')).toHaveAttribute('data-selected', 'true');
 
   // While browsing Rooms the inactive people tabs retain their unread roll-up.
   await tab('Rooms').click();
@@ -250,7 +250,7 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await palette.locator(`[role="option"][data-item-id="user:${devAgent.userId}"]`).click();
   await expect(tab('Agents')).toHaveAttribute('aria-selected', 'true');
   await expect(agentFilter).toHaveValue('');
-  await expect(devRow.locator('xpath=..')).toHaveAttribute('aria-selected', 'true');
+  await expect(devRow.locator('xpath=..')).toHaveAttribute('data-selected', 'true');
   await tab('Rooms').click();
 
   // 3. Turning off Direct Messages in Settings -> Sidebar hides the rail tab, adds it to Home's
