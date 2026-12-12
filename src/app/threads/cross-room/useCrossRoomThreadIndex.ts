@@ -24,6 +24,8 @@ import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
 import { isNestedThreadReplyEvent } from '../../event-store/threads/compactThreadRootData';
+import { requestCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -62,7 +64,7 @@ import { getViewedPlace } from '../../navigation/viewedPlace';
 import { currentHistoryLocation } from '../../routes/historyStack';
 
 const BOOTSTRAP_ROOM_CHUNK_SIZE = 5;
-const PARALLEL_SUMMARY_ROOM_LOADS = 2;
+const PARALLEL_ROOM_CACHE_LOADS = 2;
 
 type RoomListenerDisposer = () => void;
 
@@ -366,48 +368,57 @@ export const useCrossRoomThreadIndex = () => {
       });
     };
 
-    const pendingSummaryRooms = new Map<string, Room>();
-    let summaryIdleHandle: number | undefined;
-    let summaryLoadsInFlight = 0;
-    const scheduleSummaryHydration = () => {
+    const pendingCacheRooms = new Map<string, Room>();
+    let cacheIdleHandle: number | undefined;
+    let cacheLoadsInFlight = 0;
+    const scheduleRoomCacheHydration = () => {
       if (
         !effectSessionId ||
         !isEffectCurrent() ||
-        summaryIdleHandle !== undefined ||
-        pendingSummaryRooms.size === 0 ||
-        summaryLoadsInFlight >= PARALLEL_SUMMARY_ROOM_LOADS
+        cacheIdleHandle !== undefined ||
+        pendingCacheRooms.size === 0 ||
+        cacheLoadsInFlight >= PARALLEL_ROOM_CACHE_LOADS
       ) {
         return;
       }
 
-      summaryIdleHandle = requestIdle(() => {
-        summaryIdleHandle = undefined;
+      cacheIdleHandle = requestIdle(() => {
+        cacheIdleHandle = undefined;
         if (!isEffectCurrent()) return;
 
         const loadRoom = (roomId: string) => {
-          pendingSummaryRooms.delete(roomId);
-          if (
-            isThreadSummaryStateLoaded(effectSessionId, roomId) ||
-            !isJoinedTimelineRoom(mx.getRoom(roomId))
-          )
-            return;
+          pendingCacheRooms.delete(roomId);
+          const room = mx.getRoom(roomId);
+          if (!isJoinedTimelineRoom(room)) return;
 
-          summaryLoadsInFlight += 1;
-          void ensureThreadSummaryStateLoaded(effectSessionId, roomId)
-            .catch(() => {})
-            .finally(() => {
-              summaryLoadsInFlight -= 1;
-              // Refill a free slot on a later turn, even if the other read is stalled.
-              scheduleSummaryHydration();
-            });
+          // Saved sync can supply replies but not roots. Restore them at room discovery, not
+          // on every live thread update or only when a row passes the involvement filter.
+          const missing = getRoomThreads(room).find(
+            (thread) =>
+              !thread.rootEvent &&
+              isConfirmedMatrixEventId(thread.id) &&
+              !room.findEventById(thread.id)
+          );
+          const roots = missing && requestCachedThreadRoot(mx, effectSessionId, room, missing.id);
+          const summaries = isThreadSummaryStateLoaded(effectSessionId, roomId)
+            ? undefined
+            : ensureThreadSummaryStateLoaded(effectSessionId, roomId);
+          if (!roots && !summaries) return;
+
+          cacheLoadsInFlight += 1;
+          void Promise.allSettled([roots, summaries]).then(() => {
+            cacheLoadsInFlight -= 1;
+            // Refill a free slot on a later turn, even if the other room is stalled.
+            scheduleRoomCacheHydration();
+          });
         };
 
         // Read the current room without restarting the queues or listeners on navigation.
         const location = currentHistoryLocation();
         const visibleRoomId = location && getViewedPlace(mx, location).roomId;
-        if (visibleRoomId && pendingSummaryRooms.has(visibleRoomId)) loadRoom(visibleRoomId);
-        for (const roomId of pendingSummaryRooms.keys()) {
-          if (summaryLoadsInFlight >= PARALLEL_SUMMARY_ROOM_LOADS) break;
+        if (visibleRoomId && pendingCacheRooms.has(visibleRoomId)) loadRoom(visibleRoomId);
+        for (const roomId of pendingCacheRooms.keys()) {
+          if (cacheLoadsInFlight >= PARALLEL_ROOM_CACHE_LOADS) break;
           loadRoom(roomId);
         }
       });
@@ -439,8 +450,8 @@ export const useCrossRoomThreadIndex = () => {
       setSnapshot((current) =>
         current.bootstrapped ? current : { ...current, bootstrapped: true }
       );
-      // Cached summaries enrich the SDK index via the room listeners after bootstrap.
-      scheduleSummaryHydration();
+      // Cached roots and summaries enrich the SDK index via the room listeners after bootstrap.
+      scheduleRoomCacheHydration();
     };
 
     const scheduleRoomBootstrap = (rooms: Room[]) => {
@@ -639,7 +650,7 @@ export const useCrossRoomThreadIndex = () => {
     };
 
     const removeRoomListeners = (roomId: string) => {
-      pendingSummaryRooms.delete(roomId);
+      pendingCacheRooms.delete(roomId);
       const dispose = roomDisposers.get(roomId);
       if (!dispose) return;
       roomDisposers.delete(roomId);
@@ -671,16 +682,16 @@ export const useCrossRoomThreadIndex = () => {
       sortRoomsByActivity(addedRooms);
       if (effectSessionId && addedRooms.length > 0) {
         const rooms =
-          pendingSummaryRooms.size > 0
-            ? sortRoomsByActivity([...pendingSummaryRooms.values(), ...addedRooms])
+          pendingCacheRooms.size > 0
+            ? sortRoomsByActivity([...pendingCacheRooms.values(), ...addedRooms])
             : addedRooms;
-        pendingSummaryRooms.clear();
-        rooms.forEach((room) => pendingSummaryRooms.set(room.roomId, room));
+        pendingCacheRooms.clear();
+        rooms.forEach((room) => pendingCacheRooms.set(room.roomId, room));
       }
       const shouldScanAddedRoomsImmediately = store.get(crossRoomThreadIndexAtom).bootstrapped;
       if (shouldScanAddedRoomsImmediately) {
         addedRooms.forEach(enqueueRoomThreads);
-        scheduleSummaryHydration();
+        scheduleRoomCacheHydration();
       } else {
         scheduleRoomBootstrap(addedRooms);
       }
@@ -845,7 +856,7 @@ export const useCrossRoomThreadIndex = () => {
     return () => {
       disposed = true;
       if (idleHandle !== undefined) cancelIdle(idleHandle);
-      if (summaryIdleHandle !== undefined) cancelIdle(summaryIdleHandle);
+      if (cacheIdleHandle !== undefined) cancelIdle(cacheIdleHandle);
       coalescer.clear();
       unsubscribePendingPins();
       unsubscribePendingTags();
