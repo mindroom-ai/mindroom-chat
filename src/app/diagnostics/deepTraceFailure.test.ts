@@ -197,18 +197,17 @@ describe('deep diagnostic trace storage failure', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(second.getDeepTraceRuntimeStatus()).toBe('memory-only');
       expect(await enabling).toBe(true);
-      await expect(second.readDeepTraceSnapshot()).rejects.toMatchObject({
-        name: 'InvalidStateError',
-      });
       expect(mocks.openDB).toHaveBeenCalledTimes(2);
       expect(vi.getTimerCount()).toBe(0);
 
+      const reading = second.readDeepTraceSnapshot();
       oldTab.close();
       vi.useRealTimers();
       await vi.waitFor(() => {
         expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
         expect(second.getDeepTraceRuntimeStatus()).toBe('recording');
       });
+      await reading;
       second.recordDeepTraceEvent('test.after_queued_upgrade');
       expect((await second.readDeepTraceSnapshot()).events).toContainEqual(
         expect.objectContaining({ name: 'test.after_queued_upgrade' })
@@ -707,6 +706,65 @@ describe('deep diagnostic trace storage failure', () => {
     } finally {
       await trace.setDeepTraceEnabled(false, storage);
       dispose();
+    }
+  });
+
+  it('exports both stored traces after a slow cold open', async () => {
+    const actual = await vi.importActual<typeof import('idb')>('idb');
+    const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+    window.localStorage.clear();
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    try {
+      const db = await actual.openDB(trace.DEEP_TRACE_DB_NAME, 2, {
+        upgrade(database) {
+          database.createObjectStore('events', { autoIncrement: true });
+          database.createObjectStore('meta');
+          database.createObjectStore('abnormal_events', { autoIncrement: true });
+          database.createObjectStore('abnormal_meta');
+        },
+      });
+      const event = {
+        schemaVersion: 1,
+        sessionId: 'old-session',
+        sequence: 1,
+        at: 10_000,
+        monotonicMs: 100,
+        name: 'test.cold_export',
+      };
+      const bytes = JSON.stringify(event).length;
+      const stats = {
+        eventCount: 1,
+        byteCount: bytes,
+        droppedEventCount: 0,
+        oldestAt: event.at,
+        newestAt: event.at,
+      };
+      await db.add('events', { ...event, bytes });
+      await db.put('meta', stats, 'stats');
+      await db.add('abnormal_events', { ...event, bytes });
+      await db.put(
+        'abnormal_meta',
+        { abnormalSessionId: 'abnormal-session', detectedAt: 15_000, stats },
+        'snapshot'
+      );
+      db.close();
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      mocks.openDB.mockImplementationOnce(async (...args: Parameters<typeof actual.openDB>) => {
+        await new Promise((resolve) => setTimeout(resolve, 1_400));
+        return actual.openDB(...args);
+      });
+      const exporting = buildDiagnosticsPayload(20_000);
+      await vi.advanceTimersByTimeAsync(1_400);
+      const payload = await exporting;
+      expect({ live: payload.deepTrace, abnormal: payload.deepTraceAbnormal }).toMatchObject({
+        live: { status: 'disabled', events: [event] },
+        abnormal: { status: 'available', events: [event] },
+      });
+      expect(mocks.openDB).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

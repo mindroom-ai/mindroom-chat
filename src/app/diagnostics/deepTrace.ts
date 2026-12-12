@@ -216,8 +216,13 @@ const EMPTY_STATS: DeepTraceStats = {
   newestAt: null,
 };
 
-let databasePromise: Promise<IDBPDatabase<DeepTraceDB>> | undefined;
-let databaseOpenDelayed = false;
+type DatabaseOpen = {
+  ready: Promise<IDBPDatabase<DeepTraceDB>>;
+  readable: Promise<IDBPDatabase<DeepTraceDB>>;
+  delayed: boolean;
+};
+
+let databaseOpen: DatabaseOpen | undefined;
 let pendingClearInMemory = false;
 let clearPromise: Promise<void> | undefined;
 let runtime: Runtime | undefined;
@@ -431,14 +436,11 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 };
 
-const openDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
-  if (!databasePromise) {
-    let failOpenWait!: (message: string) => void;
-    const delayed = new Promise<never>((_resolve, reject) => {
-      failOpenWait = (message) => {
-        if (databasePromise === ready) databaseOpenDelayed = true;
-        reject(new DOMException(message, 'InvalidStateError'));
-      };
+const openDatabase = (): DatabaseOpen => {
+  if (!databaseOpen) {
+    let rejectBlocked!: (error: DOMException) => void;
+    const blocked = new Promise<never>((_resolve, reject) => {
+      rejectBlocked = reject;
     });
     const request = openDB<DeepTraceDB>(DEEP_TRACE_DB_NAME, DEEP_TRACE_DB_VERSION, {
       upgrade(db, oldVersion) {
@@ -454,48 +456,58 @@ const openDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
         }
       },
       blocked() {
-        failOpenWait('Deep trace database upgrade is blocked');
+        attempt.delayed = true;
+        rejectBlocked(
+          new DOMException('Deep trace database upgrade is blocked', 'InvalidStateError')
+        );
       },
     });
     const opening: Promise<IDBPDatabase<DeepTraceDB>> = request.then(
       (db) => {
-        if (databasePromise !== ready) {
+        if (databaseOpen !== attempt) {
           db.close();
           throw new DOMException('Deep trace database open was superseded', 'InvalidStateError');
         }
         db.addEventListener('versionchange', () => {
           db.close();
-          if (databasePromise === opening) databasePromise = undefined;
+          if (databaseOpen === attempt) databaseOpen = undefined;
         });
-        databasePromise = opening;
-        if (databaseOpenDelayed) {
-          databaseOpenDelayed = false;
+        attempt.ready = opening;
+        attempt.readable = opening;
+        if (attempt.delayed) {
+          attempt.delayed = false;
           // Finish a deferred Clear even if recording is disabled.
           void resumeAfterOpen();
         }
         return db;
       },
       (error: unknown) => {
-        if (databasePromise === ready) {
-          databasePromise = undefined;
-          databaseOpenDelayed = false;
-        }
+        if (databaseOpen === attempt) databaseOpen = undefined;
         throw error;
       }
     );
-    const ready = Promise.race([opening, delayed]).finally(() => clearTimeout(timer));
-    // Only the open at the head of the IndexedDB queue receives `blocked`.
-    const timer = setTimeout(
-      () => failOpenWait('Deep trace database open timed out'),
-      DB_OPEN_TIMEOUT_MS
-    );
-    databasePromise = ready;
+    // An explicit block fails both paths promptly. Exports tolerate a slow open:
+    // their collectors already have their own deadline.
+    const readable = Promise.race([opening, blocked]);
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      // Only the open at the head of the IndexedDB queue receives `blocked`.
+      timer = setTimeout(() => {
+        attempt.delayed = true;
+        reject(new DOMException('Deep trace database open timed out', 'InvalidStateError'));
+      }, DB_OPEN_TIMEOUT_MS);
+    });
+    const ready = Promise.race([readable, timeout]).finally(() => clearTimeout(timer));
+    const attempt: DatabaseOpen = { ready, readable, delayed: false };
+    // An export may be the only consumer of this open.
+    void ready.catch(() => undefined);
+    databaseOpen = attempt;
   }
-  return databasePromise;
+  return databaseOpen;
 };
 
-const getDatabase = async (): Promise<IDBPDatabase<DeepTraceDB>> => {
-  const db = await openDatabase();
+const getDatabase = async (opening = openDatabase().ready): Promise<IDBPDatabase<DeepTraceDB>> => {
+  const db = await opening;
   const clearing = applyPendingClear(db);
   if (clearing) await clearing;
   return db;
@@ -569,10 +581,23 @@ const readStoredEvents = async (
   stats: DeepTraceStats;
   events: DeepTraceEvent[];
 }> => {
-  if (target) target.pendingReads += 1;
+  const { ready, readable } = openDatabase();
+  let paused = target;
+  const resumeWrites = (): void => {
+    if (!paused) return;
+    const recorder = paused;
+    paused = undefined;
+    recorder.pendingReads -= 1;
+    if (recorder.queue.length > 0 || recorder.droppedQueueEvents > 0) scheduleFlush(recorder);
+  };
+  if (target) {
+    target.pendingReads += 1;
+    // Do not keep a drain paused if the database open exceeds the write budget.
+    void ready.catch(resumeWrites);
+  }
   let reading;
   try {
-    const db = await getDatabase();
+    const db = await getDatabase(readable);
     const tx = db.transaction([EVENT_STORE, META_STORE], 'readonly');
     reading = Promise.all([
       tx.objectStore(EVENT_STORE).getAll(),
@@ -582,10 +607,7 @@ const readStoredEvents = async (
   } finally {
     // Once the read is queued, IndexedDB orders it before subsequent writes. Do not
     // keep writes paused while waiting for request completion, which may never arrive.
-    if (target) {
-      target.pendingReads -= 1;
-      if (target.queue.length > 0 || target.droppedQueueEvents > 0) scheduleFlush(target);
-    }
+    resumeWrites();
   }
   const [stored, storedStats] = await reading;
   return {
@@ -1272,9 +1294,9 @@ const stopCapture = (target: Runtime): void => {
 const releaseDatabase = (): void => {
   // A delayed open cannot be canceled. Reuse its rejection until it settles rather
   // than queue another open behind it on each export or Clear.
-  if (databaseOpenDelayed) return;
-  const released = databasePromise;
-  databasePromise = undefined;
+  if (databaseOpen?.delayed) return;
+  const released = databaseOpen?.ready;
+  databaseOpen = undefined;
   void released?.then((database) => database.close()).catch(() => undefined);
 };
 
@@ -1611,7 +1633,7 @@ export const readAbnormalDeepTraceSnapshot =
   async (): Promise<AbnormalDeepTraceSnapshot | null> => {
     const preservation = runtime?.preservationPromise;
     if (preservation) await waitBrieflyForExport(preservation.catch(() => undefined));
-    const db = await getDatabase();
+    const db = await getDatabase(openDatabase().readable);
     // The live ring can be stalled in a readwrite transaction; neither of its stores is needed.
     const tx = db.transaction([ABNORMAL_EVENT_STORE, ABNORMAL_META_STORE], 'readonly');
     const [snapshot, stored] = await Promise.all([
