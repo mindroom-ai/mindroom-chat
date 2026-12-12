@@ -484,6 +484,7 @@ const createMessageEvent = (
             event_id: '$redaction',
             origin_server_ts: 2,
             content: { redacts: eventId },
+            unsigned: {},
           },
         }
       : undefined,
