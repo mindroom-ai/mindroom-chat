@@ -29,7 +29,8 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import type { SyncEngine } from '../../event-store/engine/types';
-import { getCompactThreadRootPreviewInfo } from '../../event-store/threads/compactThreadRootData';
+import { eventDirectlyMentionsUser } from '../../event-store/threads/threadInvolvement';
+import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -39,7 +40,8 @@ import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCounts';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
-import { onSyncedEdit } from '../../matrix/client/syncedEdits';
+import { getSyncedEdit, onSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isReadableEdit } from '../../matrix/room';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { StateEvent } from '../../matrix/types/room';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
@@ -164,6 +166,35 @@ export function useAllThreadsCheckpoint({
     () => sessionId && getAllThreadsRevision(sessionId)
   );
 
+  // A confirmed plaintext revision belongs to the retained fact, even without a hydrated root.
+  const retainEdit = useCallback(
+    (room: Room, row: { fact: AllThreadsFact }) => {
+      const { fact } = row;
+      const { senderId, presentation } = fact;
+      if (!presentation || fact.indexed || !senderId || room.hasEncryptionStateEvent()) return;
+      const edit = getSyncedEdit(fact.id, mx);
+      const eventId = edit?.getId();
+      if (!edit || !eventId || edit.getSender() !== senderId) return;
+      const rootEdit = { eventId, ts: edit.getTs() };
+      if (
+        edit.getRoomId() !== room.roomId ||
+        edit.isEncrypted() ||
+        !Number.isFinite(rootEdit.ts) ||
+        compareReplacementRevision(rootEdit, fact.rootEdit) <= 0 ||
+        isKnownRedactedEventId(room, eventId) ||
+        !isReadableEdit(edit)
+      )
+        return;
+      const root = getThreadMessagePreviewText(edit.getContent());
+      if (!root) return;
+      const userId = room.myUserId;
+      const involved = senderId === userId || eventDirectlyMentionsUser(edit, userId);
+      row.fact = { ...fact, rootEdit, presentation: { ...presentation, root, involved } };
+      visit.dirty.add(room.roomId);
+    },
+    [mx, visit]
+  );
+
   // Cold placement and warm filter changes share one cancellable cache read.
   useEffect(() => {
     const { engine, locationLease } = visit;
@@ -218,10 +249,10 @@ export function useAllThreadsCheckpoint({
         const restored = isCacheStoreWriteLeaseCurrent(locationLease) ? result : undefined;
         for (const lease of leases) {
           const { roomId } = lease;
-          visit.rooms.set(
-            roomId,
-            createAllThreadsRoomSnapshot(reading.get(roomId)!, lease, restored?.facts?.get(roomId))
-          );
+          const room = reading.get(roomId)!;
+          const snapshot = createAllThreadsRoomSnapshot(room, lease, restored?.facts?.get(roomId));
+          visit.rooms.set(roomId, snapshot);
+          snapshot.read().forEach((row) => retainEdit(room, row));
         }
         if (restored) storeWindow(visit, restored.events);
         if (!visit.placement && reading.size) {
@@ -243,7 +274,7 @@ export function useAllThreadsCheckpoint({
         refreshWindow();
       });
     return () => restoreWork.abort();
-  }, [mx, paused, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, visit]);
+  }, [mx, paused, retainEdit, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, visit]);
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
   const projections = useMemo(() => {
@@ -329,33 +360,16 @@ export function useAllThreadsCheckpoint({
       if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
       const held = visit.rooms.get(roomId);
       const row = held?.read().get(targetId);
-      if (!held || !row?.local?.root || row.fact.indexed) return;
-      const { root } = row.local;
-      const { room } = held;
+      if (!held || !row || row.fact.indexed) return;
       const { fact } = row;
-      const rootEdit = { eventId: edit.getId() ?? '', ts: edit.getTs() };
-      if (
-        fact.presentation &&
-        rootEdit.eventId &&
-        Number.isFinite(rootEdit.ts) &&
-        !room.hasEncryptionStateEvent() &&
-        ![root, edit].some((e) => e.getRoomId() !== roomId || e.isEncrypted() || e.isRedacted()) &&
-        !isKnownRedactedEventId(room, rootEdit.eventId) &&
-        compareReplacementRevision(rootEdit, fact.rootEdit) > 0
-      ) {
-        const preview = getCompactThreadRootPreviewInfo(root, { eventId: targetId, room });
-        if (preview?.editedEvent === edit && root.getSender() === edit.getSender()) {
-          row.fact = {
-            ...fact,
-            rootEdit,
-            presentation: { ...fact.presentation, root: preview.previewText },
-          };
-          visit.dirty.add(roomId);
-        }
-      }
-      currentProjections.current.get(room)?.rows.delete(fact);
-      refreshWindow();
+      retainEdit(held.room, row);
+      if (row.local?.root) currentProjections.current.get(held.room)?.rows.delete(fact);
+      if (fact !== row.fact || row.local?.root) refreshWindow();
     });
+    if (visit.engine?.isStarted()) {
+      visit.rooms.forEach(({ room, read }) => read().forEach((row) => retainEdit(room, row)));
+      if (visit.dirty.size) refreshWindow();
+    }
     const onReceipt = (event: MatrixEvent, room: Room) => {
       if (
         visit.rooms.get(room.roomId)?.read().size &&
@@ -375,7 +389,7 @@ export function useAllThreadsCheckpoint({
       mx.removeListener(RoomEvent.Receipt, onReceipt);
       mx.removeListener(RoomStateEvent.Events, onState);
     };
-  }, [currentProjections, mx, sessionId, userId, visit]);
+  }, [currentProjections, mx, retainEdit, sessionId, userId, visit]);
 
   const flush = useCallback(() => {
     clearTimeout(visit.timer);

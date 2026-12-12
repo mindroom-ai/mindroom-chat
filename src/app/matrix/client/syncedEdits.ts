@@ -122,7 +122,8 @@ export const getSyncedReplyPhase = (event: MatrixEvent): ReplyPhase | undefined 
  * The newest edit of the message `eventId` the sync brought, readable or not, unless the room took
  * its redaction while it knew the edit only from the message's bundle.
  */
-export const getSyncedEdit = (eventId: string): MatrixEvent | undefined => {
+export const getSyncedEdit = (eventId: string, mx?: MatrixClient): MatrixEvent | undefined => {
+  if (mx && mx !== client) return undefined;
   const edit = newestEdits.get(eventId);
   return edit && !edit.isRedacted() && !isRedactedBundledEdit(edit) ? edit : undefined;
 };

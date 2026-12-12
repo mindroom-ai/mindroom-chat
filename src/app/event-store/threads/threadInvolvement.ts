@@ -20,7 +20,7 @@ import {
 import { getThreadReplyCount } from './threadRecord';
 import { roomThreadListIsListed } from './roomThreadList';
 
-const eventDirectlyMentionsUser = (event: MatrixEvent | undefined, userId: string): boolean => {
+export const eventDirectlyMentionsUser = (event: MatrixEvent | undefined, userId: string): boolean => {
   const replacement: unknown = event?.replacingEvent?.()?.getContent?.();
   const content: unknown = isRecord(replacement) ? replacement : event?.getContent?.();
   if (!isRecord(content)) return false;
