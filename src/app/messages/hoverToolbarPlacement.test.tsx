@@ -61,6 +61,7 @@ const unmountRow = () => {
 afterEach(() => {
   unmountRow();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /**
@@ -77,9 +78,22 @@ const renderRow = (
   senderRight?: number,
   codeActionsAt?: number,
   actionsAttribute = 'data-code-block-actions',
-  options: { rowHeight?: number; toolbar?: [number, number]; card?: Rect; cardBelow?: boolean } = {}
+  options: {
+    rowHeight?: number;
+    toolbar?: [number, number];
+    card?: Rect;
+    cardBelow?: boolean;
+    reactionHeight?: number;
+  } = {}
 ) => {
-  const { rowHeight = 80, toolbar: [offset, height] = [-30, 36], card, cardBelow } = options;
+  const {
+    rowHeight = 80,
+    toolbar: [offset, height] = [-30, 36],
+    card,
+    cardBelow,
+    reactionHeight,
+  } = options;
+  const rowRect = { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 };
   unmountRow();
   const seen: Array<number | undefined> = [];
   function Row() {
@@ -93,7 +107,22 @@ const renderRow = (
         <div {...{ [TIMELINE_OVERLAY_ATTRIBUTE]: '' }} data-testid="overlay" />
         {!cardBelow && canvas}
         <div ref={rowRef} data-testid="row">
-          <div ref={toolbarRef} data-testid="toolbar" />
+          <div
+            ref={toolbarRef}
+            data-testid="toolbar"
+            style={{ insetBlockStart: `${clearance ?? offset}px` }}
+          >
+            {reactionHeight !== undefined && (
+              <button
+                type="button"
+                onClick={() => {
+                  rowRect.bottom += reactionHeight;
+                }}
+              >
+                👍
+              </button>
+            )}
+          </div>
           {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
           {codeActionsAt !== undefined && (
             <div {...{ [actionsAttribute]: '' }} data-testid="code" />
@@ -107,7 +136,7 @@ const renderRow = (
   const rects: Record<string, Rect> = {
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
     overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
-    row: { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 },
+    row: rowRect,
     toolbar: { top: rowTop + offset, bottom: rowTop + offset + height, left: 850, right: 1000 },
     sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
@@ -196,7 +225,6 @@ describe('useToolbarClearance', () => {
       }
     );
     renderRow(140, 900, 1000);
-    vi.unstubAllGlobals();
     expect(observed.map((element) => (element as HTMLElement).dataset.testid)).toEqual([
       'row',
       'toolbar',
@@ -221,6 +249,46 @@ describe('useToolbarClearance', () => {
   it('refuses to float a short narrow headered row above its sender line onto the canvas', () => {
     expect(nearCanvas(-10, { rowHeight: 60 }, 1000)).toBe(-32);
     expect(nearCanvas(-10, { rowHeight: 60, card }, 1000)).toBe(34);
+  });
+
+  it('keeps a quick reaction in place when its first chip grows a short headered row', () => {
+    let resize: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(schedule: () => void) {
+          resize = schedule;
+        }
+
+        observe() {}
+
+        disconnect() {}
+      }
+    );
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+      frames.push(callback)
+    );
+    const cardAbove = { ...card, bottom: 340 };
+    expect(nearCanvas(-10, { rowHeight: 60, reactionHeight: 32, card: cardAbove }, 1000)).toBe(-32);
+    const row = document.querySelector<HTMLElement>('[data-testid="row"]')!;
+    const toolbar = row.querySelector<HTMLElement>('[data-testid="toolbar"]')!;
+    const initial = toolbar.style.insetBlockStart;
+    act(() => {
+      toolbar.querySelector('button')!.click();
+      resize?.();
+      frames.shift()?.(0);
+    });
+    expect(row.getBoundingClientRect().height).toBe(92);
+    expect(toolbar.style.insetBlockStart).toBe(initial);
+
+    // An expanded canvas in the preceding row now blocks the above-sender position.
+    cardAbove.bottom = 388;
+    act(() => {
+      row.parentElement!.dispatchEvent(new Event('scroll'));
+      frames.shift()?.(0);
+    });
+    expect(toolbar.style.insetBlockStart).toBe('34px');
   });
 
   it('ignores cards that do not reach the toolbar or belong to a later row', () => {

@@ -95,7 +95,8 @@ type FoldSpan = Span & { ownRow: boolean };
  * place. `usual` is that place, `covered` where what floats over the top of the timeline ends,
  * `height` the toolbar's own height, `folds` the fold buttons and preceding inline canvases under
  * its span, `senderLine` the row's sender line where it is under the span, and `contentActions`
- * the row's code block and file actions and sticky activity toggles under the span.
+ * the row's code block and file actions and sticky activity toggles under the span. `currentOffset`
+ * is the clearance already applied to the open toolbar, if any.
  */
 export const toolbarOffset = (
   usual: number,
@@ -104,7 +105,8 @@ export const toolbarOffset = (
   height: number,
   folds: FoldSpan[],
   senderLine?: Span,
-  contentActions: Span[] = []
+  contentActions: Span[] = [],
+  currentOffset?: number
 ): number | undefined => {
   const overlapsControl = (at: number, control: Span) =>
     at < control.bottom && at + height > control.top;
@@ -163,9 +165,14 @@ export const toolbarOffset = (
   ) {
     const below = senderLine.bottom + CONTROL_GAP_PX;
     const above = Math.min(0, senderLine.top) - height;
-    if (below + height <= rowHeight - ROW_END_GAP_PX && clearAt(below)) {
-      top = below;
-    } else if (top <= usual + 0.5 && above >= covered && clearAt(above)) {
+    const fitsBelow = below + height <= rowHeight - ROW_END_GAP_PX && clearAt(below);
+    // Keep the open toolbar under the pointer if a new reaction chip makes room below.
+    if (
+      (!fitsBelow || currentOffset === Math.round(above)) &&
+      top <= usual + 0.5 &&
+      above >= covered &&
+      clearAt(above)
+    ) {
       top = above;
     } else if (clearAt(below)) {
       top = below;
@@ -234,7 +241,8 @@ export const useToolbarClearance = (
         bar.height,
         [...folds, ...canvases],
         senderLine,
-        contentActions
+        contentActions,
+        clearanceRef.current
       );
       if (next !== clearanceRef.current) setClearance(next);
     };
