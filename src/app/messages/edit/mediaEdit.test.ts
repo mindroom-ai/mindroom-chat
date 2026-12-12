@@ -1,0 +1,246 @@
+import {
+  EventType,
+  MatrixEvent,
+  MsgType,
+  RelationType,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
+import { THREAD_FORK_KEY } from '../../matrix/protocol/threadFork';
+import { getFileMsgContent, MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { createRoomUploadItems } from '../../matrix/send/roomInputUploadPreparation';
+import type { TUploadItem } from '../../matrix/state/upload';
+import {
+  applyCaptionToMediaContent,
+  buildCaptionOnlyMediaContent,
+  buildMediaEditEnvelope,
+  getMediaFilename,
+  uploadReplacementMedia,
+} from './mediaEdit';
+import { mediaEditStrings } from './strings';
+
+const mxc = 'mxc://example.org/attachment';
+const media = { msgtype: MsgType.Image as const, body: 'lake.jpg', url: mxc };
+
+it('uses the legacy body as filename, and keeps only safe media and fork fields', () => {
+  const fork = { thread_id: '$source', event_id: '$parent' };
+  const info = { mimetype: 'image/jpeg' };
+  const latest = {
+    ...media,
+    file: { url: mxc, iv: 'iv' },
+    info,
+    'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' },
+    'io.mindroom.submission': { id: 'send' },
+    [MEDIA_SPOILER_PROPERTY]: true,
+    [THREAD_FORK_KEY]: { event_id: '$wrong' },
+  };
+  const content = buildCaptionOnlyMediaContent(
+    latest,
+    { [THREAD_FORK_KEY]: fork },
+    { plain: 'New caption' }
+  );
+  expect(content).toEqual({
+    msgtype: MsgType.Image,
+    filename: 'lake.jpg',
+    body: 'New caption',
+    file: latest.file,
+    info,
+    [MEDIA_SPOILER_PROPERTY]: true,
+    [THREAD_FORK_KEY]: fork,
+    'm.mentions': {},
+  });
+  expect(content.info).not.toBe(info);
+  expect(getMediaFilename({ filename: '', body: '' })).toBe('file');
+  expect(getMediaFilename({ filename: 'real.png', body: 'Caption' })).toBe('real.png');
+  expect(() =>
+    buildCaptionOnlyMediaContent({ ...media, url: 'https://example.org/file' }, {}, { plain: '' })
+  ).toThrow(mediaEditStrings.invalidSource);
+});
+
+it('includes rich HTML and mentions only for a caption, retaining caption HTML on attachment-only edits', () => {
+  const latest = { ...media, filename: 'lake.jpg', body: 'Before' };
+  const mentions = { user_ids: ['@ada:example.org'], room: true };
+  const rich = { plain: 'After', html: '<strong>After</strong>', mentions };
+  expect(buildCaptionOnlyMediaContent(latest, {}, rich)).toMatchObject({
+    body: rich.plain,
+    format: 'org.matrix.custom.html',
+    formatted_body: rich.html,
+    'm.mentions': mentions,
+  });
+  const plain = { plain: 'After', html: '<p>After</p>' };
+  expect(buildCaptionOnlyMediaContent(latest, {}, plain)).not.toHaveProperty('formatted_body');
+  expect(
+    applyCaptionToMediaContent(media, 'replacement.jpg', { ...plain, preserveHtml: true }, {})
+  ).toMatchObject({
+    body: 'After',
+    formatted_body: '<p>After</p>',
+  });
+  for (const body of ['', ' \n ', ' lake.jpg ']) {
+    expect(buildCaptionOnlyMediaContent(latest, {}, { ...rich, plain: body })).toEqual({
+      ...media,
+      filename: 'lake.jpg',
+      'm.mentions': {},
+    });
+  }
+});
+
+it('always targets the original event and rejects envelopes that exceed the UTF-8 limit', () => {
+  const target = new MatrixEvent({
+    event_id: '$original',
+    type: EventType.RoomMessage,
+    content: media,
+  });
+  const newContent = buildCaptionOnlyMediaContent(media, {}, { plain: 'After' });
+  const envelope = buildMediaEditEnvelope(target, newContent);
+  expect(envelope).toEqual({
+    ...newContent,
+    body: '* After',
+    'm.new_content': newContent,
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: '$original' },
+  });
+  target.makeReplaced(
+    new MatrixEvent({ event_id: '$firstEdit', type: EventType.RoomMessage, content: envelope })
+  );
+  expect(buildMediaEditEnvelope(target, { ...newContent, body: 'Again' })['m.relates_to']).toEqual(
+    envelope['m.relates_to']
+  );
+  // This would fit if limited by character count instead of UTF-8 bytes.
+  expect(() =>
+    buildMediaEditEnvelope(target, {
+      ...newContent,
+      body: '猫'.repeat(Math.floor(MAX_EVENT_CONTENT_BYTES / 4)),
+    })
+  ).toThrow(mediaEditStrings.captionTooLong);
+});
+
+vi.mock('../../matrix/send/roomInputUploadPreparation', () => ({ createRoomUploadItems: vi.fn() }));
+vi.mock('../../matrix/send/msgContent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../matrix/send/msgContent')>();
+  return {
+    ...actual,
+    getFileMsgContent: vi.fn(actual.getFileMsgContent),
+    getImageMsgContent: async (_client: MatrixClient, item: TUploadItem, url: string) => ({
+      ...actual.getFileMsgContent(item, url),
+      msgtype: MsgType.Image,
+      [actual.MEDIA_SPOILER_PROPERTY]: item.metadata.markedAsSpoiler,
+    }),
+  };
+});
+
+const setupUpload = (encrypted: boolean, type = 'application/pdf') => {
+  const file = new File(['plain'], 'replacement', { type });
+  const encryptedFile = new File(['ciphertext'], file.name, { type: 'application/octet-stream' });
+  const encInfo = encrypted
+    ? ({ iv: 'iv', hashes: { sha256: 'hash' }, v: 'v2' } as TUploadItem['encInfo'])
+    : undefined;
+  const prepared = { file: encrypted ? encryptedFile : file, originalFile: file, encInfo };
+  const uploadContent = vi.fn().mockResolvedValue({ content_uri: mxc });
+  const client = { uploadContent } as unknown as MatrixClient;
+  const room = { hasEncryptionStateEvent: () => encrypted } as Room;
+  vi.mocked(createRoomUploadItems).mockImplementation(async (_files, _room, metadata) => [
+    { ...prepared, metadata: metadata?.(file, 0) ?? { markedAsSpoiler: false } },
+  ]);
+  return {
+    file,
+    prepared,
+    uploadContent,
+    upload: () => uploadReplacementMedia(client, room, file, { preserveSpoiler: true }),
+  };
+};
+
+describe('replacement upload', () => {
+  afterEach(() => vi.clearAllMocks());
+
+  it.each(['none', 'prepError', 'no encryption'])('aborts before upload on %s', async (failure) => {
+    const { file, upload, uploadContent } = setupUpload(true);
+    vi.mocked(createRoomUploadItems).mockResolvedValueOnce(
+      failure === 'none'
+        ? []
+        : [
+            {
+              file,
+              originalFile: file,
+              encInfo: undefined,
+              metadata: { markedAsSpoiler: false },
+              ...(failure === 'prepError'
+                ? { prepError: new Error('cannot encrypt') as TUploadItem['prepError'] }
+                : {}),
+            },
+          ]
+    );
+    await expect(upload()).rejects.toThrow(
+      failure === 'no encryption'
+        ? mediaEditStrings.encryptionFailed
+        : mediaEditStrings.preparationFailed
+    );
+    expect(uploadContent).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'https://example.org/invalid'])(
+    'rejects missing or non-MXC upload response (%s) without fallback',
+    async (uri) => {
+      const { prepared, upload, uploadContent } = setupUpload(true);
+      uploadContent.mockResolvedValueOnce({ content_uri: uri });
+      await expect(upload()).rejects.toThrow();
+      expect(uploadContent).toHaveBeenCalledExactlyOnceWith(
+        prepared.file,
+        expect.objectContaining({ includeFilename: false })
+      );
+    }
+  );
+
+  it('uploads only encrypted bytes without a filename or original MIME type', async () => {
+    const { file, prepared, upload, uploadContent } = setupUpload(true);
+    const content = await upload();
+    expect(uploadContent).toHaveBeenCalledExactlyOnceWith(
+      prepared.file,
+      expect.objectContaining({
+        name: undefined,
+        includeFilename: false,
+        type: 'application/octet-stream',
+      })
+    );
+    expect(prepared.file).not.toBe(file);
+    expect(content).toMatchObject({
+      file: { url: mxc, iv: 'iv' },
+      filename: file.name,
+      msgtype: MsgType.File,
+    });
+    expect(content).not.toHaveProperty('url');
+  });
+
+  it.each([
+    ['image/png', MsgType.Image, true],
+    ['video/mp4', MsgType.File, undefined],
+    ['', MsgType.File, undefined],
+  ])('uses URL-only content and classifies %s strictly', async (mime, msgtype, spoiler) => {
+    const { file, upload, uploadContent } = setupUpload(false, mime);
+    const content = await upload();
+    expect(uploadContent).toHaveBeenCalledExactlyOnceWith(
+      file,
+      expect.objectContaining({
+        includeFilename: true,
+        name: file.name,
+        type: mime || 'application/octet-stream',
+      })
+    );
+    expect(content).toMatchObject({ msgtype, url: mxc });
+    expect(content[MEDIA_SPOILER_PROPERTY]).toBe(spoiler);
+    expect(content).not.toHaveProperty('file');
+  });
+
+  it.each([
+    [true, { url: mxc }],
+    [true, { url: mxc, file: { url: mxc } }],
+    [true, { file: { url: 'https://example.org/invalid' } }],
+    [false, { file: { url: mxc } }],
+    [false, { url: mxc, file: undefined }],
+  ])('rejects malformed builder output (encrypted=%s, %j)', async (encrypted, source) => {
+    const { upload, uploadContent } = setupUpload(encrypted);
+    vi.mocked(getFileMsgContent).mockReturnValueOnce({ msgtype: MsgType.File, ...source });
+    await expect(upload()).rejects.toThrow(mediaEditStrings.invalidUpload);
+    expect(uploadContent).toHaveBeenCalledOnce();
+  });
+});

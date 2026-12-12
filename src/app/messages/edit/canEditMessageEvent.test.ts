@@ -1,0 +1,135 @@
+import {
+  EventType,
+  MatrixEvent,
+  MsgType,
+  RelationType,
+  type IContent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canEditEvent } from '../../matrix/room';
+import { canEditMessageEvent, isEditableMediaContent } from './canEditMessageEvent';
+
+// Row test suites can stub only the text eligibility function from the room module.
+vi.mock('../../matrix/room', () => ({
+  canEditEvent: vi.fn(),
+}));
+
+afterEach(() => vi.resetAllMocks());
+
+const me = '@me:example.org';
+const client = { getUserId: () => me } as MatrixClient;
+const media = { msgtype: MsgType.Image, body: 'lake.jpg', url: 'mxc://example.org/lake' };
+const message = (
+  content: IContent = media,
+  sender = me,
+  type = EventType.RoomMessage,
+  event_id = '$media'
+) => new MatrixEvent({ content, sender, type, event_id });
+
+describe('edit eligibility', () => {
+  it.each([
+    media,
+    { msgtype: MsgType.File, file: { url: 'mxc://example.org/encrypted' } },
+    { ...media, 'io.mindroom.submission': { id: 'send', more: false } },
+  ])('allows an own standalone attachment with an MXC source (%j)', (content) => {
+    expect(
+      canEditMessageEvent(
+        client,
+        new MatrixEvent({
+          event_id: '$media',
+          type: EventType.RoomMessage,
+          sender: me,
+          content,
+        })
+      )
+    ).toBe(true);
+  });
+
+  it.each([
+    null,
+    [media],
+    { ...media, url: undefined },
+    { ...media, url: 'https://example.org/lake' },
+    { ...media, url: undefined, file: { url: 'blob:private' } },
+    { ...media, msgtype: MsgType.Video },
+    { ...media, msgtype: MsgType.File, 'io.mindroom.long_text': {} },
+    { ...media, msgtype: MsgType.File, 'io.mindroom.paste_attachment': false },
+  ])('rejects unsupported media content (%j)', (content) => {
+    expect(isEditableMediaContent(content)).toBe(false);
+  });
+
+  it('allows media inside a thread and leaves ID confirmation to the caller', () => {
+    expect(
+      canEditMessageEvent(
+        client,
+        message(
+          {
+            ...media,
+            'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' },
+          },
+          me,
+          EventType.RoomMessage,
+          '~pending'
+        )
+      )
+    ).toBe(true);
+  });
+
+  it.each([
+    { 'm.in_reply_to': { event_id: '$reply' } },
+    { rel_type: RelationType.Reference, event_id: '$reference' },
+    { rel_type: RelationType.Replace, event_id: '$media' },
+  ])('rejects other relations (%j)', (relation) => {
+    const content = { ...media, 'm.relates_to': relation };
+    expect(canEditMessageEvent(client, message(content))).toBe(false);
+  });
+
+  it('rejects other senders, redactions and unreadable targets', () => {
+    expect(canEditMessageEvent(client, message(media, '@other:example.org'))).toBe(false);
+    expect(canEditMessageEvent(client, message(media, me, EventType.RoomMessageEncrypted))).toBe(
+      false
+    );
+    const failed = message();
+    vi.spyOn(failed, 'isDecryptionFailure').mockReturnValue(true);
+    expect(canEditMessageEvent(client, failed)).toBe(false);
+    const redacted = message();
+    redacted.makeRedacted(
+      new MatrixEvent({ type: EventType.RoomRedaction, event_id: '$redaction' }),
+      {
+        getUnfilteredTimelineSet: () => undefined,
+      } as unknown as Room
+    );
+    expect(canEditMessageEvent(client, redacted)).toBe(false);
+  });
+
+  it('checks the latest SDK replacement content and refuses unreadable replacements', () => {
+    const target = message();
+    const latest = new MatrixEvent({
+      event_id: '$edit',
+      sender: me,
+      type: EventType.RoomMessage,
+      content: { 'm.new_content': { ...media, msgtype: MsgType.File } },
+    });
+    const replacing = vi.spyOn(target, 'replacingEvent').mockReturnValue(latest);
+    expect(canEditMessageEvent(client, target)).toBe(true);
+    latest.getContent()['m.new_content'].url = 'https://example.org/file';
+    expect(canEditMessageEvent(client, target)).toBe(false);
+    latest.getContent()['m.new_content'].url = media.url;
+    vi.spyOn(latest, 'isDecryptionFailure').mockReturnValue(true);
+    expect(canEditMessageEvent(client, target)).toBe(false);
+    replacing.mockReturnValue(message(media, me, EventType.RoomMessageEncrypted, '$encrypted'));
+    expect(canEditMessageEvent(client, target)).toBe(false);
+  });
+
+  it.each([
+    { msgtype: MsgType.Text, body: 'Text' },
+    { msgtype: MsgType.File, 'io.mindroom.long_text': {} },
+  ])('defers to text/long-text editing before checking media rules (%j)', (content) => {
+    vi.mocked(canEditEvent).mockReturnValue(true);
+    const event = new MatrixEvent({ content });
+    expect(canEditMessageEvent(client, event)).toBe(true);
+    expect(canEditEvent).toHaveBeenCalledWith(client, event);
+  });
+});

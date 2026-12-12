@@ -1,0 +1,289 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  EventType,
+  MatrixEvent,
+  MsgType,
+  RelationType,
+  type IContent,
+  type Room,
+} from 'matrix-js-sdk';
+import { Editor, Transforms } from 'slate';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { MessageEditor } from './MessageEditor';
+import { uploadReplacementMedia } from './mediaEdit';
+import { mediaEditStrings as strings } from './strings';
+
+const mocks = vi.hoisted(() => ({
+  client: { getUserId: () => '@me:example.org', sendMessage: vi.fn() },
+  editor: undefined as Editor | undefined,
+}));
+vi.mock('../../editor/Editor', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../editor/Editor')>();
+  return {
+    ...actual,
+    useEditor: () => {
+      const editor = actual.useEditor();
+      mocks.editor = editor;
+      return editor;
+    },
+  };
+});
+vi.mock('../../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => mocks.client,
+  useOptionalMatrixClient: () => mocks.client,
+}));
+vi.mock('../../emoji/useImagePackRooms', () => ({ useImagePackRooms: () => [] }));
+vi.mock('../../config/useClientConfig', () => ({ useOptionalClientConfig: () => undefined }));
+vi.mock('../../preferences/useSettingValue', () => ({ useSettingValue: () => false }));
+vi.mock('../../editor/autocomplete/EmoticonAutocomplete', () => ({
+  EmoticonAutocomplete: () => null,
+}));
+vi.mock('./mediaEdit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./mediaEdit')>()),
+  uploadReplacementMedia: vi.fn(),
+}));
+
+// jsdom does not expose the Editable state Slate reads while handling keys.
+Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.closest('[contenteditable]')?.getAttribute('contenteditable') === 'true';
+  },
+});
+
+const filename = 'scan\u202E.png';
+const roomId = '!room:example.org';
+const original = {
+  msgtype: MsgType.Image,
+  filename,
+  body: filename,
+  url: 'mxc://example.org/original',
+  info: { mimetype: 'image/png', size: 1024 },
+};
+const replacement = {
+  msgtype: MsgType.File,
+  filename: 'notes.pdf',
+  body: 'notes.pdf',
+  url: 'mxc://example.org/notes',
+};
+
+beforeEach(() => {
+  mocks.client.sendMessage.mockResolvedValue({ event_id: '$edit' });
+  vi.mocked(uploadReplacementMedia).mockResolvedValue(replacement);
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static override createObjectURL = vi.fn().mockReturnValue('blob:staged');
+      static override revokeObjectURL = vi.fn();
+    }
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+  mocks.editor = undefined;
+});
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+};
+
+const setup = async (content: IContent = original) => {
+  const onDone = vi.fn();
+  const paneKey = vi.fn();
+  const event = new MatrixEvent({
+    type: EventType.RoomMessage,
+    event_id: '$target',
+    room_id: roomId,
+    sender: mocks.client.getUserId(),
+    content: { ...content, 'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' } },
+  });
+  const timelineSet = { relations: { getChildEventsForEvent: () => undefined } };
+  const room = {
+    roomId,
+    hasEncryptionStateEvent: () => false,
+    getThread: () => ({ getUnfilteredTimelineSet: () => timelineSet }),
+  } as unknown as Room;
+  const view = render(
+    <div onKeyDown={paneKey}>
+      <MessageEditor room={room} mEvent={event} onDone={onDone} />
+    </div>
+  );
+  const caption = await screen.findByLabelText(strings.caption);
+  const choose = view.container.querySelector<HTMLInputElement>('input[type=file]')!;
+  return {
+    ...view,
+    onDone,
+    paneKey,
+    caption,
+    event,
+    stage: (file: File) => fireEvent.change(choose, { target: { files: [file] } }),
+  };
+};
+
+const typeCaption = async (text: string) =>
+  act(async () => {
+    const editor = mocks.editor!;
+    Transforms.select(editor, Editor.range(editor, []));
+    if (text) Transforms.insertText(editor, text);
+    else Transforms.delete(editor);
+  });
+const press = (node: HTMLElement, key: string, keyCode: number, extra?: object) =>
+  fireEvent.keyDown(node, { key, code: key, keyCode, ...extra });
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+const file = (name = replacement.filename, type = 'application/pdf') =>
+  new File(['bytes'], name, { type });
+
+it('shows sanitized metadata and reverts the staged picture, revoking previews on change and unmount', async () => {
+  const { container, stage, onDone, unmount } = await setup({
+    ...original,
+    [MEDIA_SPOILER_PROPERTY]: true,
+  });
+  expect(screen.getByText('scan<U+202E>.png')).toBeDefined();
+  expect(screen.getByText(/image\/png.*1.0 KB.*Spoiler/)).toBeDefined();
+  expect(screen.getByRole('button', { name: strings.replaceImage })).toBeDefined();
+  stage(file('stage.png', 'image/png'));
+  expect(screen.getByText(strings.replacement)).toBeDefined();
+  expect(screen.getByText('stage.png')).toBeDefined();
+  expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:staged');
+  stage(file('other.png', 'image/png'));
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: strings.revert }));
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('scan<U+202E>.png')).toBeDefined();
+  save();
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+  stage(file('stage.png', 'image/png'));
+  unmount();
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  ['', 'A caption'],
+  ['Before', ''],
+  ['Before', 'Edited'],
+])('saves caption %j -> %j to the original event in the thread', async (initial, text) => {
+  const { caption, onDone } = await setup({ ...original, body: initial || filename });
+  expect(caption.textContent?.trim()).toBe(initial);
+  await typeCaption(text);
+  press(caption, 'Enter', 13, { shiftKey: true });
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+  press(caption, 'Enter', 13);
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  expect(mocks.client.sendMessage).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    '$thread',
+    expect.objectContaining({
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
+      'm.new_content': expect.objectContaining({
+        body: text || filename,
+        filename,
+        url: original.url,
+      }),
+    })
+  );
+});
+
+it('stops idle Escape before the pane and treats edits to an empty caption as a no-op', async () => {
+  const { caption, onDone, paneKey } = await setup();
+  await typeCaption(filename);
+  save();
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+  onDone.mockClear();
+  press(caption, 'Escape', 27);
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(paneKey).not.toHaveBeenCalled();
+});
+
+it('disables all actions during upload and send, then keeps the staging and caption for retry', async () => {
+  const { caption, stage, onDone, paneKey } = await setup({
+    ...original,
+    body: 'Before',
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p>Before</p>',
+  });
+  const { promise: uploading, resolve } = deferred<IContent>();
+  const { promise: saving, reject } = deferred<unknown>();
+  vi.mocked(uploadReplacementMedia).mockReturnValueOnce(uploading);
+  mocks.client.sendMessage.mockReturnValueOnce(saving);
+  stage(file());
+  save();
+  const assertBusy = () => {
+    for (const name of ['Save', 'Cancel', strings.replaceImage, strings.revert]) {
+      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(caption.getAttribute('contenteditable')).toBe('false');
+    press(caption, 'Escape', 27);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(paneKey).not.toHaveBeenCalled();
+  };
+  assertBusy();
+  save();
+  expect(uploadReplacementMedia).toHaveBeenCalledOnce();
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+  await act(async () => resolve(replacement));
+  assertBusy();
+  await act(async () => reject(new Error('Unexpected server details')));
+  expect(screen.getByRole('alert').textContent).toBe(strings.failed);
+  expect(screen.getByText(replacement.filename)).toBeDefined();
+  expect(caption.textContent).toBe('Before');
+  expect(onDone).not.toHaveBeenCalled();
+  save();
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  expect(mocks.client.sendMessage).toHaveBeenLastCalledWith(
+    roomId,
+    '$thread',
+    expect.objectContaining({
+      'm.new_content': expect.objectContaining({
+        ...replacement,
+        body: 'Before',
+        formatted_body: '<p>Before</p>',
+      }),
+    })
+  );
+});
+
+it.each(['unmounted', 'redacted', 'undecrypted'])(
+  'does not dispatch after a target becomes %s during upload',
+  async (state) => {
+    const { stage, event, unmount, onDone } = await setup();
+    const { promise, resolve } = deferred<IContent>();
+    vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
+    stage(file());
+    save();
+    if (state === 'unmounted') unmount();
+    else if (state === 'redacted') {
+      event.makeRedacted(
+        new MatrixEvent({ type: EventType.RoomRedaction, event_id: '$redaction' }),
+        {
+          getUnfilteredTimelineSet: () => undefined,
+        } as unknown as Room
+      );
+    } else {
+      const pending = new MatrixEvent({
+        event_id: '$pending',
+        type: EventType.RoomMessageEncrypted,
+        sender: mocks.client.getUserId(),
+        room_id: roomId,
+      });
+      vi.spyOn(pending, 'isDecryptionFailure').mockReturnValue(true);
+      event.makeReplaced(pending);
+    }
+    await act(async () => resolve(replacement));
+    expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    if (state !== 'unmounted')
+      expect(screen.getByRole('alert').textContent).toBe(strings.targetUnavailable);
+  }
+);

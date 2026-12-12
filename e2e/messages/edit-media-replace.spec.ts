@@ -1,0 +1,262 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { createClient, EventType, MatrixEvent, type IEvent } from 'matrix-js-sdk';
+import { buildLoginPath } from '../env';
+import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+  type DisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  createDefaultThreadFilterState,
+  joinRoom,
+  matrixFetch,
+  seedRoomOverviewState,
+} from '../helpers/matrix';
+
+test.beforeEach(async () => {
+  test.skip(
+    !(await disposableHomeserverIsUp()),
+    `No homeserver at ${HOMESERVER}; run \`just hs-up\``
+  );
+  test.setTimeout(180_000);
+});
+
+const account = () => {
+  const id = randomUUID();
+  return registerDisposableUser(`edit_media_${id.replaceAll('-', '')}`, id);
+};
+
+const openRoom = async (page: Page, user: DisposableUser, roomId: string) => {
+  await page.goto(buildLoginPath(HOMESERVER));
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: user.username,
+    password: user.password,
+  });
+  await seedRoomOverviewState({
+    page,
+    roomId,
+    userId: user.userId,
+    viewMode: 'classic',
+    filterState: createDefaultThreadFilterState(),
+  });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const viewSwitch = page.locator('[data-room-view-switch]');
+  await expect(viewSwitch).toBeVisible({ timeout: 60_000 });
+  if ((await viewSwitch.getAttribute('aria-pressed')) === 'true') await viewSwitch.click();
+};
+
+const roomInput = (page: Page) => page.locator('[data-editable-name="RoomInput"]');
+const renderedCaption = (row: Locator) => row.locator('[data-find-searchable="caption"]');
+const captionEditor = (row: Locator) => row.locator('[data-editable-name="MediaMessageEditor"]');
+const nextEventId = async (page: Page, roomId: string, type: EventType) => {
+  const path = `/rooms/${roomId}/send/${type}/`;
+  const response = await page.waitForResponse(
+    (res) =>
+      res.request().method() === 'PUT' &&
+      decodeURIComponent(new URL(res.url()).pathname).includes(path) &&
+      res.ok(),
+    { timeout: 60_000 }
+  );
+  const { event_id: id } = (await response.json()) as { event_id: string };
+  return id;
+};
+const rowFor = (page: Page, eventId: string) => page.locator(`[data-message-id="${eventId}"]`);
+const readEvent = (user: DisposableUser, roomId: string, eventId: string) =>
+  matrixFetch<IEvent>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(eventId)}`,
+    { accessToken: user.accessToken }
+  );
+
+const photo = async (page: Page, name: string, width: number) => {
+  const base64 = await page.evaluate((w) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: w, height: 24 });
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#1d4ed8';
+    context.fillRect(0, 0, w, 24);
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  }, width);
+  return { name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') };
+};
+
+const sendPhoto = async (page: Page, roomId: string, type: EventType) => {
+  const picture = await photo(page, 'before.png', 32);
+  const picker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+  await (await picker).setFiles(picture);
+  await expect(page.getByText(picture.name, { exact: true }).first()).toBeVisible();
+  await roomInput(page).click();
+  const [eventId] = await Promise.all([
+    nextEventId(page, roomId, type),
+    page.keyboard.press('Enter'),
+  ]);
+  const row = rowFor(page, eventId);
+  await expect(row.getByRole('img', { name: picture.name })).toBeVisible({ timeout: 60_000 });
+  return { eventId, row };
+};
+
+const openEdit = async (row: Locator) => {
+  await row.hover();
+  await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  await expect(captionEditor(row)).toBeFocused();
+};
+
+const setCaption = async (page: Page, row: Locator, text: string) => {
+  await captionEditor(row).press('ControlOrMeta+a');
+  if (text) await page.keyboard.insertText(text);
+  else await page.keyboard.press('Backspace');
+};
+
+const saveEdit = async (page: Page, row: Locator, roomId: string, type: EventType) => {
+  const [editId] = await Promise.all([
+    nextEventId(page, roomId, type),
+    row.getByRole('button', { name: 'Save', exact: true }).click(),
+  ]);
+  await expect(captionEditor(row)).toHaveCount(0);
+  return editId;
+};
+
+test('a single sent image can gain a caption, become a file, and keep its latest revision after reload', async ({
+  page,
+}) => {
+  const user = await account();
+  const roomId = await createRoom(HOMESERVER, user.accessToken, { name: 'Attachment editing' });
+  await openRoom(page, user, roomId);
+  const type = EventType.RoomMessage;
+  const { eventId, row } = await sendPhoto(page, roomId, type);
+  const original = await readEvent(user, roomId, eventId);
+  expect(original.content.msgtype).toBe('m.image');
+
+  const save = async (expected: Record<string, unknown>) => {
+    const editId = await saveEdit(page, row, roomId, type);
+    const edit = await readEvent(user, roomId, editId);
+    expect(edit.content['m.relates_to']).toMatchObject({
+      rel_type: 'm.replace',
+      event_id: eventId,
+    });
+    expect(edit.content['m.new_content']).toMatchObject(expected);
+    expect(edit.content['m.new_content']).not.toHaveProperty(['io.mindroom.submission']);
+  };
+  await roomInput(page).press('ArrowUp');
+  await expect(captionEditor(row)).toBeFocused();
+  await setCaption(page, row, 'First caption');
+  await save({
+    msgtype: 'm.image',
+    filename: 'before.png',
+    body: 'First caption',
+    url: original.content.url,
+  });
+  await expect(renderedCaption(row)).toContainText('First caption');
+
+  await openEdit(row);
+  await expect(captionEditor(row)).toHaveText('First caption');
+  await setCaption(page, row, 'Updated caption');
+  await save({
+    msgtype: 'm.image',
+    filename: 'before.png',
+    body: 'Updated caption',
+    url: original.content.url,
+  });
+  await expect(renderedCaption(row)).toContainText('Updated caption');
+
+  await openEdit(row);
+  const chooser = page.waitForEvent('filechooser');
+  await row.getByRole('button', { name: 'Replace image' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'notes.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('Replacement content'),
+  });
+  await save({
+    msgtype: 'm.file',
+    filename: 'notes.bin',
+    body: 'Updated caption',
+    url: expect.stringMatching(/^mxc:\/\//),
+  });
+  await expect(row.getByRole('button', { name: 'Download notes.bin' })).toBeVisible();
+  await expect(row.getByRole('img', { name: 'before.png' })).toHaveCount(0);
+
+  await openEdit(row);
+  await expect(row.getByRole('button', { name: 'Replace file' })).toBeVisible();
+  await setCaption(page, row, '');
+  await save({ msgtype: 'm.file', filename: 'notes.bin', body: 'notes.bin', 'm.mentions': {} });
+  await expect(renderedCaption(row)).toHaveCount(0);
+  await expect(
+    row.locator('[data-find-ignore="true"]').getByText('(edited)', { exact: true })
+  ).toBeVisible();
+
+  await openEdit(row);
+  await setCaption(page, row, 'Final caption');
+  await save({ msgtype: 'm.file', body: 'Final caption', filename: 'notes.bin' });
+  await page.reload();
+  await expect(renderedCaption(row)).toContainText('Final caption', { timeout: 60_000 });
+  await expect(row.getByRole('button', { name: 'Download notes.bin' })).toBeVisible();
+});
+
+test('an encrypted media replacement is file-only and decodes after a reload', async ({ page }) => {
+  const sender = await account();
+  const reader = await account();
+  const roomId = await createRoom(HOMESERVER, sender.accessToken, {
+    name: 'Encrypted attachment editing',
+    encrypted: true,
+    invite: [reader.userId],
+  });
+  await joinRoom(HOMESERVER, reader.accessToken, roomId);
+  // A second device independently decrypts the actual replacement event from the server.
+  const { device_id: deviceId } = await matrixFetch<{ device_id: string }>(
+    HOMESERVER,
+    '/account/whoami',
+    { accessToken: reader.accessToken }
+  );
+  const observer = createClient({
+    baseUrl: HOMESERVER,
+    accessToken: reader.accessToken,
+    userId: reader.userId,
+    deviceId,
+  });
+  await observer.initRustCrypto({ useIndexedDB: false });
+  try {
+    await observer.startClient();
+    await expect.poll(() => observer.isInitialSyncComplete()).toBe(true);
+    await openRoom(page, sender, roomId);
+    const { eventId, row } = await sendPhoto(page, roomId, EventType.RoomMessageEncrypted);
+    await openEdit(row);
+    const chooser = page.waitForEvent('filechooser');
+    await row.getByRole('button', { name: 'Replace image' }).click();
+    const picture = await photo(page, 'after.png', 48);
+    await (await chooser).setFiles(picture);
+    const editId = await saveEdit(page, row, roomId, EventType.RoomMessageEncrypted);
+    const raw = await readEvent(reader, roomId, editId);
+    expect(raw.type).toBe(EventType.RoomMessageEncrypted);
+    expect(raw.content).not.toHaveProperty(['m.new_content']);
+    await expect(async () => {
+      const edit = new MatrixEvent({ ...raw, room_id: roomId });
+      await observer.decryptEventIfNeeded(edit);
+      expect(edit.isDecryptionFailure()).toBe(false);
+      const content = edit.getContent();
+      expect(content['m.relates_to']).toMatchObject({ rel_type: 'm.replace', event_id: eventId });
+      expect(content['m.new_content']).toMatchObject({
+        msgtype: 'm.image',
+        filename: picture.name,
+        body: picture.name,
+        file: { url: expect.stringMatching(/^mxc:\/\//), iv: expect.any(String) },
+      });
+      expect(content['m.new_content']).not.toHaveProperty('url');
+    }).toPass({ timeout: 45_000 });
+
+    await page.reload();
+    const image = row.getByRole('img', { name: picture.name });
+    await expect(image).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(48);
+    await expect(row.getByText('(edited)', { exact: true })).toBeVisible();
+  } finally {
+    observer.stopClient();
+  }
+});
