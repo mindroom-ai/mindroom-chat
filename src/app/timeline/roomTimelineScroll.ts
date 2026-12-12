@@ -107,21 +107,6 @@ export const isLatestAnchorInReach = (
 };
 
 /**
- * Whether the scroll area is at its bottom now, or with `latestAtTopRef` at the rows' latest end;
- * before it mounts, the last known answer.
- */
-export const useViewportAtBottomNow = (
-  scrollRef: MutableRefObject<HTMLElement | null>,
-  atBottomRef: MutableRefObject<boolean>,
-  latestAtTopRef?: MutableRefObject<boolean>
-) =>
-  useCallback(() => {
-    const element = scrollRef.current;
-    if (!element) return atBottomRef.current;
-    return isNearLatestEnd(element, !!latestAtTopRef?.current);
-  }, [atBottomRef, latestAtTopRef, scrollRef]);
-
-/**
  * A place in the room's rows: the row of `eventId` starts `offset` px below the scroll area's top.
  */
 export type RoomRowsPlace = { roomId: string; eventId: string; offset: number };

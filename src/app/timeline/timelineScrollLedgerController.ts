@@ -20,6 +20,7 @@ import {
   type VirtualItem,
   type Virtualizer,
 } from '@tanstack/react-virtual';
+import { planThreadHistoryAnchor } from './threadHistoryAnchorPlan';
 import { threadScrollRange } from './threadScrollRange';
 import { useTimelineSelectionRange } from './timelineSelection';
 import type { ItemRange } from './useVirtualPaginator';
@@ -390,18 +391,7 @@ export const useTimelineScrollLedgerController = ({
   const explicitToggle = before.explicitFoldIntent !== explicitFoldIntent;
   const boundaryChanged = before.inlineBoundaryKey !== inlineBoundaryKey;
   const prev = virtualizerRef.current;
-  const staleKeys = new Set<VirtualItemKey>();
-  let survivingAnchor:
-    | {
-        key: VirtualItemKey;
-        oldIndex: number;
-        oldStart: number;
-        anchorOffset: number;
-        baseOffset: number;
-      }
-    | undefined;
-  let replaceCoreAnchor = false;
-  let prependAnchorKey: VirtualItemKey | undefined;
+  let historyPlan: ReturnType<typeof planThreadHistoryAnchor> | undefined;
   if (
     threadId &&
     !reflowRebuild &&
@@ -415,81 +405,26 @@ export const useTimelineScrollLedgerController = ({
       before.foldedRowKeys !== foldedRowKeys ||
       before.closedBreakKeys !== closedBreakKeys)
   ) {
-    const cached = prev.itemSizeCache;
-    for (const key of foldedRowKeys)
-      if (cached.has(key) && cached.get(key) !== 0) staleKeys.add(key);
-    for (const key of before.foldedRowKeys)
-      if (!foldedRowKeys.has(key) && cached.get(key) === 0) staleKeys.add(key);
-    for (const key of closedBreakKeys)
-      if (!before.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
-    for (const key of before.closedBreakKeys)
-      if (!closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
-    if (boundaryChanged) {
-      for (const key of [before.inlineBoundaryKey, inlineBoundaryKey]) {
-        if (key !== undefined && cached.has(key)) staleKeys.add(key);
-      }
-    }
     const el = prev.scrollElement;
     const baseOffset = prev.scrollOffset ?? el?.scrollTop ?? 0;
-    const first = prev.getVirtualItemForOffset(baseOffset);
-    const measurements = prev.measurementsCache;
-    const indexes = new Map(
-      Array.from({ length: itemCount }, (_, index) => [getItemKey(index), index])
-    );
-    const newlyCollapsed = (key: VirtualItemKey) =>
-      (foldedRowKeys.has(key) && !before.foldedRowKeys.has(key)) ||
-      (closedBreakKeys.has(key) && !before.closedBreakKeys.has(key));
-    const collapsing = (key: VirtualItemKey) =>
-      !indexes.has(key) ||
-      foldedRowKeys.has(key) ||
-      (closedBreakKeys.has(key) && !before.closedBreakKeys.has(key));
-    // Match core's leading-prefix exceptions: a tall root is reading material, and an
-    // underfilled stub has no displaced reading position to recover.
-    const underfilled =
-      el &&
-      el.clientHeight > 0 &&
-      el.scrollHeight <= el.clientHeight &&
-      (measurements.at(-1)?.end ?? 0) <= el.clientHeight + 0.5 &&
-      readVirtualizerHoldOffset(prev) === 0;
-    let index = first?.index ?? 0;
-    while (
-      !underfilled &&
-      index < anchorSkipLeading &&
-      measurements[index]?.key === getItemKey(index) &&
-      (measurements[index + 1]?.start ?? Infinity) < baseOffset + (el?.clientHeight ?? 0) / 2
-    )
-      index += 1;
-    const defaultAnchor = measurements[index];
-    const prependAnchor = prependAnchorKeyRef.current;
-    let relatedFold = false;
-    if (prependAnchor !== undefined && !underfilled && index >= anchorSkipLeading) {
-      const prependIndex = measurements.findIndex((row) => row.key === prependAnchor);
-      // An automatic fold can arrive after the prepend has settled. Skip the inserted rows
-      // only when a row at or above the prepend anchor actually folds.
-      for (let i = index; i <= prependIndex; i += 1) {
-        if (!newlyCollapsed(measurements[i]!.key)) continue;
-        index = prependIndex;
-        relatedFold = true;
-        break;
-      }
-    }
-    for (; index < measurements.length; index += 1) {
-      const { key, start, size } = measurements[index]!;
-      if (!size || collapsing(key)) continue;
-      survivingAnchor = {
-        key,
-        oldIndex: index,
-        oldStart: start,
-        anchorOffset: baseOffset - start,
-        baseOffset,
-      };
-      if (relatedFold || (indexes.get(key) ?? index) > index) prependAnchorKey = key;
-      break;
-    }
-    replaceCoreAnchor =
-      !!survivingAnchor &&
-      (relatedFold || staleKeys.size > 0 || (!!defaultAnchor && collapsing(defaultAnchor.key)));
+    const firstIndex = prev.getVirtualItemForOffset(baseOffset)?.index ?? 0;
+    historyPlan = planThreadHistoryAnchor({
+      before,
+      after: { foldedRowKeys, closedBreakKeys, inlineBoundaryKey },
+      measurements: prev.measurementsCache,
+      cached: prev.itemSizeCache,
+      keys: Array.from({ length: itemCount }, (_, index) => getItemKey(index)),
+      estimateSize,
+      firstIndex,
+      baseOffset,
+      viewportHeight: el?.clientHeight ?? 0,
+      scrollHeight: el?.scrollHeight ?? 0,
+      holdOffset: readVirtualizerHoldOffset(prev),
+      anchorSkipLeading,
+      prependAnchor: prependAnchorKeyRef.current,
+    });
   }
+  const { staleKeys, survivingAnchor, replaceCoreAnchor, prependAnchorKey } = historyPlan ?? {};
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
@@ -522,7 +457,7 @@ export const useTimelineScrollLedgerController = ({
   });
   virtualizerRef.current = virtualizer;
   const internal = asInternals(virtualizer)!;
-  if (staleKeys.size && internal.itemSizeCacheVersion !== undefined) {
+  if (staleKeys?.size && internal.itemSizeCacheVersion !== undefined) {
     for (const key of staleKeys) virtualizer.itemSizeCache.delete(key);
     internal.pendingMin = 0;
     internal.itemSizeCacheVersion += 1;

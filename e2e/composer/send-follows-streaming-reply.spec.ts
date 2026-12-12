@@ -12,6 +12,7 @@ import {
 } from '../helpers/matrix';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 import { COMPOSER_NAME } from '../helpers/composerName';
+import { WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // Regression: a reader at the bottom sends a message, and right away an agent starts typing and
 // streams its reply as a run of edits. The view must go to the sent message and stay at the
@@ -23,7 +24,12 @@ import { COMPOSER_NAME } from '../helpers/composerName';
 
 test.use({
   viewport: { width: 2000, height: 1100 },
-  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  launchOptions: async ({ browserName }, use) =>
+    use(
+      browserName === 'webkit'
+        ? { executablePath: WEBKIT_EXECUTABLE, args: [] }
+        : CHROMIUM_WITH_SCROLLBARS
+    ),
 });
 test.describe.configure({ timeout: 240_000 });
 
@@ -422,7 +428,7 @@ for (const scenario of SCENARIOS) {
   const stream = scenario.frames ? 'live frames' : 'edits';
   const timing = `typing after ${scenario.typingAfterMs} ms, reply after ${scenario.replyAfterMs} ms`;
   const where = scenario.gap ? `${scenario.gap} px above the bottom` : 'at the bottom';
-  test(`a send ${where} of a ${scenario.surface} (${scenario.view}) follows a reply streamed with ${stream}, ${timing}`, async () => {
+  test(`a send ${where} of a ${scenario.surface} (${scenario.view}) follows a reply streamed with ${stream}, ${timing} @webkit`, async () => {
     const page = shared;
     const fixture = await seedFixture(scenario.surface);
     await page.evaluate(

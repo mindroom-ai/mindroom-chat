@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -47,15 +47,11 @@ const seed = async (tailLength: number, withOlder = false) => {
   const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   const reader = await registerDisposableUser(`stage_${tag}`, 'placeholder-e2e-password');
   const agent = await registerAgentAccount(homeserver, `stage_${tag}`);
-  // Keep the surviving answer's own sender header unchanged across the fold. The regression
-  // is displacement from the disappearing progress rows and boundary, not answer growth.
-  const finisher = withOlder ? await registerAgentAccount(homeserver, `finish_${tag}`) : agent;
   const room = await createPrivateRoom(homeserver, reader.accessToken, {
     name: 'Placeholder timeline',
-    invite: [...new Set([agent.userId, finisher.userId])],
+    invite: [agent.userId],
   });
   await joinRoom(homeserver, agent.accessToken, room);
-  if (finisher !== agent) await joinRoom(homeserver, finisher.accessToken, room);
   const send = (token: string, content: Record<string, unknown>) =>
     sendRoomMessage(homeserver, token, room, { msgtype: 'm.text', ...content });
   const human = (content: Record<string, unknown>) => send(reader.accessToken, content);
@@ -74,7 +70,7 @@ const seed = async (tailLength: number, withOlder = false) => {
     // eslint-disable-next-line no-await-in-loop
     progress.push(await bot({ body, ...relation(root) }));
   }
-  const answer = await send(finisher.accessToken, {
+  const answer = await bot({
     body: 'Placeholder answer',
     ...relation(root),
   });
@@ -125,38 +121,95 @@ const threadRelations = (root: string) => (url: URL) => {
   );
 };
 
+const tearingDown = new WeakSet<Page>();
+test.afterEach(async ({ page }) => {
+  tearingDown.add(page);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+const teardownSafe =
+  (page: Page, handle: (route: Route) => Promise<void>) => async (route: Route) => {
+    try {
+      await handle(route);
+    } catch (error) {
+      if (
+        !page.isClosed() &&
+        !(
+          tearingDown.has(page) &&
+          error instanceof Error &&
+          /Response has been disposed|Target page, context or browser has been closed/.test(
+            error.message
+          )
+        )
+      )
+        throw error;
+    }
+  };
+
 /** Filter just the withheld synthetic events, leaving the root's bundled count intact. */
 const hideOlderEvents = (page: Page, ...ids: (string | undefined)[]) =>
-  page.route(/\/_matrix\/client\/.*\/(sync|messages|context|threads)([/?]|$)/, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/sync')) url.searchParams.set('timeout', '500');
-    const response = await route.fetch({ url: url.href }).catch(() => undefined);
-    if (!response) return;
-    await route.fulfill({
-      response,
-      json: JSON.parse(
-        JSON.stringify(await response.json(), (_, value) =>
-          Array.isArray(value)
-            ? value.filter((event) => !event?.event_id || !ids.includes(event.event_id as string))
-            : value
-        )
-      ) as unknown,
-    });
-  });
+  page.route(
+    /\/_matrix\/client\/.*\/(sync|messages|context|threads)([/?]|$)/,
+    teardownSafe(page, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/sync')) url.searchParams.set('timeout', '500');
+      const response = await route.fetch({ url: url.href });
+      await route.fulfill({
+        response,
+        json: JSON.parse(
+          JSON.stringify(await response.json(), (_, value) =>
+            Array.isArray(value)
+              ? value.filter((event) => !event?.event_id || !ids.includes(event.event_id as string))
+              : value
+          )
+        ) as unknown,
+      });
+    })
+  );
 
 const settlePaint = (page: Page) =>
   page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   );
 
-const topInScroll = (page: Page, eventId: string) =>
-  row(page, eventId).evaluate((element) => {
+const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
+  row(page, readerReply).evaluateHandle((element, answerId) => {
+    const inner = element.closest('[data-thread-count]');
     let scroll = element.parentElement;
     while (scroll && !/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY))
       scroll = scroll.parentElement;
-    if (!scroll) throw new Error('Missing thread scroller');
-    return element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
-  });
+    if (!inner || !scroll) throw new Error('Missing thread scroller');
+    const scroller = scroll;
+    const measure = () => {
+      const scrollTop = scroller.getBoundingClientRect().top;
+      const reader = inner.querySelector(
+        `[data-message-id=${JSON.stringify(element.getAttribute('data-message-id'))}]`
+      );
+      const answer = inner.querySelector(`[data-message-id=${JSON.stringify(answerId)}]`);
+      const folded = [...inner.querySelectorAll('button[aria-expanded="false"]')].some(
+        (button) => button.textContent?.trim() === '3 earlier messages'
+      );
+      return {
+        folded,
+        y: reader && reader.getBoundingClientRect().top - scrollTop,
+        answerBottom: answer && answer.getBoundingClientRect().bottom - scrollTop,
+      };
+    };
+    const before = measure();
+    const frames: ReturnType<typeof measure>[] = [];
+    let frame: number;
+    const sample = () => {
+      frames.push(measure());
+      frame = requestAnimationFrame(sample);
+    };
+    frame = requestAnimationFrame(sample);
+    return {
+      stop: () => {
+        cancelAnimationFrame(frame);
+        return { before, frames };
+      },
+    };
+  }, answer);
 
 const readScroll = (
   page: Page,
@@ -272,20 +325,22 @@ for (const source of ['relations', 'cache'] as const) {
       releaseNetwork = resolve;
     });
     let held = false;
-    await page.route(threadRelations(f.root), async (route) => {
-      held = true;
-      if (source === 'relations') await heldNetwork;
-      const response = await route.fetch().catch(() => undefined);
-      if (!response) return;
-      if (source === 'relations') await route.fulfill({ response });
-      else {
-        const json = (await response.json()) as { chunk: { event_id: string }[] };
-        await route.fulfill({
-          response,
-          json: { ...json, chunk: json.chunk.filter((event) => event.event_id !== f.question) },
-        });
-      }
-    });
+    await page.route(
+      threadRelations(f.root),
+      teardownSafe(page, async (route) => {
+        held = true;
+        if (source === 'relations') await heldNetwork;
+        const response = await route.fetch();
+        if (source === 'relations') await route.fulfill({ response });
+        else {
+          const json = (await response.json()) as { chunk: { event_id: string }[] };
+          await route.fulfill({
+            response,
+            json: { ...json, chunk: json.chunk.filter((event) => event.event_id !== f.question) },
+          });
+        }
+      })
+    );
     await login(page, f);
     const releaseCache = source === 'cache' ? await holdThreadCache(page, f) : undefined;
     await page.goto(path(f.room, f.root));
@@ -314,23 +369,34 @@ for (const source of ['relations', 'cache'] as const) {
       }
       await expect(reply).toBeInViewport({ ratio: 1 });
       await expect(row(page, f.question)).toHaveCount(0);
-      const before = await topInScroll(page, f.readerReply);
-      if (source === 'cache') {
-        expect((await readScroll(page)).gap).toBeGreaterThan(1500);
-        await releaseCache?.();
-      } else releaseNetwork();
+      if (source === 'cache') expect((await readScroll(page)).gap).toBeGreaterThan(1500);
+      const sampler = await sampleFoldFrames(page, f);
+      if (releaseCache) await releaseCache();
+      else releaseNetwork();
       await expect(
         page.getByRole('button', { name: '3 earlier messages', exact: true })
       ).toHaveAttribute('aria-expanded', 'false');
       await expect(reply).toBeInViewport({ ratio: 1 });
       // Include ResizeObserver/paint, not just the commit that inserted the question.
       await settlePaint(page);
-      expect(Math.abs((await topInScroll(page, f.readerReply)) - before)).toBeLessThanOrEqual(2);
+      const { before, frames } = await sampler.evaluate((sampler) => sampler.stop());
+      await sampler.dispose();
+      expect(before.folded).toBe(false);
+      expect(before.y).not.toBeNull();
+      const firstFold = frames.findIndex((frame) => frame.folded);
+      expect(firstFold, 'captured the first folded RAF').toBeGreaterThanOrEqual(0);
+      expect(frames.length - firstFold, 'captured settlement after the fold').toBeGreaterThan(1);
+      expect(frames.at(-1)?.folded).toBe(true);
+      for (const [i, { y, answerBottom }] of frames.entries()) {
+        expect(y, `reader mounted on RAF ${i}`).not.toBeNull();
+        expect(answerBottom, `answer mounted on RAF ${i}`).not.toBeNull();
+        expect(Math.abs(y! - before.y!), `reader displacement on RAF ${i}`).toBeLessThanOrEqual(2);
+        expect(answerBottom!, `answer overlaps reader on RAF ${i}`).toBeLessThanOrEqual(y! + 1);
+      }
       if (source === 'cache') expect((await readScroll(page)).gap).toBeGreaterThan(1500);
       await expect(boundary(page)).toHaveCount(0);
     } finally {
       releaseNetwork();
-      await releaseCache?.().catch(() => undefined);
     }
   });
 }
@@ -340,14 +406,17 @@ for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
     const f = await seed(0);
     if (mode === 'error' || mode === 'targeted') {
       await hideOlderEvents(page, f.question);
-      await page.route(threadRelations(f.root), (route) =>
-        route.fulfill({
-          status: mode === 'error' ? 403 : 200,
-          json:
-            mode === 'error'
-              ? { errcode: 'M_FORBIDDEN', error: 'Placeholder history error' }
-              : { chunk: [] },
-        })
+      await page.route(
+        threadRelations(f.root),
+        teardownSafe(page, (route) =>
+          route.fulfill({
+            status: mode === 'error' ? 403 : 200,
+            json:
+              mode === 'error'
+                ? { errcode: 'M_FORBIDDEN', error: 'Placeholder history error' }
+                : { chunk: [] },
+          })
+        )
       );
     }
     await login(page, f);
@@ -395,7 +464,7 @@ test('live traffic follows the edge, not UI proximity @webkit', async ({ page })
     });
   let latest = await f.bot({ body: 'Placeholder live row', ...relation(f.root) });
   await expect(row(page, latest)).toBeVisible();
-  for (const gap of [60, 140]) {
+  for (const gap of [30, 60, 85, 140]) {
     // eslint-disable-next-line no-await-in-loop
     await readScroll(page, { gap });
     const old = latest;
@@ -448,7 +517,7 @@ test('live traffic follows the edge, not UI proximity @webkit', async ({ page })
     // eslint-disable-next-line no-await-in-loop
     expect((await readScroll(page)).gap).toBeGreaterThanOrEqual(gap - 2);
     // eslint-disable-next-line no-await-in-loop
-    await page.setViewportSize({ width: gap === 60 ? 1100 : 1200, height: 760 });
+    await page.setViewportSize({ width: gap === 30 || gap === 85 ? 1100 : 1200, height: 760 });
     // eslint-disable-next-line no-await-in-loop
     await settlePaint(page);
     // eslint-disable-next-line no-await-in-loop

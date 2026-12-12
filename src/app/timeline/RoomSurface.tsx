@@ -79,11 +79,7 @@ import { countsRoomRows } from './roomTimelineClassicRows';
 import { FilterBarSlot, roomViewStyleUnder } from './RoomTimelineOverlays';
 import { useTimelineEnvironment, useTrustedRoomAccounts } from './TimelineViewport';
 import { useTimelineExpansionState } from './message-rendering/useTimelineMessageFeature';
-import {
-  useThreadReturnPlace,
-  useViewportAtBottomNow,
-  type RoomRowsPlace,
-} from './roomTimelineScroll';
+import { useThreadReturnPlace, type RoomRowsPlace } from './roomTimelineScroll';
 import type { TimelineLiveEndViewState } from './timelineLiveEnd';
 import { useWarmThreadForkIndex } from '../threads/fork/useThreadForks';
 import { CompactRoomSurface } from './CompactRoomSurface';
@@ -355,7 +351,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   ]);
   const expansionState = useTimelineExpansionState();
   const membershipOpenState = useState<ReadonlySet<string>>(() => new Set());
-  const isViewportAtLatestNow = useViewportAtBottomNow(scrollRef, atBottomRef, latestAtTopRef);
   const atLiveEndRef = useRef(false);
   const loadedRangeRef = useRef(stateRange);
   const roomRowsRef = useRef(loadedRoomRows);
@@ -375,6 +370,11 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       isFollowing: (element, atTop) => viewportApiRef.current?.isFollowing(element, atTop) ?? false,
     }),
     []
+  );
+
+  const isViewportFollowing = useCallback(
+    () => viewportApi.isFollowing(scrollRef.current, latestAtTopRef.current),
+    [latestAtTopRef, viewportApi]
   );
 
   const effectiveThreadFilterStateRef = useLatestRef(threadIndex.effectiveThreadFilterState);
@@ -428,7 +428,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     buildInitialTimeline,
     eventId,
     focusItemRef,
-    isViewportAtLatestNow,
+    isViewportAtLatestNow: isViewportFollowing,
     mx,
     opensAtLatestRef,
     paused,
@@ -469,7 +469,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     timeline,
     rebuildTimeline: buildInitialTimeline,
     setTimeline: setRelinkedTimeline,
-    isViewportAtBottomNow: isViewportAtLatestNow,
+    isViewportAtBottomNow: isViewportFollowing,
     scrollToBottomRef,
   });
   const handleRoomRefresh = useCallback(

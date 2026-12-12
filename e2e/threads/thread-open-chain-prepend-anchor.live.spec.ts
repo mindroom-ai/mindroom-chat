@@ -6,6 +6,9 @@ import {
   expectNoUnexpectedBrowserDiagnostics,
 } from '../helpers/browserDiagnostics';
 import { createPrivateRoom, loginToMatrix, sendRoomMessage } from '../helpers/matrix';
+import { blockWebKitServiceWorkers } from '../helpers/webkit';
+
+test.use(blockWebKitServiceWorkers);
 
 /**
  * Opening a thread at its latest reply keeps paging older history in above
@@ -172,7 +175,7 @@ const expectStillAt = async (page: Page, anchor: Awaited<ReturnType<typeof visib
   ).toBeLessThanOrEqual(2);
 };
 
-test.describe('thread open chain keeps an unpinned reader in place', () => {
+test.describe('thread open chain keeps an unpinned reader in place', { tag: '@webkit' }, () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test.setTimeout(240_000);
 
