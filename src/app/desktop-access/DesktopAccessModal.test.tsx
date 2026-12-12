@@ -2345,6 +2345,43 @@ describe('paired computers in the Desktop Access modal', () => {
     );
   });
 
+  it('shows pairing progress when the helper publishes a controller before confirmation', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    let finishPair!: (snapshot: DesktopAccessSnapshot) => void;
+    mocks.pairAgentOnThisMac.mockReturnValueOnce(
+      new Promise<DesktopAccessSnapshot>((resolve) => {
+        finishPair = resolve;
+      })
+    );
+    let finishRoster!: (reply: DesktopComputersResult) => void;
+    mocks.listAgentPairedComputers.mockResolvedValueOnce(roster(travel)).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRoster = resolve;
+      })
+    );
+    open();
+
+    expect(within(await findRoster()).getByText('Travel Mac')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow Full Access' }));
+    pushSnapshot(makeSnapshot({ controllers: [{ ...controller, pairing_id: null }] }));
+
+    expect(screen.getByRole('heading', { name: 'code on this Mac' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Contacting code...');
+    expect(screen.queryByText(/This Mac is no longer paired/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pair this Mac again' })).toBeNull();
+
+    const paired = makeSnapshot({ controllers: [controller] });
+    await act(async () => {
+      publishSnapshot(paired);
+      finishPair(paired);
+    });
+    expect(screen.queryByText('Contacting code...')).toBeNull();
+    expect(screen.queryByText(/This Mac is no longer paired/)).toBeNull();
+
+    await act(async () => finishRoster(roster(travel, local)));
+    expect(within(await findRoster()).getByText('This Mac')).toBeTruthy();
+  });
+
   it.each([
     { name: 'empty', others: [] },
     { name: 'another Mac paired', others: [travel] },

@@ -150,7 +150,9 @@ export function DesktopAccessModal({
     );
   const hasOtherComputer =
     canForget && computers?.some((computer) => computer.pairing_ref !== localPairingRef);
+  // The helper publishes the controller before the agent confirms the pairing.
   const pairingMissing = Boolean(
+    busyAction !== 'pair' &&
     pairedController &&
     hasLocalIdentity &&
     computers &&
