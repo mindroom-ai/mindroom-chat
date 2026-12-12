@@ -131,7 +131,9 @@ export const resolveThreadInvolvement = ({
   userId,
   thread = room.getThread(threadRootId),
   fallbackRootEvent,
-  rootEvent: selectedRoot = thread?.rootEvent ?? room.findEventById(threadRootId) ?? fallbackRootEvent,
+  rootEvent: selectedRoot = thread?.rootEvent ??
+    room.findEventById(threadRootId) ??
+    fallbackRootEvent,
   rootSenderId,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
