@@ -7,7 +7,6 @@ import {
   validatePollDraft,
 } from '../../event-store/polls/pollProtocol';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
-import * as chromeCss from '../../ui/DialogChrome.css';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { ownDirectionLine } from '../../ui/directional';
 import { Modal500 } from '../../ui/Modal500';

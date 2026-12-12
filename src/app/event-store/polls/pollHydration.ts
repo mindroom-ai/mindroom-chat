@@ -53,6 +53,7 @@ export class PollObserver {
   private readonly redacted = new Set<string>();
   private request: AbortController | undefined;
   private poll: Poll | undefined;
+  private sdkResponses: Relations | undefined;
   private scheduled = false;
   private disposed = false;
   private snapshot = idlePollSnapshot;
@@ -80,8 +81,10 @@ export class PollObserver {
       ...this.live.values(),
       ...this.room.relations.getAllChildEventsForEvent(this.pollId),
     ]);
-    this.poll?.responses?.getRelations().forEach((event) => events.add(event));
-    if (this.poll?.endEvent) events.add(this.poll.endEvent);
+    this.sdkResponses?.getRelations().forEach((event) => events.add(event));
+    const endId = this.poll?.endEventId;
+    const end = endId ? this.room.findEventById(endId) : undefined;
+    if (end) events.add(end);
     return [...events].filter((event) => {
       const id = event.getId();
       return id && !this.redacted.has(id) && referencesPoll(event, this.pollId);
@@ -89,14 +92,20 @@ export class PollObserver {
   };
 
   private bindPoll(poll: Poll | undefined) {
-    this.poll?.off(PollEvent.Responses, this.refresh);
+    this.poll?.off(PollEvent.Responses, this.onResponses);
     this.poll?.off(PollEvent.End, this.refresh);
     this.poll?.off(PollEvent.UndecryptableRelations, this.refresh);
+    if (this.poll !== poll) this.sdkResponses = undefined;
     this.poll = poll;
-    poll?.on(PollEvent.Responses, this.refresh);
+    poll?.on(PollEvent.Responses, this.onResponses);
     poll?.on(PollEvent.End, this.refresh);
     poll?.on(PollEvent.UndecryptableRelations, this.refresh);
   }
+
+  private onResponses = (responses: Relations) => {
+    this.sdkResponses = responses;
+    this.refresh();
+  };
 
   private onPoll = (poll: Poll) => {
     if (poll.pollId !== this.pollId) return;
@@ -137,7 +146,7 @@ export class PollObserver {
         relations.getChildEventsForEvent(this.pollId, RelationType.Reference, type)
       )
     );
-    next.add(this.poll?.responses ?? undefined);
+    next.add(this.sdkResponses);
     for (const collection of this.collections) {
       if (!next.has(collection)) this.unbindCollection(collection);
     }
@@ -211,10 +220,9 @@ export class PollObserver {
     const { signal } = controller;
     this.publish({ responsesLoaded: false, loadFailed: false });
     try {
-      // Reuse initialized SDK relations. Do not start its detached, unbounded page loop:
-      // it may discard votes and all but the first end on a page, and can wedge on errors.
-      // The bounded scan is authoritative even if the SDK cache looks complete.
-      if (this.poll?.responses) await this.poll.getResponses();
+      // PollEvent.Responses supplies SDK aggregates without touching its private cache.
+      // Calling getResponses() can start an unbounded detached page loop, wedge on
+      // errors, and miss valid ends. Scan all references directly instead.
       const visited = new Set<string>();
       const loadedIds = new Set<string>();
       let from: string | undefined;

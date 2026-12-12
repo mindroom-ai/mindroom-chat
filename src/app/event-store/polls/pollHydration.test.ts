@@ -1,4 +1,4 @@
-import { ClientEvent, MatrixEventEvent, Relations, RelationType, RoomEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEventEvent, RelationType, RoomEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { findPollObserver, observePoll } from './pollHydration';
 import { derivePollResults } from './pollTally';
@@ -93,7 +93,6 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
   await room.processPollEvents([root]);
   const poll = room.polls.get(pollId);
   if (!poll) throw new Error('No SDK poll');
-  poll.responses = new Relations('m.reference', 'org.matrix.msc3381.poll.response', mx);
   const closed = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
   const results = () =>
@@ -105,10 +104,11 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
       candidateEvents: observer?.getSnapshot().events ?? [],
     });
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['hill']));
+  const responses = await poll.getResponses();
   const updated = vote('$updated', bob, 3, ['river']);
-  await poll.responses.addEvent(updated);
+  await responses.addEvent(updated);
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['river']));
-  await poll.responses.removeEvent(updated);
+  await responses.removeEvent(updated);
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['hill']));
   const live = vote('$live', bob, 4, ['park']);
   mx.emit(ClientEvent.Event, live);
