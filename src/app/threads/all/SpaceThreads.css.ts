@@ -1,5 +1,6 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -128,11 +129,12 @@ export const ComposerDock = style({
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 
-// Float above the whole dock so the target bar stays tappable without moving the editor.
-export const ComposerAiEditAnchor = style({
-  position: 'absolute',
-  insetBlockStart: 0,
-  insetInline: config.space.S400,
+// Float above the destination bar while keeping AI controls next to the editor in tab order.
+const dockAiEditAnchor = `${ComposerDock} ${AiEditAnchor}`;
+globalStyle(`${dockAiEditAnchor}:has(> ${PhoneSelection})`, { position: 'static' });
+globalStyle(`${dockAiEditAnchor} > ${PhoneSelection}`, {
+  insetInlineStart: config.space.S400,
+  maxInlineSize: `calc(100% - 2 * ${config.space.S400})`,
 });
 
 // A zero-height anchor over the list, immediately above the in-flow composer.

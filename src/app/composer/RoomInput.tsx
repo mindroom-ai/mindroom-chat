@@ -11,7 +11,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ReactEditor } from 'slate-react';
 import { useAtomValue, useStore } from 'jotai';
@@ -166,8 +165,6 @@ export type RoomInputProps = {
    * defers attachment encryption and upload until Send.
    */
   stagedDraftKey?: string;
-  /** Anchors floating phone AI edit above an external destination bar. */
-  floatingAiEditAnchor?: RefObject<HTMLDivElement | null>;
   /** Keeps the model pick visible without discovering runtimes while this composer is parked. */
   pauseModelDiscovery?: boolean;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
@@ -291,7 +288,6 @@ export function RoomInput({
   pendingThread,
   forkFrom,
   stagedDraftKey,
-  floatingAiEditAnchor,
   pauseModelDiscovery,
   onRestoreDestination,
   ask,
@@ -1282,17 +1278,7 @@ export function RoomInput({
       </>
     ));
 
-  const aiRange = !aiEdit.panel && aiEdit.selection;
-  const selectionPill = aiRange && (
-    <AiEditSelectionPill ai={aiEdit} editor={editor} root={rootRef} range={aiRange} phone={phone} />
-  );
-  const floatingAiEdit = (
-    <>
-      {phone && selectionPill}
-      <ComposerAiEdit ai={aiEdit} phone={phone} floating />
-    </>
-  );
-  const aiEditAnchor = floatingAiEditAnchor?.current;
+  const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
       ref={setComposerRef}
@@ -1381,8 +1367,16 @@ export function RoomInput({
       )}
       {recorder}
       {dictation.capsule}
-      {!phone && selectionPill}
-      {aiEditAnchor ? createPortal(floatingAiEdit, aiEditAnchor) : floatingAiEdit}
+      {aiSelection && (
+        <AiEditSelectionPill
+          ai={aiEdit}
+          editor={editor}
+          root={rootRef}
+          range={aiSelection}
+          phone={phone}
+        />
+      )}
+      <ComposerAiEdit ai={aiEdit} phone={phone} floating />
       <CustomEditor
         editor={editor}
         editableName="RoomInput"

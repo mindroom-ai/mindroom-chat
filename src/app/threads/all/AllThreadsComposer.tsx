@@ -145,7 +145,6 @@ export function AllThreadsComposer({
   const myUserId = mx.getSafeUserId();
   const store = useStore();
   const screenSize = useScreenSizeContext();
-  const aiEditAnchor = useRef<HTMLDivElement>(null);
   const passive = usePassivePeek();
   const paused = usePanePaused();
   const pending = useAtomValue(pendingUploadSendsAtom).get(draftKey);
@@ -442,7 +441,6 @@ export function AllThreadsComposer({
       </div>
       {pane.selected && <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />}
       <div hidden={!!pane.selected}>
-        <div ref={aiEditAnchor} className={css.ComposerAiEditAnchor} />
         <RoomInput
           pendingThread={pane}
           editor={editor}
@@ -450,7 +448,6 @@ export function AllThreadsComposer({
           roomId={targetRoom.room.roomId}
           room={targetRoom.room}
           stagedDraftKey={draftKey}
-          floatingAiEditAnchor={aiEditAnchor}
           threadingEnabled={roomThreadMode !== 'room'}
           pauseModelDiscovery={passive}
           onRestoreDestination={setChosenTargetRoomId}
