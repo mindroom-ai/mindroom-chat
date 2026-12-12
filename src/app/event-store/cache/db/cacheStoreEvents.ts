@@ -297,6 +297,15 @@ const collectRedactedIdsWithoutMarker = async (
   });
 };
 
+export const isCachedEventRedacted = async (
+  sessionId: string,
+  roomId: string,
+  eventId: string
+): Promise<boolean> => {
+  const db = await openCacheStore(sessionId);
+  return !!db && (await collectRedactedIdsWithoutMarker(db, roomId, new Set([eventId]))).size === 0;
+};
+
 /**
  * Mark `redactedEventIds` redacted and repair the room's rows that hold one of them: the event's
  * own copies (deleted, or merged with its tombstone), the rows that embed it, and the thread

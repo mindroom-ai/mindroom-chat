@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MatrixEventEvent,
   RoomEvent,
@@ -11,7 +11,10 @@ import {
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
+import { getActiveSession } from '../../matrix/session/sessions';
+import { isCachedEventRedacted } from './db/cacheStoreEvents';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
+import { subscribeThreadCacheChanges } from './threadCacheChanges';
 
 const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
   if (!event.shouldAttemptDecryption()) return;
@@ -86,6 +89,8 @@ const isNotFound = (error: unknown): boolean =>
 type UseRoomEventOptions = {
   /** Thread the event belongs to, so the thread cache is tried first. */
   threadId?: string;
+  /** Keep detached draft quotes from outliving a committed redaction in the thread cache. */
+  watchThreadRedactions?: boolean;
 };
 
 /**
@@ -98,19 +103,40 @@ export const useRoomEvent = (
   getLocally?: () => MatrixEvent | undefined,
   options?: UseRoomEventOptions
 ): MatrixEvent | null | undefined => {
+  const { roomId } = room;
   const threadId = options?.threadId;
   const localEvent = getLocally?.() ?? room.findEventById(eventId);
   const fetchEvent = useFetchRoomEvent(room);
   const mx = useMatrixClient();
+  const queryClient = useQueryClient();
+  const sessionId = options?.watchThreadRedactions ? getActiveSession()?.sessionId : undefined;
+  const queryKey = useMemo(
+    () => (sessionId ? [roomId, eventId, threadId, sessionId] : [roomId, eventId, threadId]),
+    [eventId, roomId, sessionId, threadId]
+  );
 
-  const query = useQuery({
-    queryKey: [room.roomId, eventId, threadId],
+  const query = useQuery<MatrixEvent | null>({
+    queryKey,
     queryFn: () => fetchEvent(eventId, threadId),
     enabled: !localEvent,
     staleTime: Infinity,
     gcTime: 60 * 60 * 1000,
     retry: (failureCount: number, error: unknown) => !isNotFound(error) && failureCount < 3,
   });
+
+  const watchDetached = !localEvent && !!query.data && !query.data.isRedacted();
+  useEffect(() => {
+    if (!sessionId || !threadId || !watchDetached) return undefined;
+    const checkRedaction = (changedId: string) => {
+      if (changedId !== threadId) return;
+      // A scrub can delete the row entirely. Only the committed marker proves redaction.
+      void readCache(() => isCachedEventRedacted(sessionId, roomId, eventId)).then((redacted) => {
+        if (redacted) queryClient.setQueryData(queryKey, null);
+      });
+    };
+    checkRedaction(threadId);
+    return subscribeThreadCacheChanges(sessionId, roomId, checkRedaction);
+  }, [eventId, queryClient, queryKey, roomId, sessionId, threadId, watchDetached]);
 
   // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
   // repaint when they do. A local copy may still be decrypting, such as a thread reply that

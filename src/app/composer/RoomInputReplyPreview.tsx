@@ -73,7 +73,7 @@ function RestoredCaptionPreview({
     quoteEventId,
     () =>
       room.findEventById(quoteEventId) ?? (thread ? findReply(thread, quoteEventId) : undefined),
-    { threadId }
+    { threadId, watchThreadRedactions: true }
   );
   if (
     !caption ||

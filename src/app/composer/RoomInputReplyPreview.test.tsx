@@ -9,7 +9,12 @@ import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { Icon, Icons } from 'folds';
 import { act, create } from 'react-test-renderer';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { deleteCacheStoreDb, saveThreadEventsToCache } from '../event-store/cache/db';
+import {
+  deleteCacheStoreDb,
+  saveRoomEventsToCache,
+  saveThreadEventsToCache,
+} from '../event-store/cache/db';
+import { loadCachedThreadEvent } from '../event-store/cache/eventRepository';
 import { keepEncryptedRoomTextOffDisk } from '../matrix/client/encryptedRoomTextOffDisk';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getMessageRelation } from '../matrix/send/composeMessageRelation';
@@ -163,14 +168,15 @@ it('restores a submission caption from the unopened thread cache without changin
   encryptedRoom.addKnownEvent(upload);
   await saveThreadEventsToCache(sessionId, roomId, '$upload', [caption.event], upload.event);
   const queryClient = new QueryClient();
-  const view = () => (
-    <QueryClientProvider client={queryClient}>
-      <MatrixClientProvider value={mx}>{previewFor(restored, encryptedRoom)}</MatrixClientProvider>
-    </QueryClientProvider>
-  );
   let renderer!: ReturnType<typeof create>;
   act(() => {
-    renderer = create(view());
+    renderer = create(
+      <QueryClientProvider client={queryClient}>
+        <MatrixClientProvider value={mx}>
+          {previewFor(restored, encryptedRoom)}
+        </MatrixClientProvider>
+      </QueryClientProvider>
+    );
   });
   onTestFinished(() => {
     act(() => renderer.unmount());
@@ -182,10 +188,22 @@ it('restores a submission caption from the unopened thread cache without changin
   expect(encryptedRoom.findEventById('$caption')).toBeUndefined();
   expect(fetchEvent).not.toHaveBeenCalled();
 
-  encryptedRoom.redactedBundledEdits.add('$caption');
-  act(() => renderer.update(view()));
-  expect(text()).toContain('report.pdf');
+  // Sync sees the redaction in the room, but the SDK never held the caption.
+  await saveRoomEventsToCache(sessionId, roomId, [
+    {
+      ...base,
+      event_id: '$redaction',
+      origin_server_ts: 3,
+      type: 'm.room.redaction',
+      redacts: '$caption',
+      content: {},
+    },
+  ]);
+  expect(await loadCachedThreadEvent(sessionId, roomId, '$upload', '$caption')).toBeUndefined();
+  await waitFor(() => expect(text()).toContain('report.pdf'));
   expect(text()).not.toContain('Edited caption');
+  expect(encryptedRoom.redactedBundledEdits.has('$caption')).toBe(false);
+  expect(fetchEvent).not.toHaveBeenCalled();
 });
 
 it('shows a canvas title as written, not as Markdown', () => {
