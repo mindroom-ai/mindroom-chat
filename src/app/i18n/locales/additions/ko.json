@@ -2383,6 +2383,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "에이전트 작업"
+  },
   "commandPalette": {
     "state": {
       "on": "켜짐",
@@ -2413,6 +2416,9 @@
     "actions": {
       "goActivity": "활동으로 이동",
       "goActivityDescription": "멘션, 답글, 나를 기다리는 항목",
+      "goAgentActions": "에이전트 작업으로 이동",
+      "goAgentActionsDescription": "여러 방에서 이루어진 도구 호출과 에이전트의 기타 작업을 확인하세요",
+      "goAgentActionsKeywords": "감사, 로그, 기록, 도구 호출, 에이전트 활동, 외부 시스템 쓰기",
       "openCurrentRoomMindroomSettings": "MindRoom 방 설정 열기",
       "openCurrentRoomMindroomSettingsDescription": "{{room}}의 MindRoom 설정 열기"
     },

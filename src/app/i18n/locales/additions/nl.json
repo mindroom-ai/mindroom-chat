@@ -2473,6 +2473,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Agentacties"
+  },
   "commandPalette": {
     "state": {
       "on": "Aan",
@@ -2503,6 +2506,9 @@
     "actions": {
       "goActivity": "Naar Activiteit",
       "goActivityDescription": "Vermeldingen, antwoorden en wat op je wacht",
+      "goAgentActions": "Naar agentacties",
+      "goAgentActionsDescription": "Bekijk toolaanroepen en andere agentacties uit verschillende kamers",
+      "goAgentActionsKeywords": "audit, logboek, geschiedenis, toolaanroepen, agentactiviteit, wijzigingen in externe systemen",
       "openCurrentRoomMindroomSettings": "MindRoom-kamerinstellingen openen",
       "openCurrentRoomMindroomSettingsDescription": "MindRoom-instellingen voor {{room}} openen"
     },

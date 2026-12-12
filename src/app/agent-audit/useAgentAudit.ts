@@ -53,13 +53,13 @@ const availabilityKey = (mx: MatrixClient, userId: string | null, origin: string
   ['agent-audit', 'availability', mx.getHomeserverUrl(), userId, origin] as const;
 
 /** Check only trusted direct origins. Cache the answer, not the activity row. */
-export const useAgentAuditAvailable = (enabled = true): boolean => {
+export const useAgentAuditAvailable = (): boolean => {
   const mx = useMatrixClient();
   const userId = mx.getUserId();
   const { urls } = useComputerApiUrls();
   return useQueries({
     queries:
-      enabled && userId && !isClientClosed(mx)
+      userId && !isClientClosed(mx)
         ? directOrigins(urls).map((origin) => ({
             queryKey: availabilityKey(mx, userId, origin),
             staleTime: 60_000,
@@ -103,7 +103,7 @@ export const useAgentAuditOrigin = () => {
   const { urls, pending, unavailable } = useComputerApiUrls();
   const origins = directOrigins(urls);
   const client = useQueryClient();
-  // When the sidebar found a reachable server, open it by default without probing again here.
+  // When the Activity list found a reachable server, open it by default without probing again here.
   const defaultOrigin =
     origins.find((origin) => client.getQueryData(availabilityKey(mx, userId, origin)) === true) ??
     origins[0];

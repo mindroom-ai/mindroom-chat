@@ -2473,6 +2473,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "एजेंट की कार्रवाइयाँ"
+  },
   "commandPalette": {
     "state": {
       "on": "चालू",
@@ -2503,6 +2506,9 @@
     "actions": {
       "goActivity": "गतिविधि पर जाएँ",
       "goActivityDescription": "उल्लेख, जवाब और जो आपकी प्रतीक्षा में है",
+      "goAgentActions": "एजेंट की कार्रवाइयों पर जाएँ",
+      "goAgentActionsDescription": "अलग-अलग रूम में टूल कॉल और एजेंट की अन्य कार्रवाइयों की समीक्षा करें",
+      "goAgentActionsKeywords": "ऑडिट, लॉग, इतिहास, टूल कॉल, एजेंट की गतिविधि, बाहरी सिस्टम में बदलाव",
       "openCurrentRoomMindroomSettings": "MindRoom रूम सेटिंग्स खोलें",
       "openCurrentRoomMindroomSettingsDescription": "{{room}} के लिए MindRoom सेटिंग्स खोलें"
     },

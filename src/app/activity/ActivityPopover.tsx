@@ -53,7 +53,12 @@ export function ActivityPopover({ anchor, onClose, onExpand, onNavigate }: Activ
             }}
           >
             <Scroll size="300" hideTrack visibility="Hover">
-              <ActivityList variant="popover" onExpand={onExpand} onNavigate={onNavigate} />
+              <ActivityList
+                variant="popover"
+                onExpand={onExpand}
+                onNavigate={onNavigate}
+                onClose={onClose}
+              />
             </Scroll>
           </Menu>
         </FocusTrap>

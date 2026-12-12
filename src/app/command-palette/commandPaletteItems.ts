@@ -338,6 +338,7 @@ export const useCommandPaletteSource = ({
       'go-direct': goTo(commandPaletteStaticActionPaths.goDirect),
       'go-home': goTo(commandPaletteStaticActionPaths.goHome),
       'go-activity': goTo(commandPaletteStaticActionPaths.goActivity),
+      'go-agent-actions': goTo(commandPaletteStaticActionPaths.goAgentActions),
       'create-space': () => openCreateSpace(selectedSpaceId),
       'create-room': () => openCreateRoom(selectedSpaceId),
       'open-settings': () => setSettingsModal({}),

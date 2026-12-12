@@ -8,6 +8,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { setAccountData } from '../helpers/matrix';
+import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 
 const apiUrl = 'http://127.0.0.1:29598';
 const auditPath = '/api/audit/agent-actions';
@@ -18,7 +19,7 @@ const headers = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
 
-test.use({ serviceWorkers: 'block' });
+test.use({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
 });
@@ -41,15 +42,14 @@ const fixtureAction = (roomId: string) => ({
 
 const signInForActivity = async (
   page: Page,
-  audit: (url: URL, action: ReturnType<typeof fixtureAction>) => { json: unknown; status?: number },
-  { showUsageInSidebar = true } = {}
+  audit: (url: URL, action: ReturnType<typeof fixtureAction>) => { json: unknown; status?: number }
 ) => {
   const user = await registerDisposableUser(
     `audit_${randomUUID().slice(0, 8)}`,
     'audit-spec-password'
   );
   await setAccountData(HOMESERVER, user.accessToken, user.userId, 'io.mindroom.settings', {
-    showUsageInSidebar,
+    showUsageInSidebar: true,
   });
   const roomId = await createRoom(HOMESERVER, user.accessToken, { name: roomName });
   const action = fixtureAction(roomId);
@@ -107,18 +107,21 @@ const signInForActivity = async (
   );
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...user });
-  const usageView = page.getByTestId('usage-view');
-  const usageEntry = page
-    .getByRole('navigation', { name: 'Main', exact: true })
-    .getByRole('button', { name: 'Usage', exact: true });
-  return { usageView, usageEntry, roomId, hits };
+  return { auditView: page.getByTestId('agent-audit-view'), roomId, hits };
 };
 
-test('opens Agent Activity from the sidebar without provider usage, filters pages and jumps from detail', async ({
+const bell = (page: Page) => page.getByRole('button', { name: /^Activity(?:,|$)/ });
+const activity = (page: Page) => page.getByRole('dialog', { name: 'Activity', exact: true });
+const agentActions = (page: Page) => activity(page).getByRole('link', { name: 'Agent actions' });
+const successfulAudit = (_url: URL, action: ReturnType<typeof fixtureAction>) => {
+  return { json: { items: [action], has_more: false, next_cursor: null } };
+};
+
+test('opens Agent actions from the bell without provider usage, filters pages and jumps from detail', async ({
   page,
 }) => {
   const result = '<script>fixture result</script>';
-  const { usageView, usageEntry, roomId, hits } = await signInForActivity(page, (url, action) => {
+  const { auditView, roomId, hits } = await signInForActivity(page, (url, action) => {
     if (url.pathname !== auditPath)
       return {
         json: {
@@ -147,29 +150,36 @@ test('opens Agent Activity from the sidebar without provider usage, filters page
         return { json: { items: [action], has_more: true, next_cursor: 'page_2' } };
     }
   });
-  await expect(usageEntry).toBeVisible();
+  const rail = page.getByRole('navigation', { name: 'Main', exact: true });
+  await rail.getByRole('button', { name: 'Collapse navigation panel' }).click();
+  await bell(page).click();
+  await expect(agentActions(page)).toBeVisible();
+  await expect(rail.getByRole('button', { name: 'Usage', exact: true })).toHaveCount(0);
   expect(hits.probes).toHaveLength(1);
   expect(hits.list).toHaveLength(0);
-  await usageEntry.click();
-  await expect(
-    usageView.getByRole('button', { name: 'Agent Activity', pressed: true })
-  ).toBeVisible();
-  const first = usageView.getByRole('button', { name: /Read the checklist/ });
+  await agentActions(page).click();
+  await expect(page).toHaveURL(/\/audit\/$/);
+  await expect(activity(page)).toBeHidden();
+  await expect(rail.getByRole('button', { name: 'Expand navigation panel' })).toBeVisible();
+  await expect(bell(page)).not.toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Activity', exact: true })).toHaveCount(0);
+  await expect(auditView.getByRole('heading', { name: 'Agent actions', level: 1 })).toBeVisible();
+  const first = auditView.getByRole('button', { name: /Read the checklist/ });
   await expect(first).toBeVisible();
   expect(hits.list).toHaveLength(1);
-  const room = usageView.getByRole('combobox', { name: 'Room' });
+  const room = auditView.getByRole('combobox', { name: 'Room' });
   await room.selectOption({ label: roomName });
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('room_id')).toBe(roomId);
-  await usageView.getByRole('textbox', { name: 'Agent name' }).fill('Workshop helper');
+  await auditView.getByRole('textbox', { name: 'Agent name' }).fill('Workshop helper');
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('agent_name')).toBe('Workshop helper');
-  const search = usageView.getByRole('searchbox', { name: 'Search activity' });
+  const search = auditView.getByRole('searchbox', { name: 'Search activity' });
   await search.fill(' checklist ');
   await search.press('Enter');
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('q')).toBe('checklist');
   expect(hits.list).toHaveLength(4);
-  const more = usageView.getByRole('button', { name: 'Load more' });
+  const more = auditView.getByRole('button', { name: 'Load more' });
   await more.click();
-  const second = usageView.getByRole('button', { name: /Read a second checklist/ });
+  const second = auditView.getByRole('button', { name: /Read a second checklist/ });
   await expect(second).toBeVisible();
   await expect(first).toHaveCount(1);
   expect(Object.fromEntries(hits.list[4]?.searchParams ?? [])).toEqual({
@@ -180,11 +190,11 @@ test('opens Agent Activity from the sidebar without provider usage, filters page
     cursor: 'page_2',
   });
   await more.click();
-  await expect(usageView.getByText(/This page of activity has expired/)).toBeVisible();
+  await expect(auditView.getByText(/This page of activity has expired/)).toBeVisible();
   await expect(second).toBeVisible();
   await expect(more).toHaveCount(0);
   expect(hits.list[5]?.searchParams.get('cursor')).toBe('expired');
-  await usageView.getByRole('button', { name: 'Refresh activity' }).click();
+  await auditView.getByRole('button', { name: 'Refresh activity' }).click();
   await expect(first).toBeVisible();
   await expect(second).toHaveCount(0);
   expect(hits.list).toHaveLength(7);
@@ -208,44 +218,66 @@ test('opens Agent Activity from the sidebar without provider usage, filters page
   expect(hits.sessions).toBeGreaterThan(0);
 });
 
-test('opens Agent Activity from Home Options when Usage is hidden from the rail', async ({
-  page,
-}) => {
-  const { usageView, usageEntry, hits } = await signInForActivity(
-    page,
-    (_url, action) => ({ json: { items: [action], has_more: false, next_cursor: null } }),
-    { showUsageInSidebar: false }
-  );
-  await expect(usageEntry).toHaveCount(0);
-  await page.getByRole('button', { name: 'Home Options' }).click();
-  const usageOption = page.getByRole('menuitem', { name: 'Usage', exact: true });
-  await expect(usageOption).toBeVisible();
-  await usageOption.click();
-  await expect(
-    usageView.getByRole('button', { name: 'Agent Activity', pressed: true })
-  ).toBeVisible();
-  await expect(usageView.getByRole('button', { name: /Read the checklist/ })).toBeVisible();
-  expect(hits.probes).toHaveLength(1);
+test('opens Agent actions from the command palette', async ({ page }) => {
+  const { auditView } = await signInForActivity(page, successfulAudit);
+  await pressPaletteShortcut(page);
+  const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
+  await palette.getByRole('combobox').fill('tool calls');
+  await palette.getByRole('option', { name: /Go to agent actions/ }).click();
+  await expect(page).toHaveURL(/\/audit\/$/);
+  await expect(palette).toBeHidden();
+  await expect(auditView.getByRole('button', { name: /Read the checklist/ })).toBeVisible();
 });
 
-test('shows the older-backend fallback only after an audit endpoint 404', async ({ page }) => {
-  const { usageView, usageEntry, hits } = await signInForActivity(page, () => ({
+test('closes the phone sheet when opening Agent actions from Saved', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { auditView } = await signInForActivity(page, successfulAudit);
+  await page
+    .locator('[data-phone-top-bar]')
+    .getByRole('button', { name: /^Activity/ })
+    .click();
+  await activity(page).getByRole('tab', { name: 'Saved' }).click();
+  await agentActions(page).click();
+  await expect(page).toHaveURL(/\/audit\/$/);
+  await expect(activity(page)).toBeHidden();
+  await auditView.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/\/activity\/$/);
+});
+
+test('hides the bell entry on a 404 but shows the fallback at the direct address', async ({
+  page,
+}) => {
+  const { auditView, hits } = await signInForActivity(page, () => ({
     status: 404,
     json: { detail: 'Not Found' },
   }));
-  await expect.poll(() => hits.probes.length).toBe(1);
-  await expect(usageEntry).toHaveCount(0);
-  // Without either API, only a direct visit to the URL opens the Usage page.
-  await page.goto('/usage/');
-  await expect(usageView.getByRole('button', { name: 'Usage', pressed: true })).toBeVisible();
-  await usageView.getByRole('button', { name: 'Agent Activity' }).click();
+  const probeResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.origin === apiUrl &&
+      url.pathname === auditPath &&
+      url.searchParams.get('limit') === '1' &&
+      response.request().method() === 'GET' &&
+      response.status() === 404
+    );
+  });
+  await bell(page).click();
+  await expect(activity(page)).toBeVisible();
+  const response = await probeResponse;
+  await response.finished();
+  expect(hits.probes).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(activity(page)).toBeHidden();
+  await bell(page).click();
+  await expect(activity(page)).toBeVisible();
+  await expect(agentActions(page)).toHaveCount(0);
+  expect(hits.list).toHaveLength(0);
+
+  await page.goto('/audit/');
+  await expect(auditView.getByRole('heading', { name: 'Agent actions', level: 1 })).toBeVisible();
   await expect(
-    usageView.getByText('This MindRoom server does not support agent activity yet.')
+    auditView.getByText('This MindRoom server does not support agent activity yet.')
   ).toBeVisible();
-  expect(hits.sessions).toBeGreaterThan(0);
   expect(hits.list).toHaveLength(1);
   expect(hits.detail).toHaveLength(0);
-  await usageView.getByRole('button', { name: 'Usage', exact: true }).click();
-  await expect(usageView.getByRole('button', { name: 'Usage', pressed: true })).toBeVisible();
-  await expect(usageView.getByText(/does not support agent activity/)).toHaveCount(0);
 });

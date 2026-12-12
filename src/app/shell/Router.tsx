@@ -21,6 +21,7 @@ import {
 import {
   CANVASES_PATH,
   USAGE_PATH,
+  AUDIT_PATH,
   CONNECTIONS_PATH,
   CONNECT_PATH,
   DIRECT_CREATE_PATH,
@@ -140,6 +141,7 @@ const SpaceThreadsPage = fromPages((pages) => pages.SpaceThreadsPage);
 const AllThreadsPage = fromPages((pages) => pages.AllThreadsPage);
 const Canvases = fromPages((pages) => pages.Canvases);
 const UsagePage = fromPages((pages) => pages.UsagePage);
+const AgentAuditPage = fromPages((pages) => pages.AgentAuditPage);
 const FeaturedRooms = fromPages((pages) => pages.FeaturedRooms);
 const PublicRooms = fromPages((pages) => pages.PublicRooms);
 const Invites = fromPages((pages) => pages.Invites);
@@ -350,6 +352,14 @@ export const createRouter = (clientConfig: ClientConfig) => {
           element={
             <PageMain>
               <UsagePage />
+            </PageMain>
+          }
+        />
+        <Route
+          path={AUDIT_PATH}
+          element={
+            <PageMain>
+              <AgentAuditPage />
             </PageMain>
           }
         />

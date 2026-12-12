@@ -2653,6 +2653,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Действия агентов"
+  },
   "commandPalette": {
     "state": {
       "on": "Вкл",
@@ -2683,6 +2686,9 @@
     "actions": {
       "goActivity": "Перейти к активности",
       "goActivityDescription": "Упоминания, ответы и то, что ждёт вас",
+      "goAgentActions": "Перейти к действиям агентов",
+      "goAgentActionsDescription": "Просмотрите вызовы инструментов и другие действия агентов в разных комнатах",
+      "goAgentActionsKeywords": "аудит, журнал, история, вызовы инструментов, активность агентов, запись во внешние системы",
       "openCurrentRoomMindroomSettings": "Открыть настройки MindRoom комнаты",
       "openCurrentRoomMindroomSettingsDescription": "Открыть настройки MindRoom для {{room}}"
     },

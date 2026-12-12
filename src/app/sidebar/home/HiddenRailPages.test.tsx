@@ -23,7 +23,6 @@ const state = vi.hoisted(() => ({
   shown: {} as RailButtons,
   hasCanvases: true,
   hasUsage: true,
-  auditAvailable: false,
   pluginTabVisible: true,
   usePluginTabState: vi.fn(),
   navigate: vi.fn(),
@@ -61,12 +60,7 @@ vi.mock('../../plugins/pluginEntries', () => ({
 }));
 vi.mock('../rail/useOpenExplore', () => ({ useOpenExplore: () => state.openExplore }));
 vi.mock('../rail/CanvasesTab', () => ({ useHasCanvases: () => state.hasCanvases }));
-vi.mock('../../usage/useProviderUsage', () => ({
-  useProviderUsage: () => ({ available: state.hasUsage, hasLowQuota: false }),
-}));
-vi.mock('../../agent-audit/useAgentAudit', () => ({
-  useAgentAuditAvailable: (enabled: boolean) => enabled && state.auditAvailable,
-}));
+vi.mock('../rail/UsageTab', () => ({ useHasProviderUsage: () => state.hasUsage }));
 vi.mock('../../navigation/useCreateSpaceModal', () => ({
   useOpenCreateSpaceModal: () => state.openCreateSpace,
 }));
@@ -106,7 +100,6 @@ describe('HiddenRailPages', () => {
     vi.clearAllMocks();
     state.hasCanvases = true;
     state.hasUsage = true;
-    state.auditAvailable = false;
   });
 
   it('adds nothing while the rail shows every button', () => {
@@ -226,25 +219,14 @@ describe('HiddenRailPages', () => {
     expect(entries().map((entry) => entry.children)).toEqual([['Canvases']]);
   });
 
-  it.each(['hasUsage', 'auditAvailable'] as const)(
-    'offers a hidden Usage entry once %s is true',
-    (availability) => {
-      state.offered = ALL;
-      state.shown = { ...ALL, usage: false };
-      state.hasUsage = false;
-      expect(entries()).toHaveLength(0);
-
-      state[availability] = true;
-      const onClose = vi.fn();
-      const [usage] = entries(onClose);
-      expect(usage?.children).toEqual(['Usage']);
-      act(() => {
-        usage?.props.onClick();
-      });
-      expect(onClose).toHaveBeenCalledOnce();
-      expect(state.navigate).toHaveBeenCalledWith('/usage/');
-    }
-  );
+  it('lists Usage only once a runtime reports provider usage', () => {
+    state.offered = ALL;
+    state.shown = { ...ALL, usage: false };
+    state.hasUsage = false;
+    expect(entries()).toHaveLength(0);
+    state.hasUsage = true;
+    expect(entries().map((entry) => entry.children)).toEqual([['Usage']]);
+  });
 
   it('offers nothing the deployment leaves out', () => {
     state.offered = {

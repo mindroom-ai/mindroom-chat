@@ -32,8 +32,6 @@ export type ProviderUsageRuntime = ModelRuntime;
 export type ProviderUsageStatus = 'idle' | 'loading' | 'ready' | 'unavailable';
 export type ProviderUsageState = {
   status: ProviderUsageStatus;
-  /** A usage snapshot arrived or the first account-wide check settled, even if discovery is idle. */
-  initialCheckComplete: boolean;
   available: boolean;
   hasLowQuota: boolean;
   loading: boolean;
@@ -65,7 +63,6 @@ const HYDRATE_CONCURRENCY = 4;
 const BATCH_SIZE = 64;
 const INITIAL_STATE: ProviderUsageState = Object.freeze({
   status: 'idle',
-  initialCheckComplete: false,
   available: false,
   hasLowQuota: false,
   loading: false,
@@ -124,7 +121,6 @@ export class ProviderUsageController {
   private owners = 0;
   private phase: 'idle' | 'active' | 'disposed' = 'idle';
   private discovery: 'idle' | 'partial' | 'full' = 'idle';
-  private initialCheckComplete = false;
   private probedDevices = false;
   private membershipVersion = 0;
   private startupScheduled = false;
@@ -249,15 +245,7 @@ export class ProviderUsageController {
     };
     this.runs.add(run);
     this.publish();
-    const finish = () => {
-      if (
-        this.isLive(run) &&
-        (kind === 'full' || (kind === 'startup' && this.discovery === 'full'))
-      ) {
-        this.initialCheckComplete = true;
-      }
-      this.stopRuns((r) => r === run, true);
-    };
+    const finish = () => this.stopRuns((r) => r === run, true);
 
     const cohorts = new Map<string, { room: Room; users: string[] }>();
     let sawUnloaded = false;
@@ -409,16 +397,10 @@ export class ProviderUsageController {
         : this.discovery === 'idle'
           ? 'idle'
           : 'unavailable';
-      this.state = {
-        ...INITIAL_STATE,
-        status,
-        loading,
-        initialCheckComplete: this.initialCheckComplete,
-      };
+      this.state = { ...INITIAL_STATE, status, loading };
     } else {
       this.state = {
         status: 'ready',
-        initialCheckComplete: true,
         available: true,
         hasLowQuota: entries.some((e) => hasLowQuotaInSnapshot(e.snapshot)),
         loading: false,

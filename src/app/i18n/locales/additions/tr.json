@@ -2473,6 +2473,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Ajan eylemleri"
+  },
   "commandPalette": {
     "state": {
       "on": "Açık",
@@ -2503,6 +2506,9 @@
     "actions": {
       "goActivity": "Etkinliğe git",
       "goActivityDescription": "Bahsetmeler, yanıtlar ve sizi bekleyenler",
+      "goAgentActions": "Ajan eylemlerine git",
+      "goAgentActionsDescription": "Farklı odalardaki araç çağrılarını ve ajanların diğer eylemlerini inceleyin",
+      "goAgentActionsKeywords": "denetim, günlük, geçmiş, araç çağrıları, ajan etkinliği, harici sistemlere yazma",
       "openCurrentRoomMindroomSettings": "MindRoom oda ayarlarını aç",
       "openCurrentRoomMindroomSettingsDescription": "{{room}} için MindRoom ayarlarını aç"
     },

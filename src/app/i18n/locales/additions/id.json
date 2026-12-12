@@ -2383,6 +2383,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Tindakan agen"
+  },
   "commandPalette": {
     "state": {
       "on": "Aktif",
@@ -2413,6 +2416,9 @@
     "actions": {
       "goActivity": "Ke Aktivitas",
       "goActivityDescription": "Sebutan, balasan, dan hal yang menunggu Anda",
+      "goAgentActions": "Buka tindakan agen",
+      "goAgentActionsDescription": "Tinjau panggilan alat dan tindakan agen lainnya di berbagai ruang",
+      "goAgentActionsKeywords": "audit, log, riwayat, panggilan alat, aktivitas agen, perubahan pada sistem eksternal",
       "openCurrentRoomMindroomSettings": "Buka pengaturan MindRoom ruang",
       "openCurrentRoomMindroomSettingsDescription": "Buka pengaturan MindRoom untuk {{room}}"
     },
