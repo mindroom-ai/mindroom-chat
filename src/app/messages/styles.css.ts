@@ -3,6 +3,8 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { MESSAGE_AVATAR_TOP_INSET_PX, MESSAGE_AVATAR_WIDTH_PX } from './layout/config';
+import { readingBodyGap } from './layout/layout.css';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -11,6 +13,12 @@ export const MessageBase = style({
 });
 
 const senderTargetPx = 44;
+const avatarInset = toRem(MESSAGE_AVATAR_TOP_INSET_PX);
+const avatarBlockSize = toRem(MESSAGE_AVATAR_WIDTH_PX + MESSAGE_AVATAR_TOP_INSET_PX);
+const readingTouchHeight = `max(${senderTargetPx}px, ${avatarBlockSize})`;
+// When zoomed out, keep the extra touch space outside the two visual rows.
+const readingTouchPadding = `calc((${readingTouchHeight} - ${avatarBlockSize}) / 2)`;
+const readingTouchTop = `calc(${avatarInset} + ${readingTouchPadding})`;
 
 /**
  * Outside phone reading, keep the header tight so the hover toolbar measures only its occupied
@@ -22,18 +30,24 @@ export const SenderLine = style({
 });
 /** Phone headers align to the avatar (including its 4 px top inset) and share two text rows. */
 export const ReadingSenderLine = style({
-  paddingBlockStart: toRem(4),
+  paddingBlockStart: avatarInset,
   selectors: {
     '&&': {
       display: 'grid',
       width: '100%',
       gridTemplateColumns: 'minmax(0, 1fr) fit-content(68%)',
-      gridTemplateRows: 'auto auto',
+      gridTemplateRows: 'auto',
       alignContent: 'center',
       rowGap: 0,
     },
   },
-  '@media': { '(pointer: coarse)': { minBlockSize: senderTargetPx } },
+  '@media': {
+    '(pointer: coarse)': {
+      minBlockSize: readingTouchHeight,
+      paddingBlock: `${readingTouchTop} ${readingTouchPadding}`,
+      selectors: { '&&': { alignContent: 'stretch' } },
+    },
+  },
 });
 globalStyle(`${SenderLine}:not(${ReadingSenderLine}) button`, {
   '@media': {
@@ -49,7 +63,35 @@ globalStyle(`${ReadingSenderLine} > button`, {
   maxInlineSize: '100%',
   minBlockSize: 0,
   alignItems: 'center',
-  '@media': { '(pointer: coarse)': { minInlineSize: `min(${senderTargetPx}px, 100%)` } },
+  '@media': {
+    '(pointer: coarse)': {
+      minInlineSize: `min(${senderTargetPx}px, 100%)`,
+      alignSelf: 'stretch',
+      position: 'relative',
+    },
+  },
+});
+
+// Give each button its whole row and reach only outward into the inset or the gap above the body.
+globalStyle(`${ReadingSenderLine} > button::after`, {
+  '@media': {
+    '(pointer: coarse)': {
+      content: '""',
+      position: 'absolute',
+      insetBlock: 0,
+      insetInline: 0,
+    },
+  },
+});
+globalStyle(`${ReadingSenderLine} > button:first-child::after`, {
+  '@media': { '(pointer: coarse)': { insetBlockStart: `calc(-1 * ${readingTouchTop})` } },
+});
+globalStyle(`${ReadingSenderLine} > button + button::after`, {
+  '@media': {
+    '(pointer: coarse)': {
+      insetBlockEnd: `calc(-1 * (${readingBodyGap} + ${readingTouchPadding}))`,
+    },
+  },
 });
 
 /** Let the single time control take one or both rows of the reading header. */

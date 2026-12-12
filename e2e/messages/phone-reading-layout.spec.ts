@@ -2,7 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { AI_RUN, PASSWORD, PHONE, join, register, say, setLook } from '../helpers/designChoices';
+import {
+  AI_RUN,
+  PASSWORD,
+  PHONE,
+  join,
+  register,
+  say,
+  seedSettings,
+  setLook,
+} from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -30,11 +39,11 @@ const readingGeometry = async (
     };
     return {
       avatar: rect('[data-user-id]:not(button)'),
-      sender: rect('button[data-find-searchable="sender"]'),
+      sender: rect('button[data-find-searchable="sender"] > span'),
       body: rect('[data-message-fold]'),
       clock: rect('[data-reply-time-part="clock"]') ?? rect('[data-message-sender-line] time'),
-      duration: rect('[data-reply-time-part="duration"]'),
-      badge: rect('button[aria-label*="Stub Large Model"]'),
+      duration: rect('[data-reply-time-part="duration"] > span'),
+      badge: rect('button[aria-label*="Stub Large Model"] > span'),
     };
   });
   if (!avatar || !sender || !body || !clock) throw new Error('Incomplete message geometry');
@@ -45,7 +54,8 @@ const readingGeometry = async (
   expect(start(avatar)).toBeCloseTo(16 * zoom, 0);
   expect(start(body)).toBeCloseTo(start(avatar), 0);
   expect(body.width).toBeGreaterThan(width - 44 * zoom);
-  const avatarGap = body.y - (avatar.y + avatar.height);
+  const touchPadding = Math.max(0, (44 - 40 * zoom) / 2);
+  const avatarGap = body.y - (avatar.y + avatar.height) - touchPadding;
   expect(avatarGap).toBeGreaterThanOrEqual(6 * zoom);
   expect(avatarGap).toBeLessThanOrEqual(12 * zoom);
   expect(endInset(clock)).toBeCloseTo(endInset(body), 0);
@@ -53,6 +63,7 @@ const readingGeometry = async (
     await expect(model).toHaveText('Stub Large Model (openai)');
     if (!badge) throw new Error('No model badge');
     expect(start(badge)).toBeCloseTo(start(sender), 0);
+    expect(sender.y).toBeGreaterThanOrEqual(avatar.y - 1);
     expect(badge.y).toBeGreaterThanOrEqual(sender.y + sender.height - 1);
     expect(badge.y + badge.height).toBeLessThanOrEqual(avatar.y + avatar.height + 1);
     expect(midpoint(clock)).toBeCloseTo(midpoint(sender), 0);
@@ -172,6 +183,39 @@ test('normal phone messages give readers the full row under the header', async (
   const date = row(root).locator('[data-message-sender-line] time');
   await expect(date).toContainText('Yesterday');
   expect((await date.boundingBox())?.height).toBeLessThan(24);
+
+  await seedSettings(page, { pageZoom: 50 });
+  await page.goto(thread);
+  await readingGeometry(row(threadReply), 390, { agent: true, zoom: 0.5 });
+});
+
+test('a long date does not clip the clock on a narrow, zoomed phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await seedSettings(page, {
+    pageZoom: 150,
+    dateFormatString: 'dddd, D MMMM YYYY',
+    hour24Clock: true,
+  });
+  const { room, root, row } = await openSample(page);
+  await page.clock.setFixedTime(Date.now() + 4 * 24 * 60 * 60 * 1000);
+  await page.goto(room);
+  const time = row(root).locator('[data-message-sender-line] time');
+  await expect(time).toHaveText(/\w+, \d+ \w+ \d{4} \d{2}:\d{2}$/);
+  const clock = await time.evaluate((node) => {
+    // Measure the clock glyphs, not the time box: the box can look right even when
+    // text-overflow hides the clock entirely.
+    let text: Node = node;
+    while (text.lastChild) text = text.lastChild;
+    const length = text.textContent?.length ?? 0;
+    const range = document.createRange();
+    range.setStart(text, length - 5);
+    range.setEnd(text, length);
+    const glyphs = range.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return { start: glyphs.left - box.left, end: box.right - glyphs.right };
+  });
+  expect(clock.start).toBeGreaterThanOrEqual(0);
+  expect(clock.end).toBeCloseTo(0, 0);
 });
 
 const checkToolbar = async (row: Locator, text: string, label: string, sticky = false) => {

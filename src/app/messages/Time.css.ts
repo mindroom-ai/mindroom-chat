@@ -13,14 +13,30 @@ export const ReplyTime = style({
   borderRadius: '4px',
 });
 
-export const ReadingClock = style({
+export const ReadingPlainTime = style({
   gridArea: '1 / 2',
+  display: 'flex',
+  justifyContent: 'end',
+  minInlineSize: 0,
+});
+
+/** Give the clock its full width before fitting the date into what's left. */
+export const ReadingStamp = style({
+  display: 'flex',
+  alignItems: 'center',
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+});
+
+export const ReadingDate = style({
   minInlineSize: 0,
   overflow: 'hidden',
   whiteSpace: 'nowrap',
   textOverflow: 'ellipsis',
-  textAlign: 'end',
+  marginInlineEnd: toRem(4),
 });
+
+export const ReadingClock = style({ flexShrink: 0, whiteSpace: 'nowrap' });
 
 /** The clock and duration stay one tappable time, aligned with the sender and model rows. */
 export const ReadingReplyTime = style({

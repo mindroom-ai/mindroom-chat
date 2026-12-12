@@ -10,6 +10,9 @@ vi.mock('react-i18next', async () => {
 });
 vi.mock('./Time.css', () => ({
   ReplyTime: 'ReplyTime',
+  ReadingPlainTime: 'ReadingPlainTime',
+  ReadingStamp: 'ReadingStamp',
+  ReadingDate: 'ReadingDate',
   ReadingClock: 'ReadingClock',
   ReadingReplyTime: 'ReadingReplyTime',
   ReadingTimePart: 'ReadingTimePart',
@@ -45,6 +48,18 @@ describe('Time', () => {
     expect(time.title).toBe('5 Mar 2026 10:04:12');
     expect(time.tabIndex).toBe(-1);
     expect(folded(container)).toEqual([]);
+  });
+
+  it.each([
+    [4, 'Yesterday'],
+    [2, 'Monday, 2 March 2026'],
+  ])('keeps the date and clock separate in a phone header (March %i)', (day, date) => {
+    const ts = new Date(2026, 2, day, 10, 4).getTime();
+    const { container } = render(
+      <Time ts={ts} stacked hour24Clock dateFormatString="dddd, D MMMM YYYY" />
+    );
+    expect(timeOf(container).querySelector('.ReadingDate')?.textContent).toBe(`${date} `);
+    expect(timeOf(container).querySelector('.ReadingClock')?.textContent).toBe('10:04');
   });
 
   it('shows the duration after the start of a finished reply, with the rest folded', () => {
