@@ -186,6 +186,7 @@ it('names the earlier reply and its edit when a newer title notice is not the pr
     })
   );
   const title = makeReply('$title', 300, 'Potting plans', {
+    msgtype: 'm.notice',
     'io.mindroom.thread_summary': { version: 1, summary: 'Potting plans' },
   });
   const live = buildCrossRoomThreadIndexEntry({

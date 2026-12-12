@@ -66,7 +66,7 @@ const NO_PRIORITY: readonly string[] = [];
 
 type RoomSnapshot = {
   room: Room;
-  lease: ReturnType<typeof captureCacheStoreWriteLease>;
+  lease: ReturnType<typeof captureAllThreadsWriteLease>;
   facts: Map<string, AllThreadsFact>;
   events: Map<string, CheckpointEvents>;
   saved?: string;
@@ -132,7 +132,7 @@ export function useAllThreadsCheckpoint({
   const revoked = useSyncExternalStore(subscribe, () => {
     let count = 0;
     for (const { lease } of visit.rooms.values())
-      if (!isCacheStoreWriteLeaseCurrent(lease)) count++;
+      if (!isAllThreadsWriteLeaseCurrent(lease)) count++;
     return count;
   });
 
@@ -185,7 +185,7 @@ export function useAllThreadsCheckpoint({
         if (
           id &&
           snapshot &&
-          isCacheStoreWriteLeaseCurrent(snapshot.lease) &&
+          isAllThreadsWriteLeaseCurrent(snapshot.lease) &&
           snapshot.facts.has(id.threadRootId)
         )
           snapshot.events.set(id.threadRootId, local);
@@ -233,7 +233,7 @@ export function useAllThreadsCheckpoint({
     let scheduleDeadline = Infinity;
     visit.rooms.forEach((snapshot, roomId) => {
       const { room, lease, facts, events } = snapshot;
-      if (roomById.get(roomId) !== room || !isCacheStoreWriteLeaseCurrent(lease) || !facts.size)
+      if (roomById.get(roomId) !== room || !isAllThreadsWriteLeaseCurrent(lease) || !facts.size)
         return;
       const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
       scheduleDeadline = Math.min(scheduleDeadline, nextExpiryTs ?? Infinity);
@@ -261,7 +261,7 @@ export function useAllThreadsCheckpoint({
       snapshot.events.delete(id);
     });
     visit.rooms.forEach((snapshot) => {
-      if (!isCacheStoreWriteLeaseCurrent(snapshot.lease)) {
+      if (!isAllThreadsWriteLeaseCurrent(snapshot.lease)) {
         snapshot.facts.clear();
         snapshot.events.clear();
         delete snapshot.saved;
@@ -335,7 +335,7 @@ export function useAllThreadsCheckpoint({
         const snapshot = visit.rooms.get(entry.roomId);
         if (
           !snapshot ||
-          !isCacheStoreWriteLeaseCurrent(snapshot.lease) ||
+          !isAllThreadsWriteLeaseCurrent(snapshot.lease) ||
           !entry.threadRootId.startsWith('$')
         )
           continue;
@@ -380,11 +380,7 @@ export function useAllThreadsCheckpoint({
         const value = JSON.stringify(facts);
         if (snapshot.saved === value) return;
         snapshot.saved = value;
-        void saveAllThreadsFacts(
-          captureAllThreadsWriteLease(sessionId, id),
-          facts,
-          () => isCacheStoreWriteLeaseCurrent(lease) && mx.getRoom(id) === room
-        ).then((saved) => {
+        void saveAllThreadsFacts(lease, facts, () => mx.getRoom(id) === room).then((saved) => {
           if (!saved && snapshot.saved === value) delete snapshot.saved;
         });
       });
@@ -439,7 +435,7 @@ export function useAllThreadsCheckpoint({
       );
       const missing = location.anchors.filter(({ roomId, rootId }) => {
         const snapshot = visit.rooms.get(roomId);
-        if (!snapshot || !isCacheStoreWriteLeaseCurrent(snapshot.lease)) return false;
+        if (!snapshot || !isAllThreadsWriteLeaseCurrent(snapshot.lease)) return false;
         const { room, events, facts } = snapshot;
         const root = getThreadRootCandidate(room, rootId);
         if (root) {
@@ -482,7 +478,7 @@ export function useAllThreadsCheckpoint({
             if (
               id &&
               snapshot &&
-              isCacheStoreWriteLeaseCurrent(snapshot.lease) &&
+              isAllThreadsWriteLeaseCurrent(snapshot.lease) &&
               snapshot.facts.has(id.threadRootId)
             )
               snapshot.events.set(id.threadRootId, local);

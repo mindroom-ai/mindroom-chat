@@ -1,4 +1,5 @@
 import type { IEvent, MatrixEvent } from 'matrix-js-sdk';
+import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { ThreadForkRef } from './threadFork';
 import type { ThreadPresentationSnapshot as ResolvedThreadPresentation } from './threadPresentation';
 

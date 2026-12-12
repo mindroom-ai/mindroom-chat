@@ -154,7 +154,7 @@ export const readCheckpointWindow = async (
               ? localTitle
               : undefined;
           const signals = waiting.filter(
-            (event) =>
+            (event): event is MatrixEvent =>
               belongs(event) &&
               (isVisibleThreadReplyEvent(event, room) ||
                 event.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
