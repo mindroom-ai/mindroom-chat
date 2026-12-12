@@ -3,11 +3,11 @@ import { color, config, toRem } from 'folds';
 import { transition } from '../../ui/styles/transition';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { quietNavInk } from '../ListNavigation.css';
+import { StackedCategoryButton } from '../room-nav/RoomNavCategoryButton.css';
 
 export const CategoryHeader = style({
   flexWrap: 'wrap',
   gap: toRem(4),
-  marginInlineEnd: toRem(2),
 });
 export const CategoryToggle = style({
   maxInlineSize: '100%',
@@ -107,14 +107,17 @@ export const SwitchMark = style({
   },
 });
 
-export const GroupToggle = style({
-  inlineSize: '100%',
-  minBlockSize: toRem(29),
-  borderRadius: toRem(5),
-  '@media': {
-    '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
+export const GroupToggle = style([
+  StackedCategoryButton,
+  {
+    inlineSize: '100%',
+    minBlockSize: toRem(29),
+    borderRadius: toRem(5),
+    '@media': {
+      '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
+    },
   },
-});
+]);
 globalStyle(`${GroupToggle} > span > span`, { color: quietNavInk, opacity: 1 });
 export const GroupCount = style({
   fontSize: toRem(11),
@@ -146,9 +149,8 @@ export const RecentlyOpenedPanel = style({
       backgroundColor: color.Background.ContainerLine,
       pointerEvents: 'none',
     },
-    '&[data-live-dock]': { paddingInlineStart: toRem(11) },
+    '&[data-live-dock]': { paddingInlineStart: toRem(11), paddingBlockStart: toRem(12) },
     '&[data-live-dock]::before': { insetInline: 0 },
-    '&[data-live-dock]:has(> [role=separator])': { paddingBlockStart: toRem(12) },
     '&[data-collapsed=true]': {
       maxHeight: 'none',
     },
@@ -197,6 +199,8 @@ export const RecentlyOpenedCategory = style({
   flex: '1 1 auto',
   flexDirection: 'column',
   minHeight: 0,
+  // If the dock's chrome leaves less than one row, scroll it and the list together.
+  selectors: { '[data-live-dock] > &': { overflow: 'hidden auto' } },
 });
 
 // The list scrolls through folds' Scroll, which sets height: 100%. That only
@@ -208,6 +212,7 @@ export const RecentlyOpenedListViewport = style({
   flex: '1 1 auto',
   flexDirection: 'column',
   minHeight: 0,
+  selectors: { '[data-live-dock] &': { minHeight: toRem(36) } },
 });
 
 // No paddingInlineEnd: Scroll reserves an 8px gutter for its own scrollbar, and

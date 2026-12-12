@@ -443,6 +443,37 @@ test.describe('persistent thread navigation', () => {
           await room.click({ trial: true });
         });
       }
+
+      await test.step('compact folds do not take taps from their neighbours', async () => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto('/home/');
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+        await dock(page).getByRole('button', { name: 'Group', exact: true }).click();
+        const liveGroup = dock(page).getByRole('button', { name: /^Needs you · / });
+        const spaces = page.locator('button[data-category-id="home|spaces"]');
+        const folds = [
+          ['Outside spaces', getRoomsCategoryButton(page)],
+          ['Spaces', spaces],
+          ['Needs you', liveGroup],
+        ] as const;
+        for (const [name, button] of folds) {
+          // eslint-disable-next-line no-await-in-loop
+          await test.step(`the ${name} fold owns only its row`, async () => {
+            if ((await button.getAttribute('aria-expanded')) === 'true') await button.click();
+            await expect(button).toHaveAttribute('aria-expanded', 'false');
+            await expect
+              .poll(() =>
+                button.evaluate((element) => {
+                  const { left, width, top, bottom } = element.getBoundingClientRect();
+                  const hits = (y: number) =>
+                    element.contains(document.elementFromPoint(left + width / 2, y));
+                  return hits(top + 1) && hits(bottom - 1) && !hits(top - 2) && !hits(bottom + 2);
+                })
+              )
+              .toBe(true);
+          });
+        }
+      });
     });
   });
 

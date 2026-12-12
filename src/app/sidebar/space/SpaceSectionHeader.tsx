@@ -16,6 +16,7 @@ import type { Room } from 'matrix-js-sdk';
 import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
+import { StackedCategoryButton } from '../room-nav/RoomNavCategoryButton.css';
 import { type RoomSortInheritOption, RoomSortMenuContent } from '../room-nav/RoomSortMenu';
 import type { RoomSortMode } from '../room-nav/roomOrder';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
@@ -54,6 +55,7 @@ export type SectionHeaderButtonProps = {
   shownRoomIds: readonly string[];
   selectedRoomId: string | undefined;
   quietUnread?: boolean;
+  stacked?: boolean;
   onClick: MouseEventHandler<HTMLElement>;
   /** Render the space name as a separate focus action, leaving just the chevron to fold. */
   onFocusSpace?: MouseEventHandler<HTMLButtonElement>;
@@ -72,6 +74,7 @@ export function SectionHeaderButton({
   shownRoomIds,
   selectedRoomId,
   quietUnread = false,
+  stacked,
   onClick,
   onFocusSpace,
 }: SectionHeaderButtonProps) {
@@ -137,7 +140,7 @@ export function SectionHeaderButton({
   return (
     <RoomNavCategoryButton
       ref={buttonRef}
-      className={css.HeaderButton}
+      className={classNames(css.HeaderButton, stacked && StackedCategoryButton)}
       closed={closed}
       data-category-id={categoryId}
       aria-label={unreadLabel}

@@ -120,6 +120,7 @@ export function HomeSectionHeader({
         shownRoomIds={roomIds}
         selectedRoomId={selectedRoomId}
         quietUnread
+        stacked
         onClick={onCategoryClick}
       />
       {addAction && (

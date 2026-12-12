@@ -1,6 +1,13 @@
 import { style } from '@vanilla-extract/css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
+/** Compact headings need their own block hit area, even when both neighbours are folded. */
+export const StackedCategoryButton = style({
+  '@media': {
+    '(pointer: coarse)': { selectors: { '&&&[aria-expanded]::after': { insetBlock: 0 } } },
+  },
+});
+
 /**
  * Collapsible sidebar category button. Keeps base layout in CSS so callers (such as compact space
  * headers with overlaid hover actions) can override inline-end padding cleanly.
