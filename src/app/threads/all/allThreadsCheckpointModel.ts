@@ -95,9 +95,11 @@ export const replyEvidence = (
   const decreased =
     exactCount !== undefined && exactCount < (fact?.replyCount ?? (fact?.replyId ? 1 : 0));
   const partial = !complete && exactCount !== 0;
+  const participated = summary?.serverParticipated ??
+    (!decreased && typeof point === 'object' && point.viewerParticipated);
   return {
     exactCount,
-    through,
+    through: through && { ...through, viewerParticipated: partial && participated ? true as const : undefined },
     observation: summary?.observation,
     replyId,
     fallbackReply,
@@ -166,11 +168,13 @@ const threadBundleForCheckpoint = (
     ts === undefined || (latest?.origin_server_ts ?? 0) <= ts
       ? getRootThreadBundle(root)
       : undefined;
-  // A partial merge can keep a stale true even when the latest reply ID and timestamp agree.
-  const bundle =
-    wire ?? (isRecord(cached) ? { ...cached, current_user_participated: undefined } : undefined);
+  // Only confirmed evidence can authorize participation, not a partially merged root bundle.
+  const bundle = wire ?? cached;
   return {
-    bundle: exactCount === 0 ? undefined : bundle,
+    bundle: exactCount === 0 ? undefined : {
+      ...(isRecord(bundle) && bundle),
+      current_user_participated: through?.viewerParticipated,
+    },
     through: ts,
     sdkReply: exactCount === 0 ? undefined : getThreadSummaryReplyThrough(thread, ts),
   };

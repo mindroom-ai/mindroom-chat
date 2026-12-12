@@ -41,8 +41,8 @@ type AllThreadsPointer = {
   replyEdit?: ReplacementRevision;
   titleEditId?: string;
   replyCount?: number;
-  /** Confirmed count boundary, or true when the count is undated. */
-  confirmedCount?: ThreadReplyBoundary | true;
+  /** Confirmed count boundary and optional positive wire participation; true when undated. */
+  confirmedCount?: (ThreadReplyBoundary & { viewerParticipated?: true }) | true;
   /** Wire sender and read facts only, never decrypted presentation. */
   senderId?: string;
   rootTs?: number;
@@ -118,7 +118,13 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
   const point = raw.confirmedCount;
   const confirmedCount =
     isRecord(point) && isNonnegative(point.ts)
-      ? { ts: point.ts, ...(isEventId(point.eventId) && { eventId: point.eventId }) }
+      ? {
+          ts: point.ts,
+          ...(isEventId(point.eventId) && { eventId: point.eventId }),
+          ...(point.viewerParticipated === true && isNonnegative(replyCount) && replyCount > 0 && {
+            viewerParticipated: true as const,
+          }),
+        }
       : point === true;
   const pointer: AllThreadsPointer = {
     id,
@@ -276,8 +282,11 @@ export const scrubAllThreadsFact = (
     delete next.titleTs;
     delete next.titleEditId;
   }
-  if (gone(fact.ownReplyId)) delete next.ownReplyId;
   const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
+  if (gone(fact.ownReplyId)) {
+    delete next.ownReplyId;
+    if (counted?.viewerParticipated) next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
+  }
   const countedGone = !!counted && gone(counted.eventId);
   if (countedGone && fact.replyCount !== undefined) {
     next.confirmedCount = { ts: counted.ts };

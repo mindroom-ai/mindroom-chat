@@ -124,6 +124,9 @@ export const reconcileThreadReplyCount = (
         ? { ts: through.ts }
         : through,
     serverReply: serverPoint?.eventId ? serverPoint : undefined,
+    serverParticipated: fresh && server
+      ? server.count > 0 && !!serverPoint?.eventId && server.current_user_participated === true
+      : undefined,
     observation: observation || undefined,
   };
 };

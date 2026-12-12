@@ -1029,6 +1029,11 @@ it('recaptures encrypted wire-only participation for offline filters', async () 
       const fact = (await savedRow())!;
       expect(fact).toMatchObject({ replyCount: 2, replyId: '$survivor' });
       expect(fact.ownReplyId).toBeUndefined();
+      expect(fact.confirmedCount).toEqual({
+        eventId: '$survivor',
+        ts: 300,
+        ...(participated && { viewerParticipated: true }),
+      });
       expect(JSON.stringify(fact)).not.toMatch(/Plant the lavender|Use the clay pot|presentation/);
       const entry = readOffline(fact, undefined, { root: cachedRoot }).entry!;
       expect(entry.rootPreviewText).toBe('Plant the lavender');
@@ -1051,6 +1056,8 @@ it('recaptures encrypted wire-only participation for offline filters', async () 
       expect(coldRoom.getThread('$root')).toBeFalsy();
     });
   }
+  coldRoom.redactedBundledEdits.add('$survivor');
+  expect(readOffline((await savedRow())!, undefined, { root: cachedRoot }).entry?.isForUser).toBe(false);
 });
 
 it.each(['wire timestamp', 'legacy undated pointer'] as const)(

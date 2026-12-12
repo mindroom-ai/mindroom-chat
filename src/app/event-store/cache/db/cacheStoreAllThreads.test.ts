@@ -190,13 +190,15 @@ describe('All threads checkpoint', () => {
       activity: 50,
       ownReplyId: '$mine',
       replyId: '$preview',
+      replyCount: 2,
+      confirmedCount: { ts: 50, eventId: '$preview', viewerParticipated: true as const },
     };
     const stop = registerEncryptedRoomCheck(SESSION, (id) => id === ORCHARD);
     try {
       await save(ORCHARD, row);
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([row]);
       await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$mine']);
-      const { ownReplyId: _removed, ...retained } = row;
+      const retained = { ...row, ownReplyId: undefined, confirmedCount: { ts: 50, eventId: '$preview' } };
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([retained]);
       await save(ORCHARD, row);
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([retained]);
