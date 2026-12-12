@@ -175,7 +175,10 @@ for (const [themeId, width] of [
         await page.screenshot({ path: testInfo.outputPath(`${name}-scrolled.png`) });
       };
 
-      await page.getByRole('button', { name: /^MindRoom(,|$)/ }).click({ timeout: 15000 });
+      await page
+        .getByRole('navigation', { name: 'Home', exact: true })
+        .getByRole('button', { name: 'MindRoom', exact: true })
+        .click({ timeout: 15000 });
       await page
         .getByRole('link', { name: 'Space overview', exact: true })
         .click({ timeout: 15000 });

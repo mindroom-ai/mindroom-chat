@@ -21,6 +21,9 @@ export const pressPaletteShortcut = async (page: Page): Promise<void> => {
 
 /** Open the full visit history in a dedicated palette tab, without typing a query. */
 export const openPaletteHistory = async (page: Page, tab: 'Rooms' | 'Threads' = 'Threads') => {
+  await expect(
+    page.getByRole('button', { name: 'Find anything', exact: true }).first()
+  ).toBeVisible({ timeout: 60_000 });
   await pressPaletteShortcut(page);
   const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
   await expect(palette).toBeVisible();
