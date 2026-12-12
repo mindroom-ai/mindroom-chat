@@ -19,6 +19,7 @@ import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { isRecord } from '../../lib/isRecord';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { settingsAtom } from '../../preferences/settings';
@@ -193,7 +194,19 @@ export function MediaMessageEditor({
       setStatus('saving');
       closeEmoticons();
       const envelope = buildMediaEditEnvelope(mEvent, newContent);
-      await client.sendMessage(room.roomId, mEvent.threadRootId ?? null, envelope as never);
+      const txnId = client.makeTxnId();
+      try {
+        await client.sendMessage(
+          room.roomId,
+          mEvent.threadRootId ?? null,
+          envelope as never,
+          txnId
+        );
+      } catch (cause) {
+        // The editor owns retries; a failed edit must not stay applied to the message.
+        discardFailedLocalEcho(client, room.getEventForTxnId(txnId));
+        throw cause;
+      }
       if (mounted.current) onDone();
     } catch (cause) {
       if (mounted.current) {

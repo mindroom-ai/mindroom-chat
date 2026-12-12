@@ -167,16 +167,42 @@ test('a single sent image can gain a caption, become a file, and keep its latest
   });
   await expect(renderedCaption(row)).toContainText('Updated caption');
 
-  await openEdit(row);
-  const chooser = page.waitForEvent('filechooser');
-  await row.getByRole('button', { name: 'Replace image' }).click();
-  await (
-    await chooser
-  ).setFiles({
+  const notes = {
     name: 'notes.bin',
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('Replacement content'),
-  });
+  };
+  await openEdit(row);
+  await setCaption(page, row, 'Rejected caption');
+  await row.locator('input[type="file"]').setInputFiles(notes);
+  const sends = '**/send/m.room.message/**';
+  await page.route(sends, (route) =>
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 403, json: { errcode: 'M_FORBIDDEN', error: 'Edit rejected' } })
+      : route.continue()
+  );
+  const rejected = page.waitForResponse(
+    (response) =>
+      response.status() === 403 &&
+      response.request().method() === 'PUT' &&
+      response.url().includes('/send/m.room.message/')
+  );
+  await row.getByRole('button', { name: 'Save', exact: true }).click();
+  await rejected;
+  await expect(row.getByRole('alert')).toBeVisible();
+  await expect(captionEditor(row)).toHaveText('Rejected caption');
+  await expect(row.getByText(notes.name, { exact: true })).toBeVisible();
+  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(captionEditor(row)).toHaveCount(0);
+  await expect(row.getByRole('img', { name: 'before.png' })).toBeVisible();
+  await expect(renderedCaption(row)).toContainText('Updated caption');
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+  await page.unroute(sends);
+
+  await openEdit(row);
+  const chooser = page.waitForEvent('filechooser');
+  await row.getByRole('button', { name: 'Replace image' }).click();
+  await (await chooser).setFiles(notes);
   await save({
     msgtype: 'm.file',
     filename: 'notes.bin',

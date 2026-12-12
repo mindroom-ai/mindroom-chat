@@ -16,7 +16,7 @@ import { uploadReplacementMedia } from './mediaEdit';
 import { mediaEditStrings as strings } from './strings';
 
 const mocks = vi.hoisted(() => ({
-  client: { getUserId: () => '@me:example.org', sendMessage: vi.fn() },
+  client: { getUserId: () => '@me:example.org', makeTxnId: vi.fn(), sendMessage: vi.fn() },
   editor: undefined as Editor | undefined,
 }));
 vi.mock('../../editor/Editor', async (importOriginal) => {
@@ -70,6 +70,7 @@ const replacement = {
 };
 
 beforeEach(() => {
+  mocks.client.makeTxnId.mockReturnValue('txn-edit');
   mocks.client.sendMessage.mockResolvedValue({ event_id: '$edit' });
   vi.mocked(uploadReplacementMedia).mockResolvedValue(replacement);
   vi.stubGlobal(
@@ -112,6 +113,7 @@ const setup = async (content: IContent = original) => {
     roomId,
     hasEncryptionStateEvent: () => false,
     getThread: () => ({ getUnfilteredTimelineSet: () => timelineSet }),
+    getEventForTxnId: () => undefined,
   } as unknown as Room;
   const view = render(
     <div onKeyDown={paneKey}>
@@ -190,7 +192,8 @@ it.each([
         filename,
         url: original.url,
       }),
-    })
+    }),
+    'txn-edit'
   );
 });
 
@@ -215,6 +218,7 @@ it('disables all actions during upload and send, then keeps the staging and capt
   });
   const { promise: uploading, resolve } = deferred<IContent>();
   const { promise: saving, reject } = deferred<unknown>();
+  mocks.client.makeTxnId.mockReturnValueOnce('txn-failed-edit').mockReturnValueOnce('txn-retry');
   vi.mocked(uploadReplacementMedia).mockReturnValueOnce(uploading);
   mocks.client.sendMessage.mockReturnValueOnce(saving);
   stage(file());
@@ -234,6 +238,12 @@ it('disables all actions during upload and send, then keeps the staging and capt
   expect(mocks.client.sendMessage).not.toHaveBeenCalled();
   await act(async () => resolve(replacement));
   assertBusy();
+  expect(mocks.client.sendMessage).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    '$thread',
+    expect.anything(),
+    'txn-failed-edit'
+  );
   await act(async () => reject(new Error('Unexpected server details')));
   expect(screen.getByRole('alert').textContent).toBe(strings.failed);
   expect(screen.getByText(replacement.filename)).toBeDefined();
@@ -250,7 +260,8 @@ it('disables all actions during upload and send, then keeps the staging and capt
         body: 'Before',
         formatted_body: '<p>Before</p>',
       }),
-    })
+    }),
+    'txn-retry'
   );
 });
 
