@@ -1590,17 +1590,13 @@ it('uses a newer synced edit for a detached standalone card and search', async (
     expect(status.dataset.localRoots).toBe('0');
     expect.soft(preview()).toBe('Harvest the plums');
     expect.soft(status.dataset.count).toBe('1');
+    await waitFor(async () =>
+      expect(await savedRow()).toMatchObject({
+        rootEdit: { eventId: '$new-edit', ts: 300 },
+        presentation: { root: 'Harvest the plums' },
+      })
+    );
     view.unmount();
-    await expect
-      .soft(
-        waitFor(async () =>
-          expect(await savedRow()).toMatchObject({
-            rootEdit: { eventId: '$new-edit', ts: 300 },
-            presentation: { root: 'Harvest the plums' },
-          })
-        )
-      )
-      .resolves.toBeUndefined();
 
     const cold = setup(false, 'Harvest the plums');
     const stopCold = keepSyncedEdits(cold.mx);
