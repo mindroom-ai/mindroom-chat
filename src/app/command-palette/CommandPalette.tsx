@@ -564,7 +564,7 @@ export function CommandPalette({
     if (tabStep !== 0) {
       event.preventDefault();
       event.stopPropagation?.();
-      // focus-trap 7.x handles Tab in the capture phase, so restore input focus afterward.
+      // focus-trap handles Tab in the capture phase, so restore input focus afterward.
       if (plainTab) inputRef.current?.focus();
       chooseTab(getNextCommandPaletteTab(COMMAND_PALETTE_TABS, tab, tabStep));
       return;

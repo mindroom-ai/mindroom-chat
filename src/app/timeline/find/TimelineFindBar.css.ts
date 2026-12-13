@@ -49,7 +49,6 @@ export const Status = style({
   alignItems: 'center',
   gap: config.space.S100,
   fontVariantNumeric: 'tabular-nums',
-  whiteSpace: 'nowrap',
 });
 
 export const Actions = style({
