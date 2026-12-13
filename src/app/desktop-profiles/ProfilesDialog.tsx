@@ -9,7 +9,7 @@ import {
   type DesktopProfileSave,
 } from '../lib/desktopBridge';
 import { setOverlayOpener } from '../lib/overlayFocus';
-import { KitButton } from '../ui/kit/Button';
+import { KitButton, type KitButtonProps } from '../ui/kit/Button';
 import * as sheetCss from '../ui/kit/FormSheet.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { TextField } from '../ui/kit/TextField';
@@ -25,24 +25,32 @@ import { type ProfileRow, useDesktopProfiles } from './useDesktopProfiles';
 const PREFIX = 'featureUi.desktopProfiles' as const;
 type Draft = Partial<DesktopProfileSave> & { previewDataUrl?: string };
 
+const ProfileButton = (props: KitButtonProps) => (
+  <KitButton className={css.Control} size="sm" {...props} />
+);
+
 function movePresetFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
   const { key, currentTarget } = event;
   if (currentTarget.disabled) return;
   const group = currentTarget.closest('[role="radiogroup"]');
   if (!group) return;
-  let step: number;
-  if (key === 'ArrowDown') step = 1;
-  else if (key === 'ArrowUp') step = -1;
-  else if (key === 'Home') step = -index;
-  else if (key === 'End') step = DESKTOP_PROFILE_PRESETS.length - 1 - index;
-  else if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    const rtl = getComputedStyle(group).direction === 'rtl';
-    step = (key === 'ArrowRight') !== rtl ? 1 : -1;
-  } else return;
+  const radios = group.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  let nextIndex: number;
+  if (key === 'Home') nextIndex = 0;
+  else if (key === 'End') nextIndex = radios.length - 1;
+  else {
+    let step: number;
+    if (key === 'ArrowDown') step = 1;
+    else if (key === 'ArrowUp') step = -1;
+    else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const rtl = getComputedStyle(group).direction === 'rtl';
+      step = (key === 'ArrowRight') !== rtl ? 1 : -1;
+    } else return;
+    nextIndex = (index + step + radios.length) % radios.length;
+  }
 
   event.preventDefault();
-  const radios = group.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-  const next = radios[(index + step + radios.length) % radios.length];
+  const next = radios[nextIndex];
   next?.focus();
   next?.click();
 }
@@ -71,6 +79,10 @@ export default function ProfilesDialog({
     setDraft(undefined);
     setConfirm(undefined);
     clearError();
+  };
+  const closeAndRefresh = () => {
+    closeInline();
+    void refresh();
   };
   const startEditing = (row?: ProfileRow) => {
     closeInline();
@@ -145,25 +157,17 @@ export default function ProfilesDialog({
                     </div>
                     <div className={css.RowActions}>
                       {row.id !== profiles.currentId && (
-                        <KitButton
-                          className={css.Control}
-                          size="sm"
+                        <ProfileButton
                           fill="None"
                           disabled={busy}
                           onClick={() => void run(() => profiles.open(row.id))}
                         >
                           {t(`${PREFIX}.open`)}
-                        </KitButton>
+                        </ProfileButton>
                       )}
-                      <KitButton
-                        className={css.Control}
-                        size="sm"
-                        fill="None"
-                        disabled={busy}
-                        onClick={() => startEditing(row)}
-                      >
+                      <ProfileButton fill="None" disabled={busy} onClick={() => startEditing(row)}>
                         {t(`${PREFIX}.edit`)}
-                      </KitButton>
+                      </ProfileButton>
                     </div>
                   </li>
                 ))}
@@ -180,13 +184,7 @@ export default function ProfilesDialog({
                     id === undefined
                       ? { name, icon, openOnLaunch }
                       : { id, name: draft.name, icon, openOnLaunch: draft.openOnLaunch };
-                  void run(
-                    () => profiles.save(input),
-                    () => {
-                      closeInline();
-                      void refresh();
-                    }
-                  );
+                  void run(() => profiles.save(input), closeAndRefresh);
                 }}
               >
                 <TextField
@@ -237,9 +235,7 @@ export default function ProfilesDialog({
                   {!selectedPreset && previewDataUrl && (
                     <img className={css.Icon} src={previewDataUrl} alt="" />
                   )}
-                  <KitButton
-                    className={css.Control}
-                    size="sm"
+                  <ProfileButton
                     disabled={busy}
                     onClick={() =>
                       void run(profiles.chooseImage, (image) => {
@@ -253,7 +249,7 @@ export default function ProfilesDialog({
                     }
                   >
                     {t(`${PREFIX}.chooseImage`)}
-                  </KitButton>
+                  </ProfileButton>
                 </div>
                 {draft.id !== 'default' && (
                   <Text as="label" className={css.Actions} size="T300">
@@ -268,9 +264,7 @@ export default function ProfilesDialog({
                 )}
                 <SheetActions>
                   {draft.id && draft.id !== 'default' && draft.id !== profiles.currentId && (
-                    <KitButton
-                      className={css.Control}
-                      size="sm"
+                    <ProfileButton
                       tone="critical"
                       disabled={busy}
                       onClick={() => {
@@ -279,25 +273,14 @@ export default function ProfilesDialog({
                       }}
                     >
                       {t(`${PREFIX}.delete`)}
-                    </KitButton>
+                    </ProfileButton>
                   )}
-                  <KitButton
-                    className={css.Control}
-                    size="sm"
-                    disabled={busy}
-                    onClick={closeInline}
-                  >
+                  <ProfileButton disabled={busy} onClick={closeInline}>
                     {t(`${PREFIX}.cancel`)}
-                  </KitButton>
-                  <KitButton
-                    className={css.Control}
-                    type="submit"
-                    tone="primary"
-                    size="sm"
-                    disabled={busy || !name.trim()}
-                  >
+                  </ProfileButton>
+                  <ProfileButton type="submit" tone="primary" disabled={busy || !name.trim()}>
                     {t(`${PREFIX}.save`)}
-                  </KitButton>
+                  </ProfileButton>
                 </SheetActions>
               </form>
             )}
@@ -305,33 +288,17 @@ export default function ProfilesDialog({
               <div className={css.Panel} ref={confirmPanel}>
                 <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
                 <SheetActions>
-                  <KitButton
-                    className={css.Control}
-                    ref={confirmCancel}
-                    size="sm"
-                    disabled={busy}
-                    onClick={closeInline}
-                  >
+                  <ProfileButton ref={confirmCancel} disabled={busy} onClick={closeInline}>
                     {t(`${PREFIX}.cancel`)}
-                  </KitButton>
-                  <KitButton
-                    className={css.Control}
-                    size="sm"
+                  </ProfileButton>
+                  <ProfileButton
                     tone="critical"
                     fill="Solid"
                     disabled={busy}
-                    onClick={() =>
-                      void run(
-                        () => profiles.remove(removed.id),
-                        () => {
-                          closeInline();
-                          void refresh();
-                        }
-                      )
-                    }
+                    onClick={() => void run(() => profiles.remove(removed.id), closeAndRefresh)}
                   >
                     {t(`${PREFIX}.delete`)}
-                  </KitButton>
+                  </ProfileButton>
                 </SheetActions>
               </div>
             )}
@@ -346,9 +313,7 @@ export default function ProfilesDialog({
         </SheetScrollArea>
         <div className={SheetFooter}>
           <SheetActions>
-            <KitButton
-              className={css.Control}
-              size="sm"
+            <ProfileButton
               tone={draft ? 'neutral' : 'primary'}
               fill="Soft"
               before={<Icon size="100" src={Icons.Plus} aria-hidden />}
@@ -356,7 +321,7 @@ export default function ProfilesDialog({
               onClick={() => startEditing()}
             >
               {t(`${PREFIX}.create`)}
-            </KitButton>
+            </ProfileButton>
           </SheetActions>
         </div>
       </Dialog>

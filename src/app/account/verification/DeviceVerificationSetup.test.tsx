@@ -40,7 +40,6 @@ vi.mock('folds', async (importOriginal) => ({
       {children}
     </button>
   ),
-  Icons: { Cross: 'cross', Eye: 'eye', EyeBlind: 'eye-blind' },
   Spinner: () => null,
   Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode }) =>
     React.createElement(as, props, children),

@@ -6,7 +6,7 @@ import { ModalLayer } from '../ui/ModalLayer';
 import { useTranslation } from 'react-i18next';
 import { PageNav, PageNavHeader, PageRoot } from '../ui/page/Page';
 import { NavCategoryHeader } from '../ui/nav/NavCategoryHeader';
-import { LogoutDialog } from '../account/LogoutDialog';
+import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../account/LogoutDialog';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { ArchivedRooms } from '../rooms/archive/ArchivedRoomsPage';
 import { LocalMindroom } from '../local-mindroom/LocalMindroom';
@@ -217,7 +217,7 @@ function LogoutButton() {
       <ModalLayer
         open={confirming}
         onClose={dismiss}
-        aria-labelledby="logout-dialog-title"
+        aria-labelledby={LOGOUT_DIALOG_TITLE_ID}
         focus={{ initialFocus: false }}
       >
         <LogoutDialog inModalLayer handleClose={dismiss} />

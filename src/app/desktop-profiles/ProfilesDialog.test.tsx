@@ -85,15 +85,16 @@ function setup(settings?: ReactNode) {
   return { profiles, emit };
 }
 const button = (name: string) => screen.getByRole('button', { name });
+const openProfiles = (opener?: HTMLElement) =>
+  act(async () => {
+    openDesktopProfiles(opener);
+    await import('./ProfilesDialog');
+  });
 
 it('opens on demand, keeps live data, and saves a chosen preset or staged image', async () => {
   const { profiles, emit } = setup();
   expect(profiles.list).not.toHaveBeenCalled();
-  await act(async () => {
-    openDesktopProfiles();
-    // Flush the first lazy load inside act; on a busy runner it can outlast findByText's timeout.
-    await import('./ProfilesDialog');
-  });
+  await openProfiles();
   await screen.findByText('Work');
   expect(
     screen.getByText('Each profile opens a separate app with its own icon and accounts.')
@@ -136,9 +137,7 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
 
 it('focuses the name when opening an editor and Cancel when confirming deletion', async () => {
   setup();
-  await act(async () => {
-    openDesktopProfiles();
-  });
+  await openProfiles();
   await screen.findByText('Work');
 
   const name = () => screen.getByRole('textbox', { name: 'Profile name' });
@@ -156,7 +155,7 @@ it('focuses the name when opening an editor and Cancel when confirming deletion'
 
 it('selects and moves focus between presets with wrapping and RTL arrow keys', async () => {
   setup();
-  await act(async () => openDesktopProfiles());
+  await openProfiles();
   await screen.findByText('Work');
   fireEvent.click(button('New profile'));
   const group = screen.getByRole('radiogroup');
@@ -203,10 +202,7 @@ it('keeps Settings open when using Profiles in a narrow desktop window', async (
       </Modal500>
     </ScreenSizeProvider>
   );
-  await act(async () => {
-    openDesktopProfiles();
-    await import('./ProfilesDialog');
-  });
+  await openProfiles();
   await screen.findByText('Work');
   const create = button('New profile');
   fireEvent.pointerDown(create, { pointerType: 'mouse' });
@@ -231,7 +227,7 @@ it('returns focus to the explicit opener rather than the control focused on lazy
     const other = button('Another control');
     other.focus();
     expect(document.activeElement).toBe(other);
-    await act(async () => openDesktopProfiles(opener));
+    await openProfiles(opener);
     await waitFor(() => expect(document.activeElement).toBe(button('Close')));
     fireEvent.click(button('Close'));
     await waitFor(() => expect(document.activeElement).toBe(opener));
@@ -243,9 +239,7 @@ it('returns focus to the explicit opener rather than the control focused on lazy
 
 it('confirms deletion inline and keeps a running-profile rejection through list refreshes', async () => {
   const { profiles, emit } = setup();
-  await act(async () => {
-    openDesktopProfiles();
-  });
+  await openProfiles();
   await screen.findByText('Work');
   fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
   fireEvent.click(button('Delete'));
@@ -269,9 +263,7 @@ it('confirms deletion inline and keeps a running-profile rejection through list 
 it('clears the list error when a profiles-changed refresh succeeds', async () => {
   const { profiles, emit } = setup();
   profiles.list.mockRejectedValueOnce(new Error('Registry temporarily unavailable'));
-  await act(async () => {
-    openDesktopProfiles();
-  });
+  await openProfiles();
   expect((await screen.findByRole('alert')).textContent).toBe(
     'Could not complete the profile action. Try again.'
   );

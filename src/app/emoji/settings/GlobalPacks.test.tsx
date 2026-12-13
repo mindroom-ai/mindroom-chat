@@ -31,17 +31,18 @@ beforeEach(() => {
 
 const options = { name: 'Room Packs' };
 const dialog = () => screen.getByRole('dialog', options);
-const pressBackdrop = () => {
-  // The focus trap handles the outside press on mousedown, before the click.
-  const backdrop = dialog().closest('[data-modal-layer]')?.firstElementChild;
-  if (!backdrop) throw new Error('Missing chooser backdrop');
-  fireEvent.mouseDown(backdrop);
-};
+const DISMISS_WAYS = ['Close', 'Escape', 'backdrop'] as const;
+type DismissWay = (typeof DISMISS_WAYS)[number];
 
-const dismiss = (via: 'Close' | 'Escape' | 'backdrop') => {
+const dismiss = (via: DismissWay) => {
   if (via === 'Close') fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
   else if (via === 'Escape') fireEvent.keyDown(dialog(), { key: 'Escape' });
-  else pressBackdrop();
+  else {
+    // The focus trap handles the outside press on mousedown, before the click.
+    const backdrop = dialog().closest('[data-modal-layer]')?.firstElementChild;
+    if (!backdrop) throw new Error('Missing chooser backdrop');
+    fireEvent.mouseDown(backdrop);
+  }
 };
 
 it('keeps Settings open when a pack is tapped in the mobile chooser', () => {
@@ -69,28 +70,25 @@ it('keeps Settings open when a pack is tapped in the mobile chooser', () => {
   expect(within(dialog()).getByRole('checkbox', { name: 'Dogs', checked: true })).toBe(dogs);
 });
 
-it.each(['Close', 'Escape', 'backdrop'] as const)(
-  'dismisses with %s and discards edits',
-  async (via) => {
-    render(<GlobalPacks onViewPack={vi.fn()} />);
-    const select = screen.getByRole('button', { name: 'Select' });
-    select.focus();
-    fireEvent.click(select);
-    const dogs = within(dialog()).getByRole<HTMLInputElement>('checkbox', { name: 'Dogs' });
-    fireEvent.click(dogs);
-    expect(dogs.checked).toBe(true);
+it.each(DISMISS_WAYS)('dismisses with %s and discards edits', async (via) => {
+  render(<GlobalPacks onViewPack={vi.fn()} />);
+  const select = screen.getByRole('button', { name: 'Select' });
+  select.focus();
+  fireEvent.click(select);
+  const dogs = within(dialog()).getByRole<HTMLInputElement>('checkbox', { name: 'Dogs' });
+  fireEvent.click(dogs);
+  expect(dogs.checked).toBe(true);
 
-    dismiss(via);
+  dismiss(via);
 
-    expect(screen.queryByRole('dialog', options)).toBeNull();
-    expect(setAccountData).not.toHaveBeenCalled();
-    await waitFor(() => expect(document.activeElement).toBe(select));
-    fireEvent.click(select);
-    expect(within(dialog()).getByRole('checkbox', { name: 'Dogs', checked: false })).toBeTruthy();
-  }
-);
+  expect(screen.queryByRole('dialog', options)).toBeNull();
+  expect(setAccountData).not.toHaveBeenCalled();
+  await waitFor(() => expect(document.activeElement).toBe(select));
+  fireEvent.click(select);
+  expect(within(dialog()).getByRole('checkbox', { name: 'Dogs', checked: false })).toBeTruthy();
+});
 
-it.each(['Close', 'Escape', 'backdrop'] as const)(
+it.each(DISMISS_WAYS)(
   'dismisses with %s while saving and ignores the old save after reopening',
   async (via) => {
     let finish!: () => void;

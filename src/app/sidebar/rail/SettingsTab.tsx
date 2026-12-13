@@ -30,7 +30,7 @@ import { AccountSwitcher } from '../../account/switcher/AccountSwitcher';
 import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
 import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
-import { LogoutDialog } from '../../account/LogoutDialog';
+import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
 import { desktopBridge } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
 
@@ -342,7 +342,7 @@ export function SettingsTab({
           />
         </Modal500>
       )}
-      <ModalLayer open={!!leaving} onClose={closeLeaving} aria-labelledby="logout-dialog-title">
+      <ModalLayer open={!!leaving} onClose={closeLeaving} aria-labelledby={LOGOUT_DIALOG_TITLE_ID}>
         <LogoutDialog
           inModalLayer
           session={leaving === 'active' ? undefined : leaving}

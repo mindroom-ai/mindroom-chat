@@ -32,6 +32,7 @@ const packAvatar = (pack: ImagePack): string | undefined =>
 
 /** `roomId` and state key of a pack, as one string. */
 const packId = (roomId: string, stateKey: string) => JSON.stringify([roomId, stateKey]);
+const parsePackId = (id: string) => JSON.parse(id) as [roomId: string, stateKey: string];
 
 /** The packs the account uses in every room, as ids, from `im.ponies.emote_rooms`. */
 const useChosenPackIds = (): Set<string> => {
@@ -138,7 +139,7 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
     if (saving) return;
     const rooms: Record<string, Record<string, object>> = {};
     chosen.forEach((id) => {
-      const [roomId, stateKey] = JSON.parse(id) as [string, string];
+      const [roomId, stateKey] = parsePackId(id);
       rooms[roomId] = { ...rooms[roomId], [stateKey]: {} };
     });
     setSaving(true);
@@ -224,7 +225,7 @@ export function GlobalPacks({ onViewPack }: { onViewPack: (pack: ImagePack) => v
   const favorites = useMemo(
     () =>
       [...chosen].flatMap((id) => {
-        const [roomId, stateKey] = JSON.parse(id) as [string, string];
+        const [roomId, stateKey] = parsePackId(id);
         const room = client.getRoom(roomId);
         const pack = room
           ? getRoomImagePacks(room).find((item) => item.address?.stateKey === stateKey)

@@ -1,4 +1,4 @@
-import { CSSProperties, type Ref, useEffect, useState } from 'react';
+import { CSSProperties, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -14,6 +14,8 @@ import { describeKnownError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
 
 type EncryptionRisk = 'none' | 'unverified-device' | 'no-verification';
+
+export const LOGOUT_DIALOG_TITLE_ID = 'logout-dialog-title';
 
 /**
  * What logging out costs this device: messages it alone can decrypt are lost when cross-signing
@@ -53,7 +55,6 @@ type LogoutDialogProps = {
   inModalLayer?: boolean;
   /** An account other than the active one, to log out instead of the active one. */
   session?: StoredSession;
-  ref?: Ref<HTMLDivElement>;
 };
 
 const RISK_PANEL_SHAPE: CSSProperties = {
@@ -61,16 +62,8 @@ const RISK_PANEL_SHAPE: CSSProperties = {
   padding: config.space.S300,
 };
 
-/**
- * Confirms logging out, warning first when this device holds the only copy of message keys.
- * The ref reaches the dialog element, so a focus trap around it knows what counts as inside.
- */
-export function LogoutDialog({
-  handleClose,
-  inModalLayer = false,
-  session,
-  ref,
-}: LogoutDialogProps) {
+/** Confirms logging out, warning first when this device holds the only copy of message keys. */
+export function LogoutDialog({ handleClose, inModalLayer = false, session }: LogoutDialogProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const alive = useAlive();
@@ -111,9 +104,8 @@ export function LogoutDialog({
 
   return (
     <Dialog
-      ref={ref}
       role={inModalLayer ? undefined : 'dialog'}
-      aria-labelledby={inModalLayer ? undefined : 'logout-dialog-title'}
+      aria-labelledby={inModalLayer ? undefined : LOGOUT_DIALOG_TITLE_ID}
       variant="Surface"
     >
       <Header
@@ -121,7 +113,7 @@ export function LogoutDialog({
         style={{ paddingBlock: 0, paddingInline: `${config.space.S400} ${config.space.S200}` }}
       >
         <Box grow="Yes">
-          <Text id="logout-dialog-title" size="H4">
+          <Text id={LOGOUT_DIALOG_TITLE_ID} size="H4">
             {t('sharedUi.logoutDialog.logout')}
           </Text>
         </Box>

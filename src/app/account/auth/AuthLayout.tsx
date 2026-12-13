@@ -109,11 +109,12 @@ function ServerPicker({
 }) {
   const { t } = useTranslation();
   const { homeserverList } = useClientConfig();
+  const choices = homeserverList && homeserverList.length > 1 ? homeserverList : undefined;
   const locked = useServerLocked();
   const label = t('sharedUi.serverPicker.server');
 
   if (locked) {
-    if (!homeserverList || homeserverList.length <= 1) return null;
+    if (!choices) return null;
     return (
       <Box direction="Column" gap="100">
         <Text as="span" size="L400" priority="300">
@@ -123,18 +124,21 @@ function ServerPicker({
           ariaLabel={label}
           value={server}
           onChange={onChange}
-          options={homeserverList.map((s) => ({ value: s, label: s }))}
-          searchable={homeserverList.length > 6}
+          options={choices.map((s) => ({ value: s, label: s }))}
+          searchable={choices.length > 6}
         />
       </Box>
     );
   }
 
+  const commit = (raw: string) => {
+    const value = raw.trim();
+    if (value && value !== server) onChange(value);
+  };
   const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
     const input = event.currentTarget.elements.namedItem('serverInput');
-    const value = input instanceof HTMLInputElement && input.value.trim();
-    if (value && value !== server) onChange(value);
+    if (input instanceof HTMLInputElement) commit(input.value);
   };
 
   return (
@@ -144,17 +148,14 @@ function ServerPicker({
           key={server}
           name="serverInput"
           defaultValue={server}
-          list={homeserverList && homeserverList.length > 1 ? SERVER_LIST_ID : undefined}
+          list={choices && SERVER_LIST_ID}
           autoComplete="off"
-          onBlur={(event) => {
-            const value = event.currentTarget.value.trim();
-            if (value && value !== server) onChange(value);
-          }}
+          onBlur={(event) => commit(event.currentTarget.value)}
         />
       </AuthField>
-      {homeserverList && homeserverList.length > 1 && (
+      {choices && (
         <datalist id={SERVER_LIST_ID} aria-label={t('sharedUi.serverPicker.serverList')}>
-          {homeserverList.map((item) => (
+          {choices.map((item) => (
             <option key={item} value={item} />
           ))}
         </datalist>

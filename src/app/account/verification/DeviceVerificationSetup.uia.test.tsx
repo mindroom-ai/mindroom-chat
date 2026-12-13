@@ -55,7 +55,6 @@ vi.mock('folds', async (importOriginal) => {
     Chip: button,
     Icon: () => null,
     IconButton: button,
-    Icons: { Check: 'check', Cross: 'cross', Eye: 'eye', EyeBlind: 'eye-blind' },
     Overlay: ({ children }: { children?: React.ReactNode }) => (
       <section data-overlay>{children}</section>
     ),

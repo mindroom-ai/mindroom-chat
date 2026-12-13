@@ -132,6 +132,7 @@ vi.mock('../../ui/ModalLayer', () => ({
 }));
 
 vi.mock('../../account/LogoutDialog', () => ({
+  LOGOUT_DIALOG_TITLE_ID: 'logout-dialog-title',
   LogoutDialog: ({
     session,
     inModalLayer,
