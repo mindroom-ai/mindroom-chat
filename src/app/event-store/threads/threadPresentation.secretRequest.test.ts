@@ -5,6 +5,7 @@ import {
   secretRequestEditContent,
   secretRequestPayload,
 } from '../../matrix/protocol/secretRequest.test.shared';
+import { resolveFetchedRelationOverviewUpdate } from '../../threads/overview/threadOverviewCacheHydration';
 import { resolveThreadPresentationSnapshot } from './threadPresentation';
 
 const ROOM = '!room:example.org';
@@ -77,6 +78,34 @@ const present = (events: MatrixEvent[]) =>
   });
 
 describe('folded secret-request notices as thread reply previews', () => {
+  it('folds a separately fetched terminal edit without changing the held pending notice', () => {
+    const pending = secretNotice({ status: 'pending', body: 'Water the basil?' });
+    const edit = new MatrixEvent({
+      ...pending.event,
+      event_id: '$done',
+      origin_server_ts: 4,
+      content: secretRequestEditContent('$secret', {}, 'Watered'),
+    });
+    const observe = (replacement: MatrixEvent) =>
+      resolveFetchedRelationOverviewUpdate({
+        room,
+        rootId: ROOT,
+        events: [replyEvent, pending, replacement],
+      });
+    const foreign = new MatrixEvent({ ...edit.event, event_id: '$foreign', sender: VIEWER });
+    expect(observe(foreign).reply?.eventId).toBe('$secret');
+    expect.soft(observe(edit).reply?.eventId).toBe('$reply');
+    expect(pending.replacingEvent()).toBeFalsy();
+    const alone = resolveThreadPresentationSnapshot({
+      room,
+      threadRootId: ROOT,
+      thread: { room, events: [pending] },
+      page: { edits: [edit] },
+    });
+    expect.soft(alone.latestReplyPreviewText).toBeUndefined();
+    expect.soft(alone.lastSenderId).toBeUndefined();
+  });
+
   it.each(['saved', 'declined', 'expired'] as const)(
     'skips a newer anchored %s secret request and previews the agent reply before it',
     (status) => {

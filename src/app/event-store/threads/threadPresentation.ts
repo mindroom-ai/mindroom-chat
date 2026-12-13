@@ -218,7 +218,6 @@ export const resolveThreadPresentationSources = ({
   evidence,
 }: ResolveThreadPresentationSnapshotOptions) => {
   const viewerUserId = room.myUserId || undefined;
-  const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
   const isSendPart = (id = '') =>
     rootMemberIds?.has(id) || relatedReplies?.originalTextByFile.has(id);
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
@@ -270,6 +269,7 @@ export const resolveThreadPresentationSources = ({
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
   let fallback: ThreadSource | undefined;
+  let fallbackSender: string | undefined;
   let textlessReplyIds: string[] | undefined;
   const consider = (id: string, loaded?: MatrixEvent) => {
     const extra = remaining.delete(id);
@@ -306,10 +306,11 @@ export const resolveThreadPresentationSources = ({
     if (
       event &&
       (!isVisibleThreadReplyEvent(event, room) ||
-        isFolded(event) ||
+        isFoldedSecretRequestEvent(event, viewerUserId, room, revision?.content) ||
         isThreadSummaryContent(revision?.content ?? {}))
     )
       return;
+    if (loaded) fallbackSender ??= getThreadParticipantSenderId(loaded);
     const ts = event
       ? event === loaded
         ? activity
@@ -333,15 +334,9 @@ export const resolveThreadPresentationSources = ({
   for (const id of remaining) if (id) consider(id);
 
   reply ??= fallback;
-  const lastEvent =
-    !reply &&
-    replyEvents.findLast(
-      (event) =>
-        !!getThreadParticipantSenderId(event) && !isFolded(event) && !isSendPart(event.getId())
-    );
   const lastSenderId =
     reply?.senderId ??
-    (lastEvent ? getThreadParticipantSenderId(lastEvent) : undefined) ??
+    (reply ? undefined : fallbackSender) ??
     (onlyRootParts ? undefined : fallbackParticipantIds?.find((candidateId) => !!candidateId));
   const primary = primarySources({
     room,

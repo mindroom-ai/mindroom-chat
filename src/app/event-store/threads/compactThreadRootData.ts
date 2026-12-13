@@ -5,6 +5,7 @@ import {
   isHiddenReferenceEvent,
   isEventOrderedAfter,
 } from '../../matrix/room';
+import { isRecord } from '../../lib/isRecord';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
@@ -35,9 +36,6 @@ export type CompactThreadRootEntry = {
   event: MatrixEvent;
   absoluteIndex: number;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 const getThreadRelationTargetId = (event: MatrixEvent | undefined): string | undefined => {
   if (!event) return undefined;
@@ -148,13 +146,12 @@ export const getCompactThreadRootBodyPreviewText = (
   options?: {
     eventId?: string;
     room?: Pick<Room, 'getUnfilteredTimelineSet'>;
-    editedEvent?: MatrixEvent;
   }
 ): string | undefined => {
   if (!event) return undefined;
 
-  let editedEvent = options?.editedEvent ?? event.replacingEvent() ?? undefined;
-  if (!options?.editedEvent && options?.eventId && options.room) {
+  let editedEvent = event.replacingEvent() ?? undefined;
+  if (options?.eventId && options.room) {
     const synced = getSyncedEdit(options.eventId);
     if (
       !editedEvent ||

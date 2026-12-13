@@ -193,7 +193,7 @@ describe('applyThreadOverviewCachedMetadataUpdates', () => {
     );
     expect(rows.get(rootId)?.reply).toEqual(clear);
     // A different reply is ordered by activity, not by edit time.
-    const newer = { ...reply, eventId: '$later', ts: 20 };
+    const newer = { ...reply, eventId: '$later', ts: 20, text: 'Thinking…' };
     expect(apply(room, rows, [{ rootId, reply: newer }]).get(rootId)?.reply).toEqual(newer);
   });
 

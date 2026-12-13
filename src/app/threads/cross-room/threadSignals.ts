@@ -4,8 +4,7 @@ import { canSubmitApprovalDecision } from '../../approvals/approvalActions';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isReplyUnread } from '../../event-store/threads/roomThreadList';
 import {
-  getThreadMessagePreviewText,
-  getThreadPreviewLocalization,
+  resolveThreadPreview,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
 import {
@@ -261,8 +260,7 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
       break;
   }
   // As the rest of the app previews it: tool calls counted, Markdown and reply quotes dropped.
-  const text = getThreadMessagePreviewText(content) ?? '';
-  const localization = getThreadPreviewLocalization(content, text);
+  const { text = '', localization } = resolveThreadPreview(content);
   return {
     kind: 'text',
     text: text.slice(0, PREVIEW_LENGTH),

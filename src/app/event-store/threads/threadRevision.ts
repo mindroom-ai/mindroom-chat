@@ -37,6 +37,16 @@ export const isThreadEventRemoved = (room: Room, id: string, page?: ThreadRevisi
 // Textless originals can identify a renderer, but only edits can clear an earlier preview.
 export const isPreviewFallback = (source: ThreadSource) => !source.text && !source.edit;
 
+// For one event, a completed preview (including a deliberate clear) repairs even a
+// newer streaming placeholder. Missing text alone is not evidence of completion.
+const comparePreviewRevision = (incoming: ThreadSource, current: ThreadSource) => {
+  if (!isPreviewFallback(incoming) && !isPreviewFallback(current)) {
+    const streaming = hasLikelyIncompleteStreamingBody(incoming.text);
+    if (streaming !== hasLikelyIncompleteStreamingBody(current.text)) return streaming ? -1 : 1;
+  }
+  return compareReplacementRevision(incoming.edit, current.edit);
+};
+
 /** Compare observations of one event by edit, distinct replies by their activity. */
 export const mergeThreadSources = (
   room: Room,
@@ -56,9 +66,7 @@ export const mergeThreadSources = (
   if (fallback !== isPreviewFallback(incoming)) return fallback ? incoming : current;
   if (!same) return (incoming.ts ?? 0) > (current.ts ?? 0) ? incoming : current;
   if (current.unreadable) return incoming;
-  const order = compareReplacementRevision(incoming.edit, current.edit);
-  if (order !== 0) return order > 0 ? incoming : current;
-  return hasLikelyIncompleteStreamingBody(current.text) ? incoming : current;
+  return comparePreviewRevision(incoming, current) > 0 ? incoming : current;
 };
 
 export const threadEditRevision = (
@@ -131,17 +139,7 @@ export const resolveThreadRevision = (
               : (getEventPreviewContent(event) ?? undefined),
         };
     const edit = getReplacementRevision(event.getSender(), shown?.event);
-    const order = compareReplacementRevision(edit, best?.source.edit);
-    if (order < 0 || (order === 0 && best?.event)) continue;
-    // At the same revision a complete saved copy can repair a streaming placeholder.
-    if (
-      order === 0 &&
-      best?.source.text &&
-      !hasLikelyIncompleteStreamingBody(best.source.text) &&
-      hasLikelyIncompleteStreamingBody(content?.body)
-    )
-      continue;
-    best = {
+    const candidate = {
       event,
       shown,
       content,
@@ -152,6 +150,14 @@ export const resolveThreadRevision = (
         encrypted: !!event.isEncrypted?.() || edits.some((edit) => edit.isEncrypted()),
       },
     };
+    if (best) {
+      const order = comparePreviewRevision(
+        threadPreviewSource(candidate),
+        threadPreviewSource(best)
+      );
+      if (order < 0 || (order === 0 && best.event)) continue;
+    }
+    best = candidate;
   }
   return best;
 };

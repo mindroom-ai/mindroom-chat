@@ -5,6 +5,8 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { createCheckpointRoomReader } from '../all/allThreadsCheckpointModel';
+import { applyThreadOverviewCachedMetadataUpdates } from './threadOverviewCacheMetadata';
 import {
   buildCachedOverviewCoverage,
   resolveFetchedRelationOverviewUpdate,
@@ -157,39 +159,72 @@ describe('resolveCachedOverviewUpdate', () => {
     });
   });
 
-  it('does not replace a newer live root edit with stale cache text', () => {
-    const liveRoot = new MatrixEvent({
-      event_id: '$thread-root',
-      origin_server_ts: 50,
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-      content: { body: 'live v1', msgtype: 'm.text' },
-    });
-    liveRoot.makeReplaced(
-      new MatrixEvent({
-        event_id: '$root-edit-v3',
+  it.each([
+    ['Plant the mint', 'Plant the mint', '$newer'],
+    ['Thinking…', 'cached v2', '$root-edit-v2'],
+    ['---', undefined, '$newer'],
+  ] as const)(
+    'reopens and saves the Compact root after a newer %s edit',
+    (body, expected, editId) => {
+      const rootId = '$thread-root';
+      const older = cachedEditedRootPage.events[0]!;
+      const newer = {
+        ...older,
+        event_id: '$newer',
         origin_server_ts: 300,
-        sender: '@alice:example.org',
-        type: 'm.room.message',
         content: {
-          body: '* live v3',
-          msgtype: 'm.text',
-          'm.new_content': { body: 'live v3', msgtype: 'm.text' },
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$thread-root' },
+          ...older.content,
+          body: `* ${body}`,
+          'm.new_content': { msgtype: 'm.text', body },
         },
-      })
-    );
+      };
+      for (const [live, cached] of [
+        [newer, older],
+        [older, newer],
+      ] as const) {
+        const room = makeRosteredRoom();
+        const copy = (edit: typeof older) => {
+          const event = new MatrixEvent({
+            ...cachedEditedRootPage.rootEvent,
+            room_id: room.roomId,
+          });
+          event.makeReplaced(new MatrixEvent({ ...edit, room_id: room.roomId }));
+          return event;
+        };
+        const rootEvent = copy(live);
+        room.getUnfilteredTimelineSet().addLiveEvent(rootEvent, { addToState: false });
+        const history = resolveCachedOverviewUpdate({
+          rootId,
+          room,
+          mapper: (raw) => new MatrixEvent(raw),
+          cachedPage: { ...cachedEditedRootPage, events: [cached] },
+        })!;
+        expect(history.root?.edit?.eventId).toBe(cached.event_id);
+        const record = buildThreadRecord({ room, threadRootId: rootId, history });
+        const read = createCheckpointRoomReader(room, room.myUserId);
+        const { next } = read(undefined, undefined, undefined, undefined, { record, history });
+        expect.soft(record.presentation.rootPreviewText).toBe(expected);
+        expect.soft(next?.fact.presentation?.root).toBe(expected);
+        expect.soft(next?.fact.rootEdit?.eventId).toBe(editId);
 
-    const update = resolveCachedOverviewUpdate({
-      rootId: '$thread-root',
-      room: makeRoom([liveRoot]),
-      mapper: (rawEvent) => new MatrixEvent(rawEvent),
-      cachedPage: cachedEditedRootPage,
-    });
+        const paired = buildThreadRecord({
+          room,
+          threadRootId: rootId,
+          threadRootEvent: copy(cached),
+        });
+        expect.soft(paired.presentation.rootPreviewText).toBe(expected);
 
-    expect(update?.root?.text).toBe('cached v2');
-    expect(recordRoot(liveRoot, update)).toBe('live v3');
-  });
+        const fetched = resolveFetchedRelationOverviewUpdate({
+          room,
+          rootId,
+          rootEvent,
+          events: [],
+        });
+        const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [history, fetched]);
+        expect.soft(rows.get(rootId)?.root?.edit?.eventId).toBe(editId);
+      }
+    }
+  );
 
   it('uses complete cached text when newer live text is still a streaming placeholder', () => {
     const liveRoot = new MatrixEvent({

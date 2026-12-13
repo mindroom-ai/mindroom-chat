@@ -10,6 +10,7 @@ import { readCanvasNoticeTitle } from '../../matrix/protocol/chatUiProtocol';
 import { hasLongTextMetadata } from '../../matrix/protocol/longText';
 import { isRestartMarkerLine } from '../../matrix/protocol/restartMarker';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
+import { isRecord } from '../../lib/isRecord';
 import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
 
@@ -111,9 +112,6 @@ const boundPreviewSource = (source: string): string =>
     ? // Drop a split-off lone high surrogate at the cut point.
       source.slice(0, PREVIEW_SOURCE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/, '')
     : source;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 const formatToolCallSummary = (count: number): string =>
   `🔧 ${count} ${count === 1 ? 'tool' : 'tools'}`;
@@ -408,36 +406,6 @@ export const resolveThreadBodyPreview = (
 export const getThreadMessagePreviewText = (
   content: Record<string, unknown> | null | undefined
 ): string | undefined => resolveThreadPreview(content).text;
-
-const canProduceThreadPreviewLocalization = (
-  content: Record<string, unknown> | null | undefined
-): boolean => {
-  if (!content || !isRecord(content)) return false;
-  if (hasMindroomAgentMessageMetadata(content)) return true;
-  const newContent = isRecord(content['m.new_content']) ? content['m.new_content'] : undefined;
-  const msgtype = newContent && 'msgtype' in newContent ? newContent.msgtype : content.msgtype;
-  if (
-    msgtype === ENCRYPTED_MSGTYPE ||
-    msgtype === MsgType.Audio ||
-    msgtype === MsgType.Image ||
-    msgtype === MsgType.Video ||
-    msgtype === MsgType.File
-  ) {
-    return true;
-  }
-  const body = newContent && 'body' in newContent ? newContent.body : content.body;
-  return typeof body === 'string' && body.includes('🔧');
-};
-
-/** Carry the origin of generated copy to the UI without translating user text or cached data. */
-export const getThreadPreviewLocalization = (
-  content: Record<string, unknown> | null | undefined,
-  previewText: string | undefined
-): ThreadPreviewLocalization | undefined => {
-  if (!previewText || !canProduceThreadPreviewLocalization(content)) return undefined;
-  const preview = resolveThreadPreview(content);
-  return preview.text === previewText ? preview.localization : undefined;
-};
 
 export const localizeThreadPreview = (
   text: string | undefined,
