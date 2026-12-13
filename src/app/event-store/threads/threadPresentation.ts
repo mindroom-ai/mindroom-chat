@@ -354,21 +354,23 @@ export const resolveThreadPresentationSnapshot = ({
   }
   for (const id of remaining) if (id) consider(id);
 
-  // Project a current bundle's file to its displayed owner, not to the ID-less cache.
+  // Project current summary files to their owner; without a bundle require cache identity.
+  const cachedId = fallbackReply?.eventId;
   const cacheAnchorId = (event?: MatrixEvent) => {
     if (!event) return undefined;
     const id = event.getId()!;
     const owner = originalTextByFile?.get(id);
     if (!owner) return id;
     return !outgrown &&
-      (event === bundledReply || id === bundleLatest?.id) &&
+      (event === bundledReply ||
+        id === bundleLatest?.id ||
+        (cachedId && event === thread?.replyToEvent)) &&
       cachedReplyTs !== undefined &&
       isVisibleThreadReplyEvent(event, room) &&
       !hasLoadedEveryThreadReply(thread)
       ? owner.getId()
       : undefined;
   };
-  const cachedId = fallbackReply?.eventId;
   const cachedEditId = fallbackReply?.edit?.eventId;
   const allowFallback =
     !onlyRootParts &&

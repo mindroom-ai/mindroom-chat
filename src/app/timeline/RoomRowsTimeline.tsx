@@ -343,6 +343,8 @@ export function RoomRowsTimeline({
       relatedAttachments: relatedAttachments && {
         ...relatedAttachments,
         threadRecords: attachmentThreadRecords,
+        // Ordered rows exclude ignored IDs, but the loaded peer scan can still find them.
+        keepIgnoredFilesStandalone: threadIndex.roomOverviewOrderActive,
       },
       loadedPeers:
         relatedAttachments &&
@@ -374,6 +376,7 @@ export function RoomRowsTimeline({
     rowDataRevision,
     showThreadRepliesInRoom,
     state.loadedWindowRows,
+    threadIndex.roomOverviewOrderActive,
     voiceTranscripts,
   ]);
   const roomRowsWithAttachmentMembers = useMemo(

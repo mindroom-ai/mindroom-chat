@@ -452,10 +452,18 @@ describe('dated cached previews with related files', () => {
     return { room, mx, thread, newer, cache, ingest, redactNewer, record };
   };
 
-  it.each([false, true])(
-    'keeps the newer dated cache over a folded summary file (extended bundle: %s)',
-    async (extended) => {
-      const { thread, record } = await setup(extended);
+  it.each([
+    { extended: false, encrypted: false },
+    { extended: true, encrypted: false },
+    { extended: false, encrypted: true },
+  ])(
+    'keeps the newer dated cache over a folded summary file (extended: $extended, encrypted: $encrypted)',
+    async ({ extended, encrypted }) => {
+      const { room, thread, record, cache, newer } = await setup(extended);
+      if (encrypted) vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      const identified = encrypted
+        ? { eventId: newer.event_id, ts: newer.origin_server_ts }
+        : undefined;
       expect(thread.replyToEvent?.getId()).toBe('$file');
       expect(hasLoadedEveryThreadReply(thread)).toBe(false);
       const expected = {
@@ -463,8 +471,11 @@ describe('dated cached previews with related files', () => {
         latestReplyTs: 3000,
         lastSenderId: '@writer:example.org',
       };
-      expect(record(false).presentation).toMatchObject(expected);
-      expect(record()).toMatchObject({ foldedAttachmentReplies: 1, presentation: expected });
+      expect(record(false, cache, identified).presentation).toMatchObject(expected);
+      expect(record(true, cache, identified)).toMatchObject({
+        foldedAttachmentReplies: 1,
+        presentation: expected,
+      });
     }
   );
 

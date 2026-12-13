@@ -16,6 +16,7 @@ export type RelatedAttachmentContext = {
   forksByThread?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
   /** The room rows can reuse counts already resolved for their thread badges. */
   threadRecords?: ReadonlyMap<string, ThreadRecord>;
+  keepIgnoredFilesStandalone?: boolean;
 };
 
 export const memberTimelineSet = (room: Room, event: MatrixEvent, fallback: EventTimelineSet) => {
@@ -89,15 +90,12 @@ export const projectAttachmentSends = (
     const grouped = [anchor];
     for (const file of members.slice(1)) {
       const id = file.getId()!;
+      const status = related?.threadRecords?.get(id)?.status;
       if (
         pins.has(id) ||
         related?.forksByThread?.get(file.threadRootId ?? id)?.has(id) ||
-        hasAttachmentSendRowOwner(
-          room,
-          file,
-          roomSet,
-          related?.threadRecords?.get(id)?.status.replyCount
-        ) ||
+        (related?.keepIgnoredFilesStandalone && status?.isIgnored) ||
+        hasAttachmentSendRowOwner(room, file, roomSet, status?.replyCount) ||
         isSilentScheduledEvent(file, room)
       )
         continue;
