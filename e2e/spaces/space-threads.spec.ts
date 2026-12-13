@@ -26,6 +26,7 @@ import {
   sendThreadInRoom,
 } from '../helpers/matrix';
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
+import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 const PASSWORD = 'space-threads-e2e-password';
 const SPACE_NAME = 'Dev Workspace';
@@ -553,47 +554,84 @@ test.describe.serial('Space Threads overview', () => {
     }
   });
 
-  test('keeps the phone list in place when opening and closing empty search', async ({
-    browser,
-  }) => {
-    const { context, page } = await openInContext(
+  for (const engine of ['chromium', 'webkit'] as const) {
+    test(`keeps the same card in place after closing empty search (${engine})`, async ({
       browser,
-      { ...PHONE, viewport: { width: 390, height: 450 } },
-      'dark-theme',
-      workspace.user
-    );
-    try {
-      await page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
-      const main = page.getByRole('main');
-      const list = main.locator('[data-space-threads-list]');
-      const bar = main.locator('[data-room-thread-overview]');
-      const search = bar.locator('[data-search-input]');
-      const padding = () =>
-        list.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingTop));
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      await expect(list.locator('[data-thread-root-id]').first()).toBeVisible();
-      await expect(list).not.toHaveAttribute('data-cards-pending');
-      // Record transient jumps too: a later commit can put the list back where it started.
-      const offsets = await list.evaluateHandle((el) => {
-        el.scrollTop = 150;
-        const seen = new Set([el.scrollTop]);
-        el.addEventListener('scroll', () => seen.add(el.scrollTop));
-        return seen;
-      });
-      const before = await padding();
-      await bar.locator('[data-search-toggle]').tap();
-      await expect(search).toBeFocused();
-      await expect(search).toHaveValue('');
-      await expect.poll(padding).toBeGreaterThan(before);
-      await search.press('Escape');
-      await expect(search).toHaveCount(0);
-      await expect.poll(padding).toBe(before);
-      expect(await list.evaluate((el) => el.scrollTop)).toBe(150);
-      expect(await offsets.evaluate((seen) => [...seen])).toEqual([150]);
-    } finally {
-      await context.close();
-    }
-  });
+    }) => {
+      test.skip(engine === 'webkit' && !WEBKIT_EXECUTABLE, 'Playwright WebKit is not available');
+      const webkit = engine === 'webkit' ? await launchWebKit() : undefined;
+      const { context, page } = await openInContext(
+        webkit ?? browser,
+        { ...PHONE, viewport: { width: 390, height: 450 }, reducedMotion: 'reduce' },
+        'dark-theme',
+        workspace.user
+      );
+      try {
+        await page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
+        const main = page.getByRole('main');
+        const list = main.locator('[data-space-threads-list]:visible');
+        const bar = main.locator('[data-room-thread-overview]:visible');
+        const search = bar.locator('[data-search-input]');
+        const padding = () =>
+          list.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingTop));
+        const ready = async () => {
+          await expect(list.locator('[data-thread-root-id]').first()).toBeVisible();
+          await expect(list).not.toHaveAttribute('data-cards-pending');
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        };
+        await ready();
+        await list.evaluate((el) => {
+          el.scrollTop = 150;
+        });
+        const barBox = (await bar.boundingBox())!;
+        const cardId = await list.evaluate(
+          (el, edge) =>
+            Array.from(el.querySelectorAll('[data-thread-root-id]'))
+              .find((card) => card.getBoundingClientRect().top >= edge)
+              ?.getAttribute('data-thread-root-id'),
+          barBox.y + barBox.height
+        );
+        expect(cardId).toBeTruthy();
+        const card = list.locator(`[data-thread-root-id=${JSON.stringify(cardId)}]`);
+        const cardY = async () => (await card.boundingBox())!.y;
+        const before = await cardY();
+        const collapsedPadding = await padding();
+        const checkSearch = async () => {
+          await bar.locator('[data-search-toggle]').tap();
+          await expect(search).toBeFocused();
+          await expect(search).toHaveValue('');
+          await expect.poll(padding).toBeGreaterThan(collapsedPadding);
+          const openY = await cardY();
+          await search.press('Escape');
+          await expect(search).toHaveCount(0);
+          await expect.poll(padding).toBe(collapsedPadding);
+          expect(
+            await cardY(),
+            'closing search returns the card to its original place'
+          ).toBeCloseTo(before, 0);
+          return openY;
+        };
+        const freshY = await checkSearch();
+
+        await page.locator('#phone-nav-menu-button').tap();
+        await spaceLinks(page).overview.tap();
+        await expect(page).toHaveURL(/\/lobby\/?$/);
+        await page.goBack();
+        await expect(page).toHaveURL(/\/threads\/?$/);
+        await ready();
+        await expect.poll(cardY).toBeCloseTo(before, 0);
+        // Native anchoring can hold the card on screen as the bar grows. Back should behave
+        // like the fresh list in this browser, without a second correction for the toolbar.
+        expect(await checkSearch(), 'opening search behaves the same after Back').toBeCloseTo(
+          freshY,
+          0
+        );
+      } finally {
+        await context.close();
+        await webkit?.close();
+      }
+    });
+  }
 
   const verifyReturnToSpaceThreads = async (
     browser: Browser,

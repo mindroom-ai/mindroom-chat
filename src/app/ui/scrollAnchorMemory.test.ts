@@ -18,9 +18,13 @@ const createLayout = (keys: string[], viewportHeight = VIEWPORT_HEIGHT) => {
   const view = document.createElement('div');
   const content = document.createElement('div');
   view.append(content);
+  document.body.append(view);
   let scrollTop = 0;
-  const rowTop = (row: Element) => Array.from(content.children).indexOf(row) * ROW_HEIGHT;
-  const maxScrollTop = () => Math.max(0, content.children.length * ROW_HEIGHT - viewportHeight);
+  const paddingTop = () => Number.parseFloat(view.style.paddingTop) || 0;
+  const rowTop = (row: Element) =>
+    paddingTop() + Array.from(content.children).indexOf(row) * ROW_HEIGHT;
+  const maxScrollTop = () =>
+    Math.max(0, paddingTop() + content.children.length * ROW_HEIGHT - viewportHeight);
   Object.defineProperty(view, 'scrollTop', {
     get: () => scrollTop,
     set: (value: number) => {
@@ -99,6 +103,7 @@ describe('useScrollAnchorMemory', () => {
     act(() => renderer?.unmount());
     renderer = undefined;
     observers.clear();
+    document.body.replaceChildren();
     vi.unstubAllGlobals();
   });
 
@@ -285,6 +290,47 @@ describe('useScrollAnchorMemory', () => {
 
     expect(layout.offsetOf('row-10')).toBe(before.get('row-10'));
     expect(observers.size).toBe(1);
+  });
+
+  it('follows late rows without compensating for changed top padding', () => {
+    const memory: ScrollAnchorMemory = new Map();
+    const keys = rowKeys(20);
+    const original = createLayout(keys);
+    original.view.style.paddingTop = '60px';
+    mount(memory, original);
+    original.view.scrollTop = 300;
+    const before = original.offsetOf('row-10');
+    unmount();
+
+    const layout = createLayout(keys);
+    layout.view.style.paddingTop = '60px';
+    mount(memory, layout);
+
+    layout.view.style.paddingTop = '100px';
+    resize(layout.view);
+    expect(layout.offsetOf('row-10')).toBe(before + 40);
+
+    layout.setRows(['new-row', ...keys]);
+    resize(layout.content);
+    expect(layout.offsetOf('row-10')).toBe(before + 40);
+
+    layout.view.style.paddingTop = '60px';
+    resize(layout.view);
+    expect(layout.offsetOf('row-10')).toBe(before);
+  });
+
+  it('keeps an explicit focus offset relative to the viewport as padding changes', () => {
+    const memory: ScrollAnchorMemory = new Map([
+      ['list', { scrollTop: 1, anchors: [{ key: 'row-10', offset: 160 }] }],
+    ]);
+    const layout = createLayout(rowKeys(20));
+    layout.view.style.paddingTop = '40px';
+    mount(memory, layout);
+    expect(layout.offsetOf('row-10')).toBe(160);
+
+    layout.view.style.paddingTop = '80px';
+    resize(layout.view);
+    expect(layout.offsetOf('row-10')).toBe(160);
   });
 
   it('stops following once rows already in the list change order', () => {
