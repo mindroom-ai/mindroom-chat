@@ -345,6 +345,11 @@ export const InlineImageButton = style({
   cursor: 'zoom-in',
 });
 
+/** Contain the placeholder's margins just like the image button. */
+export const InlineImagePlaceholderWrap = style({ display: 'flow-root', maxWidth: '100%' });
+
+export const InlineImageLoading = style({ backgroundColor: color.SurfaceVariant.Container });
+
 /** Message images fit the text column while keeping tall pictures out of the way. */
 export const InlineImage = style({
   display: 'block',
