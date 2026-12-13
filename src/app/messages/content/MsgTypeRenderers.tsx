@@ -249,7 +249,7 @@ export function visibleAttachmentFilename(content: MessageContent): string | und
 type MImageProps = {
   content: MessageContent;
   renderAsFile: () => ReactNode;
-  renderImageContent: (args: RenderImageContentArgs) => ReactNode;
+  renderImageContent: (args: RenderImageContentArgs, style: CSSProperties) => ReactNode;
   outlined?: boolean;
 };
 
@@ -287,16 +287,14 @@ export function MImage({ content, renderAsFile, renderImageContent, outlined }: 
   if (!image) return <BrokenContent />;
   const sourceKey = image === 'file' ? undefined : `${image.url}|${image.mimeType}`;
   if (image === 'file' || failedKey === sourceKey) return <>{renderAsFile()}</>;
-  return (
-    <Box
-      style={{
-        ...mediaBoxStyle(image.info),
-        overflow: 'visible',
-        ...outlineStyle(outlined, toRem(12)),
-      }}
-    >
-      {renderImageContent({ ...image, onFallbackToFile: () => setFailedKey(sourceKey) })}
-    </Box>
+  return renderImageContent(
+    { ...image, onFallbackToFile: () => setFailedKey(sourceKey) },
+    {
+      height: 'auto',
+      ...mediaBoxStyle(image.info),
+      overflow: 'visible',
+      ...outlineStyle(outlined, toRem(12)),
+    }
   );
 }
 

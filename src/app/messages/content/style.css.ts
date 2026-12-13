@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { createContainer, style } from '@vanilla-extract/css';
 import { config, DefaultReset } from 'folds';
 import { glassSurface } from '../../ui/styles/Glass.css';
 
@@ -18,14 +18,18 @@ export const Blur = style([DefaultReset, { filter: 'blur(44px)' }]);
 export const PhotoPreview = style({
   overflow: 'hidden',
   borderRadius: 'inherit',
-  WebkitTouchCallout: 'none',
+  selectors: { '&[data-photo-preview]': { WebkitTouchCallout: 'none' } },
 });
+
+const photoFrame = createContainer();
+export const PhotoFrame = style({ containerName: photoFrame, containerType: 'size' });
+export const PhotoUnavailable = style({ minBlockSize: '2.5rem' });
 
 export const PhotoActions = style([
   glassSurface({ level: 'overlay', variant: 'Surface' }),
   {
     position: 'absolute',
-    insetBlockStart: 0,
+    insetBlockStart: '100%',
     insetInlineEnd: 'min(0rem, calc(100% - 4.5rem))',
     padding: config.space.S100,
     borderRadius: config.radii.R300,
@@ -34,8 +38,10 @@ export const PhotoActions = style([
     selectors: {
       [`${RelativeBase}:focus > &`]: { visibility: 'visible' },
       [`${RelativeBase}:has(${PhotoPreview} :focus-visible) > &`]: { visibility: 'visible' },
-      '&:focus-within, &[data-unavailable]': { visibility: 'visible' },
+      '&:focus-within': { visibility: 'visible' },
     },
+    // Below a short thumbnail, not across its open target.
+    '@container': { [`${photoFrame} (min-height: 5rem)`]: { insetBlockStart: 0 } },
     '@media': {
       '(hover: hover)': {
         selectors: { [`${RelativeBase}:hover > &`]: { visibility: 'visible' } },

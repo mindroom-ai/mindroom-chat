@@ -39,6 +39,8 @@ type ImageContentProps = {
   info?: IImageInfo;
   encInfo?: EncryptedAttachmentInfo;
   owner?: EventAttachmentOwner;
+  /** Show contextual attachment actions on Matrix photos, not stickers. */
+  showAttachmentShortcuts?: boolean;
   /** Load the image right away instead of on a click. */
   autoPlay?: boolean;
   markedAsSpoiler?: boolean;
@@ -89,11 +91,13 @@ export const ImageContent = as<'div', ImageContentProps>(
       info,
       encInfo,
       owner,
+      showAttachmentShortcuts,
       autoPlay = true,
       markedAsSpoiler = false,
       onFallbackToFile,
       renderImage,
       className,
+      style,
       ...props
     },
     ref
@@ -181,12 +185,11 @@ export const ImageContent = as<'div', ImageContentProps>(
 
     const src = srcState.status === AsyncStatus.Success ? srcState.data : undefined;
     const ready = !!src && loaded && !failed && spoilerRevealed;
-    const unavailable =
-      (!autoPlay && srcState.status === AsyncStatus.Idle) ||
-      (!!src && !spoilerRevealed) ||
-      failed ||
-      srcState.status === AsyncStatus.Error;
-    const shortcuts = hasAttachmentLink(owner);
+    const needsLoad = !autoPlay && srcState.status === AsyncStatus.Idle;
+    const loadFailed = failed || srcState.status === AsyncStatus.Error;
+    const unavailable = needsLoad || loadFailed || (!!src && !spoilerRevealed);
+    const shortcuts = showAttachmentShortcuts && hasAttachmentLink(owner);
+    const photoGesture = ready && shortcuts;
     const longPress = useLongPress(
       (_x, _y, element) => element.focus({ preventScroll: true }),
       (evt) =>
@@ -207,124 +210,130 @@ export const ImageContent = as<'div', ImageContentProps>(
       showViewer();
     };
 
+    const actions = shortcuts && (ready || unavailable) && !viewerOpen && (
+      <Box className={unavailable ? undefined : css.PhotoActions} gap="100">
+        <AttachmentCopyLinkButton owner={owner} name={body} />
+        <FileDownloadButton
+          filename={body}
+          url={url}
+          mimeType={mimeType ?? FALLBACK_MIMETYPE}
+          encInfo={encInfo}
+          owner={owner}
+        />
+      </Box>
+    );
+
     return (
-      <Box
-        className={classNames(css.RelativeBase, className)}
-        style={{ aspectRatio }}
-        {...props}
-        {...(shortcuts && longPress)}
-        tabIndex={shortcuts ? -1 : undefined}
-        ref={ref}
-      >
-        {blurHash && !loaded && <BlurHash hash={blurHash} className={css.PhotoPreview} />}
-        {viewerOpen && (
-          // The viewer loads and saves the original, never the timeline's thumbnail.
-          <ImageGallery
-            slide={{
-              eventId: owner?.eventId ?? '',
-              body,
-              url,
-              mimeType: mimeType ?? FALLBACK_MIMETYPE,
-              info: info ?? {},
-              encInfo,
-              owner,
-            }}
-            requestClose={closeViewer}
-          />
-        )}
-        {src && (
-          <Box
-            className={classNames(
-              css.AbsoluteContainer,
-              css.PhotoPreview,
-              !spoilerRevealed && css.Blur
-            )}
-            data-photo-preview={ready && shortcuts ? '' : undefined}
-            onContextMenu={
-              ready && shortcuts
-                ? (evt) => {
-                    // Touch holds belong to the photo, but a desktop right-click still opens the message menu.
-                    if (
-                      ('pointerType' in evt.nativeEvent &&
-                        evt.nativeEvent.pointerType === 'touch') ||
-                      globalThis.matchMedia?.('(hover: none)').matches
-                    ) {
-                      evt.preventDefault();
-                      evt.stopPropagation();
+      <>
+        <Box
+          className={classNames(
+            css.RelativeBase,
+            photoGesture && css.PhotoFrame,
+            shortcuts && unavailable && css.PhotoUnavailable,
+            className
+          )}
+          style={style ?? { aspectRatio }}
+          {...props}
+          {...(photoGesture && longPress)}
+          tabIndex={photoGesture ? -1 : undefined}
+          ref={ref}
+        >
+          {blurHash && !loaded && <BlurHash hash={blurHash} className={css.PhotoPreview} />}
+          {viewerOpen && (
+            // The viewer loads and saves the original, never the timeline's thumbnail.
+            <ImageGallery
+              slide={{
+                eventId: owner?.eventId ?? '',
+                body,
+                url,
+                mimeType: mimeType ?? FALLBACK_MIMETYPE,
+                info: info ?? {},
+                encInfo,
+                owner,
+              }}
+              requestClose={closeViewer}
+            />
+          )}
+          {src && (
+            <Box
+              className={classNames(
+                css.AbsoluteContainer,
+                css.PhotoPreview,
+                !spoilerRevealed && css.Blur
+              )}
+              data-photo-preview={photoGesture ? '' : undefined}
+              onContextMenu={
+                photoGesture
+                  ? (evt) => {
+                      // Touch holds belong to the photo, but a desktop right-click still opens the message menu.
+                      if (
+                        ('pointerType' in evt.nativeEvent &&
+                          evt.nativeEvent.pointerType === 'touch') ||
+                        globalThis.matchMedia?.('(hover: none)').matches
+                      ) {
+                        evt.preventDefault();
+                        evt.stopPropagation();
+                      }
                     }
-                  }
-                : undefined
-            }
-          >
-            {renderImage({
-              src,
-              ...caption,
-              tabIndex: 0,
-              onClick: showViewer,
-              onKeyDown: showViewerOnEnter,
-              onLoad: () => setLoaded(true),
-              onError: () =>
-                isHeicMimeType(mimeType ?? '') && onFallbackRef.current
-                  ? onFallbackRef.current()
-                  : setFailed(true),
-            })}
-          </Box>
-        )}
-        {!spoilerRevealed && src && (
-          <CenteredLayer>
-            <Chip variant="Secondary" radii="Pill" onClick={() => setSpoilerRevealed(true)}>
-              <Text size="B300">{t('sharedUi.imageContent.spoiler')}</Text>
-            </Chip>
-          </CenteredLayer>
-        )}
-        {srcState.status === AsyncStatus.Idle && !autoPlay && (
-          <CenteredLayer>
-            <Button variant="Secondary" fill="Solid" radii="300" size="300" onClick={load}>
-              <Text size="B300">{t('sharedUi.imageContent.view')}</Text>
-            </Button>
-          </CenteredLayer>
-        )}
-        {(srcState.status === AsyncStatus.Loading || (src && !loaded && !failed)) &&
-          (spoilerRevealed || !src) && (
+                  : undefined
+              }
+            >
+              {renderImage({
+                src,
+                ...caption,
+                tabIndex: 0,
+                onClick: showViewer,
+                onKeyDown: showViewerOnEnter,
+                onLoad: () => setLoaded(true),
+                onError: () =>
+                  isHeicMimeType(mimeType ?? '') && onFallbackRef.current
+                    ? onFallbackRef.current()
+                    : setFailed(true),
+              })}
+            </Box>
+          )}
+          {!spoilerRevealed && src && !loadFailed && (
             <CenteredLayer>
-              <Spinner variant="Secondary" size="400" />
+              <Chip variant="Secondary" radii="Pill" onClick={() => setSpoilerRevealed(true)}>
+                <Text size="B300">{t('sharedUi.imageContent.spoiler')}</Text>
+              </Chip>
             </CenteredLayer>
           )}
-        {(failed || srcState.status === AsyncStatus.Error) && (
-          <CenteredLayer>
-            <Button
-              variant="Critical"
-              fill="Soft"
-              radii="300"
-              size="300"
-              onClick={() => {
-                setFailed(false);
-                setLoaded(false);
-                load();
-              }}
-              before={<Icon size="50" src={Icons.Warning} />}
-            >
-              <Text size="B300">{t('sharedUi.imageContent.retry')}</Text>
-            </Button>
-          </CenteredLayer>
-        )}
-        {shortcuts && (ready || unavailable) && !viewerOpen && (
-          <Box
-            className={css.PhotoActions}
-            gap="100"
-            data-unavailable={unavailable ? '' : undefined}
-          >
-            <AttachmentCopyLinkButton owner={owner} name={body} />
-            <FileDownloadButton
-              filename={body}
-              url={url}
-              mimeType={mimeType ?? FALLBACK_MIMETYPE}
-              encInfo={encInfo}
-              owner={owner}
-            />
-          </Box>
-        )}
-      </Box>
+          {needsLoad && (
+            <CenteredLayer>
+              <Button variant="Secondary" fill="Solid" radii="300" size="300" onClick={load}>
+                <Text size="B300">{t('sharedUi.imageContent.view')}</Text>
+              </Button>
+            </CenteredLayer>
+          )}
+          {(srcState.status === AsyncStatus.Loading || (src && !loaded && !failed)) &&
+            (spoilerRevealed || !src) && (
+              <CenteredLayer>
+                <Spinner variant="Secondary" size="400" />
+              </CenteredLayer>
+            )}
+          {loadFailed && (
+            <CenteredLayer>
+              <Button
+                variant="Critical"
+                fill="Soft"
+                radii="300"
+                size="300"
+                onClick={() => {
+                  setFailed(false);
+                  setLoaded(false);
+                  load();
+                }}
+                before={<Icon size="50" src={Icons.Warning} />}
+              >
+                <Text size="B300">{t('sharedUi.imageContent.retry')}</Text>
+              </Button>
+            </CenteredLayer>
+          )}
+          {ready && actions}
+        </Box>
+        {unavailable && actions}
+      </>
     );
   }
 );

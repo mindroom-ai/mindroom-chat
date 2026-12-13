@@ -108,7 +108,15 @@ describe('RenderMessageContent with client plugins', () => {
   const message = (
     sender: string,
     content: IContent,
-    { config = {}, original = content }: { config?: ClientConfig; original?: IContent } = {}
+    {
+      config = {},
+      original = content,
+      groupedAttachment,
+    }: {
+      config?: ClientConfig;
+      original?: IContent;
+      groupedAttachment?: boolean;
+    } = {}
   ) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
@@ -125,7 +133,9 @@ describe('RenderMessageContent with client plugins', () => {
           <RenderMessageContent
             mEvent={mEvent}
             displayName="Sender"
-            msgType="m.text"
+            msgType={String(content.msgtype)}
+            groupedAttachment={groupedAttachment}
+            mediaAutoLoad={false}
             eventType="m.room.message"
             ts={1}
             getContent={(() => content) as never}
@@ -179,6 +189,28 @@ describe('RenderMessageContent with client plugins', () => {
     const shown = render(AGENT, text({ 'com.example.greeting': 'Hello' }), { config });
     expect(shown).toContain('Fallback body');
     expect(shown).not.toContain('plugin:');
+  });
+
+  it.each([
+    ['m.image', 'scan.png', 'image/png'],
+    ['m.video', 'scan.mp4', 'video/mp4'],
+    ['m.file', 'scan.zip', 'application/zip'],
+  ])('keeps host actions when a plugin replaces a grouped %s body', (msgtype, body, mimetype) => {
+    const media = { msgtype, body, info: { mimetype }, url: 'mxc://example.org/scan' };
+    const shown = render(
+      AGENT,
+      { ...media, 'com.example.greeting': 'Preview' },
+      { groupedAttachment: true }
+    );
+    expect(shown).toContain('plugin:Preview');
+    expect(shown).toContain(`"aria-label":"Copy Link: ${body}"`);
+    expect(shown).toContain(`"aria-label":"Download ${body}"`);
+
+    // If the plugin fails, only core renders the controls.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const recovered = update(AGENT, { ...media, explode: true }, { groupedAttachment: true });
+    expect(recovered.split(`"aria-label":"Copy Link: ${body}"`)).toHaveLength(2);
+    expect(recovered.split(`"aria-label":"Download ${body}"`)).toHaveLength(2);
   });
 
   it("falls back to core when the plugin fails, and reports the failure under the plugin's tag", () => {

@@ -17,6 +17,8 @@ import {
   MText,
   MVideo,
   UnsupportedContent,
+  readFileName,
+  readMediaSource,
 } from './MsgTypeRenderers';
 import { RenderBody } from './RenderBody';
 import { FileDownloadButton } from './FileHeader';
@@ -340,7 +342,10 @@ function CoreMessageContent({
     />
   );
 
-  const renderImageContent = (image: RenderImageContentArgs) => (
+  const renderImageContent = (
+    image: RenderImageContentArgs &
+      Pick<React.ComponentProps<typeof ImageContent>, 'style' | 'showAttachmentShortcuts'>
+  ) => (
     <ImageContent
       {...image}
       owner={owner}
@@ -391,7 +396,9 @@ function CoreMessageContent({
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
-          renderImageContent={renderImageContent}
+          renderImageContent={(image, style) =>
+            renderImageContent({ ...image, style, showAttachmentShortcuts: true })
+          }
         />
       );
     }
@@ -473,9 +480,11 @@ function PluginMessageContent({
   event,
   fallback,
   wrapBody,
+  actions,
 }: MatchedRenderer & {
   event: PluginEvent;
   fallback: ReactElement;
+  actions?: ReactNode;
   wrapBody?: RenderMessageContentProps['wrapTextBody'];
 }) {
   const body = <Component event={event} />;
@@ -492,7 +501,34 @@ function PluginMessageContent({
       }}
     >
       {wrapBody ? wrapBody(body) : body}
+      {actions}
     </ErrorBoundary>
+  );
+}
+
+/** A plugin supplies the body, but grouped members still need the host's actions. */
+function GroupedPluginAttachmentActions({
+  content,
+  mEvent,
+}: {
+  content: Content;
+  mEvent?: MatrixEvent;
+}) {
+  const owner = getEventAttachmentOwner(mEvent);
+  const filename = readFileName(content) ?? '';
+  const source = readMediaSource(content);
+  return (
+    <Box alignItems="Center" gap="100">
+      <AttachmentCopyLinkButton owner={owner} name={filename} />
+      {source && (
+        <FileDownloadButton
+          {...source}
+          owner={owner}
+          filename={filename}
+          mimeType={FALLBACK_MIMETYPE}
+        />
+      )}
+    </Box>
   );
 }
 
@@ -517,7 +553,17 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
   const plugin = useMessageRenderer(event, viewerId);
   const core = <CoreMessageContent {...props} pluginEvent={event} />;
   return plugin && event ? (
-    <PluginMessageContent {...plugin} event={event} fallback={core} wrapBody={props.wrapTextBody} />
+    <PluginMessageContent
+      {...plugin}
+      event={event}
+      fallback={core}
+      wrapBody={props.wrapTextBody}
+      actions={
+        props.groupedAttachment && (
+          <GroupedPluginAttachmentActions content={event.content} mEvent={mEvent} />
+        )
+      }
+    />
   ) : (
     core
   );

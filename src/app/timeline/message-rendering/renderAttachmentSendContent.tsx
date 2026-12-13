@@ -133,7 +133,14 @@ export const renderAttachmentSendContent = ({
       {caption && (
         <div>
           <PasteAttachmentsContext
-            value={pastes && { pastes, autoPreview: !!template.autoPreview }}
+            value={
+              pastes &&
+              pasteAttachments && {
+                pastes,
+                autoPreview: !!template.autoPreview,
+                hiddenEventIds: pasteAttachments.hiddenEventIds,
+              }
+            }
           >
             {captionBody()}
           </PasteAttachmentsContext>

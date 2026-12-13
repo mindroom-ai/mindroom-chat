@@ -82,6 +82,8 @@ vi.mock('./style.css', () => ({
   Blur: 'Blur',
   RelativeBase: 'RelativeBase',
   PhotoPreview: 'PhotoPreview',
+  PhotoFrame: 'PhotoFrame',
+  PhotoUnavailable: 'PhotoUnavailable',
   PhotoActions: 'PhotoActions',
 }));
 

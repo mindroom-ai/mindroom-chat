@@ -26,7 +26,7 @@ const png = Buffer.from(
   'base64'
 );
 const textFile = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('Notes') });
-const imageFile = (name: string) => ({ name, mimeType: 'image/png', buffer: png });
+const imageFile = (name: string, buffer = png) => ({ name, mimeType: 'image/png', buffer });
 const zipFile = (name: string) => ({
   name,
   mimeType: 'application/zip',
@@ -338,6 +338,33 @@ test('a grouped photo root in Threads pages through both images and counts only 
   expect(remaining.content.body).toBe('west.png');
 });
 
+test('a short photo keeps View and the loaded preview clickable at their centers', async ({
+  page,
+}) => {
+  await seedSettings(page, { mediaAutoLoad: false });
+  const world = await setup(page, 'short_photo', 'classic');
+  const filename = 'short-chart.png';
+  const shortPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAIAAAAAYCAAAAAAXYKo5AAAAJUlEQVR4nO3OIQEAAAACIKc73RkWWEB6FgEBAQEBAQEBAQGBd2AsbgBbdoatRQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  await sendFiles(page, footerOf(page, 'room'), [imageFile(filename, shortPng)]);
+  const event = await eventByBody(world, filename);
+  const row = rowOf(page, event.event_id);
+  await expect(copyFileLink(row, filename)).toBeVisible();
+  await row.getByRole('button', { name: 'View', exact: true }).click();
+
+  const photo = row.getByRole('img', { name: filename, exact: true });
+  await expect(photo).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(copyFileLink(row, filename)).toBeHidden();
+  expect((await photo.boundingBox())?.height).toBeCloseTo(24);
+  await photo.hover();
+  await expect(copyFileLink(row, filename)).toBeVisible();
+  await photo.click();
+  await expect(page.getByRole('dialog', { name: filename, exact: true })).toBeVisible();
+});
+
 test.describe('on a narrow touchscreen', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
 
@@ -617,6 +644,15 @@ test('two inline pastes keep their own event links beside Download', async ({
       .toContain(file.event_id);
   }
   await row.screenshot({ path: test.info().outputPath('inline-paste-links.png') });
+
+  const first = files[0]!;
+  const filename = String(first.content.body);
+  await sendReaction(HOMESERVER, world.accessToken, world.roomId, first.event_id, '👍');
+  await expect(row.locator('[data-reaction-chip]')).toBeVisible();
+  await expect(row.locator('[data-paste-preview]')).toHaveCount(2);
+  await expect(copyFileLink(row.locator('[data-file-actions]'), filename)).toBeVisible();
+  await expect(copyFileLink(row, filename)).toHaveCount(1);
+  await expect(row.getByRole('button', { name: `Download ${filename}`, exact: true })).toHaveCount(1);
 });
 
 for (const surface of ['room', 'thread'] as const) {

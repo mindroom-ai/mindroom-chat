@@ -53,9 +53,9 @@ const picture = (
   </MatrixClientProvider>
 );
 
-const mediaEvent = (content: MediaContent, event_id = '$media') =>
+const mediaEvent = (content: MediaContent, event_id = '$media', type = EventType.RoomMessage) =>
   new MatrixEvent({
-    type: EventType.RoomMessage,
+    type,
     event_id,
     room_id: '!room:example.org',
     sender: '@me:example.org',
@@ -178,6 +178,22 @@ it('resets the image viewer and spoiler and cleans up when the encrypted attachm
   expect(await screen.findByRole('button', { name: 'Spoiler' })).toBeDefined();
   expect(screen.getByRole('img', { name: original.filename }).getAttribute('src')).toBe('blob:new');
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:old');
+});
+
+it('leaves sticker touch holds to the message row', async () => {
+  vi.mocked(loadImageOriginal).mockResolvedValueOnce({ src: 'blob:sticker' });
+  const sticker = { ...spoilerImage, [MEDIA_SPOILER_PROPERTY]: false };
+  render(
+    picture(sticker, {
+      mEvent: mediaEvent(sticker, '$sticker', EventType.Sticker),
+      eventType: EventType.Sticker,
+      mediaAutoLoad: true,
+    })
+  );
+  const image = await screen.findByRole('img', { name: original.filename });
+  fireEvent.load(image);
+  expect(image.closest('[data-photo-preview]')).toBeNull();
+  expect(screen.queryByRole('button', { name: `Copy Link: ${original.filename}` })).toBeNull();
 });
 
 it('keeps real actions on an unloaded grouped video without a file card', () => {

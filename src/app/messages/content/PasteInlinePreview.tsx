@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useContext, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import classNames from 'classnames';
@@ -7,7 +7,7 @@ import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments'
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import * as code from '../../rich-text/CustomHtml.css';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
-import type { PasteAttachmentMatch } from '../pasteAttachments';
+import { PasteAttachmentsContext, type PasteAttachmentMatch } from '../pasteAttachments';
 import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
 import { FileDownloadButton } from './FileHeader';
 import {
@@ -43,6 +43,10 @@ function PastePreview({
   const opener = useRef<HTMLButtonElement>(null);
   const { mxcUri: url, mimeType, size, fileName, encryptedFile: encInfo } = match.attachment;
   const owner = getEventAttachmentOwner(match.event);
+  const pasteContext = useContext(PasteAttachmentsContext);
+  // A file kept for a reaction or thread already has these actions on its own card.
+  const showFileActions =
+    !pasteContext || pasteContext.hiddenEventIds.has(match.event.getId() ?? '');
   const media = useInlineTextAttachment({
     client,
     url,
@@ -56,15 +60,6 @@ function PastePreview({
   const format = (count: number) => count.toLocaleString(locale);
   const label = (name: 'lineCount' | 'showAllLines', count: number) =>
     t(`mindroomUi.messages.pasteInline.${name}`, { count, formattedCount: format(count) });
-  const download = (
-    <FileDownloadButton
-      filename={fileName}
-      url={url}
-      mimeType={mimeType}
-      encInfo={encInfo}
-      owner={owner}
-    />
-  );
   const frame = (actions: ReactNode, body?: ReactNode, lineCount?: number) => (
     <div
       className={classNames(file.FileCard, code.MarginSpaced, css.Preview)}
@@ -83,11 +78,23 @@ function PastePreview({
             </Text>
           </div>
         </div>
-        <div className={code.CodeBlockActions} data-code-block-actions="">
-          {actions}
-          <AttachmentCopyLinkButton owner={owner} name={fileName} />
-          {download}
-        </div>
+        {(actions || showFileActions) && (
+          <div className={code.CodeBlockActions} data-code-block-actions="">
+            {actions}
+            {showFileActions && (
+              <>
+                <AttachmentCopyLinkButton owner={owner} name={fileName} />
+                <FileDownloadButton
+                  filename={fileName}
+                  url={url}
+                  mimeType={mimeType}
+                  encInfo={encInfo}
+                  owner={owner}
+                />
+              </>
+            )}
+          </div>
+        )}
       </div>
       {body}
     </div>
