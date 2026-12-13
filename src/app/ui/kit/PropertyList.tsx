@@ -25,7 +25,7 @@ export function PropertyRow({ label, children }: PropertyRowProps) {
 
 export function SectionLabel({ children }: SectionLabelProps) {
   return (
-    <Text as="h3" size="L300" className={SheetSectionLabel}>
+    <Text as="h3" size="L400" className={SheetSectionLabel}>
       {children}
     </Text>
   );

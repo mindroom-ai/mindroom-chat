@@ -4,7 +4,7 @@ import classNames from 'classnames';
 import { TouchControl } from './Fields.css';
 
 const variants = {
-  neutral: 'SurfaceVariant',
+  neutral: 'Secondary',
   primary: 'Primary',
   critical: 'Critical',
 } satisfies Record<string, ContainerColor>;
