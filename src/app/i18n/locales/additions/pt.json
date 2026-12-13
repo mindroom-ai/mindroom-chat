@@ -126,6 +126,16 @@
     "cryptoStoreMissing": "O armazenamento de encriptação desta conta está em falta, mas o início de sessão do dispositivo ainda existe. Continuar substituiria a identidade deste dispositivo e tornaria as mensagens e chamadas encriptadas ilegíveis noutros dispositivos. Remova esta conta e, em seguida, inicie sessão novamente."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Adicionar",
+      "apply": "Aplicar",
+      "choose": "Escolha uma opção",
+      "clear": "Limpar",
+      "datePlaceholder": "Escolha uma data",
+      "noOptions": "Nenhuma opção",
+      "remove": "Remover {{label}}",
+      "search": "Buscar opções"
+    },
     "pageScroll": {
       "scrollbar": "Deslocamento"
     },

@@ -118,6 +118,16 @@
     "cryptoStoreMissing": "Penyimpanan enkripsi akun ini hilang, tetapi login perangkatnya masih ada. Melanjutkan akan mengganti identitas perangkat ini dan membuat pesan serta panggilan terenkripsi tidak dapat dibaca di perangkat lain. Hapus akun ini, lalu login lagi."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Tambahkan",
+      "apply": "Terapkan",
+      "choose": "Pilih opsi",
+      "clear": "Kosongkan",
+      "datePlaceholder": "Pilih tanggal",
+      "noOptions": "Tidak ada opsi",
+      "remove": "Hapus {{label}}",
+      "search": "Cari opsi"
+    },
     "pageScroll": {
       "scrollbar": "Gulir"
     },

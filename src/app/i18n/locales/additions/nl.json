@@ -122,6 +122,16 @@
     "cryptoStoreMissing": "De versleutelingsopslag van dit account ontbreekt, maar de aanmelding van het apparaat is er nog. Doorgaan zou de identiteit van dit apparaat vervangen en versleutelde berichten en gesprekken op andere apparaten onleesbaar maken. Verwijder dit account en log daarna opnieuw in."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Toevoegen",
+      "apply": "Toepassen",
+      "choose": "Kies een optie",
+      "clear": "Wissen",
+      "datePlaceholder": "Kies een datum",
+      "noOptions": "Geen opties",
+      "remove": "{{label}} verwijderen",
+      "search": "Zoek opties"
+    },
     "pageScroll": {
       "scrollbar": "Scrollen"
     },

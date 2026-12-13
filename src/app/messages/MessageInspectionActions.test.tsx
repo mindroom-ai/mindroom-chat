@@ -32,6 +32,7 @@ vi.mock('folds', () => ({
     open ? <div>{children}</div> : null,
   OverlayBackdrop: () => null,
   OverlayCenter: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopOutContainerProvider: ({ children }: { children: React.ReactNode }) => children,
   Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
 }));
 

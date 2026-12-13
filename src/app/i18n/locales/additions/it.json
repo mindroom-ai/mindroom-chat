@@ -126,6 +126,16 @@
     "cryptoStoreMissing": "Manca l’archivio di crittografia di questo account, ma l’accesso del dispositivo è ancora presente. Continuare sostituirebbe l’identità di questo dispositivo e renderebbe illeggibili i messaggi e le chiamate crittografati sugli altri dispositivi. Rimuovi questo account, poi accedi di nuovo."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Aggiungi",
+      "apply": "Applica",
+      "choose": "Scegli un’opzione",
+      "clear": "Cancella",
+      "datePlaceholder": "Scegli una data",
+      "noOptions": "Nessuna opzione",
+      "remove": "Rimuovi {{label}}",
+      "search": "Cerca opzioni"
+    },
     "pageScroll": {
       "scrollbar": "Scorrimento"
     },

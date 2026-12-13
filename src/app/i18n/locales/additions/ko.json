@@ -118,6 +118,16 @@
     "cryptoStoreMissing": "이 계정의 암호화 저장소가 없지만 기기 로그인은 아직 남아 있습니다. 계속하면 이 기기의 ID가 바뀌어 다른 기기에서 암호화된 메시지와 통화를 읽을 수 없게 됩니다. 이 계정을 제거한 후 다시 로그인하세요."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ 추가",
+      "apply": "적용",
+      "choose": "옵션 선택",
+      "clear": "지우기",
+      "datePlaceholder": "날짜 선택",
+      "noOptions": "옵션이 없습니다",
+      "remove": "{{label}} 제거",
+      "search": "옵션 검색"
+    },
     "pageScroll": {
       "scrollbar": "스크롤"
     },

@@ -133,6 +133,7 @@ vi.mock('folds', () => {
       open ? React.createElement('div', null, children) : null,
     OverlayBackdrop: Wrapper,
     OverlayCenter: Wrapper,
+    PopOutContainerProvider: ({ children }: { children: React.ReactNode }) => children,
     Spinner: (props: Record<string, unknown>) => React.createElement('span', props),
     Text: Wrapper,
     // Icon buttons name themselves in tooltips; render only the trigger.

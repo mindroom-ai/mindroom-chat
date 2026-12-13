@@ -126,6 +126,16 @@
     "cryptoStoreMissing": "Falta el almacenamiento de cifrado de esta cuenta, pero el inicio de sesión del dispositivo sigue aquí. Continuar reemplazaría la identidad de este dispositivo y haría ilegibles los mensajes y las llamadas cifrados en otros dispositivos. Elimina esta cuenta y vuelve a iniciar sesión."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Añadir",
+      "apply": "Aplicar",
+      "choose": "Elige una opción",
+      "clear": "Borrar",
+      "datePlaceholder": "Elige una fecha",
+      "noOptions": "No hay opciones",
+      "remove": "Quitar {{label}}",
+      "search": "Buscar opciones"
+    },
     "pageScroll": {
       "scrollbar": "Desplazamiento"
     },

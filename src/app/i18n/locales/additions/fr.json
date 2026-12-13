@@ -126,6 +126,16 @@
     "cryptoStoreMissing": "Le stockage de chiffrement de ce compte est manquant, mais la connexion de l’appareil est toujours là. Continuer remplacerait l’identité de cet appareil et rendrait les messages et appels chiffrés illisibles sur les autres appareils. Supprimez ce compte, puis reconnectez-vous."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Ajouter",
+      "apply": "Appliquer",
+      "choose": "Choisir une option",
+      "clear": "Effacer",
+      "datePlaceholder": "Choisir une date",
+      "noOptions": "Aucune option",
+      "remove": "Retirer {{label}}",
+      "search": "Rechercher des options"
+    },
     "pageScroll": {
       "scrollbar": "Défilement"
     },
