@@ -8,7 +8,7 @@ import {
   type DesktopProfileSave,
 } from '../lib/desktopBridge';
 import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
-import { InsetField, SheetFooter, SheetRow, SheetTitleBar } from '../ui/DialogChrome.css';
+import { InsetField, SheetFooter, SheetTitleBar } from '../ui/DialogChrome.css';
 import { ownDirectionLine, TooltipProvider } from '../ui/directional';
 import { Modal500 } from '../ui/Modal500';
 import * as css from './ProfilesDialog.css';
@@ -92,7 +92,7 @@ export default function ProfilesDialog({
           {list && (
             <ul className={css.ProfileList} role="list">
               {list.profiles.map((row) => (
-                <li className={`${SheetRow} ${css.Row}`} key={row.id}>
+                <li className={css.Row} key={row.id}>
                   <img className={css.Icon} src={row.previewDataUrl} alt="" />
                   <div className={css.Name}>
                     <Text size="B400" truncate title={row.name} {...ownDirectionLine}>
