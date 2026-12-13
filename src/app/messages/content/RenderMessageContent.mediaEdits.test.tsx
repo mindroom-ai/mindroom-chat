@@ -180,6 +180,22 @@ it('resets the image viewer and spoiler and cleans up when the encrypted attachm
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:old');
 });
 
+it('keeps real actions on an unloaded grouped video without a file card', () => {
+  const video = {
+    ...original,
+    msgtype: MsgType.Video,
+    filename: 'clip.mp4',
+    body: 'clip.mp4',
+    info: { mimetype: 'video/mp4' },
+  };
+  render(
+    picture(video, { mEvent: mediaEvent(video), groupedAttachment: true, mediaAutoLoad: false })
+  );
+  expect(screen.getByRole('button', { name: 'Watch' })).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Copy Link: clip.mp4' })).toBeDefined();
+  expect(screen.getAllByRole('button', { name: 'Download clip.mp4' })).toHaveLength(1);
+});
+
 it('preserves the PDF opener for caption edits and remounts it for a replacement PDF', () => {
   vi.stubGlobal('navigator', { pdfViewerEnabled: true });
   const pdf = {

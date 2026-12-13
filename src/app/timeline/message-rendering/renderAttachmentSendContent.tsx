@@ -1,5 +1,4 @@
 import type { ComponentProps } from 'react';
-import { Box, Text } from 'folds';
 import { EventStatus, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { CompleteAttachmentSend } from '../../event-store/timeline/completeAttachmentSends';
 import {
@@ -8,22 +7,13 @@ import {
   getPendingEdits,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
-import { getPasteAttachmentFile } from '../../matrix/protocol/pasteAttachmentMarker';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
-import { FileDownloadButton } from '../../messages/content/FileHeader';
-import {
-  readFileName,
-  readMediaSource,
-  visibleAttachmentFilename,
-} from '../../messages/content/MsgTypeRenderers';
+import { readFileName, readImageAttachment } from '../../messages/content/MsgTypeRenderers';
 import { MessageEditor } from '../../messages/edit/MessageEditor';
 import type { MessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { FailedSendActions } from '../../messages/FailedSendActions';
-import { MessageCopyLinkItem } from '../../messages/Message';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
-import { revealDirectionControls } from '../../ui/directional';
 import { CollapsibleMessage } from '../CollapsibleMessage';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {
@@ -89,56 +79,33 @@ export const renderAttachmentSendContent = ({
         pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}
         failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
+        groupedAttachment={id !== captionId}
         wrapFileCaption={undefined}
         wrapTextBody={undefined}
       />
     );
-    return { event, id, content, body, edit, editWarning, sendState };
+    const shownInCaption = !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
+    return { event, id, content, body, edit, editWarning, sendState, shownInCaption };
   });
   const caption = group.caption ? members.pop() : undefined;
   const blocks: (typeof members)[] = [];
-  const inline = (id: string) =>
-    !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
+  const isPhoto = (content: Record<string, unknown>) => {
+    if (content.msgtype !== 'm.image') return false;
+    const image = readImageAttachment(content);
+    return !!image && image !== 'file';
+  };
   for (const file of members) {
     const last = blocks.at(-1);
-    if (last?.[0]?.content.msgtype === 'm.image' && file.content.msgtype === 'm.image')
-      last.push(file);
+    if (last?.[0] && isPhoto(last[0].content) && isPhoto(file.content)) last.push(file);
     else blocks.push([file]);
   }
-  const drawFile = (file: (typeof members)[number]) => {
-    const { event, id, content, body } = file;
-    const shownInline = inline(id);
-    const filename =
-      (shownInline ? getPasteAttachmentFile(content)?.fileName : readFileName(content)) ?? '';
-    const source = readMediaSource(content);
-    const showName = shownInline || !visibleAttachmentFilename(content);
-    return (
+  const drawFile = ({ id, body, editWarning, shownInCaption }: (typeof members)[number]) =>
+    (!shownInCaption || editWarning) && (
       <div key={id} className={css.file}>
-        {!shownInline && body(true)}
-        {file.editWarning}
-        <Box alignItems="Center" gap="100">
-          {showName && filename && (
-            <Text as="span" size="T200" truncate title={revealDirectionControls(filename)}>
-              {revealDirectionControls(filename)}
-            </Text>
-          )}
-          {!shownInline && showName && source && (
-            <FileDownloadButton
-              {...source}
-              owner={getEventAttachmentOwner(event)}
-              filename={filename}
-              mimeType="application/octet-stream"
-            />
-          )}
-          <MessageCopyLinkItem
-            room={room}
-            eventId={id}
-            attachmentName={revealDirectionControls(filename)}
-          />
-        </Box>
+        {!shownInCaption && body(true)}
+        {editWarning}
       </div>
     );
-  };
   const captionBody = () => {
     if (!caption) return null;
     const { event, id, content, edit, body } = caption;

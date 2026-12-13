@@ -68,11 +68,9 @@ import { useSetting } from '../preferences/useSetting';
 import { getMemberAvatarMxc, getMemberDisplayName } from '../matrix/room';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
-import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { LongTextSource } from '../matrix/protocol/longText';
-import { getViaServers } from '../matrix/via-servers';
 import { canEditMessageEvent } from './edit/canEditMessageEvent';
 import { MessageEditor } from './edit/MessageEditor';
 import type { MessageEditDraft } from './edit/useMessageEditDraft';
@@ -98,6 +96,7 @@ import {
 import { AiRunDetailsTarget as aiRunDetailsTarget } from './MessageControls.css';
 import { isCopyTextMessageContent, resolveMessageCopyTexts } from './messageCopyText';
 import { MessageToolbarCopyButton } from './MessageToolbarCopyButton';
+import { MessageCopyLinkItem } from './MessageCopyLinkItem';
 import {
   MessageAllReactionItem,
   MessageQuickReactions,
@@ -338,51 +337,6 @@ export function MessageCopyTextItem({
         <Icon size="100" src={Icons.Terminal} />
       </IconButton>
     </Box>
-  );
-}
-
-/** "Copy Link": a matrix.to permalink of the message. */
-export function MessageCopyLinkItem({
-  room,
-  eventId,
-  onClose,
-  attachmentName,
-}: {
-  room: Room;
-  eventId: string;
-  onClose?: () => void;
-  /** Use the compact icon control next to an attachment's own controls. */
-  attachmentName?: string;
-}) {
-  const { t } = useTranslation();
-  const [failed, setFailed] = useState(false);
-  const handleCopy = async () => {
-    const copied = await copyToClipboard(
-      getMatrixToRoomEvent(room.roomId, eventId, getViaServers(room))
-    );
-    setFailed(!copied);
-    if (copied) onClose?.();
-  };
-  const label = failed
-    ? t('threadActions.failed')
-    : t('mindroomUi.messages.messageCopyActions.copyLink');
-  const icon = failed ? Icons.Warning : Icons.Link;
-  if (attachmentName !== undefined) {
-    return (
-      <IconButton
-        size="300"
-        radii="300"
-        variant={failed ? 'Critical' : 'SurfaceVariant'}
-        aria-label={`${label}: ${attachmentName}`}
-        title={label}
-        onClick={() => void handleCopy()}
-      >
-        <Icon size="100" src={icon} />
-      </IconButton>
-    );
-  }
-  return (
-    <MenuEntry label={label} icon={icon} critical={failed} onSelect={() => void handleCopy()} />
   );
 }
 
@@ -1351,7 +1305,7 @@ export function Message({
   };
   // A long press opens it where the finger rests, on touch screens whose browser fires no
   // contextmenu for one (iOS Safari). Touches inside the row's own pop-outs, which React passes
-  // up through their portals, are not the row's. Reaction chips handle their own holds. A long
+  // up through their portals, are not the row's. Reaction chips and photos handle their own holds. A long
   // press on text belongs to the platform, which selects the word and shows handles and Copy.
   // A tap shows the toolbar, whose More Options opens the menu too. Text selected before does
   // not hold a press off the text back; the menu clears it when it opens.
@@ -1362,7 +1316,7 @@ export function Message({
     (evt) =>
       !edit &&
       evt.currentTarget.contains(evt.target as Node) &&
-      !(evt.target as Element).closest('[data-reaction-chip]') &&
+      !(evt.target as Element).closest('[data-reaction-chip], [data-photo-preview]') &&
       !wantsBrowserMenu(evt.target, false),
     (target, x, y, element) =>
       !edit &&

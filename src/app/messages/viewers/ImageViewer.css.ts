@@ -21,6 +21,11 @@ export const ImageViewerHeader = style([
   },
 ]);
 
+// With an event link in the header, keep room for the active filename on narrow phones.
+export const DownloadText = style({
+  '@media': { '(max-width: 27rem)': { display: 'none' } },
+});
+
 // Pointer gestures pan the image here, so the browser must not scroll or zoom the page.
 export const ImageViewerContent = style([
   DefaultReset,

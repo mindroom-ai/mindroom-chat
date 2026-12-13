@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getMatrixToRoomEvent } from '../../matrix/matrix-to';
 import { ImageGallery } from './ImageGallery';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 
@@ -19,7 +20,7 @@ vi.mock('../../event-store/cache/attachmentRepository', () => ({
       downloads.calls.push({ source, resolve, reject });
     }),
 }));
-const client = vi.hoisted(() => ({}));
+const client = vi.hoisted(() => ({ getRoom: () => null }));
 const saveFile = vi.hoisted(() => vi.fn(async (_blob?: Blob, _name?: string) => true));
 const decodeHeicBlob = vi.hoisted(() => vi.fn());
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
@@ -143,6 +144,34 @@ describe('ImageGallery', () => {
 
     await finish(C.url);
     expect(shown()).toBe('blob:2');
+  });
+
+  it('copies the selected original event even when two images have the same filename', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      const edited = { ...B, body: A.body, owner: { ...B.owner!, revisionId: '$edit' } };
+      render(<Conversation slides={[A, edited]} origin={A} />);
+      const copy = () => fireEvent.click(screen.getByRole('button', { name: 'Copy Link: a.png' }));
+      copy();
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith(getMatrixToRoomEvent(ROOM, A.eventId))
+      );
+      press('ArrowRight');
+      copy();
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith(getMatrixToRoomEvent(ROOM, B.eventId))
+      );
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('offers no event link for an image without an event owner', () => {
+    render(<Conversation origin={{ ...A, eventId: '', owner: undefined }} />);
+    expect(screen.queryByRole('button', { name: /Copy Link/ })).toBeNull();
   });
 
   it('stops at the ends', () => {

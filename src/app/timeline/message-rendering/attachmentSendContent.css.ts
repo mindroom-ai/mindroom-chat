@@ -1,10 +1,11 @@
 import { style } from '@vanilla-extract/css';
+import { toRem } from 'folds';
 
-export const content = style({ display: 'grid', gap: 8, minInlineSize: 0 });
+export const content = style({ display: 'grid', gap: toRem(8), minInlineSize: 0 });
 export const gallery = style({
   display: 'grid',
-  gap: 6,
-  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))',
+  gap: toRem(6),
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
   inlineSize: 'min(100%, 28rem)',
   alignItems: 'start',
 });

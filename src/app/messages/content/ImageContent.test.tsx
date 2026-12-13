@@ -81,6 +81,8 @@ vi.mock('./style.css', () => ({
   AbsoluteContainer: 'AbsoluteContainer',
   Blur: 'Blur',
   RelativeBase: 'RelativeBase',
+  PhotoPreview: 'PhotoPreview',
+  PhotoActions: 'PhotoActions',
 }));
 
 vi.mock('focus-trap-react', () => ({

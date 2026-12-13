@@ -4,7 +4,7 @@ import { ReactElement, ReactNode, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { Box } from 'folds';
+import { Box, Text } from 'folds';
 import { ErrorBoundary } from 'react-error-boundary';
 import {
   MAudio,
@@ -20,6 +20,7 @@ import {
 } from './MsgTypeRenderers';
 import { RenderBody } from './RenderBody';
 import { FileDownloadButton } from './FileHeader';
+import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
 import { FileContent, ReadPdfFile, isTextPreviewableFile } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { ImageContent } from './ImageContent';
@@ -93,6 +94,8 @@ type RenderMessageContentProps = BodyOptions & {
   mediaAutoLoad?: boolean;
   /** Open small text attachment previews automatically in the timeline. */
   autoPreview?: boolean;
+  /** A member of a complete attachment send has no individual message menu. */
+  groupedAttachment?: boolean;
   /** Fold a text file's caption separately from its drawer in the timeline. */
   wrapFileCaption?: (caption: ReactNode) => ReactNode;
   /** Fold plain timeline text without clipping the previews it renders below the body. */
@@ -137,6 +140,7 @@ function CoreMessageContent({
   getContent,
   mediaAutoLoad,
   autoPreview,
+  groupedAttachment,
   wrapFileCaption,
   wrapTextBody,
   urlPreview,
@@ -285,14 +289,17 @@ function CoreMessageContent({
       content={content}
       outlined={outlineAttachment}
       renderFileContent={({ size, ...file }, renderRow) => {
-        const download = (
-          <FileDownloadButton
-            filename={file.body}
-            mimeType={file.mimeType}
-            url={file.url}
-            encInfo={file.encInfo}
-            owner={owner}
-          />
+        const actions = (
+          <>
+            <AttachmentCopyLinkButton owner={owner} name={file.body} />
+            <FileDownloadButton
+              filename={file.body}
+              mimeType={file.mimeType}
+              url={file.url}
+              encInfo={file.encInfo}
+              owner={owner}
+            />
+          </>
         );
         if (isTextPreviewableFile(file.body, file.mimeType)) {
           return (
@@ -304,7 +311,7 @@ function CoreMessageContent({
               autoPreview={auto}
               renderRow={renderRow}
             >
-              {download}
+              {actions}
             </InlineFilePreview>
           );
         }
@@ -326,7 +333,7 @@ function CoreMessageContent({
               />
             )}
           >
-            {download}
+            {actions}
           </FileContent>
         );
       }}
@@ -394,6 +401,25 @@ function CoreMessageContent({
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
+          renderActions={
+            groupedAttachment
+              ? (video) => (
+                  <Box alignItems="Center" gap="100">
+                    <Text size="T200" truncate title={revealDirectionControls(video.body)}>
+                      {revealDirectionControls(video.body)}
+                    </Text>
+                    <AttachmentCopyLinkButton owner={owner} name={video.body} />
+                    <FileDownloadButton
+                      filename={video.body}
+                      url={video.url}
+                      encInfo={video.encInfo}
+                      mimeType={video.mimeType}
+                      owner={owner}
+                    />
+                  </Box>
+                )
+              : undefined
+          }
           renderVideoContent={(video) => (
             <VideoContent
               {...video}
@@ -425,6 +451,7 @@ function CoreMessageContent({
           owner={owner}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
+          showAttachmentLink={groupedAttachment}
         />
       );
     case MsgType.File:

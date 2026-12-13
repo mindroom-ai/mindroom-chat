@@ -288,7 +288,13 @@ export function MImage({ content, renderAsFile, renderImageContent, outlined }: 
   const sourceKey = image === 'file' ? undefined : `${image.url}|${image.mimeType}`;
   if (image === 'file' || failedKey === sourceKey) return <>{renderAsFile()}</>;
   return (
-    <Box style={{ ...mediaBoxStyle(image.info), ...outlineStyle(outlined, toRem(12)) }}>
+    <Box
+      style={{
+        ...mediaBoxStyle(image.info),
+        overflow: 'visible',
+        ...outlineStyle(outlined, toRem(12)),
+      }}
+    >
       {renderImageContent({ ...image, onFallbackToFile: () => setFailedKey(sourceKey) })}
     </Box>
   );
@@ -306,11 +312,18 @@ type MVideoProps = {
   content: MessageContent;
   renderAsFile: () => ReactNode;
   renderVideoContent: (args: RenderVideoContentArgs) => ReactNode;
+  renderActions?: (args: RenderVideoContentArgs) => ReactNode;
   outlined?: boolean;
 };
 
 /** A video, or a file row for types the browser should not play from a blob. */
-export function MVideo({ content, outlined, renderAsFile, renderVideoContent }: MVideoProps) {
+export function MVideo({
+  content,
+  outlined,
+  renderAsFile,
+  renderVideoContent,
+  renderActions,
+}: MVideoProps) {
   const { t } = useTranslation();
   const source = readMediaSource(content);
   if (!source) return <BrokenContent />;
@@ -319,19 +332,17 @@ export function MVideo({ content, outlined, renderAsFile, renderVideoContent }: 
   if (getBlobSafeMimeType(mimeType) === FALLBACK_MIMETYPE) return <>{renderAsFile()}</>;
   const fileName =
     readFileName(content) ?? t('mindroomUi.message-search.searchResultPreview.video');
+  const video = { body: fileName, info, mimeType, ...source };
   return (
-    <Box
-      style={{ ...mediaBoxStyle(info), ...outlineStyle(outlined, toRem(12)) }}
-      title={revealDirectionControls(fileName)}
-    >
-      {renderVideoContent({
-        body: fileName,
-        info,
-        mimeType,
-        url: source.url,
-        encInfo: source.encInfo,
-      })}
-    </Box>
+    <>
+      <Box
+        style={{ ...mediaBoxStyle(info), ...outlineStyle(outlined, toRem(12)) }}
+        title={revealDirectionControls(fileName)}
+      >
+        {renderVideoContent(video)}
+      </Box>
+      {renderActions?.(video)}
+    </>
   );
 }
 
@@ -351,10 +362,17 @@ type MAudioProps = {
   renderAsFile: () => ReactNode;
   owner?: EventAttachmentOwner;
   outlined?: boolean;
+  showAttachmentLink?: boolean;
 };
 
 /** Voice messages and audio files share the voice player; unplayable types become a file row. */
-export function MAudio({ content, renderAsFile, owner, outlined }: MAudioProps) {
+export function MAudio({
+  content,
+  renderAsFile,
+  owner,
+  outlined,
+  showAttachmentLink,
+}: MAudioProps) {
   const { t } = useTranslation();
   const source = readMediaSource(content);
   if (!source) return <BrokenContent />;
@@ -362,6 +380,8 @@ export function MAudio({ content, renderAsFile, owner, outlined }: MAudioProps) 
   const mimeType = readMimeType(info);
   if (getBlobSafeMimeType(mimeType) === FALLBACK_MIMETYPE) return <>{renderAsFile()}</>;
   const voice = isVoiceMessageContent(content);
+  const filename =
+    readFileName(content) ?? t('mindroomUi.message-search.searchResultPreview.audio');
   const player = (
     <VoiceAudioContent
       mimeType={mimeType}
@@ -369,7 +389,8 @@ export function MAudio({ content, renderAsFile, owner, outlined }: MAudioProps) 
       info={info}
       encInfo={source.encInfo}
       owner={owner}
-      filename={readFileName(content) ?? t('mindroomUi.message-search.searchResultPreview.audio')}
+      filename={filename}
+      showAttachmentLink={showAttachmentLink}
       waveform={readWaveform(content)}
       isVoiceMessage={voice}
       label={

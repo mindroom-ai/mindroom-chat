@@ -8,6 +8,7 @@ import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import * as code from '../../rich-text/CustomHtml.css';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import type { PasteAttachmentMatch } from '../pasteAttachments';
+import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
 import { FileDownloadButton } from './FileHeader';
 import {
   InlineTextAttachmentLoading,
@@ -55,6 +56,15 @@ function PastePreview({
   const format = (count: number) => count.toLocaleString(locale);
   const label = (name: 'lineCount' | 'showAllLines', count: number) =>
     t(`mindroomUi.messages.pasteInline.${name}`, { count, formattedCount: format(count) });
+  const download = (
+    <FileDownloadButton
+      filename={fileName}
+      url={url}
+      mimeType={mimeType}
+      encInfo={encInfo}
+      owner={owner}
+    />
+  );
   const frame = (actions: ReactNode, body?: ReactNode, lineCount?: number) => (
     <div
       className={classNames(file.FileCard, code.MarginSpaced, css.Preview)}
@@ -75,19 +85,12 @@ function PastePreview({
         </div>
         <div className={code.CodeBlockActions} data-code-block-actions="">
           {actions}
+          <AttachmentCopyLinkButton owner={owner} name={fileName} />
+          {download}
         </div>
       </div>
       {body}
     </div>
-  );
-  const download = (
-    <FileDownloadButton
-      filename={fileName}
-      url={url}
-      mimeType={mimeType}
-      encInfo={encInfo}
-      owner={owner}
-    />
   );
   if (text !== undefined && canPreview) {
     return (
@@ -104,14 +107,7 @@ function PastePreview({
             : label('showAllLines', lineCount)
         }
         renderLayout={({ copyAction, sourceBody, lineCount }) =>
-          frame(
-            <>
-              {copyAction}
-              {download}
-            </>,
-            sourceBody,
-            lineCount
-          )
+          frame(copyAction, sourceBody, lineCount)
         }
       />
     );
@@ -119,7 +115,7 @@ function PastePreview({
   return (
     <>
       {frame(
-        download,
+        undefined,
         request ? (
           <InlineTextAttachmentLoading />
         ) : media.canOpen ? (

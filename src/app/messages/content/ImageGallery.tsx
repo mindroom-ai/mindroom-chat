@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { revokeBlobUrl } from '../../lib/hooks/useBlobUrlCleanup';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { AttachmentCopyLinkButton, hasAttachmentLink } from '../MessageCopyLinkItem';
 import { ImageOverlay } from './ImageOverlay';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
@@ -104,6 +105,11 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
       src={shown?.src}
       downloadBlob={shown?.downloadBlob}
       alt={current.body}
+      headerActions={
+        hasAttachmentLink(current.owner) && (
+          <AttachmentCopyLinkButton owner={current.owner} name={current.body} />
+        )
+      }
       requestClose={requestClose}
       onRetry={shown?.failed ? retry : undefined}
       onImageError={failDecode}

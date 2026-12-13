@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { seedSettings } from '../helpers/designChoices';
 import {
   createPrivateRoom,
   createThreadFixture,
@@ -21,11 +22,17 @@ type RoomEvent = { event_id: string; type: string; content: Record<string, unkno
 const password = 'attachment-send-test-password';
 const run = Date.now().toString(36);
 const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAMAAADipIp7AAAAA1BMVEU8gs1ma2XqAAAAIklEQVR42u3BAQEAAACCIP+vbkhAAQAAAAAAAAAAAAAA7wYwYAAB7wCmQgAAAABJRU5ErkJggg==',
   'base64'
 );
 const textFile = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('Notes') });
 const imageFile = (name: string) => ({ name, mimeType: 'image/png', buffer: png });
+const zipFile = (name: string) => ({
+  name,
+  mimeType: 'application/zip',
+  // End of central directory: a valid empty ZIP.
+  buffer: Buffer.concat([Buffer.from('504b0506', 'hex'), Buffer.alloc(18)]),
+});
 const editorOf = (footer: Locator) => footer.locator('[data-editable-name="RoomInput"]');
 const footerOf = (page: Page, surface: 'room' | 'thread') =>
   page.locator(`[data-footer-of="${surface}"]`);
@@ -177,25 +184,33 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
   await sendFiles(
     page,
     footerOf(page, 'room'),
-    [imageFile('route-map.png'), textFile('crossing.txt')],
+    [imageFile('route-map.png'), zipFile('crossing.zip')],
     caption
   );
   const root = await eventByBody(world, 'route-map.png');
-  const file = await eventByBody(world, 'crossing.txt');
+  const file = await eventByBody(world, 'crossing.zip');
   const captionEvent = await eventByBody(world, caption);
   const thread = footerOf(page, 'thread');
   await expect(editorOf(thread)).toBeVisible({ timeout: 30_000 });
   const row = rowOf(page, root.event_id);
   await expect(row.getByText(caption, { exact: true })).toBeVisible();
-  await expect(row.getByRole('img', { name: 'route-map.png' })).toBeVisible();
-  await expect(row.getByRole('button', { name: /Copy link: /i })).toHaveCount(2);
-  expect(
-    await row
-      .getByRole('button', { name: /Copy link: /i })
-      .evaluateAll((buttons) =>
-        buttons.map((button) => button.getAttribute('aria-label')?.split(': ')[1])
-      )
-  ).toEqual(['route-map.png', 'crossing.txt']);
+  const photo = row.getByRole('img', { name: 'route-map.png', exact: true });
+  await expect(photo).toBeVisible();
+  await expect(row.getByText('route-map.png', { exact: true })).toHaveCount(0);
+  const actions = row.locator('[data-file-actions]');
+  await expect(copyFileLink(actions, 'crossing.zip')).toBeVisible();
+  await expect(actions.getByRole('button', { name: 'Download crossing.zip' })).toBeVisible();
+  await expect(copyFileLink(row, 'crossing.zip')).toHaveCount(1);
+  await expect(copyFileLink(row, 'route-map.png')).toBeHidden();
+  await photo.hover();
+  await expect(copyFileLink(row, 'route-map.png')).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(copyFileLink(row, 'route-map.png')).toBeHidden();
+  await photo.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(photo).toBeFocused();
+  await expect(copyFileLink(row, 'route-map.png')).toBeVisible();
   const card = cardOf(page, root.event_id);
   await closeThread(page);
   await expect(card).toContainText(caption);
@@ -222,13 +237,13 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
   await answerRow.getByRole('button', { name: 'Reply', exact: true }).click();
   await send(thread, 'Thanks for checking the crossing');
   const quote = await eventByBody(world, 'Thanks for checking the crossing');
-  await expect(copyFileLink(row, 'crossing.txt')).toBeVisible();
+  await expect(copyFileLink(row, 'crossing.zip')).toBeVisible();
   await findParts(page, captionEvent, file);
   await closeThread(page);
   await seedRoomOverviewState({ page, ...world, viewMode: 'classic' });
   const chip = rowOf(page, quote.event_id).locator(`[data-thread-root-id="${root.event_id}"]`);
   await expect(chip).toHaveText('3 replies');
-  await expect(copyFileLink(row, 'crossing.txt')).toBeVisible();
+  await expect(copyFileLink(row, 'crossing.zip')).toBeVisible();
   await findParts(page, captionEvent, file);
 });
 
@@ -252,13 +267,24 @@ test('media-only sends are one reply in an existing thread, with the member deep
   await expect(rowOf(page, second.event_id).getByRole('img', { name: 'south.png' })).toBeVisible({
     timeout: 30_000,
   });
-  const ordinary = await openDelete(page, rowOf(page, second.event_id), 'Delete Message');
+  const standalone = rowOf(page, second.event_id);
+  await expect(standalone.getByText('south.png', { exact: true })).toHaveCount(0);
+  await standalone.getByRole('img', { name: 'south.png' }).click();
+  const viewer = page.getByRole('dialog', { name: 'south.png' });
+  await expect(copyFileLink(viewer, 'south.png')).toBeVisible();
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click();
+  const ordinary = await openDelete(page, standalone, 'Delete Message');
   await expect(ordinary).toContainText('Are you sure that you want to delete this message?');
 });
 
 test('a grouped photo root in Threads pages through both images and counts only real replies', async ({
+  browserName,
+  context,
   page,
 }) => {
+  await context.grantPermissions(
+    browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read']
+  );
   const world = await setup(page, 'gallery', 'threaded');
   await sendFiles(page, footerOf(page, 'room'), [imageFile('east.png'), imageFile('west.png')]);
   const root = await eventByBody(world, 'east.png');
@@ -270,9 +296,13 @@ test('a grouped photo root in Threads pages through both images and counts only 
   await row.getByRole('img', { name: 'east.png', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Next image', exact: true }).click();
   const next = page.getByRole('dialog', { name: 'west.png', exact: true });
+  const member = await eventByBody(world, 'west.png');
+  await copyFileLink(next, 'west.png').click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain(member.event_id);
   await next.getByRole('button', { name: 'Close', exact: true }).click();
 
-  const member = await eventByBody(world, 'west.png');
   const reaction = await sendReaction(
     HOMESERVER,
     world.accessToken,
@@ -306,6 +336,54 @@ test('a grouped photo root in Threads pages through both images and counts only 
     { accessToken: world.accessToken }
   );
   expect(remaining.content.body).toBe('west.png');
+});
+
+test.describe('on a narrow touchscreen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
+
+  test('photos stay side by side and a hold reveals only that photo’s actions', async ({
+    context,
+    page,
+  }) => {
+    await seedSettings(page, { mediaAutoLoad: false });
+    const world = await setup(page, 'touch', 'classic');
+    await sendFiles(page, footerOf(page, 'room'), [imageFile('buoy.png'), imageFile('pier.png')]);
+    const first = await eventByBody(world, 'buoy.png');
+    const row = rowOf(page, first.event_id);
+    const buttons = row.getByRole('button', { name: 'View', exact: true });
+    await expect(buttons).toHaveCount(2);
+    await expect(copyFileLink(row, 'buoy.png')).toBeVisible();
+    const saved = page.waitForEvent('download');
+    await row.getByRole('button', { name: 'Download buoy.png', exact: true }).tap();
+    expect((await saved).suggestedFilename()).toBe('buoy.png');
+    await buttons.first().tap();
+    await expect(buttons).toHaveCount(1);
+    await buttons.first().tap();
+
+    const buoy = row.getByRole('img', { name: 'buoy.png', exact: true });
+    const pier = row.getByRole('img', { name: 'pier.png', exact: true });
+    await expect(buoy).toBeVisible();
+    await expect(pier).toBeVisible();
+    await expect(copyFileLink(row, 'pier.png')).toBeHidden();
+    await pier.scrollIntoViewIfNeeded();
+    const a = (await buoy.boundingBox())!;
+    const b = (await pier.boundingBox())!;
+    expect(Math.abs(a.y - b.y)).toBeLessThan(1);
+    expect(b.x).toBeGreaterThanOrEqual(a.x + a.width);
+
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }],
+    });
+    await expect(copyFileLink(row, 'pier.png')).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toHaveCount(0);
+    await expect(copyFileLink(row, 'buoy.png')).toBeHidden();
+    await buoy.tap();
+    await expect(page.getByRole('dialog', { name: 'buoy.png', exact: true })).toBeVisible();
+  });
 });
 
 test('a recipient can open an unread grouped Threads root with zero real replies', async ({
@@ -492,7 +570,7 @@ test('the grouped row copies the full long caption from its toolbar and menu', a
   await expect.poll(clipboard).toBe(caption);
 });
 
-test('two inline pastes keep a visible filename beside each event link', async ({
+test('two inline pastes keep their own event links beside Download', async ({
   context,
   page,
   browserName,
@@ -527,12 +605,13 @@ test('two inline pastes keep a visible filename beside each event link', async (
   await expect(row.locator('[data-paste-preview]')).toHaveCount(2);
   for (const file of files) {
     const filename = String(file.content.body);
-    const label = row.getByText(filename, { exact: true });
-    await expect(label).toBeVisible();
-    await expect(
-      row.getByRole('button', { name: `Download ${filename}`, exact: true })
-    ).toHaveCount(1);
-    await copyFileLink(label.locator('..'), filename).click();
+    const label = { name: `Download ${filename}`, exact: true };
+    await expect(row.getByRole('button', label)).toHaveCount(1);
+    const preview = row.locator('[data-paste-preview]').filter({
+      has: page.getByRole('button', label),
+    });
+    await copyFileLink(preview, filename).click();
+    await expect(copyFileLink(row, filename)).toHaveCount(1);
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toContain(file.event_id);

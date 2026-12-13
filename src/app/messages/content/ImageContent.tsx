@@ -14,6 +14,9 @@ import { canUseServerThumbnail, loadServerScaledPicture } from './serverThumbnai
 import { revealDirectionControls } from '../../ui/directional';
 import { getBlobSafeMimeType, FALLBACK_MIMETYPE, isHeicMimeType } from '../../lib/mimeTypes';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
+import { useLongPress } from '../../lib/hooks/useLongPress';
+import { AttachmentCopyLinkButton, hasAttachmentLink } from '../MessageCopyLinkItem';
+import { FileDownloadButton } from './FileHeader';
 import { ImageGallery } from './ImageGallery';
 import * as css from './style.css';
 
@@ -177,6 +180,20 @@ export const ImageContent = as<'div', ImageContentProps>(
     const closeViewer = useCallback(() => setViewerOpen(false), []);
 
     const src = srcState.status === AsyncStatus.Success ? srcState.data : undefined;
+    const ready = !!src && loaded && !failed && spoilerRevealed;
+    const unavailable =
+      (!autoPlay && srcState.status === AsyncStatus.Idle) ||
+      (!!src && !spoilerRevealed) ||
+      failed ||
+      srcState.status === AsyncStatus.Error;
+    const shortcuts = hasAttachmentLink(owner);
+    const longPress = useLongPress(
+      (_x, _y, element) => element.focus({ preventScroll: true }),
+      (evt) =>
+        evt.target instanceof Element &&
+        evt.currentTarget.contains(evt.target) &&
+        !!evt.target.closest('[data-photo-preview]')
+    );
     const blurHash = getInfoBlurHash(info);
     const aspectRatio = info?.w && info?.h ? `${info.w} / ${info.h}` : undefined;
     // The name shows its direction controls, so `scan<U+202E>gpj.exe` cannot pass for a JPEG; the
@@ -195,9 +212,11 @@ export const ImageContent = as<'div', ImageContentProps>(
         className={classNames(css.RelativeBase, className)}
         style={{ aspectRatio }}
         {...props}
+        {...(shortcuts && longPress)}
+        tabIndex={shortcuts ? -1 : undefined}
         ref={ref}
       >
-        {blurHash && !loaded && <BlurHash hash={blurHash} />}
+        {blurHash && !loaded && <BlurHash hash={blurHash} className={css.PhotoPreview} />}
         {viewerOpen && (
           // The viewer loads and saves the original, never the timeline's thumbnail.
           <ImageGallery
@@ -214,7 +233,29 @@ export const ImageContent = as<'div', ImageContentProps>(
           />
         )}
         {src && (
-          <Box className={classNames(css.AbsoluteContainer, !spoilerRevealed && css.Blur)}>
+          <Box
+            className={classNames(
+              css.AbsoluteContainer,
+              css.PhotoPreview,
+              !spoilerRevealed && css.Blur
+            )}
+            data-photo-preview={ready && shortcuts ? '' : undefined}
+            onContextMenu={
+              ready && shortcuts
+                ? (evt) => {
+                    // Touch holds belong to the photo, but a desktop right-click still opens the message menu.
+                    if (
+                      ('pointerType' in evt.nativeEvent &&
+                        evt.nativeEvent.pointerType === 'touch') ||
+                      globalThis.matchMedia?.('(hover: none)').matches
+                    ) {
+                      evt.preventDefault();
+                      evt.stopPropagation();
+                    }
+                  }
+                : undefined
+            }
+          >
             {renderImage({
               src,
               ...caption,
@@ -266,6 +307,22 @@ export const ImageContent = as<'div', ImageContentProps>(
               <Text size="B300">{t('sharedUi.imageContent.retry')}</Text>
             </Button>
           </CenteredLayer>
+        )}
+        {shortcuts && (ready || unavailable) && !viewerOpen && (
+          <Box
+            className={css.PhotoActions}
+            gap="100"
+            data-unavailable={unavailable ? '' : undefined}
+          >
+            <AttachmentCopyLinkButton owner={owner} name={body} />
+            <FileDownloadButton
+              filename={body}
+              url={url}
+              mimeType={mimeType ?? FALLBACK_MIMETYPE}
+              encInfo={encInfo}
+              owner={owner}
+            />
+          </Box>
         )}
       </Box>
     );

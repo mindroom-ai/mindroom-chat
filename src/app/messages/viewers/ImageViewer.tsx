@@ -6,6 +6,7 @@ import {
   useState,
   type PointerEvent,
   type RefObject,
+  type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -76,6 +77,7 @@ type ImageViewerProps = {
   /** Original attachment bytes to save when `src` is a converted display copy (e.g. HEIC). */
   downloadBlob?: Blob;
   allowDownload?: boolean;
+  headerActions?: ReactNode;
   maxZoom?: number;
   requestClose: () => void;
   /** Set when the picture failed to load: the image area offers Retry in its place. */
@@ -183,6 +185,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       src,
       downloadBlob,
       allowDownload = true,
+      headerActions,
       maxZoom,
       onRetry,
       onImageError,
@@ -403,9 +406,11 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             >
               <Icon src={Icons.Plus} size="50" />
             </IconButton>
+            {headerActions}
             {allowDownload && (
               <Button
                 type="button"
+                aria-label={headerActions ? t(DOWNLOAD_LABEL_KEY[downloadState]) : undefined}
                 before={downloadIcon}
                 disabled={saving || (!src && !downloadBlob)}
                 onClick={() => void download()}
@@ -414,7 +419,11 @@ export const ImageViewer = as<'div', ImageViewerProps>(
                 radii="300"
                 size="300"
               >
-                <Text as="span" size="B300">
+                <Text
+                  as="span"
+                  size="B300"
+                  className={headerActions ? css.DownloadText : undefined}
+                >
                   {t(DOWNLOAD_LABEL_KEY[downloadState])}
                 </Text>
               </Button>
