@@ -189,10 +189,7 @@ export const resolveThreadPresentationSnapshot = ({
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
-  const isSendPart = (event: MatrixEvent) => {
-    const id = event.getId() ?? '';
-    return rootMemberIds?.has(id) || originalTextByFile?.has(id);
-  };
+  const isSendPart = (id = '') => rootMemberIds?.has(id) || originalTextByFile?.has(id);
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
@@ -217,22 +214,23 @@ export const resolveThreadPresentationSnapshot = ({
           ? getThreadPreviewRevisionTs(event) > bundleLatest.ts
           : getThreadReplyActivityTs(event, finishOf(event)) > bundleLatest.ts)
     );
-  const bundledReplyFolded =
-    !!bundle.reply &&
-    (isSendPart(bundle.reply) ||
-      knownReplies.some(
-        (event) => !!event && event.getId() === bundle.reply?.getId() && isFolded(event)
-      ));
-  const visibleBundledReply = outgrown || bundledReplyFolded ? undefined : bundle.reply;
+  const bundledReplyId = bundle.reply?.getId() ?? '';
+  const currentBundledReply =
+    bundle.reply &&
+    !outgrown &&
+    !rootMemberIds?.has(bundledReplyId) &&
+    !knownReplies.some((event) => event?.getId() === bundledReplyId && isFolded(event))
+      ? bundle.reply
+      : undefined;
+  const bundledFileFolded = originalTextByFile?.has(bundledReplyId);
   let loaded: { event: MatrixEvent; preview: ThreadPreview; activityTs: number } | undefined;
   // Text owners can also come from a loaded older segment or a retained Classic page.
-  const owners = originalTextByFile?.size
-    ? new Map(Array.from(originalTextByFile.values(), (event) => [event.getId(), event]))
-    : undefined;
-  const previewEvents = owners ? [...owners.values(), ...replyEvents] : replyEvents;
+  const previewEvents = originalTextByFile?.size
+    ? [...new Set(originalTextByFile.values()), ...replyEvents]
+    : replyEvents;
   for (let i = previewEvents.length - 1; i >= 0; i -= 1) {
     const candidate = previewEvents[i]!;
-    if (candidate.getId() === threadRootId || isSendPart(candidate)) continue;
+    if (candidate.getId() === threadRootId || isSendPart(candidate.getId())) continue;
     const finish = finishOf(candidate);
     const ts = getThreadReplyActivityTs(candidate, finish);
     if (ts <= (loaded?.activityTs ?? -Infinity)) continue;
@@ -247,7 +245,8 @@ export const resolveThreadPresentationSnapshot = ({
   // Use it for presentation without treating one event as the full reply count. Like the server's
   // bundled reply, it replaces a cached copy of the reply older than its newest revision.
   const bundledReply =
-    visibleBundledReply ?? (summaryReply && !isSendPart(summaryReply) ? summaryReply : undefined);
+    (bundledFileFolded ? undefined : currentBundledReply) ??
+    (summaryReply && !isSendPart(summaryReply.getId()) ? summaryReply : undefined);
   const bundledFinish = bundledReply && finishOf(bundledReply);
   const bundledActivityTs = bundledReply && getThreadReplyActivityTs(bundledReply, bundledFinish);
   const bundledRevisionTs = bundledReply
@@ -299,29 +298,30 @@ export const resolveThreadPresentationSnapshot = ({
           shownEdit(bundledReply, bundledFinish)
         )
       : undefined;
-  const candidate =
-    bundledReplyPreview && bundledReply
-      ? { event: bundledReply, preview: bundledReplyPreview, activityTs: bundledActivityTs ?? 0 }
-      : loaded;
   const candidateRevisionTs = bundledReplyPreview ? bundledRevisionTs : loadedRevisionTs;
-  // Rank a related owner by activity, not revision, regardless of which page supplied it.
-  // A complete SDK history supersedes the cache, including after a reply was deleted.
+  const retainedOwner = loaded && !replyEvents.includes(loaded.event) ? loaded : undefined;
+  // A folded file can still date the cache until the SDK has the complete history.
   const preferCachedReply =
     cachedFallback?.previewText &&
-    (candidate && fallbackLatestReplyTs !== undefined && owners?.has(candidate.event.getId())
-      ? fallbackLatestReplyTs > candidate.activityTs && !hasLoadedEveryThreadReply(thread)
-      : visibleBundledReply &&
+    (retainedOwner && !bundledReplyPreview && fallbackLatestReplyTs !== undefined
+      ? fallbackLatestReplyTs > retainedOwner.activityTs
+      : currentBundledReply &&
         cachedReplyTs !== undefined &&
-        (candidateRevisionTs === undefined || cachedReplyTs > candidateRevisionTs));
-  const latest = preferCachedReply ? undefined : candidate;
+        (candidateRevisionTs === undefined || cachedReplyTs > candidateRevisionTs) &&
+        (!bundledFileFolded ||
+          (isVisibleThreadReplyEvent(currentBundledReply, room) &&
+            !hasLoadedEveryThreadReply(thread))));
+  const latest = preferCachedReply ? undefined : (bundledReplyPreview ?? loaded?.preview);
+  const latestEvent = bundledReplyPreview ? bundledReply : loaded?.event;
   // A cached preview keeps its own sender: a newer reply not shown yet (one still encrypted) did
   // not write it (P2-e2ee-F005).
   const lastEvent =
-    latest?.event ??
+    (preferCachedReply ? undefined : latestEvent) ??
     (cachedFallback?.previewText
       ? undefined
       : replyEvents.findLast(
-          (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isSendPart(event)
+          (event) =>
+            !!getThreadParticipantSenderId(event) && !isFolded(event) && !isSendPart(event.getId())
         ));
   const lastSenderId =
     getThreadParticipantSenderId(lastEvent) ??
@@ -353,8 +353,8 @@ export const resolveThreadPresentationSnapshot = ({
     preferredPreviewText: preferredRootPreviewText,
     bundledPreviews: bundle,
   });
-  const latestReplyPreviewText = latest?.preview.text ?? cachedFallback?.previewText;
-  const latestReplyPreviewLocalization = latest?.preview.localization;
+  const latestReplyPreviewText = latest?.text ?? cachedFallback?.previewText;
+  const latestReplyPreviewLocalization = latest?.localization;
 
   return {
     ...primary,

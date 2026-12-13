@@ -384,7 +384,7 @@ describe('fresh-device bundled thread presentation', () => {
   });
 });
 
-describe('dated cached previews with a bundled related file', () => {
+describe('dated cached previews with related files', () => {
   const support = Thread.hasServerSideSupport;
   afterEach(() => {
     Thread.hasServerSideSupport = support;
@@ -430,16 +430,24 @@ describe('dated cached previews with a bundled related file', () => {
     const thread = room.getThread(rootId)!;
     await thread.initialize();
     expect(thread.events.map((event) => event.getId())).toEqual(['$description', '$file']);
-    const record = (useRelated = true) => {
-      const options = {
+    const ingest = (raw: IEvent) =>
+      room.addLiveEvents([mx.getEventMapper()({ ...raw, room_id: roomId })], { addToState: false });
+    const redactNewer = () =>
+      ingest({
+        ...reply('$redaction', '', 4000),
+        sender: newer.sender,
+        type: 'm.room.redaction',
+        redacts: newer.event_id,
+        content: { redacts: newer.event_id },
+      });
+    const record = (useRelated = true, cached = cache) =>
+      buildThreadRecord({
         room,
         threadRootId: rootId,
-        ...cache,
+        ...cached,
         relatedAttachments: useRelated ? { keys: [key] } : undefined,
-      };
-      return buildThreadRecord(options);
-    };
-    return { room, mx, thread, newer, record };
+      });
+    return { room, mx, thread, newer, cache, ingest, redactNewer, record };
   };
 
   it.each([false, true])(
@@ -456,19 +464,51 @@ describe('dated cached previews with a bundled related file', () => {
     }
   );
 
+  it('uses the live second edit of a loaded owner instead of its first cached edit', async () => {
+    const { thread, cache, ingest, record } = await setup();
+    const edit = (body: string, ts: number) =>
+      ingest({
+        ...reply(`$edit-${ts}`, `* ${body}`, ts),
+        content: {
+          msgtype: 'm.text',
+          body: `* ${body}`,
+          'm.new_content': { msgtype: 'm.text', body },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$description' },
+        },
+      });
+    await edit('First edit', 3000);
+    await edit('Second edit', 4000);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+    expect(
+      record(true, {
+        ...cache,
+        fallbackLatestReplyPreviewText: 'First edit',
+        fallbackLastSenderId: author,
+      })
+    ).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'Second edit', latestReplyTs: 4000 },
+    });
+  });
+
+  it('ignores a deleted cached reply in partial history without a bundle', async () => {
+    const { room, thread, newer, ingest, redactNewer, record } = await setup();
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    await ingest(newer);
+    await redactNewer();
+
+    expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+    expect(record()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'Older description', latestReplyTs: 2000 },
+    });
+  });
+
   it('does not revive a stale cached reply after it is redacted from fully loaded history', async () => {
-    const { room, mx, thread, newer, record } = await setup();
-    const ingest = (raw: IEvent) =>
-      room.addLiveEvents([mx.getEventMapper()({ ...raw, room_id: roomId })], { addToState: false });
+    const { mx, thread, newer, ingest, redactNewer, record } = await setup();
     await ingest(newer);
     await mx.paginateEventTimeline(thread.liveTimeline, { backwards: true });
-    await ingest({
-      ...reply('$redaction', '', 4000),
-      sender: newer.sender,
-      type: 'm.room.redaction',
-      redacts: newer.event_id,
-      content: { redacts: newer.event_id },
-    });
+    await redactNewer();
     expect(hasLoadedEveryThreadReply(thread)).toBe(true);
     expect(record()).toMatchObject({
       foldedAttachmentReplies: 1,
