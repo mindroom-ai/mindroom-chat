@@ -292,37 +292,37 @@ export function ForwardMessageDialog({
           onClick={close}
         />
       </Header>
-      <div className={css.Fields}>
-        {preview !== undefined && (
-          <Text
-            size="T200"
-            priority="300"
-            aria-label={t('featureUi.forwardMessage.preview')}
-            className={css.Preview}
-            {...ownDirectionLine}
-          >
-            {revealDirectionControls(preview)}
-          </Text>
-        )}
-        {warning && (
-          <Text size="T200" role="status" className={css.Warning}>
-            {t(errorKeys[warning])}
-          </Text>
-        )}
-        <Input
-          ref={searchRef}
-          type="search"
-          className={chrome.InsetField}
-          size="400"
-          aria-label={t('featureUi.forwardMessage.search')}
-          placeholder={t('featureUi.forwardMessage.search')}
-          value={query}
-          disabled={sending}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
       <div className={css.Destinations}>
         <SheetScrollArea className={css.Scroll}>
+          <div className={css.Fields}>
+            {preview !== undefined && (
+              <Text
+                size="T200"
+                priority="300"
+                aria-label={t('featureUi.forwardMessage.preview')}
+                className={css.Preview}
+                {...ownDirectionLine}
+              >
+                {revealDirectionControls(preview)}
+              </Text>
+            )}
+            {warning && (
+              <Text size="T200" role="status" className={css.Warning}>
+                {t(errorKeys[warning])}
+              </Text>
+            )}
+            <Input
+              ref={searchRef}
+              type="search"
+              className={chrome.InsetField}
+              size="400"
+              aria-label={t('featureUi.forwardMessage.search')}
+              placeholder={t('featureUi.forwardMessage.search')}
+              value={query}
+              disabled={sending}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
           {filtered.length === 0 && <Text size="T200">{t('featureUi.forwardMessage.empty')}</Text>}
           {[false, true].map((dm) => {
             const group = filtered.filter((target) => target.dm === dm);

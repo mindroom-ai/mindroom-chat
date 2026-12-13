@@ -405,13 +405,18 @@ test('jumps back to an already selected source after scrolling away in the threa
 });
 
 test.describe('Forward on a short touch viewport', () => {
-  test.use({ viewport: { width: 667, height: 375 }, hasTouch: true });
+  test.use({ viewport: { width: 667, height: 320 }, hasTouch: true });
 
-  test('keeps Send in reach with a cross-room disclosure and a three-line preview', async ({
+  test('keeps cross-room and agent options reachable with a three-line preview', async ({
     page,
   }) => {
     const { viewer, peer, room } = await fixture(page, 'forward_short');
-    const target = await createRoom(HOMESERVER, viewer.accessToken, { name: 'Field notes' });
+    const agent = await registerDisposableUser(`mindroom_sf_${Date.now().toString(36)}`, PASSWORD);
+    const target = await createRoom(HOMESERVER, viewer.accessToken, {
+      name: 'Field notes',
+      invite: [agent.userId],
+    });
+    await joinRoom(HOMESERVER, agent.accessToken, target);
     const body = 'Morning survey\nAfternoon walk\nEvening report';
     const event = await sendRoomMessage(HOMESERVER, peer.accessToken, room, {
       msgtype: 'm.text',
@@ -428,6 +433,10 @@ test.describe('Forward on a short touch viewport', () => {
     const send = dialog.getByRole('button', { name: 'Send', exact: true });
     await expect(send).toBeInViewport({ ratio: 1 });
     const sourceLink = dialog.getByRole('switch', { name: 'Include source link' });
+    const consentLabel = 'Allow agents in this destination to respond';
+    const consent = dialog.getByRole('checkbox', { name: consentLabel });
+    await expect(consent).not.toBeChecked();
+    await expect(send).toBeDisabled();
     const disclosure = dialog.getByText(
       /shares the source room and message IDs.*even people who don't have access/
     );
@@ -435,6 +444,10 @@ test.describe('Forward on a short touch viewport', () => {
     await expect(disclosure).toBeInViewport({ ratio: 1 });
     await sourceLink.tap();
     await expect(sourceLink).toHaveAttribute('aria-checked', 'true');
+    await expect(send).toBeDisabled();
+    await dialog.getByText(consentLabel, { exact: true }).tap();
+    await expect(consent).toBeChecked();
+    await expect(send).toBeEnabled();
     await expect(disclosure).toBeInViewport({ ratio: 1 });
     await expect(send).toBeInViewport({ ratio: 1 });
     const received = page.waitForResponse(

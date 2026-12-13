@@ -1,7 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
-// Keep the options near Send without letting them crowd out the room picker on short screens.
+// Both sections can scroll, leaving the disclosure and Send reachable on short screens.
 export const Destinations = style({
   display: 'grid',
   flex: '1 1 0',
@@ -14,8 +14,6 @@ export const Fields = style({
   display: 'grid',
   gap: config.space.S200,
   paddingBlock: config.space.S300,
-  paddingInline: config.space.S400,
-  flexShrink: 0,
 });
 export const Preview = style({
   overflow: 'hidden',
