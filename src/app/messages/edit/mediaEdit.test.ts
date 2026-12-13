@@ -17,6 +17,7 @@ import {
 import { createRoomUploadItems } from '../../matrix/send/roomInputUploadPreparation';
 import type { TUploadItem } from '../../matrix/state/upload';
 import {
+  MediaEditError,
   applyCaptionToMediaContent,
   buildCaptionOnlyMediaContent,
   buildMediaEditEnvelope,
@@ -176,8 +177,8 @@ const setupUpload = (encrypted: boolean, type = 'application/pdf') => {
     file,
     prepared,
     uploadContent,
-    upload: (signal?: AbortSignal) =>
-      uploadReplacementMedia(client, room, file, { preserveSpoiler: true, signal }),
+    upload: (signal?: AbortSignal, uploadLimit?: number) =>
+      uploadReplacementMedia(client, room, file, { preserveSpoiler: true, signal, uploadLimit }),
   };
 };
 
@@ -187,6 +188,15 @@ describe('replacement upload', () => {
   it('does not prepare an upload if already aborted', async () => {
     const { upload, uploadContent } = setupUpload(false);
     await expect(upload(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(createRoomUploadItems).not.toHaveBeenCalled();
+    expect(uploadContent).not.toHaveBeenCalled();
+  });
+
+  it('rejects an oversized replacement before encryption or upload', async () => {
+    const { upload, uploadContent } = setupUpload(true);
+    const result = upload(undefined, 0);
+    await expect(result).rejects.toBeInstanceOf(MediaEditError);
+    await expect(result).rejects.toThrow('File exceeds the server upload limit (0.0 KB).');
     expect(createRoomUploadItems).not.toHaveBeenCalled();
     expect(uploadContent).not.toHaveBeenCalled();
   });

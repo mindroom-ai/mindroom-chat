@@ -51,11 +51,17 @@ export const canEditMessageEvent = (mx: MatrixClient, mEvent: MatrixEvent): bool
   ) {
     return false;
   }
-  const relation: unknown = mEvent.getOriginalContent()['m.relates_to'];
+  const relations: unknown[] = [
+    mEvent.getWireContent?.()?.['m.relates_to'],
+    mEvent.getOriginalContent()['m.relates_to'],
+  ];
   if (
-    relation !== undefined &&
-    (!isRecord(relation) ||
-      (relation.rel_type !== undefined && relation.rel_type !== RelationType.Thread))
+    relations.some(
+      (relation) =>
+        relation !== undefined &&
+        (!isRecord(relation) ||
+          (relation.rel_type !== undefined && relation.rel_type !== RelationType.Thread))
+    )
   ) {
     return false;
   }

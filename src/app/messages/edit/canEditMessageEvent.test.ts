@@ -86,6 +86,26 @@ describe('edit eligibility', () => {
     expect(canEditMessageEvent(client, message(content))).toBe(false);
   });
 
+  it('rejects a replacement relation that only exists in the encrypted wire content', async () => {
+    const event = message(
+      {
+        ciphertext: 'opaque',
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$root' },
+      },
+      me,
+      EventType.RoomMessageEncrypted
+    );
+    await event.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: { type: EventType.RoomMessage, content: media } }),
+    } as never);
+    expect(event.getOriginalContent()).toEqual(media);
+    expect(event.getWireContent()['m.relates_to']).toEqual({
+      rel_type: RelationType.Replace,
+      event_id: '$root',
+    });
+    expect(canEditMessageEvent(client, event)).toBe(false);
+  });
+
   it.each([[{ rel_type: null }], [null], [[]], ['m.thread']])(
     'rejects malformed relations (%j)',
     (relation) => {

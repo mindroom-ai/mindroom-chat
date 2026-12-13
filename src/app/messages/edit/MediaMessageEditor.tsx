@@ -1,6 +1,13 @@
 import { Box, Button, Text, color, config } from 'folds';
 import { MsgType } from 'matrix-js-sdk';
-import { useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
@@ -10,6 +17,7 @@ import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { isRecord } from '../../lib/isRecord';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { settingsAtom } from '../../preferences/settings';
@@ -76,6 +84,7 @@ export function MediaMessageEditor({
   onDone,
 }: EditSession & { content: EditableMediaContent; revision: EditableRevision }) {
   const client = useMatrixClient();
+  const uploadLimit = useMediaConfig()['m.upload.size'];
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
   const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
@@ -93,19 +102,25 @@ export function MediaMessageEditor({
   const submitInFlight = useRef(false);
   const mounted = useRef(false);
   const editScope = useContext(MediaEditScope);
-  const releaseRow = useRef<(() => void) | undefined>(undefined);
+  const rowEventId = mEvent.getId();
 
   const emoticons = useEditEmoticons(editor, room.roomId);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
-    Transforms.select(editor, Editor.end(editor, []));
-    ReactEditor.focus(editor);
     return () => {
       mounted.current = false;
-      releaseRow.current?.();
-      releaseRow.current = undefined;
     };
+  }, []);
+
+  useEffect(
+    () => (rowEventId ? editScope?.retainRow(rowEventId) : undefined),
+    [editScope, rowEventId]
+  );
+
+  useEffect(() => {
+    Transforms.select(editor, Editor.end(editor, []));
+    ReactEditor.focus(editor);
   }, [editor]);
 
   const save = async () => {
@@ -159,10 +174,7 @@ export function MediaMessageEditor({
 
       const beginActiveSave = () => {
         saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
-        if (!editorIsActive()) return false;
-        // Keep a rejected edit's draft so the user can scroll back to retry.
-        if (eventId) releaseRow.current ??= editScope?.retainRow(eventId);
-        return true;
+        return editorIsActive();
       };
       let newContent;
       if (stagedFile) {
@@ -171,6 +183,7 @@ export function MediaMessageEditor({
         const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
           preserveSpoiler: revisionContent[MEDIA_SPOILER_PROPERTY] === true,
           signal: saveHandle?.signal,
+          uploadLimit,
         });
         if (saveHandle ? saveHandle.signal.aborted : !mounted.current) return;
         const latestRevision = resolveEditableRevisionState(room, mEvent);

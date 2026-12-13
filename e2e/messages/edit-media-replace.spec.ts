@@ -230,7 +230,9 @@ test('a single sent image can gain a caption, become a file, and keep its latest
   await expect(row.getByRole('button', { name: 'Download notes.bin' })).toBeVisible();
 });
 
-test('submitted media edits survive scrolling and a switch to another editor', async ({ page }) => {
+test('media edits survive scrolling before and after Save and a switch to another editor', async ({
+  page,
+}) => {
   const user = await account();
   const roomId = await createRoom(HOMESERVER, user.accessToken, { name: 'Edit while scrolling' });
   const sendText = (body: string) =>
@@ -271,10 +273,18 @@ test('submitted media edits survive scrolling and a switch to another editor', a
     await page.mouse.wheel(0, -5000);
     await expect(neighbor).toHaveCount(0);
     await expect(row).not.toBeInViewport();
-    await expect(captionEditor(row)).toHaveAttribute('contenteditable', 'false');
   };
   const scrollBack = () =>
     scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+
+  // The neighbor would normally still be in overscan, so its absence proves the scroll
+  // moved beyond the editor's normal virtualization range.
+  await scrollAway();
+  await scrollBack();
+  await expect(captionEditor(row)).toBeInViewport();
+  await expect(captionEditor(row)).toHaveText('Saved while offscreen');
+  await expect(row.getByText('offscreen.bin', { exact: true })).toBeVisible();
+  expect(editCount).toBe(0);
 
   try {
     const upload = page.waitForRequest(
@@ -284,12 +294,17 @@ test('submitted media edits survive scrolling and a switch to another editor', a
     await row.getByRole('button', { name: 'Save', exact: true }).click();
     await upload;
     await scrollAway();
-    await scrollBack();
-    await neighbor.hover();
-    await neighbor.getByRole('button', { name: 'Edit Message', exact: true }).click();
-    const otherEditor = neighbor.locator('[data-editable-name="MessageEditor"]');
+    await expect(captionEditor(row)).toHaveAttribute('contenteditable', 'false');
+    const earlierRow = scroller
+      .locator('[data-message-id]')
+      .filter({ has: page.getByText(/^Earlier message \d+$/) })
+      .first();
+    await earlierRow.hover();
+    await earlierRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
+    const otherEditor = earlierRow.locator('[data-editable-name="MessageEditor"]');
     await expect(otherEditor).toBeFocused();
     await expect(captionEditor(row)).toHaveCount(0);
+    await expect(neighbor).toHaveCount(0);
 
     const saved = nextEventId(page, roomId, EventType.RoomMessage);
     release();
@@ -303,10 +318,11 @@ test('submitted media edits survive scrolling and a switch to another editor', a
       },
     });
     await expect(otherEditor).toBeVisible();
+    await earlierRow.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await scrollBack();
     await expect(renderedCaption(row)).toContainText('Saved while offscreen');
     await expect(row.getByRole('button', { name: 'Download offscreen.bin' })).toBeVisible();
     expect(editCount).toBe(1);
-    await neighbor.getByRole('button', { name: 'Cancel', exact: true }).click();
   } finally {
     release();
   }
@@ -333,6 +349,7 @@ test('submitted media edits survive scrolling and a switch to another editor', a
       await row.getByRole('button', { name: 'Save', exact: true }).click();
       await sent;
       await scrollAway();
+      await expect(captionEditor(row)).toHaveAttribute('contenteditable', 'false');
       resume();
       if (reject) await expect(row.getByRole('alert')).toBeAttached();
       else await expect(captionEditor(row)).toHaveCount(0);

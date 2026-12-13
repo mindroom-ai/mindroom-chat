@@ -10,6 +10,7 @@ export const mediaEditStrings = {
   captionTooLong: 'The caption is too long to save. Shorten it and try again.',
   targetUnavailable: 'This message is no longer available to edit.',
   invalidSource: 'The attachment has no valid media source.',
+  fileTooLarge: (limit: string) => `File exceeds the server upload limit (${limit}).`,
   preparationFailed: 'Could not prepare the replacement file. Try again.',
   encryptionFailed: 'Could not encrypt the replacement file. Try again.',
   invalidUpload: 'The replacement upload did not return a valid media source. Try again.',

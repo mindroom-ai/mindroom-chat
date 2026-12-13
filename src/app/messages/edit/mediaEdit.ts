@@ -6,6 +6,7 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
+import { bytesToSize } from '../../lib/common';
 import { isRecord } from '../../lib/isRecord';
 import { customHtmlEqualsPlainText } from '../../editor/output';
 import { keepThreadForkRef } from '../../event-store/threads/threadFork';
@@ -108,9 +109,21 @@ export const uploadReplacementMedia = async (
   client: MatrixClient,
   room: Room,
   file: File,
-  { preserveSpoiler, signal }: { preserveSpoiler: boolean; signal?: AbortSignal }
+  {
+    preserveSpoiler,
+    signal,
+    uploadLimit,
+  }: { preserveSpoiler: boolean; signal?: AbortSignal; uploadLimit?: number }
 ): Promise<IContent> => {
   signal?.throwIfAborted();
+  if (
+    typeof uploadLimit === 'number' &&
+    Number.isFinite(uploadLimit) &&
+    uploadLimit >= 0 &&
+    file.size > uploadLimit
+  ) {
+    throw new MediaEditError(mediaEditStrings.fileTooLarge(bytesToSize(uploadLimit)));
+  }
   const encrypted = room.hasEncryptionStateEvent();
   const isImage = isImageFile(file);
   const [item] = await createRoomUploadItems([file], room, () => ({
