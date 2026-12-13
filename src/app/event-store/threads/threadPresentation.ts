@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import {
   getThreadPreviewLocalization,
   localizeThreadPreview,
+  resolveThreadPreview,
   type ThreadPreviewLocalization,
 } from './threadMessagePreview';
 import {
@@ -86,6 +87,10 @@ type ResolveThreadRootPreviewTextOptions = {
   threadRootId: string;
 };
 
+// A failed decryption can supply a label, never a revision to retain.
+const decryptionPlaceholder = (event?: MatrixEvent) =>
+  event?.isDecryptionFailure?.() ? resolveThreadPreview(event.getContent()) : undefined;
+
 const resolveRootPreview = ({
   room,
   threadRootId,
@@ -112,7 +117,7 @@ const resolveRootPreview = ({
     fallbackPreviewText: source?.text,
   });
   return {
-    rootPreviewText,
+    rootPreviewText: rootPreviewText ?? decryptionPlaceholder(rootEvent)?.text,
     rootSource: rootPreviewText === source?.text ? source : undefined,
   };
 };
@@ -321,6 +326,7 @@ export const resolveThreadPresentationSnapshot = ({
     replyEvents.findLast(
       (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
     );
+  const display = reply ?? (lastEvent ? decryptionPlaceholder(lastEvent) : undefined);
   const lastSenderId =
     reply?.senderId ??
     (lastEvent ? getThreadParticipantSenderId(lastEvent) : undefined) ??
@@ -357,10 +363,10 @@ export const resolveThreadPresentationSnapshot = ({
       rootPreviewText: caption.text,
       rootPreviewLocalization: caption.localization,
     }),
-    latestReplyPreviewText: text,
+    latestReplyPreviewText: text ?? display?.text,
     ...(reply && { replySource: reply }),
     latestReplyTs: reply ? revisionTs : fallback ? fallbackLatestReplyTs : undefined,
-    ...(reply?.localization && { latestReplyPreviewLocalization: reply.localization }),
+    ...(display?.localization && { latestReplyPreviewLocalization: display.localization }),
     lastSenderId,
     lastSenderDisplayName,
     messageCount:
