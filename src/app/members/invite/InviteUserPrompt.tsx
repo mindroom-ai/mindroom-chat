@@ -647,7 +647,8 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
         css.ViewportCenter
       )}
       fillFrame={phone}
-      focus={{ initialFocus: false }}
+      // The members drawer's trap can take focus back before this trap activates.
+      focus={{ initialFocus: () => inputRef.current ?? false }}
     >
       <Dialog variant="Surface" className={classNames(css.Dialog, phone && modalCss.PhoneModal)}>
         <Header size="500" className={dialogCss.SheetTitleBar}>
