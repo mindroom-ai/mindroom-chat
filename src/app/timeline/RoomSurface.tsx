@@ -636,6 +636,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     room,
     records: overviewRecords,
     rootIndex: compactCards ? threadIndex.compactThreadRootData.indexMap : undefined,
+    projected: compactCards ? threadIndex.compactSignals : undefined,
     pinnedEventIds: threadIndex.pinnedEventIds,
     enabled:
       canToggle &&

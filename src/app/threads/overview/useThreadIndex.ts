@@ -85,6 +85,7 @@ import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './thread
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useThreadTimeNow } from './useThreadTimeNow';
 import { useRoomTriggers } from '../../triggers/useRoomTriggers';
+import type { RoomSignalProjection } from '../cross-room/useWaitingSignals';
 import { useRoomWorkflowOverlay } from '../cross-room/useRoomWorkflowOverlay';
 import {
   useRoomIgnoredThreads,
@@ -167,6 +168,8 @@ export type ThreadIndexSnapshot = {
 };
 
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
+  /** Frozen with the records so paused sections read the same visit’s detached events. */
+  compactSignals?: RoomSignalProjection;
   relatedAttachments?: RelatedAttachmentContext;
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: CompactThreadRootData;
@@ -210,6 +213,7 @@ export type ResolveThreadIndexSnapshotOptions = {
   compactViewRequested: boolean;
   visibleThreadRootIds: string[];
   compactThreadRootIds: string[];
+  canPageCheckpoint?: boolean;
   projectedEntries?: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   compactThreadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
   normalThreadRecordMap: Map<string, ThreadRecord>;
@@ -304,6 +308,7 @@ export const resolveThreadIndexSnapshot = ({
   compactViewRequested,
   visibleThreadRootIds,
   compactThreadRootIds,
+  canPageCheckpoint = false,
   compactThreadRootEventMap,
   projectedEntries,
   normalThreadRecordMap,
@@ -332,7 +337,9 @@ export const resolveThreadIndexSnapshot = ({
     threadSortControlSignature,
     now,
   };
-  const showCompactRoomView = compactViewRequested && compactThreadRootIds.length > 0;
+  // The first saved page can contain only ignored senders. Keep the end gesture available.
+  const showCompactRoomView =
+    compactViewRequested && (compactThreadRootIds.length > 0 || canPageCheckpoint);
   const threadRecordMap = showCompactRoomView ? compactThreadRecordMap : normalThreadRecordMap;
   const normalOverviewOrdering = threadId
     ? EMPTY_ORDERING
@@ -900,6 +907,7 @@ export const useThreadIndex = ({
   );
   const timeNow = useThreadTimeNow(time, timeActivity, paused);
 
+  const canPageCheckpoint = !paused && !eventId && checkpoint.hasMore;
   const snapshot = useMemo<ThreadIndexSnapshot>(() => {
     void trustVersion;
     return (
@@ -912,6 +920,7 @@ export const useThreadIndex = ({
         compactViewRequested,
         visibleThreadRootIds: visibleThreadRootData.ids,
         compactThreadRootIds: projected.ids,
+        canPageCheckpoint,
         projectedEntries: projected.signals?.entries,
         compactThreadRootEventMap,
         normalThreadRecordMap,
@@ -934,6 +943,7 @@ export const useThreadIndex = ({
     threadId,
     compactViewRequested,
     visibleThreadRootData.ids,
+    canPageCheckpoint,
     projected,
     compactThreadRootEventMap,
     normalThreadRecordMap,
@@ -949,6 +959,7 @@ export const useThreadIndex = ({
 
   const data: WarmThreadIndexEntry['result'] = warmPeek ?? {
     ...snapshot,
+    compactSignals: projected.signals,
     roomSurfaceEventEntries,
     visibleThreadRootData,
     compactThreadRootData,

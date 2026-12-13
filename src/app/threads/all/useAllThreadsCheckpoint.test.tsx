@@ -35,6 +35,9 @@ import { useAllThreadsController } from './useAllThreadsController';
 import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
 import { clearPendingThreadTag, setPendingThreadTag } from '../tags/threadTagPending';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
+import { useCompactThreadSections } from '../overview/useCompactThreadSections';
+import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
+import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { useRoomStaleThreads } from '../overview/useRoomStaleThreads';
 import { useThreadOverviewRefreshCounter } from '../overview/threadOverviewRefreshCounter';
 import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThreadSummaryState';
@@ -981,8 +984,7 @@ it.each(['with the same server summary', 'after restart from cache'] as const)(
   }
 );
 
-const saveQuestion = async () => {
-  const now = Date.now();
+const saveQuestion = async (now = Date.now()) => {
   const root = new MatrixEvent({
     event_id: '$root',
     room_id: ORCHARD,
@@ -3311,7 +3313,7 @@ const coldVisit = () => {
       () => useAllThreadsController(scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space }),
       { wrapper }
     );
-  const compact = (events: MatrixEvent[] = []) => {
+  const compact = (events: MatrixEvent[] = [], ignoredUsersSet = new Set<string>()) => {
     const options = {
       mx,
       room,
@@ -3322,7 +3324,7 @@ const coldVisit = () => {
       effectiveViewMode: 'compact',
       linkedTimelines: [],
       renderableEventEntries: events.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-      ignoredUsersSet: new Set(),
+      ignoredUsersSet,
       hideMembershipEvents: false,
       hideNickAvatarEvents: false,
       showHiddenEvents: false,
@@ -3469,6 +3471,24 @@ it('picks up another visit on a warm All return without sharing position with Sp
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(position);
 });
 
+it('keeps Compact pageable when every sender on the first saved page is ignored', async () => {
+  const ignored = '@ignored:example.org';
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    ...Array.from({ length: 512 }, (_, i) => ({
+      ...fact(`$row${i}`, `Row ${i}`),
+      senderId: ignored,
+      activity: 1000 + i,
+    })),
+    fact('$older', 'Older bench'),
+  ]);
+  const { result } = coldVisit().compact([], new Set([ignored]));
+  await waitFor(() => expect(result.current.standaloneRoots.hasMore).toBe(true));
+  expect(result.current.overviewThreadRootIds).toEqual([]);
+  expect(result.current.showCompactRoomView).toBe(true);
+  await act(() => result.current.standaloneRoots.loadMore());
+  expect(result.current.overviewThreadRootIds).toEqual(['$older']);
+});
+
 it('reads older scoped facts only on demand and never drops live roots', async () => {
   const rows = Array.from({ length: 620 }, (_, i) => ({
     ...fact(`$row${i}`, `Row ${i}`),
@@ -3526,6 +3546,34 @@ it('does not open a saved Compact catalogue on an unjoined room', async () => {
   const view = target.compact();
   expect(read).not.toHaveBeenCalled();
   expect(view.result.current.totalThreadCount).toBe(0);
+});
+
+it('folds old read Compact replies into Quiet but keeps a detached question in Needs you', async () => {
+  const { now } = await saveQuestion();
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$read', 'Read bench'), indexed: true, replyCount: 1 },
+  ]);
+  const { room, compact, wrapper } = coldVisit();
+  const { result } = compact();
+  await waitFor(() => expect(result.current.totalThreadCount).toBe(2));
+  expect(room.getThreads()).toEqual([]);
+  const index = result.current;
+  const sections = renderHook(
+    () =>
+      useCompactThreadSections({
+        room,
+        now: now + QUIET_AFTER_MS,
+        threadRootIds: index.compactOverviewOrdering.displayOrderedIds,
+        threadRecordMap: index.compactThreadRecordMap,
+        projected: index.compactSignals,
+        pinnedRootIds: [],
+      }),
+    { wrapper }
+  );
+  expect(sections.result.current?.sections).toEqual([
+    { id: 'needsYou', rootIds: ['$root'] },
+    { id: 'quiet', rootIds: ['$read'] },
+  ]);
 });
 
 it('lets an offscreen waiting signal keep a scheduled Compact card out of Later', async () => {
@@ -3720,32 +3768,40 @@ it('pages real standalone history alongside a duplicate Compact checkpoint page'
   expect(compact.result.current.threadRecordMap.has('$older')).toBe(true);
 });
 
-it('keeps checkpoint-only Compact cards out of stale cleanup and its scoped dialog recheck', async () => {
+it('excludes saved-only cards and listed roots with detached questions from stale cleanup', async () => {
+  const { root: waiting } = await saveQuestion(Date.now() - 31 * DAY_MS);
   const source = coldVisit();
+  listRoot(source.room, waiting, undefined, 4);
+  vi.mocked(source.room.fetchRoomThreads).mockResolvedValue(undefined);
   await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
     fact('$retained', 'Saved, not listed'),
   ]);
-  const compact = source.compact([new MatrixEvent({ ...root().event, sender: ME })]);
-  await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(2));
-  const { compactThreadRecordMap, compactThreadRootData, pinnedEventIds, snoozeNow } =
-    compact.result.current;
+  const ordinary = new MatrixEvent({ ...root().event, event_id: '$ordinary', sender: ME });
+  const compact = source.compact([ordinary, waiting]);
+  await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(3));
+  await waitFor(() => expect(compact.result.current.threadListReady).toBe(true));
+  const index = compact.result.current;
+  const records = index.compactThreadRecordMap;
+  expect(index.compactThreadRootData.indexMap.has('$root')).toBe(true);
+  expect(source.room.findEventById('$question')).toBeFalsy();
   const cleanup = renderHook(
     () =>
       useRoomStaleThreads({
         room: source.room,
-        records: compactThreadRecordMap,
-        rootIndex: compactThreadRootData.indexMap,
-        pinnedEventIds,
-        snoozeNow,
+        records,
+        rootIndex: index.compactThreadRootData.indexMap,
+        projected: index.compactSignals,
+        pinnedEventIds: index.pinnedEventIds,
+        snoozeNow: index.snoozeNow,
         enabled: true,
       }),
     { wrapper: source.wrapper }
   );
-  const live = new Set(['$root']);
+  const live = new Set(['$ordinary']);
   expect.soft(cleanup.result.current.eligibleIds).toEqual(live);
-  expect(
-    cleanup.result.current.classifyForDays(14, new Set(compactThreadRecordMap.keys())).eligibleIds
-  ).toEqual(live);
+  const scoped = cleanup.result.current.classifyForDays(14, new Set(records.keys()));
+  expect(scoped.eligibleIds).toEqual(live);
+  expect(scoped.skipped).toMatchObject([{ record: { threadRootId: '$root' }, reason: 'waiting' }]);
 });
 
 it('drops an omitted Compact checkpoint thread only when the server listing finishes', async () => {

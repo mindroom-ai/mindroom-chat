@@ -8,6 +8,7 @@ import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { Unread } from '../../matrix/types/room';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import type { RoomSignalProjection } from '../cross-room/useWaitingSignals';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import {
   buildCompactThreadSections,
@@ -47,6 +48,7 @@ export const useCompactThreadSections = ({
   now,
   threadRootIds,
   threadRecordMap,
+  projected,
   pinnedRootIds,
   sectionOrder,
   keepEmptyNeedsYou = true,
@@ -55,6 +57,7 @@ export const useCompactThreadSections = ({
   now: number | undefined;
   threadRootIds: string[];
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
+  projected?: RoomSignalProjection;
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
   keepEmptyNeedsYou?: boolean;
@@ -98,15 +101,16 @@ export const useCompactThreadSections = ({
   const result = useMemo(() => {
     if (warmPeek) return warmPeek;
     if (now === undefined || quietNow === undefined) return undefined;
-    // The client's shared signals cache, which Activity and the sidebar keep filled.
+    // Use the same projected evidence as the waiting filter, including offscreen questions.
     const reader = getThreadSignalsReader(room.client);
     const tagSnapshots = room.getLiveTimeline?.() ? getRoomThreadTagSnapshotMap(room) : undefined;
     return buildCompactThreadSections({
       threadRootIds,
       recordMap: threadRecordMap,
-      entryOf: (rootId) => entries.get(rootId),
+      entryOf: (rootId) => projected?.entries.get(rootId) ?? entries.get(rootId),
       resolvedTsOf: (rootId) => tagSnapshots?.get(rootId)?.resolvedTs,
-      signalsOf: (entry) => reader.read(room, entry, room.myUserId, quietNow),
+      signalsOf: (entry) =>
+        reader.read(room, entry, room.myUserId, quietNow, projected?.roots?.get(entry.key)),
       pinnedRootIds,
       now,
       quietNow,
@@ -120,6 +124,7 @@ export const useCompactThreadSections = ({
     keepEmptyNeedsYou,
     now,
     pinnedRootIds,
+    projected,
     quietNow,
     room,
     roomUnread,
