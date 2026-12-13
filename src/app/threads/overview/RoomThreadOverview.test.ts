@@ -76,7 +76,6 @@ vi.mock('@tabler/icons-react', async (importOriginal) => {
     IconInfoCircle: 'icon-info-circle',
     IconLayoutList: 'icon-layout-list',
     IconLayoutRows: 'icon-layout-rows',
-    IconMessages: 'icon-messages',
     IconZzz: 'icon-zzz',
   };
 });
