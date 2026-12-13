@@ -703,6 +703,8 @@
     },
     "imageContent": {
       "view": "表示",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_other": "他の写真をあと{{count}}枚表示",
       "spoiler": "スポイラー",
       "failedToLoadImage": "画像の読み込みに失敗しました!",
       "retry": "再試行"

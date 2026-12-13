@@ -1,5 +1,4 @@
-import type { ComponentProps } from 'react';
-import { Box, Text } from 'folds';
+import type { ComponentProps, ReactNode } from 'react';
 import { EventStatus, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { CompleteAttachmentSend } from '../../event-store/timeline/completeAttachmentSends';
 import {
@@ -8,22 +7,14 @@ import {
   getPendingEdits,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
-import { getPasteAttachmentFile } from '../../matrix/protocol/pasteAttachmentMarker';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
-import { FileDownloadButton } from '../../messages/content/FileHeader';
-import {
-  readFileName,
-  readMediaSource,
-  visibleAttachmentFilename,
-} from '../../messages/content/MsgTypeRenderers';
+import { readFileName } from '../../messages/content/MsgTypeRenderers';
 import { MessageEditor } from '../../messages/edit/MessageEditor';
 import type { MessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { FailedSendActions } from '../../messages/FailedSendActions';
-import { MessageCopyLinkItem } from '../../messages/Message';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
-import { revealDirectionControls } from '../../ui/directional';
+import { attachmentSendMemberTimelineSet } from '../attachmentSendRows';
 import { CollapsibleMessage } from '../CollapsibleMessage';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {
@@ -31,6 +22,7 @@ import {
   getCollapsibleMessageMode,
   shouldForceCollapsibleMessageOverflow,
 } from '../threadCollapsibleMessages';
+import { AttachmentSendFiles } from './AttachmentSendFiles';
 import type { TimelineMessageData } from './types';
 import * as css from './attachmentSendContent.css';
 
@@ -64,8 +56,7 @@ export const renderAttachmentSendContent = ({
   const members = group.members.map((event) => {
     const id = event.getId()!;
     const root = event.threadRootId;
-    const memberSet =
-      (root && root !== id ? room.getThread(root)?.timelineSet : undefined) ?? timelineSet;
+    const memberSet = attachmentSendMemberTimelineSet(room, event, timelineSet);
     const edit = getEditedEvent(id, event, memberSet);
     const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
     const sendState = getSendStateEvent(event, edit);
@@ -75,7 +66,8 @@ export const renderAttachmentSendContent = ({
       </div>
     );
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
-    const body = (hydrateLongText: boolean) => (
+    const edited = !!edit || !!event.replacingEvent();
+    const body = (hydrateLongText: boolean, albumMore?: number) => (
       <RenderMessageContent
         {...template}
         eventId={id}
@@ -85,60 +77,35 @@ export const renderAttachmentSendContent = ({
         ts={event.getTs()}
         threadId={root && root !== id ? root : template.threadId}
         getContent={(() => content) as <T>() => T}
-        edited={!!edit || !!event.replacingEvent()}
+        edited={edited}
+        attachmentEdit={edit}
+        albumMore={albumMore}
         pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}
         failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
+        groupedAttachment={event !== group.caption}
         wrapFileCaption={undefined}
         wrapTextBody={undefined}
       />
     );
-    return { event, id, content, body, edit, editWarning, sendState };
-  });
-  const caption = group.caption ? members.pop() : undefined;
-  const blocks: (typeof members)[] = [];
-  const inline = (id: string) =>
-    !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
-  for (const file of members) {
-    const last = blocks.at(-1);
-    if (last?.[0]?.content.msgtype === 'm.image' && file.content.msgtype === 'm.image')
-      last.push(file);
-    else blocks.push([file]);
-  }
-  const drawFile = (file: (typeof members)[number]) => {
-    const { event, id, content, body } = file;
-    const shownInline = inline(id);
-    const filename =
-      (shownInline ? getPasteAttachmentFile(content)?.fileName : readFileName(content)) ?? '';
-    const source = readMediaSource(content);
-    const showName = shownInline || !visibleAttachmentFilename(content);
-    return (
-      <div key={id} className={css.file}>
-        {!shownInline && body(true)}
-        {file.editWarning}
-        <Box alignItems="Center" gap="100">
-          {showName && filename && (
-            <Text as="span" size="T200" truncate title={revealDirectionControls(filename)}>
-              {revealDirectionControls(filename)}
-            </Text>
-          )}
-          {!shownInline && showName && source && (
-            <FileDownloadButton
-              {...source}
-              owner={getEventAttachmentOwner(event)}
-              filename={filename}
-              mimeType="application/octet-stream"
-            />
-          )}
-          <MessageCopyLinkItem
-            room={room}
-            eventId={id}
-            attachmentName={revealDirectionControls(filename)}
-          />
-        </Box>
-      </div>
+    const shownInCaption = !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
+    const retry = event !== group.anchor &&
+      !(event === group.caption && editDraft) &&
+      !template.readOnly &&
+      sendState.status === EventStatus.NOT_SENT && (
+        <FailedSendActions room={room} event={sendState} />
+      );
+    const after: ReactNode = (editWarning || retry) && (
+      <>
+        {editWarning}
+        {retry}
+      </>
     );
-  };
+    const plain = !edited && !editWarning && !sendState.status && !shownInCaption;
+    return { event, id, content, body, edit, after, shownInCaption, plain };
+  });
+  const caption = members.find((member) => member.event === group.caption);
+  const files = members.filter((member) => member.event !== group.caption);
   const captionBody = () => {
     if (!caption) return null;
     const { event, id, content, edit, body } = caption;
@@ -166,28 +133,27 @@ export const renderAttachmentSendContent = ({
       {caption && (
         <div>
           <PasteAttachmentsContext
-            value={pastes && { pastes, autoPreview: !!template.autoPreview }}
+            value={
+              pastes &&
+              pasteAttachments && {
+                pastes,
+                autoPreview: !!template.autoPreview,
+                hiddenEventIds: pasteAttachments.hiddenEventIds,
+              }
+            }
           >
             {captionBody()}
           </PasteAttachmentsContext>
-          {caption.editWarning}
-          {!editDraft &&
-            !template.readOnly &&
-            caption.sendState.status === EventStatus.NOT_SENT && (
-              <FailedSendActions room={room} event={caption.sendState} />
-            )}
+          {caption.after}
         </div>
       )}
-      {blocks.map((block) =>
-        block.length === 1 ? (
-          drawFile(block[0]!)
-        ) : (
-          <div key={block[0]!.id} className={css.gallery}>
-            {block.map(drawFile)}
-          </div>
-        )
-      )}
+      <AttachmentSendFiles files={files} roomId={room.roomId} />
     </div>
   );
-  return { node, caption, firstAttachmentName: readFileName(members[0]!.content) ?? null };
+  return {
+    node,
+    caption,
+    firstAttachmentName:
+      group.anchor === group.caption ? undefined : (readFileName(files[0]?.content ?? {}) ?? null),
+  };
 };

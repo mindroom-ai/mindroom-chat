@@ -494,15 +494,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         : EMPTY_IDS,
     [threadRowHidden, threadEvents, isHiddenByPlugin]
   );
-  const getImageSlides = useTimelineImageSlides({
-    mx,
-    room,
-    events: threadEvents,
-    rowTimelineSet,
-    forkPrefixEventIds,
-    isHiddenByPlugin,
-    ignoredUsersSet,
-  });
   const threadHistory = {
     sdkLoaded: session.snapshot.open.sdkReady,
     canPaginateBack: threadState.canPaginateThreadBack,
@@ -710,6 +701,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents,
     voiceTranscripts,
   ]);
+  const getImageSlides = useTimelineImageSlides({
+    room,
+    events: threadEvents,
+    timelineSetForRow,
+    attachmentSends,
+    forkPrefixEventIds,
+    isHiddenByPlugin,
+    ignoredUsersSet,
+  });
   const isHiddenBeforeFolding = useMemo(
     () => hiddenBeforeAttachmentSendFolding(attachmentSends, isHiddenWithPastes),
     [attachmentSends, isHiddenWithPastes]

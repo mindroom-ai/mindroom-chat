@@ -703,6 +703,9 @@
     },
     "imageContent": {
       "view": "Görüntüle",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_one": "{{count}} fotoğraf daha görüntüle",
+      "viewMorePhotos_other": "{{count}} fotoğraf daha görüntüle",
       "spoiler": "Spoiler",
       "failedToLoadImage": "Görsel yüklenemedi!",
       "retry": "Tekrar dene"

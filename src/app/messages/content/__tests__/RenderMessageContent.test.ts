@@ -80,6 +80,7 @@ vi.mock('../FileContent', () => ({
   isTextPreviewableFile: () => false,
 }));
 vi.mock('../InlineFilePreview', () => ({ InlineFilePreview: () => null }));
+vi.mock('../PasteAttachmentContent', () => ({ PasteAttachmentContent: () => null }));
 vi.mock('../ImageContent', () => ({
   ImageContent: () => null,
 }));

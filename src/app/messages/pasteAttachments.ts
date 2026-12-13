@@ -18,7 +18,7 @@ import { extractTextFromChildren } from './agent-run/toolRefDom';
 export type PasteAttachmentMatch = { event: MatrixEvent; attachment: PasteAttachmentFile };
 type CaptionPastes = ReadonlyMap<string, PasteAttachmentMatch>;
 export const PasteAttachmentsContext = createContext<
-  { pastes: CaptionPastes; autoPreview: boolean } | undefined
+  { pastes: CaptionPastes; autoPreview: boolean; hiddenEventIds: ReadonlySet<string> } | undefined
 >(undefined);
 
 export type PasteAttachmentPlan = {

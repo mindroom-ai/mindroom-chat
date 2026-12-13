@@ -66,12 +66,13 @@ describe('attachmentSendRows', () => {
 });
 
 describe('expandAttachmentSendRows', () => {
-  it('lists each Classic send member once in Threads, before the next row', () => {
+  it('expands a send in slot order on either room surface and in a thread', () => {
     const [anchor, member] = makeSend(false);
     const next = new MatrixEvent({ event_id: '$next', type: 'm.room.message' });
-    const rows = [anchor, member, next];
+    const rows = [anchor, next, member];
     const sends = attachmentSendRows({ rows });
     expect(expandAttachmentSendRows(rows, sends)).toEqual([anchor, member, next]);
+    expect(expandAttachmentSendRows([anchor, next], sends)).toEqual([anchor, member, next]);
   });
 });
 

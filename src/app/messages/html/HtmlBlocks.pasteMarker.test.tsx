@@ -40,6 +40,8 @@ const pastes = new Map([
   ],
 ]);
 
+const context = { pastes, autoPreview: true, hiddenEventIds: new Set<string>() };
+
 const options = getReactCustomHtmlParser(
   createClient({ baseUrl: 'https://example.org' }),
   undefined,
@@ -60,7 +62,7 @@ it.each([
   ['blockquote > div', `<blockquote><p>Before ${marker} after</p></blockquote>`],
 ])('renders resolved pastes in %s without dropping surrounding text', (selector, html) => {
   const { container } = render(
-    <PasteAttachmentsContext value={{ pastes, autoPreview: true }}>
+    <PasteAttachmentsContext value={context}>
       <Body html={html} />
     </PasteAttachmentsContext>
   );
@@ -78,7 +80,7 @@ it('uses a compact chip for unavailable files or markers inside inline formattin
   expect(container.innerHTML).not.toContain(id);
   expect(container.innerHTML).not.toContain(fileName);
   render(
-    <PasteAttachmentsContext value={{ pastes, autoPreview: true }}>
+    <PasteAttachmentsContext value={context}>
       <Body html={`<p><strong>${marker}</strong></p>`} />
     </PasteAttachmentsContext>
   );

@@ -803,7 +803,6 @@ vi.mock('../../messages/reactions/Reactions', () => ({
 }));
 
 vi.mock('../../messages/Message', () => ({
-  MessageCopyLinkItem: () => null,
   Message: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
     React.createElement(
       passthrough,
