@@ -16,6 +16,7 @@ type FieldChromeProps = FieldFeedback & {
   id?: string;
   describedBy?: string;
   count?: FieldCount;
+  compact?: boolean;
   children: (props: {
     id: string;
     'aria-label'?: string;
@@ -33,6 +34,7 @@ export function FieldChrome({
   hint,
   count,
   error,
+  compact,
   children,
 }: FieldChromeProps) {
   const generatedId = useId();
@@ -42,7 +44,7 @@ export function FieldChrome({
   const countId = count ? `${controlId}-count` : undefined;
   const invalid = !!error || count?.overLimit;
   return (
-    <div className={css.Field}>
+    <div className={compact ? css.CompactField : css.Field}>
       {label != null && label !== false && (
         <label htmlFor={controlId} className={css.Label}>
           {label}

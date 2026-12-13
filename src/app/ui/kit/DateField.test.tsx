@@ -309,6 +309,37 @@ it('keeps label and feedback on the trigger without duplicating them inside the 
   expect(popup.queryByRole('alert')).toBeNull();
 });
 
+it('preserves the open popover, draft, and input focus when error feedback changes', () => {
+  const onChange = vi.fn();
+  const picker = (error?: string) => (
+    <DateField
+      ariaLabel="Due"
+      value="2030-05-04"
+      variant="popover"
+      onChange={onChange}
+      error={error}
+    />
+  );
+  const view = render(picker());
+  const trigger = screen.getByRole('button', { name: 'Due' });
+  fireEvent.click(trigger);
+  const popup = screen.getByRole('dialog', { name: 'Due' });
+  const input = within(popup).getByLabelText<HTMLInputElement>('Due');
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: '2030-05-19' } });
+
+  for (const error of ['Choose a different date.', undefined]) {
+    view.rerender(picker(error));
+    expect(screen.getByRole('button', { name: 'Due' })).toBe(trigger);
+    expect(trigger.getAttribute('aria-invalid')).toBe(error ? 'true' : null);
+    expect(screen.getByRole('dialog', { name: 'Due' })).toBe(popup);
+    expect(within(popup).getByLabelText('Due')).toBe(input);
+    expect(input.value).toBe('2030-05-19');
+    expect(document.activeElement).toBe(input);
+  }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it.each([
   {
     value: '2030-01-01',
@@ -402,4 +433,22 @@ it('uses the app locale for the trigger date and time unless the text is overrid
   expect(screen.getByRole('button', { name: 'Due', description: 'Custom date' })).toBeTruthy();
   view.rerender(renderDate('date', 'invalid date'));
   expect(screen.getByRole('button', { name: 'Due', description: 'invalid date' })).toBeTruthy();
+});
+
+it('preserves a datetime wall time that falls in a daylight-saving gap', () => {
+  render(
+    <DateField
+      ariaLabel="Due"
+      mode="datetime"
+      value="2030-03-10T02:30"
+      variant="popover"
+      onChange={vi.fn()}
+    />
+  );
+  const description = new Intl.DateTimeFormat('en', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(2030, 2, 10, 2, 30)));
+  expect(screen.getByRole('button', { name: 'Due', description })).toBeTruthy();
 });

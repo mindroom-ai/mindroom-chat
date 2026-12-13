@@ -109,18 +109,16 @@ function formatLocalValue(value: string, mode: DateFieldProps['mode'], locale: s
   const parsed = parseLocalValue(value, mode);
   if (!parsed) return value;
   const { date, time } = parsed;
-  if (time) {
-    date.setHours(Number(time.slice(0, 2)), Number(time.slice(3, 5)));
-  }
+  // Native date values have no time zone. UTC preserves the wall time even in DST gaps.
+  const wallTime = new Date(0);
+  wallTime.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  if (time) wallTime.setUTCHours(Number(time.slice(0, 2)), Number(time.slice(3, 5)));
   try {
-    return new Intl.DateTimeFormat(
-      locale,
-      time
-        ? { dateStyle: 'medium', timeStyle: 'short' }
-        : {
-            dateStyle: 'medium',
-          }
-    ).format(date);
+    return new Intl.DateTimeFormat(locale, {
+      dateStyle: 'medium',
+      timeStyle: time ? 'short' : undefined,
+      timeZone: 'UTC',
+    }).format(wallTime);
   } catch {
     return value;
   }
@@ -472,12 +470,17 @@ function DatePopover({
       </div>
     </PickerPopover>
   );
-  return hasFeedback ? (
-    <FieldChrome id={fieldId} label={label} hint={hint} error={error} describedBy={valueId}>
-      {(a11y) => renderPicker(a11y.id, a11y['aria-describedby'])}
+  return (
+    <FieldChrome
+      id={hasFeedback ? fieldId : undefined}
+      label={label}
+      hint={hint}
+      error={error}
+      describedBy={valueId}
+      compact={!hasFeedback}
+    >
+      {(a11y) => renderPicker(hasFeedback ? a11y.id : undefined, a11y['aria-describedby'])}
     </FieldChrome>
-  ) : (
-    renderPicker()
   );
 }
 

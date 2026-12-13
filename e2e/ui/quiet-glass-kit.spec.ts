@@ -215,7 +215,10 @@ test('the end-docked inspector closes child pickers first, while the page stays 
   // The nested popout overlaps the dock and must take clicks instead of the surface beneath it.
   await popup.getByRole('button', { name: 'Tomorrow after the trail walk' }).click();
   await expect(popup).toBeHidden();
-  await expect(button).toContainText('2030-06-13');
+  const dateText = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(2030, 5, 13))
+  );
+  await expect(button).toContainText(dateText);
   await button.click();
   await expect(popup).toBeVisible();
   await page.mouse.click(1195, 4);

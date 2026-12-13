@@ -9,6 +9,7 @@ export const Field = style({
   gap: config.space.S100,
   minInlineSize: 0,
 });
+export const CompactField = style({ display: 'contents' });
 export const Label = style({
   fontSize: toRem(12),
   fontWeight: config.fontWeight.W600,
