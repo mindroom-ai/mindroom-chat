@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
@@ -86,12 +86,33 @@ export const Inset = style([
     },
   },
 ]);
-export const TextInput = style({ selectors: { '&&': { blockSize: 'auto', inlineSize: '100%' } } });
+const textInset = toRem(10);
+const inputStartPadding = createVar();
+const inputEndPadding = createVar();
+export const TextInput = style({
+  vars: { [inputStartPadding]: textInset, [inputEndPadding]: textInset },
+  selectors: {
+    '&&': { blockSize: 'auto', inlineSize: '100%' },
+    // Beat both Inset and Folds' slot-specific padding, regardless of stylesheet order.
+    '&&&': { padding: 0 },
+    // A slot may render bare text. Keep occupied edge insets on the wrapper, using Folds' slot flags.
+    '&&&[data-ui-before=true]': {
+      paddingInlineStart: textInset,
+      vars: { [inputStartPadding]: '0px' },
+    },
+    '&&&[data-ui-after=true]': { paddingInlineEnd: textInset, vars: { [inputEndPadding]: '0px' } },
+  },
+});
 globalStyle(`${TextInput} > input`, {
   alignSelf: 'stretch',
   blockSize: 'auto',
   minInlineSize: 0,
   fontSize: 'inherit',
+  paddingInline: `${inputStartPadding} ${inputEndPadding}`,
+});
+// Keep the padding on the wrapper's edges without overriding the input's text direction.
+globalStyle(`${TextInput}:dir(ltr) > input:dir(rtl), ${TextInput}:dir(rtl) > input:dir(ltr)`, {
+  paddingInline: `${inputEndPadding} ${inputStartPadding}`,
 });
 globalStyle(`${TextInput} input::-webkit-search-cancel-button`, { display: 'none' });
 export const ClearButton = style([
