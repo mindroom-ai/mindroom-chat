@@ -110,6 +110,7 @@ function ActivityListWithReminders(props: ActivityListProps) {
       {...props}
       route={route}
       remindersLoading={discoveryPending || checking}
+      remindersUnavailable={!!selectedRoute && availability === undefined}
       pendingRemindersCount={items?.length}
     />
   );
@@ -122,10 +123,12 @@ function ActivityListContent({
   onExpand,
   route,
   remindersLoading = false,
+  remindersUnavailable = false,
   pendingRemindersCount,
 }: ActivityListProps & {
   route?: MindroomTransport;
   remindersLoading?: boolean;
+  remindersUnavailable?: boolean;
   pendingRemindersCount?: number;
 }) {
   const result = useActivityRows();
@@ -134,11 +137,7 @@ function ActivityListContent({
   const auditAvailable = useAgentAuditAvailable();
   const location = useLocation();
   const navigate = useNavigate();
-  const { activeView, selectView, tab } = useActivityViewTab({
-    syncToUrl: variant === 'page',
-    remindersAvailable: !!route,
-    remindersLoading,
-  });
+  const { activeView, selectView, tab } = useActivityViewTab(variant === 'page');
   const mx = useMatrixClient();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
   const [showAutomations, setShowAutomations] = useAtom(activityShowAutomationsAtom);
@@ -301,7 +300,7 @@ function ActivityListContent({
         tab={activeView}
         unreadByTab={unreadByTab}
         onSelectTab={selectView}
-        remindersAvailable={!!route || (activeView === 'reminders' && remindersLoading)}
+        remindersAvailable={!!route || activeView === 'reminders'}
         pendingRemindersCount={pendingRemindersCount}
       />
       {auditAvailable && (
@@ -323,10 +322,18 @@ function ActivityListContent({
       )}
       {activeView === 'reminders' && route ? (
         <RemindersList key={reminderRouteKey(route)} route={route} onNavigate={onNavigate} />
-      ) : activeView === 'reminders' && remindersLoading ? (
+      ) : activeView === 'reminders' ? (
         <div role="status" className={css.Empty}>
-          <Spinner size="400" variant="Secondary" />
-          <Text size="T200">{t('featureUi.reminders.loading')}</Text>
+          {remindersLoading && <Spinner size="400" variant="Secondary" />}
+          <Text size="T200">
+            {t(
+              remindersLoading
+                ? 'featureUi.reminders.loading'
+                : remindersUnavailable
+                  ? 'featureUi.reminders.errors.unavailable'
+                  : 'featureUi.reminders.errors.unsupported'
+            )}
+          </Text>
         </div>
       ) : activeView === 'saved' ? (
         <SavedList onNavigate={onNavigate} />

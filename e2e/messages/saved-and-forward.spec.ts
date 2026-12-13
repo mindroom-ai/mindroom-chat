@@ -174,16 +174,18 @@ test('saves privately, opens exact messages and threads from Activity, and remov
   await expect(savedTab).toHaveAttribute('aria-selected', 'true');
   await expect(list.getByRole('listitem')).toHaveCount(2);
   await list.getByRole('button', { name: new RegExp(REPLY) }).click();
-  await expect
-    .poll(() => {
-      const url = new URL(page.url());
-      return [
-        decodeURIComponent(url.pathname.split('/').filter(Boolean).at(-1) ?? ''),
-        url.searchParams.get('threadId'),
-        url.searchParams.get('tab'),
-      ];
-    })
-    .toEqual([reply, root, 'saved']);
+  const activityLocation = () => {
+    const { pathname, searchParams } = new URL(page.url());
+    return {
+      segments: pathname.split('/').filter(Boolean).map(decodeURIComponent),
+      params: Object.fromEntries(searchParams),
+    };
+  };
+  await expect.poll(activityLocation).toEqual({
+    segments: ['activity', room, reply],
+    params: { threadId: root },
+  });
+  await expect(savedTab).toHaveAttribute('aria-selected', 'true');
   const replyInThread = rowFor(page.getByTestId('thread-column'), reply);
   await expect(replyInThread.getByText(REPLY, { exact: true })).toBeVisible();
   await list
@@ -200,22 +202,27 @@ test('saves privately, opens exact messages and threads from Activity, and remov
 
   const banner = page.locator('[data-thread-context-banner]');
   await banner.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect
-    .poll(() => {
-      const { pathname, searchParams } = new URL(page.url());
-      return {
-        segments: pathname.split('/').filter(Boolean).map(decodeURIComponent),
-        focusEvent: searchParams.get('focusEvent'),
-        hasThreadId: searchParams.has('threadId'),
-        tab: searchParams.get('tab'),
-      };
-    })
-    .toEqual({
-      segments: ['activity', room, root],
-      focusEvent: '1',
-      hasThreadId: false,
-      tab: 'saved',
-    });
+  await expect.poll(activityLocation).toEqual({
+    segments: ['activity', room, root],
+    params: { focusEvent: '1' },
+  });
+  await expect(banner).toHaveCount(0);
+  await expect(savedTab).toHaveAttribute('aria-selected', 'true');
+
+  // Open a thread from the room itself. Changing tabs must not replace its history entry.
+  await page.goto(`/activity/${encode(room)}`);
+  const allTab = list.getByRole('tab', { name: 'All', exact: true });
+  await expect(allTab).toHaveAttribute('aria-selected', 'true');
+  await rowFor(page, root)
+    .getByRole('button', { name: /1 reply/i })
+    .click();
+  const threadUrl = { segments: ['activity', room], params: { threadId: root } };
+  await expect.poll(activityLocation).toEqual(threadUrl);
+  await savedTab.click();
+  await expect(savedTab).toHaveAttribute('aria-selected', 'true');
+  expect(activityLocation()).toEqual(threadUrl);
+  await banner.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect.poll(activityLocation).toEqual({ segments: ['activity', room], params: {} });
   await expect(banner).toHaveCount(0);
   await expect(savedTab).toHaveAttribute('aria-selected', 'true');
 });

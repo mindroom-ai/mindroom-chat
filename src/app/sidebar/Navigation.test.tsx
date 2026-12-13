@@ -363,6 +363,16 @@ describe('MindroomNavigation', () => {
     act(() => renderer.unmount());
   });
 
+  it('ignores the tab on a room URL but reveals the Activity index when asked', async () => {
+    localStorage.setItem(storageKey, 'true');
+    const renderer = renderNavigation(1280, '/activity/!room:example.org?tab=saved');
+    expectNavigationState(renderer, true);
+    const jump = renderer.root.findByType(Link).findByType('a');
+    await act(() => jump.props.onClick({ button: 0, preventDefault: () => undefined }));
+    expectNavigationState(renderer, false);
+    act(() => renderer.unmount());
+  });
+
   it('ignores malformed persisted collapse values', () => {
     localStorage.setItem(storageKey, JSON.stringify('true'));
 

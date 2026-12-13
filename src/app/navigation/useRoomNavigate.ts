@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { NavigateOptions, useLocation, useNavigate } from 'react-router-dom';
+import { NavigateOptions, useNavigate } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -12,9 +12,7 @@ import { getAncestorSpaceIds, isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { getCanonicalAliasOrRoomId, getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
-import { getActivitySearchParams } from '../routes/pathSearchParam';
 import {
-  type ActivitySearchTab,
   getActivityRoomPath,
   getDirectRoomPath,
   getHomeRoomPath,
@@ -65,7 +63,6 @@ type RoutePlace = {
   direct: boolean;
   keepHomeDms?: boolean;
   section?: 'activity' | 'threads';
-  activityTab?: ActivitySearchTab;
   roomSegment?: string;
 };
 
@@ -96,7 +93,7 @@ const getRoomPath = (
 
   if (shown && route.section) {
     return route.section === 'activity'
-      ? withSearchParam(getActivityRoomPath(roomIdOrAlias, eventId), { tab: route.activityTab })
+      ? getActivityRoomPath(roomIdOrAlias, eventId)
       : getThreadsRoomPath(roomIdOrAlias, eventId);
   }
   // A space that is not joined shows its own join page, never a room: the room goes elsewhere.
@@ -137,16 +134,12 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
   // Paths name rooms and spaces by their canonical alias when they have one.
   const client = useMatrixClient();
   const navigate = useNavigate();
-  const { search } = useLocation();
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
   const { roomIdOrAlias: roomSegment } = useRoomRouteParams();
   const selectedSpaceId = useSelectedSpace();
   const inDirect = useDirectSelected();
   const inActivity = useActivitySelected();
-  const activityTab = inActivity
-    ? getActivitySearchParams(new URLSearchParams(search)).tab
-    : undefined;
   const inThreads = useThreadsSelected();
   let section: RoutePlace['section'];
   if (inActivity) section = 'activity';
@@ -159,14 +152,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
         client,
         roomToParents,
         directChats,
-        {
-          spaceId: selectedSpaceId,
-          direct: inDirect,
-          section,
-          activityTab,
-          roomSegment,
-          keepHomeDms,
-        },
+        { spaceId: selectedSpaceId, direct: inDirect, section, roomSegment, keepHomeDms },
         roomId,
         eventId
       ),
@@ -177,7 +163,6 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
       selectedSpaceId,
       inDirect,
       section,
-      activityTab,
       roomSegment,
       keepHomeDms,
     ]

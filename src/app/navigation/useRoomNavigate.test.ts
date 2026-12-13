@@ -60,7 +60,6 @@ vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
   return {
     ...actual,
-    useLocation: () => mocks.location,
     useNavigate: () => mocks.navigate,
   };
 });
@@ -623,29 +622,25 @@ describe('useRoomNavigate', () => {
       renderer.unmount();
     });
 
-    it.each([undefined, 'saved', 'reminders'] as const)(
-      'keeps the Activity tab %s on room navigation',
-      (tab) => {
-        inSpace();
-        mocks.routeRoom = roomId;
-        mocks.activitySelected = true;
-        mocks.location.search = withSearchParam('', { tab, threadId: '$previous' });
-        const { getSnapshot, renderer } = renderHookHarness();
+    it('keeps a room shown in Activity there', () => {
+      inSpace();
+      mocks.routeRoom = roomId;
+      mocks.activitySelected = true;
+      const { getSnapshot, renderer } = renderHookHarness();
 
-        act(() => {
-          getSnapshot().navigateRoomThreadDirect(roomId, '$thread');
-          getSnapshot().navigateRoomFocusEvent(roomId, '$reply');
-        });
+      act(() => {
+        getSnapshot().navigateRoomThreadDirect(roomId, '$thread');
+        getSnapshot().navigateRoomFocusEvent(roomId, '$reply');
+      });
 
-        expect(mocks.navigate.mock.calls[0]![0]).toBe(
-          withSearchParam(getActivityRoomPath(roomId), { tab, threadId: '$thread' })
-        );
-        expect(mocks.navigate.mock.calls[1]![0]).toBe(
-          withSearchParam(getActivityRoomPath(roomId, '$reply'), { tab, focusEvent: '1' })
-        );
-        renderer.unmount();
-      }
-    );
+      expect(mocks.navigate.mock.calls[0]![0]).toBe(
+        withSearchParam(getActivityRoomPath(roomId), { threadId: '$thread' })
+      );
+      expect(mocks.navigate.mock.calls[1]![0]).toBe(
+        withSearchParam(getActivityRoomPath(roomId, '$reply'), { focusEvent: '1' })
+      );
+      renderer.unmount();
+    });
 
     it('keeps a room shown in Threads by its alias there', () => {
       inSpace();
@@ -667,7 +662,6 @@ describe('useRoomNavigate', () => {
     it('opens another room from Activity in its own section', () => {
       mocks.routeRoom = '!other:example.org';
       mocks.activitySelected = true;
-      mocks.location.search = '?tab=saved';
       const { getSnapshot, renderer } = renderHookHarness();
 
       act(() => {
