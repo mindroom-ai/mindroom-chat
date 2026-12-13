@@ -1,5 +1,5 @@
 import { sanitizeText } from '../rich-text/sanitize';
-import { inlineWhiteSpace, parseHtmlToDom } from '../rich-text/parseHtml';
+import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { ChildNode, Element as DomElement, isTag, isText } from 'domhandler';
 import { getHttpUriForMxc } from 'matrix-js-sdk';
 import { Descendant } from 'slate';
@@ -94,7 +94,6 @@ const sameMarks = (a: FormattedText, b: FormattedText): boolean =>
   !!a.underline === !!b.underline &&
   !!a.strikeThrough === !!b.strikeThrough &&
   !!a.code === !!b.code &&
-  !!a.preWrap === !!b.preWrap &&
   !!a.spoiler === !!b.spoiler;
 
 const isFormattedText = (node: InlineContent): node is FormattedText =>
@@ -166,8 +165,7 @@ function parseInline(
   context?: 'table' | 'shallow'
 ): InlineContent[] {
   if (isText(node)) {
-    const text =
-      markdown && !marks.preWrap ? escapeMarkdownInlineSequences(node.data, true) : node.data;
+    const text = markdown ? escapeMarkdownInlineSequences(node.data, true) : node.data;
     return [textLeaf(text, marks)];
   }
   if (!isTag(node) || (markdown && isFootnoteBackref(node))) return [];
@@ -269,7 +267,6 @@ function parseInline(
       ];
     }
     case 'span':
-      if (inlineWhiteSpace(node.attribs.style) === 'pre-wrap') marks = { ...marks, preWrap: true };
       if (node.attribs['data-mx-spoiler'] !== undefined) {
         return markdown
           ? wrapMarkdown(md || '||', children(marks))

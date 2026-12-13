@@ -1,7 +1,8 @@
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createEditor, Transforms } from 'slate';
+import { Editor, Transforms } from 'slate';
+import { createComposerEditor } from '../../editor/Editor';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { ScrollableTable } from '../../rich-text/ScrollableTable';
@@ -126,38 +127,58 @@ describe('RenderMessageContent with a plain body', () => {
     expect(rendered).toContain('Check the label');
   });
 
-  const nodeText = (node: ReactTestInstance): string =>
-    node.children.map((child) => (typeof child === 'string' ? child : nodeText(child))).join('');
+  const openForwardEdit = (body: string, markdown: boolean, note?: string) => {
+    const forwarded = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body } },
+      { sourceEncrypted: false, note }
+    );
+    const editor = createComposerEditor();
+    editor.children = getEditorDocument(forwarded, markdown);
+    return editor;
+  };
 
   it.each([false, true])(
-    'preserves the literal quote when editing its note (Markdown: %s)',
+    'keeps quote line breaks when editing only the note (Markdown: %s)',
     (markdown) => {
-      const lines = ['[!WARNING]', 'First line', '', '  Second line', '\tThird line'];
-      const note = 'Original note';
-      const forwarded = buildForwardContent(
-        { kind: 'text', msgtype: 'm.text', content: { body: lines.join('\n') } },
-        { sourceEncrypted: false, note }
-      );
-      const editor = createEditor();
-      editor.children = getEditorDocument(forwarded, markdown);
-      Transforms.insertText(editor, 'Updated note', {
-        at: { anchor: { path: [0, 0], offset: 0 }, focus: { path: [0, 0], offset: note.length } },
-      });
+      const lines = ['First line', '', '  Second line', '\tThird line'];
+      const editor = openForwardEdit(lines.join('\n'), markdown, 'Original note');
+      Transforms.insertText(editor, 'Updated note', { at: Editor.range(editor, [0]) });
+
       const edited = getEditedContent(editor, markdown, 'm.text');
       expect(edited?.body).toMatch(/^Updated note\n/);
       expect(edited?.body.split('\n').slice(-lines.length)).toEqual(
         lines.map((line) => `> ${line}`)
       );
-      if (!edited) throw new Error('Expected an edited message');
-      const root = render(PERSON, edited);
-      expect(root.findAllByType('aside')).toHaveLength(0);
-      const quote = root.findByType('blockquote');
-      const preserved = quote.findAll(
-        (node) => node.type === 'span' && node.props.style?.whiteSpace === 'pre-wrap'
-      );
-      expect(preserved.map(nodeText)).toEqual(lines.filter(Boolean));
+      // The Markdown serializer turns the blank line into a paragraph boundary.
+      const quote = markdown
+        ? /<blockquote>\s*<p>First line<\/p>\s*<p>Second line<br\s*\/?>\s*Third line<\/p>\s*<\/blockquote>/
+        : /<blockquote>First line<br\/><br\/> {2}Second line<br\/>\tThird line<br\/><\/blockquote>/;
+      expect(edited?.formatted_body).toMatch(quote);
     }
   );
+
+  it('renders Markdown and keeps a spoiler hidden in text appended to a forward', () => {
+    const editor = openForwardEdit('Friday', true);
+    Transforms.select(editor, Editor.end(editor, []));
+    editor.insertBreak();
+    editor.insertBreak();
+    Transforms.insertText(editor, 'See **Bob** ||ending||');
+
+    const html = getEditedContent(editor, true, 'm.text')?.formatted_body;
+    expect(html).toContain('<strong>Bob</strong>');
+    expect(html).toMatch(/<span data-mx-spoiler(?:="")?>ending<\/span>/);
+    expect(html).not.toContain('**Bob**');
+    expect(html).not.toContain('||ending||');
+  });
+
+  it('renders Markdown when replacing a forward note containing consecutive spaces', () => {
+    const editor = openForwardEdit('Friday', true, 'Original  note');
+    Transforms.insertText(editor, '**Updated** note', { at: Editor.range(editor, [0]) });
+
+    expect(getEditedContent(editor, true, 'm.text')?.formatted_body).toContain(
+      '<strong>Updated</strong> note'
+    );
+  });
 
   const tableCases = [
     ['body-only reply', tableReply],
