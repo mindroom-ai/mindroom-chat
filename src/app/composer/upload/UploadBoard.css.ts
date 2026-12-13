@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { DefaultReset, color, config, toRem } from 'folds';
+import { DefaultReset, color, config } from 'folds';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 
 // Upload panels float above the composer. Their shared anchor takes no clicks, so the
@@ -55,7 +55,7 @@ export const UploadBoard = style([
 
 // Keep the size-400 header visible; the file list is the part that can shrink.
 globalStyle(`${UploadBoardContainer} > ${UploadBoard}`, {
-  minBlockSize: toRem(40),
+  minBlockSize: '2.5rem',
 });
 
 /** In-flow variant above composers without a timeline (Home): full width, spaced above the field. */
