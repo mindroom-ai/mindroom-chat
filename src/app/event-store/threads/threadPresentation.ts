@@ -74,6 +74,7 @@ type ResolveThreadRootPreviewTextOptions = {
   preferredPreviewText?: string;
   room: Room;
   rootEvent?: MatrixEvent;
+  rootCaption?: MatrixEvent;
   threadRootId: string;
 };
 
@@ -113,7 +114,7 @@ export const resolveThreadPrimaryPresentation = (
   });
   const rootPreviewText = resolveThreadRootPreviewText(options);
   const rootPreviewLocalization = getThreadPreviewLocalization(
-    getEventPreviewContent(rootEvent),
+    getEventPreviewContent(options.rootCaption ?? rootEvent),
     rootPreviewText
   );
   return {
@@ -155,6 +156,8 @@ type ResolveThreadPresentationSnapshotOptions = {
   preferredSummaryInfo?: ThreadSummaryInfo;
   room: Room;
   rootEvent?: MatrixEvent;
+  rootCaption?: MatrixEvent;
+  rootMemberIds?: ReadonlySet<string>;
   thread?: VisibleThreadEventCollectionLike | null;
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
@@ -167,6 +170,8 @@ export const resolveThreadPresentationSnapshot = ({
   threadRootId,
   thread,
   rootEvent,
+  rootCaption,
+  rootMemberIds,
   preferredSummaryInfo,
   preferredRootPreviewText,
   fallbackLatestReplyPreviewText,
@@ -181,6 +186,7 @@ export const resolveThreadPresentationSnapshot = ({
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
+  const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
@@ -208,7 +214,8 @@ export const resolveThreadPresentationSnapshot = ({
   const bundledReplyFolded =
     !!bundle.reply &&
     knownReplies.some(
-      (event) => !!event && event.getId() === bundle.reply?.getId() && isFolded(event)
+      (event) =>
+        !!event && event.getId() === bundle.reply?.getId() && (isFolded(event) || isRootPart(event))
     );
   const visibleBundledReply = outgrown || bundledReplyFolded ? undefined : bundle.reply;
   let loadedPreviewEvent: MatrixEvent | undefined;
@@ -216,6 +223,7 @@ export const resolveThreadPresentationSnapshot = ({
   let loadedActivityTs = -Infinity;
   for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
     const candidate = replyEvents[i]!;
+    if (isRootPart(candidate)) continue;
     const finish = finishOf(candidate);
     const ts = getThreadReplyActivityTs(candidate, finish);
     if (ts <= loadedActivityTs) continue;
@@ -233,12 +241,21 @@ export const resolveThreadPresentationSnapshot = ({
   // The SDK restores the bundled reply before loading the thread timeline.
   // Use it for presentation without treating one event as the full reply count. Like the server's
   // bundled reply, it replaces a cached copy of the reply older than its newest revision.
-  const bundledReply = visibleBundledReply ?? summaryReply;
+  const bundledReply =
+    visibleBundledReply ?? (summaryReply && !isRootPart(summaryReply) ? summaryReply : undefined);
   const bundledFinish = bundledReply && finishOf(bundledReply);
   const bundledActivityTs = bundledReply && getThreadReplyActivityTs(bundledReply, bundledFinish);
   const bundledRevisionTs = bundledReply
     ? Math.max(getThreadPreviewRevisionTs(bundledReply), bundledActivityTs ?? 0)
     : 0;
+  const visibleMessageCount = getVisibleThreadMessageCount(
+    thread,
+    fallbackMessageCount,
+    replyEvents
+  );
+  // A cached preview can predate grouping. If the root's parts account for the whole count,
+  // there is no independent reply to show from that cache. Known replies still win below.
+  const onlyRootParts = rootMemberIds?.size === visibleMessageCount;
   // A cached prompt from a secret request that has since folded must not outlive its folding edit
   // and shadow an older agent reply; cached answers predating the request (< event.getTs()), from
   // another sender, or genuinely newer after the fold (> revisionTs) still win.
@@ -252,13 +269,14 @@ export const resolveThreadPresentationSnapshot = ({
         cachedReplyTs >= event.getTs() &&
         getThreadPreviewRevisionTs(event) >= cachedReplyTs
     );
-  const cachedFallback = cachedSupersededByFoldedSecret
-    ? undefined
-    : {
-        previewText: fallbackLatestReplyPreviewText,
-        replyTs: fallbackLatestReplyTs,
-        lastSenderId: fallbackLastSenderId,
-      };
+  const cachedFallback =
+    onlyRootParts || cachedSupersededByFoldedSecret
+      ? undefined
+      : {
+          previewText: fallbackLatestReplyPreviewText,
+          replyTs: fallbackLatestReplyTs,
+          lastSenderId: fallbackLastSenderId,
+        };
   const bundledReplyPreview =
     (!cachedFallback?.previewText ||
       (cachedReplyTs !== undefined && bundledRevisionTs > cachedReplyTs)) &&
@@ -296,7 +314,8 @@ export const resolveThreadPresentationSnapshot = ({
       (cachedFallback?.previewText
         ? undefined
         : replyEvents.findLast(
-            (event) => !!getThreadParticipantSenderId(event) && !isFolded(event)
+            (event) =>
+              !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
           )));
   const lastSenderId =
     getThreadParticipantSenderId(lastEvent) ??
@@ -322,16 +341,12 @@ export const resolveThreadPresentationSnapshot = ({
     room,
     threadRootId,
     rootEvent,
+    rootCaption,
     thread,
     preferredSummaryInfo,
     preferredPreviewText: preferredRootPreviewText,
     bundledPreviews: bundle,
   });
-  const visibleMessageCount = getVisibleThreadMessageCount(
-    thread,
-    fallbackMessageCount,
-    replyEvents
-  );
   const latestReplyPreviewText = latestPreview?.text ?? cachedFallback?.previewText;
   const latestReplyPreviewLocalization = latestPreview?.localization;
 

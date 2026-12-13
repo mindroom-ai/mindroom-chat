@@ -1465,6 +1465,10 @@
       "forward": "সামনে"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "প্রথম সংযুক্তি মুছুন",
+        "deleteFirstAttachmentDescription": "শুধু প্রথম সংযুক্তিটি ({{filename}}) মুছে ফেলা হবে। বার্তার বাকি অংশ অপরিবর্তিত থাকবে। এই কাজটি পূর্বাবস্থায় ফেরানো যাবে না।"
+      },
       "mindroomMessage": {
         "copySection": "কপি",
         "copyAndForkSection": "কপি ও শাখা তৈরি"

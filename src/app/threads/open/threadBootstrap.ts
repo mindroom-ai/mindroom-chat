@@ -12,9 +12,12 @@ import {
 } from '../../event-store/threads/threadEditBackfill';
 import { getLiveTimeline } from '../../event-store/timeline/timelinePagination';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
-import { eventBelongsToThread, findThreadRootEvent } from '../../event-store/threads/threadUtils';
+import {
+  eventBelongsToThread,
+  findThreadRootEvent,
+  getKnownThreadReplyCount,
+} from '../../event-store/threads/threadUtils';
 import { reactionOrEditEvent } from '../../matrix/room';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { mergeThreadBackfillEvents } from '../../event-store/cache/threadCacheSnapshot';
 import { getThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 

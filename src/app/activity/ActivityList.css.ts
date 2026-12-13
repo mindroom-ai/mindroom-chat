@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
 
@@ -43,6 +43,10 @@ export const Tabs = style({
       paddingBlock: '10px',
     },
   },
+});
+globalStyle(`${Tabs} > [role="tab"]`, {
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
 });
 // Tabs sit 4 px (`S100`) apart in a sideways scroller; each reaches halfway across the gap and
 // 44 px vertically inside the strip's coarse padding.

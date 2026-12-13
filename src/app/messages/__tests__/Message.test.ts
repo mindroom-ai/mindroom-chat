@@ -512,6 +512,7 @@ const renderMessage = async (
     edit = false,
     redacted = false,
     onOpenInOriginalThread,
+    midTurnStatusEventIds,
   }: {
     collapse?: boolean;
     eventId?: string;
@@ -520,6 +521,7 @@ const renderMessage = async (
     edit?: boolean;
     redacted?: boolean;
     onOpenInOriginalThread?: () => void;
+    midTurnStatusEventIds?: readonly string[];
   } = {}
 ): Promise<RenderedMessage> => {
   const Message = await getMessageComponent();
@@ -541,6 +543,7 @@ const renderMessage = async (
           resolvedMessageContent,
           edit,
           onOpenInOriginalThread,
+          midTurnStatusEventIds,
           messageLayout: MessageLayout.Modern,
           messageSpacing: '400',
           onUserClick: vi.fn(),
@@ -736,7 +739,8 @@ describe('Message local-echo actions', () => {
     expect(getButtonByText(renderer, 'Report a bug')).toBeDefined();
   });
 
-  it('keeps confirmed message actions available', async () => {
+  it('keeps confirmed message actions available with live status for multiple events', async () => {
+    const { MidTurnLiveChip } = await import('../agent-run/MidTurnLiveChip');
     const { renderer } = await renderMessage(
       {
         msgtype: 'm.text',
@@ -744,9 +748,13 @@ describe('Message local-echo actions', () => {
       },
       {
         serverActions: true,
+        midTurnStatusEventIds: ['$event', '$caption'],
       }
     );
 
+    expect(
+      renderer.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
+    ).toEqual(['$event', '$caption']);
     expect(getButtonByIcon(renderer, 'ReplyArrow')).toBeDefined();
     expect(getButtonByIcon(renderer, 'ThreadPlus')).toBeDefined();
     expect(getButtonByIcon(renderer, 'SmilePlus')).toBeDefined();

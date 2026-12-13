@@ -1440,6 +1440,10 @@
       "forward": "進む"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "最初の添付ファイルを削除",
+        "deleteFirstAttachmentDescription": "最初の添付ファイル（{{filename}}）のみが削除されます。メッセージの残りの部分はそのまま残ります。この操作は取り消せません。"
+      },
       "mindroomMessage": {
         "copySection": "コピー",
         "copyAndForkSection": "コピーと分岐"

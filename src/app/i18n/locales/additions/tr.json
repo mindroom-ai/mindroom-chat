@@ -1465,6 +1465,10 @@
       "forward": "İleri"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "İlk eki sil",
+        "deleteFirstAttachmentDescription": "Yalnızca ilk ek ({{filename}}) silinecek. İletinin geri kalanı kalacak. Bu işlem geri alınamaz."
+      },
       "mindroomMessage": {
         "copySection": "Kopyala",
         "copyAndForkSection": "Kopyala ve ayır"

@@ -1515,6 +1515,10 @@
       "forward": "Вперёд"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Удалить первое вложение",
+        "deleteFirstAttachmentDescription": "Будет удалено только первое вложение ({{filename}}). Остальная часть сообщения сохранится. Это действие нельзя отменить."
+      },
       "mindroomMessage": {
         "copySection": "Копировать",
         "copyAndForkSection": "Копировать и ответвить"

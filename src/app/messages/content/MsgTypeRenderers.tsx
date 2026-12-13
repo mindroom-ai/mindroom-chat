@@ -57,7 +57,7 @@ const readEncryptedFile = (content: MessageContent): IEncryptedFile | undefined 
 };
 
 /** The media URL (plain or encrypted) and the decryption info of an attachment event. */
-const readMediaSource = (
+export const readMediaSource = (
   content: MessageContent
 ): { url: string; encInfo?: EncryptedAttachmentInfo } | undefined => {
   const encryptedFile = readEncryptedFile(content);
@@ -73,7 +73,7 @@ const readMimeType = (info: { mimetype?: unknown }): string =>
   typeof info.mimetype === 'string' && info.mimetype ? info.mimetype : FALLBACK_MIMETYPE;
 
 /** Since Matrix 1.10 a `filename` beside a different `body` makes the body a caption. */
-const readFileName = (content: MessageContent): string | undefined =>
+export const readFileName = (content: MessageContent): string | undefined =>
   readString(content.filename) ?? readString(content.body);
 
 type TextMessageProps = {

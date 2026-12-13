@@ -19,11 +19,17 @@ import { MediaMessageEditor } from './MediaMessageEditor';
 import { buildEditContent } from './longEdit';
 import { useEditEmoticons } from './useEditEmoticons';
 import { useEditableContent } from './useEditableContent';
+import type { MessageEditDraft, MessageEditStatus } from './useMessageEditDraft';
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { keepThreadForkRef } from '../../event-store/threads/threadFork';
 
 /** The message being edited, and what to do once the edit is saved or dropped. */
-export type EditSession = { room: Room; mEvent: MatrixEvent; onDone: () => void };
+export type EditSession = {
+  room: Room;
+  mEvent: MatrixEvent;
+  onDone: () => void;
+  draft?: MessageEditDraft;
+};
 
 /** The editor once the text it starts from is known. */
 function LoadedMessageEditor({
@@ -31,14 +37,26 @@ function LoadedMessageEditor({
   mEvent,
   content,
   onDone,
+  draft,
 }: EditSession & { content: Record<string, unknown> }) {
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
   const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   // Read once: later setting changes must not reset what is being typed.
-  const [startDocument] = useState(() => getEditorDocument(content, isMarkdown, linkSchemes));
-  const [status, setStatus] = useState<'editing' | 'saving' | 'failed'>('editing');
+  const document = draft?.document;
+  const [start] = useState(() => {
+    const saved = document?.current;
+    if (saved) {
+      // Slate maps DOM nodes by document node identity. Don't share them with the old editor.
+      return { original: saved.original, value: structuredClone(saved.value), resuming: true };
+    }
+    const original = getEditorDocument(content, isMarkdown, linkSchemes);
+    return { original, value: original, resuming: false };
+  });
+  const [localStatus, setLocalStatus] = useState<MessageEditStatus>('editing');
+  const status = draft?.status ?? localStatus;
+  const setStatus = draft?.setStatus ?? setLocalStatus;
   const saving = status === 'saving';
   const client = useMatrixClient();
   const composing = useComposingCheck();
@@ -47,15 +65,18 @@ function LoadedMessageEditor({
 
   // Typing moves here when the editor opens, with the caret after the text.
   useEffect(() => {
+    // A remount while Find has focus must not steal it back.
+    if (start.resuming) return;
+    if (document) document.current ??= { original: start.original, value: start.value };
     Transforms.select(editor, Editor.end(editor, []));
     ReactEditor.focus(editor);
-  }, [editor]);
+  }, [document, editor, start]);
 
   const save = useCallback(async () => {
     const eventId = mEvent.getId();
     if (!eventId || saving) return;
     // Imported HTML can round-trip differently even when the document has not changed.
-    if (JSON.stringify(editor.children) === JSON.stringify(startDocument)) {
+    if (JSON.stringify(editor.children) === JSON.stringify(start.original)) {
       onDone();
       return;
     }
@@ -98,7 +119,8 @@ function LoadedMessageEditor({
     onDone,
     room,
     saving,
-    startDocument,
+    setStatus,
+    start.original,
   ]);
 
   const handleKeyDown = useCallback(
@@ -131,7 +153,13 @@ function LoadedMessageEditor({
       {emoticons.menu}
       <CustomEditor
         editor={editor}
-        initialValue={startDocument}
+        initialValue={start.value}
+        onChange={
+          document &&
+          ((value) => {
+            document.current = { original: start.original, value };
+          })
+        }
         editableName="MessageEditor"
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
@@ -153,11 +181,11 @@ function LoadedMessageEditor({
 }
 
 /**
- * Edits a text message in place, in the composer's rich text editor, and sends the edit as an
- * `m.replace` event. It starts from the latest text, whole for a message sent as a long text,
- * and an edit too large for one event is sent as a long text too.
+ * Edits a message in place and sends the edit as an `m.replace` event. Text edits start from the
+ * latest text, whole for a message sent as a long text. Standalone images and files can also
+ * replace their attachment.
  */
-export function MessageEditor({ room, mEvent, onDone }: EditSession) {
+export function MessageEditor({ room, mEvent, onDone, draft }: EditSession) {
   const { t } = useTranslation();
   const editable = useEditableContent(room, mEvent);
   if (editable.content) {
@@ -170,7 +198,13 @@ export function MessageEditor({ room, mEvent, onDone }: EditSession) {
         onDone={onDone}
       />
     ) : (
-      <LoadedMessageEditor room={room} mEvent={mEvent} content={editable.content} onDone={onDone} />
+      <LoadedMessageEditor
+        room={room}
+        mEvent={mEvent}
+        content={editable.content}
+        onDone={onDone}
+        draft={draft}
+      />
     );
   }
   return (
