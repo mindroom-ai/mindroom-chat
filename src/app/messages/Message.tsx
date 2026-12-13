@@ -1165,10 +1165,12 @@ export function Message({
     const tapped =
       (evt.target === row && (!fromControl || keepOpen)) ||
       !!toolbarRef.current?.contains(evt.target);
+    // Focus returned by an overlay to a tap opener isn't keyboard focus.
     const show =
       isKeyboardFocus(evt.target) ||
-      pointer === undefined ||
-      (pointer !== 'mouse' && tapped && !hasInlineCanvas);
+      (pointer === undefined
+        ? !(reading && menuOpener.current?.fromTap)
+        : pointer !== 'mouse' && tapped && !hasInlineCanvas);
     setFocusInside(show);
     if (
       pointer !== undefined &&

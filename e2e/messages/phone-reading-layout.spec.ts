@@ -442,6 +442,25 @@ test('a headerless follow-up opens the full message menu at phone zoom', async (
   await expect(menu.getByRole('menuitem', { name: 'Copy Text', exact: true })).toBeVisible();
 });
 
+test('closing Read by with touch returns focus without showing message actions', async ({
+  page,
+}) => {
+  const { room, row, followUp } = await openSample(page);
+  await page.goto(room);
+  const message = row(followUp);
+  await expect(message.locator('[data-message-sender-line]')).toHaveCount(0);
+  await message.getByText('Thanks!', { exact: true }).tap();
+  const menu = page.getByRole('menu');
+  await menu.getByRole('menuitem', { name: 'Read by', exact: true }).tap();
+  const dialog = page.getByRole('dialog', { name: 'Read by', exact: true });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).tap();
+  await expect(dialog).toBeHidden();
+  await expect(menu).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await expect(message.locator('[data-message-toolbar]')).toHaveCount(0);
+  await expect(message).toHaveCSS('box-shadow', 'none');
+});
+
 test('tapping the faded lines of a folded follow-up only expands it', async ({ page }) => {
   const { room, row, send } = await openSample(page);
   await send('Notes from the walk:');
