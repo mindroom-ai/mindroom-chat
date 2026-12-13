@@ -496,7 +496,7 @@ describe('RunErrorCard', () => {
     expect(compactReceipt?.textContent).toContain('Context window full');
   });
 
-  it('restores a room Retry from delayed history and drops it when the send is redacted', () => {
+  it('keeps a room Retry through delayed history and thread creation, until redaction', () => {
     const mEvent = makeEvent('$failed', { threadId: null });
     const props = {
       mEvent,
@@ -526,6 +526,12 @@ describe('RunErrorCard', () => {
     expect(container.querySelector('[data-run-error-card="resumed"]')?.textContent).toContain(
       'Retried'
     );
+
+    mEvent.setThreadId('$failed');
+    expect(mEvent.threadRootId).toBe('$failed');
+    act(() => root.render(null));
+    renderCard(props, mx, history);
+    expect(container.querySelector('[data-run-error-card="resumed"]')).not.toBeNull();
 
     renderCard({ ...props, aiRun: { runId: 'second-run' } }, mx, history);
     expect(container.querySelector('[data-run-error-card="open"]')).not.toBeNull();

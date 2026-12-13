@@ -9,13 +9,21 @@ import {
 const EMPTY_RECEIPTS: ReadonlySet<string> = new Set();
 export const RunErrorReceiptsContext = createContext(EMPTY_RECEIPTS);
 
+// Opening a thread on a room message can give that same message its own ID as a thread root.
 export const runErrorReceiptKey = (
   roomId: string,
   threadId: string | undefined,
   sourceEventId: string,
   action: AiRunErrorAction,
   runId?: string
-): string => JSON.stringify([roomId, threadId, sourceEventId, action, runId]);
+): string =>
+  JSON.stringify([
+    roomId,
+    threadId === sourceEventId ? undefined : threadId,
+    sourceEventId,
+    action,
+    runId,
+  ]);
 
 /** Only placed conversation history supplies receipts; the SDK lookup can only veto stale copies. */
 export const useRunErrorReceipts = (
