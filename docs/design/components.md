@@ -35,7 +35,7 @@ Take the anchor from the trigger. Use `MenuEntry` for actions and `ChoiceMenu` f
 
 ```tsx
 import { useState } from 'react';
-import type { RectCords } from 'folds';
+import { Icon, Icons, type RectCords } from 'folds';
 import { ChoiceMenu } from './app/ui/ChoiceMenu';
 import { PopOut } from './app/ui/directional';
 import { KitButton } from './app/ui/kit/Button';
@@ -67,6 +67,7 @@ export function SortPicker() {
       <KitButton
         aria-haspopup="menu"
         aria-expanded={!!anchor}
+        after={<Icon src={Icons.ChevronBottom} size="50" aria-hidden />}
         onClick={(event) => setAnchor(event.currentTarget.getBoundingClientRect())}
       >
         Sort: {choices[sort]?.name}

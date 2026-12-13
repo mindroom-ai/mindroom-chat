@@ -1,4 +1,5 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
+import { recipe } from '@vanilla-extract/recipes';
 import { config, toRem } from 'folds';
 
 export const menuRadius = toRem(14);
@@ -45,6 +46,34 @@ export const floatingCardSurface = style({
 
 // Keep icon buttons at their intrinsic size beside truncating text in flex rows.
 export const iconButtonSurface = style({ selectors: { ':where(&)': { flexShrink: 0 } } });
+
+// Outrank the Folds reset on the chip itself, without restyling explicit Text children.
+export const chipSurface = recipe({
+  base: { selectors: { '&&': { fontWeight: config.fontWeight.W500, whiteSpace: 'nowrap' } } },
+  variants: {
+    size: {
+      '400': {
+        selectors: {
+          '&&': {
+            fontSize: config.fontSize.B300,
+            lineHeight: config.lineHeight.B300,
+            letterSpacing: config.letterSpacing.B300,
+          },
+        },
+      },
+      '500': {
+        selectors: {
+          '&&': {
+            fontSize: config.fontSize.B400,
+            lineHeight: config.lineHeight.B400,
+            letterSpacing: config.letterSpacing.B400,
+          },
+        },
+      },
+    },
+  },
+  defaultVariants: { size: '400' },
+});
 
 export const inheritSurface = style({
   selectors: {
