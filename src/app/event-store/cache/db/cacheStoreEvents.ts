@@ -18,6 +18,7 @@ import {
 import { getCachedPaginationToken, mergeCachedPaginationTokens } from '../eventCacheTokenUtils';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { holdEvictionOpenStamp } from './cacheEvictionProof';
+import { loadKnownRedactedRelationEventIds, loadBatchRedactions } from './cacheStoreRedactions';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import { yieldMacrotask } from './cacheStorePages';
 import {
@@ -30,8 +31,6 @@ import { createLedgerTracker, type LedgerTracker } from './cacheStoreLedger';
 import { hasUnsavedRoomCacheGap, whenRoomCacheGapsSaved } from './cacheStoreGap';
 import {
   applyRoomOfflineProgressPatch,
-  loadKnownRedactedRelationEventIds,
-  loadBatchRedactions,
   OFFLINE_SCOPE,
   type RoomOfflineProgressPatch,
 } from './cacheStoreMeta';
@@ -292,7 +291,7 @@ const runScrubRedactedRelationsTxn = async (
     const ledger = createLedgerTracker(roomId);
 
     const markRedactions = () => {
-      removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds);
+      removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds, ledger);
       void invalidateCachedAttachmentReferences(transaction, roomId, redactedEventIds).catch(() =>
         abortTransaction(transaction)
       );
@@ -412,7 +411,7 @@ const runScrubRedactedRelationsTxn = async (
       };
 
       const metaCursorRequest = metaStore.openCursor(
-        IDBKeyRange.bound(buildMetaKey(roomId, ROOM_SCOPE), buildMetaKey(roomId, MAX_EVENT_ID))
+        IDBKeyRange.bound(buildMetaKey(roomId, ROOM_SCOPE), buildMetaKey(roomId, '%'), false, true)
       );
       metaCursorRequest.onsuccess = () => {
         const cursor = metaCursorRequest.result;
@@ -1085,15 +1084,16 @@ const runRoomDeleteBatchTxn = (
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
+    const eventStore = transaction.objectStore(EVENTS_STORE);
+    const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
+    const ledger = createLedgerTracker(roomId);
     removeAllThreadsFactsForEvents(
       transaction.objectStore(META_STORE),
       sessionId,
       roomId,
-      removedIds
+      removedIds,
+      ledger
     );
-    const eventStore = transaction.objectStore(EVENTS_STORE);
-    const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
-    const ledger = createLedgerTracker(roomId);
     const scopesByEventId = new Map<string, Set<string>>();
     const deleteScopedKeys = () => {
       let pendingReads = scopedKeys.size;

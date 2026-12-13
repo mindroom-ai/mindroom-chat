@@ -445,12 +445,15 @@ it('drops a cached relay attribution when its sender is no longer trusted', () =
   const event = root();
   event.event.content![ORIGINAL_SENDER_KEY] = ME;
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  const untrusted = captureLive(room, liveEntry(room, event));
   setKnownMindroomAgents(ME, new Set([WRITER]));
   try {
     const warm = liveEntry(room, event);
     expect(warm.isForUser).toBe(true);
     const fact = captureLive(room, warm);
     const cold = setup();
+    expect(untrusted.presentation?.originalSenderIsViewer).toBe(true);
+    expect(createCheckpointRoomReader(cold, ME)(untrusted).entry?.isForUser).toBe(true);
     expect(createCheckpointRoomReader(cold, ME)(fact, undefined, undefined).entry?.isForUser).toBe(
       true
     );

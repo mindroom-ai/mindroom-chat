@@ -18,7 +18,7 @@ import {
   getThreadSummaryStateSnapshot,
   storeThreadSummaryInState,
 } from '../../threads/threadSummaryState';
-import { registerEncryptedRoomCheck } from './cacheStoreEncryptedRooms';
+import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import {
   EVENTS_STORE,
   META_STORE,

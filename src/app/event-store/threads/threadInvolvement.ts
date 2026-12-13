@@ -24,10 +24,10 @@ import { roomThreadListIsListed } from './roomThreadList';
 export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
   const replacement: unknown = event?.replacingEvent?.()?.getContent?.();
   const content: unknown = isRecord(replacement) ? replacement : event?.getContent?.();
-  return mentions(content, userId);
+  return mentionsViewer(content, userId);
 };
 
-const mentions = (content: unknown, userId: string): boolean => {
+export const mentionsViewer = (content: unknown, userId: string): boolean => {
   if (!isRecord(content)) return false;
   const edited = content['m.new_content'];
   const mentions = (isRecord(edited) ? edited : content)['m.mentions'];
@@ -74,7 +74,7 @@ const involvesUser = (
   content?: Record<string, unknown>
 ) =>
   event?.getSender?.() === userId ||
-  (content ? mentions(content, userId) : directlyMentions(event, userId));
+  (content ? mentionsViewer(content, userId) : directlyMentions(event, userId));
 
 /** A saved revision with no event also displaces an older loaded mention. */
 export const findInvolvedReply = (

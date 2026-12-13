@@ -9,6 +9,7 @@ import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import { contextReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getMemberDisplayName } from '../../matrix/room';
+import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import {
@@ -36,11 +37,7 @@ import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
 } from '../../event-store/threads/compactThreadRootData';
-import {
-  hasAgentPostForUser,
-  isUserInvolvedInThread,
-  findInvolvedReply,
-} from '../../event-store/threads/threadInvolvement';
+import { mentionsViewer, findInvolvedReply } from '../../event-store/threads/threadInvolvement';
 import {
   getBundledThreadPreviews,
   getRootThreadBundle,
@@ -186,14 +183,14 @@ const plaintextReplySource = (
   summary: MatrixEvent | undefined,
   bundle: MatrixEvent | undefined
 ) => {
-  const input = { room, userId: room.myUserId, thread: undefined, bundledPreviews: {} };
   const direct = findInvolvedReply(visible, room.myUserId, selected);
   if (direct) return { eventId: direct.getId()!, senderId: direct.getSender() };
   const relay = [...visible, selected?.event, summary, bundle].findLast(
     (event) =>
       event &&
       isVisibleThreadReplyEvent(event, room) &&
-      hasAgentPostForUser({ ...input, visibleReplies: [event] })
+      !isThreadSummaryEvent(event) &&
+      event.getOriginalContent()?.[ORIGINAL_SENDER_KEY] === room.myUserId
   );
   if (relay)
     return { eventId: relay.getId()!, senderId: relay.getSender(), agentId: relay.getSender() };
@@ -204,13 +201,14 @@ const plaintextReplySource = (
 export const createCheckpointRoomReader = (
   room: Room,
   userId: string,
-  statusMap = getRoomThreadSchedules(room).statusMap
+  statusMap = getRoomThreadSchedules(room).statusMap,
+  removed?: (id: string) => boolean
 ) => {
   const snapshot = createCrossRoomThreadEntrySnapshot(room, statusMap);
   const fullyListed = hasCompleteServerThreadList(room);
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const mainReadTs = getMainTimelineReadTs(room, userId, receipts);
-  const gone = (id: string) => isKnownRedactedEventId(room, id);
+  const gone = (id: string) => removed?.(id) || isKnownRedactedEventId(room, id);
   const now = Date.now();
   return (
     retainedFact: AllThreadsFact | undefined,
@@ -332,8 +330,7 @@ export const createCheckpointRoomReader = (
       (!decreased || source.eventId === evidence.replyId) &&
       (source.eventId === replyId
         ? !selectedReply?.event
-        : !complete && !thread?.findEventById(source.eventId)) &&
-      (!source.agentId || isTrustedMindroomAgent(source.agentId, room.myUserId, room))
+        : !complete && !thread?.findEventById(source.eventId))
         ? source
         : undefined;
     const hasLiveRoot = !!live && !!liveRoot && liveRoot === selectedRoot?.event;
@@ -406,12 +403,15 @@ export const createCheckpointRoomReader = (
     const ownReply =
       encrypted && userId === room.myUserId && evidence.keepOwnReply && !!fact?.ownReplyId;
     const involved =
-      (missingRoot && saved?.involved) ||
+      (missingRoot && saved?.mentionsViewer) ||
       (!!replyParticipation && !replyParticipation.agentId) ||
       ownReply;
     const forUser =
-      (missingRoot && saved?.forUser && isTrustedMindroomAgent(rootSender, userId, room)) ||
-      !!replyParticipation?.agentId ||
+      (missingRoot &&
+        saved?.originalSenderIsViewer &&
+        isTrustedMindroomAgent(rootSender, userId, room)) ||
+      (!!replyParticipation?.agentId &&
+        isTrustedMindroomAgent(replyParticipation.agentId, userId, room)) ||
       (fact?.senderId !== userId && retained?.people.includes(userId));
     // Keep an ordinary new live entry as-is, unless confirmed replies already supersede it.
     let entry = live;
@@ -520,15 +520,6 @@ export const createCheckpointRoomReader = (
       }
     } else {
       const rootEvent = missingRoot ? undefined : root;
-      const input = {
-        room,
-        userId,
-        rootEvent,
-        rootContent: selectedRoot?.content,
-        thread: undefined,
-        visibleReplies: [],
-        bundledPreviews: {},
-      };
       const proof =
         plaintextReplySource(
           room,
@@ -539,8 +530,12 @@ export const createCheckpointRoomReader = (
         ) ?? replyParticipation;
       if (proof?.senderId === room.myUserId) next.ownReplyId = proof.eventId;
       next.presentation = {
-        involved: rootEvent ? isUserInvolvedInThread(input) : (saved?.involved ?? false),
-        forUser: rootEvent ? hasAgentPostForUser(input) : (saved?.forUser ?? false),
+        mentionsViewer: rootEvent
+          ? mentionsViewer(selectedRoot?.content, userId)
+          : (saved?.mentionsViewer ?? false),
+        originalSenderIsViewer: rootEvent
+          ? rootEvent.getOriginalContent()?.[ORIGINAL_SENDER_KEY] === userId
+          : (saved?.originalSenderIsViewer ?? false),
         replyParticipation: proof,
         latestSender: p.lastSenderId,
         people: p.peopleIds ?? [],

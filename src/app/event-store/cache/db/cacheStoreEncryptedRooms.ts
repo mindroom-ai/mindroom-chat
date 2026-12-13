@@ -1,3 +1,4 @@
+import { sessions, isEncryptedRoom, type EncryptedEventDecryptor } from './cacheStoreEncryption';
 import { MatrixEvent, RelationType, type IEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../../lib/isRecord';
 import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../../matrix/editEvent';
@@ -35,33 +36,6 @@ import {
 // out of a decrypted notice, and the cache kept it in the clear (P2-e2ee-F011). Encrypted rooms
 // now store only a plaintext-free pointer `(threadRootId -> summaryEventId)` in `meta` and
 // re-decrypt the cached ciphertext notice from `events` on load.
-
-type EncryptedRoomCheck = (roomId: string) => boolean;
-type EncryptedEventDecryptor = (event: MatrixEvent) => Promise<void>;
-
-const sessions = new Map<
-  string,
-  { check: EncryptedRoomCheck; decryptEvent?: EncryptedEventDecryptor }
->();
-
-/**
- * Lets the cache of `sessionId` ask its client whether a room is encrypted and decrypt cached
- * summary notices on load. Returns a function that forgets this registration again.
- */
-export const registerEncryptedRoomCheck = (
-  sessionId: string,
-  check: EncryptedRoomCheck,
-  decryptEvent?: EncryptedEventDecryptor
-): (() => void) => {
-  const entry = { check, decryptEvent };
-  sessions.set(sessionId, entry);
-  return () => {
-    if (sessions.get(sessionId) === entry) sessions.delete(sessionId);
-  };
-};
-
-export const isEncryptedRoom = (sessionId: string, roomId: string): boolean =>
-  sessions.get(sessionId)?.check(roomId) ?? false;
 
 const isValidEventId = (eventId: unknown): eventId is string =>
   typeof eventId === 'string' && eventId.length > 0 && !eventId.startsWith('~');

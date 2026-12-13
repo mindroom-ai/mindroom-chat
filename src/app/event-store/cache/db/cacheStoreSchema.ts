@@ -1,4 +1,4 @@
-import type { AllThreadsFact, AllThreadsLocation } from './cacheStoreAllThreads';
+import type { AllThreadsFact, AllThreadsLocation } from './cacheStoreThreadFacts';
 import type { IEvent } from 'matrix-js-sdk';
 import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 
@@ -18,7 +18,9 @@ import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 // `getCacheStoreDbName` in `cacheStoreDb.ts` via `getSessionScopedStorageKey`.
 
 export const MINDROOM_CACHE_DB_BASE_NAME = 'mindroom-cache';
-export const CACHE_STORE_DB_VERSION = 8;
+// Schema v9 indexes thread facts by room/activity and by referenced event in meta.
+export const CACHE_STORE_DB_VERSION = 9;
+export const META_THREAD_INDEX = 'by_thread';
 export const EVENTS_BY_ROOM_EVENT_INDEX = 'by_room_event';
 
 export const ATTACHMENTS_BY_ACCESS_BYTES_INDEX = 'by_access_bytes';
@@ -194,7 +196,9 @@ export type CachedMetaRecord = {
   };
   /** Event id of a cached encrypted summary notice; keeps plaintext titles off disk. */
   summaryEventId?: string;
-  allThreads?: { v: 2; facts?: AllThreadsFact[]; location?: AllThreadsLocation };
+  allThreads?: { v: 2; location?: AllThreadsLocation };
+  fact?: AllThreadsFact;
+  threadPaths?: IDBValidKey[];
 };
 
 export type RoomOfflineProgress = {
@@ -224,6 +228,8 @@ export type RoomOfflineProgress = {
 export type CachedRoomLedgerRecord = {
   roomId: string;
   approxBytes: number;
+  /** Portion of approxBytes attributable to indexed facts, not event history. */
+  threadBytes?: number;
   eventCount: number;
   lastActivityTs: number;
   federated?: boolean;

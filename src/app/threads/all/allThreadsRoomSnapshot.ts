@@ -6,6 +6,7 @@ import {
   saveAllThreadsFacts,
   scrubAllThreadsFact,
   type AllThreadsFact,
+  type ThreadFactChange,
 } from '../../event-store/cache/eventRepository';
 import {
   collectEmbeddedRelationEventIds,
@@ -107,7 +108,11 @@ export const createAllThreadsRoomSnapshot = (
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
   let lastChild: { id: string; rootId?: string } | undefined;
   let version = lease.version;
-  let saved: string | undefined = JSON.stringify(facts);
+  const changed = new Map<string, ThreadFactChange>();
+  const mark = (id: string, before?: AllThreadsFact) => {
+    if (!changed.has(id)) changed.set(id, { before });
+    dirtyRooms.add(roomId);
+  };
   const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
   const removed = (id: string) => fence.removed.has(id);
   const read = () => {
@@ -115,17 +120,23 @@ export const createAllThreadsRoomSnapshot = (
     else if (version !== fence.version) {
       version = fence.version;
       lastChild = undefined;
+      const encrypted = room.hasEncryptionStateEvent();
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
         if (!valid) rows.delete(id);
         else
           rows.set(id, {
-            fact: valid,
-            local: scrubAllThreadsLocalEvents(local, removed),
+            fact: encrypted && valid.presentation ? { ...valid, presentation: undefined } : valid,
+            local:
+              encrypted && valid.presentation
+                ? undefined
+                : scrubAllThreadsLocalEvents(local, removed),
             replies: valid === fact ? replies : undefined,
           });
       });
-      saved = undefined;
+      changed.forEach((change) => {
+        if (change.before) change.before = scrubAllThreadsFact(change.before, removed);
+      });
     }
     return rows;
   };
@@ -170,7 +181,7 @@ export const createAllThreadsRoomSnapshot = (
       if (slot === 'caption') next.presentation.caption = { eventId: id, edit: revision };
       if (slot === 'reply') next.presentation.preview = text;
       else if (!p.caption || slot === 'caption') next.presentation.root = text;
-      if (slot === 'root') next.presentation.involved = involved;
+      if (slot === 'root') next.presentation.mentionsViewer = directlyMentions(edit, room.myUserId);
       else {
         const proof = p.replyParticipation;
         if (involved && (!proof || proof.agentId))
@@ -180,7 +191,7 @@ export const createAllThreadsRoomSnapshot = (
       }
     } else if (!target?.isEncrypted()) return;
     row.fact = next;
-    dirtyRooms.add(roomId);
+    mark(fact.id, fact);
   };
   const retainEdits = () =>
     read().forEach((row) => {
@@ -206,6 +217,7 @@ export const createAllThreadsRoomSnapshot = (
   return {
     room,
     current,
+    removed,
     pending: new Set<string>(),
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
@@ -228,7 +240,7 @@ export const createAllThreadsRoomSnapshot = (
         lastChild = undefined;
       if (next) rows.set(id, next);
       else rows.delete(id);
-      if (previous?.fact !== next?.fact) dirtyRooms.add(roomId);
+      if (previous?.fact !== next?.fact) mark(id, previous?.fact);
     },
     hydrate(id: string, local: AllThreadsLocalEvents) {
       const row = read().get(id);
@@ -264,19 +276,32 @@ export const createAllThreadsRoomSnapshot = (
       if (source === 'viewport' && waiting?.length) return;
       row.local = waiting?.length ? { waiting } : undefined;
     },
-    save(canWrite: () => boolean) {
-      if (!current() || !canWrite()) return;
-      const valid = Array.from(read().values(), ({ fact }) => fact);
-      const value = JSON.stringify(valid);
-      if (saved === value) return;
-      saved = value;
-      void saveAllThreadsFacts(
-        captureAllThreadsWriteLease(sessionId, roomId),
-        valid,
-        canWrite
-      ).then((ok) => {
-        if (!ok && saved === value) saved = undefined;
+    async save(canWrite: () => boolean) {
+      if (!changed.size || !current() || !canWrite()) return false;
+      const held = read();
+      const changes = new Map(changed);
+      changed.clear();
+      changes.forEach((change, id) => {
+        change.next = held.get(id)?.fact;
       });
+      const result = await saveAllThreadsFacts(
+        captureAllThreadsWriteLease(sessionId, roomId),
+        changes,
+        canWrite
+      );
+      if (!current() || !canWrite()) return false;
+      if (!result) {
+        changes.forEach(({ before }, id) => mark(id, before));
+        return false;
+      }
+      // Reproject live evidence over the winning version, never retry a stale proposal as-is.
+      for (const [id, fact] of result) {
+        if (rows.get(id)?.fact !== changes.get(id)?.next) continue;
+        if (fact) rows.set(id, { fact });
+        else rows.delete(id);
+        lastChild = undefined;
+      }
+      return result.size > 0;
     },
   };
 };
