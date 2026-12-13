@@ -6,15 +6,16 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
+import { readRunErrorAction, RUN_ERROR_ACTION_KEY } from '../../matrix/protocol/aiRun';
 import { getLinkedTimelines } from './linkedTimelines';
 import { isRenderableEvent } from './roomTimelineEvents';
 
 /**
  * The thread replies that pages of room history bring, kept for the Classic view, which shows them
- * among the room's rows. The SDK keeps none of them: a page of room history adds only the room's
- * own events to its timeline, and a thread holds only the replies it loaded itself. Each timeline
- * keeps the replies of the pages it took, so they leave with it when the room's timelines are
- * replaced (a gappy sync, a jump to a time).
+ * among the room's rows. A page of room history places only the room's own events on its SDK
+ * timeline, and a thread places only the replies it loaded itself. The Classic rows keep the
+ * replies of the pages each room timeline took, so they leave with it when the room's timelines
+ * are replaced (a gappy sync, a jump to a time).
  */
 const repliesByTimeline = new WeakMap<EventTimeline, MatrixEvent[]>();
 
@@ -38,7 +39,7 @@ export const keepHistoryReplies = (
   const known = new Set(
     getHistoryReplies(getLinkedTimelines(timeline)).map((event) => event.getId())
   );
-  const replies = threadedEvents.filter((event) => {
+  const newReplies = threadedEvents.filter((event) => {
     const id = event.getId();
     if (!id || !isThreadReply(event) || known.has(id)) return false;
     known.add(id);
@@ -47,7 +48,16 @@ export const keepHistoryReplies = (
   threadedEvents.forEach((event) => {
     if (!isThreadReply(event)) room.relations.aggregateChildEvent(event);
   });
-  replies.forEach((reply) => room.relations.aggregateParentEvent(reply));
+  const replies = newReplies.map((reply) => {
+    // Let the SDK apply confirmed redactions to recovery sends even off its timelines.
+    if (
+      reply.getSender() === room.myUserId &&
+      readRunErrorAction(reply.getOriginalContent()[RUN_ERROR_ACTION_KEY])
+    )
+      return room.addKnownEvent(reply);
+    room.relations.aggregateParentEvent(reply);
+    return reply;
+  });
   if (replies.length > 0) {
     repliesByTimeline.set(timeline, [...(repliesByTimeline.get(timeline) ?? []), ...replies]);
   }

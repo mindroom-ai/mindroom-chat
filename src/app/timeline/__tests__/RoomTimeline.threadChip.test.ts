@@ -1,13 +1,21 @@
 import React, { type ReactElement, type ReactNode } from 'react';
 import { act } from 'react-test-renderer';
-import { ThreadEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { RoomState, ThreadEvent } from 'matrix-js-sdk';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  AI_RUN_METADATA_KEY,
+  getAiRunInfo,
+  RUN_ERROR_ACTION_KEY,
+} from '../../matrix/protocol/aiRun';
 import {
   create,
   createControlledRoomTimelineHarness,
   flushAsyncWork,
+  getClickableByText,
   makeEvent,
   makeRoom,
+  matrixClientMock,
+  messageContentMock,
   threadResolutionMapMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -122,4 +130,89 @@ describe('RoomTimeline thread chip', () => {
 
     expect((await chipOf(renderer, '$plain'))?.model.replyCount).toBe(1);
   });
+});
+
+it('restores a run recovery receipt on reopening the Threads room view', async () => {
+  const { RunErrorCard } = await import('../../messages/agent-run/RunErrorCard');
+  const rootId = '$failed';
+  const sender = '@agent:example.org';
+  const edit = makeEvent('$failed-edit', {
+    ts: 15,
+    sender,
+    content: {
+      msgtype: 'm.text',
+      body: 'Context window full',
+      [AI_RUN_METADATA_KEY]: {
+        version: 1,
+        error: {
+          kind: 'context_window',
+          title: 'Context window full',
+          summary: 'Compact the conversation to continue.',
+          action: 'compact',
+        },
+      },
+    },
+  });
+  const root = Object.assign(
+    makeEvent(rootId, {
+      ts: 10,
+      isThreadRoot: true,
+      threadRootId: rootId,
+      sender,
+      content: { msgtype: 'm.text', body: 'Working' },
+    }),
+    { __editedEvent: edit }
+  );
+  const room = makeRoom({ liveEvents: [root] });
+  const currentState = new RoomState(room.roomId);
+  vi.spyOn(currentState, 'maySendEvent').mockReturnValue(true);
+  Object.assign(room, {
+    getMyMembership: () => 'join',
+    currentState,
+  });
+  const thread = room.createThread(rootId, root) as { events: ReturnType<typeof makeEvent>[] };
+  matrixClientMock.getRoom.mockReturnValue(room as never);
+  onTestFinished(() => {
+    matrixClientMock.getRoom.mockReturnValue(null);
+  });
+  messageContentMock.render = (_id, { mEvent, roomId, threadId, getContent }) => {
+    const aiRun = getAiRunInfo(getContent<Record<string, unknown>>());
+    return aiRun?.error
+      ? React.createElement(RunErrorCard, { mEvent, roomId, threadId, aiRun, error: aiRun.error })
+      : null;
+  };
+  matrixClientMock.sendMessage.mockImplementation(
+    (_roomId: string, threadId: string, content: Record<string, unknown>) => {
+      const sent = makeEvent('$sent', {
+        ts: 20,
+        threadRootId: threadId,
+        relation: { rel_type: 'm.thread', event_id: threadId },
+        content,
+      });
+      thread.events.push(sent);
+      return Promise.resolve({ event_id: '$sent' });
+    }
+  );
+
+  const opened = await renderTimeline(room);
+  const compact = getClickableByText(opened, 'Compact');
+  await act(async () => {
+    (compact.props as { onClick: (event: { detail: number }) => void }).onClick({ detail: 1 });
+  });
+  expect(matrixClientMock.sendMessage).toHaveBeenCalledWith(
+    room.roomId,
+    rootId,
+    expect.objectContaining({
+      body: '/compact',
+      [RUN_ERROR_ACTION_KEY]: { source_event_id: rootId, action: 'compact' },
+    }),
+    expect.any(String)
+  );
+  expect(opened.root.findByProps({ 'data-run-error-card': 'resumed' })).toBeDefined();
+  await act(async () => opened.unmount());
+
+  const reopened = await renderTimeline(room);
+  expect(reopened.root.findByProps({ 'data-message-id': rootId })).toBeDefined();
+  expect(reopened.root.findAllByProps({ 'data-message-id': '$sent' })).toHaveLength(0);
+  expect(reopened.root.findByProps({ 'data-run-error-card': 'resumed' })).toBeDefined();
 });

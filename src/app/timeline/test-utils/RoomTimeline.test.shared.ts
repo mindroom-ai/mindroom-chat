@@ -109,12 +109,14 @@ const {
     getSyncStateData: vi.fn<() => SyncStateData | null>(() => null),
     getThreadTimeline: vi.fn(),
     getUserId: vi.fn(() => '@alice:example.org'),
+    makeTxnId: vi.fn(() => 'txn-1'),
     on: vi.fn(),
     off: vi.fn(),
     paginateEventTimeline: vi.fn(),
     processAggregatedTimelineEvents: vi.fn(),
     removeListener: vi.fn(),
     relations: vi.fn(),
+    sendMessage: vi.fn(),
   },
   mentionClickMock: vi.fn(),
   navigatePathMock: vi.fn(),
@@ -1442,6 +1444,8 @@ const makeEvent = (
     getSender: () => opts.sender ?? '@alice:example.org',
     getServerAggregatedRelation: () => undefined,
     getStateKey: () => opts.stateKey,
+    isState: () => opts.stateKey !== undefined,
+    status: null,
     getTs: () => opts.ts ?? 0,
     localTimestamp,
     getLocalAge: () => Date.now() - localTimestamp,
@@ -1753,6 +1757,7 @@ beforeEach(() => {
   matrixClientMock.on.mockReset();
   matrixClientMock.paginateEventTimeline.mockResolvedValue(false);
   matrixClientMock.removeListener.mockReset();
+  matrixClientMock.sendMessage.mockReset();
 });
 
 afterEach(() => {

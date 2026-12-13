@@ -1450,6 +1450,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     <TimelineViewport
       find={find}
       env={env}
+      room={room}
       containerStyle={threadViewStyle}
       justifyContent="Start"
       stickyTop={
