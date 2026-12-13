@@ -220,10 +220,8 @@ const directTargetSpacer = (
 
 const followDirectLiveEnd = (
   ctx: Parameters<DirectLiveEndPinFollow>[0],
-  content: HTMLElement | null,
-  startAligned: boolean
+  targetSpacer: number | undefined
 ): number | undefined => {
-  const targetSpacer = directTargetSpacer(ctx, content, startAligned);
   if (targetSpacer === undefined) return undefined;
   const { scrollElement, virtualInner, measurements, setSpacerHeight, writeScrollTop } = ctx;
   setSpacerHeight(targetSpacer);
@@ -351,8 +349,7 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
       if (scrollArea.scrollTop < prev.top + correction - prev.correction - 1) return false;
       const written = followDirectLiveEnd(
         ctx,
-        cur.contentRef?.current ?? null,
-        cur.startAligned ?? true
+        directTargetSpacer(ctx, cur.contentRef?.current ?? null, cur.startAligned ?? true)
       );
       if (written !== undefined) {
         pinnedPositionRef.current = { top: written, correction };
@@ -524,13 +521,22 @@ export const useTimelineLiveEnd = ({
       }
       const canApply = cur.shouldApplyBottomPin ?? bottomFollow.shouldApply;
       const pin = pinRef.current;
+      let cachedTargetSpacer: number | undefined;
+      let hasTargetSpacer = false;
+      const readTargetSpacer = () => {
+        if (!hasTargetSpacer) {
+          hasTargetSpacer = true;
+          cachedTargetSpacer = directTargetSpacer(
+            ctx,
+            cur.contentRef?.current ?? null,
+            cur.startAligned
+          );
+        }
+        return cachedTargetSpacer;
+      };
       const pendingShrink = () => {
         const listShrink = listShrinkNotRendered(ctx.virtualInner, ctx.measurements);
-        const targetSpacer = directTargetSpacer(
-          ctx,
-          cur.contentRef?.current ?? null,
-          cur.startAligned
-        );
+        const targetSpacer = readTargetSpacer();
         const spacerShrink =
           targetSpacer === undefined
             ? 0
@@ -551,7 +557,7 @@ export const useTimelineLiveEnd = ({
       const hasRequest =
         (openingRef.current && bottomFollow.isArmed()) || pinAllowed || pendingAllowed;
       if (!hasRequest) return false;
-      followDirectLiveEnd(ctx, cur.contentRef?.current ?? null, cur.startAligned);
+      followDirectLiveEnd(ctx, readTargetSpacer());
       recordPinPosition(pinRef.current, ctx.scrollElement);
       return true;
     });
@@ -736,11 +742,11 @@ export const useTimelineLiveEnd = ({
       // A list/footer shrink or core's correction can move scrollTop away from its previous
       // value without reader intent. A same-layout scroll away has no such explanation.
       const ownedWrite = readLiveClassificationOffset(latestRef.current.virtualizer) === null;
-      const pendingShrink =
-        !atTop &&
-        max > listEnd() &&
-        Math.abs(top - listEnd()) <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX &&
-        (pinned || hasLivePin());
+      let pendingShrink = false;
+      if (!atTop && !atEdge && (pinned || hasLivePin())) {
+        const end = listEnd();
+        pendingShrink = max > end && Math.abs(top - end) <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX;
+      }
       const layoutScroll = clientHeight !== lastViewportHeight || ownedWrite || pendingShrink;
       if (!atEdge && away && !clampedInGrowth && !layoutScroll) release();
       else if (atEdge || pendingShrink) recordPinPosition(pinRef.current, scrollElement);

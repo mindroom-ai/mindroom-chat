@@ -986,6 +986,57 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
       liveReplies.clear();
     }
   );
+
+  it('does not call pendingListShrinkPx while scrolling in history without an active or pending pin', () => {
+    const ro = stubResizeObserver();
+    const { scroller } = createTrackedScroller();
+    const content = {} as HTMLElement;
+    const contentRef = { current: content };
+    const liveReplies = new LiveReplyStore();
+    const atLiveEndRef = { current: true };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    const pendingListShrinkPx = vi.fn(() => 40);
+
+    function Room() {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount: 40,
+        pendingListShrinkPx,
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef,
+        committedView: '!room||classic',
+        contentRef,
+        atLiveEndRef,
+        bottomFollow,
+        liveReplies,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<Room />);
+    });
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+    // Reader scrolls away into history, disarming follow and clearing any pin.
+    act(() => scroller.dispatch('wheel'));
+    scroller.setScrollTopSilent(450);
+    act(() => scroller.dispatch('scroll'));
+    pendingListShrinkPx.mockClear();
+
+    // Repeated scrolls through history must never invoke pendingListShrinkPx on the hot path.
+    for (const top of [400, 320, 260, 300, 220]) {
+      scroller.setScrollTopSilent(top);
+      act(() => scroller.dispatch('scroll'));
+    }
+    expect(pendingListShrinkPx).not.toHaveBeenCalled();
+
+    act(() => renderer?.unmount());
+    liveReplies.clear();
+  });
 });
 
 describe('useHeldRowsLayout', () => {
