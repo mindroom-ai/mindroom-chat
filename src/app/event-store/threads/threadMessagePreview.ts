@@ -14,7 +14,10 @@ import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
-const ENCRYPTED_MESSAGE_PREVIEW_TEXT = 'Encrypted message';
+export const ENCRYPTED_MESSAGE_PREVIEW: ThreadPreview = {
+  text: 'Encrypted message',
+  localization: { kind: 'encrypted' },
+};
 const ENCRYPTED_MSGTYPE = 'm.bad.encrypted';
 
 // MindRoom serializes each tool call into the plain-text body as a
@@ -352,9 +355,7 @@ const resolvePreview = (
   const previewContent = newContent ? { ...content, ...newContent } : content;
 
   // The SDK leaves its error text as the body of an event it cannot decrypt.
-  if (previewContent.msgtype === ENCRYPTED_MSGTYPE) {
-    return { text: ENCRYPTED_MESSAGE_PREVIEW_TEXT, localization: { kind: 'encrypted' } };
-  }
+  if (previewContent.msgtype === ENCRYPTED_MSGTYPE) return ENCRYPTED_MESSAGE_PREVIEW;
 
   if (previewContent.msgtype === MsgType.Audio && isVoiceMessageContent(previewContent)) {
     return { text: VOICE_MESSAGE_PREVIEW_TEXT, localization: { kind: 'voice' } };

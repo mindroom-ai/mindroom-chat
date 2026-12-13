@@ -2,8 +2,8 @@ import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { TFunction } from 'i18next';
 import {
+  ENCRYPTED_MESSAGE_PREVIEW,
   localizeThreadPreview,
-  resolveThreadPreview,
   type ThreadPreviewLocalization,
 } from './threadMessagePreview';
 import {
@@ -14,6 +14,7 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import {
+  isPreviewFallback,
   isThreadEventRemoved,
   mergeThreadSources,
   resolveThreadRevision,
@@ -50,7 +51,7 @@ export type ThreadPresentationSnapshot = {
   lastSenderId: string | undefined;
   lastSenderDisplayName: string | undefined;
   messageCount: number;
-  /** Matrix revisions that actually supplied the displayed text (not the newest thread event). */
+  /** Selected preview identities, including clears and renderer-only originals. */
   rootSource?: ThreadSource;
   captionSource?: ThreadSource;
   replySource?: ThreadSource;
@@ -94,18 +95,29 @@ type ResolveThreadRootPreviewTextOptions = {
   threadRootId: string;
 };
 
-// A failed decryption can supply a label, never a revision to retain.
-const decryptionPlaceholder = (event?: MatrixEvent) =>
-  event?.isDecryptionFailure?.() ? resolveThreadPreview(event.getContent()) : undefined;
+// Keep the failed event's identity in history, not the SDK error or the translated label.
+const failedSource = (
+  room: Room,
+  event?: MatrixEvent | null,
+  page?: ThreadRevisionPage
+): ThreadSource | undefined => {
+  if (!event?.isDecryptionFailure?.()) return undefined;
+  const eventId = event.getId();
+  if (!eventId || isThreadEventRemoved(room, eventId, page)) return undefined;
+  return { eventId, senderId: event.getSender(), encrypted: true, unreadable: true };
+};
 
-const resolveRootPreview = ({
+const displayPreview = (source?: ThreadSource) =>
+  source?.unreadable ? ENCRYPTED_MESSAGE_PREVIEW : source;
+
+const resolveRootSource = ({
   room,
   threadRootId,
   rootEvent,
   rootRevision,
   page,
 }: ResolveThreadRootPreviewTextOptions) => {
-  if (page?.removed?.includes(threadRootId)) return { rootPreviewText: undefined };
+  if (page?.removed?.includes(threadRootId)) return undefined;
   const revision =
     rootRevision ??
     (rootEvent &&
@@ -117,33 +129,39 @@ const resolveRootPreview = ({
         room.getUnfilteredTimelineSet?.(),
         page
       ));
-  const source = revision && threadPreviewSource(revision);
-  const preview = source ?? decryptionPlaceholder(rootEvent);
+  return revision ? threadPreviewSource(revision) : failedSource(room, rootEvent, page);
+};
+
+export const resolveThreadRootPreviewText = (options: ResolveThreadRootPreviewTextOptions) =>
+  displayPreview(resolveRootSource(options))?.text;
+
+type PrimaryOptions = ResolveThreadRootPreviewTextOptions &
+  ResolveThreadSummaryInfoOptions & { bundledPreviews?: { title?: MatrixEvent } };
+
+const primarySources = (options: PrimaryOptions) => {
+  const { room, rootEvent, thread, bundledPreviews } = options;
+  const { title } =
+    bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   return {
+    root: resolveRootSource(options),
+    summaryInfo: resolveThreadSummaryInfo({ ...options, bundledTitle: title }),
+  };
+};
+
+const primaryPresentation = ({ root, summaryInfo }: ReturnType<typeof primarySources>) => {
+  const preview = displayPreview(root);
+  return {
+    summaryInfo,
+    summaryText: summaryInfo?.summaryText,
     rootPreviewText: preview?.text,
-    rootSource: source,
+    rootSource: root?.unreadable ? undefined : root,
     ...(preview?.localization && { rootPreviewLocalization: preview.localization }),
   };
 };
 
-export const resolveThreadRootPreviewText = (options: ResolveThreadRootPreviewTextOptions) =>
-  resolveRootPreview(options).rootPreviewText;
-
 /** The title and root fallback shared by cards and title-only consumers. */
-export const resolveThreadPrimaryPresentation = (
-  options: ResolveThreadRootPreviewTextOptions &
-    ResolveThreadSummaryInfoOptions & { bundledPreviews?: { title?: MatrixEvent } }
-) => {
-  const { room, rootEvent, thread, bundledPreviews } = options;
-  const { title } =
-    bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
-  const summaryInfo = resolveThreadSummaryInfo({ ...options, bundledTitle: title });
-  return {
-    summaryInfo,
-    summaryText: summaryInfo?.summaryText,
-    ...resolveRootPreview(options),
-  };
-};
+export const resolveThreadPrimaryPresentation = (options: PrimaryOptions) =>
+  primaryPresentation(primarySources(options));
 
 /** Last usable evidence for a card, not an alternate rendered record. */
 export type ThreadPreviewEvidence = {
@@ -172,7 +190,8 @@ type ResolveThreadPresentationSnapshotOptions = ResolveThreadSummaryInfoOptions 
   evidence?: ThreadPreviewEvidence;
 };
 
-export const resolveThreadPresentationSnapshot = ({
+/** History and cards select the same sources before turning failures into display labels. */
+export const resolveThreadPresentationSources = ({
   room,
   threadRootId,
   thread,
@@ -189,9 +208,8 @@ export const resolveThreadPresentationSnapshot = ({
   fallbackParticipantIds,
   visibleReplyEvents,
   bundledPreviews,
-  memberDisplayNameCache,
   evidence,
-}: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
+}: ResolveThreadPresentationSnapshotOptions) => {
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
   const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
@@ -234,7 +252,7 @@ export const resolveThreadPresentationSnapshot = ({
   ]);
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
-  let failedReply: MatrixEvent | undefined;
+  let fallback: ThreadSource | undefined;
   const consider = (id: string, loaded?: MatrixEvent) => {
     const extra = remaining.delete(id);
     const isCaption = id === rootCaptionId;
@@ -259,7 +277,7 @@ export const resolveThreadPresentationSnapshot = ({
       page
     );
     if (isCaption) {
-      if (revision) caption = threadPreviewSource(revision);
+      if (revision && !revision.source.unreadable) caption = threadPreviewSource(revision);
       return;
     }
     const event = revision
@@ -272,25 +290,21 @@ export const resolveThreadPresentationSnapshot = ({
         isThreadSummaryContent(revision?.content ?? {}))
     )
       return;
-    if (!revision) {
-      if (
-        event &&
-        !isThreadEventRemoved(room, id, page) &&
-        event.getTs() > (failedReply?.getTs() ?? -Infinity)
-      )
-        failedReply = event;
-      return;
-    }
     const ts = event
       ? event === loaded
         ? activity
         : getThreadReplyActivityTs(event, finishOf(event))
-      : revision.source.ts;
+      : revision?.source.ts;
     if (reply && (ts ?? 0) <= (reply.ts ?? 0)) return;
-    const preview = threadPreviewSource(revision);
-    // A readable edit can intentionally clear the preview. Retain its revision even
-    // then, so a later pass cannot revive an older copy of the same reply.
-    if (preview.text || preview.edit) reply = { ...preview, ts };
+    const preview = revision ? threadPreviewSource(revision) : failedSource(room, event, page);
+    if (!preview) return;
+    if (!isPreviewFallback(preview)) reply = { ...preview, ts };
+    // Only room messages can supply a renderer. An approval can be unread without being a preview.
+    else if (
+      (!revision?.event || revision.event.getType() === 'm.room.message') &&
+      (!fallback || (ts ?? 0) > (fallback.ts ?? 0))
+    )
+      fallback = { ...preview, ts };
   };
   for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
     const event = replyEvents[i]!;
@@ -298,19 +312,52 @@ export const resolveThreadPresentationSnapshot = ({
   }
   for (const id of remaining) if (id) consider(id);
 
-  const placeholder = reply ? undefined : failedReply;
+  reply ??= fallback;
   const lastEvent =
     !reply &&
-    !placeholder &&
     replyEvents.findLast(
       (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
     );
-  const display = reply ?? decryptionPlaceholder(placeholder);
   const lastSenderId =
     reply?.senderId ??
-    placeholder?.getSender() ??
     (lastEvent ? getThreadParticipantSenderId(lastEvent) : undefined) ??
     (onlyRootParts ? undefined : fallbackParticipantIds?.find((candidateId) => !!candidateId));
+  const primary = primarySources({
+    room,
+    threadRootId,
+    rootEvent,
+    rootRevision: evidence?.root,
+    page,
+    thread,
+    preferredSummaryInfo,
+    fallbackSummaryInfo,
+    bundledPreviews: bundle,
+  });
+  return {
+    ...primary,
+    caption,
+    reply,
+    lastSenderId,
+    messageCount:
+      exactMessageCount ??
+      Math.max(
+        typeof primary.summaryInfo?.messageCount === 'number'
+          ? primary.summaryInfo.messageCount
+          : 0,
+        visibleCount,
+        minimumMessageCount
+      ),
+  };
+};
+
+export const resolveThreadPresentationSnapshot = (
+  options: ResolveThreadPresentationSnapshotOptions
+): ThreadPresentationSnapshot => {
+  const { room, memberDisplayNameCache, evidence } = options;
+  const sources = resolveThreadPresentationSources(options);
+  const { caption, lastSenderId, messageCount } = sources;
+  const reply = sources.reply?.unreadable ? undefined : sources.reply;
+  const preview = displayPreview(sources.reply);
   let resolvedMemberDisplayName: string | undefined;
   if (lastSenderId) {
     if (memberDisplayNameCache?.has(lastSenderId)) {
@@ -325,39 +372,20 @@ export const resolveThreadPresentationSnapshot = ({
       (evidence?.sender?.id === lastSenderId ? evidence.sender.name : undefined) ??
       lastSenderId)
     : undefined;
-  const primary = resolveThreadPrimaryPresentation({
-    room,
-    threadRootId,
-    rootEvent,
-    rootRevision: evidence?.root,
-    page,
-    thread,
-    preferredSummaryInfo,
-    fallbackSummaryInfo,
-    bundledPreviews: bundle,
-  });
   return {
-    ...primary,
+    ...primaryPresentation(sources),
     ...(caption && { captionSource: caption }),
     ...(caption?.text && {
       rootPreviewText: caption.text,
       rootPreviewLocalization: caption.localization,
     }),
-    latestReplyPreviewText: display?.text,
+    latestReplyPreviewText: preview?.text,
     ...(reply && { replySource: reply }),
     latestReplyTs: reply?.edit ? Math.max(reply.ts ?? 0, reply.edit.ts) : reply?.ts,
-    ...(display?.localization && { latestReplyPreviewLocalization: display.localization }),
+    ...(preview?.localization && { latestReplyPreviewLocalization: preview.localization }),
     lastSenderId,
     lastSenderDisplayName,
-    messageCount:
-      exactMessageCount ??
-      Math.max(
-        typeof primary.summaryInfo?.messageCount === 'number'
-          ? primary.summaryInfo.messageCount
-          : 0,
-        visibleCount,
-        minimumMessageCount
-      ),
+    messageCount,
   };
 };
 

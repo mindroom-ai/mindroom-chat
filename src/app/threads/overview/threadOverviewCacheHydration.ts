@@ -19,7 +19,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
 import { retainedThreadSummaries } from '../../event-store/threads/threadSummarySelection';
-import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
+import { resolveThreadPresentationSources } from '../../event-store/threads/threadPresentation';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import type {
   ThreadOverviewCachedMetadataController,
@@ -104,7 +104,7 @@ const overviewUpdate = (
   coverage: ThreadCacheCoverage,
   removals: string[] = []
 ): CachedOverviewUpdate => {
-  const root = rootEvent ?? events.find((event) => event.getId() === rootId);
+  const rootCopy = rootEvent ?? events.find((event) => event.getId() === rootId);
   // Fetched relations can arrive as separate events. Read them without installing an edit
   // on the supplied SDK object. Cached relations also need the ordinary redaction pass.
   const edits = events.filter(
@@ -116,18 +116,18 @@ const overviewUpdate = (
   if (rootEvent && confirmed(rootEvent)) tombstones.push(rootEvent);
   for (const event of tombstones) removals.push(event.getId()!);
   const removed = removals.length ? removals : undefined;
-  const { rootSource, replySource, messageCount, summaryInfo } = resolveThreadPresentationSnapshot({
+  const { root, reply, messageCount, summaryInfo } = resolveThreadPresentationSources({
     room,
     threadRootId: rootId,
     thread: { room, events },
-    rootEvent: root,
+    rootEvent: rootCopy,
     page: { edits, removed },
   });
   return {
     rootId,
     removed,
-    root: rootSource,
-    reply: replySource,
+    root,
+    reply,
     messageCount,
     activity,
     coverage,

@@ -146,6 +146,27 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
   ).toBeTruthy();
 });
 
+it('shows a reply renderer even when the original has no plain preview', async () => {
+  const { room, card } = makeCardFixture();
+  const note = reply('$note', 300, '---', { 'com.example.preview': 'Water the basil' });
+  await room.addLiveEvents([root(), note], { addToState: false, fromCache: true });
+  render(card(liveEntry(room)));
+  expect(screen.getByRole('button', { name: /Open thread:.*Water the basil/ })).toBeTruthy();
+  expect(screen.getByText(/: Water the basil$/)).toBeTruthy();
+});
+
+it('does not replace a readable reply with the renderer of a later textless reply', async () => {
+  const { room, card } = makeCardFixture();
+  const note = reply('$note', 300, '---', { 'com.example.preview': 'Water the basil' });
+  await room.addLiveEvents([root(), reply('$pot', 200, 'Clay pot'), note], {
+    addToState: false,
+    fromCache: true,
+  });
+  render(card(liveEntry(room)));
+  expect(screen.getByText(/: Clay pot$/)).toBeTruthy();
+  expect(screen.queryByText(/Water the basil/)).toBeNull();
+});
+
 it('does not render a plugin preview from an SDK reply superseded by a saved clear', async () => {
   const { room, userId, card } = makeCardFixture();
   const original = reply('$reply', 300, 'Old answer', { 'com.example.preview': 'Old renderer' });

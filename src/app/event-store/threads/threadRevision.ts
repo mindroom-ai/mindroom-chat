@@ -18,6 +18,8 @@ export type ThreadSource = {
   edit?: ReplacementRevision;
   ts?: number;
   encrypted?: boolean;
+  /** Failed decryption is a display hint, not a readable revision. */
+  unreadable?: true;
   senderId?: string;
   text?: string;
   localization?: ThreadPreviewLocalization;
@@ -32,6 +34,9 @@ export type ThreadRevisionPage = {
 export const isThreadEventRemoved = (room: Room, id: string, page?: ThreadRevisionPage) =>
   page?.removed?.includes(id) || isKnownRedactedEventId(room, id);
 
+// Textless originals can identify a renderer, but only edits can clear an earlier preview.
+export const isPreviewFallback = (source: ThreadSource) => !source.text && !source.edit;
+
 /** Compare observations of one event by edit, distinct replies by their activity. */
 export const mergeThreadSources = (
   room: Room,
@@ -45,9 +50,12 @@ export const mergeThreadSources = (
     (!source.edit || !isThreadEventRemoved(room, source.edit.eventId, page));
   if (!current || !usable(current)) return usable(incoming) ? incoming : undefined;
   if (!incoming || !usable(incoming)) return current;
-  if (current.eventId !== incoming.eventId)
-    return (incoming.ts ?? 0) > (current.ts ?? 0) ? incoming : current;
-  if (current.senderId && incoming.senderId !== current.senderId) return current;
+  const same = current.eventId === incoming.eventId;
+  if (same && current.senderId && incoming.senderId !== current.senderId) return current;
+  const fallback = isPreviewFallback(current);
+  if (fallback !== isPreviewFallback(incoming)) return fallback ? incoming : current;
+  if (!same) return (incoming.ts ?? 0) > (current.ts ?? 0) ? incoming : current;
+  if (current.unreadable) return incoming;
   const order = compareReplacementRevision(incoming.edit, current.edit);
   if (order !== 0) return order > 0 ? incoming : current;
   return hasLikelyIncompleteStreamingBody(current.text) ? incoming : current;
