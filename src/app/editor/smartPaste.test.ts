@@ -10,6 +10,10 @@ import { BlockType } from './types';
 import { createParagraphElement } from './utils';
 
 const paragraph = createParagraphElement;
+const list = (...items: string[]): Descendant => ({
+  type: BlockType.UnorderedList,
+  children: items.map((text) => ({ type: BlockType.ListItem, children: [{ text }] })),
+});
 const editorWith = (children: Descendant[] = [paragraph()]) => {
   const editor = withWordUndo(withHistory(createEditor()));
   editor.children = children;
@@ -69,15 +73,7 @@ describe('smart paste', () => {
   it.each([true, false])(
     'preserves code, language, and suffix when splitting a list (markdown: %s)',
     (markdown) => {
-      const children: Descendant[] = [
-        {
-          type: BlockType.UnorderedList,
-          children: ['first', 'before REPLACE after', 'last'].map((text) => ({
-            type: BlockType.ListItem,
-            children: [{ text }],
-          })),
-        },
-      ];
+      const children = [list('first', 'before REPLACE after', 'last')];
       const editor = editorWith(children);
       Transforms.select(editor, {
         anchor: { path: [0, 1, 0], offset: 7 },
@@ -100,6 +96,54 @@ describe('smart paste', () => {
       expect(editor.children).toEqual(children);
     }
   );
+
+  describe.each([true, false])('multiline replacement across blocks (markdown: %s)', (markdown) => {
+    const code: Descendant[] = markdown
+      ? ['```', 'a', 'b', '```'].map(paragraph)
+      : [
+          {
+            type: BlockType.CodeBlock,
+            children: ['a', 'b'].map((text) => ({
+              type: BlockType.CodeLine,
+              children: [{ text }],
+            })),
+          },
+        ];
+
+    it.each([
+      {
+        name: 'paragraph to list',
+        children: [paragraph('foo first'), paragraph('selected'), list('line bar', 'last')],
+        selection: {
+          anchor: { path: [0, 0], offset: 4 },
+          focus: { path: [2, 0, 0], offset: 4 },
+        },
+        expected: [paragraph('foo '), ...code, paragraph(), list(' bar', 'last')],
+      },
+      {
+        name: 'list to paragraph',
+        children: [list('first', 'foo next'), paragraph('line bar')],
+        selection: {
+          anchor: { path: [1, 0], offset: 4 },
+          focus: { path: [0, 1, 0], offset: 4 },
+        },
+        expected: [list('first', 'foo '), ...code, paragraph(' bar')],
+      },
+    ])(
+      'preserves the unselected block fragments from $name',
+      ({ children, selection, expected }) => {
+        const editor = editorWith(children);
+        Transforms.select(editor, selection);
+        expect(insertSmartPaste(editor, 'a\nb', 'code', clipboard(), markdown)).toBe('inserted');
+        expect(editor.children).toEqual(expected);
+        expect(editor.selection?.anchor).toEqual({ path: [code.length + 1, 0], offset: 0 });
+
+        editor.undo();
+        expect(editor.children).toEqual(children);
+        expect(editor.selection).toEqual(selection);
+      }
+    );
+  });
 
   it('keeps actual trailing empty lines through HTML import and drops language when toggled out', () => {
     const editor = editorWith();
@@ -167,6 +211,41 @@ describe('smart paste', () => {
     Transforms.select(editor, { path: [line, 0], offset });
     expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBeUndefined();
     expect(editor.children).toEqual(lines.map(paragraph));
+    expect(editor.history.undos).toHaveLength(0);
+  });
+
+  it.each(['```js', '~~~'])(
+    'leaves the empty last paragraph in an unclosed %s fence alone',
+    (fence) => {
+      const children = [paragraph(fence), paragraph()];
+      const editor = editorWith(children);
+      expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBeUndefined();
+      expect(editor.children).toEqual(children);
+      expect(editor.history.undos).toHaveLength(0);
+    }
+  );
+
+  it.each(['```', '~~~'])(
+    'allows smart paste in an empty paragraph after a closed %s fence',
+    (fence) => {
+      const editor = editorWith([
+        paragraph(fence),
+        paragraph('code'),
+        paragraph(fence),
+        paragraph(),
+      ]);
+      expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBe('inserted');
+      expect(editor.children.at(-1)).toEqual(paragraph('`git status`'));
+    }
+  );
+
+  it.each([true, false])('leaves a pending code mark alone (markdown: %s)', (markdown) => {
+    const children = [paragraph('prefix ')];
+    const editor = editorWith(children);
+    Editor.addMark(editor, 'code', true);
+    expect(insertSmartPaste(editor, 'a\nb', 'code', clipboard(), markdown)).toBeUndefined();
+    expect(editor.children).toEqual(children);
+    expect(Editor.marks(editor)?.code).toBe(true);
     expect(editor.history.undos).toHaveLength(0);
   });
 

@@ -81,7 +81,8 @@ const readVSCodeLanguage = (clipboard: Pick<DataTransfer, 'getData'>): string | 
 };
 
 const touchesMarkdownCode = (source: string, from: number, to: number, block: boolean): boolean => {
-  const fences = block && /```|~~~/.test(source) ? composerFenceRanges(source) : [];
+  // Terminate the last composer line so an empty paragraph counts inside an open fence.
+  const fences = block && /```|~~~/.test(source) ? composerFenceRanges(`${source}\n`) : [];
   const touches = (start: number, end: number) => from <= end && to >= start;
   let offset = 0;
   let ticks = 0;
@@ -162,23 +163,31 @@ const markdownSelectionTouchesCode = (editor: Editor, selection: Range): boolean
   });
 };
 
-/** Insert at a top-level boundary, preserving both sides of a split list, quote or heading. */
-const insertCodeBlocks = (editor: Editor, blocks: Descendant[]): void => {
-  const at = editor.selection!.anchor;
+/** Turn a point into a top-level insertion index, splitting its block if needed. */
+const splitAtBlockBoundary = (editor: Editor, at: Point): number => {
   const index = at.path[0]!;
   const path = [index];
-  let insertion = index;
-  if (!Editor.isStart(editor, at, path)) {
-    if (!Editor.isEnd(editor, at, path)) {
-      Transforms.splitNodes(editor, {
-        at,
-        match: (node, p) => Element.isElement(node) && p.length === 1,
-        mode: 'highest',
-      });
-    }
-    insertion += 1;
+  if (Editor.isStart(editor, at, path)) return index;
+  if (!Editor.isEnd(editor, at, path)) {
+    Transforms.splitNodes(editor, {
+      at,
+      match: (node, p) => Element.isElement(node) && p.length === 1,
+      mode: 'highest',
+    });
   }
-  const next = editor.children[insertion];
+  return index + 1;
+};
+
+const insertCodeBlocks = (editor: Editor, selection: Range, blocks: Descendant[]): void => {
+  const [start, end] = Range.edges(selection);
+  // Split right to left so the start point stays valid. Removing whole blocks between the
+  // splits avoids Slate merging the unselected suffix into a different kind of block.
+  const endIndex = Range.isExpanded(selection) ? splitAtBlockBoundary(editor, end) : undefined;
+  const blockCount = editor.children.length;
+  const insertion = splitAtBlockBoundary(editor, start);
+  const suffixIndex =
+    endIndex === undefined ? insertion : endIndex + (editor.children.length - blockCount);
+  const next = editor.children[suffixIndex];
   const trailing = [insertion + blocks.length];
   // Keep the empty paragraph so the caret survives redo, which skips selection changes.
   const nodes =
@@ -186,6 +195,9 @@ const insertCodeBlocks = (editor: Editor, blocks: Descendant[]): void => {
       ? blocks
       : [...blocks, createParagraphElement()];
   Transforms.insertNodes(editor, nodes, { at: [insertion] });
+  for (let remaining = suffixIndex - insertion; remaining > 0; remaining -= 1) {
+    Transforms.removeNodes(editor, { at: [insertion + nodes.length] });
+  }
   Transforms.select(editor, Editor.start(editor, trailing));
 };
 
@@ -201,6 +213,7 @@ export const insertSmartPaste = (
   if (
     !selection ||
     sendsAsTyped(findMessageCommand(editor.children)?.command) ||
+    (Range.isCollapsed(selection) && Editor.marks(editor)?.code === true) ||
     rangeTouchesCode(editor, selection) ||
     (markdown && markdownSelectionTouchesCode(editor, selection))
   )
@@ -230,11 +243,11 @@ export const insertSmartPaste = (
   }
   if (exceedsBudget?.(payload)) return 'attachment';
   HistoryEditor.withNewBatch(editor, () => {
-    if (Range.isExpanded(selection)) Transforms.delete(editor);
     if (inline) {
+      if (Range.isExpanded(selection)) Transforms.delete(editor);
       Transforms.insertNodes(editor, inline, { select: true });
       if (!markdown) Editor.removeMark(editor, 'code');
-    } else Editor.withoutNormalizing(editor, () => insertCodeBlocks(editor, payload));
+    } else Editor.withoutNormalizing(editor, () => insertCodeBlocks(editor, selection, payload));
   });
   sealUndoBatch(editor);
   return 'inserted';
