@@ -7,6 +7,7 @@ import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
+import { AgentActionStatusBadge } from './AgentActionStatusBadge';
 import { AgentActivityFilters } from './AgentActivityFilters';
 import { agentAuditErrorKey } from './agentAuditApi';
 import type { AgentAction, AgentActionFilters } from './agentAuditTypes';
@@ -42,17 +43,9 @@ const useRoomOptions = () => {
 
 function ActionBadges({ action }: { action: AgentAction }) {
   const { t } = useTranslation();
-  const statusVariant =
-    action.status === 'failed'
-      ? 'Critical'
-      : action.status === 'denied' || action.status === 'running'
-        ? 'Warning'
-        : 'Success';
   return (
     <span className={css.Inline}>
-      <Badge variant={statusVariant} fill="Soft" radii="300">
-        <Text size="L400">{t(`featureUi.agentAudit.statuses.${action.status}`)}</Text>
-      </Badge>
+      <AgentActionStatusBadge status={action.status} />
       <Badge variant="Secondary" fill="Soft" radii="300">
         <Text size="L400">{t(`featureUi.agentAudit.categories.${action.category}`)}</Text>
       </Badge>

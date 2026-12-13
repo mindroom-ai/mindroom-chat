@@ -1851,6 +1851,7 @@
         "completed": "Completado",
         "approved": "Aprobado",
         "denied": "Denegado",
+        "expired": "Caducado",
         "failed": "Fallida",
         "running": "En curso"
       },

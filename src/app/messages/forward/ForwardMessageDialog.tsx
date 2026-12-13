@@ -152,7 +152,12 @@ export function ForwardMessageDialog({
     if (!source) throw new ForwardError('invalidSource');
     if (!sourceEncrypted && longText && !resolved && !hydrated)
       throw new ForwardError('longTextLoading');
-    const options = { sourceEncrypted, hydrated, toolRows };
+    const options = {
+      sourceEncrypted,
+      hydrated,
+      toolRows,
+      targetThreadRootId: threadId || undefined,
+    };
     preview = prepareForwardContent(source, options).previewBody;
     if (note.trim()) prepareForwardContent(source, { ...options, note });
   } catch (problem) {

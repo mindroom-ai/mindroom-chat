@@ -89,6 +89,35 @@ it('shows Agent actions and lists only joined rooms that are not spaces', async 
   ).toEqual(['All rooms', 'Annex', 'Workshop']);
 });
 
+it('renders an expired approval and requests only expired actions when filtered', async () => {
+  const expired = {
+    ...action,
+    action_id: 'approval:fixture:2',
+    status: 'expired',
+    summary: 'Review the sketch',
+  } as const;
+  mocks.send.mockImplementation(async (path) =>
+    page(
+      new URL(path, serverA).searchParams.get('status') === 'expired'
+        ? [expired]
+        : [action, expired]
+    )
+  );
+  renderAudit();
+  const row = await screen.findByRole('button', { name: /Review the sketch/ });
+  expect(within(row).getByText('Expired')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Read the checklist/ })).toBeTruthy();
+  const picker = screen.getByRole('combobox', { name: 'Status' });
+  expect(within(picker).getByRole('option', { name: 'Expired' })).toHaveProperty(
+    'value',
+    'expired'
+  );
+  fireEvent.change(picker, { target: { value: 'expired' } });
+  await waitFor(() => expect(mocks.send.mock.lastCall?.[0]).toContain('status=expired'));
+  expect(await screen.findByRole('button', { name: /Review the sketch/ })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Read the checklist/ })).toBeNull();
+});
+
 it('goes back to Activity from the phone header', async () => {
   renderAudit([], ScreenSize.Mobile);
   await screen.findByRole('button', { name: /Read the checklist/ });

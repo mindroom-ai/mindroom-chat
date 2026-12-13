@@ -6,7 +6,6 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { readEncryptedFile } from '../../matrix/protocol/encryptedFile';
 import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
-import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import {
   buildForwardContent,
@@ -96,7 +95,7 @@ export async function sendForward(
       if (current.target !== target) throw new ForwardError('invalidTarget');
     }
     const txnId = mx.makeTxnId();
-    let content = buildForwardContent(current.source, { ...current, note });
+    let content = buildForwardContent(current.source, { ...current, note, targetThreadRootId });
     if (current.source.kind === 'media') {
       const identity = mediaIdentity(current.source.content);
       const targetEncrypted = current.targetEncrypted;
@@ -118,15 +117,13 @@ export async function sendForward(
         beforeUpload: revalidate,
       });
       current = revalidate();
-      content = buildForwardContent(current.source, { ...current, note });
+      content = buildForwardContent(current.source, { ...current, note, targetThreadRootId });
       if ('file' in media) content.file = media.file;
       else {
         content.url = media.url;
         if (media.thumbnailInfo) content.info = { ...content.info, ...media.thumbnailInfo };
       }
     }
-    const relation = getMessageRelation(undefined, undefined, targetThreadRootId);
-    if (relation) content['m.relates_to'] = relation;
     enforceForwardSize(content);
     signal?.throwIfAborted();
     onDispatch?.();

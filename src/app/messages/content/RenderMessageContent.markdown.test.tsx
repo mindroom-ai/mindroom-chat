@@ -1,10 +1,14 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Editor, Transforms } from 'slate';
+import { createComposerEditor } from '../../editor/Editor';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { ScrollableTable } from '../../rich-text/ScrollableTable';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
+import { getEditedContent, getEditorDocument } from '../edit/editorContent';
+import { buildForwardContent } from '../forward/forwardContent';
 import { RenderMessageContent } from './RenderMessageContent';
 
 const VIEWER = '@reader:example.org';
@@ -93,6 +97,120 @@ describe('RenderMessageContent with a plain body', () => {
 
     expect(root.findAllByType('strong')).toHaveLength(0);
     expect(JSON.stringify(renderer!.toJSON())).toContain('**Summary**');
+  });
+
+  it('keeps indentation, aligned text and blank lines in a forwarded plain-text quote', () => {
+    const lines = ['Items   Count', '  Pear      2', '', '\tPlum      3'];
+    const content = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body: lines.join('\n') } },
+      { sourceEncrypted: false }
+    );
+    const quote = render(PERSON, content).findByType('blockquote');
+    const [span] = quote.findAllByType('span');
+    expect(span?.props.style).toMatchObject({ whiteSpace: 'pre-wrap' });
+    expect(quote.findAllByType('br')).toHaveLength(3);
+    const rendered = JSON.stringify(renderer!.toJSON());
+    for (const line of lines.filter(Boolean)) expect(rendered).toContain(JSON.stringify(line));
+  });
+
+  it('keeps a forwarded literal alert marker and its blank line inside the blockquote', () => {
+    const content = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body: '[!WARNING]\n\nCheck the label' } },
+      { sourceEncrypted: false }
+    );
+    const root = render(PERSON, content);
+    expect(root.findAllByType('aside')).toHaveLength(0);
+    const quote = root.findByType('blockquote');
+    expect(quote.findAllByType('br')).toHaveLength(2);
+    const rendered = JSON.stringify(renderer!.toJSON());
+    expect(rendered).toContain('[!WARNING]');
+    expect(rendered).toContain('Check the label');
+  });
+
+  const openForwardEdit = (body: string, markdown: boolean, note?: string) => {
+    const forwarded = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body } },
+      { sourceEncrypted: false, note }
+    );
+    const editor = createComposerEditor();
+    editor.children = getEditorDocument(forwarded, markdown);
+    return editor;
+  };
+
+  it.each([false, true])(
+    'keeps quote line breaks when editing only the note (Markdown: %s)',
+    (markdown) => {
+      const lines = ['First line', '', '  Second line', '\tThird line'];
+      const editor = openForwardEdit(lines.join('\n'), markdown, 'Original note');
+      Transforms.insertText(editor, 'Updated note', { at: Editor.range(editor, [0]) });
+
+      const edited = getEditedContent(editor, markdown, 'm.text');
+      expect(edited?.body).toMatch(/^Updated note\n/);
+      expect(edited?.body.split('\n').slice(-lines.length)).toEqual(
+        lines.map((line) => `> ${line}`)
+      );
+      if (markdown) {
+        // The Markdown serializer turns the blank line into a paragraph boundary.
+        expect(edited?.formatted_body).toMatch(
+          /<blockquote>\s*<p>First line<\/p>\s*<p>Second line<br\s*\/?>\s*Third line<\/p>\s*<\/blockquote>/
+        );
+      } else {
+        expect(edited).not.toHaveProperty('formatted_body');
+      }
+    }
+  );
+
+  it('keeps a forwarded indented code line intact when editing its note in Markdown mode', () => {
+    const editor = openForwardEdit('    return my_value', true, 'Original note');
+    Transforms.insertText(editor, 'Updated note', { at: Editor.range(editor, [0]) });
+
+    const edited = getEditedContent(editor, true, 'm.text');
+    expect(edited?.body).toBe('Updated note\n\n>     return my_value');
+    expect(edited?.formatted_body).toContain('<pre><code>return my_value\n</code></pre>');
+  });
+
+  it.each(['  aligned\n[!WARNING]\nWatch out', '[!WARNING]\n  aligned\nWatch out'])(
+    'keeps alignment and alert markers literal on a plain note edit: %j',
+    (body) => {
+      const editor = openForwardEdit(body, false, 'Original note');
+      Transforms.insertText(editor, 'Updated note', { at: Editor.range(editor, [0]) });
+
+      const edited = getEditedContent(editor, false, 'm.text');
+      expect(edited?.body).toBe(
+        `Updated note\n\n${body
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n')}`
+      );
+      expect(edited).not.toHaveProperty('formatted_body');
+      expect(render(PERSON, edited).findAllByType('aside')).toHaveLength(0);
+      const rendered = JSON.stringify(renderer!.toJSON());
+      expect(rendered).toContain('  aligned');
+      expect(rendered).toContain('[!WARNING]');
+    }
+  );
+
+  it('renders Markdown and keeps a spoiler hidden in text appended to a forward', () => {
+    const editor = openForwardEdit('Friday', true);
+    Transforms.select(editor, Editor.end(editor, []));
+    editor.insertBreak();
+    editor.insertBreak();
+    Transforms.insertText(editor, 'See **Bob** ||ending||');
+
+    const html = getEditedContent(editor, true, 'm.text')?.formatted_body;
+    expect(html).toContain('<strong>Bob</strong>');
+    expect(html).toMatch(/<span data-mx-spoiler(?:="")?>ending<\/span>/);
+    expect(html).not.toContain('**Bob**');
+    expect(html).not.toContain('||ending||');
+  });
+
+  it('renders Markdown when replacing a forward note containing consecutive spaces', () => {
+    const editor = openForwardEdit('Friday', true, 'Original  note');
+    Transforms.insertText(editor, '**Updated** note', { at: Editor.range(editor, [0]) });
+
+    expect(getEditedContent(editor, true, 'm.text')?.formatted_body).toContain(
+      '<strong>Updated</strong> note'
+    );
   });
 
   const tableCases = [

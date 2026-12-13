@@ -26,8 +26,9 @@ import { getRenderableLongTextSource } from '../../messages/content/renderableLo
 import { withTextBodyHtmlFallback } from '../../messages/content/textBodyHtmlFallback';
 import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
 import { getFormattedMessageBody, getMediaCaption } from '../../messages/content/bodyUrls';
+import { inlineWhiteSpace } from '../../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
-import { createFindText, isFindBlock, isFindPreformatted } from './timelineFindText';
+import { createFindText, findPreservesWhitespace, isFindBlock } from './timelineFindText';
 
 export type TimelineFindField = 'sender' | 'body' | 'caption' | 'transcript';
 export type TimelineFindOccurrence = {
@@ -92,7 +93,7 @@ const projectHtmlText = (
       // Lists, quotes and other custom blocks render their interior with the base parser.
       read(
         children,
-        preserve || isFindPreformatted(node.name),
+        findPreservesWhitespace(node.name, preserve, inlineWhiteSpace(node.attribs.style)),
         toolBlocks && (node.name === 'div' || node.name === 'details')
       );
       if (block) projection.blockBreak();

@@ -159,12 +159,35 @@ const endpointFailureKind = (status: number, endpoint: AuditEndpoint): FailureKi
   }
 };
 
+// Older servers reject expired, and MindRoom's validation handler strips the rejected input.
+const isLegacyExpiredRefusal = (raw: unknown): boolean =>
+  isRecord(raw) &&
+  Array.isArray(raw.detail) &&
+  raw.detail.length > 0 &&
+  raw.detail.every(
+    (error: unknown) =>
+      isRecord(error) &&
+      error.type === 'literal_error' &&
+      (error.input === undefined || error.input === 'expired') &&
+      Array.isArray(error.loc) &&
+      error.loc.length === 2 &&
+      error.loc[0] === 'query' &&
+      error.loc[1] === 'status'
+  );
+
+const readAuditJson = (response: Response) =>
+  readMindroomJson(response).catch((error: unknown) => {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  });
+
 const fetchAudit = async <T>(
   transport: MindroomFetch,
   path: string,
   endpoint: AuditEndpoint,
   guard: (value: unknown) => value is T,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  legacyExpiredPage?: T
 ): Promise<AgentAuditResult<T>> => {
   let observedRefusalStatus: number | undefined;
   try {
@@ -178,13 +201,14 @@ const fetchAudit = async <T>(
         if (!response.ok) {
           observedRefusalStatus = response.status;
           const kind = endpointFailureKind(response.status, endpoint);
-          await readMindroomBody(response);
+          if (response.status === 422 && legacyExpiredPage !== undefined) {
+            if (isLegacyExpiredRefusal(await readAuditJson(response))) {
+              return { ok: true, data: legacyExpiredPage };
+            }
+          } else await readMindroomBody(response);
           return { ok: false, kind, source: 'endpoint', status: response.status };
         }
-        const raw = await readMindroomJson(response).catch((error: unknown) => {
-          if (error instanceof SyntaxError) return null;
-          throw error;
-        });
+        const raw = await readAuditJson(response);
         return guard(raw)
           ? { ok: true, data: raw }
           : {
@@ -236,7 +260,14 @@ export const fetchAgentActions = async (
       filterError: error.code,
     };
   }
-  return fetchAudit(transport, path, 'list', isAgentActionListResponse, signal);
+  return fetchAudit(
+    transport,
+    path,
+    'list',
+    isAgentActionListResponse,
+    signal,
+    filters.status === 'expired' ? { items: [], next_cursor: null, has_more: false } : undefined
+  );
 };
 
 export const fetchAgentActionDetail = async (

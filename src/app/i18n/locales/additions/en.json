@@ -1819,6 +1819,7 @@
         "completed": "Completed",
         "approved": "Approved",
         "denied": "Denied",
+        "expired": "Expired",
         "failed": "Failed",
         "running": "Running"
       },

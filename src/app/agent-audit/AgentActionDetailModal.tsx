@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Text } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -8,6 +9,7 @@ import { PageHeader } from '../ui/page/Page';
 import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
 import { SheetFooter, SheetTitleBar } from '../ui/DialogChrome.css';
 import { Modal500 } from '../ui/Modal500';
+import { AgentActionStatusBadge } from './AgentActionStatusBadge';
 import { agentAuditErrorKey } from './agentAuditApi';
 import { useAgentActionDetail } from './useAgentAudit';
 import type { AgentAction } from './agentAuditTypes';
@@ -64,10 +66,13 @@ export function AgentActionDetailModal({
     else if (eventId) navigateRoomFocusEvent(roomId, eventId);
     else navigateRoom(roomId);
   };
-  const fields = [
+  const fields: [string, ReactNode][] = [
     [t('featureUi.agentAudit.agent'), record.agent_name],
     [t('featureUi.agentAudit.category'), t(`featureUi.agentAudit.categories.${record.category}`)],
-    [t('featureUi.agentAudit.status'), t(`featureUi.agentAudit.statuses.${record.status}`)],
+    [
+      t('featureUi.agentAudit.status'),
+      <AgentActionStatusBadge key="status" status={record.status} />,
+    ],
     [t('featureUi.agentAudit.room'), room?.name || roomId],
     [t('featureUi.agentAudit.tool'), record.tool_name],
     [t('featureUi.agentAudit.time'), formatTime(record.timestamp)],
