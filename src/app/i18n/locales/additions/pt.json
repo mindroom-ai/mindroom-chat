@@ -551,10 +551,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Perfis",
-      "manage": "Perfis…",
       "close": "Fechar",
-      "description": "Cada perfil executa uma instância separada do MindRoom, com o seu próprio ícone (no Dock no macOS) e as suas próprias contas. Use Contas para alternar sessões dentro de um perfil.",
-      "current": "Este perfil",
+      "description": "Cada perfil abre uma aplicação separada com o seu próprio ícone e as suas próprias contas.",
+      "current": "Atual",
       "open": "Abrir",
       "edit": "Editar",
       "name": "Nome do perfil",
@@ -984,7 +983,8 @@
     "accountMenu": {
       "open": "Abrir o menu da conta de {{name}}",
       "otherAccounts": "Outras contas",
-      "manage": "Gerir"
+      "manage": "Gerir",
+      "logOut": "Terminar sessão"
     },
     "roomOrder": {
       "sortRooms": "Ordenar salas",

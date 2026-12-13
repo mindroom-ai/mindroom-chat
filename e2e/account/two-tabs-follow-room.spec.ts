@@ -46,7 +46,7 @@ const followsSwitchOutOfTheRoom = async (context: BrowserContext, browserName: s
   await expect(one.getByText(secondRoomName, { exact: true }).first()).toBeVisible({
     timeout: 60_000,
   });
-  await chooseFromAccountMenu(one, 'Add Account');
+  await chooseFromAccountMenu(one, 'Add account');
   await loginWithPassword(one, { homeserver: HOMESERVER, ...first, addAccount: true });
   await expect(accountButton(one, first)).toBeVisible({ timeout: 60_000 });
   await one

@@ -112,12 +112,12 @@ test('an account that stops being active, or leaves the page, stops typing in it
     // Adding an account while a draft is typed: the first account stops typing.
     await typeDraft(page, roomId);
     await expect.poll(() => watcher.isTyping(first.userId), { timeout: 15_000 }).toBe(true);
-    await chooseFromAccountMenu(page, 'Add Account');
+    await chooseFromAccountMenu(page, 'Add account');
     await expect(page).toHaveURL(/addAccount=1/);
     await expect
       .poll(() => watcher.isTyping(first.userId), {
         timeout: STOP_WITHIN_MS,
-        message: 'the first account still types after Add Account',
+        message: 'the first account still types after Add account',
       })
       .toBe(false);
     await page.locator('input[name="usernameInput"]').fill(secondName);

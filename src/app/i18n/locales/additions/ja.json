@@ -523,10 +523,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "プロファイル",
-      "manage": "プロファイル…",
       "close": "閉じる",
-      "description": "各プロファイルは独立した MindRoom アプリとして動作し、固有のアイコン（macOS では Dock に表示）とアカウントを持ちます。同じプロファイルでのログインの切り替えには「アカウント」を使います。",
-      "current": "このプロファイル",
+      "description": "各プロファイルは、固有のアイコンとアカウントを持つ別のアプリとして開きます。",
+      "current": "現在",
       "open": "開く",
       "edit": "編集",
       "name": "プロファイル名",
@@ -944,7 +943,8 @@
     "accountMenu": {
       "open": "{{name}} のアカウントメニューを開く",
       "otherAccounts": "他のアカウント",
-      "manage": "管理"
+      "manage": "管理",
+      "logOut": "ログアウト"
     },
     "roomOrder": {
       "sortRooms": "ルームを並べ替え",

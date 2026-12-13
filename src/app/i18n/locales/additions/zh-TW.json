@@ -523,10 +523,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "設定檔",
-      "manage": "設定檔…",
       "close": "關閉",
-      "description": "每個設定檔都是獨立的 MindRoom 應用程式執行個體，並有自己的圖示（顯示於 macOS 的 Dock）和帳號。若要在同一設定檔中切換登入，請使用「帳號」。",
-      "current": "此設定檔",
+      "description": "每個設定檔都會開啟獨立的應用程式，並有自己的圖示和帳號。",
+      "current": "目前",
       "open": "開啟",
       "edit": "編輯",
       "name": "設定檔名稱",
@@ -944,7 +943,8 @@
     "accountMenu": {
       "open": "開啟 {{name}} 的帳戶選單",
       "otherAccounts": "其他帳戶",
-      "manage": "管理"
+      "manage": "管理",
+      "logOut": "登出"
     },
     "roomOrder": {
       "sortRooms": "排序房間",

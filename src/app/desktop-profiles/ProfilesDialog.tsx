@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Box, Button, Input, Text, Tooltip } from 'folds';
+import { Box, Button, Icon, Icons, Input, Text, Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
   DESKTOP_PROFILE_PRESETS,
@@ -8,13 +8,7 @@ import {
   type DesktopProfileSave,
 } from '../lib/desktopBridge';
 import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
-import {
-  InsetField,
-  SheetFooter,
-  SheetRow,
-  SheetRowActionIdle,
-  SheetTitleBar,
-} from '../ui/DialogChrome.css';
+import { InsetField, SheetFooter, SheetRow, SheetTitleBar } from '../ui/DialogChrome.css';
 import { ownDirectionLine, TooltipProvider } from '../ui/directional';
 import { Modal500 } from '../ui/Modal500';
 import * as css from './ProfilesDialog.css';
@@ -77,51 +71,67 @@ export default function ProfilesDialog({
   }, [editorOpen, draft?.id, removedId]);
 
   return (
-    <Modal500 narrow fitContent opener={opener} requestClose={onClose} closeDisabled={busy}>
+    <Modal500
+      fitContent
+      opener={opener}
+      requestClose={onClose}
+      closeDisabled={busy}
+      className={css.Dialog}
+    >
       <Box className={SheetTitleBar} alignItems="Center" justifyContent="SpaceBetween">
-        <Text as="h2" size="H4" data-dialog-title>
+        <Text as="h2" size="H5" data-dialog-title className={css.Title}>
           {t(`${PREFIX}.title`)}
         </Text>
         <DialogCloseButton label={t(`${PREFIX}.close`)} onClick={onClose} disabled={busy} />
       </Box>
       <SheetScrollArea>
         <div className={css.Content}>
-          <Text size="T300" priority="300">
+          <Text size="T300" priority="300" className={css.Description}>
             {t(`${PREFIX}.description`)}
           </Text>
-          {list?.profiles.map((row) => (
-            <div className={`${SheetRow} ${css.Row}`} key={row.id}>
-              <img className={css.Icon} src={row.previewDataUrl} alt="" />
-              <div className={css.Name}>
-                <Text size="B300" truncate {...ownDirectionLine}>
-                  {row.name}
-                </Text>
-                {row.id === profiles.currentId && (
-                  <Text size="T200" priority="300">
-                    {t(`${PREFIX}.current`)}
-                  </Text>
-                )}
-              </div>
-              {row.id !== profiles.currentId && (
-                <Button
-                  className={SheetRowActionIdle}
-                  size="300"
-                  disabled={busy}
-                  onClick={() => void run(() => profiles.open(row.id))}
-                >
-                  {t(`${PREFIX}.open`)}
-                </Button>
-              )}
-              <Button
-                className={SheetRowActionIdle}
-                size="300"
-                disabled={busy}
-                onClick={() => startEditing(row)}
-              >
-                {t(`${PREFIX}.edit`)}
-              </Button>
-            </div>
-          ))}
+          {list && (
+            <ul className={css.ProfileList} role="list">
+              {list.profiles.map((row) => (
+                <li className={`${SheetRow} ${css.Row}`} key={row.id}>
+                  <img className={css.Icon} src={row.previewDataUrl} alt="" />
+                  <div className={css.Name}>
+                    <Text size="B400" truncate title={row.name} {...ownDirectionLine}>
+                      {row.name}
+                    </Text>
+                    {row.id === profiles.currentId && (
+                      <Text as="span" size="T200" priority="300" className={css.Current}>
+                        <Icon size="50" src={Icons.Check} aria-hidden />
+                        {t(`${PREFIX}.current`)}
+                      </Text>
+                    )}
+                  </div>
+                  <div className={css.RowActions}>
+                    {row.id !== profiles.currentId && (
+                      <Button
+                        className={css.RowAction}
+                        size="300"
+                        fill="None"
+                        disabled={busy}
+                        onClick={() => void run(() => profiles.open(row.id))}
+                      >
+                        {t(`${PREFIX}.open`)}
+                      </Button>
+                    )}
+                    <Button
+                      className={css.RowAction}
+                      size="300"
+                      variant="Secondary"
+                      fill="None"
+                      disabled={busy}
+                      onClick={() => startEditing(row)}
+                    >
+                      {t(`${PREFIX}.edit`)}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
           {draft && list && (
             <form
               className={css.Panel}
@@ -142,7 +152,7 @@ export default function ProfilesDialog({
                 );
               }}
             >
-              <Text as="label" htmlFor={nameId} size="B300">
+              <Text as="label" htmlFor={nameId} size="B400">
                 {t(`${PREFIX}.name`)}
               </Text>
               <Input
@@ -156,7 +166,7 @@ export default function ProfilesDialog({
                 disabled={busy}
                 onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
               />
-              <Text id={swatchesId} size="B300">
+              <Text id={swatchesId} size="B400">
                 {t(`${PREFIX}.icon`)}
               </Text>
               <div role="radiogroup" aria-labelledby={swatchesId} className={css.Actions}>
@@ -192,6 +202,7 @@ export default function ProfilesDialog({
                   <img className={css.Icon} src={previewDataUrl} alt="" />
                 )}
                 <Button
+                  className={css.Control}
                   type="button"
                   size="300"
                   variant="Secondary"
@@ -227,6 +238,7 @@ export default function ProfilesDialog({
               <div className={css.Actions}>
                 {draft.id && draft.id !== 'default' && draft.id !== profiles.currentId && (
                   <Button
+                    className={css.Control}
                     type="button"
                     size="300"
                     variant="Critical"
@@ -241,6 +253,7 @@ export default function ProfilesDialog({
                   </Button>
                 )}
                 <Button
+                  className={css.Control}
                   type="button"
                   size="300"
                   variant="Secondary"
@@ -250,7 +263,13 @@ export default function ProfilesDialog({
                 >
                   {t(`${PREFIX}.cancel`)}
                 </Button>
-                <Button type="submit" variant="Primary" size="300" disabled={busy || !name.trim()}>
+                <Button
+                  className={css.Control}
+                  type="submit"
+                  variant="Primary"
+                  size="300"
+                  disabled={busy || !name.trim()}
+                >
                   {t(`${PREFIX}.save`)}
                 </Button>
               </div>
@@ -261,6 +280,7 @@ export default function ProfilesDialog({
               <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
               <div className={css.Actions}>
                 <Button
+                  className={css.Control}
                   ref={confirmCancel}
                   size="300"
                   variant="Secondary"
@@ -271,6 +291,7 @@ export default function ProfilesDialog({
                   {t(`${PREFIX}.cancel`)}
                 </Button>
                 <Button
+                  className={css.Control}
                   size="300"
                   variant="Critical"
                   disabled={busy}
@@ -298,11 +319,13 @@ export default function ProfilesDialog({
           )}
         </div>
       </SheetScrollArea>
-      <div className={SheetFooter}>
+      <div className={`${SheetFooter} ${css.Footer}`}>
         <Button
+          className={css.Control}
           size="300"
           variant={draft ? 'Secondary' : 'Primary'}
-          fill={draft ? 'Soft' : 'Solid'}
+          fill="Soft"
+          before={<Icon size="100" src={Icons.Plus} aria-hidden />}
           disabled={!list || busy}
           onClick={() => startEditing()}
         >

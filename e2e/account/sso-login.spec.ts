@@ -111,7 +111,7 @@ test('adds a second account through single sign-on', async ({ page }) => {
   await waitForShell(page);
   await expectActiveStoredUsername(page, first);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await expect(page).toHaveURL(/addAccount=1/);
   await page.getByRole('link', { name: `Continue with ${PROVIDER.name}` }).click();
 
