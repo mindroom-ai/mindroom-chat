@@ -1,7 +1,6 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { useRoomModels } from '../../models/useRoomModels';
 import { resolveCompactThreadParticipantModels } from '../overview/compactThreadParticipantModel';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
@@ -9,7 +8,11 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
-import { threadRootPluginEvent } from '../cross-room/threadSignals';
+import {
+  threadRootForDisplay,
+  threadRootPluginEvent,
+  type LocalThreadSignalEvents,
+} from '../cross-room/threadSignals';
 import { getThreadSignalsReader, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
 import {
   CompactThreadCardRow,
@@ -42,6 +45,7 @@ type AllThreadCardRowProps = Pick<
   | 'onOpenMenu'
 > & {
   entry: CrossRoomThreadIndexEntry;
+  local?: LocalThreadSignalEvents;
   roomItem: SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>;
   onRoomMounted?: (roomId: string) => () => void;
   showRoomBadge: boolean;
@@ -56,6 +60,7 @@ type AllThreadCardRowProps = Pick<
 
 export const AllThreadCardRow = memo(function AllThreadCardRow({
   entry,
+  local,
   ignoredFilter,
   freeText,
   roomItem,
@@ -90,13 +95,14 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const signalsVersion = useThreadSignalsVersion(mx, room.roomId, entry.threadRootId);
   const useAuthentication = useMediaAuthentication();
   // Use the same renderer input as Activity, including the newest readable edit.
+  const root = threadRootForDisplay(room, entry.threadRootId, local?.root);
   const replyEvent = hasMessagePreviews()
-    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now()).lastReply?.event
+    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local).lastReply?.event
     : undefined;
   const replyPreview = useMessagePreview(replyEvent, myUserId);
   const replySender = replyEvent?.sender;
   const pluginTitle = useMessagePreview(
-    hasMessagePreviews() ? threadRootPluginEvent(room, entry) : undefined,
+    hasMessagePreviews() ? threadRootPluginEvent(room, entry, root ?? null) : undefined,
     myUserId
   );
 
@@ -121,7 +127,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
             },
           }
         : threadRecord;
-    const rootEvent = getThreadRootCandidate(room, entry.threadRootId);
+    const rootEvent = root?.event;
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,
@@ -151,6 +157,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     };
   }, [
     entry.threadRootId,
+    root?.event,
     trustVersion,
     i18n.language,
     metaVersion,

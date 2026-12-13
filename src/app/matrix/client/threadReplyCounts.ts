@@ -3,6 +3,7 @@ import {
   RoomEvent,
   THREAD_RELATION_TYPE,
   ThreadEvent,
+  type EventTimeline,
   type IRoomTimelineData,
   type IThreadBundledRelationship,
   type MatrixClient,
@@ -10,21 +11,16 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
+import { isKnownRedactedEventId } from '../eventRevision';
 import { watchRoomThreads } from '../watchRoomThreads';
 
-// The MindRoom SDK patch leaves a thread unopened (summary only) until the app shows or opens it.
-// Its reply count starts at the root's server summary (the `m.thread` count) and grows by one for
-// every reply added after the SDK read that summary. A batch that brings the root together with
-// replies its summary already counts (the first sync, the saved sync replayed after a reload, a
-// limited sync, the event cache) counted those replies twice: 4, 6 and 8 for threads of 2, 3 and
-// 4. This module keeps the count of an unopened thread at what its summary and the replies the
-// client holds imply, also while the thread opens. An opened thread counts from the server's root
-// and first page, and is left to the SDK.
+// Saved sync, limited sync and cache hydration can replay replies the root bundle already
+// counts. Reconcile unopened threads against that bundle; leave opened threads to the SDK.
 
 type ThreadSummary = IThreadBundledRelationship;
 
 /** The SDK thread's own reply counter; `Thread.length` adds the replies still being sent. */
-type ThreadReplyCounter = { replyCount: number };
+type ThreadReplyCounter = { replyCount: number; pendingReplyCount: number };
 
 const readSummary = (event: MatrixEvent | null | undefined): ThreadSummary | undefined => {
   const summary = event?.getServerAggregatedRelation<ThreadSummary>(THREAD_RELATION_TYPE.name);
@@ -34,61 +30,152 @@ const readSummary = (event: MatrixEvent | null | undefined): ThreadSummary | und
 const isReplyOf = (thread: Thread, event: MatrixEvent): boolean =>
   event.getId() !== thread.id && event.isRelation(THREAD_RELATION_TYPE.name);
 
+const confirmedReplies = (thread: Thread) =>
+  thread.events.filter(
+    (event) => event.status === null && isReplyOf(thread, event) && !event.isRedacted()
+  );
+
 /** How many replies the thread holds that came after the summary's latest reply. */
-const countRepliesAfterSummary = (thread: Thread, summary: ThreadSummary): number => {
-  const sent = thread.events.filter((event) => isReplyOf(thread, event) && event.status === null);
+const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): number => {
   const latestIndex = sent.findIndex((event) => event.getId() === summary.latest_event.event_id);
   if (latestIndex !== -1) return sent.length - latestIndex - 1;
   // The latest reply is not held (a sync gap moved it out of the live timeline): go by time.
   return sent.filter((event) => event.getTs() > summary.latest_event.origin_server_ts).length;
 };
 
+/** The SDK folds pending (including detached) echoes into length, not its confirmed counter. */
+export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
+  (thread as unknown as ThreadReplyCounter | undefined | null)?.pendingReplyCount ?? 0;
+
+/** A confirmed count covers this time even when its last reply was removed. */
+export type ThreadReplyBoundary = { ts: number; eventId?: string };
+type ConfirmedReplies = { count: number; through?: ThreadReplyBoundary };
+export type ThreadReplyObservation = {
+  summary?: ThreadSummary;
+  timeline: EventTimeline;
+  count: number;
+};
+export const threadReplyPoint = (event?: MatrixEvent) => {
+  const eventId = event?.getId();
+  return event && eventId ? { eventId, ts: event.getTs() } : undefined;
+};
+export const latestThreadReplyPoint = (events: MatrixEvent[], through?: ThreadReplyBoundary) =>
+  events.reduce(
+    (last, event) => (event.getTs() >= (last?.ts ?? -Infinity) ? threadReplyPoint(event) : last),
+    through
+  );
+
+const repliesAfter = (sent: MatrixEvent[], { count, through }: ConfirmedReplies) => {
+  if (!through) return count === 0 ? sent : [];
+  const at = through.eventId ? sent.findIndex((event) => event.getId() === through.eventId) : -1;
+  return sent.filter(
+    (event, i) =>
+      event.getTs() > through.ts || (at !== -1 && i > at && event.getTs() === through.ts)
+  );
+};
+
+/** A wire summary plus its locally held suffix, or a retained count from before a sync gap. */
+export const reconcileThreadReplyCount = (
+  thread: Thread | null | undefined,
+  retained?: ConfirmedReplies,
+  previous?: ThreadReplyObservation
+) => {
+  const server = thread?.serverThreadSummary;
+  if (!server && !retained) return undefined;
+  const sent = thread ? confirmedReplies(thread) : [];
+  const latest = server?.latest_event;
+  const serverPoint =
+    thread && latest?.event_id && Number.isFinite(latest.origin_server_ts)
+      ? {
+          ts: latest.origin_server_ts,
+          eventId: isKnownRedactedEventId(thread.room, latest.event_id)
+            ? undefined
+            : latest.event_id,
+        }
+      : undefined;
+  const base =
+    server &&
+    (serverPoint || server.count === 0 || !sent.length) &&
+    Number.isSafeInteger(server.count) &&
+    server.count >= 0
+      ? { count: server.count, through: serverPoint }
+      : undefined;
+  const tail = base ? repliesAfter(sent, base) : [];
+  const observation = thread && {
+    summary: server,
+    timeline: thread.getUnfilteredTimelineSet().getLiveTimeline(),
+    count: sent.length,
+  };
+  const fresh = base && server !== previous?.summary;
+  const start = (fresh ? base : retained) ?? base;
+  if (!start) return undefined;
+  const newer = start === base ? tail : repliesAfter(sent, start);
+  // Same SDK timeline: reconcile losses among held replies, even without a wire summary.
+  // A limited sync can replace the timeline; absence from its shorter suffix proves nothing.
+  const removed =
+    start === retained && previous && observation?.timeline === previous.timeline
+      ? Math.max(0, previous.count - (observation.count - newer.length))
+      : 0;
+  const through = latestThreadReplyPoint(newer, start.through);
+  return {
+    count: Math.max(0, start.count + newer.length - removed),
+    through:
+      thread && through?.eventId && isKnownRedactedEventId(thread.room, through.eventId)
+        ? { ts: through.ts }
+        : through,
+    serverReply: serverPoint?.eventId ? serverPoint : undefined,
+    serverParticipated:
+      fresh && server
+        ? server.count > 0 && !!serverPoint?.eventId && server.current_user_participated === true
+        : undefined,
+    observation: observation || undefined,
+  };
+};
+
 /**
  * Corrects the reply count of an unopened thread to its root's summary count plus the replies the
  * client holds that the summary does not cover yet. A count below that stays, since redactions
  * lower it; a count equal to the summary's means the SDK read the summary again (it does once
- * server discovery ends) and dropped the newer replies. Returns whether the count changed.
+ * server discovery ends) and dropped the newer replies.
  */
-const settleThreadReplyCount = (thread: Thread): boolean => {
-  if (thread.initialEventsFetched) return false;
+const settleThreadReplyCount = (thread: Thread): void => {
+  if (thread.initialEventsFetched) return;
   const summary = readSummary(thread.rootEvent);
-  if (!summary) return false;
+  if (!summary) return;
   const counter = thread as unknown as ThreadReplyCounter;
-  const implied = summary.count + countRepliesAfterSummary(thread, summary);
+  const implied = summary.count + countRepliesAfterSummary(confirmedReplies(thread), summary);
   const settled =
     counter.replyCount === summary.count ? implied : Math.min(counter.replyCount, implied);
-  if (settled === counter.replyCount) return false;
+  if (settled === counter.replyCount) return;
   counter.replyCount = settled;
   thread.emit(ThreadEvent.Update, thread);
-  return true;
 };
 
-/**
- * A summary is a snapshot: once a reply it counts is redacted, it counts one reply too many, and
- * the thread cards and badges, which show the larger of the thread's count and the summary's, kept
- * showing the old number.
- */
+/** A redacted reply no longer contributes to the server bundle that counted it. */
+const withoutRedactedReply = (summary: ThreadSummary | undefined, reply: MatrixEvent) => {
+  const latest = summary?.latest_event;
+  return summary &&
+    latest &&
+    (reply.getId() === latest.event_id || reply.getTs() <= latest.origin_server_ts)
+    ? { ...summary, count: Math.max(0, summary.count - 1) }
+    : summary;
+};
+
 const removeRedactedReplyFromSummary = (root: MatrixEvent, reply: MatrixEvent): void => {
   const summary = readSummary(root);
-  if (!summary) return;
-  const latest = summary.latest_event;
-  if (reply.getId() !== latest.event_id && reply.getTs() > latest.origin_server_ts) return;
+  const updated = withoutRedactedReply(summary, reply);
+  if (updated === summary) return;
   const unsigned = root.getUnsigned();
   root.setUnsigned({
     ...unsigned,
     'm.relations': {
       ...unsigned['m.relations'],
-      [THREAD_RELATION_TYPE.name]: { ...summary, count: Math.max(0, summary.count - 1) },
+      [THREAD_RELATION_TYPE.name]: updated,
     },
   });
 };
 
-/**
- * A thread lowers its count when its room forwards a reply's BeforeRedaction. The SDK maps the
- * events of a room's first sync (also the saved sync after a reload) before it stores the room, so
- * those events never forwarded it, and redacting them left every count as it was. Forwarding
- * twice is a no-op.
- */
+/** Forward redactions for saved-sync events mapped before their room was stored. */
 const forwardRedactions = (room: Room, event: MatrixEvent): void => {
   room.reEmitter.reEmit(event, [MatrixEventEvent.BeforeRedaction]);
 };
@@ -111,18 +198,9 @@ const applyLateRedactions = (room: Room, thread: Thread): void => {
   room.processThreadedEvents(late, false);
 };
 
-/**
- * Keeps thread reply counts right for the client's whole life; call it before the client starts,
- * so it sees the saved sync. Returns a function that stops it.
- */
+/** Install after SDK listeners and before startup so saved sync is reconciled too. */
 export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
-  // The SDK announces a thread once its first batch is in, and updates it once each later batch
-  // is counted, also when it read the summary again.
-  // The SDK counts a reply once its thread's timeline adds it, and announces an opening thread
-  // only after its first page is in. Opening reads the root again, whose summary can count a reply
-  // that sync brings before that page, so the SDK counted it twice (5 for a thread of 4) and the
-  // count stayed once the thread was open. The count is settled as soon as each event is in; these
-  // listeners run after the SDK's own.
+  // Watch timeline insertion as well as Thread.Update: opening can count a sync reply twice.
   const timelineStops = new Map<Room, Map<Thread, () => void>>();
   const watchTimeline = (room: Room, thread: Thread) => {
     const stops = timelineStops.get(room);
@@ -148,6 +226,12 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
       if (redaction.status || !event.isRelation(THREAD_RELATION_TYPE.name)) return;
       const thread = event.threadRootId ? room.getThread(event.threadRootId) : null;
       if (!thread || event.getId() === thread.id) return;
+      const previous = thread.serverThreadSummary;
+      const server = withoutRedactedReply(previous, event);
+      // A count adjusted for the viewer's redacted reply cannot reconfirm their participation.
+      if (server && server !== previous && event.getSender() === room.myUserId)
+        server.current_user_participated = false;
+      thread.serverThreadSummary = server;
       new Set([thread.rootEvent, room.findEventById(thread.id)]).forEach(
         (root) => root && removeRedactedReplyFromSummary(root, event)
       );

@@ -188,6 +188,29 @@ describe('buildThreadRecord', () => {
       presentation: { rootPreviewText: 'The notes', latestReplyPreviewText: undefined },
     });
     expect(build('The notes').presentation.latestReplyPreviewText).toBeUndefined();
+    const restored = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      fallbackParticipantIds: ['@sender:server'],
+      evidence: {
+        exactReplyCount: 1,
+        replyCount: 3,
+        preview: {
+          reply: {
+            event: caption,
+            content: caption.getContent(),
+            source: { senderId: '@sender:server', eventId: '$caption' },
+          },
+        },
+      },
+    });
+    expect(restored.presentation).toMatchObject({
+      rootPreviewText: 'The notes',
+      latestReplyPreviewText: undefined,
+      lastSenderId: undefined,
+      messageCount: 1,
+    });
+    expect(restored.presentation.replySource).toBeUndefined();
     loaded.push(...makeReplies(1));
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,

@@ -50,6 +50,8 @@ import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from '
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
+import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
+import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
@@ -65,9 +67,11 @@ const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
 export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?: string) {
   const outsideView = needsYouOutside !== undefined;
   const scopeKey = getAllThreadsScopeKey(scope);
+  const global = !outsideView && scope.kind === 'all';
   const spaceId = !outsideView && scope.kind === 'space' ? scope.space.roomId : undefined;
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
+  const scrollMemory = getSpaceThreadsScrollMemory(mx);
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
@@ -84,8 +88,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     visibleIds,
     parents,
     hasMindroomAgents,
-    threadListsSettled,
     metaVersion,
+    checkpointVersion,
     standalone,
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
@@ -156,9 +160,17 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   );
   const activeRoomIds = useMemo(() => [...allowedRoomIds], [allowedRoomIds]);
   const waitingFilter = isRestrictedTriState(filterState.waiting);
+  const hasFreeText = !!filterState.freeText.trim();
   const hydrateForSearch =
-    !!filterState.freeText.trim() ||
-    !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
+    hasFreeText || !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
+  // These filters need reply evidence even for cards they currently exclude. Member profile
+  // hydration is separate: People and For Me can match without display names.
+  const needsEncryptedEvidence =
+    hasFreeText ||
+    !!filterState.fromTerms?.length ||
+    !!filterState.people?.length ||
+    filterState.forMe ||
+    isRestrictedTriState(filterState.agent);
   const threadMembers = useVisibleThreadMembers({
     mx,
     rooms,
@@ -172,19 +184,44 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const searchMemberVersion = hydrateForSearch ? threadMembers.loadedMembersVersion : 0;
   const searchMetaVersion = hydrateForSearch ? metaVersion : 0;
 
-  const mergedEntries = useMemo(
+  const liveEntries = useMemo(
     () =>
       outsideView
         ? outsideNeedsYou
         : measureDeepTracePhase('spaceThreads.collect', () =>
-            mergeMultiRoomThreadEntries(
-              indexSnapshot.entries,
-              standalone,
-              roomById,
-              ignoredUsersSet
-            )
+            mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById)
           ),
-    [ignoredUsersSet, indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
+    [indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
+  );
+  const checkpoint = useAllThreadsCheckpoint({
+    mx,
+    roomById,
+    live: liveEntries,
+    paused,
+    global,
+    scrollMemory,
+    scopeKey,
+    roomsVersion: checkpointVersion,
+    pinnedByRoom,
+    memberVersion: threadMembers.loadedMembersVersion,
+    searchRoomIds: global && needsEncryptedEvidence ? allowedRoomIds : undefined,
+  });
+  const threadListsSettled = useJoinedRoomThreadLists(
+    true,
+    orderedRoomIds,
+    !paused && !outsideView,
+    global ? 'all-threads' : 'foreground',
+    checkpoint.priority,
+    checkpoint.onListed
+  );
+  const mergedEntries = useMemo(
+    () =>
+      !outsideView && ignoredUsersSet.size
+        ? checkpoint.entries.filter(
+            (entry) => !entry.rootSenderId || !ignoredUsersSet.has(entry.rootSenderId)
+          )
+        : checkpoint.entries,
+    [checkpoint.entries, ignoredUsersSet, outsideView]
   );
   const triggers = useAllRoomTriggers(!paused && !outsideView);
   const snoozeNow = useSnoozeNow(
@@ -230,6 +267,12 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     { enabled: !paused && !outsideView }
   );
 
+  const invalidateCheckpoint = checkpoint.refresh;
+  useEffect(() => {
+    void waitingSignalsVersion;
+    if (!paused) invalidateCheckpoint?.();
+  }, [invalidateCheckpoint, paused, waitingSignalsVersion]);
+
   const result = useMemo(() => {
     void searchMemberVersion;
     void searchMetaVersion;
@@ -255,13 +298,20 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         signalsOf: (entry) => {
           const room = roomsById.get(entry.roomId)?.room;
           return room
-            ? getThreadSignalsReader(mx).read(room, entry, myUserId, filterNow)
+            ? getThreadSignalsReader(mx).read(
+                room,
+                entry,
+                myUserId,
+                filterNow,
+                checkpoint.roots?.get(entry.key)
+              )
             : undefined;
         },
       })
     );
   }, [
     allEntries,
+    checkpoint.roots,
     allowedRoomIds,
     filterState,
     hasMindroomAgents,
@@ -369,6 +419,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   );
 
   const isSettled =
+    checkpoint.ready &&
     indexSnapshot.bootstrapped &&
     (outsideView || (threadListsSettled && orderedRoomIds.every((id) => standalone.has(id))));
   const showLoading =
@@ -396,7 +447,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
             : undefined;
 
   return {
-    myUserId,
     threadMembers,
     scopeKey: outsideView ? `${scopeKey}:needsYouOutside` : scopeKey,
     scopeActive: hasThreadScopeRules(result.effectiveFilterState.scope),
@@ -433,6 +483,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     searchResetKey,
     handleOpenThread,
     handleThreadCreated,
-    scrollMemory: getSpaceThreadsScrollMemory(mx),
+    scrollMemory,
+    checkpoint,
   };
 }

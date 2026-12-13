@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { createClient, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
+import { MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -11,6 +12,12 @@ import {
   buildCrossRoomThreadIndexEntry,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import { loadRoomThreads, getThreadListRoot } from '../../event-store/threads/roomThreadList';
+import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
+import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
+import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import { liveEntry, reply, root, setup } from './test-utils/checkpointFixtures';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -23,6 +30,7 @@ vi.mock('../../plugins/pluginEntries', () => ({
       plugin: {
         messageRenderers: [
           {
+            trust: 'server',
             match: ({ content }) => 'com.example.preview' in content,
             Component: () => null,
             preview: ({ content }) => {
@@ -41,19 +49,19 @@ afterEach(cleanup);
 const NOW = 3000;
 
 const makeCardFixture = () => {
-  const userId = '@reader:example.org';
-  const roomId = '!studio:example.org';
-  const mx = createClient({ baseUrl: 'https://example.org', userId });
-  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  const room = new Room(roomId, mx, userId, { timelineSupport: true });
-  mx.store.storeRoom(room);
-
+  const room = setup();
+  const { client: mx, myUserId: userId } = room;
   const noop = () => undefined;
-  const card = (entry: CrossRoomThreadIndexEntry, config: ClientConfig = {}) => (
+  const card = (
+    entry: CrossRoomThreadIndexEntry,
+    config: ClientConfig = {},
+    local?: LocalThreadSignalEvents
+  ) => (
     <MatrixClientProvider value={mx}>
       <ClientConfigProvider value={config}>
         <AllThreadCardRow
           entry={entry}
+          local={local}
           roomItem={{ room, name: 'Studio', accentColor: 'blue' }}
           scrollRootRef={{ current: null }}
           showRoomBadge
@@ -136,6 +144,48 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
   expect(
     screen.getByRole('button', { name: /Open thread: Studio notes.*Voice message/ })
   ).toBeTruthy();
+});
+
+it('uses the listed root edit even when the SDK keeps a more recent reply', async () => {
+  const { mx, room, userId, card } = makeCardFixture();
+  const support = Thread.hasServerSideSupport;
+  const listing = Thread.hasServerSideListSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    const cached = root();
+    const bundle = { count: 1, latest_event: reply('$old', 200, 'Wooden pot').event };
+    cached.setUnsigned({ 'm.relations': { 'm.thread': bundle } });
+    restoreCachedRoomThreads(room, [{ rootEvent: cached }]);
+    await room.addLiveEvents([reply('$new', 400, 'Clay pot')], { addToState: false });
+    const edit = reply('$edit', 300, '* Rosemary', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Rosemary',
+        'm.mentions': { user_ids: [userId] },
+        'com.example.preview': 'Rosemary card',
+      },
+    });
+    const relations = { 'm.thread': bundle, 'm.replace': edit.event };
+    vi.mocked(mx.http.authedRequest).mockResolvedValueOnce({
+      chunk: [{ ...root().event, unsigned: { 'm.relations': relations } }],
+    });
+    await loadRoomThreads(room);
+    expect(room.getThread('$root')?.rootEvent).toBe(cached);
+    expect(getThreadListRoot(room, '$root')?.replacingEventId()).toBe('$edit');
+    const row = createCheckpointRoomReader(room, userId)(undefined, liveEntry(room));
+    expect(row.entry).toMatchObject({ rootPreviewText: 'Rosemary', isInvolved: true });
+    expect(row.next?.fact.rootEdit?.eventId).toBe('$edit');
+    expect(row.next?.fact.replyId).toBe('$new');
+    const signals = getThreadSignalsReader(mx).read(room, row.entry!, userId, NOW, row.local);
+    expect.soft(signals.mentionedMe).toBe(true);
+    render(card(row.entry!, {}, row.local));
+    expect(screen.getByRole('button', { name: /Open thread: Rosemary card/ })).toBeTruthy();
+  } finally {
+    Thread.hasServerSideSupport = support;
+    Thread.hasServerSideListSupport = listing;
+  }
 });
 
 it('reacts to a non-latest agent reply edit without a new index entry or meta version', () => {
