@@ -262,10 +262,19 @@ describe('useMindroomDeploymentServer', () => {
     expect(result.current.server).toBe(found);
     expect(mx.getRoom).not.toHaveBeenCalled();
     expect(answers.request).not.toHaveBeenCalled();
-    await expect(found.request(PATH)).resolves.toEqual({});
-    await serverAt(mx, DEPLOYMENT).request(PATH);
+    await expect(found.request(PATH, { redirect: 'follow' })).resolves.toEqual({});
+    expect(answers.request).toHaveBeenNthCalledWith(
+      1,
+      `${DEPLOYMENT}/api/client-sessions`,
+      expect.objectContaining({ method: 'POST', redirect: 'error' })
+    );
+    expect(answers.last()?.init.redirect).toBe('error');
+    await found.send(PATH);
+    expect(answers.last()?.init.redirect).toBe('error');
+    await serverAt(mx, DEPLOYMENT).request(PATH, { redirect: 'follow' });
+    expect(answers.last()?.init.redirect).toBe('follow');
     expect(answers.signInOrigins()).toEqual([DEPLOYMENT]);
-    expect(answers.bearers()).toEqual(['Bearer session-1', 'Bearer session-1']);
+    expect(answers.bearers()).toEqual(Array(3).fill('Bearer session-1'));
   });
 
   it.each([

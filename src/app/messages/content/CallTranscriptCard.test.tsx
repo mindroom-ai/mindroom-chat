@@ -8,6 +8,7 @@ import type { CallTranscript, CallTranscriptActionProps } from '@mindroom/client
 import { accountSettingsAtom } from '../../matrix/hooks/useAccountSettings';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
+import { getSearchResultOpenTarget } from '../../search/searchResultOpenTarget';
 import { RenderMessageContent } from './RenderMessageContent';
 
 // The sidecar of a long message, as the attachment cache hands it to the long-text renderer.
@@ -170,7 +171,15 @@ describe('a voice call transcript message', () => {
       hasRoom = true,
       config = {},
       eventId = '$call',
-    }: { hasRoom?: boolean; config?: ClientConfig; eventId?: string | null } = {}
+      targetEventId,
+      wireContent = content,
+    }: {
+      hasRoom?: boolean;
+      config?: ClientConfig;
+      eventId?: string | null;
+      targetEventId?: string;
+      wireContent?: IContent;
+    } = {}
   ) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
@@ -178,7 +187,7 @@ describe('a voice call transcript message', () => {
       event_id: eventId ?? undefined,
       sender,
       origin_server_ts: 1,
-      content,
+      content: wireContent,
     });
     const member = (userId: string) => {
       const known = MEMBERS[userId];
@@ -217,6 +226,7 @@ describe('a voice call transcript message', () => {
             <ClientConfigProvider value={config}>
               <RenderMessageContent
                 mEvent={mEvent}
+                eventId={targetEventId}
                 roomId={ROOM_ID}
                 displayName="Helper"
                 msgType={content.msgtype as string}
@@ -293,6 +303,31 @@ describe('a voice call transcript message', () => {
     expect(renderAction).toHaveBeenCalled();
     expect(renderAction.mock.lastCall?.[0].eventId).toBeUndefined();
   });
+
+  it.each([
+    ['$replacement', '$original', '$original'],
+    ['$replacement', '$unrelated', '$replacement'],
+    ['~local', '$original', undefined],
+    [null, '$original', undefined],
+  ])(
+    'uses the original event ID only for a synced replacement with a matching target (%s, %s)',
+    (eventId, targetEventId, expected) => {
+      enableActions();
+      const content = transcriptContent(VALID);
+      const wireContent = {
+        msgtype: content.msgtype,
+        body: '* Replaced',
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
+        'm.new_content': content,
+      };
+      // Search passes the wire edit event, its displayed replacement content, and the original target.
+      const target = getSearchResultOpenTarget({ event_id: eventId ?? '', content: wireContent });
+      expect(target.mainEventId).toBe('$original');
+      render(content, AGENT, /loud/i, undefined, { eventId, targetEventId, wireContent });
+      expect(renderAction).toHaveBeenCalled();
+      expect(renderAction.mock.lastCall?.[0].eventId).toBe(expected);
+    }
+  );
 
   it('resets plugin state only when the transcript changes and respects deployment disablement', () => {
     enableActions();

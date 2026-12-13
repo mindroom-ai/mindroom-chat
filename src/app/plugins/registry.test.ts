@@ -173,6 +173,7 @@ const entries = vi.hoisted(() => {
             { ...transcriptAction, id: '' },
             { ...transcriptAction, id: ' save ' },
             { id: 'bad-id', Component: {} },
+            { ...transcriptAction, Component: { $$typeof: 'not a symbol' } },
             transcriptAction,
             { ...transcriptAction, Component: banner },
           ],

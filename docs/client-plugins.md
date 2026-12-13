@@ -168,7 +168,7 @@ Use `trailing` to show a value, status or selection indicator after the shortcut
 
 #### Saving files
 
-`saveFile(source: Blob | string, fileName: string, mimeType?: string): Promise<boolean>` (since version 82) saves a generated `Blob` or a file URL the client can read. Call it from a user action, such as a button click. It opens the native destination picker in the iOS and Android apps and uses the browser download elsewhere. It returns `false` if the native picker is canceled, `true` if the native save succeeded or the browser download was requested, and rejects on failure.
+`saveFile(source: Blob | string, fileName: string, mimeType?: string): Promise<boolean>` (since version 82) saves a generated `Blob` or a file URL the client can read. Call it from a user action, such as a button click. It opens the native destination picker in the iOS and Android apps and uses the browser download elsewhere. It returns `false` if the native picker is canceled, `true` if the native save succeeded or the browser download was requested, and rejects on failure. The optional `mimeType` hint is used by Android; the browser and iOS use the file type and name.
 
 #### Text as the app shows it
 
@@ -647,7 +647,7 @@ A component that loads its code (a `lazy` component) shows nothing until the cod
 
 `ClientPlugin.callTranscriptActions` (since version 82) adds controls after the turns in the expanded call transcript card. Declare a list of `{ id, Component }`. Use a nonempty ID without surrounding whitespace, unique among the plugin's transcript actions. If an ID is repeated, only the first valid entry is used.
 
-`Component` gets `CallTranscriptActionProps` from `@mindroom/client-sdk/core`: `{ room, transcript, eventId? }`, the Matrix `Room`, the parsed `CallTranscript`, and the source message’s Matrix event ID when available. `eventId` is read-only and absent if there is no stable Matrix event ID; the action can still render. Treat the transcript as read-only. Its turns contain the speaker's Matrix user ID, text and, when known, an offset in seconds. The app only mounts actions when the card has a room and a complete, nonempty transcript from a trusted sender with validated speakers. Actions do not show in fallback content, unhydrated previews or transcripts truncated at the card's display limits.
+`Component` gets `CallTranscriptActionProps` from `@mindroom/client-sdk/core`: `{ room, transcript, eventId? }`, the Matrix `Room`, the parsed `CallTranscript`, and the source message’s Matrix event ID (the original message ID for edits) when available. `eventId` is read-only and absent if there is no stable Matrix event ID; the action can still render. Treat the transcript as read-only. Its turns contain the speaker's Matrix user ID, text and, when known, an offset in seconds. The app only mounts actions when the card has a room and a complete, nonempty transcript from a trusted sender with validated speakers. Actions do not show in fallback content, unhydrated previews or transcripts truncated at the card's display limits.
 
 Actions render in build and declaration order for enabled plugins. They unmount on collapse or when the transcript changes. A lazy action shows nothing while loading; an action that throws is hidden and reported under its plugin's tag, without hiding the transcript or the other actions.
 

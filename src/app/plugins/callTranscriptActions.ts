@@ -26,7 +26,7 @@ const isCallTranscriptAction = (value: unknown): value is CallTranscriptAction =
   value.id !== '' &&
   value.id === value.id.trim() &&
   (typeof value.Component === 'function' ||
-    (isRecord(value.Component) && '$$typeof' in value.Component));
+    (isRecord(value.Component) && typeof value.Component.$$typeof === 'symbol'));
 
 /** Plugins are not type-checked by the build. Keep the first valid action for each ID. */
 export const registerCallTranscriptActions = (value: unknown): readonly CallTranscriptAction[] => {

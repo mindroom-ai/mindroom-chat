@@ -163,6 +163,7 @@ export class ClientSessions {
     assertDispatchAuthorized(authorize);
     const response = await this.fetch(`${this.apiUrl}${SESSIONS_PATH}`, {
       method: 'POST',
+      redirect: 'error',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ openid_token: openIdToken }),
       signal,
@@ -267,7 +268,11 @@ export class ClientSessions {
       assertDispatchAuthorized(authorize);
       let response: Response;
       try {
-        response = await this.fetch(url, { ...init, headers: bearer(init, session) });
+        response = await this.fetch(url, {
+          ...init,
+          ...(authorize ? { redirect: 'error' } : {}),
+          headers: bearer(init, session),
+        });
       } catch (error) {
         if (isMindroomAbort(error) && !isMindroomRead(init.method ?? 'GET')) throw cancelled(true);
         throw error;
