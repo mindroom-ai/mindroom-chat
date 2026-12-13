@@ -378,6 +378,7 @@ export function prepareForwardContent(
     const display = source.longText && hydrated ? hydrated : original;
     let body = stripReply(display, source.hasReply);
     let html = getFormattedMessageBody(display) ?? '';
+    let preservedToolHtml = false;
     // These blocks are collapsed by the renderer regardless of who wrote them.
     const visibleHtml = stripHtmlBlocks(html);
     if (visibleHtml) html = visibleHtml.innerHTML;
@@ -393,8 +394,8 @@ export function prepareForwardContent(
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
       if (markers) {
         body = stripToolMarkerLines(markers);
-        // The old HTML still has tool marker elements and must not be used with rewritten text.
-        html = '';
+        html = markers.formattedBody ?? '';
+        preservedToolHtml = !!html;
       }
     } else if (visibleHtml) body = fallbackFromHtml(visibleHtml);
     if ((visibleHtml || toolRows) && !body.trim()) throw new ForwardError('noShareableText');
@@ -407,14 +408,21 @@ export function prepareForwardContent(
     if (!source.longText) {
       const formatted = html && sanitizeComposedHtml(html);
       const noteHtml = caption ? textParagraph(caption, quoteNote) : '';
-      const formattedContent = {
+      const withQuote = (quote: string) => ({
         ...content,
         format: 'org.matrix.custom.html',
-        formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(formatted || textParagraph(body, true))}`,
-      };
-      // A plain source that used to fit should still forward when its generated HTML doesn't.
-      if (formatted || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
-        content = formattedContent;
+        formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(quote)}`,
+      });
+      const richContent = formatted ? withQuote(formatted) : undefined;
+      if (
+        richContent &&
+        (!preservedToolHtml || contentBytes(richContent) <= MAX_EVENT_CONTENT_BYTES)
+      ) {
+        content = richContent;
+      } else {
+        // A forward that used to fit should still fit if the HTML quote is too large.
+        const literalContent = withQuote(textParagraph(body, true));
+        if (contentBytes(literalContent) <= MAX_EVENT_CONTENT_BYTES) content = literalContent;
       }
     }
   }

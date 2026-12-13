@@ -1,3 +1,4 @@
+import { render } from 'dom-serializer';
 import { isRecord } from '../lib/isRecord';
 import { sanitizeCustomHtml } from '../rich-text/sanitize';
 import {
@@ -155,12 +156,22 @@ export const scanToolMarkerLines = (
 export const scanForwardToolMarkerLines = (
   body: string,
   formattedBody: string | undefined
-): ToolMarkerScan | 'ambiguous' | undefined => {
+): (ToolMarkerScan & { formattedBody?: string }) | 'ambiguous' | undefined => {
   if (!formattedBody && !body.includes(MINDROOM_TOOL_REF_ICON)) return undefined;
   const rawHtml = formattedBody ?? formatMessageTextBodyAsHtml(body);
   const html = rawHtml ? sanitizeCustomHtml(rawHtml) : '';
-  const rendered = getRenderedToolRefs(html);
-  if (rendered.toolBlocks.length > 0) return matchToolMarkerLines(body, rendered) ?? 'ambiguous';
+  const rendered = getRenderedToolRefs(html, !!formattedBody);
+  if (rendered.toolBlocks.length > 0) {
+    const scan = matchToolMarkerLines(body, rendered);
+    if (!scan) return 'ambiguous';
+    return {
+      ...scan,
+      // Never send the HTML synthesized to recognize markers in a plain body.
+      formattedBody: rendered.markerlessDom
+        ? render(rendered.markerlessDom, { encodeEntities: 'utf8' }).trim()
+        : undefined,
+    };
+  }
 
   // A marker in either representation that the scanner could not match is not safe to forward.
   if (
