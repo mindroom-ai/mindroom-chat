@@ -593,7 +593,7 @@ describe('deep diagnostic trace storage failure', () => {
         const close = vi.spyOn(db, 'close');
         hung.resolve(db);
         await nextTurn();
-        expect(close).toHaveBeenCalled();
+        expect(close).toHaveBeenCalledOnce();
       };
     };
     const unhandled = vi.fn();
@@ -670,7 +670,7 @@ describe('deep diagnostic trace storage failure', () => {
         const healthy = tracked.database;
         hung.resolve(orphan);
         await nextTurn();
-        expect(closeOrphan).toHaveBeenCalled();
+        expect(closeOrphan).toHaveBeenCalledOnce();
         const snapshot = await trace.readDeepTraceSnapshot();
         expect(
           snapshot.events.filter(({ name }) => name === 'test.before_wedged_open')
@@ -730,6 +730,65 @@ describe('deep diagnostic trace storage failure', () => {
         hung.resolve(1);
         done.resolve();
       }
+    });
+
+    it.each([false, true])(
+      'does not replay a committed flush whose done promise is lost (new event: %s)',
+      async (queueMore) => {
+        const tracked = await trackLiveDatabase();
+        await trace.setDeepTraceEnabled(true);
+        const db = tracked.database;
+        const committed = deferred<void>();
+        const lostDone = deferred<void>();
+        const transaction = db.transaction.bind(db);
+        vi.spyOn(db, 'transaction').mockImplementationOnce((...args) => {
+          const tx = transaction(...args);
+          void tx.done.then(committed.resolve, committed.reject);
+          return {
+            objectStore: tx.objectStore.bind(tx),
+            abort: tx.abort.bind(tx),
+            done: lostDone.promise,
+          } as typeof tx;
+        });
+        trace.recordDeepTraceEvent('test.committed', undefined, { flush: true });
+        try {
+          await committed.promise;
+          expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(true);
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+            flushing: false,
+            lastFailure: { stage: 'flush', errorName: 'TimeoutError' },
+          });
+          if (queueMore) trace.recordDeepTraceEvent('test.queued_after_commit');
+          await vi.advanceTimersByTimeAsync(1_000);
+          await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+          const { events, stats } = await trace.readDeepTraceSnapshot();
+          expect(
+            events.filter(({ name }) => name.startsWith('test.')).map(({ name }) => name)
+          ).toEqual(
+            queueMore ? ['test.committed', 'test.queued_after_commit'] : ['test.committed']
+          );
+          expect(stats.eventCount).toBe(events.length);
+          expect(tracked.openLive).toHaveBeenCalledTimes(2);
+        } finally {
+          lostDone.resolve();
+        }
+      }
+    );
+
+    it('finishes an activation abandoned by opt-out and closes its late handle once', async () => {
+      const resumeOpen = await hangNextOpen();
+      const settled = vi.fn();
+      void trace.setDeepTraceEnabled(true).then(settled, settled);
+      await trace.setDeepTraceEnabled(false);
+      await expect(trace.setDeepTraceEnabled(true)).resolves.toBe(true);
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledExactlyOnceWith(false);
+      await resumeOpen();
+      expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
+      expect(trace.getDeepTraceHealthSnapshot().lastFailure).toBeNull();
     });
 
     it('keeps the memory tail after repeated open timeouts exhaust the retry budget', async () => {
@@ -810,7 +869,7 @@ describe('deep diagnostic trace storage failure', () => {
       expect(tracked.openLive).toHaveBeenCalledTimes(2);
     });
 
-    it('releases both a wedged live clear transaction and a wedged archive open', async () => {
+    it('releases both a wedged live clear transaction and a wedged archive export', async () => {
       const tracked = await trackLiveDatabase();
       await trace.setDeepTraceEnabled(true);
       const resumeArchive = await hangNextOpen();
@@ -824,13 +883,18 @@ describe('deep diagnostic trace storage failure', () => {
         name: 'TimeoutError',
         message: 'Abnormal trace clear timed out',
       });
+      const exporting = expect(trace.readAbnormalDeepTraceSnapshot()).rejects.toMatchObject({
+        name: 'TimeoutError',
+      });
       await vi.advanceTimersByTimeAsync(5_000);
       await clearing;
       expect(abort).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(5_000);
+      await exporting;
       expect(abort).toHaveBeenCalledOnce();
-      await trace.clearDeepTrace();
+      expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
       await resumeArchive();
+      await trace.clearDeepTrace();
       expect(tracked.openLive).toHaveBeenCalledTimes(2);
       expect((await trace.readDeepTraceSnapshot()).events).toEqual([]);
       expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
@@ -980,25 +1044,40 @@ describe('deep diagnostic trace storage failure', () => {
       expect(await archive!.count('meta')).toBe(0);
     });
 
-    it('flushes live events during a stalled archive open and preserves the original tail', async () => {
-      const { openArchive, resumeOpen } = await stallArchiveOpen();
-      const activated = vi.fn();
-      const enabling = trace.setDeepTraceEnabled(true).then(activated);
-      try {
-        await vi.waitFor(() => expect(openArchive).toHaveBeenCalledOnce());
-        await vi.waitFor(() => expect(activated).toHaveBeenCalledWith(true));
-        trace.recordDeepTraceEvent('test.after_reload', undefined, { flush: true });
-        expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
-          expect.objectContaining({ name: 'test.after_reload' })
-        );
-        // Simulate eviction of the pre-crash event while the archive open is still waiting.
-        await live.delete('events', 1);
-      } finally {
-        resumeOpen();
-        await enabling;
+    it.each([false, true])(
+      'preserves the evicted pre-crash tail after a 12 s archive open (export eviction: %s)',
+      async (evictOpening) => {
+        vi.useFakeTimers({
+          toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+        });
+        const { openArchive, resumeOpen } = await stallArchiveOpen();
+        const activated = vi.fn();
+        const enabling = trace.setDeepTraceEnabled(true).then(activated);
+        try {
+          await vi.waitFor(() => expect(openArchive).toHaveBeenCalledOnce());
+          await vi.waitFor(() => expect(activated).toHaveBeenCalledWith(true));
+          trace.recordDeepTraceEvent('test.after_reload', undefined, { flush: true });
+          expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+            expect.objectContaining({ name: 'test.after_reload' })
+          );
+          // Simulate eviction of the pre-crash event while the archive open is still waiting.
+          await live.delete('events', 1);
+          const exporting = evictOpening
+            ? expect(trace.readAbnormalDeepTraceSnapshot()).rejects.toMatchObject({
+                name: 'TimeoutError',
+              })
+            : undefined;
+          await vi.advanceTimersByTimeAsync(12_000);
+          await exporting;
+          expect(openArchive).toHaveBeenCalledOnce();
+        } finally {
+          resumeOpen();
+          await enabling;
+        }
+        expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+        expect(openArchive).toHaveBeenCalledTimes(evictOpening ? 2 : 1);
       }
-      expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
-    });
+    );
 
     it.each(['Clear', 'Debug Mode off'])('reports a stalled archive clear (%s)', async (action) => {
       const { DEBUG_MODE_KEY, getDebugModeEnabled, setDebugModeEnabled } =
@@ -1031,6 +1110,46 @@ describe('deep diagnostic trace storage failure', () => {
         expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
       }
     });
+
+    it.each([false, true])(
+      'eventually wipes a seeded archive after a 12 s open (export eviction: %s)',
+      async (evictOpening) => {
+        vi.useFakeTimers({
+          toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+        });
+        const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+        const archive = await openDB(trace.DEEP_TRACE_ABNORMAL_DB_NAME, 1, {
+          upgrade(db) {
+            db.createObjectStore('events', { autoIncrement: true });
+            db.createObjectStore('meta');
+          },
+        });
+        await archive.add('events', preCrash);
+        const { openArchive, resumeOpen } = await stallArchiveOpen();
+        try {
+          const clearing = expect(trace.clearDeepTrace()).rejects.toMatchObject({
+            name: 'TimeoutError',
+            message: 'Abnormal trace clear timed out',
+          });
+          const exporting = evictOpening
+            ? expect(trace.readAbnormalDeepTraceSnapshot()).rejects.toMatchObject({
+                name: 'TimeoutError',
+              })
+            : undefined;
+          await vi.advanceTimersByTimeAsync(5_000);
+          await clearing;
+          await vi.advanceTimersByTimeAsync(7_000);
+          await exporting;
+          expect(await archive.count('events')).toBe(1);
+          resumeOpen();
+          await vi.waitFor(async () => expect(await archive.count('events')).toBe(0));
+          expect(openArchive).toHaveBeenCalledTimes(evictOpening ? 2 : 1);
+        } finally {
+          resumeOpen();
+          archive.close();
+        }
+      }
+    );
 
     it('does not archive the clean page when the next page crashes before flushing', async () => {
       // Only the earlier, clean page wrote to the ring; the flight session is from the next page.
