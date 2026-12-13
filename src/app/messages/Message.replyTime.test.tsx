@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageLayout } from '../preferences/settings';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
@@ -66,14 +66,14 @@ const renderMessage = async (
     <Message
       room={{ roomId: '!room:example.org', getTimelineForEvent: () => undefined } as never}
       mEvent={
-        {
-          threadRootId: undefined,
-          getContent: () => content,
-          getId: () => '$event',
-          getSender: () => '@mindroom_helper:example.org',
-          getTs: () => START,
-          isRedacted: () => false,
-        } as unknown as MatrixEvent
+        new MatrixEvent({
+          type: 'm.room.message',
+          room_id: '!room:example.org',
+          event_id: '$event',
+          sender: '@mindroom_helper:example.org',
+          origin_server_ts: START,
+          content,
+        })
       }
       collapse={collapse}
       highlight={false}

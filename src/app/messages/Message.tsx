@@ -1437,9 +1437,7 @@ export function Message({
       </Box>
     );
     // Provenance belongs to the original event. A replacement may change the body, not the link.
-    const rawForwardSource = (mEvent.getClearContent() ?? mEvent.event.content)?.[
-      FORWARD_SOURCE_KEY
-    ];
+    const rawForwardSource: unknown = mEvent.getOriginalContent()[FORWARD_SOURCE_KEY];
     const forwardSource =
       rawForwardSource !== undefined &&
       mEvent.getType() === 'm.room.message' &&

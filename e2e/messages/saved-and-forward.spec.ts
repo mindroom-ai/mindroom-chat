@@ -354,6 +354,54 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(edited);
 });
 
+test('jumps back to an already selected source after scrolling away in the thread', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const { room, root, reply, peer, viewer } = await fixture(page, 'forward_repeat');
+  const relation = { rel_type: 'm.thread', event_id: root };
+  await Promise.all(
+    Array.from({ length: 24 }, (_, index) =>
+      sendRoomMessage(HOMESERVER, peer.accessToken, room, {
+        msgtype: 'm.text',
+        body: `Checklist item ${index + 1}\nInspect the equipment\nRecord the result`,
+        'm.relates_to': relation,
+      })
+    )
+  );
+  const forwarded = await sendRoomMessage(HOMESERVER, viewer.accessToken, room, {
+    msgtype: 'm.text',
+    body: `> ${REPLY}`,
+    'm.relates_to': relation,
+    'io.mindroom.forward_source': { room_id: room, event_id: reply, thread_root_id: root },
+  });
+  await page.goto(pathFor(room, root, forwarded));
+  const thread = page.getByTestId('thread-column');
+  const link = rowFor(thread, forwarded).getByRole('button', {
+    name: 'Forwarded from Private dispatch',
+  });
+  const source = rowFor(thread, reply);
+  const isSourceRoute = (url: URL) => {
+    const [, , sourceRoom, sourceEvent] = url.pathname.split('/').map(decodeURIComponent);
+    return sourceRoom === room && sourceEvent === reply && url.searchParams.get('threadId') === root;
+  };
+  await link.click();
+  await expect(page).toHaveURL(isSourceRoute);
+  await expect(source).toBeInViewport();
+
+  // The address still points to the source, but the reader is back at the forwarded copy.
+  const scroller = thread.locator('[data-thread-header-scroller]');
+  await expect(async () => {
+    await scroller.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+    await expect(link).toBeInViewport({ timeout: 1_000 });
+    await expect(source).not.toBeInViewport({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  await expect(page).toHaveURL(isSourceRoute);
+  await link.click();
+  await expect(source).toBeInViewport();
+  await expect(page).toHaveURL(isSourceRoute);
+});
+
 test.describe('Forward on a short touch viewport', () => {
   test.use({ viewport: { width: 667, height: 375 }, hasTouch: true });
 

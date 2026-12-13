@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocation, type NavigateOptions } from 'react-router-dom';
 import { Text } from 'folds';
 import { RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
@@ -8,13 +9,16 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import type { ForwardSourceRef } from '../../matrix/protocol/forwardSource';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { useRouteParam } from '../../navigation/useRoomRouteParams';
 import { IsolatedText, isolateInSentence, revealDirectionControls } from '../../ui/directional';
 import * as css from './ForwardSourceLabel.css';
 
 export function ForwardSourceLabel({ source }: { source: ForwardSourceRef }) {
   const { t } = useTranslation();
   const room = useJoinedRoom(useMatrixClient(), source.room_id);
-  const { navigateRoomThread, navigateRoomFocusEvent } = useRoomNavigate();
+  const { navigateRoom, navigateRoomThread, navigateRoomFocusEvent } = useRoomNavigate();
+  const routedEventId = useRouteParam('eventId');
+  const location = useLocation();
   const [, refresh] = useForceUpdate();
   const { event_id: eventId, thread_root_id: threadId } = source;
   useEffect(() => {
@@ -47,8 +51,28 @@ export function ForwardSourceLabel({ source }: { source: ForwardSourceRef }) {
           onClick={(event) => {
             event.stopPropagation();
             if (!isJoinedRoom(room) || room.findEventById(eventId)?.isRedacted()) return;
-            if (threadId) navigateRoomThread(room.roomId, threadId, eventId);
-            else navigateRoomFocusEvent(room.roomId, eventId);
+            const open = (opts?: NavigateOptions) => {
+              if (threadId) navigateRoomThread(room.roomId, threadId, eventId, opts);
+              else navigateRoomFocusEvent(room.roomId, eventId, opts);
+            };
+            const params =
+              routedEventId === eventId ? new URLSearchParams(location.search) : undefined;
+            const alreadyFocused =
+              params &&
+              (threadId
+                ? params.get('threadId') === threadId
+                : !params.has('threadId') && params.get('focusEvent') === '1');
+            if (!alreadyFocused) {
+              open();
+              return;
+            }
+            // The timeline only acts on a changed event ID. Clear it without leaving the thread
+            // or changing where Back returns, then restore the permalink on the next frame.
+            const state: unknown = location.state;
+            const replace = { replace: true, state };
+            if (threadId) navigateRoomThread(room.roomId, threadId, undefined, replace);
+            else navigateRoom(room.roomId, undefined, replace);
+            requestAnimationFrame(() => open(replace));
           }}
         >
           <span aria-hidden="true">↗ </span>
