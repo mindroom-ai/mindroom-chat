@@ -409,7 +409,15 @@ test.describe('on a narrow touchscreen', () => {
     await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toHaveCount(0);
     await expect(copyFileLink(row, 'buoy.png')).toBeHidden();
     await buoy.tap();
-    await expect(page.getByRole('dialog', { name: 'buoy.png', exact: true })).toBeVisible();
+    const viewer = page.getByRole('dialog', { name: 'buoy.png', exact: true });
+    const title = viewer.getByText('buoy.png', { exact: true });
+    const download = viewer.getByRole('button', { name: 'Download', exact: true });
+    await expect(title).toBeVisible();
+    await expect(download).toBeInViewport({ ratio: 1 });
+    await page.evaluate(() => document.fonts.ready);
+    const titleBox = (await title.boundingBox())!;
+    expect((await download.boundingBox())!.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+    expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 });
 

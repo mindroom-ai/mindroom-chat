@@ -1,8 +1,10 @@
-import { keyframes, style } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
+import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 
 const surfacePaint = { color: color.Surface.OnContainer, background: color.Surface.Container };
 const centeredFlex = { display: 'flex', alignItems: 'center', justifyContent: 'center' } as const;
+const phone = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
 
 // The viewer fills its modal: the header bar on top, the zoomable image area below.
 export const ImageViewer = style([
@@ -21,9 +23,29 @@ export const ImageViewerHeader = style([
   },
 ]);
 
-// With an event link in the header, keep room for the active filename on narrow phones.
+// On phones, Back and the filename share a row clear of the attachment actions.
+export const AttachmentHeader = style({
+  '@media': {
+    [phone]: {
+      display: 'grid',
+      gridTemplateColumns: 'auto minmax(0, 1fr)',
+      blockSize: 'auto',
+      paddingBlock: config.space.S100,
+      rowGap: config.space.S100,
+    },
+  },
+});
+
+export const AttachmentActions = style({
+  '@media': { [phone]: { gridColumn: '1 / -1', justifyContent: 'end', gap: config.space.S100 } },
+});
+
+globalStyle(`${AttachmentHeader} > button, ${AttachmentActions} > button`, {
+  '@media': { [phone]: { minInlineSize: 44, minBlockSize: 44, blockSize: 'auto' } },
+});
+
 export const DownloadText = style({
-  '@media': { '(max-width: 27rem)': { display: 'none' } },
+  '@media': { [phone]: { whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'center' } },
 });
 
 // Pointer gestures pan the image here, so the browser must not scroll or zoom the page.

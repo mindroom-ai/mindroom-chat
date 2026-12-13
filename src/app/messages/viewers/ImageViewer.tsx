@@ -356,7 +356,14 @@ export const ImageViewer = as<'div', ImageViewerProps>(
         {...props}
         ref={ref}
       >
-        <Header size="400" appearance="inherit" className={css.ImageViewerHeader}>
+        <Header
+          size="400"
+          appearance="inherit"
+          className={classNames(
+            css.ImageViewerHeader,
+            headerActions ? css.AttachmentHeader : undefined
+          )}
+        >
           <IconButton
             aria-label={t('sharedUi.imageViewer.close')}
             onClick={requestClose}
@@ -375,7 +382,12 @@ export const ImageViewer = as<'div', ImageViewerProps>(
               </Text>
             )}
           </Box>
-          <Box alignItems="Center" shrink="No" gap="200">
+          <Box
+            alignItems="Center"
+            shrink="No"
+            gap="200"
+            className={headerActions ? css.AttachmentActions : undefined}
+          >
             <IconButton
               aria-label={t('sharedUi.imageViewer.zoomOut')}
               aria-describedby={hintId}
