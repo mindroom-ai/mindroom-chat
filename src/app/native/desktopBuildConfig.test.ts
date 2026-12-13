@@ -18,6 +18,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
@@ -1157,6 +1158,77 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     expect(localRes.status, localRes.stderr).toBe(0);
     expect(localRes.commands.some((c) => c.cmd === 'fetch-desktop-helper')).toBe(true);
     expect(existsSync(join(localFixture.root, 'build/electron', HELPER_BUNDLE_NAME))).toBe(true);
+  }, 15_000);
+});
+
+describe('scripts/build-linux-desktop.sh --verify-only', () => {
+  it('uses a foreground timeout only for the packaged smoke launch', () => {
+    const root = makeTempDir('mindroom-linux-build-');
+    const bin = join(root, 'bin');
+    const app = join(root, 'squashfs-root');
+    const log = join(root, 'timeouts.log');
+    const script = join(bin, 'build-linux-desktop.sh');
+    const executable = (path: string, body: string) =>
+      writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    mkdirSync(bin);
+    copyFileSync(resolve('scripts/build-linux-desktop.sh'), script);
+    mkdirSync(join(app, 'resources'), { recursive: true });
+    const desktop = 'StartupWMClass=mindroom-chat\nName=MindRoom Chat\n';
+    writeFileSync(join(app, 'mindroom-chat.desktop'), desktop);
+    writeFileSync(join(app, 'resources/app.asar'), 'asar');
+    writeFileSync(join(app, 'resources/app-update.yml'), 'url: /releases/download/linux-feed\n');
+    const refusal = 'MindRoom Chat cannot start with Chromium sandboxing disabled';
+    executable(join(app, 'AppRun'), `echo '${refusal}' >&2\nexit 1`);
+    executable(join(app, 'mindroom-chat'), 'mkdir "$XDG_CONFIG_HOME/MindRoom Chat"');
+
+    const appImage = join(root, 'MindRoom-Chat-x86_64.AppImage');
+    const blockmap = deflateRawSync(
+      '{"version":"2","files":[{"name":"file","offset":0,"checksums":["a"],"sizes":[1]}]}'
+    );
+    const trailer = Buffer.alloc(4);
+    trailer.writeUInt32BE(blockmap.length);
+    const extract = Buffer.from('#!/bin/sh\ncp -R "$TEST_APP" squashfs-root\nexit $?\n');
+    writeFileSync(appImage, Buffer.concat([extract, blockmap, trailer]), { mode: 0o755 });
+    const deb = join(root, 'MindRoom-Chat-amd64.deb');
+    writeFileSync(deb, 'deb');
+
+    const dpkgDeb = `case "$1" in
+  -I) printf 'Package: mindroom-chat\\nArchitecture: amd64\\nHomepage: https://github.com/mindroom-ai/mindroom-chat\\n' ;;
+  -c) echo './opt/mindroom-chat/resources/app.asar' ;;
+  -x) mkdir -p "$3/usr/share/applications" "$3/opt/mindroom-chat/resources" &&
+      cp "$TEST_APP/mindroom-chat.desktop" "$3/usr/share/applications/" &&
+      cd "$3/opt/mindroom-chat/resources" && cp "$TEST_APP/resources/app.asar" . &&
+      echo deb > package-type && echo profile > apparmor-profile ;;
+  *) exit 2 ;;
+esac`;
+    executable(join(bin, 'dpkg-deb'), dpkgDeb);
+    executable(join(bin, 'uname'), 'echo x86_64');
+    executable(join(bin, 'xvfb-run'), 'export TEST_XVFB=1\nshift 2\nexec "$@"');
+    const timeout = `printf '%s\\n' "\${TEST_XVFB:-0} $*" >> "$TEST_LOG"
+if [ "$1" = --foreground ]; then shift; fi
+shift 5
+"$@" && exit 124`;
+    executable(join(bin, 'timeout'), timeout);
+
+    const bash = process.platform === 'darwin' ? '/bin/bash' : 'bash';
+    const res = spawnSync(bash, [script, '--arch', 'x64', '--verify-only', appImage, deb], {
+      encoding: 'utf8',
+      timeout: 10_000,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        TMPDIR: root,
+        MINDROOM_LINUX_REQUIRE_SMOKE: '1',
+        TEST_APP: app,
+        TEST_LOG: log,
+      },
+    });
+    expect(res.status, res.stderr || res.error?.message).toBe(0);
+    expect(res.stderr).toBe('');
+    expect(res.stdout.trim()).toBe('Verified Linux desktop artifacts (x64)');
+    expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+      expect.stringMatching(/^0 -k 5 -s TERM 30 .+\/squashfs-root\/AppRun /),
+      expect.stringMatching(/^1 --foreground -k 5 -s TERM 10 .+\/squashfs-root\/mindroom-chat /),
+    ]);
   }, 15_000);
 });
 

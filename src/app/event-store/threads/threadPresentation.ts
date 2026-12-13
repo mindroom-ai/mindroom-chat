@@ -183,6 +183,10 @@ type ResolveThreadPresentationSnapshotOptions = ResolveThreadSummaryInfoOptions 
   rootEvent?: MatrixEvent;
   rootCaptionId?: string;
   rootMemberIds?: ReadonlySet<string>;
+  relatedReplies?: {
+    originalTextByFile: ReadonlyMap<string, MatrixEvent>;
+    peers: readonly MatrixEvent[];
+  };
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
   /** Per-pass member display-name memo shared across records in one room build. */
@@ -198,6 +202,7 @@ export const resolveThreadPresentationSources = ({
   rootEvent,
   rootCaptionId,
   rootMemberIds,
+  relatedReplies,
   preferredSummaryInfo,
   fallbackSummaryInfo,
   historyReply,
@@ -212,7 +217,8 @@ export const resolveThreadPresentationSources = ({
 }: ResolveThreadPresentationSnapshotOptions) => {
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
-  const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
+  const isSendPart = (id = '') =>
+    rootMemberIds?.has(id) || relatedReplies?.originalTextByFile.has(id);
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
   const summaryReply = bundle.source ? bundle.source.sdkReply : getThreadSummaryReply(thread);
@@ -244,11 +250,20 @@ export const resolveThreadPresentationSources = ({
   // A title can displace a folded request from the SDK summary. Consult its retained
   // copy for a matching observation, without presenting it as another reply.
   const extras = [summaryReply, bundledReply, evidence?.detachedCaption, selected?.event];
+  // A text owner can have newer copies in another SDK segment or a retained Classic page.
+  let owners: Map<string, Set<MatrixEvent>> | undefined;
+  if (relatedReplies) {
+    owners = new Map();
+    for (const owner of relatedReplies.originalTextByFile.values())
+      owners.set(owner.getId()!, new Set([owner]));
+    for (const peer of relatedReplies.peers) owners.get(peer.getId()!)?.add(peer);
+  }
   const remaining = new Set([
     selected?.source.eventId,
     historyReply?.eventId,
     rootCaptionId,
     ...extras.map((e) => e?.getId()),
+    ...(owners?.keys() ?? []),
   ]);
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
@@ -256,11 +271,12 @@ export const resolveThreadPresentationSources = ({
   const consider = (id: string, loaded?: MatrixEvent) => {
     const extra = remaining.delete(id);
     const isCaption = id === rootCaptionId;
-    if (!isCaption && rootMemberIds?.has(id)) return;
+    if (!isCaption && (id === threadRootId || isSendPart(id))) return;
     // An ordinary edit cannot move an older loaded event ahead of the displayed reply.
     const activity = loaded && getThreadReplyActivityTs(loaded, finishOf(loaded));
     if (!extra && reply && activity !== undefined && activity <= (reply.ts ?? 0)) return;
-    const copies = extra ? [loaded, ...extras, ...known] : [loaded];
+    const owner = owners?.get(id);
+    const copies = extra ? [loaded, ...extras, ...known, ...(owner ?? [])] : [loaded];
     const saved = isCaption
       ? evidence?.caption
       : selected?.source.eventId === id && !selected.event
@@ -273,7 +289,8 @@ export const resolveThreadPresentationSources = ({
       id,
       copies,
       history && saved ? mergeThreadSources(room, saved, history, page) : (saved ?? history),
-      thread?.timelineSet,
+      // Classic also retains edits in room relations before the SDK has a thread.
+      thread?.timelineSet ?? (owner ? room.getUnfilteredTimelineSet() : undefined),
       page
     );
     if (isCaption) {
@@ -316,7 +333,8 @@ export const resolveThreadPresentationSources = ({
   const lastEvent =
     !reply &&
     replyEvents.findLast(
-      (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
+      (event) =>
+        !!getThreadParticipantSenderId(event) && !isFolded(event) && !isSendPart(event.getId())
     );
   const lastSenderId =
     reply?.senderId ??

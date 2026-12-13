@@ -242,8 +242,13 @@ it('stores the cached reply even when the card already shows the same text', () 
     mapper: mx.getEventMapper(),
     cachedPage: { events: [reply, edit], hasMoreBefore: false },
   });
-  expect(update?.reply?.text).toBe('The release notes are ready.');
-  expect(update?.reply?.senderId).toBe('@agent:example.org');
+  expect(update?.reply).toMatchObject({
+    eventId: '$reply',
+    ts: 1000,
+    edit: { eventId: '$terminal-edit', ts: 2000 },
+    text: 'The release notes are ready.',
+    senderId: '@agent:example.org',
+  });
 });
 
 it('announces committed changes only, scoped to the reader, and ignores an older replay', async () => {

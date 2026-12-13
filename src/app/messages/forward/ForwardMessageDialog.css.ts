@@ -1,13 +1,19 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
+// Both sections can scroll, leaving the disclosure and Send reachable on short screens.
+export const Destinations = style({
+  display: 'grid',
+  flex: '1 1 0',
+  minBlockSize: 0,
+  gridTemplateRows: 'minmax(0, 1fr) fit-content(50%)',
+});
+export const Options = style({ paddingBlock: config.space.S300 });
 export const Scroll = style({ paddingInline: config.space.S400 });
 export const Fields = style({
   display: 'grid',
   gap: config.space.S200,
   paddingBlock: config.space.S300,
-  paddingInline: config.space.S400,
-  flexShrink: 0,
 });
 export const Preview = style({
   overflow: 'hidden',

@@ -25,6 +25,7 @@ import {
   getThreadParticipantSenderId,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
+  hasLoadedEveryThreadReply,
 } from './threadUtils';
 import { EMPTY_THREAD_SCHEDULED_STATUS, type ThreadScheduledStatus } from './threadScheduledStatus';
 import {
@@ -42,8 +43,14 @@ import { parseThreadSnooze } from './threadSnooze';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
+import { relatedAttachmentIdentity } from '../timeline/completeAttachmentSends';
+import {
+  projectAttachmentSends,
+  type RelatedAttachmentContext,
+} from '../timeline/attachmentSendPresentation';
+import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
+import { getRoomPinnedEventIds } from './threadPinning';
 import { mergeThreadSources, resolveThreadRevision, type ThreadSource } from './threadRevision';
-import { planCompleteAttachmentSends } from '../timeline/completeAttachmentSends';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -63,6 +70,8 @@ export type ThreadHistory = {
 };
 
 type BuildThreadRecordOptions = {
+  relatedAttachments?: RelatedAttachmentContext;
+  retainedAttachmentReplies?: readonly MatrixEvent[];
   room: Room;
   threadRootId: string;
   threadRootEvent?: MatrixEvent | null;
@@ -106,6 +115,8 @@ export type ThreadRecordBuildStats = NonNullable<RoomReceiptLookup['stats']> & {
 type ThreadRecordLookup = RoomReceiptLookup & { stats?: ThreadRecordBuildStats };
 
 type BuildThreadRecordMapOptions = {
+  relatedAttachments?: RelatedAttachmentContext;
+  retainedAttachmentReplies?: readonly MatrixEvent[];
   room: Room;
   threadRootIds: string[];
   threadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
@@ -196,7 +207,12 @@ export type ThreadRecordReuse = {
   pass?: symbol;
 };
 
-type RoomSources = readonly [listed: boolean, receiptVersion: number, trustVersion: number];
+type RoomSources = readonly [
+  listed: boolean,
+  receiptVersion: number,
+  trustVersion: number,
+  attachmentPins?: readonly string[],
+];
 
 type ThreadRecordSources = {
   options: BuildThreadRecordOptions;
@@ -229,16 +245,21 @@ export const threadRecordInputs = (record: ThreadRecord) => recordSources.get(re
 /**
  * What every record of a room reads that changes without an event of its thread: whether the
  * room's thread list is in (it decides whose reply count is used), the receipt events the room
- * holds, and which senders are trusted (which affects reply visibility and previews).
+ * holds, which senders are trusted (which affects reply visibility and previews), and pins
+ * when enabled external attachment groups need to keep pinned rows visible.
  */
-const getRoomSources = (room: Room): RoomSources => [
+const getRoomSources = (room: Room, relatedAttachmentKeys?: readonly string[]): RoomSources => [
   roomThreadListIsListed(room),
   receiptEventsVersion(room),
   getAgentTrustVersion(room.roomId),
+  relatedAttachmentKeys?.length ? getRoomPinnedEventIds(room) : undefined,
 ];
 
 const sameRoomSources = (left: RoomSources, right: RoomSources): boolean =>
-  left[0] === right[0] && left[1] === right[1] && left[2] === right[2];
+  left[0] === right[0] &&
+  left[1] === right[1] &&
+  left[2] === right[2] &&
+  sameOption(left[3], right[3]);
 
 /** The same value, or two lists or objects that hold the same values. */
 const sameOption = (left: unknown, right: unknown): boolean => {
@@ -275,6 +296,11 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   Object.is(left.fallbackReplyCount, right.fallbackReplyCount) &&
   left.isStreaming === right.isStreaming &&
   left.bundledPreviews === right.bundledPreviews &&
+  sameOption(left.relatedAttachments?.keys, right.relatedAttachments?.keys) &&
+  sameOption(left.retainedAttachmentReplies, right.retainedAttachmentReplies) &&
+  left.relatedAttachments?.threadRecords === right.relatedAttachments?.threadRecords &&
+  left.relatedAttachments?.forksByThread?.get(left.threadRootId) ===
+    right.relatedAttachments?.forksByThread?.get(right.threadRootId) &&
   sameOption(left.summaryInfo, right.summaryInfo) &&
   sameOption(left.fallbackSummaryInfo, right.fallbackSummaryInfo) &&
   sameOption(left.fallbackParticipantIds, right.fallbackParticipantIds) &&
@@ -439,6 +465,8 @@ export const resolveThreadRootRevision = (
   );
 
 export const buildThreadRecord = ({
+  relatedAttachments,
+  retainedAttachmentReplies,
   room,
   threadRootId,
   threadRootEvent,
@@ -547,35 +575,50 @@ export const buildThreadRecord = ({
   );
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
-  const completeSends = visibleReplyEvents.length
-    ? planCompleteAttachmentSends(
-        resolvedThreadRootEvent
-          ? [resolvedThreadRootEvent, ...visibleReplyEvents]
-          : visibleReplyEvents,
-        {
-          // Validate roles against loaded content. A history preview can supply the caption's
-          // text but has no message type or media to validate a submission slot.
-          getContent: (event) => {
-            const id = event.getId()!;
-            const root = id === threadRootId;
-            return (
-              resolveThreadRevision(
-                room,
-                id,
-                [event, root ? selected?.event : evidence?.preview?.reply?.event],
-                undefined,
-                root ? room.getUnfilteredTimelineSet?.() : thread?.timelineSet,
-                history
-              )?.content ?? {}
-            );
-          },
-        }
-      )
-    : [];
-  const foldedReplyIds = new Set<string>();
+  const keys = relatedAttachments?.keys;
+  const linkedPeers =
+    keys?.length && thread
+      ? getThreadTimelineEvents(thread).filter(
+          (event) =>
+            event.isRedacted() ||
+            (event.threadRootId === threadRootId && relatedAttachmentIdentity(event, keys))
+        )
+      : [];
+  // A complete SDK history supersedes older retained Classic copies.
+  const peers =
+    keys?.length && retainedAttachmentReplies && !hasLoadedEveryThreadReply(thread)
+      ? linkedPeers.concat(retainedAttachmentReplies)
+      : linkedPeers;
+  const { sends, originalTextByFile } = projectAttachmentSends(
+    room,
+    [
+      ...(resolvedThreadRootEvent ? [resolvedThreadRootEvent] : []),
+      ...visibleReplyEvents,
+      ...peers,
+    ],
+    relatedAttachments,
+    thread?.timelineSet,
+    (event, set) => {
+      const id = event.getId()!;
+      // Saved text can revise an owner or caption, but cannot validate a loaded media slot.
+      const root = id === threadRootId;
+      return (
+        resolveThreadRevision(
+          room,
+          id,
+          [event, root ? selected?.event : evidence?.preview?.reply?.event],
+          undefined,
+          root ? room.getUnfilteredTimelineSet?.() : set,
+          history
+        )?.content ?? {}
+      );
+    }
+  );
+  const foldedReplyIds = new Set(originalTextByFile.keys());
   let rootCaptionId = evidence?.preview?.caption?.eventId;
   let rootMemberIds: ReadonlySet<string> | undefined;
-  for (const send of completeSends) {
+  for (const send of sends) {
+    if (send.anchor === send.caption) continue;
     const children = send.members.slice(1).map((event) => event.getId()!);
     for (const id of children) foldedReplyIds.add(id);
     if (send.anchor.getId() === threadRootId) {
@@ -600,6 +643,7 @@ export const buildThreadRecord = ({
     rootMemberIds,
     historyReply,
     page: history,
+    relatedReplies: originalTextByFile.size ? { originalTextByFile, peers } : undefined,
     fallbackMessageCount: serverCounted
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
@@ -720,6 +764,8 @@ export const buildThreadRecord = ({
 };
 
 export const buildThreadRecordMap = ({
+  relatedAttachments,
+  retainedAttachmentReplies,
   room,
   threadRootIds,
   threadRootEventMap,
@@ -737,8 +783,18 @@ export const buildThreadRecordMap = ({
   reuse,
 }: BuildThreadRecordMapOptions): Map<string, ThreadRecord> => {
   if (receiptLookup.stats) receiptLookup.stats.root_count += threadRootIds.length;
+  const retainedByRoot = new Map<string, MatrixEvent[]>();
+  if (relatedAttachments?.keys.length) {
+    for (const event of retainedAttachmentReplies ?? []) {
+      const root = event.threadRootId;
+      if (!root || !relatedAttachmentIdentity(event, relatedAttachments.keys)) continue;
+      const replies = retainedByRoot.get(root);
+      if (replies) replies.push(event);
+      else retainedByRoot.set(root, [event]);
+    }
+  }
   const records = new Map<string, ThreadRecord>();
-  const roomSources = getRoomSources(room);
+  const roomSources = getRoomSources(room, relatedAttachments?.keys);
   const builtAt = reuse?.changes.count ?? 0;
   const pass = reuse?.pass;
   const standing = (
@@ -782,6 +838,8 @@ export const buildThreadRecordMap = ({
     return withRoomActiveRunsSnapshot(room, () => {
       threadRootIds.forEach((threadRootId) => {
         const options: BuildThreadRecordOptions = {
+          relatedAttachments,
+          retainedAttachmentReplies: retainedByRoot.get(threadRootId),
           room,
           threadRootId,
           threadRootEvent: threadRootEventMap?.get(threadRootId),

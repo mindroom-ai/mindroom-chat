@@ -11,6 +11,7 @@ import {
 } from '../helpers/disposableAccounts';
 
 // Clamped reveal-on-open for timeline disclosures across default (cog) and shown tool-call modes.
+// Native Markdown disclosures instead expand in place.
 // Set DISCLOSURE_REVEAL_SHOTS=<dir> to save verification screenshots.
 const PASSWORD = 'disclosure-scroll-reveal-password';
 const RUN = Date.now().toString(36);
@@ -385,4 +386,111 @@ test('reveals disclosures above composer, clamps tall ones, and cancels on wheel
   const afterAnim = (await scroller())!;
   expect(afterAnim.scrollTop).toBeLessThan(beforeWheel.scrollTop - 40);
   expect(afterAnim.scrollTop).toBeLessThanOrEqual(duringAnim.scrollTop + 4);
+});
+
+test('opens and closes Markdown message details without scrolling', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const username = `dsr_details_${RUN}`;
+  const reader = await registerDisposableUser(username, PASSWORD);
+  // Agent replies are exempt from the outer long-message fold, so the table can open at full height.
+  const agent = await registerAgentAccount(HOMESERVER, 'release');
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: 'Sample project release',
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'What is included in the sample release?',
+  });
+  const reply = (accessToken: string, body: string, html?: string) =>
+    sendRoomMessage(HOMESERVER, accessToken, roomId, {
+      msgtype: 'm.text',
+      body,
+      ...(html === undefined ? {} : { format: 'org.matrix.custom.html', formatted_body: html }),
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: rootId,
+        is_falling_back: true,
+        'm.in_reply_to': { event_id: rootId },
+      },
+    });
+  // Alternate senders so the thread keeps its history instead of folding a run of agent replies.
+  for (let i = 1; i <= 8; i += 1) {
+    await reply(reader.accessToken, `Is preview check ${i} ready for review?`);
+    await reply(agent.accessToken, `Preview check ${i} is ready for the sample release.`);
+  }
+  await reply(reader.accessToken, 'Please summarize the changes and the final review steps.');
+
+  const title = 'Sample release breakdown';
+  const rows = Array.from(
+    { length: 32 },
+    (_, i) => `<tr><td>Preview item ${i + 1}</td><td>Ready for review</td></tr>`
+  ).join('');
+  const heading = '<thead><tr><th>Change</th><th>Status</th></tr></thead>';
+  // Leave enough report content after the summary to place it mid-viewport while closed.
+  const checklist = [
+    'Create a sample workspace.',
+    'Open the preview dashboard.',
+    'Load the example project.',
+    'Check the overview cards.',
+    'Try the date filter.',
+    'Reset the filter to its default.',
+    'Switch to the compact layout.',
+    'Switch back to the default layout.',
+    'Download a sample export.',
+    'Compare the export to the preview.',
+    'Record any unexpected behavior.',
+    'Mark the review complete.',
+  ];
+  await reply(
+    agent.accessToken,
+    title,
+    [
+      '<p>The sample release is ready for preview in a fresh workspace.</p>',
+      '<p>This build updates the dashboard layout and the example export.</p>',
+      '<p>The table lists the changes available for review in this build.</p>',
+      `<details><summary>${title}</summary><table>${heading}<tbody>${rows}</tbody></table></details>`,
+      '<p>Start with the sample project so the checks use the same example data.</p>',
+      '<p>Run through this checklist before signing off on the preview:</p>',
+      `<ol>${checklist.map((item) => `<li>${item}</li>`).join('')}</ol>`,
+      '<p>Record any feedback in the sample review log before the next preview.</p>',
+    ].join('')
+  );
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+  await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+  const report = await waitAtBottom(page, title);
+  const details = report.locator('details');
+  const summary = details.locator(':scope > summary');
+  await expect(details).not.toHaveAttribute('open');
+  const bottom = (await threadScroller(page))!;
+  const middle = (bottom.visibleTop + bottom.visibleBottom) / 2;
+  await threadScroller(page, bottom.scrollTop + (await summary.boundingBox())!.y - middle);
+  await waitStable(page);
+
+  const before = (await threadScroller(page))!;
+  const summaryTop = (await summary.boundingBox())!.y;
+  expect(summaryTop).toBeGreaterThan(before.visibleTop + 100);
+  expect(summaryTop).toBeLessThan(before.visibleBottom - 100);
+  await shot(page, 'details-message-closed');
+
+  await summary.click();
+  await expect(details).toHaveAttribute('open', '');
+  const table = details.locator('table');
+  await expect(table).toBeVisible();
+  await waitFrames(page, 6);
+  const after = (await threadScroller(page))!;
+  const tableBox = (await table.boundingBox())!;
+  expect(tableBox.y + tableBox.height).toBeGreaterThan(after.visibleBottom + 100);
+  expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await summary.boundingBox())!.y - summaryTop)).toBeLessThanOrEqual(1);
+  await shot(page, 'details-message-open');
+
+  await summary.click();
+  await expect(details).not.toHaveAttribute('open');
+  await waitFrames(page, 6);
+  expect(Math.abs((await threadScroller(page))!.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await summary.boundingBox())!.y - summaryTop)).toBeLessThanOrEqual(1);
 });

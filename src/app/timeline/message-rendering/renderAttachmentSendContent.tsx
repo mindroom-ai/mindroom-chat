@@ -14,7 +14,7 @@ import { MessageEditor } from '../../messages/edit/MessageEditor';
 import type { MessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
-import { attachmentSendMemberTimelineSet } from '../attachmentSendRows';
+import { memberTimelineSet } from '../../event-store/timeline/attachmentSendPresentation';
 import { CollapsibleMessage } from '../CollapsibleMessage';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {
@@ -31,7 +31,9 @@ export const renderAttachmentSendContent = ({
   group,
   room,
   timelineSet,
+  openThreadId,
   template,
+  CaptionContent,
   pasteAttachments,
   renderedEvents,
   editDraft,
@@ -42,7 +44,9 @@ export const renderAttachmentSendContent = ({
   group: CompleteAttachmentSend;
   room: Room;
   timelineSet: EventTimelineSet;
+  openThreadId?: string;
   template: ComponentProps<typeof RenderMessageContent>;
+  CaptionContent: typeof RenderMessageContent;
   pasteAttachments: TimelineMessageData['pasteAttachments'];
   renderedEvents?: MatrixEvent[];
   editDraft?: MessageEditDraft;
@@ -56,7 +60,7 @@ export const renderAttachmentSendContent = ({
   const members = group.members.map((event) => {
     const id = event.getId()!;
     const root = event.threadRootId;
-    const memberSet = attachmentSendMemberTimelineSet(room, event, timelineSet);
+    const memberSet = memberTimelineSet(room, event, timelineSet);
     const edit = getEditedEvent(id, event, memberSet);
     const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
     const sendState = getSendStateEvent(event, edit);
@@ -67,8 +71,9 @@ export const renderAttachmentSendContent = ({
     );
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
     const edited = !!edit || !!event.replacingEvent();
+    const Content = event === group.caption ? CaptionContent : RenderMessageContent;
     const body = (hydrateLongText: boolean, albumMore?: number) => (
-      <RenderMessageContent
+      <Content
         {...template}
         eventId={id}
         mEvent={event}
@@ -89,12 +94,14 @@ export const renderAttachmentSendContent = ({
       />
     );
     const shownInCaption = !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
-    const retry = event !== group.anchor &&
-      !(event === group.caption && editDraft) &&
-      !template.readOnly &&
-      sendState.status === EventStatus.NOT_SENT && (
-        <FailedSendActions room={room} event={sendState} />
-      );
+    // The row handles a non-caption anchor. The thread footer only handles a failed original root.
+    const ownsRetry =
+      event === group.caption
+        ? !editDraft && (id !== openThreadId || sendState !== event)
+        : event !== group.anchor;
+    const retry = ownsRetry && !template.readOnly && sendState.status === EventStatus.NOT_SENT && (
+      <FailedSendActions room={room} event={sendState} />
+    );
     const after: ReactNode = (editWarning || retry) && (
       <>
         {editWarning}

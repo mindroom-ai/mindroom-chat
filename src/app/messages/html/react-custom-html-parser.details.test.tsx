@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it } from 'vitest';
 import { parseHtml } from '../../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
+import { isDisclosureRevealActive } from '../../ui/disclosureReveal';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from './react-custom-html-parser';
 
 afterEach(cleanup);
@@ -37,4 +38,30 @@ it('keeps native summaries and preserves rich disclosure content without decorat
   expect(nested?.open).toBe(false);
   expect(implicit?.querySelector('summary')).toBeNull();
   expect(implicit?.textContent).toBe('With a browser-provided label.');
+});
+
+it('opens a message disclosure without scheduling a scroll reveal', () => {
+  const mx = { getUserId: () => '@reader:example.org' } as unknown as MatrixClient;
+  const opts = getReactCustomHtmlParser(mx, undefined, { linkifyOpts: LINKIFY_OPTS });
+  const html = '<details><summary>Release notes</summary><p>Sample changes.</p></details>';
+  const { container } = render(
+    <div style={{ blockSize: 300, overflowY: 'auto' }}>
+      {parseHtml(sanitizeCustomHtml(html), opts)}
+    </div>
+  );
+  const scroller = container.querySelector('div')!;
+  const details = scroller.querySelector('details')!;
+  const summary = details.querySelector('summary')!;
+  scroller.scrollTop = 100;
+  expect(details.open).toBe(false);
+
+  act(() => {
+    summary.click();
+    // Dispatch the deferred toggle synchronously to check before a reveal frame could run.
+    details.dispatchEvent(new Event('toggle'));
+  });
+
+  expect(details.open).toBe(true);
+  expect(isDisclosureRevealActive(scroller)).toBe(false);
+  expect(scroller.scrollTop).toBe(100);
 });
