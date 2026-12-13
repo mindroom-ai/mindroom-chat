@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -413,91 +414,170 @@ test('jumps back to an already selected source after scrolling away in the threa
 test.describe('Forward on a short touch viewport', () => {
   test.use({ viewport: { width: 667, height: 320 }, hasTouch: true });
 
-  test('keeps cross-room and agent options reachable with a three-line preview', async ({
-    page,
-  }) => {
-    const { viewer, peer, room } = await fixture(page, 'forward_short');
-    const agent = await registerDisposableUser(`mindroom_sf_${Date.now().toString(36)}`, PASSWORD);
-    const target = await createRoom(HOMESERVER, viewer.accessToken, {
-      name: 'Field notes',
-      invite: [agent.userId],
+  for (const pageZoom of [100, 125]) {
+    test(`keeps destinations and agent options reachable at ${pageZoom}% Page Zoom`, async ({
+      page,
+    }) => {
+      await seedSettings(page, { pageZoom });
+      const { viewer, peer, room } = await fixture(page, 'forward_short');
+      const agent = await registerDisposableUser(
+        `mindroom_sf_${Date.now().toString(36)}`,
+        PASSWORD
+      );
+      const [target] = await Promise.all([
+        createRoom(HOMESERVER, viewer.accessToken, { name: 'Field notes', invite: [agent.userId] }),
+        createRoom(HOMESERVER, viewer.accessToken, { name: 'Spare notebook' }),
+      ]);
+      await joinRoom(HOMESERVER, agent.accessToken, target);
+      const body = 'Morning survey\nAfternoon walk\nEvening report';
+      const event = await sendRoomMessage(HOMESERVER, peer.accessToken, room, {
+        msgtype: 'm.text',
+        body,
+      });
+      await page.goto(pathFor(room));
+      await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * pageZoom) / 100}px`);
+      const message = rowFor(page, event);
+      await expect(message).toContainText('Morning survey', { timeout: 30_000 });
+      await openMessageMenu(page, message, 'Morning survey', true);
+      await page.getByRole('menuitem', { name: 'Forward', exact: true }).tap();
+      const dialog = page.getByRole('dialog', { name: 'Forward message' });
+      const preview = dialog.getByLabel('Message to forward');
+      await expect(preview).toHaveText(body);
+
+      const selectDestination = async (name: string) => {
+        const button = dialog.getByRole('button', { name, exact: true });
+        await button.tap();
+        await expect(button).toHaveAttribute('aria-pressed', 'true');
+      };
+      const selectTimeline = async () => {
+        await dialog.getByRole('button', { name: 'Send to' }).tap();
+        const menu = page.getByRole('menu', { name: 'Send to' });
+        const timeline = menu.getByRole('menuitemradio', { name: 'Room timeline', checked: true });
+        await expect(timeline).toBeInViewport({ ratio: 1 });
+        await timeline.tap();
+        await expect(menu).toBeHidden();
+      };
+      const send = dialog.getByRole('button', { name: 'Send', exact: true });
+      const disclosure = dialog.getByText(
+        /shares the source room and message IDs.*even people who don't have access/
+      );
+      const warning = dialog.getByText('This message is too large to forward as one event.');
+      const expectPinnedFooter = async (overflow = false) => {
+        await expect(disclosure).toBeInViewport({ ratio: 1 });
+        await expect(send).toBeInViewport({ ratio: 1 });
+        if (overflow) await expect(warning).toBeInViewport({ ratio: 1 });
+        else await expect(warning).toBeHidden();
+      };
+      const sourceLink = dialog.getByRole('switch', { name: 'Include source link' });
+      const consentLabel = 'Allow agents in this destination to respond';
+      const consent = dialog.getByRole('checkbox', { name: consentLabel });
+      const consentText = dialog.getByText(consentLabel, { exact: true });
+      const note = dialog.getByRole('textbox', { name: 'Add a note (optional)' });
+
+      const rooms = dialog.getByRole('region', { name: 'Rooms' });
+      await expect(rooms.getByRole('button')).toHaveCount(3);
+      expect(
+        await rooms.evaluate((region) => {
+          const list = region.closest('[data-y-scrollbar-width]');
+          return list && list.scrollHeight - list.clientHeight;
+        })
+      ).toBe(0);
+
+      await selectDestination('Field notes');
+      await expectPinnedFooter();
+      await selectDestination('Spare notebook');
+      await selectDestination('Field notes');
+      await selectTimeline();
+      await expect(sourceLink).toHaveAccessibleDescription(/source room and message IDs/);
+      await expect(consent).not.toBeChecked();
+      await sourceLink.tap();
+      await expect(sourceLink).toHaveAttribute('aria-checked', 'true');
+      await expect(send).toBeDisabled();
+      await consentText.tap();
+      await expect(consent).toBeChecked();
+      await expect(send).toBeEnabled();
+      await expect(preview).not.toBeInViewport();
+
+      await note.scrollIntoViewIfNeeded();
+      await expect(note).toBeInViewport({ ratio: 1 });
+      await note.fill('x'.repeat(41_000));
+      await expect(send).toBeDisabled();
+      await expectPinnedFooter(true);
+      // Change destinations in both directions while the disclosure and warning are pinned.
+      await selectDestination('Spare notebook');
+      await expectPinnedFooter(true);
+      await selectDestination('Field notes');
+      await selectTimeline();
+      await expect(sourceLink).toHaveAttribute('aria-checked', 'false');
+      await sourceLink.tap();
+      await expect(sourceLink).toHaveAttribute('aria-checked', 'true');
+      await expect(consent).not.toBeChecked();
+      await consentText.tap();
+      await expect(consent).toBeChecked();
+      await expectPinnedFooter(true);
+      await expect(preview).not.toBeInViewport();
+      await note.tap();
+      await note.clear();
+      await expect(send).toBeEnabled();
+      await expectPinnedFooter();
+      const received = page.waitForResponse(
+        (res) =>
+          res.request().method() === 'PUT' &&
+          decodeURIComponent(new URL(res.url()).pathname).includes(
+            `/rooms/${target}/send/m.room.message/`
+          ) &&
+          res.ok()
+      );
+      await send.tap();
+      const { event_id: eventId } = (await (await received).json()) as { event_id: string };
+      await expect(dialog).toBeHidden();
+      const { content } = await matrixFetch<{ content: unknown }>(
+        HOMESERVER,
+        `/rooms/${encode(target)}/event/${encode(eventId)}`,
+        { accessToken: viewer.accessToken }
+      );
+      expect(content).toMatchObject({
+        body: '> Morning survey\n> Afternoon walk\n> Evening report',
+        'io.mindroom.forward_source': { room_id: room, event_id: event },
+      });
     });
-    await joinRoom(HOMESERVER, agent.accessToken, target);
-    const body = 'Morning survey\nAfternoon walk\nEvening report';
-    const event = await sendRoomMessage(HOMESERVER, peer.accessToken, room, {
-      msgtype: 'm.text',
-      body,
+  }
+});
+
+test.describe('Forward with many destinations', () => {
+  for (const { width, height, phone } of [
+    { width: 1280, height: 800, phone: false },
+    { width: 390, height: 844, phone: true },
+  ]) {
+    test.describe(`${width}×${height}`, () => {
+      test.use({ viewport: { width, height }, hasTouch: phone });
+
+      test('keeps options in view without scrolling through 30 destinations', async ({ page }) => {
+        test.setTimeout(90_000);
+        const { viewer, room, top } = await fixture(page, 'forward_many');
+        await Promise.all(
+          Array.from({ length: 29 }, (_, index) =>
+            createRoom(HOMESERVER, viewer.accessToken, { name: `Project ${index + 1}` })
+          )
+        );
+        await page.goto(pathFor(room));
+        const message = rowFor(page, top);
+        await expect(message).toContainText(TOP_LEVEL, { timeout: 30_000 });
+        await openMessageMenu(page, message, TOP_LEVEL, phone);
+        await page.getByRole('menuitem', { name: 'Forward', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'Forward message' });
+        const destinations = dialog.getByRole('region', { name: 'Rooms' }).getByRole('button');
+        const picker = dialog.getByRole('button', { name: 'Send to' });
+        const note = dialog.getByRole('textbox', { name: 'Add a note (optional)' });
+        await expect(destinations).toHaveCount(30);
+        await destinations.first().click();
+        await expect(destinations.last()).not.toBeInViewport();
+        await expect(picker).toBeInViewport({ ratio: 1 });
+        await expect(note).toBeInViewport({ ratio: 1 });
+        await destinations.last().click();
+        await expect(destinations.last()).toHaveAttribute('aria-pressed', 'true');
+        await expect(note).toBeInViewport({ ratio: 1 });
+      });
     });
-    await page.goto(pathFor(room));
-    const message = rowFor(page, event);
-    await expect(message).toContainText('Morning survey', { timeout: 30_000 });
-    await openMessageMenu(page, message, 'Morning survey', true);
-    await page.getByRole('menuitem', { name: 'Forward', exact: true }).tap();
-    const dialog = page.getByRole('dialog', { name: 'Forward message' });
-    const preview = dialog.getByLabel('Message to forward');
-    await expect(preview).toHaveText(body);
-    await dialog.getByRole('button', { name: 'Field notes', exact: true }).tap();
-    const send = dialog.getByRole('button', { name: 'Send', exact: true });
-    await expect(send).toBeInViewport({ ratio: 1 });
-    await dialog.getByRole('button', { name: 'Send to' }).tap();
-    const pickerMenu = page.getByRole('menu', { name: 'Send to' });
-    const timeline = pickerMenu.getByRole('menuitemradio', {
-      name: 'Room timeline',
-      checked: true,
-    });
-    await expect(timeline).toBeInViewport({ ratio: 1 });
-    await timeline.tap();
-    await expect(pickerMenu).toBeHidden();
-    const sourceLink = dialog.getByRole('switch', { name: 'Include source link' });
-    const consentLabel = 'Allow agents in this destination to respond';
-    const consent = dialog.getByRole('checkbox', { name: consentLabel });
-    await expect(consent).not.toBeChecked();
-    await expect(send).toBeDisabled();
-    const disclosure = dialog.getByText(
-      /shares the source room and message IDs.*even people who don't have access/
-    );
-    await expect(sourceLink).toHaveAccessibleDescription(/source room and message IDs/);
-    await expect(disclosure).toBeInViewport({ ratio: 1 });
-    await sourceLink.tap();
-    await expect(sourceLink).toHaveAttribute('aria-checked', 'true');
-    await expect(send).toBeDisabled();
-    await dialog.getByText(consentLabel, { exact: true }).tap();
-    await expect(consent).toBeChecked();
-    await expect(send).toBeEnabled();
-    await expect(preview).not.toBeInViewport();
-    const note = dialog.getByRole('textbox', { name: 'Add a note (optional)' });
-    await note.scrollIntoViewIfNeeded();
-    await expect(note).toBeInViewport({ ratio: 1 });
-    await note.fill('x'.repeat(41_000));
-    await expect(send).toBeDisabled();
-    await expect(
-      dialog.getByText('This message is too large to forward as one event.')
-    ).toBeInViewport({ ratio: 1 });
-    await expect(disclosure).toBeInViewport({ ratio: 1 });
-    await expect(send).toBeInViewport({ ratio: 1 });
-    await note.clear();
-    await expect(send).toBeEnabled();
-    await expect(disclosure).toBeInViewport({ ratio: 1 });
-    await expect(send).toBeInViewport({ ratio: 1 });
-    const received = page.waitForResponse(
-      (res) =>
-        res.request().method() === 'PUT' &&
-        decodeURIComponent(new URL(res.url()).pathname).includes(
-          `/rooms/${target}/send/m.room.message/`
-        ) &&
-        res.ok()
-    );
-    await send.tap();
-    const { event_id: eventId } = (await (await received).json()) as { event_id: string };
-    await expect(dialog).toBeHidden();
-    const { content } = await matrixFetch<{ content: unknown }>(
-      HOMESERVER,
-      `/rooms/${encode(target)}/event/${encode(eventId)}`,
-      { accessToken: viewer.accessToken }
-    );
-    expect(content).toMatchObject({
-      body: '> Morning survey\n> Afternoon walk\n> Evening report',
-      'io.mindroom.forward_source': { room_id: room, event_id: event },
-    });
-  });
+  }
 });

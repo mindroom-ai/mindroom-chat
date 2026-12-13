@@ -7,9 +7,8 @@ export const Fields = style({
   gridTemplateColumns: 'minmax(0, 1fr)',
   gap: config.space.S200,
 });
-// Give the destination list and the options room to scroll independently above the pinned actions.
-export const Options = style({ maxBlockSize: 'clamp(3.5rem, calc(50svh - 5rem), 18rem)' });
-export const OptionFields = style([Fields, { padding: toRem(4) }]);
+// Bound long lists without creating a second scroll area for the usual handful of rooms.
+export const Destinations = style({ maxBlockSize: 'clamp(12rem, 38svh, 16rem)' });
 export const Group = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',
