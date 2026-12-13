@@ -7,6 +7,7 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import {
+  forgetRedactedThreadSummaries,
   runThreadSummaryBatch,
   type ThreadSummaryWriter,
 } from '../../event-store/threads/threadSummaryState';
@@ -17,6 +18,7 @@ import {
   loadLatestCachedThreadEventsBatch,
 } from '../../event-store/cache/eventRepository';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
+import { retainedThreadSummaries } from '../../event-store/threads/threadSummarySelection';
 import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import type {
@@ -47,7 +49,6 @@ type UseThreadOverviewCacheHydrationOptions = {
 };
 
 type CachedOverviewUpdate = ThreadOverviewCachedMetadataUpdate & {
-  nextSummaryInfo?: ThreadSummaryInfo;
   summaryCandidates?: Array<ThreadSummaryInfo | undefined>;
 };
 
@@ -100,7 +101,8 @@ export const buildCachedOverviewCoverage = (page: CachedThreadEventPage) =>
 const overviewUpdate = (
   { room, rootId, events, rootEvent }: FetchedRelationOverviewUpdateOptions,
   activity: number | undefined,
-  coverage: ThreadCacheCoverage
+  coverage: ThreadCacheCoverage,
+  removals: string[] = []
 ): CachedOverviewUpdate => {
   const root = rootEvent ?? events.find((event) => event.getId() === rootId);
   // Fetched relations can arrive as separate events. Read them without installing an edit
@@ -112,7 +114,8 @@ const overviewUpdate = (
   const confirmed = (event: MatrixEvent) => event.isRedacted() && !event.localRedactionEvent?.();
   const tombstones = events.filter(confirmed);
   if (rootEvent && confirmed(rootEvent)) tombstones.push(rootEvent);
-  const removed = tombstones.length ? tombstones.map((event) => event.getId()!) : undefined;
+  for (const event of tombstones) removals.push(event.getId()!);
+  const removed = removals.length ? removals : undefined;
   const { rootSource, replySource, messageCount, summaryInfo } = resolveThreadPresentationSnapshot({
     room,
     threadRootId: rootId,
@@ -128,10 +131,29 @@ const overviewUpdate = (
     messageCount,
     activity,
     coverage,
-    nextSummaryInfo: summaryInfo,
-    summaryCandidates: summaryInfo ? getThreadSummaryInfosFromEventSources(events) : undefined,
+    summaryCandidates: summaryInfo
+      ? retainedThreadSummaries(removed, ...getThreadSummaryInfosFromEventSources(events))
+      : undefined,
   };
 };
+
+const publishSummaries = (
+  sessionId: string,
+  roomId: string,
+  write: ThreadSummaryWriter,
+  rows: ThreadOverviewCachedMetadataController['rows'],
+  updates: CachedOverviewUpdate[]
+) =>
+  runThreadSummaryBatch(sessionId, roomId, () => {
+    // Clear the incumbent before it can outrank the surviving candidates in the same batch.
+    const removed = new Set(updates.flatMap((update) => update.removed ?? []));
+    if (removed.size) forgetRedactedThreadSummaries(sessionId, roomId, removed);
+    for (const { rootId, summaryCandidates } of updates) {
+      if (!summaryCandidates?.length) continue;
+      const candidates = retainedThreadSummaries(rows.get(rootId)?.removed, ...summaryCandidates);
+      if (candidates.length) write(rootId, ...candidates);
+    }
+  });
 
 export const resolveFetchedRelationOverviewUpdate = (
   options: FetchedRelationOverviewUpdateOptions
@@ -165,11 +187,23 @@ export const resolveCachedOverviewUpdate = ({
   const events = cachedPage.events.map((raw) => read(raw as IEvent));
   const rootEvent = cachedPage.rootEvent ? read(cachedPage.rootEvent as IEvent) : undefined;
   const all = rootEvent ? [rootEvent, ...events] : events;
-  hydrateCachedEvents({ room, events: all });
+  const removals: string[] = [];
+  const accepted = all.filter((event) => {
+    if (!event.isRedaction()) return true;
+    // A rejected redaction loses its target in the room, even if an older page names it.
+    const known = room.findEventById(event.getId()!) ?? event;
+    const id = known.event.redacts ?? known.event.content?.redacts;
+    if (known.status != null || typeof id !== 'string' || !cachedPage.removed?.has(id))
+      return false;
+    removals.push(id);
+    return true;
+  });
+  hydrateCachedEvents({ room, events: accepted });
   return overviewUpdate(
     { room, rootId, events, rootEvent },
     getCompactThreadActivityTs(rootId, all, room),
-    buildCachedOverviewCoverage(cachedPage)
+    buildCachedOverviewCoverage(cachedPage),
+    removals
   );
 };
 
@@ -393,12 +427,7 @@ export const useThreadOverviewCacheHydration = ({
       preferImmediatePublicationRef.current = false;
       applyUpdates(nextUpdates);
 
-      runThreadSummaryBatch(sessionId, room.roomId, () => {
-        nextUpdates.forEach(({ rootId, nextSummaryInfo, summaryCandidates }) => {
-          if (!nextSummaryInfo?.summaryText) return;
-          onStoreThreadSummary(rootId, ...(summaryCandidates ?? [nextSummaryInfo]));
-        });
-      });
+      publishSummaries(sessionId, room.roomId, onStoreThreadSummary, rows, nextUpdates);
     };
 
     void loadCachedThreadOverviewRecords();
@@ -433,12 +462,13 @@ export const useThreadOverviewCacheHydration = ({
 };
 
 export const useThreadOverviewRelationUpdates = ({
+  sessionId,
   threadId,
-  cachedMetadata: { applyUpdates },
+  cachedMetadata: { applyUpdates, rows },
   onStoreThreadSummary,
 }: Pick<
   UseThreadOverviewCacheHydrationOptions,
-  'threadId' | 'cachedMetadata' | 'onStoreThreadSummary'
+  'sessionId' | 'threadId' | 'cachedMetadata' | 'onStoreThreadSummary'
 >) =>
   useCallback(
     (options: FetchedRelationOverviewUpdateOptions) => {
@@ -446,12 +476,7 @@ export const useThreadOverviewRelationUpdates = ({
 
       const update = resolveFetchedRelationOverviewUpdate(options);
       applyUpdates([update]);
-      if (update.nextSummaryInfo?.summaryText) {
-        onStoreThreadSummary(
-          options.rootId,
-          ...(update.summaryCandidates ?? [update.nextSummaryInfo])
-        );
-      }
+      publishSummaries(sessionId, options.room.roomId, onStoreThreadSummary, rows, [update]);
     },
-    [applyUpdates, onStoreThreadSummary, threadId]
+    [applyUpdates, onStoreThreadSummary, rows, sessionId, threadId]
   );

@@ -2,10 +2,7 @@ import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
-import {
-  pickLatestThreadSummaryInfo,
-  type ThreadSummaryInfo,
-} from '../../matrix/protocol/threadSummary';
+import { type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { getThreadStreamingState } from './useThreadStreamingState';
 import { withRoomActiveRunsSnapshot } from '../../matrix/protocol/activeRunsContract';
 import type { getBundledThreadPreviews } from './threadBundledPreviews';
@@ -540,7 +537,6 @@ export const buildThreadRecord = ({
     (typeof recordReplyCount === 'number' && (recordReplyCount > 0 || zeroReplyThreadRoot)) ||
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
-  const preferredSummaryInfo = pickLatestThreadSummaryInfo(summaryInfo, fallbackSummaryInfo);
   const replyParticipantIds = getThreadReplyParticipantIds(
     room,
     resolvedThreadRootEvent,
@@ -595,7 +591,8 @@ export const buildThreadRecord = ({
     thread,
     rootEvent: resolvedThreadRootEvent,
     bundledPreviews,
-    preferredSummaryInfo,
+    preferredSummaryInfo: summaryInfo,
+    fallbackSummaryInfo,
     rootCaptionId,
     rootMemberIds,
     historyReply,

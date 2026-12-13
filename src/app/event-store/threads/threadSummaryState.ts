@@ -7,6 +7,7 @@ import {
 } from '../cache/db/cacheStoreDb';
 import {
   areThreadSummaryValuesEqual,
+  isRedactedSummary,
   buildPreferredThreadSummaryMap,
   selectThreadSummaryUpdate,
 } from './threadSummarySelection';
@@ -50,14 +51,6 @@ const getOrCreateState = (sessionId: string, roomId: string): RoomThreadSummaryS
   roomThreadSummaryStates.set(stateKey, nextState);
   return nextState;
 };
-
-const isRedactedSummary = (
-  info: ThreadSummaryInfo | undefined,
-  redactedEventIds: ReadonlySet<string>
-): boolean =>
-  !!info &&
-  ((!!info.eventId && redactedEventIds.has(info.eventId)) ||
-    (!!info.replacingEventId && redactedEventIds.has(info.replacingEventId)));
 
 const notifyStateListeners = (state: RoomThreadSummaryState) => {
   state.listeners.forEach((listener) => listener());

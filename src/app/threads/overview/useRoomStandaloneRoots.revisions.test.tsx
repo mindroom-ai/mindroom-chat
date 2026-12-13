@@ -31,8 +31,10 @@ import {
 } from '../../event-store/threads/roomStandaloneRoots';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import * as clientClose from '../../matrix/client/closeClient';
+import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
 import {
+  useThreadOverviewRelationUpdates,
   mapCachedPagesForOverview,
   resolveCachedOverviewUpdate,
   resolveFetchedRelationOverviewUpdate,
@@ -294,9 +296,106 @@ it('does not retain a pending redaction after the SDK reverses it', () => {
   expect(record.presentation.rootPreviewText).toBe('Sample question');
 });
 
-it.each(['$root', '$reply', '$edit-$root', '$edit-$reply'])(
+const readOverview = async (
+  room: ReturnType<typeof setup>['room'],
+  rootId: string,
+  events: IEvent[],
+  question?: IEvent
+) => {
+  await saveThreadEventsToCache(sessionId, roomId, rootId, events, question);
+  const pages = await loadLatestCachedThreadEventsBatch(sessionId, roomId, [rootId], 32);
+  const cachedPage = pages.get(rootId)!;
+  const mapper = await mapCachedPagesForOverview(room.client, room, [cachedPage]);
+  return resolveCachedOverviewUpdate({ room, rootId, cachedPage, mapper })!;
+};
+
+it.each(['notice', 'replacement'])(
+  'filters a removed title %s before ranking or publishing alternatives',
+  async (kind) => {
+    const { room, mx } = setup();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const rootId = '$root';
+    const notice = (id: string, body: string, ts: number) =>
+      new MatrixEvent({
+        ...text(id, ts),
+        content: {
+          msgtype: 'm.notice',
+          body,
+          'io.mindroom.thread_summary': true,
+          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+        },
+      });
+    const retired = notice('$title', 'Retired title', 120);
+    const other = notice('$other', 'Retained title', 110);
+    const root = text(rootId, 100);
+    await room.addLiveEvents([new MatrixEvent(root), retired], {
+      addToState: false,
+      fromCache: true,
+    });
+    const change: IEvent = edit('$title', 'Retired title');
+    change.content['m.new_content'] = retired.getContent();
+    if (kind === 'replacement') retired.makeReplaced(new MatrixEvent(change));
+    expect(room.findEventById('$title')).toBe(retired);
+    const update = await readOverview(
+      room,
+      rootId,
+      [tombstone(kind === 'notice' ? (retired.event as IEvent) : change), other.event as IEvent],
+      root
+    );
+    const writer = vi.fn();
+    const { result } = renderHook(() => {
+      const cachedMetadata = useThreadOverviewCachedMetadata(room);
+      const apply = useThreadOverviewRelationUpdates({
+        sessionId,
+        cachedMetadata,
+        onStoreThreadSummary: writer,
+      });
+      return { cachedMetadata, apply };
+    });
+    act(() => result.current.cachedMetadata.applyUpdates([update]));
+    const history = result.current.cachedMetadata.rows.get(rootId);
+    const summaryInfo = getThreadSummaryEventInfo(retired);
+    const record = buildThreadRecord({
+      room,
+      threadRootId: rootId,
+      history,
+      summaryInfo,
+      fallbackSummaryInfo: getThreadSummaryEventInfo(other),
+    });
+    expect.soft(threadRecordSearchText(record)).not.toContain('Retired title');
+    expect.soft(record.presentation.summaryText).toBe('Retained title');
+    act(() => result.current.apply({ room, rootId, events: [other, retired] }));
+    expect(writer).toHaveBeenCalledWith(rootId, getThreadSummaryEventInfo(other));
+  }
+);
+
+it('does not treat a rejected remote redaction or a pending local echo as a confirmed removal', async () => {
+  const { room } = setup();
+  const rootId = '$root';
+  const root = text(rootId, 100);
+  const rejected = redaction(rootId, '@other:elsewhere.org');
+  const held = new MatrixEvent(structuredClone(rejected));
+  await room.addLiveEvents([new MatrixEvent(root), held], { addToState: false, fromCache: false });
+  expect(held.getAssociatedId()).toBeUndefined();
+  const update = await readOverview(room, rootId, [rejected], root);
+  expect(update.removed).toBeUndefined();
+  const unconfirmed = resolveCachedOverviewUpdate({
+    room,
+    rootId,
+    mapper: room.client.getEventMapper(),
+    cachedPage: { events: [redaction('$unmarked')], hasMoreBefore: false },
+  });
+  expect(unconfirmed?.removed).toBeUndefined();
+  const pending = new MatrixEvent({ ...redaction(rootId), event_id: '~pending' });
+  expect(
+    resolveFetchedRelationOverviewUpdate({ room, rootId, events: [pending] }).removed
+  ).toBeUndefined();
+});
+
+it.each(['$root', '$reply', '$edit-$root', '$edit-$reply', 'compacted', 'v11'])(
   'keeps the offline tombstone for %s ahead of stale SDK and history copies without installing it',
-  async (removed) => {
+  async (source) => {
+    const removed = source.startsWith('$') ? source : '$edit-$reply';
     const { room, mx } = setup();
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     const rootId = '$root';
@@ -324,22 +423,20 @@ it.each(['$root', '$reply', '$edit-$root', '$edit-$reply'])(
       events: [reply],
     });
     const events = [removed === '$reply' ? tombstone(answer) : answer];
-    if (removed === change.event_id) events.push(tombstone(change));
-    await saveThreadEventsToCache(
-      sessionId,
-      roomId,
+    if (source === 'compacted') events.push(redaction(removed));
+    else if (source === 'v11')
+      events.push({ ...redaction(removed), redacts: undefined, content: { redacts: removed } });
+    else if (removed === change.event_id) events.push(tombstone(change));
+    const update = await readOverview(
+      room,
       rootId,
       events,
       removed === rootId ? tombstone(question) : question
     );
-    const pages = await loadLatestCachedThreadEventsBatch(sessionId, roomId, [rootId], 32);
-    const cachedPage = pages.get(rootId)!;
-    const mapper = await mapCachedPagesForOverview(mx, room, [cachedPage]);
-    const update = resolveCachedOverviewUpdate({ room, rootId, cachedPage, mapper })!;
     const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [stale, update, stale]);
     const history = rows.get(rootId)!;
-    expect(history.removed).toEqual([removed]);
-    expect(history.reply?.text).not.toBe('Withdrawn');
+    expect.soft(history.removed).toEqual([removed]);
+    expect.soft(history.reply?.text).not.toBe('Withdrawn');
     expect(history.root?.text).not.toBe('Withdrawn');
     const record = buildThreadRecord({ room, threadRootId: rootId, history });
     expect(threadRecordSearchText(record)).not.toContain('Withdrawn');

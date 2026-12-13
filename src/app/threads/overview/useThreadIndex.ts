@@ -877,6 +877,7 @@ export const useThreadIndex = ({
   });
 
   const applyThreadOverviewRelationEvents = useThreadOverviewRelationUpdates({
+    sessionId,
     threadId,
     cachedMetadata,
     onStoreThreadSummary,

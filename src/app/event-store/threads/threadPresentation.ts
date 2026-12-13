@@ -22,6 +22,7 @@ import {
   type ThreadRevisionPage,
   type ThreadSource,
 } from './threadRevision';
+import { retainedThreadSummaries } from './threadSummarySelection';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
@@ -56,22 +57,33 @@ export type ThreadPresentationSnapshot = {
 };
 
 type ResolveThreadSummaryInfoOptions = {
+  page?: ThreadRevisionPage;
+  fallbackSummaryInfo?: ThreadSummaryInfo;
   preferredSummaryInfo?: ThreadSummaryInfo;
   thread?: VisibleThreadEventCollectionLike | null;
 };
 
 export const resolveThreadSummaryInfo = ({
+  page,
+  bundledTitle,
+  fallbackSummaryInfo,
   preferredSummaryInfo,
   thread,
-}: ResolveThreadSummaryInfoOptions): ThreadSummaryInfo | undefined =>
+}: ResolveThreadSummaryInfoOptions & { bundledTitle?: MatrixEvent }):
+  ThreadSummaryInfo | undefined =>
   pickLatestThreadSummaryInfo(
-    ...getThreadSummaryInfosFromEventSources(
-      thread?.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent, thread.room)
-        ? [thread.replyToEvent]
-        : undefined
-    ),
-    preferredSummaryInfo,
-    ...getThreadSummaryInfosFromEventSources(thread?.events, thread?.timeline)
+    ...retainedThreadSummaries(
+      page?.removed,
+      ...getThreadSummaryInfosFromEventSources(
+        thread?.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent, thread.room)
+          ? [thread.replyToEvent]
+          : undefined
+      ),
+      bundledTitle ? getThreadSummaryEventInfo(bundledTitle) : undefined,
+      preferredSummaryInfo,
+      fallbackSummaryInfo,
+      ...getThreadSummaryInfosFromEventSources(thread?.events, thread?.timeline)
+    )
   );
 
 type ResolveThreadRootPreviewTextOptions = {
@@ -122,16 +134,10 @@ export const resolveThreadPrimaryPresentation = (
   options: ResolveThreadRootPreviewTextOptions &
     ResolveThreadSummaryInfoOptions & { bundledPreviews?: { title?: MatrixEvent } }
 ) => {
-  const { room, rootEvent, thread, preferredSummaryInfo, bundledPreviews } = options;
+  const { room, rootEvent, thread, bundledPreviews } = options;
   const { title } =
     bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
-  const summaryInfo = resolveThreadSummaryInfo({
-    preferredSummaryInfo: pickLatestThreadSummaryInfo(
-      title ? getThreadSummaryEventInfo(title) : undefined,
-      preferredSummaryInfo
-    ),
-    thread,
-  });
+  const summaryInfo = resolveThreadSummaryInfo({ ...options, bundledTitle: title });
   return {
     summaryInfo,
     summaryText: summaryInfo?.summaryText,
@@ -148,20 +154,17 @@ export type ThreadPreviewEvidence = {
   sender?: { id: string; name?: string };
 };
 
-type ResolveThreadPresentationSnapshotOptions = {
+type ResolveThreadPresentationSnapshotOptions = ResolveThreadSummaryInfoOptions & {
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   historyReply?: ThreadSource;
-  page?: ThreadRevisionPage;
   fallbackMessageCount?: number;
   exactMessageCount?: number;
   minimumMessageCount?: number;
   fallbackParticipantIds?: string[];
-  preferredSummaryInfo?: ThreadSummaryInfo;
   room: Room;
   rootEvent?: MatrixEvent;
   rootCaptionId?: string;
   rootMemberIds?: ReadonlySet<string>;
-  thread?: VisibleThreadEventCollectionLike | null;
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
   /** Per-pass member display-name memo shared across records in one room build. */
@@ -177,6 +180,7 @@ export const resolveThreadPresentationSnapshot = ({
   rootCaptionId,
   rootMemberIds,
   preferredSummaryInfo,
+  fallbackSummaryInfo,
   historyReply,
   page,
   fallbackMessageCount,
@@ -329,6 +333,7 @@ export const resolveThreadPresentationSnapshot = ({
     page,
     thread,
     preferredSummaryInfo,
+    fallbackSummaryInfo,
     bundledPreviews: bundle,
   });
   return {
