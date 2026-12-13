@@ -38,6 +38,7 @@ const captureScrollAnchors = (view: HTMLElement, getRowId: RowKey): ScrollAnchor
     if (rect.top >= bottom) break;
     if (key !== undefined && rect.bottom > top) anchors.push({ key, offset: rect.top - top });
   }
+  if (anchors.length === 0) return { scrollTop: view.scrollTop, anchors };
   return { scrollTop: view.scrollTop, paddingTop: readPaddingTop(view), anchors };
 };
 
