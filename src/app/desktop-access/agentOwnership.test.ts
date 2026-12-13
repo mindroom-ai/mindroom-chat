@@ -158,6 +158,32 @@ describe('desktop agent ownership', () => {
     });
   });
 
+  it.each([
+    { agent_name: 'wren', namespace: '' },
+    { ...wrenShare, user_id: 42 },
+    { ...wrenShare, user_id: '' },
+  ])('rejects legacy fallback on a fresh check for a share with an invalid ID: %j', async (bad) => {
+    let share: unknown = wrenShare;
+    const other = '@mindroom_owl:mindroom.chat';
+    listing = () =>
+      Response.json({
+        connections: [],
+        desktop_pairing_shares: [share],
+        desktop_pairing_grants: [wrenShare.user_id, other],
+      });
+    await expect(requireOwnedAgent(hosted, wrenShare.user_id)).resolves.toMatchObject({
+      source: 'shared',
+    });
+    share = bad;
+    await expect(requireOwnedAgent(hosted, wrenShare.user_id, force)).rejects.toThrow(
+      /does not belong/
+    );
+    await expect(requireOwnedAgent(hosted, other, force)).resolves.toMatchObject({
+      source: 'shared',
+      agentName: 'owl',
+    });
+  });
+
   it('rejects conflicting exact names for an ID even with a legacy grant', async () => {
     listing = () =>
       Response.json({

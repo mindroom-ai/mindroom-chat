@@ -146,19 +146,25 @@ const readDesktopPairingShares = (
     if (!Array.isArray(rawShares)) return shares;
     for (const row of rawShares as unknown[]) {
       if (typeof row === 'string') shares.set(row, null);
-      if (!isRecord(row) || typeof row.user_id !== 'string') continue;
+      if (!isRecord(row)) continue;
       const { user_id: id, agent_name: name, namespace } = row;
-      const valid =
+      let exactName: string | null = null;
+      if (
         isMindroomAgentName(name) &&
         name === name.toLowerCase() &&
         name !== 'router' &&
         typeof namespace === 'string' &&
-        (namespace === '' || AGENT_NAMESPACE_RE.test(namespace)) &&
-        isStrictMatrixUserId(id) &&
-        id === `@${AGENT_USERNAME_PREFIX}${name}${namespace ? `_${namespace}` : ''}:${server}`;
+        (namespace === '' || AGENT_NAMESPACE_RE.test(namespace))
+      ) {
+        const expectedId = `@${AGENT_USERNAME_PREFIX}${name}${namespace ? `_${namespace}` : ''}:${server}`;
+        // A reconstructed ID can block a legacy downgrade, but never grant eligibility.
+        if (id !== expectedId) shares.set(expectedId, null);
+        else if (isStrictMatrixUserId(id)) exactName = name;
+      }
+      if (typeof id !== 'string') continue;
       const previous = shares.get(id);
       // Keep invalid or conflicting IDs blocked, including in the legacy field below.
-      shares.set(id, valid && (previous === undefined || previous === name) ? name : null);
+      shares.set(id, previous === undefined || previous === exactName ? exactName : null);
     }
   }
   if (!Array.isArray(legacyGrants)) return shares;
