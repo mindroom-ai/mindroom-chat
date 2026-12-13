@@ -38,6 +38,102 @@ napi_value Throw(napi_env env, const char* msg, bool type_error = false) {
   return nullptr;
 }
 
+// Keep only the attribution for the current general pasteboard generation, never its contents.
+NSString* activeBundleId = nil;
+NSInteger baselineChangeCount = 0;
+NSString* attributedBundleId = nil;
+NSInteger attributedChangeCount = 0;
+id activateObserver = nil;
+id deactivateObserver = nil;
+
+NSString* OtherBundleId(NSRunningApplication* application) {
+  NSString* bundleId = application.bundleIdentifier;
+  return [bundleId isEqualToString:NSBundle.mainBundle.bundleIdentifier] ? nil : bundleId;
+}
+
+void SettleClipboardSource(NSInteger count) {
+  if (count == baselineChangeCount) return;
+  attributedBundleId = activeBundleId;
+  attributedChangeCount = count;
+  baselineChangeCount = count;
+}
+
+void StopClipboardSource(void*) {
+  if (!activateObserver) return;
+  NSNotificationCenter* center = NSWorkspace.sharedWorkspace.notificationCenter;
+  [center removeObserver:activateObserver];
+  [center removeObserver:deactivateObserver];
+  activateObserver = nil;
+  deactivateObserver = nil;
+  activeBundleId = nil;
+  attributedBundleId = nil;
+}
+
+napi_value StartClipboardSource(napi_env env, napi_callback_info) {
+  if (![NSThread isMainThread]) return Throw(env, "startClipboardSource must run on the macOS main thread");
+  if (!activateObserver) {
+    NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
+    baselineChangeCount = NSPasteboard.generalPasteboard.changeCount;
+    activeBundleId = OtherBundleId(workspace.frontmostApplication);
+    deactivateObserver = [workspace.notificationCenter
+        addObserverForName:NSWorkspaceDidDeactivateApplicationNotification
+                    object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
+      NSString* bundleId = OtherBundleId(note.userInfo[NSWorkspaceApplicationKey]);
+      if (activeBundleId != bundleId && ![activeBundleId isEqualToString:bundleId]) return;
+      SettleClipboardSource(NSPasteboard.generalPasteboard.changeCount);
+      activeBundleId = nil;
+    }];
+    activateObserver = [workspace.notificationCenter
+        addObserverForName:NSWorkspaceDidActivateApplicationNotification
+                    object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
+      NSInteger count = NSPasteboard.generalPasteboard.changeCount;
+      // Changes between foreground apps cannot be attributed to either one.
+      if (count != baselineChangeCount) attributedBundleId = nil;
+      baselineChangeCount = count;
+      activeBundleId = OtherBundleId(note.userInfo[NSWorkspaceApplicationKey]);
+    }];
+  }
+  return nullptr;
+}
+
+napi_value StopClipboardSourceCallback(napi_env, napi_callback_info) {
+  StopClipboardSource(nullptr);
+  return nullptr;
+}
+
+napi_value GetClipboardSource(napi_env env, napi_callback_info) {
+  napi_value result = nullptr;
+  if (activateObserver) {
+    NSInteger count = NSPasteboard.generalPasteboard.changeCount;
+    // Paste can arrive before the previous app's deactivation notification.
+    if (activeBundleId) SettleClipboardSource(count);
+    if (attributedBundleId && count == attributedChangeCount) {
+      napi_create_string_utf8(env, attributedBundleId.UTF8String, NAPI_AUTO_LENGTH, &result);
+      return result;
+    }
+  }
+  napi_get_null(env, &result);
+  return result;
+}
+
+napi_value SetClipboardSourceForTest(napi_env env, napi_callback_info info) {
+  if (!IsDesktopTestMode() || !activateObserver) return nullptr;
+  size_t argc = 1;
+  napi_value arg = nullptr;
+  napi_valuetype type;
+  char bundleId[256];
+  if (napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr) != napi_ok || argc != 1 ||
+      napi_typeof(env, arg, &type) != napi_ok || (type != napi_null && type != napi_string)) {
+    return Throw(env, "_setClipboardSourceForTest requires (bundleId or null)", true);
+  }
+  size_t length = 0;
+  if (type == napi_string &&
+      napi_get_value_string_utf8(env, arg, bundleId, sizeof(bundleId), &length) != napi_ok) return nullptr;
+  attributedBundleId = type == napi_string ? [[NSString alloc] initWithBytes:bundleId length:length encoding:NSUTF8StringEncoding] : nil;
+  attributedChangeCount = baselineChangeCount = NSPasteboard.generalPasteboard.changeCount;
+  return nullptr;
+}
+
 void ReleaseNapi(MonitorState* s) {
   if (s->callback_ref) { napi_delete_reference(s->env, s->callback_ref); s->callback_ref = nullptr; }
   if (s->async_context) { napi_async_destroy(s->env, s->async_context); s->async_context = nullptr; }
@@ -223,9 +319,15 @@ extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_ap
 
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
-  napi_value attach_fn = nullptr;
-  if (napi_create_function(env, "attach", NAPI_AUTO_LENGTH, Attach, nullptr, &attach_fn) != napi_ok ||
-      napi_set_named_property(env, exports, "attach", attach_fn) != napi_ok)
-    return nullptr;
+  const napi_property_descriptor methods[] = {
+    {"attach", nullptr, Attach, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"startClipboardSource", nullptr, StartClipboardSource, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"stopClipboardSource", nullptr, StopClipboardSourceCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"getClipboardSource", nullptr, GetClipboardSource, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"_setClipboardSourceForTest", nullptr, SetClipboardSourceForTest, nullptr, nullptr, nullptr, napi_default, nullptr},
+  };
+  const size_t count = sizeof(methods) / sizeof(methods[0]);
+  if (napi_define_properties(env, exports, IsDesktopTestMode() ? count : count - 1, methods) != napi_ok ||
+      napi_add_env_cleanup_hook(env, StopClipboardSource, nullptr) != napi_ok) return nullptr;
   return exports;
 }

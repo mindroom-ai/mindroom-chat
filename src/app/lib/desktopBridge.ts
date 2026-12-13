@@ -437,6 +437,8 @@ export type DesktopProvisioningRequest = {
   body?: string;
 };
 
+export type DesktopPasteSource = 'none' | 'code' | 'vscode';
+
 export type DesktopProvisioningResponse = { status: number; text: string };
 
 /**
@@ -452,6 +454,7 @@ export type DesktopBridge = {
   prepareNotifications?: () => void;
   setDebugMode?: (enabled: boolean) => void;
   isWindowFocused: () => boolean;
+  getPasteSource?: () => DesktopPasteSource;
   screenShare: boolean;
   customTitlebar?: boolean;
   titlebarControlsLeft?: number;

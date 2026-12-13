@@ -137,7 +137,7 @@ const hasClass = (node: DomElement, name: string): boolean =>
 const isFootnoteBackref = (node: ChildNode): boolean =>
   isTag(node) && node.name === 'a' && hasClass(node, 'footnote-backref');
 
-const inlineCode = (text: string, marker?: string): string => {
+export const inlineCode = (text: string, marker?: string): string => {
   if (text === '') return '<code></code>';
   const lengths = new Set(Array.from(text.matchAll(/`+/g), (run) => run[0].length));
   let length = 1;
@@ -148,7 +148,7 @@ const inlineCode = (text: string, marker?: string): string => {
   return `${delimiter}${padded ? ` ${text} ` : text}${delimiter}`;
 };
 
-const codeFence = (text: string, marker: string | undefined, language: string): string => {
+export const codeFence = (text: string, marker: string | undefined, language: string): string => {
   const preferred = /^(?:`{3,}|~{3,})$/.exec(marker ?? '')?.[0] ?? '```';
   const tilde = preferred.startsWith('~') || language.includes('`');
   let length = preferred.length;
@@ -527,7 +527,8 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
     case 'pre': {
       const codeNode = node.children.find((child) => isTag(child) && child.name === 'code');
       const className = codeNode && isTag(codeNode) ? (codeNode.attribs.class ?? '') : '';
-      const language = className.match(/language-(\S+)/)?.[1] ?? '';
+      const language = className.match(/(?:^|\s)language-(\S+)/)?.[1] ?? '';
+      // Matrix code HTML includes the structural newline before the closing fence.
       const text = getText(node).replace(/\n$/, '');
       const lines = text.split('\n');
       if (markdown) {
@@ -541,6 +542,7 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
       return [
         {
           type: BlockType.CodeBlock,
+          ...(language ? { language } : {}),
           children: lines.map<CodeLineElement>((line) => ({
             type: BlockType.CodeLine,
             children: [{ text: line }],

@@ -1,11 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, Menu, net, Notification, session, shell } from 'electron';
-import type { DesktopShellEvent } from '../../src/app/lib/desktopBridge';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  net,
+  Notification,
+  session,
+  shell,
+  webContents,
+} from 'electron';
+import type { DesktopPasteSource, DesktopShellEvent } from '../../src/app/lib/desktopBridge';
 import { createAuthCallback, registerSignInHandlers } from './authCallback';
 import { registerBundleScheme, serveBundle } from './bundleProtocol';
+import {
+  getPasteSource,
+  notePasteInput,
+  setClipboardSourceForTest,
+  startClipboardSource,
+  stopClipboardSource,
+  triggerPlainPaste,
+} from './clipboardSource';
 import { createDesktopProfiles } from './desktopProfiles';
-import { handle, registerDebugModeHandler } from './ipc';
+import { handle, handleSync, registerDebugModeHandler } from './ipc';
 import { createLinuxProfileLauncher, linuxProfileDesktopName } from './linuxProfileLauncher';
 import {
   configureMainWindow,
@@ -149,6 +167,7 @@ if (telemetry) {
   let emitTrackpadSwipeForTest: ((phase: TrackpadSwipePhase) => void) | undefined;
   Object.assign(globalThis, {
     __mindroomTestTelemetry: telemetry,
+    __mindroomTestClipboardSource: { set: setClipboardSourceForTest },
     __mindroomTestTrackpadSwipe: {
       emit: (phase: TrackpadSwipePhase): boolean => {
         if (!emitTrackpadSwipeForTest) return false;
@@ -380,6 +399,7 @@ const initializeApp = (): void => {
           });
         },
         onManageProfiles: () => openMainWindowSurface('open-profiles'),
+        onPasteAndMatchStyle: () => triggerPlainPaste(webContents.getFocusedWebContents()),
         onToggleDevTools: () => {
           if (!debugModeEnabled) return;
           toggleWindowDevTools(BrowserWindow.getFocusedWindow() ?? getMainWindow());
@@ -419,6 +439,8 @@ const initializeApp = (): void => {
       primaryServices?.updates?.check();
     },
   });
+  startClipboardSource();
+  handleSync<DesktopPasteSource>('desktop:paste-source', mainOwners, 'none', getPasteSource);
   registerWindowHandlers(screenShare);
   registerDebugModeHandler(mainOwners, (enabled) => {
     if (debugModeEnabled === enabled) return;
@@ -433,6 +455,7 @@ const initializeApp = (): void => {
     wc.on('render-process-gone', clearMainBadge);
     // Sensitive desktop actions start only after a click or key press in an authorized window.
     wc.on('input-event', (_event, { type }) => {
+      notePasteInput(wc, type);
       const gesture = type === 'mouseUp' || type === 'keyDown' || type === 'rawKeyDown';
       if (!gesture) return;
       if (wc === getMainWindow()?.webContents) {
@@ -486,6 +509,7 @@ if (gotLock) {
   void app.whenReady().then(initializeApp);
   app.on('will-quit', (event) => {
     if (primaryServices?.holdQuit(event)) return;
+    stopClipboardSource();
     primaryServices?.close();
     desktopProfiles?.close();
     if (process.platform === 'linux') {

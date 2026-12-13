@@ -1,14 +1,18 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DesktopBridge, DesktopShellEvent } from '../src/app/lib/desktopBridge';
 
-const { exposeInMainWorld, on, invoke } = vi.hoisted(() => ({
+const { exposeInMainWorld, on, invoke, sendSync } = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn<(name: string, bridge: DesktopBridge) => void>(),
   on: vi.fn<
     (channel: string, listener: (_event: unknown, payload: DesktopShellEvent) => void) => void
   >(),
+  sendSync: vi.fn<() => unknown>(() => 'code'),
   invoke: vi.fn(async () => ({ ok: true })),
 }));
-vi.mock('electron', () => ({ contextBridge: { exposeInMainWorld }, ipcRenderer: { on, invoke } }));
+vi.mock('electron', () => ({
+  contextBridge: { exposeInMainWorld },
+  ipcRenderer: { on, invoke, sendSync },
+}));
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -91,5 +95,52 @@ it.each(['--mindroom-profiles=1', '--mindroom-quick-capture=1', '--mindroom-shel
       expect(bridge.profiles).toBeUndefined();
       expect(listener).not.toHaveBeenCalled();
     }
+  }
+);
+
+it.each([true, false])(
+  'gates sync source IPC on the opt-in and active trusted paste (%s)',
+  async (enabled) => {
+    vi.resetModules();
+    const addEventListener =
+      vi.fn<
+        (
+          type: string,
+          listener: (event: { isTrusted: boolean; eventPhase: number }) => void,
+          capture: boolean
+        ) => void
+      >();
+    vi.stubGlobal('window', { addEventListener });
+    const argv = process.argv;
+    try {
+      process.argv = enabled ? [...argv, '--mindroom-smart-paste=1'] : argv;
+      await import('./preload');
+    } finally {
+      process.argv = argv;
+    }
+    const bridge = exposeInMainWorld.mock.lastCall![1];
+    expect(bridge.getPasteSource?.()).toBe('none');
+    expect(sendSync).not.toHaveBeenCalled();
+    const paste = addEventListener.mock.calls.find(([type]) => type === 'paste');
+    if (!enabled) {
+      expect(paste).toBeUndefined();
+      return;
+    }
+    expect(paste?.[2]).toBe(true);
+    paste?.[1]({ isTrusted: false, eventPhase: Event.CAPTURING_PHASE });
+    expect(bridge.getPasteSource?.()).toBe('none');
+    const trusted: { isTrusted: boolean; eventPhase: number } = {
+      isTrusted: true,
+      eventPhase: Event.CAPTURING_PHASE,
+    };
+    paste?.[1](trusted);
+    // Blink may run a microtask checkpoint between the native capture and bubble listeners.
+    await Promise.resolve();
+    expect(bridge.getPasteSource?.()).toBe('code');
+    expect(sendSync).toHaveBeenCalledExactlyOnceWith('desktop:paste-source');
+    sendSync.mockReturnValueOnce('com.apple.Terminal');
+    expect(bridge.getPasteSource?.()).toBe('none');
+    trusted.eventPhase = Event.NONE;
+    expect(bridge.getPasteSource?.()).toBe('none');
   }
 );

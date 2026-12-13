@@ -1,0 +1,168 @@
+import { createEditor, Editor, Transforms, type Descendant } from 'slate';
+import { withHistory } from 'slate-history';
+import { describe, expect, it, vi } from 'vitest';
+import { withWordUndo } from './history';
+import { toggleBlockFormat } from './blockFormat';
+import { htmlToEditorInput } from './input';
+import { toMatrixCustomHTML, toPlainText } from './output';
+import { insertSmartPaste } from './smartPaste';
+import { BlockType } from './types';
+import { createParagraphElement } from './utils';
+
+const paragraph = createParagraphElement;
+const editorWith = (children: Descendant[] = [paragraph()]) => {
+  const editor = withWordUndo(withHistory(createEditor()));
+  editor.children = children;
+  Transforms.select(editor, Editor.end(editor, []));
+  return editor;
+};
+
+const clipboard = (metadata = '') => ({ getData: vi.fn(() => metadata) });
+
+describe('smart paste', () => {
+  it('uses a CommonMark-safe inline delimiter, without trimming spaces', () => {
+    const editor = editorWith();
+    expect(insertSmartPaste(editor, ' `cmd` ', 'code', clipboard(), true)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      '<p><code> `cmd` </code></p>'
+    );
+  });
+
+  it('inserts rich inline code with one-step replacement and does not carry the mark forward', () => {
+    const editor = editorWith([paragraph('run this now')]);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: 4 },
+      focus: { path: [0, 0], offset: 8 },
+    });
+    expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), false)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children)).toBe('run <code>git status</code> now<br/>');
+    editor.insertText('!');
+    expect(toMatrixCustomHTML(editor.children)).toBe('run <code>git status</code>! now<br/>');
+    editor.undo();
+    expect(toPlainText(editor.children)).toBe('run git status now');
+    editor.undo();
+    expect(editor.children).toEqual([paragraph('run this now')]);
+  });
+
+  it.each([true, false])(
+    'preserves code, language, and suffix when splitting a list (markdown: %s)',
+    (markdown) => {
+      const children: Descendant[] = [
+        {
+          type: BlockType.UnorderedList,
+          children: ['first', 'before REPLACE after', 'last'].map((text) => ({
+            type: BlockType.ListItem,
+            children: [{ text }],
+          })),
+        },
+      ];
+      const editor = editorWith(children);
+      Transforms.select(editor, {
+        anchor: { path: [0, 1, 0], offset: 7 },
+        focus: { path: [0, 1, 0], offset: 14 },
+      });
+      const data = clipboard('{"mode":"typescriptreact"}');
+      expect(insertSmartPaste(editor, '  <A/>\r\n```\r\r', 'vscode', data, markdown)).toBe(
+        'inserted'
+      );
+      expect(data.getData).toHaveBeenCalledExactlyOnceWith('vscode-editor-data');
+      const html = toMatrixCustomHTML(editor.children, { markdown });
+      expect(html).toContain(
+        '<pre><code class="language-tsx">  &lt;A/&gt;\n```\n\n\n</code></pre>'
+      );
+      expect(toPlainText(editor.children)).toBe(
+        '- first\n- before \n````tsx\n  <A/>\n```\n\n\n````\n\n-  after\n- last'
+      );
+      expect(editor.selection?.anchor).toEqual({ path: [markdown ? 7 : 2, 0], offset: 0 });
+      editor.undo();
+      expect(editor.children).toEqual(children);
+    }
+  );
+
+  it('keeps actual trailing empty lines through HTML import and drops language when toggled out', () => {
+    const editor = editorWith();
+    insertSmartPaste(editor, '  body\n\n', 'vscode', clipboard('{"mode":"shellscript"}'), false);
+    const [block] = editor.children;
+    const html = toMatrixCustomHTML(editor.children);
+    expect(htmlToEditorInput(html, false)[0]).toEqual(block);
+    Transforms.select(editor, Editor.start(editor, []));
+    toggleBlockFormat(editor, BlockType.CodeBlock);
+    expect(editor.children[0]).toEqual(paragraph('  body'));
+    expect(editor.children[1]).toMatchObject({ type: BlockType.CodeBlock, language: 'bash' });
+  });
+
+  it.each([
+    ['typescriptreact', 'tsx'],
+    ['javascriptreact', 'jsx'],
+    ['shellscript', 'bash'],
+    ['jsonc', 'json'],
+    ['plaintext', ''],
+    ['log', ''],
+    ['scminput', ''],
+    ['output', ''],
+    ['mermaid', ''],
+    ['unknown', ''],
+    ['constructor', ''],
+    ['python html', ''],
+    ['PYTHON', ''],
+    ['`js`', ''],
+  ])('maps only validated VS Code modes (%s)', (mode, language) => {
+    const editor = editorWith();
+    insertSmartPaste(editor, 'a\nb', 'vscode', clipboard(JSON.stringify({ mode })), false);
+    expect(toPlainText(editor.children).split('\n')[0]).toBe(`\`\`\`${language}`);
+  });
+
+  it('ignores malformed metadata and does not look at terminal or single-line metadata', () => {
+    const editor = editorWith();
+    const data = clipboard('{');
+    insertSmartPaste(editor, 'single', 'vscode', data, false);
+    insertSmartPaste(editor, 'multi\nline', 'code', data, false);
+    expect(data.getData).not.toHaveBeenCalled();
+    insertSmartPaste(editor, 'multi\nline', 'vscode', data, false);
+    insertSmartPaste(
+      editor,
+      'multi\nline',
+      'vscode',
+      clipboard(JSON.stringify({ mode: 'python', padding: ' '.repeat(4096) })),
+      false
+    );
+    expect(toMatrixCustomHTML(editor.children)).not.toContain('language-');
+  });
+
+  it.each([
+    [['/plain a'], 0, 8],
+    [['intro', '```js', 'open fence'], 2, 4],
+    [['~~~', 'inside', '~~~~', 'after'], 1, 4],
+    [['```', 'code', '```'], 2, 3],
+    [['> ```', '> quote code', '> ```'], 1, 7],
+    [['- ```', '  list code', '  ```'], 1, 6],
+    [['a `span` b'], 0, 6],
+    [['a ``unclosed'], 0, 9],
+    [['a `multi', 'line` b'], 1, 2],
+    [['a `span` b'], 0, 8],
+  ] as const)('leaves Markdown syntax and /plain alone (%j)', (lines, line, offset) => {
+    const editor = editorWith(lines.map(paragraph));
+    Transforms.select(editor, { path: [line, 0], offset });
+    expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBeUndefined();
+    expect(editor.children).toEqual(lines.map(paragraph));
+    expect(editor.history.undos).toHaveLength(0);
+  });
+
+  it('does not replace a range crossing structural code or inline code marks', () => {
+    for (const code of [
+      {
+        type: BlockType.CodeBlock,
+        children: [{ type: BlockType.CodeLine, children: [{ text: 'code' }] }],
+      },
+      { type: BlockType.Paragraph, children: [{ text: 'code', code: true }] },
+    ] satisfies Descendant[]) {
+      const editor = editorWith([paragraph('a'), code, paragraph('b')]);
+      Transforms.select(editor, {
+        anchor: Editor.start(editor, []),
+        focus: Editor.end(editor, []),
+      });
+      expect(insertSmartPaste(editor, 'a\nb', 'code', clipboard(), false)).toBeUndefined();
+      expect(editor.children[1]).toEqual(code);
+    }
+  });
+});

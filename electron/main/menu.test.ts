@@ -275,7 +275,8 @@ describe('buildContextMenu', () => {
           canEditRichly: false,
         },
       }),
-      { replaceMisspelling, addToDictionary }
+      { replaceMisspelling, addToDictionary },
+      'linux'
     );
 
     expect(items.map((i) => i.label ?? i.role ?? i.type)).toEqual([
@@ -436,4 +437,32 @@ it.each([
   invokeClick(profiles[3]);
   expect(onOpenProfile).toHaveBeenCalledExactlyOnceWith('default');
   expect(onManageProfiles).toHaveBeenCalledOnce();
+});
+
+it('keeps ordinary Paste native and routes both macOS Paste and Match Style menu items', () => {
+  const onPasteAndMatchStyle = vi.fn();
+  const edit = flattenItems(
+    buildMenuTemplate(
+      { updateReady: false, canCheck: false, quickCapture: false },
+      { onPasteAndMatchStyle },
+      'darwin'
+    )
+  );
+  expect(edit.find(({ role }) => role === 'paste')).toEqual({ role: 'paste' });
+  const match = edit.find(({ label }) => label === 'Paste and Match Style');
+  expect(match).toMatchObject({ accelerator: 'Shift+Command+V', click: expect.any(Function) });
+  expect(match?.role).toBeUndefined();
+  invokeClick(match);
+  expect(onPasteAndMatchStyle).toHaveBeenCalledOnce();
+
+  const pasteAndMatchStyle = vi.fn();
+  const params = makeContextParams({ isEditable: true });
+  params.editFlags.canPaste = true;
+  const context = buildContextMenu(params, { pasteAndMatchStyle }, 'darwin');
+  expect(context.find(({ role }) => role === 'paste')).toEqual({ role: 'paste', enabled: true });
+  const item = context.find(({ label }) => label === 'Paste and Match Style');
+  expect(item).toMatchObject({ enabled: true, click: expect.any(Function) });
+  expect(item?.role).toBeUndefined();
+  invokeClick(item);
+  expect(pasteAndMatchStyle).toHaveBeenCalledOnce();
 });

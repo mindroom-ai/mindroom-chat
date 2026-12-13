@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   DesktopBridge,
+  DesktopPasteSource,
   DesktopResult,
   DesktopShellEvent,
   DesktopUpdateCheckResult,
@@ -68,6 +69,27 @@ const titlebarControlsLeft = /^\d+$/.test(titlebarControlsLeftArg ?? '')
 const hasDesktopAccess = process.argv.includes('--mindroom-desktop-access=1');
 const hasShellApproval = process.argv.includes('--mindroom-shell-approval=1');
 
+let trustedPaste: ClipboardEvent | undefined;
+if (process.argv.includes('--mindroom-smart-paste=1')) {
+  window.addEventListener(
+    'paste',
+    (event) => {
+      if (!event.isTrusted) return;
+      trustedPaste = event;
+      const clear = () => {
+        if (trustedPaste === event) trustedPaste = undefined;
+      };
+      queueMicrotask(() => {
+        // Blink can run microtasks between native event listeners. Keep the dispatch available
+        // to bubble listeners, but never allow IPC once the event has left dispatch.
+        if (event.eventPhase === Event.NONE) clear();
+        else setTimeout(clear, 0);
+      });
+    },
+    true
+  );
+}
+
 const hasProfiles = process.argv.includes('--mindroom-profiles=1');
 const currentProfileId =
   process.argv
@@ -102,6 +124,11 @@ const bridge = {
     void ipcRenderer.invoke('desktop:set-debug-mode', enabled).catch(() => undefined);
   },
   isWindowFocused: () => windowFocused,
+  getPasteSource: (): DesktopPasteSource => {
+    if (!trustedPaste || trustedPaste.eventPhase === Event.NONE) return 'none';
+    const source: unknown = ipcRenderer.sendSync('desktop:paste-source');
+    return source === 'code' || source === 'vscode' ? source : 'none';
+  },
   screenShare: process.argv.includes('--mindroom-screen-share=1'),
   customTitlebar: process.argv.includes('--mindroom-custom-titlebar=1'),
   ...(Number.isSafeInteger(titlebarControlsLeft) && titlebarControlsLeft > 0

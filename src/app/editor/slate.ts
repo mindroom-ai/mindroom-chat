@@ -69,8 +69,9 @@ export type CodeLineElement = {
   children: FormattedText[];
 };
 
-type CodeBlockElement = {
+export type CodeBlockElement = {
   type: typeof BlockType.CodeBlock;
+  language?: string;
   children: CodeLineElement[];
 };
 

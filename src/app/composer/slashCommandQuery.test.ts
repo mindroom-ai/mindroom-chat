@@ -1,6 +1,11 @@
-import type { Descendant } from 'slate';
+import { createEditor, Editor, type Descendant } from 'slate';
 import { describe, expect, it } from 'vitest';
-import { getCommandSuggestions, readActingCommand, readUnknownCommand } from './slashCommandQuery';
+import {
+  getCommandSuggestions,
+  isSlashCommandQuery,
+  readActingCommand,
+  readUnknownCommand,
+} from './slashCommandQuery';
 import type { SlashCommand } from './commands/useCommands';
 import { LEGACY_MINDROOM_COMMANDS } from './commands/agentCommands';
 
@@ -137,4 +142,45 @@ describe('getCommandSuggestions', () => {
   it('does not suggest /leave for /eave', () => {
     expect(getCommandSuggestions([{ name: 'leave' }], 'eave')).toEqual([]);
   });
+});
+
+it('protects slash commands in rich code without changing typed commands or their arguments', () => {
+  const codeBlock = (text: string): Descendant => ({
+    type: 'code-block',
+    children: [{ type: 'code-line', children: [{ text }] }],
+  });
+  expect(unknown([line({ text: '/foobar', code: true })])).toBeUndefined();
+  expect(
+    readActingCommand([line({ text: '/kick @ada:example.org', code: true })], commands)
+  ).toBeUndefined();
+  expect(readActingCommand([codeBlock('/kick @ada:example.org')], commands)).toBeUndefined();
+  expect(
+    readActingCommand(
+      [line({ text: '/ki' }, { text: 'ck', code: true }, { text: ' @ada:example.org' })],
+      commands
+    )
+  ).toBeUndefined();
+  expect(
+    readActingCommand(
+      [line({ text: '/kick ' }, { text: '@ada:example.org', code: true })],
+      commands
+    )?.args
+  ).toBe('@ada:example.org');
+
+  const editor = createEditor();
+  for (const [document, expected] of [
+    [[line({ text: '/ki' })], true],
+    [[line({ text: '/ki', code: true })], false],
+    [[codeBlock('/ki')], false],
+    [[codeBlock(''), line({ text: '/ki' })], false],
+  ] as const) {
+    editor.children = [...document];
+    expect(
+      isSlashCommandQuery(editor, {
+        prefix: '/',
+        text: 'ki',
+        range: Editor.range(editor, [document.length - 1]),
+      })
+    ).toBe(expected);
+  }
 });

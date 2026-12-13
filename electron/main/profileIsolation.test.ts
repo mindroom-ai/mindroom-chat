@@ -61,7 +61,11 @@ vi.mock('./security', () => ({
   setBlockedUrlRecorder: vi.fn(),
 }));
 vi.mock('./trackpadSwipe', () => ({ setTrackpadSwipeRecorder: vi.fn() }));
-vi.mock('./ipc', () => ({ handle: spies.ipc, registerDebugModeHandler: vi.fn() }));
+vi.mock('./ipc', () => ({
+  handle: spies.ipc,
+  handleSync: vi.fn(),
+  registerDebugModeHandler: vi.fn(),
+}));
 vi.mock('./mainWindow', () => ({
   configureMainWindow: spies.configure,
   showMainWindow: spies.show,

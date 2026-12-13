@@ -1,0 +1,249 @@
+import {
+  Editor,
+  Element,
+  Node,
+  Path,
+  Point,
+  Range,
+  Transforms,
+  type Descendant,
+  type NodeEntry,
+} from 'slate';
+import { HistoryEditor } from 'slate-history';
+import type { DesktopPasteSource } from '../lib/desktopBridge';
+import { composerFenceRanges } from '../rich-text/markdown/composerMarkdown';
+import { sealUndoBatch } from './history';
+import { codeFence, inlineCode } from './input';
+import { findMessageCommand, sendsAsTyped } from './messageCommand';
+import type { CodeBlockElement } from './slate';
+import { BlockType } from './types';
+import { createParagraphElement, rangeTouchesCode } from './utils';
+
+// Only languages loaded by ReactPrism. VS Code mode IDs need not be Prism grammar names.
+const vscodeModes = new Set([
+  'bash',
+  'c',
+  'cpp',
+  'csharp',
+  'css',
+  'diff',
+  'docker',
+  'elixir',
+  'go',
+  'graphql',
+  'haskell',
+  'html',
+  'ini',
+  'java',
+  'javascript',
+  'json',
+  'jsx',
+  'kotlin',
+  'lua',
+  'makefile',
+  'markdown',
+  'nix',
+  'php',
+  'powershell',
+  'python',
+  'r',
+  'ruby',
+  'rust',
+  'scss',
+  'sql',
+  'swift',
+  'toml',
+  'tsx',
+  'typescript',
+  'xml',
+  'yaml',
+]);
+const vscodeAliases = new Map([
+  ['dockerfile', 'docker'],
+  ['javascriptreact', 'jsx'],
+  ['jsonc', 'json'],
+  ['shellscript', 'bash'],
+  ['typescriptreact', 'tsx'],
+]);
+
+const readVSCodeLanguage = (clipboard: Pick<DataTransfer, 'getData'>): string | undefined => {
+  const data = clipboard.getData('vscode-editor-data');
+  if (!data || data.length > 4096) return undefined;
+  try {
+    const metadata = JSON.parse(data) as { mode?: unknown } | null;
+    const mode = metadata?.mode;
+    if (typeof mode !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(mode)) return undefined;
+    const language = vscodeAliases.get(mode) ?? mode;
+    return vscodeModes.has(language) ? language : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const touchesMarkdownCode = (source: string, from: number, to: number, block: boolean): boolean => {
+  const fences = block && /```|~~~/.test(source) ? composerFenceRanges(source) : [];
+  const touches = (start: number, end: number) => from <= end && to >= start;
+  let offset = 0;
+  let ticks = 0;
+  let fenceIndex = 0;
+  for (const [index, line] of source.split('\n').entries()) {
+    const end = offset + line.length;
+    const fence = fences[fenceIndex];
+    if (fence && index >= fence[0]) {
+      if (touches(offset, end)) return true;
+      if (index + 1 === fence[1]) fenceIndex += 1;
+      ticks = 0;
+    } else if (line.trim() === '') {
+      ticks = 0;
+    } else {
+      let previous = 0;
+      for (const run of line.matchAll(/`+/g)) {
+        const start = run.index;
+        const next = start + run[0].length;
+        if (touches(offset + (ticks ? previous : start), offset + next)) return true;
+        if (ticks === run[0].length) ticks = 0;
+        else if (ticks === 0) {
+          let slash = start;
+          while (slash > 0 && line[slash - 1] === '\\') slash -= 1;
+          ticks = run[0].length - ((start - slash) % 2);
+        }
+        previous = next;
+      }
+      if (ticks && touches(offset + previous, end)) return true;
+    }
+    if (end >= to) break;
+    offset = end + 1;
+  }
+  return false;
+};
+
+const markdownSelectionTouchesCode = (editor: Editor, selection: Range): boolean => {
+  const [start, end] = Range.edges(selection);
+  const runs: NodeEntry<Element>[][] = [];
+  for (const [node, path] of Editor.nodes(editor, {
+    at: [],
+    match: (n): n is Element =>
+      Element.isElement(n) &&
+      Editor.isBlock(editor, n) &&
+      Editor.hasInlines(editor, n) &&
+      n.type !== BlockType.CodeLine,
+  })) {
+    const run = runs.at(-1);
+    const previous = run?.at(-1);
+    // Only consecutive top-level paragraphs are rendered together as Markdown blocks.
+    if (
+      run &&
+      previous &&
+      node.type === BlockType.Paragraph &&
+      previous[0].type === BlockType.Paragraph &&
+      path.length === 1 &&
+      previous[1].length === 1 &&
+      path[0] === previous[1][0]! + 1
+    ) {
+      run.push([node, path]);
+    } else runs.push([[node, path]]);
+  }
+  return runs.some((run) => {
+    if (Path.compare(start.path, run.at(-1)![1]) > 0 || Path.compare(end.path, run[0]![1]) < 0)
+      return false;
+    let offset = 0;
+    let from = 0;
+    let to = Infinity;
+    const lines = run.map(([node, path]) => {
+      const at = (point: Point) =>
+        offset + Editor.string(editor, { anchor: Editor.start(editor, path), focus: point }).length;
+      if (Path.isAncestor(path, start.path)) from = at(start);
+      if (Path.isAncestor(path, end.path)) to = at(end);
+      const text = Node.string(node);
+      offset += text.length + 1;
+      return text;
+    });
+    return touchesMarkdownCode(lines.join('\n'), from, to, run[0]![0].type === BlockType.Paragraph);
+  });
+};
+
+/** Insert at a top-level boundary, preserving both sides of a split list, quote or heading. */
+const insertCodeBlocks = (editor: Editor, blocks: Descendant[]): void => {
+  const at = editor.selection!.anchor;
+  const index = at.path[0]!;
+  const path = [index];
+  let insertion = index;
+  if (Editor.isStart(editor, at, path)) {
+    const [block] = Editor.node(editor, path);
+    if (
+      Element.isElement(block) &&
+      block.type === BlockType.Paragraph &&
+      Editor.isEmpty(editor, block)
+    ) {
+      Transforms.removeNodes(editor, { at: path });
+    }
+  } else {
+    if (!Editor.isEnd(editor, at, path)) {
+      Transforms.splitNodes(editor, {
+        at,
+        match: (node, p) => Element.isElement(node) && p.length === 1,
+        mode: 'highest',
+      });
+    }
+    insertion += 1;
+  }
+  const next = editor.children[insertion];
+  const trailing = [insertion + blocks.length];
+  const nodes =
+    next && Element.isElement(next) && next.type === BlockType.Paragraph
+      ? blocks
+      : [...blocks, createParagraphElement()];
+  Transforms.insertNodes(editor, nodes, { at: [insertion] });
+  Transforms.select(editor, Editor.start(editor, trailing));
+};
+
+export const insertSmartPaste = (
+  editor: Editor,
+  rawText: string,
+  source: Exclude<DesktopPasteSource, 'none'>,
+  clipboard: Pick<DataTransfer, 'getData'>,
+  markdown: boolean,
+  exceedsBudget?: (payload: Descendant[]) => boolean
+): 'inserted' | 'attachment' | undefined => {
+  const { selection } = editor;
+  if (
+    !selection ||
+    sendsAsTyped(findMessageCommand(editor.children)?.command) ||
+    rangeTouchesCode(editor, selection) ||
+    (markdown && markdownSelectionTouchesCode(editor, selection))
+  )
+    return undefined;
+  const text = rawText.replace(/\r\n?/g, '\n');
+  const lines = text.split('\n');
+  const multiline = lines.length > 1;
+  const language = multiline && source === 'vscode' ? readVSCodeLanguage(clipboard) : undefined;
+  const inline = multiline
+    ? undefined
+    : markdown
+      ? { text: inlineCode(text) }
+      : { text, code: true };
+  let payload: Descendant[];
+  if (inline) {
+    payload = [{ type: BlockType.Paragraph, children: [inline] }];
+  } else if (markdown) {
+    const fence = codeFence(text, undefined, language ?? '');
+    payload = [`${fence}${language ?? ''}`, ...lines, fence].map(createParagraphElement);
+  } else {
+    const block: CodeBlockElement = {
+      type: BlockType.CodeBlock,
+      ...(language && { language }),
+      children: lines.map((line) => ({ type: BlockType.CodeLine, children: [{ text: line }] })),
+    };
+    payload = [block];
+  }
+  if (exceedsBudget?.(payload)) return 'attachment';
+  HistoryEditor.withNewBatch(editor, () => {
+    if (Range.isExpanded(selection)) Transforms.delete(editor);
+    if (inline) {
+      Transforms.insertNodes(editor, inline, { select: true });
+      if (!markdown) Editor.removeMark(editor, 'code');
+    } else Editor.withoutNormalizing(editor, () => insertCodeBlocks(editor, payload));
+  });
+  sealUndoBatch(editor);
+  return 'inserted';
+};

@@ -34,7 +34,7 @@ export const findMessageCommand = (
   const [firstBlock] = document;
   if (!isParagraph(firstBlock)) return undefined;
   const [firstRun] = firstBlock.children;
-  if (!Text.isText(firstRun)) return undefined;
+  if (!Text.isText(firstRun) || firstRun.code) return undefined;
   const match = LEADING_COMMAND.exec(firstRun.text);
   const command = match?.[1];
   if (!match || !command || !isMessageCommand(command)) return undefined;

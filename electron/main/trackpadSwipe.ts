@@ -31,7 +31,13 @@ export type TrackpadSwipeWindow = {
   };
 };
 
-type NativeTrackpadSwipeAddon = { attach: AttachNativeMonitor };
+type NativeTrackpadSwipeAddon = {
+  attach: AttachNativeMonitor;
+  startClipboardSource?: () => void;
+  stopClipboardSource?: () => void;
+  getClipboardSource?: () => string | null;
+  _setClipboardSourceForTest?: (bundleId: string | null) => void;
+};
 
 const addonCache = new Map<string, NativeTrackpadSwipeAddon>();
 let statusRecorder: ((status: TrackpadSwipeStatus) => void) | undefined;
@@ -51,7 +57,13 @@ export const resolveTrackpadSwipeAddonPath = (options: {
     ? path.join(options.resourcesPath, TRACKPAD_SWIPE_ADDON_NAME)
     : path.join(options.unpackagedDir, TRACKPAD_SWIPE_ADDON_NAME);
 
-const loadNativeAddon = (addonPath: string): NativeTrackpadSwipeAddon => {
+export const loadNativeAddon = (
+  addonPath = resolveTrackpadSwipeAddonPath({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    unpackagedDir: path.resolve(__dirname),
+  })
+): NativeTrackpadSwipeAddon => {
   const cached = addonCache.get(addonPath);
   if (cached) return cached;
   if (!fs.existsSync(addonPath)) throw new Error(`Missing native addon at ${addonPath}`);
@@ -106,16 +118,7 @@ export const attachTrackpadSwipe = (
   try {
     const attachMonitor: AttachNativeMonitor =
       options.attachNativeMonitor ??
-      ((handle, cb) => {
-        const addonPath =
-          options.addonPath ??
-          resolveTrackpadSwipeAddonPath({
-            isPackaged: app.isPackaged,
-            resourcesPath: process.resourcesPath,
-            unpackagedDir: path.resolve(__dirname),
-          });
-        return loadNativeAddon(addonPath).attach(handle, cb);
-      });
+      ((handle, cb) => loadNativeAddon(options.addonPath).attach(handle, cb));
     const detach = attachMonitor(win.getNativeWindowHandle(), onPhase);
     attached = true;
     const emitForTest = typeof detach._emitForTest === 'function' ? detach._emitForTest : undefined;

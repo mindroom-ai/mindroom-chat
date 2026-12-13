@@ -160,6 +160,35 @@ describe('composeTextMessage', () => {
     expect(content?.msgtype).toBe(MsgType.Text);
   });
 
+  it.each(['/plain literal', '/me waves', '/notice hello', '/goal task', '!model sonnet'])(
+    'sends inline code %s without interpreting it',
+    (text) => {
+      expect(compose([line({ text, code: true })], false)).toMatchObject({
+        msgtype: MsgType.Text,
+        body: `\`${text}\``,
+        formatted_body: `<code>${text}</code>`,
+      });
+    }
+  );
+
+  it('protects rich code in a command prefix, without changing typed commands or code arguments', () => {
+    const code = { text: '/compact', code: true };
+    expect(compose([line({ text: ' ' }), line(code)], false)?.body).toBe('`/compact`');
+    expect(
+      compose(
+        [line(createMentionElement('@agent:example.org', 'Agent', true), { text: ' ' }, code)],
+        false
+      )?.body
+    ).toBe('Agent `/compact`');
+    expect(compose([line({ text: '/' }, { text: 'compact', code: true })], false)?.body).toBe(
+      '/`compact`'
+    );
+    expect(
+      compose([line({ text: '/schedule ' }, { text: 'in an hour', code: true })], false)?.body
+    ).toBe('/schedule in an hour');
+    expect(compose([line({ text: '/plain ' }, code)], false)?.body).toBe('/compact');
+  });
+
   it("sends a MindRoom command as typed, for the room's agents to answer", () => {
     for (const text of [
       '/schedule in 5 min do x',

@@ -111,6 +111,15 @@ export const withRichFragmentPaste = <T extends Editor>(editor: T): T => {
   return editor;
 };
 
+const isCodeNode = (node: Node): boolean =>
+  Text.isText(node)
+    ? node.code === true
+    : Element.isElement(node) &&
+      (node.type === BlockType.CodeBlock || node.type === BlockType.CodeLine);
+
+export const rangeTouchesCode = (editor: Editor, range: Range): boolean =>
+  !Editor.nodes(editor, { at: range, match: isCodeNode }).next().done;
+
 const isEmptyBlock = (node: Descendant): boolean =>
   Element.isElement(node) &&
   !INLINE_TYPES.has(node.type) &&

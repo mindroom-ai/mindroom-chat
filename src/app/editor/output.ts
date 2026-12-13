@@ -8,6 +8,7 @@ import {
   editorPasteMarkerElementToCustomHtml,
   editorPasteMarkerElementToPlainText,
 } from './editorExtensions';
+import { codeFence } from './input';
 import { BlockType } from './types';
 import type { CustomElement, FormattedText, LinkElement, MentionElement } from './slate';
 
@@ -113,8 +114,10 @@ export function nodeToCustomHtml(
       return `<h${node.level}>${line()}</h${node.level}>`;
     case BlockType.CodeLine:
       return `${sanitizeText(nodeToPlainText(node))}`;
-    case BlockType.CodeBlock:
-      return `<pre><code>${children()}</code></pre>`;
+    case BlockType.CodeBlock: {
+      const language = node.language ? ` class="language-${sanitizeText(node.language)}"` : '';
+      return `<pre><code${language}>${children()}</code></pre>`;
+    }
     case BlockType.BlockQuote:
       return `<blockquote>${children()}</blockquote>`;
     case BlockType.ListItem:
@@ -266,8 +269,11 @@ function nodeToPlainText(node: Descendant): string {
   switch (node.type) {
     case BlockType.Heading:
       return `${'#'.repeat(node.level)} ${children}\n`;
-    case BlockType.CodeBlock:
-      return `\`\`\`\n${children}\`\`\`\n`;
+    case BlockType.CodeBlock: {
+      const language = node.language?.match(/^\S+$/)?.[0] ?? '';
+      const fence = codeFence(children, undefined, language);
+      return `${fence}${language}\n${children}${fence}\n`;
+    }
     case BlockType.BlockQuote:
       return prefixLines(children, () => '> ');
     case BlockType.OrderedList:

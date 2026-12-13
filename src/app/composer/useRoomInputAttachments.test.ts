@@ -1,10 +1,16 @@
 import React, { createRef } from 'react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { createEditor, Transforms } from 'slate';
+import { createEditor, Editor, Transforms } from 'slate';
+import { withHistory } from 'slate-history';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
 import { resetEditor } from '../editor/utils';
+import { toPlainText } from '../editor/output';
+import {
+  estimateTextMessageContentBytes,
+  MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES,
+} from './pasteAttachment';
 import * as dom from '../lib/dom';
 import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import {
@@ -122,7 +128,7 @@ const renderHarness = (
   }
 ) => {
   const store = createStore();
-  const editor = createEditor();
+  const editor = withHistory(createEditor());
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
   const mx = {
     cancelUpload: vi.fn(),
@@ -198,6 +204,67 @@ const renderHarness = (
     },
   };
 };
+
+describe('smart paste routing', () => {
+  const paste = (text: string, isTrusted = true) => ({
+    clipboardData: { files: [], items: [], getData: vi.fn(() => text) },
+    nativeEvent: { isTrusted },
+    preventDefault: vi.fn(),
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([undefined, '$thread'])(
+    'handles native code paste in room and thread drafts (%s)',
+    (thread) => {
+      const getPasteSource = vi.fn(() => 'code');
+      vi.stubGlobal('window', { ...globalThis.window, mindroomDesktop: { getPasteSource } });
+      const harness = renderHarness();
+      if (thread) harness.changeThread(thread);
+      Transforms.select(harness.editor, Editor.start(harness.editor, []));
+      const event = paste('git status');
+      act(() => harness.feature.onPaste(event as never));
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(getPasteSource).toHaveBeenCalledOnce();
+      expect(toPlainText(harness.editor.children)).toBe('`git status`');
+    }
+  );
+
+  it.each([
+    { stagedListKey: 'staged-list', trusted: true, text: 'git status' },
+    { stagedListKey: undefined, trusted: false, text: 'git status' },
+    { stagedListKey: undefined, trusted: true, text: '  \n' },
+  ])(
+    'does not intercept staged, untrusted, or whitespace-only pastes (%j)',
+    ({ stagedListKey, trusted, text }) => {
+      const getPasteSource = vi.fn(() => 'code');
+      vi.stubGlobal('window', { ...globalThis.window, mindroomDesktop: { getPasteSource } });
+      const harness = renderHarness(undefined, { stagedListKey });
+      const event = paste(text, trusted);
+      act(() => harness.feature.onPaste(event as never));
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(getPasteSource).not.toHaveBeenCalled();
+    }
+  );
+
+  it('attaches the original text if only the smart wrapper goes over budget', async () => {
+    const getPasteSource = vi.fn(() => 'code');
+    vi.stubGlobal('window', { ...globalThis.window, mindroomDesktop: { getPasteSource } });
+    const prepare = vi.fn<Parameters<typeof useRoomInputAttachments>[0]['createUploadItems']>(
+      async () => []
+    );
+    const harness = renderHarness(prepare);
+    Transforms.select(harness.editor, Editor.start(harness.editor, []));
+    const overhead = estimateTextMessageContentBytes({ body: '', formattedBody: '' });
+    const text = 'x'.repeat(Math.floor((MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES - overhead) / 2));
+    const event = paste(text);
+    await act(async () => harness.feature.onPaste(event as never));
+    expect(getPasteSource).toHaveBeenCalledOnce();
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(await prepare.mock.calls[0]?.[0][0]?.text()).toBe(text);
+    expect(toPlainText(harness.editor.children)).toBe('');
+  });
+});
 
 describe('attachment staging ownership', () => {
   it.each([false, true])(

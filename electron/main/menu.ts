@@ -15,6 +15,7 @@ export type MenuHandlers = {
   onQuickCapture?: () => void;
   onOpenProfile?: (id: string) => void;
   onManageProfiles?: () => void;
+  onPasteAndMatchStyle?: () => void;
   onToggleDevTools?: () => void;
 };
 
@@ -30,6 +31,7 @@ export const toggleWindowDevTools = (
 };
 
 export type ContextMenuActions = {
+  pasteAndMatchStyle?: () => void;
   replaceMisspelling?: (suggestion: string) => void;
   addToDictionary?: (word: string) => void;
   writeClipboardText?: (text: string) => void;
@@ -120,7 +122,13 @@ export const buildMenuTemplate = (
       { role: 'cut' },
       { role: 'copy' },
       { role: 'paste' },
-      { role: 'pasteAndMatchStyle' },
+      platform === 'darwin'
+        ? {
+            label: 'Paste and Match Style',
+            accelerator: 'Shift+Command+V',
+            click: () => handlers?.onPasteAndMatchStyle?.(),
+          }
+        : { role: 'pasteAndMatchStyle' },
       { role: 'delete' },
       { role: 'selectAll' },
       { type: 'separator' },
@@ -208,7 +216,8 @@ export const buildMenuTemplate = (
 
 export const buildContextMenu = (
   params: Electron.ContextMenuParams,
-  actions?: ContextMenuActions
+  actions?: ContextMenuActions,
+  platform: NodeJS.Platform = process.platform
 ): Electron.MenuItemConstructorOptions[] => {
   const items: Electron.MenuItemConstructorOptions[] = [];
 
@@ -237,7 +246,13 @@ export const buildContextMenu = (
       { role: 'cut', enabled: params.editFlags.canCut },
       { role: 'copy', enabled: params.editFlags.canCopy },
       { role: 'paste', enabled: params.editFlags.canPaste },
-      { role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
+      platform === 'darwin'
+        ? {
+            label: 'Paste and Match Style',
+            enabled: params.editFlags.canPaste,
+            click: () => actions?.pasteAndMatchStyle?.(),
+          }
+        : { role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
       { role: 'selectAll', enabled: params.editFlags.canSelectAll }
     );
   } else if (params.selectionText.trim().length > 0) {

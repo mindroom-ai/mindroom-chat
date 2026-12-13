@@ -1,5 +1,6 @@
 import { type IContent, MsgType } from 'matrix-js-sdk';
 import { type Descendant, type Editor, Text } from 'slate';
+import { inlineCode } from '../editor/input';
 import { type MessageCommand, sendsAsTyped, takeMessageCommand } from '../editor/messageCommand';
 import { BlockType } from '../editor/types';
 import { getMentions } from '../editor/utils';
@@ -21,6 +22,34 @@ const isBlankLine = (node: Descendant): boolean =>
   'type' in node &&
   node.type === BlockType.Paragraph &&
   node.children.every((child) => Text.isText(child) && child.text.trim() === '');
+
+/** Agents read the Matrix plain body for commands. Delimit code in the leading command word. */
+const protectCodeCommandBody = (document: Descendant[]): Descendant[] => {
+  for (const [index, block] of document.entries()) {
+    if (!('type' in block) || block.type !== BlockType.Paragraph) break;
+    let inName = false;
+    for (const [i, child] of block.children.entries()) {
+      if (!Text.isText(child)) {
+        if (!inName && child.type === BlockType.Mention) continue;
+        return document;
+      }
+      const candidate = inName ? child.text : child.text.trimStart();
+      if (!candidate) continue;
+      if (!inName && !/^[!/]/.test(candidate)) return document;
+      if (child.code && /^\S/.test(candidate)) {
+        const children = [...block.children];
+        children[i] = { text: inlineCode(child.text) };
+        const result = [...document];
+        result[index] = { ...block, children };
+        return result;
+      }
+      if (/\s/.test(candidate)) return document;
+      inName = true;
+    }
+    if (inName) break;
+  }
+  return document;
+};
 
 /**
  * Whether the composer holds only blank lines once any message command is off its start, a draft
@@ -51,7 +80,10 @@ export const composeTextMessage = (
   // `/plain` sends what was typed as it is, without reading Markdown in it.
   const asTyped = sendsAsTyped(command);
   const readMarkdown = markdown && !asTyped;
-  const body = messageBody(toPlainText(document), readMarkdown);
+  const body = messageBody(
+    toPlainText(parseCommands && !asTyped ? protectCodeCommandBody(document) : document),
+    readMarkdown
+  );
   if (body === '') return undefined;
   const html = asTyped
     ? undefined

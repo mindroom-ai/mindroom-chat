@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, Menu, screen } from 'electron';
 import { APP_ORIGIN } from './bundleProtocol';
+import { triggerPlainPaste } from './clipboardSource';
 import { macosTitlebarGeometry } from './macosTitlebar';
 import { buildContextMenu } from './menu';
 import { guardWebContents } from './security';
@@ -59,6 +60,9 @@ export const flushMainWindowState = (): void => {
 export const attachContextMenu = (win: BrowserWindow): void => {
   win.webContents.on('context-menu', (_event, params) => {
     const items = buildContextMenu(params, {
+      pasteAndMatchStyle: () => {
+        if (!win.isDestroyed()) triggerPlainPaste(win.webContents);
+      },
       replaceMisspelling: (suggestion) => {
         if (!win.isDestroyed()) win.webContents.replaceMisspelling(suggestion);
       },
@@ -133,6 +137,7 @@ export const showMainWindow = (): BrowserWindow => {
               `--mindroom-titlebar-controls-left=${macosTitlebar.controlsLeft}`,
             ]
           : []),
+        ...(isDarwin ? ['--mindroom-smart-paste=1'] : []),
         ...(updaterEnabled ? ['--mindroom-updater=1'] : []),
         ...(desktopAccessEnabled ? ['--mindroom-desktop-access=1'] : []),
       ],
@@ -152,6 +157,22 @@ export const showMainWindow = (): BrowserWindow => {
     updateWindowTitle();
   });
   guardWebContents(win.webContents);
+  if (isDarwin) {
+    const wc = win.webContents;
+    wc.on('before-input-event', (event, input) => {
+      if (
+        input.type === 'keyDown' &&
+        input.code === 'KeyV' &&
+        input.alt &&
+        input.shift &&
+        input.meta &&
+        !input.control
+      ) {
+        event.preventDefault();
+        triggerPlainPaste(wc);
+      }
+    });
+  }
 
   let normalBounds: Electron.Rectangle = restored
     ? { x: restored.x, y: restored.y, width: restored.width, height: restored.height }
