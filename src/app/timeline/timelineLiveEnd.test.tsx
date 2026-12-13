@@ -620,6 +620,142 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => renderer?.unmount());
     liveReplies.clear();
   });
+
+  it('drops an unarmed followGrowth pin when scrollTop moves away without a scroll event', () => {
+    const ro = stubResizeObserver();
+    const { scroller } = createTrackedScroller(() => scroller.dispatch('scroll'));
+    const content = {} as HTMLElement;
+    const contentRef = { current: content };
+    const liveReplies = new LiveReplyStore();
+    const atLiveEndRef = { current: true };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    const virtualizer = {
+      scrollToIndex: vi.fn(() => {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollHeight - scroller.clientHeight) });
+      }),
+      cancelScroll: vi.fn(),
+    };
+
+    function ClassicRoom() {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount: 6,
+        virtualizer,
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef,
+        committedView: '!room||classic',
+        contentRef,
+        atLiveEndRef,
+        bottomFollow,
+        liveReplies,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<ClassicRoom />);
+    });
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+    act(() => scroller.dispatch('pointerdown'));
+    expect(bottomFollow.isArmed()).toBe(false);
+
+    // Live edit arrives while at the bottom edge (scrollTop 600 -> grows to 619).
+    scroller.scrollHeight = 1019;
+    requestLiveBottomPin(scrollToBottomRef, false);
+    act(() => renderer?.update(<ClassicRoom />));
+    expect(scroller.scrollTop).toBe(619);
+
+    // Native scrollIntoView({ block: "end" }) moves scrollTop to 0 before any scroll event fires.
+    virtualizer.scrollToIndex.mockClear();
+    scroller.scrollTo.mockClear();
+    scroller.setScrollTopSilent(0);
+
+    // Subsequent React commit and RO delivery must drop the unarmed pin instead of snapping back.
+    act(() => renderer?.update(<ClassicRoom />));
+    act(() => ro.resize?.(contentResizeEntries(content, 1030)));
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(0);
+
+    act(() => renderer?.unmount());
+    liveReplies.clear();
+  });
+
+  it('releases an active pin on document capture before a scrollElement capture pointerdown commits', () => {
+    const scroller = document.createElement('div');
+    const button = document.createElement('button');
+    scroller.appendChild(button);
+    document.body.appendChild(scroller);
+    let scrollTop = 0;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 903 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 884 });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    const virtualizer = {
+      scrollToIndex: vi.fn(() => {
+        scrollTop = 19;
+      }),
+      cancelScroll: vi.fn(),
+    };
+    let renderer: ReactTestRenderer | undefined;
+    let tick = 0;
+
+    function RoomWithCaptureSelection({ renderTick }: { renderTick: number }) {
+      void renderTick;
+      // Mirrors useTimelineSelectionRange registering capture pointerdown on scrollElement
+      // inside useLayoutEffect before useTimelineLiveEnd mounts its useEffect, and committing
+      // synchronously during the capture phase before bubble listeners run.
+      useLayoutEffect(() => {
+        const onCapture = () => {
+          tick += 1;
+          act(() => renderer?.update(<RoomWithCaptureSelection renderTick={tick} />));
+        };
+        scroller.addEventListener('pointerdown', onCapture, { capture: true });
+        return () => scroller.removeEventListener('pointerdown', onCapture, true);
+      }, []);
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount: 6,
+        virtualizer,
+        opensAtLatest: true,
+        scrollElement: scroller,
+        scrollToBottomRef,
+        committedView: '!room||classic',
+        bottomFollow,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    act(() => {
+      renderer = create(<RoomWithCaptureSelection renderTick={tick} />);
+    });
+    requestLiveBottomPin(scrollToBottomRef, false);
+    tick += 1;
+    act(() => renderer?.update(<RoomWithCaptureSelection renderTick={tick} />));
+    virtualizer.scrollToIndex.mockClear();
+    scrollTop = 0;
+
+    // Pressing a button inside the timeline fires document capture release before scrollElement
+    // capture commits, so the commit must NOT snap scrollTop back to 19 mid-click.
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
+    expect(scrollTop).toBe(0);
+
+    act(() => renderer?.unmount());
+    scroller.remove();
+  });
 });
 
 describe('useHeldRowsLayout', () => {

@@ -571,6 +571,32 @@ describe('useRoomLiveRenderController, room view', () => {
     expect(view.pin()).toEqual(NO_PIN);
   });
 
+  it('does not pin for a local-echo m.replace edit even when reported as live', () => {
+    const view = renderController({ fromBottom: 0 });
+    const topLevelLocalEdit = pending(editOf('~edit-top', READ_UP_TO));
+    const groupedCaptionLocalEdit = pending(
+      makeEvent('~edit-caption', {
+        sender: ME,
+        content: {
+          msgtype: 'm.text',
+          body: '* Updated meeting packet',
+          'm.new_content': { msgtype: 'm.text', body: 'Updated meeting packet' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: THREAD_ROW },
+        },
+      })
+    );
+    // Mark the caption edit as thread-only room activity (like a grouped attachment caption).
+    Object.defineProperty(groupedCaptionLocalEdit, 'threadRootId', {
+      value: THREAD_ID,
+      configurable: true,
+    });
+
+    view.arrive(topLevelLocalEdit, true);
+    view.arrive(groupedCaptionLocalEdit, true);
+
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
   it('repaints for a local echo and its status changes, and never pins', () => {
     const view = renderController();
     const echo = pending(threadReply('~txn-1'));
@@ -623,6 +649,24 @@ describe('useRoomLiveRenderController, room view', () => {
 });
 
 describe('useRoomLiveRenderController, thread open', () => {
+  it('does not pin for a local-echo m.replace edit in an open thread', () => {
+    const view = renderController({
+      threadId: THREAD_ID,
+      threadRows: [THREAD_ID, THREAD_ROW],
+      fromBottom: 0,
+    });
+    const localEdit = pending(editOf('~thread-edit', THREAD_ROW));
+    Object.defineProperty(localEdit, 'threadRootId', {
+      value: THREAD_ID,
+      configurable: true,
+    });
+
+    view.arrive(localEdit, true);
+
+    expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(1);
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
   it('only notifies the thread of a live redaction', () => {
     const view = renderController({ threadId: THREAD_ID, threadRows: [THREAD_ID, THREAD_ROW] });
 

@@ -402,6 +402,46 @@ export type TimelineLiveEndOptions = {
   liveReplies?: LiveReplyStore;
 };
 
+type LiveEndPin = {
+  count: number;
+  followGrowth: boolean;
+  pinnedTop?: number;
+  pinnedClientHeight?: number;
+};
+
+const hasPinLeftEdge = (
+  pin: LiveEndPin | undefined,
+  scrollElement: HTMLElement | null | undefined,
+  latestAtTop: boolean,
+  listHeightHeld?: () => boolean,
+  pendingListShrinkPx?: () => number
+): boolean => {
+  if (!pin?.followGrowth || pin.pinnedTop === undefined || !scrollElement) return false;
+  if (
+    isAtLatestEdge(scrollElement, latestAtTop) ||
+    (!latestAtTop && isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx))
+  ) {
+    return false;
+  }
+  if (
+    pin.pinnedClientHeight !== undefined &&
+    scrollElement.clientHeight !== pin.pinnedClientHeight
+  ) {
+    return false;
+  }
+  const top = scrollElement.scrollTop;
+  return latestAtTop ? top > pin.pinnedTop + 1 : top < pin.pinnedTop - 1;
+};
+
+const recordPinPosition = (
+  pin: LiveEndPin | undefined,
+  scrollElement: HTMLElement | null | undefined
+): void => {
+  if (!pin?.followGrowth || !scrollElement) return;
+  pin.pinnedTop = scrollElement.scrollTop;
+  pin.pinnedClientHeight = scrollElement.clientHeight;
+};
+
 /**
  * Owns staying pinned at the timeline's live end across commits and ResizeObserver passes:
  * - pre-paint latest-row pin while a request holds (open, Jump to Latest, send, live follow),
@@ -441,7 +481,7 @@ export const useTimelineLiveEnd = ({
   const bottomFollow = sharedBottomFollow ?? fallbackOwner.current;
   const canApplyPin = (count: number) => (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count);
   const openingRef = useRef(opensAtLatest && !focusItem?.scrollTo);
-  const pinRef = useRef<{ count: number; followGrowth: boolean }>(undefined);
+  const pinRef = useRef<LiveEndPin>(undefined);
   const initialOpenRef = useRef(true);
   const seenCountRef = useRef(scrollToBottomRef?.current.count ?? 0);
   const seenFocusRef = useRef(focusItem);
@@ -453,6 +493,7 @@ export const useTimelineLiveEnd = ({
     virtualizer,
     onReaderGesture,
     latestAtTop,
+    listHeightHeld,
     pendingListShrinkPx,
     scrollToBottomRef,
     widthReflowRef,
@@ -474,7 +515,16 @@ export const useTimelineLiveEnd = ({
       }
       const canApply = cur.shouldApplyBottomPin ?? bottomFollow.shouldApply;
       const pin = pinRef.current;
-      const pinAllowed = pin !== undefined && canApply(pin.count);
+      const pinLeft =
+        !bottomFollow.isArmed() &&
+        hasPinLeftEdge(
+          pin,
+          ctx.scrollElement,
+          cur.latestAtTop,
+          cur.listHeightHeld,
+          cur.pendingListShrinkPx
+        );
+      const pinAllowed = pin !== undefined && !pinLeft && canApply(pin.count);
       if (!pinAllowed) pinRef.current = undefined;
       const pending = cur.scrollToBottomRef?.current;
       const pendingAllowed =
@@ -486,6 +536,7 @@ export const useTimelineLiveEnd = ({
         (openingRef.current && bottomFollow.isArmed()) || pinAllowed || pendingAllowed;
       if (!hasRequest) return false;
       followDirectLiveEnd(ctx, cur.contentRef?.current ?? null, cur.startAligned);
+      recordPinPosition(pinRef.current, ctx.scrollElement);
       return true;
     });
   }, [bottomFollow, latestRef, registerLiveEndPin]);
@@ -552,7 +603,10 @@ export const useTimelineLiveEnd = ({
 
   useLayoutEffect(() => {
     const pin = pinRef.current;
-    const requestAllowed = pin !== undefined && canApplyPin(pin.count);
+    const pinLeft =
+      !bottomFollow.isArmed() &&
+      hasPinLeftEdge(pin, scrollElement, latestAtTop, listHeightHeld, pendingListShrinkPx);
+    const requestAllowed = pin !== undefined && !pinLeft && canApplyPin(pin.count);
     if (!requestAllowed) pinRef.current = undefined;
     if (
       !surface ||
@@ -571,15 +625,20 @@ export const useTimelineLiveEnd = ({
     if (surface === 'room' && latestAtTop) {
       virtualizer?.cancelScroll();
       scrollElement?.scrollTo({ top: 0 });
+      recordPinPosition(pinRef.current, scrollElement);
       return;
     }
     // A commit that holds the list's height over rows that shrank ends the list below its newest
     // row (`listShrinkNotRendered`). A reader the correction for those rows left where the list
     // will end is at the newest row: the end the list has now would show a blank band above the
     // composer for a frame. Any other reader is brought to the end the list has.
-    if (isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx)) return;
+    if (isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx)) {
+      recordPinPosition(pinRef.current, scrollElement);
+      return;
+    }
     if (surface === 'room') virtualizer?.scrollToIndex(itemCount - 1, { align: 'end' });
     else if (scrollElement) scrollToBottom(scrollElement, 'instant');
+    recordPinPosition(pinRef.current, scrollElement);
   });
 
   useEffect(() => {
@@ -596,9 +655,18 @@ export const useTimelineLiveEnd = ({
     const hasLivePin = () => {
       const pin = pinRef.current;
       if (!pin?.followGrowth) return false;
-      const allowed = (latestRef.current.shouldApplyBottomPin ?? bottomFollow.shouldApply)(
-        pin.count
-      );
+      const cur = latestRef.current;
+      const pinLeft =
+        !bottomFollow.isArmed() &&
+        hasPinLeftEdge(
+          pin,
+          scrollElement,
+          cur.latestAtTop,
+          cur.listHeightHeld,
+          cur.pendingListShrinkPx
+        );
+      const allowed =
+        !pinLeft && (cur.shouldApplyBottomPin ?? bottomFollow.shouldApply)(pin.count);
       if (!allowed) pinRef.current = undefined;
       return allowed;
     };
@@ -653,6 +721,7 @@ export const useTimelineLiveEnd = ({
         Math.abs(top - listEnd()) <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX;
       const layoutScroll = clientHeight !== lastViewportHeight || ownedWrite || pendingShrink;
       if (!atEdge && away && !clampedInGrowth && !layoutScroll) release();
+      else if (atEdge) recordPinPosition(pinRef.current, scrollElement);
       if (!grew) atObservedEdge = atEdge;
       lastTop = top;
       lastViewportHeight = clientHeight;
@@ -689,6 +758,7 @@ export const useTimelineLiveEnd = ({
                 top: latestRef.current.latestAtTop ? 0 : Math.max(0, listEnd()),
                 behavior: 'instant',
               });
+              recordPinPosition(pinRef.current, scrollElement);
               if (framed) {
                 bottomFollow.onSettledAtEnd();
                 openingRef.current = false;
@@ -711,16 +781,46 @@ export const useTimelineLiveEnd = ({
       if (probe) observer.observe(probe);
     }
 
-    READER_INTENT_EVENTS.forEach((name) =>
-      scrollElement.addEventListener(name, release, { passive: true })
-    );
+    let lastReleasedEvent: Event | undefined;
+    const onReaderIntent = (event?: Event) => {
+      if (event && event === lastReleasedEvent) return;
+      lastReleasedEvent = event;
+      if (event) {
+        queueMicrotask(() => {
+          if (lastReleasedEvent === event) lastReleasedEvent = undefined;
+        });
+      }
+      release();
+    };
+    const doc = scrollElement.ownerDocument;
+    // Listen on document capture so reader intent releases pins before capture listeners on
+    // scrollElement (such as timeline selection) can flush a synchronous React commit mid-click.
+    const onDocumentReaderIntent = (event: Event) => {
+      const target = event.target as Node | null;
+      if (
+        target &&
+        typeof target.nodeType === 'number' &&
+        typeof scrollElement.contains === 'function' &&
+        scrollElement.contains(target)
+      ) {
+        onReaderIntent(event);
+      }
+    };
+    READER_INTENT_EVENTS.forEach((name) => {
+      doc?.addEventListener(name, onDocumentReaderIntent, { passive: true, capture: true });
+      scrollElement.addEventListener(name, onReaderIntent, { passive: true, capture: true });
+    });
     scrollElement.addEventListener('scroll', followScroll, { capture: true, passive: true });
     if (follow) {
       scrollElement.addEventListener('scroll', onPassiveScroll, { passive: true });
     }
     return () => {
       observer?.disconnect();
-      READER_INTENT_EVENTS.forEach((name) => scrollElement.removeEventListener(name, release));
+      READER_INTENT_EVENTS.forEach((name) => {
+        doc?.removeEventListener(name, onDocumentReaderIntent, true);
+        scrollElement.removeEventListener(name, onReaderIntent, true);
+      });
+      lastReleasedEvent = undefined;
       scrollElement.removeEventListener('scroll', followScroll, { capture: true });
       if (follow) scrollElement.removeEventListener('scroll', onPassiveScroll);
     };

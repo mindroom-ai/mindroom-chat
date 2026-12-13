@@ -323,8 +323,14 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (atLiveEnd && eventBelongsToThread(event, openThreadId)) o.observeLiveTail?.(openThreadId);
     o.notifyThreadEventsChanged?.();
 
-    if (atLiveEnd && !replay && !historical && followsLatest(scrollRef.current)) {
-      // Streamed edits follow without an animation.
+    if (
+      atLiveEnd &&
+      !replay &&
+      !historical &&
+      !(edit && event.status) &&
+      followsLatest(scrollRef.current)
+    ) {
+      // Streamed edits follow without an animation; own local-echo edits stay put.
       requestLiveBottomPin(
         scrollToBottomRef,
         event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name
@@ -405,7 +411,12 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       // enter the window through the hook that keeps the newest row).
       storeThreadSummary(event);
       repaint();
-      if (atBottomRef.current && atLiveEndRef.current && followsLatest(scrollRef.current))
+      if (
+        !(isEdit(event) && event.status) &&
+        atBottomRef.current &&
+        atLiveEndRef.current &&
+        followsLatest(scrollRef.current)
+      )
         requestLiveBottomPin(scrollToBottomRef, !isEdit(event));
       if (!isEdit(event)) readClassicReply(event);
       return;
@@ -446,6 +457,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       if (
         !onThreadTimeline &&
         isEdit(event) &&
+        !event.status &&
         !o.ignoredUsersSet.has(event.getSender() ?? '') &&
         followsLiveEnd
       ) {
