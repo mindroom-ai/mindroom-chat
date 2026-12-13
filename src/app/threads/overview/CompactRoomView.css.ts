@@ -8,6 +8,7 @@ import {
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
+import { Viewport } from '../../ui/InsetScrollbar.css';
 import { footerInset, overviewInset, topInset, Scroll } from '../../ui/styles/RoomOverlay.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
@@ -48,8 +49,8 @@ const scrollOverflow = { overflowY: 'auto', overflowX: 'hidden' } as const;
 export const View = style([ViewBase, Scroll, { ...roomInsets, ...scrollOverflow }]);
 export const ViewPage = style([
   ViewBase,
+  Viewport,
   {
-    ...scrollOverflow,
     minBlockSize: 0,
     paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S400,

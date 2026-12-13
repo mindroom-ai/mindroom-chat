@@ -7,6 +7,7 @@ import {
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
+import { expectScrollbarBounds } from '../helpers/insetScrollbar';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -177,10 +178,28 @@ test('All Threads cards scroll behind the filter bar in List and Group', async (
 
   const bar = overview(page);
   const scroller = list(page);
+  const composer = page.locator('[data-space-composer]');
   const firstCard = scroller.locator('[data-thread-root-id]').first();
   const checkLayout = async (layout: 'list' | 'group') => {
     await selectThreadLayout(bar, layout);
     await scroller.evaluate((el) => (el.scrollTop = 0));
+
+    await expectScrollbarBounds(scroller, bar, composer);
+    const track = scroller.getByRole('scrollbar');
+    await expect(track).toHaveAttribute('aria-valuenow', '0');
+    const {
+      x,
+      y: thumbTop,
+      width,
+      height: thumbHeight,
+    } = (await track.locator('[data-scrollbar-thumb]').boundingBox())!;
+    await page.mouse.move(x + width / 2, thumbTop + thumbHeight / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, thumbTop + thumbHeight / 2 + 20);
+    await page.mouse.up();
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await scroller.evaluate((el) => (el.scrollTop = 0));
+
     const { y, height } = (await bar.boundingBox())!;
     const content = scroller.locator('[data-allow-body-swipe]');
     expect(
@@ -321,6 +340,37 @@ test.describe('on phones', () => {
     hasTouch: true,
     isMobile: true,
     reducedMotion: 'reduce',
+  });
+
+  test('the destination picker clears the expanded filters on a short screen', async ({ page }) => {
+    await page.goto('/threads/');
+    await expectThreads(page, TITLES);
+
+    const composer = page.locator('[data-space-composer]');
+    const editor = composer.locator('[contenteditable="true"]');
+    await editor.fill('Fold the paper.');
+    for (let line = 0; line < 6; line += 1) {
+      await editor.press('Shift+Enter');
+      await page.keyboard.insertText('Press the crease.');
+    }
+    const bar = overview(page);
+    await bar.getByRole('button', { name: 'Search threads', exact: true }).tap();
+    await expect(bar.getByRole('textbox', { name: 'Search threads', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 270 });
+
+    await expect
+      .poll(
+        async () => {
+          const { y, height } = (await bar.boundingBox())!;
+          return (await composer.boundingBox())!.y - (y + height);
+        },
+        { message: 'the composer starts below the expanded toolbar' }
+      )
+      .toBeGreaterThanOrEqual(-1);
+    await composer.locator('[data-space-composer-picker] button').tap({ timeout: 5_000 });
+    await expect(
+      page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })
+    ).toBeVisible();
   });
 
   test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({
