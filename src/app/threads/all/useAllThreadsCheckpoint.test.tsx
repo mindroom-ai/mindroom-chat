@@ -385,29 +385,78 @@ it.each(['visible', 'parked'] as const)(
   }
 );
 
+const foldedSend = () => {
+  const send = { id: 'send', version: 2, total: 2 };
+  const file = root();
+  file.event.content = {
+    msgtype: 'm.file',
+    body: 'notes.txt',
+    url: 'mxc://example.org/notes',
+    'io.mindroom.submission': { ...send, index: 0, role: 'attachment', more: true },
+  };
+  const text = reply('$caption', 200, 'Lavender', {
+    'io.mindroom.submission': { ...send, index: 1, role: 'caption', more: false },
+  });
+  return { file, text };
+};
+
+const editCaption = (id: string, ts: number, body: string) =>
+  reply(id, ts, `* ${body}`, {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+    'm.new_content': { msgtype: 'm.text', body },
+  });
+
+it.each(['latest_event', 'io.mindroom.latest_reply'])(
+  'recaptures a folded caption edited only in %s on a partial listing',
+  async (key) => {
+    const { file, text } = foldedSend();
+    const warm = setup().roomById.get(ORCHARD)!;
+    await warm.addLiveEvents([file, text], { addToState: false, fromCache: true });
+    const save = async (row: ReturnType<typeof captureLive>) => {
+      await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [row]);
+      return (await savedRow())!;
+    };
+    const initial = await save(captureLive(warm, liveEntry(warm)));
+    const list = (fact: typeof initial, edit: MatrixEvent) => {
+      const room = setup().roomById.get(ORCHARD)!;
+      const listed = new MatrixEvent({ ...file.event });
+      const bundle = {
+        count: 1,
+        latest_event: text.event,
+        'io.mindroom.latest_reply': text.event,
+        [key]: { ...text.event, unsigned: { 'm.relations': { 'm.replace': edit.event } } },
+      };
+      listed.setUnsigned({ 'm.relations': { 'm.thread': bundle } });
+      room.processListedThreadRoots([listed], true, [listed.event]);
+      return checkpointModel.createCheckpointRoomReader(room, ME)(fact, liveEntry(room, listed));
+    };
+    const check = (entry: CrossRoomThreadIndexEntry) => {
+      expect(entry.summaryText).toBe('Rosemary');
+      expect(entry.searchableText).toContain('rosemary');
+      expect(entry.searchableText).not.toContain('lavender');
+      expect(entry.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
+      expect(displayThreadReplyCount(entry.threadRecord)).toBe(0);
+    };
+    const fresh = list(initial, editCaption('$new', 400, 'Rosemary'));
+    check(fresh.entry!);
+    const saved = await save(fresh.next!.fact);
+    expect(saved.replyId).toBeUndefined();
+    const cold = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
+    check(cold(saved).entry!);
+    check(list(saved, editCaption('$old', 300, 'Sage')).entry!);
+  }
+);
+
 it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
   'keeps only safe folded caption text on cold reopen (%s)',
   async (source) => {
     const room = setup().roomById.get(ORCHARD)!;
-    const send = { id: 'send', version: 2, total: 2 };
-    const file = root();
-    file.event.content = {
-      msgtype: 'm.file',
-      body: 'notes.txt',
-      url: 'mxc://example.org/notes',
-      'io.mindroom.submission': { ...send, index: 0, role: 'attachment', more: true },
-    };
-    const text = reply('$caption', 200, 'Lavender', {
-      'io.mindroom.submission': { ...send, index: 1, role: 'caption', more: false },
-    });
+    const { file, text } = foldedSend();
     const caption = source === 'encrypted caption' ? decrypted(text) : text;
     await room.addLiveEvents([file, caption], { addToState: false, fromCache: true });
     const edited = source.endsWith('edit');
     if (edited) {
-      const edit = reply('$edit', 400, '* Lavender beds', {
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
-        'm.new_content': { msgtype: 'm.text', body: 'Lavender beds' },
-      });
+      const edit = editCaption('$edit', 400, 'Lavender beds');
       caption.makeReplaced(source === 'encrypted edit' ? decrypted(edit) : edit);
     }
     const title = edited ? 'Lavender beds' : 'Lavender';
