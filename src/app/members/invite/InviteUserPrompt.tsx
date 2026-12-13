@@ -27,6 +27,7 @@ import {
 } from 'matrix-js-sdk';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { Dialog, Header, IconButton } from '../../ui/glass/GlassPrimitives';
+import { useRevealFocusedEditorOnResize } from '../../ui/useRevealFocusedEditorOnResize';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { ErrorDetail } from '../../ui/ErrorDetail';
 import { isolateInSentence, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -326,18 +327,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
     };
   }, [client, room, bumpRoster]);
 
-  // Keep a focused input (e.g. the invite note at the foot) visible when the mobile keyboard shrinks Body.
-  useEffect(() => {
-    const body = bodyRef.current;
-    if (!body || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => {
-      const focused = document.activeElement;
-      if (focused?.tagName !== 'INPUT' || !body.contains(focused)) return;
-      focused.scrollIntoView({ block: 'nearest' });
-    });
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, []);
+  useRevealFocusedEditorOnResize(bodyRef);
 
   const roomGrantOffer = evaluateRoomModeratorGrant(room, me, levels, creators);
   const roomGrantLevel = roomGrantOffer.kind === 'grant' ? roomGrantOffer.level : undefined;
