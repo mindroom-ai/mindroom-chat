@@ -57,7 +57,7 @@ it('uses the legacy body as filename, and keeps only safe media and fork fields'
     'm.mentions': {},
   });
   expect(content.info).not.toBe(info);
-  expect(getMediaFilename({ filename: '', body: '' })).toBe('file');
+  expect(getMediaFilename({ filename: '', body: '' })).toBe(mediaEditStrings.defaultFilename);
   expect(getMediaFilename({ filename: 'real.png', body: 'Caption' })).toBe('real.png');
   expect(() =>
     buildCaptionOnlyMediaContent({ ...media, url: 'https://example.org/file' }, {}, { plain: '' })
@@ -169,13 +169,15 @@ const setupUpload = (encrypted: boolean, type = 'application/pdf') => {
   const prepared = { file: encrypted ? encryptedFile : file, originalFile: file, encInfo };
   const uploadContent = vi.fn().mockResolvedValue({ content_uri: mxc });
   const client = { uploadContent } as unknown as MatrixClient;
-  const room = { hasEncryptionStateEvent: () => encrypted } as Room;
+  const hasEncryptionStateEvent = vi.fn(() => encrypted);
+  const room = { hasEncryptionStateEvent } as unknown as Room;
   vi.mocked(createRoomUploadItems).mockImplementation(async (_files, _room, metadata) => [
     { ...prepared, metadata: metadata?.(file, 0) ?? { markedAsSpoiler: false } },
   ]);
   return {
     file,
     prepared,
+    hasEncryptionStateEvent,
     uploadContent,
     upload: (signal?: AbortSignal, uploadLimit?: number) =>
       uploadReplacementMedia(client, room, file, { preserveSpoiler: true, signal, uploadLimit }),
@@ -230,6 +232,33 @@ describe('replacement upload', () => {
 
     await expect(upload(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(getImageMsgContent).not.toHaveBeenCalled();
+  });
+
+  it('does not build image content if encryption is enabled during the main upload', async () => {
+    const { upload, uploadContent, hasEncryptionStateEvent } = setupUpload(false, 'image/png');
+    uploadContent.mockImplementationOnce(async () => {
+      hasEncryptionStateEvent.mockReturnValue(true);
+      return { content_uri: mxc };
+    });
+
+    const result = upload();
+    await expect(result).rejects.toBeInstanceOf(MediaEditError);
+    await expect(result).rejects.toThrow(mediaEditStrings.encryptionFailed);
+    expect(uploadContent).toHaveBeenCalledOnce();
+    expect(getImageMsgContent).not.toHaveBeenCalled();
+  });
+
+  it('rejects image content if encryption changes while building it', async () => {
+    const { upload, hasEncryptionStateEvent } = setupUpload(false, 'image/png');
+    vi.mocked(getImageMsgContent).mockImplementationOnce(async () => {
+      hasEncryptionStateEvent.mockReturnValue(true);
+      return { msgtype: MsgType.Image, url: mxc };
+    });
+
+    const result = upload();
+    await expect(result).rejects.toBeInstanceOf(MediaEditError);
+    await expect(result).rejects.toThrow(mediaEditStrings.encryptionFailed);
+    expect(getImageMsgContent).toHaveBeenCalledOnce();
   });
 
   it.each(['none', 'prepError', 'no encryption'])('aborts before upload on %s', async (failure) => {

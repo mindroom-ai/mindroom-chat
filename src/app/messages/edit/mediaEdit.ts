@@ -29,7 +29,26 @@ export const isImageFile = (file: File): boolean => file.type.startsWith('image/
 export const getMediaFilename = (content: Record<string, unknown>): string => {
   const { filename, body } = content;
   if (typeof filename === 'string' && filename) return filename;
-  return typeof body === 'string' && body ? body : 'file';
+  return typeof body === 'string' && body ? body : mediaEditStrings.defaultFilename;
+};
+
+export const assertMediaEditEncryptionSafe = (
+  room: Room,
+  mEvent: MatrixEvent,
+  revisionEvent: MatrixEvent,
+  content: Record<string, unknown>
+): void => {
+  if (room.hasEncryptionStateEvent()) return;
+  const originalContent: unknown = mEvent.getOriginalContent();
+  // Even a malformed encrypted file descriptor is evidence that the edit needs encryption.
+  if (
+    mEvent.isEncrypted() ||
+    revisionEvent.isEncrypted() ||
+    content.file !== undefined ||
+    (isRecord(originalContent) && originalContent.file !== undefined)
+  ) {
+    throw new MediaEditError(mediaEditStrings.encryptionUnavailable);
+  }
 };
 
 export type MediaCaption = {
@@ -145,10 +164,16 @@ export const uploadReplacementMedia = async (
   });
   signal?.throwIfAborted();
   if (!isMxc(mxc)) throw new MediaEditError(mediaEditStrings.invalidUpload);
+  if (room.hasEncryptionStateEvent() !== encrypted) {
+    throw new MediaEditError(mediaEditStrings.encryptionFailed);
+  }
   const msgtype = isImage ? MsgType.Image : MsgType.File;
   const content = isImage
     ? await getImageMsgContent(client, item, mxc)
     : getFileMsgContent(item, mxc);
+  if (room.hasEncryptionStateEvent() !== encrypted) {
+    throw new MediaEditError(mediaEditStrings.encryptionFailed);
+  }
   const validSource = encrypted
     ? hasMxcFile(content.file) && !('url' in content)
     : isMxc(content.url) && !('file' in content);

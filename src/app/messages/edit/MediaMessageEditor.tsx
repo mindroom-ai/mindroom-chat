@@ -32,6 +32,7 @@ import { getEditedContent, getEditorDocument, isUnchanged } from './editorConten
 import {
   MediaEditError,
   applyCaptionToMediaContent,
+  assertMediaEditEncryptionSafe,
   buildCaptionOnlyMediaContent,
   buildMediaEditEnvelope,
   getMediaFilename,
@@ -171,11 +172,13 @@ export function MediaMessageEditor({
         throw new MediaEditError(strings.targetUnavailable);
       }
       const revisionContent = startRevision.content;
+      assertMediaEditEncryptionSafe(room, mEvent, startRevision.revision.event, revisionContent);
 
       const beginActiveSave = () => {
         saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
         return editorIsActive();
       };
+      let activeRevisionEvent = startRevision.revision.event;
       let newContent;
       if (stagedFile) {
         if (!beginActiveSave()) return;
@@ -194,6 +197,7 @@ export function MediaMessageEditor({
           if (!editorIsActive()) return;
           throw new MediaEditError(strings.targetUnavailable);
         }
+        activeRevisionEvent = latestRevision.revision.event;
         if (room.hasEncryptionStateEvent() && !uploaded.file)
           throw new MediaEditError(strings.encryptionFailed);
         newContent = applyCaptionToMediaContent(
@@ -217,6 +221,7 @@ export function MediaMessageEditor({
       }
       const envelope = buildMediaEditEnvelope(mEvent, newContent, revisionContent);
       const txnId = client.makeTxnId();
+      assertMediaEditEncryptionSafe(room, mEvent, activeRevisionEvent, newContent);
       try {
         await client.sendMessage(
           room.roomId,

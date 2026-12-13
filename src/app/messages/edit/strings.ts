@@ -1,4 +1,5 @@
 export const mediaEditStrings = {
+  defaultFilename: 'file',
   caption: 'Caption',
   captionPlaceholder: 'Add a caption',
   replaceImage: 'Replace image',
@@ -12,6 +13,7 @@ export const mediaEditStrings = {
   invalidSource: 'The attachment has no valid media source.',
   fileTooLarge: (limit: string) => `File exceeds the server upload limit (${limit}).`,
   preparationFailed: 'Could not prepare the replacement file. Try again.',
+  encryptionUnavailable: 'Could not verify room encryption. Try again.',
   encryptionFailed: 'Could not encrypt the replacement file. Try again.',
   invalidUpload: 'The replacement upload did not return a valid media source. Try again.',
 } as const;

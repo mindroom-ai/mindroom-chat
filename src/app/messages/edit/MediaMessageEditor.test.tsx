@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { RelationType, type IContent } from 'matrix-js-sdk';
 import { Transforms } from 'slate';
-import { expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createMentionElement } from '../../editor/utils';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { mediaEditStrings as strings } from './strings';
@@ -235,6 +235,56 @@ it('refuses to send a replacement without encrypted media in an encrypted room',
   save();
 
   expect((await screen.findByRole('alert')).textContent).toBe(strings.encryptionFailed);
+  expect(mockClient.sendMessage).not.toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+describe.each(['replacement', 'caption-only'])('%s media edit', (kind) => {
+  it.each([
+    'an encrypted original event',
+    'an encrypted latest edit',
+    'a file in the latest edit',
+    'a file in the original content',
+  ])('fails closed with %s and no room encryption state', async (evidence) => {
+    const encryptedMedia = {
+      ...original,
+      file: { url: original.url, key: { k: 'attachment-key' } },
+    };
+    const edit = makeEdit(evidence === 'a file in the latest edit' ? encryptedMedia : original);
+    if (evidence === 'an encrypted latest edit')
+      vi.spyOn(edit, 'isEncrypted').mockReturnValue(true);
+    const { stage, onDone, event } = await setup({
+      content: evidence === 'a file in the original content' ? encryptedMedia : original,
+      edit,
+    });
+    if (evidence === 'an encrypted original event')
+      vi.spyOn(event, 'isEncrypted').mockReturnValue(true);
+
+    if (kind === 'replacement') stage(file());
+    else await typeCaption('New caption');
+    save();
+
+    expect(screen.getByRole('alert').textContent).toBe(strings.encryptionUnavailable);
+    expect(uploadReplacement).not.toHaveBeenCalled();
+    expect(mockClient.sendMessage).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
+it('rechecks encryption when the latest revision is acknowledged during upload', async () => {
+  const { event, stage, onDone } = await setup({ edit: makeEdit(original, '~room:m1', 'm1') });
+  const { promise, resolve } = deferred<IContent>();
+  uploadReplacement.mockReturnValueOnce(promise);
+  stage(file());
+  save();
+  expect(uploadReplacement).toHaveBeenCalledOnce();
+
+  const latestEdit = makeEdit(original, '$serverId', 'm1');
+  vi.spyOn(latestEdit, 'isEncrypted').mockReturnValue(true);
+  event.makeReplaced(latestEdit);
+  await act(async () => resolve(replacement));
+
+  expect(screen.getByRole('alert').textContent).toBe(strings.encryptionUnavailable);
   expect(mockClient.sendMessage).not.toHaveBeenCalled();
   expect(onDone).not.toHaveBeenCalled();
 });
