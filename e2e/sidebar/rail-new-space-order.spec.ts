@@ -7,16 +7,12 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { setAccountData } from '../helpers/matrix';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
-// The spaces nobody arranged show oldest first, so a new space goes to the end of the rail and
-// stays there after a reload and on another device. The rail showed them in the order the client
-// first got them: by room ID from the server's first sync, then in the order they came, so a new
-// space sat last while live and elsewhere on the next device or start (live-test finding
-// P2-lane4-F006). Runs in Chromium and,
-// when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit, against the disposable
-// homeserver of `just hs-up` (or a slot of scripts/e2e-slot.sh). Set RAIL_ORDER_SHOTS=<directory>
-// for screenshots.
+// Spaces joined on another device appear after the existing spaces in Home without inserting
+// a rail shortcut. An explicit pin appends to the saved shortcuts, including on a fresh login.
+// Set RAIL_ORDER_SHOTS=<directory> for screenshots.
 const PASSWORD = 'rail-new-space-order-spec-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.RAIL_ORDER_SHOTS;
@@ -28,12 +24,20 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
+const homeNav = (page: Page) => page.getByRole('navigation', { name: 'Home', exact: true });
+
+const homeSpaces = (page: Page) =>
+  homeNav(page)
+    .locator('button[data-category-id^="home|space|"]')
+    .evaluateAll((items) =>
+      items.map((item) => item.getAttribute('data-category-id')?.slice('home|space|'.length))
+    );
+
 /** The spaces in the rail, top to bottom. */
 const railSpaces = (page: Page) =>
   page
     .getByRole('navigation', { name: 'Main', exact: true })
-    .getByRole('group', { name: 'Spaces' })
-    .locator('[data-id]')
+    .locator('button[data-id]')
     .evaluateAll((items) => items.map((item) => item.getAttribute('data-id') ?? ''));
 
 const newSpaceStaysLast = async (page: Page, label: string, newPage: () => Promise<Page>) => {
@@ -43,9 +47,12 @@ const newSpaceStaysLast = async (page: Page, label: string, newPage: () => Promi
     // eslint-disable-next-line no-await-in-loop
     spaceIds.push(await createRoom(HOMESERVER, person.accessToken, { name, space: true }));
   }
-  // The spaces nobody arranged show oldest first.
+  await setAccountData(HOMESERVER, person.accessToken, person.userId, 'io.mindroom.spaces', {
+    sidebar: spaceIds,
+  });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...person });
-  await expect.poll(() => railSpaces(page), { timeout: 30_000 }).toEqual(spaceIds);
+  await expect.poll(() => homeSpaces(page), { timeout: 30_000 }).toEqual(spaceIds);
+  await expect.poll(() => railSpaces(page)).toEqual(spaceIds);
 
   // The person creates a space on another device.
   const newSpaceId = await createRoom(HOMESERVER, person.accessToken, {
@@ -53,12 +60,19 @@ const newSpaceStaysLast = async (page: Page, label: string, newPage: () => Promi
     space: true,
   });
   const joined = [...spaceIds, newSpaceId];
+  await expect.poll(() => homeSpaces(page), { timeout: 30_000 }).toEqual(joined);
+  expect(await railSpaces(page)).toEqual(spaceIds);
+  const section = homeNav(page).getByRole('heading').filter({ hasText: 'Launch planning' });
+  await section.hover();
+  await section.getByRole('button', { name: 'Launch planning options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
   await expect.poll(() => railSpaces(page), { timeout: 30_000 }).toEqual(joined);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/rail-order-${label}-live.png` });
 
   await page.reload();
   await expect.poll(() => railSpaces(page), { timeout: 30_000 }).toHaveLength(joined.length);
   expect(await railSpaces(page), 'the rail after a reload').toEqual(joined);
+  expect(await homeSpaces(page), 'Home after a reload').toEqual(joined);
 
   // A device that signs in now gets the rooms in the server's order, which is not the joins'.
   const fresh = await newPage();
@@ -66,9 +80,10 @@ const newSpaceStaysLast = async (page: Page, label: string, newPage: () => Promi
   await expect.poll(() => railSpaces(fresh), { timeout: 30_000 }).toHaveLength(joined.length);
   if (SHOTS) await fresh.screenshot({ path: `${SHOTS}/rail-order-${label}-new-device.png` });
   expect(await railSpaces(fresh), 'the rail on a new device').toEqual(joined);
+  expect(await homeSpaces(fresh), 'Home on a new device').toEqual(joined);
 };
 
-test('a new space stays at the end of the rail after a reload (Chromium)', async ({
+test('a newly joined space stays last in Home and can be pinned at the end of the rail (Chromium)', async ({
   page,
   browser,
   baseURL,
@@ -79,7 +94,9 @@ test('a new space stays at the end of the rail after a reload (Chromium)', async
   );
 });
 
-test('a new space stays at the end of the rail after a reload (WebKit)', async ({ baseURL }) => {
+test('a newly joined space stays last in Home and can be pinned at the end of the rail (WebKit)', async ({
+  baseURL,
+}) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(180_000);
   await onWebKitPage({ viewport: { width: 1280, height: 800 }, baseURL }, (page) =>

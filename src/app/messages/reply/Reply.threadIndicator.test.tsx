@@ -23,6 +23,7 @@ const rendered: ReactTestRenderer[] = [];
 /** The thread indicators of a reply to `$quoted`. */
 const renderIndicators = (props: {
   threadRootId?: string;
+  threadReplyCount?: number;
   hideThreadIndicator?: boolean;
   onThreadClick?: () => void;
 }) => {
@@ -70,5 +71,18 @@ describe('Reply thread indicator', () => {
       threadId: undefined,
     });
     expect(renderIndicators({ threadRootId: '$root', hideThreadIndicator: true })).toHaveLength(0);
+  });
+
+  it('forwards a loaded display count, including zero, without changing the native fallback', () => {
+    mocks.useRoomEvent.mockReturnValue(quoted);
+
+    expect(
+      renderIndicators({ threadRootId: '$root', threadReplyCount: 0 })[0]?.props
+    ).toMatchObject({
+      threadReplyCount: 0,
+    });
+    expect(renderIndicators({ threadRootId: '$root' })[0]?.props).toMatchObject({
+      threadReplyCount: undefined,
+    });
   });
 });

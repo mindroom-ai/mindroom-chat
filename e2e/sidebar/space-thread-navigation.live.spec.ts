@@ -1,105 +1,94 @@
 import { expect, test } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import { loginWithPassword } from '../helpers/auth';
 import {
   addRoomToSpace,
   createDefaultThreadFilterState,
   createPrivateSpace,
   createThreadFixture,
-  loginToMatrix,
-  matrixFetch,
   seedRoomOverviewState,
-  setAccountData,
 } from '../helpers/matrix';
+import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 
 test('thread navigation retains the selected space', async ({ page }, testInfo) => {
-  test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
-  const homeserver = getHomeserver();
-  test.skip(
-    !['localhost', '127.0.0.1', '[::1]'].includes(new URL(homeserver).hostname),
-    'Local fixture only'
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
+  const session = await registerDisposableUser(
+    `space_thread_nav_${Date.now().toString(36)}`,
+    'space-threads-spec'
   );
-  const credentials = getPrimaryCredentials();
-  const session = await loginToMatrix(homeserver, credentials.username, credentials.password);
-  const savedSettings = await matrixFetch<Record<string, unknown>>(
-    homeserver,
-    `/user/${encodeURIComponent(session.userId)}/account_data/io.mindroom.settings`,
-    { accessToken: session.accessToken }
-  ).catch((error: Error) => {
-    if (error.message.startsWith('Matrix API 404')) return {};
-    throw error;
+  const fixture = await createThreadFixture(homeserver, session.accessToken, {
+    name: 'Space navigation room',
+    topic: 'Local selected-space thread navigation regression fixture',
+    rootBody: 'Keep this thread in its space',
+    replyBody: 'Thread navigation regression fixture',
+    txnPrefix: 'space-thread-navigation',
   });
-  try {
-    await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.settings', {
-      ...savedSettings,
-    });
-    const fixture = await createThreadFixture(homeserver, session.accessToken, {
-      name: 'Space navigation room',
-      topic: 'Local selected-space thread navigation regression fixture',
-      rootBody: 'Keep this thread in its space',
-      replyBody: 'Thread navigation regression fixture',
-      txnPrefix: 'space-thread-navigation',
-    });
-    const spaceId = await createPrivateSpace(homeserver, session.accessToken, {
-      name: 'Thread navigation space',
-      topic: 'Local selected-space thread navigation regression fixture',
-    });
-    await addRoomToSpace(homeserver, session.accessToken, spaceId, fixture.roomId);
+  const spaceId = await createPrivateSpace(homeserver, session.accessToken, {
+    name: 'Thread navigation space',
+    topic: 'Local selected-space thread navigation regression fixture',
+  });
+  await addRoomToSpace(homeserver, session.accessToken, spaceId, fixture.roomId);
 
-    await loginWithPassword(page, { homeserver, ...credentials });
-    await seedRoomOverviewState({
-      page,
-      roomId: fixture.roomId,
-      userId: session.userId,
-      viewMode: 'compact',
-      filterState: createDefaultThreadFilterState(),
-    });
-    const roomPath = `/${encodeURIComponent(spaceId)}/${encodeURIComponent(fixture.roomId)}`;
-    await page.goto(roomPath);
-    const panel = page.getByTestId('resizable-page-nav');
-    const spaceHeader = panel
-      .locator('header')
-      .getByText('Thread navigation space', { exact: true });
-    const roomLink = panel.getByRole('link', { name: 'Space navigation room', exact: true });
-    const assertSpace = async () => {
-      await expect(spaceHeader).toBeVisible();
-      await expect(roomLink).toHaveAttribute('href', roomPath);
-      expect(new URL(page.url()).pathname).toBe(roomPath);
-      expect(new URL(page.url()).searchParams.get('threadId')).toBe(fixture.rootId);
-      await expect(page.locator('[data-thread-context-banner]')).toBeVisible();
-      await expect(page.getByText(fixture.replyBody, { exact: true })).toBeVisible();
-    };
+  await loginWithPassword(page, { homeserver, ...session });
+  await seedRoomOverviewState({
+    page,
+    roomId: fixture.roomId,
+    userId: session.userId,
+    viewMode: 'compact',
+    filterState: createDefaultThreadFilterState(),
+  });
+  const roomPath = `/${encodeURIComponent(spaceId)}/${encodeURIComponent(fixture.roomId)}`;
+  await page.goto(roomPath);
+  const panel = page.getByTestId('resizable-page-nav');
+  const spaceHeader = panel.locator('header').getByText('Thread navigation space', { exact: true });
+  const roomLink = panel.getByRole('link', { name: 'Space navigation room', exact: true });
+  const assertSpace = async () => {
+    await expect(spaceHeader).toBeVisible();
+    await expect(roomLink).toHaveAttribute('href', roomPath);
+    expect(new URL(page.url()).pathname).toBe(roomPath);
+    expect(new URL(page.url()).searchParams.get('threadId')).toBe(fixture.rootId);
+    await expect(page.locator('[data-thread-context-banner]')).toBeVisible();
+    await expect(page.getByText(fixture.replyBody, { exact: true })).toBeVisible();
+  };
 
-    await openThreadsCategory(page);
-    await page
-      .getByTestId('thread-nav-list')
-      .getByRole('button', { name: /^Open thread: Keep this thread in its space/ })
-      .click();
-    await assertSpace();
+  await openThreadsCategory(page);
+  const dock = panel.getByTestId('live-threads-dock');
+  const thread = dock.getByRole('button', { name: /^Open thread: Keep this thread in its space/ });
+  await thread.click();
+  await assertSpace();
 
-    await page.goto(roomPath);
-    await page.locator(`[data-thread-root-id="${fixture.rootId}"]`).click();
-    await assertSpace();
+  const roomRow = roomLink.locator('xpath=..');
+  const transparent = 'rgba(0, 0, 0, 0)';
+  await expect(thread).toHaveAttribute('aria-current', 'true');
+  await expect(roomLink).toHaveAttribute('aria-current', 'page');
+  await expect(roomRow).toHaveCSS('background-color', transparent);
+  const group = dock.getByRole('button', { name: 'Group', exact: true });
+  if ((await group.getAttribute('aria-pressed')) === 'false') await group.click();
+  await expect(thread).toBeVisible();
+  const needsYou = dock.getByRole('button', { name: 'Needs you · 1', exact: true });
+  await needsYou.click();
+  await expect(thread).toHaveCount(0);
+  await expect(roomLink).toHaveAttribute('aria-current', 'page');
+  await expect(roomRow).not.toHaveCSS('background-color', transparent);
+  await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(fixture.rootId);
 
-    await page.goto(roomPath);
-    const recentlyOpened = page.locator('button[data-category-id="mindroom|recently-opened"]');
-    if ((await recentlyOpened.getAttribute('aria-expanded')) !== 'true') {
-      await recentlyOpened.click();
-    }
-    await page
-      .getByTestId('recently-opened-nav-list')
-      .getByRole('button', { name: /^Open thread: Keep this thread in its space/ })
-      .click();
-    await assertSpace();
-    await page.screenshot({ path: testInfo.outputPath('space-retained.png') });
-  } finally {
-    await setAccountData(
-      homeserver,
-      session.accessToken,
-      session.userId,
-      'io.mindroom.settings',
-      savedSettings
-    );
-  }
+  await needsYou.click();
+  await expect(roomRow).toHaveCSS('background-color', transparent);
+  await dock.getByRole('button', { name: 'Live threads', exact: true }).click();
+  await expect(roomRow).not.toHaveCSS('background-color', transparent);
+
+  await page.goto(roomPath);
+  await page.locator(`[data-thread-root-id="${fixture.rootId}"]`).click();
+  await assertSpace();
+
+  await page.goto(roomPath);
+  await openPaletteHistory(page);
+  await paletteHistoryThread(page, fixture.roomId, fixture.rootId).click();
+  await assertSpace();
+  await page.screenshot({ path: testInfo.outputPath('space-retained.png') });
 });

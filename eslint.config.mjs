@@ -121,7 +121,7 @@ const LAYERS = [
   ['desktop-profiles', 'matrix', 'theme'],
   ['avatars', 'navigation', 'plugins', 'rich-text', 'server-admin', 'ui-actions', 'usage'],
   ['computer', 'emoji', 'event-store', 'models'],
-  ['approvals', 'bug-reports', 'calls', 'connections', 'editor'],
+  ['agent-audit', 'approvals', 'bug-reports', 'calls', 'connections', 'editor'],
   ['members', 'messages'],
   ['canvas', 'composer', 'notifications', 'schedules', 'search', 'subagents'],
   ['triggers'],

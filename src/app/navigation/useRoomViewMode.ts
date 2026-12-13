@@ -17,6 +17,7 @@ import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
 import {
   getAvailableRoomViewModes,
   getDefaultRoomViewMode,
+  getStoredRoomViewMode,
   hasStoredRoomViewMode,
   roomViewModeAtomFamily,
   type RoomViewMode,
@@ -102,6 +103,12 @@ const findMindroomAgent = (mx: MatrixClient, roomId: string): boolean => {
     return membership !== KnownMembership.Leave && membership !== KnownMembership.Ban;
   });
 };
+
+/** Read on navigation without subscribing every room in a history list. No default is Classic. */
+export const isRoomInClassicView = (mx: MatrixClient, roomId: string, direct: boolean): boolean =>
+  getStoredRoomViewMode(createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()), roomId) ===
+    'classic' &&
+  (!direct || findMindroomAgent(mx, roomId));
 
 /**
  * `findMindroomAgent`, scanned again only after a membership change in the room or a new room,

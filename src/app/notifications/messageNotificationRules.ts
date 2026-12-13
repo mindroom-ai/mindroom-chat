@@ -22,6 +22,7 @@ import {
   TERMINAL_STREAM_STATUSES,
 } from '../matrix/protocol/aiRun';
 import { findPlacedEvent } from '../matrix/room';
+import { readSubmissionPart, SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { threadReceiptNamesEvent } from '../event-store/threads/streamFinish';
 
 /** Messages older than this when they arrive are a catch-up after time offline, not news. */
@@ -52,6 +53,18 @@ const relationOf = (event: MatrixEvent): Record<string, unknown> | undefined => 
 /** Whether an event edits another (`m.replace`); its relation is readable before decryption. */
 export const isEditEvent = (event: MatrixEvent): boolean =>
   relationOf(event)?.rel_type === RelationType.Replace;
+
+// The composer's UUID is 32 hex digits and four hyphens; don't persist longer remote IDs.
+const MAX_SUBMISSION_NOTICE_ID_LENGTH = 36;
+
+/** On this device, an ordinary v2 part need not chime again. Keep each actual highlight. */
+export const messageNoticeDedupId = (notice: MessageNotice, event: MatrixEvent): string => {
+  if (notice.highlight || isEditEvent(event)) return notice.eventId;
+  const part = readSubmissionPart(event.getOriginalContent()[SUBMISSION_CONTENT_KEY]);
+  return part && part.id.length <= MAX_SUBMISSION_NOTICE_ID_LENGTH
+    ? `submission:${JSON.stringify([notice.roomId, notice.sender, part.id])}`
+    : notice.eventId;
+};
 
 /** The thread an event sits in, from its own `m.thread` relation. */
 export const getEventThreadId = (event: MatrixEvent): string | undefined => {

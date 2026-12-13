@@ -3,6 +3,7 @@ import {
   getActivityInvitesPath,
   getActivityPath,
   getActivityRoomPath,
+  getAuditPath,
   getSpaceThreadsPath,
   getThreadsRoomPath,
   getUsagePath,
@@ -27,6 +28,10 @@ describe('Activity and Threads paths', () => {
     expect(getThreadsRoomPath('#a:x')).toBe('/threads/%23a%3Ax');
     expect(getSpaceThreadsPath('!space:example.org')).toBe('/!space%3Aexample.org/threads');
   });
+});
+
+it('addresses the standalone Agent actions page', () => {
+  expect(getAuditPath()).toBe('/audit/');
 });
 
 it('matches mixed-case section indexes without matching descendant routes', () => {

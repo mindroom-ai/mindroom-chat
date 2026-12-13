@@ -2,7 +2,7 @@ import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-j
 import { afterNextPaint } from '../../lib/nextPaint';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import {
   getEventAttachmentOwner,

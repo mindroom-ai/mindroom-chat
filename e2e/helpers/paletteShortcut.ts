@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 /**
  * Opens the command palette with the keys the app names for it: ⌘K where the browser says it runs
@@ -18,3 +18,20 @@ export const pressPaletteShortcut = async (page: Page): Promise<void> => {
   });
   await page.keyboard.press(mac ? 'Meta+k' : 'Control+k');
 };
+
+/** Open the full visit history in a dedicated palette tab, without typing a query. */
+export const openPaletteHistory = async (page: Page, tab: 'Rooms' | 'Threads' = 'Threads') => {
+  await expect(
+    page.getByRole('button', { name: 'Find anything', exact: true }).first()
+  ).toBeVisible({ timeout: 60_000 });
+  await pressPaletteShortcut(page);
+  const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
+  await expect(palette).toBeVisible();
+  await palette.getByRole('tab', { name: tab, exact: true }).click();
+  return palette;
+};
+
+export const paletteHistoryThread = (page: Page, roomId: string, rootId: string) =>
+  page
+    .getByRole('dialog', { name: 'Command palette', exact: true })
+    .locator(`[role="option"][data-thread-room="${roomId}"][data-thread-root="${rootId}"]`);

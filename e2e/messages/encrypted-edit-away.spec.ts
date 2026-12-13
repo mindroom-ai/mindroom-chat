@@ -7,6 +7,7 @@ import {
   type Page,
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { seedRoomOverviewState } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { buildLoginPath } from '../env';
 import {
@@ -39,23 +40,20 @@ const call = async <T>(path: string, token?: string, body?: unknown): Promise<T>
   return (await response.json()) as T;
 };
 
-const registered = async (username: string) => {
-  const { access_token: token } = await call<{ access_token: string }>('/register', undefined, {
+const registered = (username: string) =>
+  call<{ access_token: string; user_id: string }>('/register', undefined, {
     username,
     password: PASSWORD,
     auth: { type: 'm.login.dummy' },
   });
-  return token;
-};
 
 /**
  * An encrypted room of the reader's with the writer in it, set up over sessions without crypto
  * that sign out again, so the only devices are the browser sessions this spec starts.
  */
-const encryptedRoom = async (reader: string, writer: string): Promise<string> => {
-  const readerToken = await registered(reader);
-  const writerToken = await registered(writer);
-  const { user_id: writerId } = await call<{ user_id: string }>('/account/whoami', writerToken);
+const encryptedRoom = async (reader: string, writer: string) => {
+  const { access_token: readerToken, user_id: readerId } = await registered(reader);
+  const { access_token: writerToken, user_id: writerId } = await registered(writer);
   const { room_id: roomId } = await call<{ room_id: string }>('/createRoom', readerToken, {
     name: 'Edited While Away',
     preset: 'private_chat',
@@ -67,7 +65,7 @@ const encryptedRoom = async (reader: string, writer: string): Promise<string> =>
   await call(`/join/${encodeURIComponent(roomId)}`, writerToken, {});
   await call('/logout', readerToken, {});
   await call('/logout', writerToken, {});
-  return roomId;
+  return { roomId, readerId, writerId };
 };
 
 const signedIn = async (context: BrowserContext, username: string): Promise<Page> => {
@@ -122,7 +120,7 @@ const writeWhileAway = async (
   const id = `${Date.now().toString(36)}${label}`;
   const reader = `away_a_${id}`;
   const writer = `away_b_${id}`;
-  const roomId = await encryptedRoom(reader, writer);
+  const { roomId } = await encryptedRoom(reader, writer);
   const original = `Edit target ${id}`;
   const edited = `Edit target ${id} changed while away`;
   const answer = `Answer to the edit ${id}`;
@@ -330,7 +328,7 @@ const watchUndecryptableEdit = async (
   const id = `${Date.now().toString(36)}${label}`;
   const reader = `live_a_${id}`;
   const writer = `live_b_${id}`;
-  const roomId = await encryptedRoom(reader, writer);
+  const { roomId } = await encryptedRoom(reader, writer);
   const original = `Pinned target ${id}`;
   const edited = `Pinned target ${id} first edit`;
   const unreadable = `Pinned target ${id} second edit`;
@@ -441,6 +439,85 @@ test.describe('an encrypted message edited while the reader was away', () => {
     browser,
   }) => {
     await readUndecryptableEdit(browser, browser, 'chromium');
+  });
+
+  test('warns when a newer edit to a grouped caption cannot be decrypted', async ({
+    browser,
+    page: writerPage,
+  }) => {
+    const id = Date.now().toString(36);
+    const reader = `group_a_${id}`;
+    const writer = `group_b_${id}`;
+    const { roomId, readerId, writerId } = await encryptedRoom(reader, writer);
+    const readerBrowser = await browser.browserType().launch(test.info().project.use.launchOptions);
+    const readerContext = await readerBrowser.newContext({
+      baseURL: test.info().project.use.baseURL,
+      serviceWorkers: 'block',
+      viewport: { width: 1440, height: 900 },
+    });
+    const path = `/home/${encodeURIComponent(roomId)}/`;
+    const original = 'Original grouped caption';
+    const updated = 'Edited grouped caption';
+    const file = 'checklist.txt';
+    const groupedRow = (page: Page) =>
+      rowWith(page, original).filter({
+        has: page.getByRole('button', { name: `Copy Link: ${file}` }),
+      });
+    const openClassic = async (page: Page, userId: string) => {
+      await seedRoomOverviewState({ page, roomId, userId, viewMode: 'classic' });
+      await page.goto(path);
+    };
+    try {
+      const readerPage = await signedIn(readerContext, reader);
+      await openClassic(readerPage, readerId);
+      await loginWithPassword(writerPage, {
+        homeserver: HOMESERVER,
+        username: writer,
+        password: PASSWORD,
+      });
+      await openClassic(writerPage, writerId);
+      const composer = writerPage.locator('[data-editable-name="RoomInput"]');
+      await expect(composer).toBeVisible();
+      const chooser = writerPage.waitForEvent('filechooser');
+      const more = writerPage.getByRole('button', { name: 'More actions', exact: true });
+      if (await more.isVisible()) {
+        await more.click();
+        await writerPage.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+      } else {
+        await writerPage.getByRole('button', { name: 'Attach files', exact: true }).click();
+      }
+      const fileChooser = await chooser;
+      await fileChooser.setFiles({
+        name: file,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Tasks'),
+      });
+      await composer.fill(original);
+      await writerPage.getByRole('button', { name: 'Send message', exact: true }).click();
+      await expect(groupedRow(readerPage)).toBeVisible({ timeout: 30_000 });
+      await readerPage.goto('about:blank');
+      await withholdNewEditKeys(readerContext);
+
+      await composer.press('ArrowUp');
+      const editor = writerPage.getByRole('textbox', { name: 'Edit Message', exact: true });
+      await expect(editor).toBeFocused();
+      await editor.press('ControlOrMeta+a');
+      await writerPage.keyboard.insertText(updated);
+      await writerPage.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(editor).toHaveCount(0);
+      await expect(rowWith(writerPage, updated)).toBeVisible();
+
+      await readerPage.goto(path);
+      const row = groupedRow(readerPage);
+      await expect(row.locator('[data-edit-not-decrypted]')).toHaveText(
+        "A newer edit couldn't be decrypted",
+        { timeout: 30_000 }
+      );
+      await expect(row).not.toContainText(updated);
+    } finally {
+      await readerContext.unrouteAll({ behavior: 'ignoreErrors' });
+      await readerBrowser.close();
+    }
   });
 
   test('keeps the original with a note when the edit cannot be decrypted (WebKit)', async ({

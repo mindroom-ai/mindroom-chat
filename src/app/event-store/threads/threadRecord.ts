@@ -23,7 +23,9 @@ import {
 import {
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
+  getKnownThreadReplyCount,
   getPreferredVisibleThreadReplyEvents,
+  getVisibleThreadEventBodyPreviewText,
   getThreadParticipantSenderId,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
@@ -44,6 +46,9 @@ import { parseThreadSnooze } from './threadSnooze';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { planCompleteAttachmentSends } from '../timeline/completeAttachmentSends';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -333,15 +338,6 @@ export const getThreadReplyCount = (
   return replyCount > 0 || allowZeroReplyCount ? replyCount : undefined;
 };
 
-export const getKnownThreadReplyCount = (mEvent: MatrixEvent): number | undefined => {
-  const threadMeta = mEvent.getUnsigned()?.['m.relations']?.['m.thread'] as
-    { count?: unknown; c?: unknown } | undefined;
-  if (typeof threadMeta?.count === 'number') return threadMeta.count;
-  if (typeof threadMeta?.c === 'number') return threadMeta.c;
-
-  return undefined;
-};
-
 export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent): boolean => {
   const eventId = mEvent.getId();
   if (eventId) {
@@ -532,6 +528,33 @@ export const buildThreadRecord = ({
   );
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
+  const completeSends = visibleReplyEvents.length
+    ? planCompleteAttachmentSends(
+        resolvedThreadRootEvent
+          ? [resolvedThreadRootEvent, ...visibleReplyEvents]
+          : visibleReplyEvents,
+        {
+          isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
+          getContent: (event) =>
+            getLatestMessageContent(
+              event,
+              getEditedEvent(event.getId()!, event, thread?.timelineSet)
+            ),
+        }
+      )
+    : [];
+  const foldedReplyIds = new Set<string>();
+  let rootCaption: MatrixEvent | undefined;
+  let rootMemberIds: ReadonlySet<string> | undefined;
+  for (const send of completeSends) {
+    const children = send.members.slice(1).map((event) => event.getId()!);
+    for (const id of children) foldedReplyIds.add(id);
+    if (send.anchor.getId() === threadRootId) {
+      rootCaption = send.caption;
+      rootMemberIds = new Set(children);
+    }
+  }
+  const rootCaptionPreview = getVisibleThreadEventBodyPreviewText(rootCaption);
   const presentation = resolveThreadPresentationSnapshot({
     room,
     threadRootId,
@@ -539,7 +562,9 @@ export const buildThreadRecord = ({
     rootEvent: resolvedThreadRootEvent,
     bundledPreviews,
     preferredSummaryInfo,
-    preferredRootPreviewText: rootPreviewText,
+    preferredRootPreviewText: rootCaptionPreview ?? rootPreviewText,
+    rootCaption,
+    rootMemberIds,
     fallbackLatestReplyPreviewText,
     fallbackLatestReplyTs,
     fallbackLastActivityTs,
@@ -634,11 +659,13 @@ export const buildThreadRecord = ({
     roomId: room.roomId,
     threadRootId,
     rootEventId: resolvedThreadRootEvent?.getId(),
+    ...(foldedReplyIds.size > 0 && { foldedAttachmentReplies: foldedReplyIds.size }),
     presentation: {
       ...presentation,
       primarySummaryText: getThreadPrimarySummaryText(presentation),
       recentThreadSummaryText:
         presentation.summaryText ??
+        rootCaptionPreview ??
         rootPreviewText ??
         resolveRecentThreadSummaryText({
           room,

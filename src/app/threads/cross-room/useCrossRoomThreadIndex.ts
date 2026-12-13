@@ -53,12 +53,12 @@ import {
   emptyCrossRoomThreadIndexSnapshot,
   getCrossRoomThreadRootsForEvent,
   getCrossRoomThreadIndexKey,
-  parseCrossRoomThreadIndexKey,
   removeCrossRoomThreadIndexEntry,
   removeRoomCrossRoomThreadIndexEntries,
   type CrossRoomThreadIndexBatchRemoval,
   type CrossRoomThreadIndexEntry,
 } from './crossRoomThreadIndex';
+import { parseCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getViewedPlace } from '../../navigation/viewedPlace';
 import { currentHistoryLocation } from '../../routes/historyStack';

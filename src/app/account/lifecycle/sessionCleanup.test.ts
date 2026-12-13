@@ -18,7 +18,12 @@ import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/thr
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
-import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
+import {
+  getNavScrollMemory,
+  getThreadNavScrollMemory,
+  makeNavScrollMemoryKey,
+  saveNavScrollMemory,
+} from '../../ui/nav/navScrollMemoryState';
 import { clearRoomViewModeStore } from '../../navigation/roomViewMode';
 import { clearToolCallOverrides } from '../../messages/toolCallVisibility';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
@@ -237,9 +242,6 @@ vi.mock('../../threads/overview/compactRoomSections', () => ({
   clearCompactRoomSectionsStore: vi.fn(),
 }));
 
-vi.mock('../../ui/nav/homeExpandedDirectSections', () => ({
-  clearExpandedHomeDirectSectionsStore: vi.fn(),
-}));
 vi.mock('../../threads/overview/roomThreadFilterState', () => ({
   clearRoomThreadFiltersStore: vi.fn(),
 }));
@@ -366,6 +368,26 @@ describe('MindRoom session cleanup', () => {
     );
   });
 
+  it('clears navigation and thread scroll positions only for the departing account', async () => {
+    const userId = '@alice:example.com';
+    const otherUserId = '@alice:example.com:8448';
+    const key = makeNavScrollMemoryKey(userId, 'home');
+    const otherKey = makeNavScrollMemoryKey(otherUserId, 'home');
+    const navPosition = { scrollOffset: 400, measurements: [] };
+    const threadPosition = { scrollTop: 200, anchors: [{ key: 'thread', offset: 8 }] };
+    saveNavScrollMemory(key, navPosition);
+    saveNavScrollMemory(otherKey, navPosition);
+    getThreadNavScrollMemory(userId).set('dock', threadPosition);
+    getThreadNavScrollMemory(otherUserId).set('dock', threadPosition);
+
+    await clearUserUiState(userId);
+
+    expect(getNavScrollMemory(key)).toBeUndefined();
+    expect(getNavScrollMemory(otherKey)).toEqual(navPosition);
+    expect(getThreadNavScrollMemory(userId).has('dock')).toBe(false);
+    expect(getThreadNavScrollMemory(otherUserId).get('dock')).toEqual(threadPosition);
+  });
+
   it('clears MindRoom UI, native, and in-memory state', () => {
     const removeItem = vi.fn();
     vi.stubGlobal('localStorage', { removeItem });
@@ -378,9 +400,6 @@ describe('MindRoom session cleanup', () => {
     expect(removeItem).toHaveBeenCalledWith('lastOpenThread@alice:example.com');
     expect(vi.mocked(clearRoomThreadFiltersStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearCompactRoomSectionsStore)).toHaveBeenCalledWith('@alice:example.com');
-    expect(vi.mocked(clearExpandedHomeDirectSectionsStore)).toHaveBeenCalledWith(
-      '@alice:example.com'
-    );
     expect(removeItem).toHaveBeenCalledWith('crossRoomThreadFilters:@alice:example.com');
     expect(vi.mocked(clearQuickCaptureRoomStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearRecentThreadsStore)).toHaveBeenCalledWith('@alice:example.com');

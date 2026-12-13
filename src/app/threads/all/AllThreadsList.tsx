@@ -12,10 +12,8 @@ import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomStatePermissions } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
-import {
-  getCrossRoomThreadIndexKey,
-  type CrossRoomThreadIndexEntry,
-} from '../../threads/cross-room/crossRoomThreadIndex';
+import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndexKey';
 import type {
   CompactThreadSection,
   CompactThreadSectionId,
@@ -35,9 +33,10 @@ const getSpaceRowId = (row: Element): string | undefined => {
   return anchor ? (roomId ? getCrossRoomThreadIndexKey(roomId, anchor) : anchor) : undefined;
 };
 
-export type AllThreadsEmptyKey = 'no-rooms' | 'no-threads' | 'no-matching';
+export type AllThreadsEmptyKey = 'no-rooms' | 'no-threads' | 'no-matching' | 'outside-needs-you';
 
 const EMPTY_MESSAGE_KEYS = {
+  'outside-needs-you': 'threadNav.live.outsideEmpty',
   'no-rooms': 'spaceThreads.empty.noRooms',
   'no-threads': 'spaceThreads.empty.noThreads',
   'no-matching': 'mindroomUi.threads.roomThreadOverview.noThreadsMatchCurrentFilters',

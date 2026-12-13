@@ -17,12 +17,16 @@ import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { TooltipProvider, ownDirectionLine } from '../ui/directional';
 import type { ActivityKind, ActivityTab } from './activityRows';
+import { remindersListStrings } from './reminders/strings';
 import { savedListStrings } from './saved/strings';
 import * as css from './ActivityList.css';
 
 export const ACTIVITY_TABS: readonly ActivityTab[] = ['all', 'mentions', 'replies', 'needsYou'];
 
-export type ActivityView = ActivityTab | 'saved';
+export type ActivityView = ActivityTab | 'saved' | 'reminders';
+
+export const isSupplementalView = (view: ActivityView): view is 'saved' | 'reminders' =>
+  view === 'saved' || view === 'reminders';
 
 const ACTIVITY_KIND_ICONS: Record<ActivityKind, { icon: IconSrc; className?: string }> = {
   approval: { icon: Icons.Lock, className: css.KindAttention },
@@ -70,7 +74,7 @@ export function ActivityListHeader({
           {t('activity.title')}
         </Text>
       )}
-      {view !== 'saved' && (
+      {!isSupplementalView(view) && (
         <>
           {/* The label names the switch and toggles it too; its title says what it does. */}
           <label className={css.Toggle} title={t('activity.unreadOnlyHint')}>
@@ -121,16 +125,25 @@ export type ActivityListTabsProps = {
   tab: ActivityView;
   unreadByTab: Record<ActivityTab, number>;
   onSelectTab?: (tab: ActivityView) => void;
+  remindersAvailable?: boolean;
+  pendingRemindersCount?: number;
 };
 
-/** Filter tabs with unread counts, plus an optional Saved tab. */
-export function ActivityListTabs({ tab, unreadByTab, onSelectTab }: ActivityListTabsProps) {
+/** Filter tabs with unread counts, plus the supplemental views. */
+export function ActivityListTabs({
+  tab,
+  unreadByTab,
+  onSelectTab,
+  remindersAvailable,
+  pendingRemindersCount,
+}: ActivityListTabsProps) {
   const { t, i18n } = useTranslation();
-  const renderTab = (id: ActivityView, label: string, count = 0) => (
+  const renderTab = (id: ActivityView, label: string, count = 0, ariaLabel?: string) => (
     <Chip
       key={id}
       role="tab"
       aria-selected={tab === id}
+      aria-label={ariaLabel}
       variant={tab === id ? 'Primary' : 'Background'}
       radii="Pill"
       onClick={() => onSelectTab?.(id)}
@@ -147,6 +160,18 @@ export function ActivityListTabs({ tab, unreadByTab, onSelectTab }: ActivityList
     <div className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
       {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
       {onSelectTab && renderTab('saved', savedListStrings.tab)}
+      {onSelectTab &&
+        remindersAvailable &&
+        renderTab(
+          'reminders',
+          remindersListStrings.tab,
+          pendingRemindersCount,
+          pendingRemindersCount
+            ? remindersListStrings.tabWithCount(
+                localDigits(String(pendingRemindersCount), i18n.language)
+              )
+            : undefined
+        )}
     </div>
   );
 }

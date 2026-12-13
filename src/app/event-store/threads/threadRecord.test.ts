@@ -125,7 +125,7 @@ describe('buildThreadRecord', () => {
         }),
         relations: { getChildEventsForEvent: () => undefined },
       }),
-    }) as unknown as ReturnType<Room['getThread']>;
+    }) as unknown as NonNullable<ReturnType<Room['getThread']>>;
 
   const makeReplies = (count: number) =>
     Array.from({ length: count }, (_, index) =>
@@ -136,6 +136,91 @@ describe('buildThreadRecord', () => {
         ts: 2000 + index,
       })
     );
+
+  it('accounts for loaded send parts without changing raw counts or hiding real replies', () => {
+    const root = new MatrixEvent({
+      event_id: '$root',
+      type: 'm.room.message',
+      room_id: '!room:server',
+      sender: '@sender:server',
+      content: {
+        msgtype: 'm.file',
+        body: 'notes.txt',
+        url: 'mxc://server/notes',
+        'io.mindroom.submission': {
+          id: 'send',
+          more: true,
+          version: 2,
+          index: 0,
+          total: 2,
+          role: 'attachment',
+        },
+      },
+    });
+    const caption = new MatrixEvent({
+      event_id: '$caption',
+      type: 'm.room.message',
+      room_id: '!room:server',
+      sender: '@sender:server',
+      origin_server_ts: 1500,
+      content: {
+        msgtype: 'm.text',
+        body: 'The notes',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root', is_falling_back: true },
+        'io.mindroom.submission': {
+          id: 'send',
+          more: false,
+          version: 2,
+          index: 1,
+          total: 2,
+          role: 'caption',
+        },
+      },
+    });
+    const loaded = [root, caption];
+    const thread = Object.assign(makeSdkThread(root, loaded, 1), { replyToEvent: caption });
+    const room = makeRoom({ rootEvent: root, thread });
+    const build = (fallbackLatestReplyPreviewText?: string) =>
+      buildThreadRecord({ room, threadRootId: '$root', fallbackLatestReplyPreviewText });
+    expect(build()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 1 },
+      presentation: { rootPreviewText: 'The notes', latestReplyPreviewText: undefined },
+    });
+    expect(build('The notes').presentation.latestReplyPreviewText).toBeUndefined();
+    const restored = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      fallbackParticipantIds: ['@sender:server'],
+      evidence: {
+        exactReplyCount: 1,
+        replyCount: 3,
+        preview: {
+          detachedReply: caption,
+          reply: {
+            text: 'The notes',
+            senderId: '@sender:server',
+            source: { eventId: '$caption', encrypted: false },
+          },
+        },
+      },
+    });
+    expect(restored.presentation).toMatchObject({
+      rootPreviewText: 'The notes',
+      latestReplyPreviewText: undefined,
+      lastSenderId: undefined,
+      messageCount: 1,
+    });
+    expect(restored.presentation.replySource).toBeUndefined();
+    loaded.push(...makeReplies(1));
+    expect(build()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 2 },
+      presentation: { latestReplyPreviewText: 'Reply 0' },
+    });
+    loaded.splice(1, 1);
+    expect(build().foldedAttachmentReplies).toBeUndefined();
+  });
 
   it("shows a partly loaded thread's total count on the card and the badge", () => {
     const rootEvent = makeRootWithServerCount(24);

@@ -33,7 +33,7 @@ import {
   type IconSrc,
   type RectCords,
 } from 'folds';
-import { PopOut } from '../ui/directional';
+import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
@@ -72,6 +72,7 @@ import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
 import { MessageEditor } from './edit/MessageEditor';
+import type { MessageEditDraft } from './edit/useMessageEditDraft';
 import { MessageBugReportItem, useCanReportMessageBug } from '../bug-reports/MessageBugReportItem';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -102,6 +103,9 @@ import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspecti
 import * as css from './styles.css';
 import * as copyCss from './MessageCopyActions.css';
 import * as stateCss from './roomStateChange.css';
+import type { MindroomTransport } from '../computer/mindroomTransport';
+import { MessageRemindItem } from './reminders/MessageRemindItem';
+import { RemindMeDialog } from './reminders/RemindMeDialog';
 import { MessageSaveItem } from './saved/MessageSaveItem';
 import { SavedIndicator } from './saved/SavedIndicator';
 import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
@@ -334,14 +338,17 @@ export function MessageCopyTextItem({
 }
 
 /** "Copy Link": a matrix.to permalink of the message. */
-function MessageCopyLinkItem({
+export function MessageCopyLinkItem({
   room,
   eventId,
   onClose,
+  attachmentName,
 }: {
   room: Room;
   eventId: string;
   onClose?: () => void;
+  /** Use the compact icon control next to an attachment's own controls. */
+  attachmentName?: string;
 }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
@@ -352,15 +359,26 @@ function MessageCopyLinkItem({
     setFailed(!copied);
     if (copied) onClose?.();
   };
+  const label = failed
+    ? t('threadActions.failed')
+    : t('mindroomUi.messages.messageCopyActions.copyLink');
+  const icon = failed ? Icons.Warning : Icons.Link;
+  if (attachmentName !== undefined) {
+    return (
+      <IconButton
+        size="300"
+        radii="300"
+        variant={failed ? 'Critical' : 'SurfaceVariant'}
+        aria-label={`${label}: ${attachmentName}`}
+        title={label}
+        onClick={() => void handleCopy()}
+      >
+        <Icon size="100" src={icon} />
+      </IconButton>
+    );
+  }
   return (
-    <MenuEntry
-      label={
-        failed ? t('threadActions.failed') : t('mindroomUi.messages.messageCopyActions.copyLink')
-      }
-      icon={failed ? Icons.Warning : Icons.Link}
-      critical={failed}
-      onSelect={() => void handleCopy()}
-    />
+    <MenuEntry label={label} icon={icon} critical={failed} onSelect={() => void handleCopy()} />
   );
 }
 
@@ -409,7 +427,12 @@ type EventActionItemProps = {
 };
 
 /** "Delete": redacts the message after a confirmation, with an optional reason. */
-function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
+function MessageDeleteItem({
+  room,
+  mEvent,
+  onClose,
+  firstAttachmentName,
+}: EventActionItemProps & { firstAttachmentName?: string | null }) {
   const mx = useMatrixClient();
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -445,10 +468,22 @@ function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
       />
       {open && (
         <MessageActionDialog
-          title={t('mindroomUi.messages.messageModerationActions.deleteMessage')}
-          description={t(
-            'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
-          )}
+          title={
+            firstAttachmentName === undefined
+              ? t('mindroomUi.messages.messageModerationActions.deleteMessage')
+              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachment')
+          }
+          description={
+            firstAttachmentName === undefined
+              ? t(
+                  'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
+                )
+              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachmentDescription', {
+                  filename: firstAttachmentName?.trim()
+                    ? revealDirectionControls(firstAttachmentName)
+                    : t('sharedUi.msgTypeRenderers.unnamedFile'),
+                })
+          }
           reasonLabel={`${t('mindroomUi.messages.messageModerationActions.reason')} ${t(
             'mindroomUi.messages.messageModerationActions.optional'
           )}`}
@@ -547,6 +582,10 @@ type MessageAppearance = {
   embedded?: boolean;
   /** IDs of all group members, including the anchor. A group has no single-event controls. */
   groupedEventIds?: readonly string[];
+  /** Events whose live status belongs under this row without changing its action target. */
+  midTurnStatusEventIds?: readonly string[];
+  /** The name of the grouped send's anchor attachment, or null when it has no name. */
+  firstAttachmentName?: string | null;
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
@@ -561,6 +600,9 @@ export type MessageProps = MessageSubject &
   MessageAppearance & {
     /** Shows the inline editor in place of the body. */
     edit?: boolean;
+    editDraft?: MessageEditDraft;
+    /** The caption's event and shown content for text actions; the caller draws its editor. */
+    inlineCaption?: { event: MatrixEvent; content: Record<string, unknown> };
     onEditId?: (eventId: string | undefined) => void;
     onUserClick?: MouseEventHandler<HTMLButtonElement>;
     onUsernameClick?: MouseEventHandler<HTMLButtonElement>;
@@ -592,6 +634,7 @@ type MessageMenuContentProps = Pick<
   | 'room'
   | 'mEvent'
   | 'canDelete'
+  | 'firstAttachmentName'
   | 'canPinEvent'
   | 'canSendReaction'
   | 'canReplyInThread'
@@ -604,6 +647,7 @@ type MessageMenuContentProps = Pick<
   | 'onReactionToggle'
 > & {
   content: Record<string, unknown>;
+  copyOriginalContent: Record<string, unknown>;
   resolvedLongTextContent?: Record<string, unknown>;
   longTextSource?: LongTextSource;
   longTextLoading: boolean;
@@ -612,6 +656,7 @@ type MessageMenuContentProps = Pick<
   imagePackRooms: Room[];
   onOpenAiRun?: () => void;
   onForward: () => void;
+  onRemind: (route: MindroomTransport) => void;
   onAddReaction: () => void;
   onEdit: () => void;
   onClose: () => void;
@@ -705,6 +750,9 @@ function MessageMenuContent(props: MessageMenuContentProps) {
             onClose={onClose}
           />
         ),
+        confirmed && !mEvent.status && !mEvent.isRedacted() && (
+          <MessageRemindItem key="remind" roomId={room.roomId} onOpen={props.onRemind} />
+        ),
         getForwardSource(room, mEvent) && (
           <MenuEntry
             key="forward"
@@ -727,7 +775,7 @@ function MessageMenuContent(props: MessageMenuContentProps) {
           <MessageCopyTextItem
             key="copy-text"
             content={content}
-            originalContent={mEvent.getContent()}
+            originalContent={props.copyOriginalContent}
             resolvedContent={props.resolvedLongTextContent}
             toolRows={props.toolRows}
             loading={props.longTextLoading}
@@ -803,7 +851,13 @@ function MessageMenuContent(props: MessageMenuContentProps) {
       id: 'critical',
       items: [
         confirmed && props.canDelete && (
-          <MessageDeleteItem key="delete" room={room} mEvent={mEvent} onClose={onClose} />
+          <MessageDeleteItem
+            key="delete"
+            room={room}
+            mEvent={mEvent}
+            onClose={onClose}
+            firstAttachmentName={props.firstAttachmentName}
+          />
         ),
         confirmed && senderId !== client.getUserId() && (
           <MessageReportItem key="report" room={room} mEvent={mEvent} onClose={onClose} />
@@ -895,9 +949,13 @@ export function Message({
   collapse,
   embedded,
   groupedEventIds,
+  midTurnStatusEventIds,
+  firstAttachmentName,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
+  editDraft,
+  inlineCaption,
   onEditId,
   canDelete = false,
   canSendReaction = false,
@@ -936,6 +994,7 @@ export function Message({
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const menuOpener = useRef<HTMLElement>(undefined);
   const [forwardOpen, setForwardOpen] = useState(false);
+  const [remindOpen, setRemindOpen] = useState<MindroomTransport>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
   // The menu's entries keep the dialogs they open: the menu hides while one is open rather than
   // stay open behind it, and the entry closes the menu with its dialog.
@@ -1056,7 +1115,8 @@ export function Message({
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
   const rowActive =
-    !edit && (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor || forwardOpen);
+    !edit &&
+    (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor || forwardOpen || !!remindOpen);
   const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
@@ -1075,10 +1135,15 @@ export function Message({
   const senderId = mEvent.getSender() ?? '';
   const confirmed = isConfirmedMatrixEventId(eventId);
   const trustVersion = useAgentTrustVersion(room.roomId);
+  const textEvent = inlineCaption?.event ?? mEvent;
   const content = useMemo(() => {
     void trustVersion;
-    return resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>();
-  }, [mEvent, resolvedMessageContent, trustVersion]);
+    return (
+      inlineCaption?.content ??
+      resolvedMessageContent ??
+      textEvent.getContent<Record<string, unknown>>()
+    );
+  }, [inlineCaption?.content, resolvedMessageContent, textEvent, trustVersion]);
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
   const {
@@ -1086,19 +1151,26 @@ export function Message({
     longTextSource,
     resolvedLongTextContent,
     longTextLoading,
-  } = useMessageControls(content, !!menuAnchor, mEvent);
+  } = useMessageControls(content, !!menuAnchor, textEvent);
   const aiRunInfo = grouped ? undefined : runInfo;
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
     !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
-      ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
+      ? (midTurnStatusEventIds ?? groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   // The sender edits their own confirmed text messages, long texts included.
-  const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
-  const startEdit = () => onEditId?.(eventId);
+  const canEdit = !!onEditId && confirmed && canEditEvent(client, textEvent);
+  const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
   const dismissMenu = () => setMenuAnchor(undefined);
+  const restoreMenuOpener = () => {
+    setFocusInside(true);
+    requestAnimationFrame(() => {
+      const opener = menuOpener.current;
+      (opener?.isConnected ? opener : baseRef.current)?.focus({ preventScroll: true });
+    });
+  };
   const menuSide = menuAnchor ? popOutSide(menuAnchor) : 'Bottom';
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
   // A right click opens the message's menu where the pointer is. A menu key has no press before
@@ -1270,8 +1342,13 @@ export function Message({
     const body = (
       <>
         {reply}
-        {onEditId && edit ? (
-          <MessageEditor room={room} mEvent={mEvent} onDone={() => onEditId(undefined)} />
+        {onEditId && edit && !inlineCaption ? (
+          <MessageEditor
+            room={room}
+            mEvent={mEvent}
+            onDone={editDraft?.onDone ?? (() => onEditId(undefined))}
+            draft={editDraft}
+          />
         ) : (
           children
         )}
@@ -1326,6 +1403,7 @@ export function Message({
             room={room}
             mEvent={mEvent}
             content={content}
+            copyOriginalContent={textEvent.getContent()}
             resolvedLongTextContent={resolvedLongTextContent}
             longTextSource={longTextSource}
             longTextLoading={longTextLoading}
@@ -1335,6 +1413,7 @@ export function Message({
             canEdit={canEdit}
             canPinEvent={canPinEvent}
             canDelete={canDelete}
+            firstAttachmentName={firstAttachmentName}
             hideReadReceipts={hideReadReceipts}
             imagePackRooms={imagePackRooms}
             relations={relations}
@@ -1342,6 +1421,10 @@ export function Message({
             onForward={() => {
               dismissMenu();
               setForwardOpen(true);
+            }}
+            onRemind={(route) => {
+              dismissMenu();
+              setRemindOpen(route);
             }}
             onReactionToggle={onReactionToggle}
             onAddReaction={() => {
@@ -1453,7 +1536,7 @@ export function Message({
             {canCopyText && (
               <MessageToolbarCopyButton
                 content={content}
-                originalContent={mEvent.getContent<Record<string, unknown>>()}
+                originalContent={textEvent.getContent<Record<string, unknown>>()}
                 longTextSource={longTextSource}
                 toolRows={toolRows}
               />
@@ -1574,12 +1657,24 @@ export function Message({
             event={mEvent}
             opener={menuOpener.current}
             onClose={() => {
-              setFocusInside(true);
               setForwardOpen(false);
-              requestAnimationFrame(() => {
-                const opener = menuOpener.current;
-                (opener?.isConnected ? opener : baseRef.current)?.focus({ preventScroll: true });
-              });
+              restoreMenuOpener();
+            }}
+          />
+        )}
+        {remindOpen && (
+          <RemindMeDialog
+            mode="create"
+            route={remindOpen}
+            reference={{
+              room_id: room.roomId,
+              event_id: eventId,
+              thread_root_id: mEvent.threadRootId === eventId ? undefined : mEvent.threadRootId,
+            }}
+            opener={menuOpener.current}
+            onClose={() => {
+              setRemindOpen(undefined);
+              restoreMenuOpener();
             }}
           />
         )}

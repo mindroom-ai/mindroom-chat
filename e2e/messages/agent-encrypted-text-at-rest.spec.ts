@@ -11,6 +11,7 @@ import {
   type AgentStack,
 } from '../helpers/agentStack';
 import { matrixFetch } from '../helpers/matrix';
+import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 
 // Regression (P2-e2ee-F011 follow-up): the offline cache keeps an encrypted room's events as
 // ciphertext and its thread titles in memory only, but two other stores kept text read out of its
@@ -135,22 +136,11 @@ const secretEntries = (storage: Record<string, unknown>, userId: string, roomId:
   replyEntry(storage, userId, roomId),
 ];
 
-/** The first line of the recently opened thread's row in the sidebar: its title or preview. */
+/** The title on the recently opened thread's palette row. */
 const shownTitle = async (page: Page, roomId: string, rootId: string): Promise<string> => {
-  const row = page
-    .getByTestId('recently-opened-nav-list')
-    .locator(`[data-scroll-anchor="${roomId}|${rootId}"]`);
-  const text = await row.innerText({ timeout: 1_000 }).catch(() => '');
-  return text.split('\n')[0]?.trim() ?? '';
-};
-
-/** Opens the sidebar's Recently Opened list, which starts collapsed. */
-const openRecentlyOpened = async (page: Page) => {
-  const header = page.locator('button[data-category-id="mindroom|recently-opened"]');
-  await expect(header).toBeVisible({ timeout: 90_000 });
-  const list = page.getByTestId('recently-opened-nav-list');
-  if (!(await list.isVisible())) await header.click();
-  await expect(list).toBeVisible();
+  const row = paletteHistoryThread(page, roomId, rootId);
+  const title = row.locator('[data-palette-title]');
+  return (await title.innerText({ timeout: 1_000 }).catch(() => '')).trim();
 };
 
 /** Goes Home inside the running app, so the page keeps what it holds in memory. */
@@ -159,7 +149,7 @@ const goHome = async (page: Page) => {
     window.history.pushState(null, '', '/home/');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  await openRecentlyOpened(page);
+  await openPaletteHistory(page);
 };
 
 test('an encrypted room leaves no thread preview and no quoted reply text in localStorage', async ({
@@ -241,7 +231,7 @@ test('an encrypted room leaves no thread preview and no quoted reply text in loc
     { userId: user, roomId: secret, rootId: secretIds.rootId, word: secretWord, title: secretTitle }
   );
   await page.goto('/home/', { timeout: 180_000 });
-  await openRecentlyOpened(page);
+  await openPaletteHistory(page);
   await expect
     .poll(
       async () => {
@@ -259,7 +249,7 @@ test('an encrypted room leaves no thread preview and no quoted reply text in loc
   // After the next reload the page reads the texts again from the decrypted events: the recently
   // opened thread shows its text, and back in the room the composer's reply bar quotes the root.
   await page.goto('/home/', { timeout: 180_000 });
-  await openRecentlyOpened(page);
+  await openPaletteHistory(page);
   await expect
     .poll(() => shownTitle(page, secret, secretIds.rootId), {
       timeout: 90_000,
@@ -267,12 +257,7 @@ test('an encrypted room leaves no thread preview and no quoted reply text in loc
     })
     .toBe(secretTitle);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/text-at-rest-home-after-reload.png` });
-  await page
-    .getByTestId('recently-opened-nav-list')
-    .locator(`[data-scroll-anchor="${secret}|${secretIds.rootId}"]`)
-    .getByRole('button')
-    .first()
-    .click();
+  await paletteHistoryThread(page, secret, secretIds.rootId).click();
   await expect(composer(page)).toContainText(unsent, { timeout: 90_000 });
   // The room's row opens the room.
   await page.locator(`[data-room-id="${secret}"]`).first().click();

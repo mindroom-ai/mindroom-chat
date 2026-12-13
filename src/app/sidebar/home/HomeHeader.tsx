@@ -4,9 +4,9 @@ import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem
 import { MenuGroup } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
 import { PageNavHeader } from '../../ui/page/Page';
-import { PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import type { RoomOrder } from '../room-nav/roomOrder';
 import { RoomSortMenu } from '../room-nav/RoomSortMenu';
+import { ListChrome, ListHeaderAction } from '../ListNavigation.css';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
 
@@ -19,10 +19,10 @@ export type HomeHeaderProps = {
 export function HomeHeader({ roomIds, sort }: HomeHeaderProps) {
   const { t } = useTranslation();
   return (
-    <PageNavHeader>
+    <PageNavHeader className={ListChrome}>
       <Box gap="300" grow="Yes" alignItems="Center">
         <Box grow="Yes">
-          <Text as="h2" truncate size="H4">
+          <Text as="h2" truncate size="H5">
             {t('nav.home')}
           </Text>
         </Box>
@@ -34,14 +34,14 @@ export function HomeHeader({ roomIds, sort }: HomeHeaderProps) {
               hasSavedOrder={sort.hasSavedOrder}
               onModeChange={sort.setMode}
               onShowTimesChange={sort.setShowTimes}
-              buttonClassName={PairedTouchTarget}
+              buttonClassName={ListHeaderAction}
             />
           )}
           {/* Its own name, so it is not taken for a room's More Options button. */}
           <NavOptionsMenu
             label={t('featureUi.homeNav.options')}
             width={200}
-            buttonClassName={PairedTouchTarget}
+            buttonClassName={ListHeaderAction}
           >
             {(close) => (
               <>

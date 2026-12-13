@@ -763,11 +763,17 @@
       "failed": "채팅을 시작하지 못했습니다. 다시 시도하세요."
     },
     "homeNav": {
+      "outsideSpaces": "스페이스 외부",
+      "dmsTab": "DM",
+      "lists": "홈 목록",
+      "filterDms": "다이렉트 메시지 필터링",
+      "filterAgents": "에이전트 필터링",
+      "noPeople": "아직 연락처가 없습니다.",
+      "chatBridges": "채팅 브리지",
       "options": "홈 옵션",
       "addRooms": "방 추가",
       "directMessages": "다이렉트 메시지",
       "newDirectMessage": "새 다이렉트 메시지",
-      "showAllDirectMessages": "모두 보기 ({{count}})",
       "agents": "에이전트",
       "agentActive": "에이전트 활동 중"
     },
@@ -775,6 +781,8 @@
       "options": "다이렉트 메시지 옵션"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}}의 방 펼치기 또는 접기",
+      "allThreadsIn": "{{name}}의 모든 스레드",
       "options": "스페이스 옵션",
       "subspaceUnread": "{{name}}, 읽지 않은 메시지",
       "backToParent": "{{name}}(으)로 돌아가기",
@@ -1432,6 +1440,10 @@
       "forward": "앞으로"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "첫 번째 첨부 파일 삭제",
+        "deleteFirstAttachmentDescription": "첫 번째 첨부 파일({{filename}})만 삭제됩니다. 메시지의 나머지 부분은 그대로 남습니다. 이 작업은 되돌릴 수 없습니다."
+      },
       "mindroomMessage": {
         "copySection": "복사",
         "copyAndForkSection": "복사 및 분기"
@@ -2383,6 +2395,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "에이전트 작업"
+  },
   "commandPalette": {
     "state": {
       "on": "켜짐",
@@ -2413,6 +2428,9 @@
     "actions": {
       "goActivity": "활동으로 이동",
       "goActivityDescription": "멘션, 답글, 나를 기다리는 항목",
+      "goAgentActions": "에이전트 작업으로 이동",
+      "goAgentActionsDescription": "여러 방에서 이루어진 도구 호출과 에이전트의 기타 작업을 확인하세요",
+      "goAgentActionsKeywords": "감사, 로그, 기록, 도구 호출, 에이전트 활동, 외부 시스템 쓰기",
       "openCurrentRoomMindroomSettings": "MindRoom 방 설정 열기",
       "openCurrentRoomMindroomSettingsDescription": "{{room}}의 MindRoom 설정 열기"
     },
@@ -2875,23 +2893,22 @@
     "forMe": "나를 위한 스레드",
     "forMeHint": "내가 참여했거나, 에이전트가 나를 대신해 글을 올렸거나, 내가 고정한 스레드만 표시",
     "roomForMeHint": "내가 참여했거나 에이전트가 나를 대신해 글을 올린 스레드만 표시",
-    "emptyForMe": "아직 나를 위한 스레드가 없습니다",
     "group": "그룹",
-    "groupHint": "상태별로 그룹화",
     "columns": "열",
     "columnsHint": "상태별 열 보기",
     "collapseColumn": "{{section}} 접기 ({{count}})",
     "expandColumn": "{{section}} 펼치기 ({{count}})",
     "foldColumn": "접기",
     "showMoreInColumn": "{{count}}개 더 보기",
-    "sections": {
-      "working": "작업 중",
-      "later": "나중에",
-      "idle": "대기 중",
-      "quiet": "조용함",
-      "resolved": "해결됨"
-    },
     "live": {
+      "title": "활성 스레드",
+      "resize": "활성 스레드 크기 조절",
+      "groupHint": "활성 스레드를 상태별로 그룹화",
+      "empty": "여기에 활성 스레드가 없습니다.",
+      "emptyForMe": "여기에 나와 관련된 활성 스레드가 없습니다.",
+      "outsideTitle": "다른 곳에서 응답 필요",
+      "outsideSpace": "{{spaceName}} 외부",
+      "outsideEmpty": "다른 곳에 응답이 필요한 스레드가 없습니다.",
       "tools": "도구",
       "toolsRunning_other": "{{count}}개 실행 중",
       "toolsRunningNamed_other": "{{count}}개 실행 중: {{names}}",

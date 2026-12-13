@@ -1,4 +1,5 @@
 // Typed readers for the search parameters that app routes understand.
+import { getSpaceThreadsPath } from './pathUtils';
 
 type RoomSearchParams = {
   /** Comma-separated server names to join an unknown room through. */
@@ -24,3 +25,11 @@ export const getDirectCreateSearchParams = (
 ): DirectCreateSearchParams => ({
   userId: readParam(searchParams, 'userId'),
 });
+
+/** A transient projection on the space's All threads page, not a saved filter. */
+export const getSpaceThreadsSearchParams = (searchParams: URLSearchParams) => ({
+  needsYouOutside: readParam(searchParams, 'needsYouOutside') === '1',
+});
+
+export const getOutsideNeedsYouPath = (spaceIdOrAlias: string): string =>
+  `${getSpaceThreadsPath(spaceIdOrAlias)}?needsYouOutside=1`;

@@ -17,6 +17,7 @@ import {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import type { SyncEngine } from '../../event-store/engine/types';
 import {
+  getKnownThreadReplyCount,
   getThreadRootCandidate,
   isVisibleThreadReplyEvent,
 } from '../../event-store/threads/threadUtils';
@@ -31,14 +32,13 @@ import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import {
   getCrossRoomThreadIndexKey,
   parseCrossRoomThreadIndexKey,
-} from '../cross-room/crossRoomThreadIndex';
+} from '../cross-room/crossRoomThreadIndexKey';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import {
   getThreadListRoot,
   hasCompleteServerThreadList,
 } from '../../event-store/threads/roomThreadList';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import { persistThreadListRoot } from '../overview/threadRootPersistence';
 import type { AllThreadsLocalEvents, createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';

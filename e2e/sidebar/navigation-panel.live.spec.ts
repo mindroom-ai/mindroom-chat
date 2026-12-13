@@ -1,27 +1,33 @@
 import { devices, expect, test } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
   createPrivateRoom,
   createPrivateSpace,
-  loginToMatrix,
   sendRoomMessage,
+  setAccountData,
   setDirectAccountData,
 } from '../helpers/matrix';
 
 const { defaultBrowserType: _browserType, ...phone } = devices['iPhone 13'];
 
-test.skip(!hasPrimaryCredentials(), 'Requires a local Matrix test account.');
+const RUN = Date.now().toString(36);
 
 for (const mobile of [false, true]) {
   test.describe(mobile ? 'phone navigation panel' : 'desktop navigation panel', () => {
     test.use(mobile ? phone : { viewport: { width: 1280, height: 900 } });
 
     test('sizes navigation and handles Home, DM, and Space repeat clicks', async ({ page }) => {
-      const homeserver = getHomeserver();
-      const credentials = getPrimaryCredentials();
-      const session = await loginToMatrix(homeserver, credentials.username, credentials.password);
+      test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
+      const session = await registerDisposableUser(
+        `nav_panel_${mobile ? 'phone' : 'desktop'}_${RUN}`,
+        'navigation-panel-spec'
+      );
       const suffix = Date.now();
       const roomId = await createPrivateRoom(homeserver, session.accessToken, {
         name: `Sidebar room ${suffix}`,
@@ -45,7 +51,10 @@ for (const mobile of [false, true]) {
         name: `Sidebar space ${suffix}`,
       });
       await addRoomToSpace(homeserver, session.accessToken, spaceId, roomId);
-      await loginWithPassword(page, { homeserver, ...credentials });
+      await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.spaces', {
+        sidebar: [spaceId],
+      });
+      await loginWithPassword(page, { homeserver, ...session });
       await page.goto('/home/');
       await waitForLoggedInShell(page);
 

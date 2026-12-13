@@ -36,12 +36,14 @@ const build = ({
   threadRootIds,
   records,
   entries = new Map<string, Partial<CrossRoomThreadIndexEntry>>(),
+  resolvedTsOf,
   signals = new Map<string, Partial<ThreadSignals>>(),
   pinnedRootIds = [],
 }: {
   threadRootIds: string[];
   records: Map<string, ThreadRecord>;
   entries?: Map<string, Partial<CrossRoomThreadIndexEntry>>;
+  resolvedTsOf?: (rootId: string) => number | undefined;
   signals?: Map<string, Partial<ThreadSignals>>;
   pinnedRootIds?: string[];
 }) =>
@@ -49,6 +51,7 @@ const build = ({
     threadRootIds,
     recordMap: records,
     entryOf: (rootId) => entries.get(rootId) as CrossRoomThreadIndexEntry | undefined,
+    resolvedTsOf,
     signalsOf: (entry) => signals.get(entry.threadRootId) as ThreadSignals | undefined,
     pinnedRootIds,
     now: NOW,
@@ -56,13 +59,13 @@ const build = ({
 
 /** One thread of each kind the workflow classifier tells apart. */
 const everyKind = recordsOf(
-  record('$streaming', { isStreaming: true }),
+  record('$streaming', { isStreaming: true }, 1),
   record('$job', { hasBackgroundJob: true }),
-  record('$approval', { hasBackgroundJob: true, hasBackgroundApproval: true }),
+  record('$approval', { hasBackgroundJob: true, hasBackgroundApproval: true, lastActivityTs: 2 }),
   record('$scheduled', { scheduledTaskCount: 1, nextScheduledTs: NOW + 10 }),
   record('$snoozed', { snoozedUntilTs: NOW + 50 }),
   record('$resolved', { isResolved: true, isStreaming: true }),
-  record('$sending', { hasPendingSend: true }),
+  record('$sending', { hasPendingSend: true, lastActivityTs: 1 }),
   record('$read')
 );
 const everyKindIds = [...everyKind.keys()];
@@ -296,21 +299,27 @@ describe('buildCompactThreadSections', () => {
     ).toEqual([['later', ['$snoozed-soon', '$scheduled-soon', '$snoozed-late', '$unknown']]]);
   });
 
-  it('orders Done by when it was resolved, and ties in the list order', () => {
+  it('orders Done by resolution, then activity and root ID regardless of list order', () => {
     const records = recordsOf(
-      record('$a', { isResolved: true }),
-      record('$b', { isResolved: true }),
-      record('$c', { isResolved: true })
+      record('$a', { isResolved: true, lastActivityTs: 2 }),
+      record('$b', { isResolved: true, lastActivityTs: 2 }),
+      record('$c', { isResolved: true, lastActivityTs: 3 }),
+      record('$d', { isResolved: true, lastActivityTs: 1 })
     );
     const entries = new Map([
-      ['$a', { resolvedTs: 5 }],
-      ['$b', { resolvedTs: 9 }],
+      ['$b', { resolvedTs: 5 }],
       ['$c', { resolvedTs: 5 }],
+      ['$d', { resolvedTs: 9 }],
     ]);
+    // Only the room's tag snapshot has $a's resolution time.
+    const resolvedTsOf = (id: string) => (id === '$a' ? 5 : undefined);
+    const ids = [...records.keys()];
 
-    expect(build({ threadRootIds: ['$c', '$a', '$b'], records, entries })).toEqual([
-      ['done', ['$b', '$c', '$a']],
-    ]);
+    for (const threadRootIds of [ids.toReversed(), ids]) {
+      expect(build({ threadRootIds, records, entries, resolvedTsOf })).toEqual([
+        ['done', ['$d', '$c', '$a', '$b']],
+      ]);
+    }
   });
 
   it('leads each section with its pinned threads, in pin order', () => {

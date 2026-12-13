@@ -215,7 +215,7 @@ function RoomNavLink({
 
   return (
     <NavLink to={to} {...pointerProps} aria-describedby={describedBy}>
-      <NavItemContent>
+      <NavItemContent className={css.RoomContent}>
         <Box as="span" grow="Yes" alignItems="Center" gap="200">
           <RoomNavItemAvatar
             room={room}
@@ -235,6 +235,7 @@ function RoomNavLink({
               as="span"
               size="Inherit"
               priority={hasUnread ? '500' : '300'}
+              className={css.RoomLabel}
               truncate
               {...ownDirectionLine}
             >
@@ -353,6 +354,7 @@ export function RoomNavItem({
       ref={rowRef}
       {...engagementProps}
       {...longPress}
+      className={css.RoomRow}
       style={pressableRow}
       data-menu-open={optionsAnchor ? 'true' : undefined}
       onContextMenu={openContextMenu}

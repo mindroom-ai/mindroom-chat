@@ -5,7 +5,7 @@ import type {
   CommandPaletteThreadItem,
   CommandPaletteUserItem,
 } from './commandPaletteTypes';
-import { rankCommandPaletteThreads } from './commandPaletteItems';
+import { rankCommandPaletteThreads } from './commandPaletteThreadItems';
 import { withRecentVisits } from './commandPaletteRecentVisits';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 

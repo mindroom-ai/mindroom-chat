@@ -228,6 +228,7 @@ const mountFeature = async (
     forkTargetRoom?: Room;
     tilePlacement?: { start: number };
     replyCards?: TimelineMessageData['replyCards'];
+    attachmentSends?: TimelineMessageData['attachmentSends'];
   }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
@@ -251,6 +252,7 @@ const mountFeature = async (
     secretRequestTimeline: { hiddenEventIds: new Set<string>() },
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
     replyCards: options?.replyCards,
+    attachmentSends: options?.attachmentSends,
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
@@ -958,6 +960,42 @@ describe('timeline message feature', () => {
     expect(fold().props.collapseMode).toBe('default');
     expect(expanded()).toBe(false);
   });
+
+  it.each(['@reader:example.org', '@mindroom_helper:example.org'])(
+    'uses ordinary folding and live expansion for a grouped caption from %s',
+    async (sender) => {
+      const anchor = makeEvent('$file', {
+        sender,
+        content: { msgtype: 'm.file', body: 'notes.txt', url: 'mxc://example.org/notes' },
+      }) as unknown as MatrixEvent;
+      const caption = makeEvent('$caption', {
+        sender,
+        content: { msgtype: 'm.text', body: 'Harbor survey\n'.repeat(100) },
+      }) as unknown as MatrixEvent;
+      const { feature, renderer, update } = await mountFeature(
+        [rowFor(anchor)],
+        '$root',
+        undefined,
+        {
+          attachmentSends: {
+            byAnchor: new Map([['$file', { anchor, caption, members: [anchor, caption] }]]),
+            hiddenEventIds: new Set(['$caption']),
+          },
+        }
+      );
+      const fold = () => renderer.root.find((node) => node.props.expansionKey === '$caption');
+      if (sender.startsWith('@mindroom_')) {
+        expect(fold().props.collapseMode).toBe('always-expanded');
+        return;
+      }
+      expect(fold().props.collapseMode).toBe('default');
+      act(() => feature().markLiveExpansionCandidate('$caption'));
+      expect(fold().props.collapseMode).toBe('initially-expanded');
+      expect(feature().isLiveExpansionCandidate('$caption')).toBe(false);
+      update();
+      expect(fold().props.collapseMode).toBe('default');
+    }
+  );
 
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
     // Keep the room state construction and sender profile update in the same millisecond.

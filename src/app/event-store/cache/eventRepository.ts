@@ -46,8 +46,7 @@ import {
 import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
-import { buildThreadReplyCountMap } from '../threads/threadUtils';
-import { getKnownThreadReplyCount } from '../threads/threadRecord';
+import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
 import {
   getRoomDerivedThreadSnapshotState,
   mergeThreadBackfillEvents,

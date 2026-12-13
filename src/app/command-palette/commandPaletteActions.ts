@@ -5,6 +5,7 @@ import {
   getHomePath,
   getHomeSearchPath,
   getActivityPath,
+  getAuditPath,
 } from '../routes/pathUtils';
 import { MindroomIcon } from '../ui/branding/MindroomIcon';
 import { COMMAND_PALETTE_PAGE_ICONS } from './commandPalettePages';
@@ -17,6 +18,7 @@ export type CommandPaletteQuickActionId =
   | 'go-home'
   | 'go-direct'
   | 'go-activity'
+  | 'go-agent-actions'
   | 'create-room'
   | 'create-space'
   | 'mark-current-room-read'
@@ -111,6 +113,14 @@ export const getCommandPaletteQuickActions = (
       keywords: ['inbox', 'invites', 'notifications', 'mentions'],
       icon: Icons.Bell,
     }),
+    actionItem('go-agent-actions', t('commandPalette.actions.goAgentActions'), 95, {
+      description: t('commandPalette.actions.goAgentActionsDescription'),
+      keywords: t('commandPalette.actions.goAgentActionsKeywords')
+        .split(/[,،、，;]/u)
+        .map((keyword) => keyword.trim())
+        .filter(Boolean),
+      icon: Icons.File,
+    }),
     actionItem('create-room', t('commandPalette.actions.createRoom'), 90, {
       description: t('commandPalette.actions.createRoomDescription'),
       keywords: ['new room'],
@@ -152,7 +162,7 @@ export const getCommandPaletteQuickActions = (
 
   if (currentRoomName) {
     actions.splice(
-      6,
+      actions.findIndex((item) => item.id === 'page-theme'),
       0,
       actionItem('mark-current-room-read', t('commandPalette.actions.markCurrentRoomRead'), 70, {
         description: t('commandPalette.actions.markCurrentRoomReadDescription', {
@@ -252,4 +262,5 @@ export const commandPaletteStaticActionPaths = {
   goHome: getHomePath(),
   goDirect: getDirectPath(),
   goActivity: getActivityPath(),
+  goAgentActions: getAuditPath(),
 } as const;

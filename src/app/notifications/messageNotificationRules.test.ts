@@ -7,6 +7,7 @@ import {
   getEventThreadId,
   isNoticeOnScreen,
   isPushSuppressed,
+  messageNoticeDedupId,
   readMessageNotice,
 } from './messageNotificationRules';
 import { defined } from '../../test/utils/defined';
@@ -81,6 +82,55 @@ const setup = (
 const loud: Actions = { notify: true, tweaks: { sound: 'default', highlight: true } };
 
 describe('readMessageNotice', () => {
+  it.each([false, true])('bounds v2 desktop dedup keys (oversized: %s)', (oversized) => {
+    const { client, room } = setup({ notify: true });
+    const id = `abcd1234-1234-4abc-8abc-123456789abc${oversized ? 'x' : ''}`;
+    const root = makeEvent({
+      body: 'file.txt',
+      'io.mindroom.submission': {
+        version: 2,
+        id,
+        index: 0,
+        total: 2,
+        role: 'attachment',
+        more: true,
+      },
+    });
+    const child = makeEvent({
+      body: 'Caption',
+      'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
+      'io.mindroom.submission': {
+        version: 2,
+        id,
+        index: 1,
+        total: 2,
+        role: 'caption',
+        more: false,
+      },
+    });
+    const reply = makeEvent({
+      body: 'Reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
+    });
+    const key = (event: MatrixEvent) =>
+      messageNoticeDedupId(
+        defined(readMessageNotice(client, room, event, NOW), 'message notice'),
+        event
+      );
+    if (oversized) {
+      expect(key(root)).toBe(root.getId());
+      expect(key(child)).toBe(child.getId());
+    } else {
+      expect(key(root)).toEqual(key(child));
+    }
+    expect(key(reply)).toBe(reply.getId());
+    const highlighted = defined(
+      readMessageNotice(setup(loud).client, room, child, NOW),
+      'highlighted notice'
+    );
+    expect(messageNoticeDedupId(highlighted, child)).toBe(child.getId());
+  });
+
   it('notifies with the sound and highlight the push actions ask for', () => {
     const { client, room } = setup(loud);
     const event = makeEvent({ msgtype: 'm.text', body: 'Deploy finished' });

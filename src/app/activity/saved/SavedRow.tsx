@@ -1,15 +1,11 @@
 import { Button, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
-import { useLocation, useNavigate } from 'react-router-dom';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useJoinedRoom } from '../../matrix/hooks/useJoinedRoom';
-import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import type { SavedMessage } from '../../messages/saved/savedMessages';
 import { useIsMessageSavePending } from '../../messages/saved/useSavedMessages';
-import { ROUTE_PARAM_SEGMENT, routeSegment } from '../../navigation/useRoomRouteParams';
-import { getActivityRoomPath, withSearchParam } from '../../routes/pathUtils';
-import { useActivitySelected } from '../../routes/useActivitySelected';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { useOpenMessage, type MessageReference } from '../useOpenMessage';
 import * as css from '../ActivityList.css';
 import { savedListStrings as strings } from './strings';
 import { useSavedRow } from './useSavedRow';
@@ -20,7 +16,7 @@ function SavedPreview({
   onOpen,
 }: {
   room: Room;
-  item: SavedMessage;
+  item: MessageReference;
   onOpen: () => void;
 }) {
   const { preview, accessible } = useSavedRow(room, item);
@@ -43,6 +39,27 @@ function SavedPreview({
   );
 }
 
+export function MessageReferencePreview({
+  item,
+  onNavigate,
+}: {
+  item: MessageReference;
+  onNavigate?: () => void;
+}) {
+  const mx = useMatrixClient();
+  const room = useJoinedRoom(mx, item.room_id);
+  const open = useOpenMessage(item, onNavigate);
+  return (
+    <div className={css.Body}>
+      {room ? (
+        <SavedPreview room={room} item={item} onOpen={open} />
+      ) : (
+        <Text size="T200">{strings.unavailableRoom}</Text>
+      )}
+    </div>
+  );
+}
+
 export function SavedRow({
   item,
   readOnly,
@@ -54,42 +71,10 @@ export function SavedRow({
   onNavigate?: () => void;
   onRemove: (item: SavedMessage) => void;
 }) {
-  const mx = useMatrixClient();
-  const room = useJoinedRoom(mx, item.room_id);
   const pending = useIsMessageSavePending(item.event_id);
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const inActivity = useActivitySelected();
-  const open = () => {
-    const roomSegment = getCanonicalAliasOrRoomId(mx, item.room_id);
-    const path = getActivityRoomPath(roomSegment, item.event_id);
-    const threadId = item.thread_root_id;
-    const jump = () => {
-      void navigate(
-        withSearchParam(
-          path,
-          threadId && threadId !== item.event_id ? { threadId } : { focusEvent: '1' }
-        )
-      );
-    };
-    onNavigate?.();
-    if (!inActivity || routeSegment(pathname, ROUTE_PARAM_SEGMENT.eventId) !== item.event_id) {
-      jump();
-      return;
-    }
-    // As with a pinned message, clear the permalink so the timeline handles the jump again.
-    void navigate(getActivityRoomPath(roomSegment), { replace: true });
-    requestAnimationFrame(jump);
-  };
   return (
     <div role="listitem" className={css.Row}>
-      <div className={css.Body}>
-        {room ? (
-          <SavedPreview room={room} item={item} onOpen={open} />
-        ) : (
-          <Text size="T200">{strings.unavailableRoom}</Text>
-        )}
-      </div>
+      <MessageReferencePreview item={item} onNavigate={onNavigate} />
       <Button
         size="300"
         variant="Secondary"
