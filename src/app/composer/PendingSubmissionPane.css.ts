@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
 import { Viewport } from '../ui/InsetScrollbar.css';
 import { UploadBoardContainer } from './upload/UploadBoard.css';
 
@@ -17,7 +17,7 @@ export const RowPane = style({
     // Override the shared upload surface's maxHeight independently of CSS load order.
     '&&': { maxBlockSize: '30dvh' },
     // The floating queue's status can wrap; leave room for it and Cancel above the scrollport.
-    [`${UploadBoardContainer} > &&`]: { minBlockSize: config.size.X500 },
+    [`${UploadBoardContainer} > &&`]: { minBlockSize: toRem(48) },
   },
 });
 export const ScrollableBody = style([

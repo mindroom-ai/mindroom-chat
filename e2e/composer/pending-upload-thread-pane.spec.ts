@@ -343,6 +343,7 @@ for (const phone of [false, true]) {
     if (!rowBox || !boardBox || !jobsBox) throw new Error('Expected both panels and the jobs dock');
     expect(rowBox.y + rowBox.height).toBeLessThan(boardBox.y);
     expect(boardBox.y + boardBox.height).toBeLessThan(jobsBox.y);
+    if (phone) await shot(page, 'queued-row-with-staged-followups');
 
     await cancel.click();
     await expect(row).toHaveCount(0);
@@ -353,7 +354,10 @@ for (const phone of [false, true]) {
   });
 }
 
-test('the phone keyboard leaves Cancel reachable on a tall queued row', async ({ page, context }) => {
+test('the phone keyboard leaves Cancel reachable on a tall queued row', async ({
+  page,
+  context,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await standInVisualViewport(context);
   const { composer, editor } = await openFixture(page, 'phone_keyboard', {
