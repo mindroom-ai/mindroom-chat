@@ -1,5 +1,5 @@
 import { FocusTrap } from 'focus-trap-react';
-import { Scroll, Spinner, config, toRem } from 'folds';
+import { PopOutContainerProvider, Scroll, Spinner, config, toRem } from 'folds';
 import { PopOut } from '../ui/directional';
 import { Room } from 'matrix-js-sdk';
 import { IconCheck, IconRotateClockwise, IconSearch } from '@tabler/icons-react';
@@ -17,12 +17,17 @@ import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { formatRelativeTime } from '../lib/time';
+import { stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { getUsagePath } from '../routes/pathUtils';
 import { mobileOrTablet } from '../lib/user-agent';
 import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
 import { glassExpanded } from '../ui/styles/Glass.css';
 import { IconTooltip } from '../ui/IconTooltip';
+import { KitButton } from '../ui/kit/Button';
+import { Select } from '../ui/kit/Select';
+import { TextField } from '../ui/kit/TextField';
+import { useNestedMenuHost } from '../ui/useNestedMenuHost';
 import { EffortGlyph, effortBars } from './EffortGlyph';
 import { ModelEffortColumn, ModelEffortEntry } from './ModelEffortColumn';
 import type { ModelCatalogEntry, ModelInheritedEntry, ReasoningLevel } from './modelProtocol';
@@ -442,14 +447,15 @@ function ModelPickerPanel({
           <div>{state.error}</div>
           {!roomSetting && <div>{t('mindroomUi.models.modelPicker.commandFallback')}</div>}
           <div className={css.ErrorActions}>
-            <button
-              type="button"
-              className={css.TextButton}
+            <KitButton
+              size="sm"
+              tone="critical"
+              fill="Soft"
               aria-label={t('mindroomUi.models.modelPicker.retry')}
               onClick={state.refresh}
             >
               {t('mindroomUi.models.modelPicker.retry')}
-            </button>
+            </KitButton>
           </div>
         </div>
       )}
@@ -461,48 +467,40 @@ function ModelPickerPanel({
       {(controls || state.error) && (
         <div className={css.Controls}>
           {filterShown && (
-            <div className={css.SearchRow}>
-              <IconSearch size={14} aria-hidden="true" className={css.SearchIcon} />
-              <input
-                ref={inputRef}
-                className={css.SearchInput}
-                role="searchbox"
-                aria-label={t('mindroomUi.models.modelPicker.search')}
-                placeholder={t('mindroomUi.models.modelPicker.search')}
-                aria-controls={listId}
-                aria-activedescendant={activeId}
-                autoComplete="off"
-                spellCheck={false}
-                value={query}
-                onChange={handleQuery}
-                onKeyDown={handleKeyDown}
-              />
-            </div>
+            <TextField
+              ref={inputRef}
+              before={<IconSearch size={14} stroke={2} aria-hidden />}
+              role="searchbox"
+              aria-label={t('mindroomUi.models.modelPicker.search')}
+              placeholder={t('mindroomUi.models.modelPicker.search')}
+              aria-controls={listId}
+              aria-activedescendant={activeId}
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={handleQuery}
+              onKeyDown={handleKeyDown}
+            />
           )}
 
           {state.runtimes.length > 1 && (
             <div className={css.RuntimeRow}>
               <span className={css.RuntimeLabel}>{t('mindroomUi.models.modelPicker.runtime')}</span>
-              <select
-                className={css.RuntimeSelect}
-                aria-label={t('mindroomUi.models.modelPicker.runtime')}
-                value={state.runtime?.id ?? ''}
-                onChange={(event) => state.chooseRuntime(event.currentTarget.value)}
-              >
-                {!state.runtime && (
-                  <option value="" disabled>
-                    {t('mindroomUi.models.modelPicker.chooseRuntime')}
-                  </option>
-                )}
-                {state.runtimes.map((runtime) => (
-                  <option key={runtime.id} value={runtime.id}>
-                    {t('mindroomUi.models.modelPicker.runtimeLabel', {
-                      userId: runtime.userId,
-                      deviceId: runtime.deviceId,
-                    })}
-                  </option>
-                ))}
-              </select>
+              <Select
+                ariaLabel={t('mindroomUi.models.modelPicker.runtime')}
+                variant="field"
+                size="sm"
+                value={state.runtime?.id}
+                placeholder={t('mindroomUi.models.modelPicker.chooseRuntime')}
+                onChange={state.chooseRuntime}
+                options={state.runtimes.map((runtime) => ({
+                  value: runtime.id,
+                  label: t('mindroomUi.models.modelPicker.runtimeLabel', {
+                    userId: runtime.userId,
+                    deviceId: runtime.deviceId,
+                  }),
+                }))}
+              />
             </div>
           )}
 
@@ -661,17 +659,22 @@ function ModelPickerPanel({
 }
 
 export function TrappedModelPickerPanel(props: ModelPickerPanelProps) {
+  const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost();
   return (
     <FocusTrap
       focusTrapOptions={{
         initialFocus: false,
-        clickOutsideDeactivates: true,
+        clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current,
+        escapeDeactivates: (event) => !hasMenu() && stopPropagation(event),
         onDeactivate: props.requestClose,
         returnFocusOnDeactivate: true,
       }}
     >
       <div>
-        <ModelPickerPanel {...props} />
+        <PopOutContainerProvider value={menus ?? undefined}>
+          <ModelPickerPanel {...props} />
+          <div ref={mountMenus} />
+        </PopOutContainerProvider>
       </div>
     </FocusTrap>
   );
