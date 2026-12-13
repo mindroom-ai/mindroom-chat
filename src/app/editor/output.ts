@@ -297,8 +297,12 @@ export const toPlainText = (node: Descendant | Descendant[]): string => {
 const protectCodeCommandBody = (document: Descendant[]): Descendant[] => {
   for (const [index, block] of document.entries()) {
     if (!('type' in block) || block.type !== BlockType.Paragraph) break;
+    // Links are transparent in the plain body, including any code-marked text in their labels.
+    const children = block.children.flatMap((child) =>
+      !Text.isText(child) && child.type === BlockType.Link ? child.children : [child]
+    );
     let inName = false;
-    for (const [i, child] of block.children.entries()) {
+    for (const [i, child] of children.entries()) {
       if (!Text.isText(child)) {
         if (!inName && child.type === BlockType.Mention) continue;
         return document;
@@ -307,7 +311,6 @@ const protectCodeCommandBody = (document: Descendant[]): Descendant[] => {
       if (!candidate) continue;
       if (!inName && !/^[!/]/.test(candidate)) return document;
       if (child.code && /^\S/.test(candidate)) {
-        const children = [...block.children];
         children[i] = { text: inlineCode(child.text) };
         const result = [...document];
         result[index] = { ...block, children };

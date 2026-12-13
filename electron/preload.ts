@@ -76,15 +76,10 @@ if (process.argv.includes('--mindroom-smart-paste=1')) {
     (event) => {
       if (!event.isTrusted) return;
       trustedPaste = event;
-      const clear = () => {
+      // Keep the event through capture and bubble; getPasteSource checks its dispatch phase.
+      setTimeout(() => {
         if (trustedPaste === event) trustedPaste = undefined;
-      };
-      queueMicrotask(() => {
-        // Blink can run microtasks between native event listeners. Keep the dispatch available
-        // to bubble listeners, but never allow IPC once the event has left dispatch.
-        if (event.eventPhase === Event.NONE) clear();
-        else setTimeout(clear, 0);
-      });
+      }, 0);
     },
     true
   );

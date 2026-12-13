@@ -186,8 +186,8 @@ const rendererFor = (linkSchemes?: readonly string[]) => {
   return renderer;
 };
 
-/** Source lines of CommonMark fences, including unclosed fences and those in lists and quotes. */
-export const composerFenceRanges = (source: string) => rendererFor().fenceRanges(source);
+/** Source lines of indented and fenced code blocks, including unclosed fences. */
+export const composerCodeBlockRanges = (source: string) => rendererFor().codeBlockRanges(source);
 
 export type MarkdownAtoms = {
   prefix: string;

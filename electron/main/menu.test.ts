@@ -449,10 +449,15 @@ it('keeps the macOS Edit menu shortcuts and routes Paste and Match Style', () =>
     )
   );
   expect(edit.find(({ role }) => role === 'paste')).toEqual({ role: 'paste' });
-  const match = edit.find(({ label }) => label === 'Paste and Match Style');
-  expect(match?.accelerator).toBe('Cmd+Option+Shift+V');
+  const match = edit.find(({ accelerator }) => accelerator === 'Cmd+Option+Shift+V');
+  expect(match?.label).toBe('Paste and Match Style');
+  expect(match?.visible).not.toBe(false);
   invokeClick(match);
   expect(onPasteAndMatchStyle).toHaveBeenCalledOnce();
+  const alias = edit.find(({ accelerator }) => accelerator === 'Cmd+Shift+V');
+  expect(alias).toMatchObject({ visible: false, acceleratorWorksWhenHidden: true });
+  invokeClick(alias);
+  expect(onPasteAndMatchStyle).toHaveBeenCalledTimes(2);
 });
 
 it('routes macOS Paste and Match Style in the context menu', () => {

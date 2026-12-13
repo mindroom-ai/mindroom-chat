@@ -245,12 +245,11 @@ export const createMarkdownRenderer = ({
       return env._hasDuplicateFootnoteDefs ? withoutFootnotes.render(normalized) : html;
     },
     renderInline: (text: string): string => renderer.renderInline(text),
-    fenceRanges: (source: string) =>
+    codeBlockRanges: (source: string) =>
       renderer.parse(source, {}).flatMap((token) => {
+        if (token.type !== 'fence' && token.type !== 'code_block') return [];
         const [start, end] = token.map ?? [];
-        return token.type === 'fence' && start !== undefined && end !== undefined
-          ? [[start, end] as const]
-          : [];
+        return start !== undefined && end !== undefined ? [[start, end] as const] : [];
       }),
   };
 };

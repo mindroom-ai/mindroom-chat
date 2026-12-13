@@ -113,6 +113,24 @@ export const buildMenuTemplate = (
     click: () => handlers?.onShellEvent?.(event),
   });
 
+  const pasteAndMatchStyle = {
+    label: 'Paste and Match Style',
+    click: () => handlers?.onPasteAndMatchStyle?.(),
+  };
+  const matchStyleItems: Electron.MenuItemConstructorOptions[] =
+    platform === 'darwin'
+      ? [
+          { ...pasteAndMatchStyle, accelerator: 'Cmd+Option+Shift+V' },
+          {
+            // A menu accelerator lets the renderer handle keydown and retarget first.
+            ...pasteAndMatchStyle,
+            accelerator: 'Cmd+Shift+V',
+            visible: false,
+            acceleratorWorksWhenHidden: true,
+          },
+        ]
+      : [{ role: 'pasteAndMatchStyle' }];
+
   const editMenu: Electron.MenuItemConstructorOptions = {
     label: 'Edit',
     submenu: [
@@ -122,13 +140,7 @@ export const buildMenuTemplate = (
       { role: 'cut' },
       { role: 'copy' },
       { role: 'paste' },
-      platform === 'darwin'
-        ? {
-            label: 'Paste and Match Style',
-            accelerator: 'Cmd+Option+Shift+V',
-            click: () => handlers?.onPasteAndMatchStyle?.(),
-          }
-        : { role: 'pasteAndMatchStyle' },
+      ...matchStyleItems,
       { role: 'delete' },
       { role: 'selectAll' },
       { type: 'separator' },

@@ -11,10 +11,9 @@ import {
 } from 'slate';
 import { HistoryEditor } from 'slate-history';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
-import { composerFenceRanges } from '../rich-text/markdown/composerMarkdown';
+import { composerCodeBlockRanges } from '../rich-text/markdown/composerMarkdown';
 import { sealUndoBatch } from './history';
-import { codeFence, inlineCode } from './input';
-import type { CodeBlockElement } from './slate';
+import { codeBlockInput, inlineCode } from './input';
 import { BlockType } from './types';
 import { createParagraphElement, rangeTouchesCode } from './utils';
 
@@ -71,7 +70,7 @@ const readVSCodeLanguage = (clipboard: Pick<DataTransfer, 'getData'>): string | 
   try {
     const metadata = JSON.parse(data) as { mode?: unknown } | null;
     const mode = metadata?.mode;
-    if (typeof mode !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(mode)) return undefined;
+    if (typeof mode !== 'string') return undefined;
     const language = vscodeAliases.get(mode) ?? mode;
     return vscodeModes.has(language) ? language : undefined;
   } catch {
@@ -87,17 +86,17 @@ const hasEscapingBackslash = (source: string, at: number): boolean => {
 
 const touchesMarkdownCode = (source: string, from: number, to: number, block: boolean): boolean => {
   // Terminate the last composer line so an empty paragraph counts inside an open fence.
-  const fences = block && /```|~~~/.test(source) ? composerFenceRanges(`${source}\n`) : [];
+  const codeBlocks = block ? composerCodeBlockRanges(`${source}\n`) : [];
   const touches = (start: number, end: number) => from <= end && to >= start;
   let offset = 0;
   let ticks = 0;
-  let fenceIndex = 0;
+  let blockIndex = 0;
   for (const [index, line] of source.split('\n').entries()) {
     const end = offset + line.length;
-    const fence = fences[fenceIndex];
-    if (fence && index >= fence[0]) {
+    const codeBlock = codeBlocks[blockIndex];
+    if (codeBlock && index >= codeBlock[0]) {
       if (touches(offset, end)) return true;
-      if (index + 1 === fence[1]) fenceIndex += 1;
+      if (index + 1 === codeBlock[1]) blockIndex += 1;
       ticks = 0;
     } else if (line.trim() === '') {
       ticks = 0;
@@ -211,6 +210,17 @@ const insertCodeBlocks = (editor: Editor, selection: Range, blocks: Descendant[]
   Transforms.select(editor, Editor.start(editor, trailing));
 };
 
+const startsWithPlainCommandPrefix = (editor: Editor): boolean => {
+  // Acting commands can read text inside rich containers. Keep the flattened check,
+  // but a leading slash or bang inside code is not an active prefix.
+  for (const [leaf, path] of Node.texts(editor)) {
+    const first = leaf.text.trimStart()[0];
+    if (first === undefined) continue;
+    return /^[!/]/.test(first) && !rangeTouchesCode(editor, Editor.range(editor, path));
+  }
+  return false;
+};
+
 export const insertSmartPaste = (
   editor: Editor,
   rawText: string,
@@ -229,7 +239,7 @@ export const insertSmartPaste = (
   // A code wrapper can introduce a separator or alter arguments after a leading command-like
   // token. Leave these pastes alone unless the entire draft (including the prefix) is replaced.
   if (
-    /^[!/]/.test(Node.string(editor).trimStart()) &&
+    startsWithPlainCommandPrefix(editor) &&
     !(
       Editor.isStart(editor, Range.start(selection), []) &&
       Editor.isEnd(editor, Range.end(selection), [])
@@ -237,8 +247,7 @@ export const insertSmartPaste = (
   )
     return undefined;
   const text = rawText.replace(/\r\n?/g, '\n');
-  const lines = text.split('\n');
-  const multiline = lines.length > 1;
+  const multiline = text.includes('\n');
   if (markdown && markdownSelectionBypassesPaste(editor, selection, !multiline)) return undefined;
   const language = multiline && source === 'vscode' ? readVSCodeLanguage(clipboard) : undefined;
   const inline = multiline
@@ -246,20 +255,9 @@ export const insertSmartPaste = (
     : markdown
       ? { text: inlineCode(text) }
       : { text, code: true };
-  let payload: Descendant[];
-  if (inline) {
-    payload = [{ type: BlockType.Paragraph, children: [inline] }];
-  } else if (markdown) {
-    const fence = codeFence(text, undefined, language ?? '');
-    payload = [`${fence}${language ?? ''}`, ...lines, fence].map(createParagraphElement);
-  } else {
-    const block: CodeBlockElement = {
-      type: BlockType.CodeBlock,
-      ...(language && { language }),
-      children: lines.map((line) => ({ type: BlockType.CodeLine, children: [{ text: line }] })),
-    };
-    payload = [block];
-  }
+  const payload: Descendant[] = inline
+    ? [{ type: BlockType.Paragraph, children: [inline] }]
+    : codeBlockInput(text, markdown, language);
   if (exceedsBudget?.(payload)) return 'attachment';
   HistoryEditor.withNewBatch(editor, () => {
     if (inline) {

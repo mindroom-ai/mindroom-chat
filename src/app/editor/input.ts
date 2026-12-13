@@ -12,14 +12,18 @@ import {
 } from './editorExtensions';
 import { BlockType, HeadingLevel, VOID_BLOCK_TYPES } from './types';
 import type {
-  CodeLineElement,
   FormattedText,
   InlineContent,
   ListItemElement,
   ParagraphElement,
   QuoteLineElement,
 } from './slate';
-import { createEmoticonElement, createLinkElement, createMentionElement } from './utils';
+import {
+  createEmoticonElement,
+  createLinkElement,
+  createMentionElement,
+  createParagraphElement,
+} from './utils';
 
 type Marks = Omit<FormattedText, 'text'>;
 
@@ -156,6 +160,26 @@ export const codeFence = (text: string, marker: string | undefined, language: st
     length = Math.max(length, run.length + 1);
   }
   return (tilde ? '~' : '`').repeat(length);
+};
+
+export const codeBlockInput = (
+  text: string,
+  markdown: boolean,
+  language = '',
+  marker?: string
+): Descendant[] => {
+  const lines = text.split('\n');
+  if (markdown) {
+    const fence = codeFence(text, marker, language);
+    return [`${fence}${language}`, ...lines, fence].map(createParagraphElement);
+  }
+  return [
+    {
+      type: BlockType.CodeBlock,
+      ...(language && { language }),
+      children: lines.map((line) => ({ type: BlockType.CodeLine, children: [{ text: line }] })),
+    },
+  ];
 };
 
 function parseInline(
@@ -530,25 +554,7 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
       const language = className.match(/(?:^|\s)language-(\S+)/)?.[1] ?? '';
       // Matrix code HTML includes the structural newline before the closing fence.
       const text = getText(node).replace(/\n$/, '');
-      const lines = text.split('\n');
-      if (markdown) {
-        const fence = codeFence(text, md, language);
-        return [
-          paragraph([{ text: `${fence}${language}` }]),
-          ...lines.map((line) => paragraph([{ text: line }])),
-          paragraph([{ text: fence }]),
-        ];
-      }
-      return [
-        {
-          type: BlockType.CodeBlock,
-          ...(language ? { language } : {}),
-          children: lines.map<CodeLineElement>((line) => ({
-            type: BlockType.CodeLine,
-            children: [{ text: line }],
-          })),
-        },
-      ];
+      return codeBlockInput(text, markdown, language, md);
     }
     case 'blockquote': {
       const lines = dropTrailingEmptyLine(parseBlocks(node.children, markdown));

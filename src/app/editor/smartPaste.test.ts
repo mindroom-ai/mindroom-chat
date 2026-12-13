@@ -67,6 +67,21 @@ describe('smart paste', () => {
     expect(editor.children).toEqual([paragraph('run this now')]);
   });
 
+  it.each([
+    ['an inline comment', htmlToEditorInput('<code>// comment</code>', false)[0]!],
+    ['a code block', htmlToEditorInput('<pre><code>/usr/bin/example</code></pre>', false)[0]!],
+    ['a code-marked bang', htmlToEditorInput('<code>!example</code>', false)[0]!],
+  ] as const)('still smart-pastes after leading rich code (%s)', (_label, leading) => {
+    const editor = editorWith([leading, paragraph('then ')]);
+    expect(insertSmartPaste(editor, 'echo hi', 'code', clipboard(), false)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children)).toContain('then <code>echo hi</code>');
+  });
+
+  it('keeps ordinary paste for a typed command in a rich list', () => {
+    const editor = editorWith([list('/kick ')]);
+    expect(insertSmartPaste(editor, 'text', 'code', clipboard(), false)).toBeUndefined();
+  });
+
   it.each([true, false])(
     'keeps the caret after redoing multiline paste into an empty composer (markdown: %s)',
     (markdown) => {

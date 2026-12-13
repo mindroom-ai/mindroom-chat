@@ -42,7 +42,6 @@ napi_value Throw(napi_env env, const char* msg, bool type_error = false) {
 NSString* activeBundleId = nil;
 NSInteger baselineChangeCount = 0;
 NSString* attributedBundleId = nil;
-NSInteger attributedChangeCount = 0;
 id activateObserver = nil;
 id deactivateObserver = nil;
 
@@ -51,10 +50,9 @@ NSString* OtherBundleId(NSRunningApplication* application) {
   return [bundleId isEqualToString:NSBundle.mainBundle.bundleIdentifier] ? nil : bundleId;
 }
 
-void SettleClipboardSource(NSInteger count) {
+void SettleClipboardSource(NSInteger count, NSString* bundleId) {
   if (count == baselineChangeCount) return;
-  attributedBundleId = activeBundleId;
-  attributedChangeCount = count;
+  attributedBundleId = bundleId;
   baselineChangeCount = count;
 }
 
@@ -80,16 +78,14 @@ napi_value StartClipboardSource(napi_env env, napi_callback_info) {
                     object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
       NSString* bundleId = OtherBundleId(note.userInfo[NSWorkspaceApplicationKey]);
       if (activeBundleId != bundleId && ![activeBundleId isEqualToString:bundleId]) return;
-      SettleClipboardSource(NSPasteboard.generalPasteboard.changeCount);
+      SettleClipboardSource(NSPasteboard.generalPasteboard.changeCount, activeBundleId);
       activeBundleId = nil;
     }];
     activateObserver = [workspace.notificationCenter
         addObserverForName:NSWorkspaceDidActivateApplicationNotification
                     object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
-      NSInteger count = NSPasteboard.generalPasteboard.changeCount;
       // Changes between foreground apps cannot be attributed to either one.
-      if (count != baselineChangeCount) attributedBundleId = nil;
-      baselineChangeCount = count;
+      SettleClipboardSource(NSPasteboard.generalPasteboard.changeCount, nil);
       activeBundleId = OtherBundleId(note.userInfo[NSWorkspaceApplicationKey]);
     }];
   }
@@ -106,8 +102,8 @@ napi_value GetClipboardSource(napi_env env, napi_callback_info) {
   if (activateObserver) {
     NSInteger count = NSPasteboard.generalPasteboard.changeCount;
     // Paste can arrive before the previous app's deactivation notification.
-    if (activeBundleId) SettleClipboardSource(count);
-    if (attributedBundleId && count == attributedChangeCount) {
+    if (activeBundleId) SettleClipboardSource(count, activeBundleId);
+    if (attributedBundleId && count == baselineChangeCount) {
       napi_create_string_utf8(env, attributedBundleId.UTF8String, NAPI_AUTO_LENGTH, &result);
       return result;
     }

@@ -5,7 +5,7 @@ import { createEditor, Editor, Transforms } from 'slate';
 import { withHistory } from 'slate-history';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
-import { resetEditor } from '../editor/utils';
+import { createLinkElement, resetEditor, withInlineElements } from '../editor/utils';
 import { toPlainText } from '../editor/output';
 import {
   estimateTextMessageContentBytes,
@@ -32,6 +32,7 @@ import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { createRoomInputPasteMarkerElement } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import { composeTextMessage } from './composeTextMessage';
 import type { SlashCommand } from './commands/useCommands';
 import { readActingCommand } from './slashCommandQuery';
 
@@ -294,6 +295,46 @@ describe('smart paste routing', () => {
     act(() => feature.onPaste(event as never));
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(toPlainText(editor.children)).toBe('`/kick @user:example.org`');
+  });
+
+  it('sends a Terminal paste inside indented Markdown code literally', () => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness();
+    Transforms.select(editor, Editor.start(editor, []));
+    Editor.insertText(editor, '    echo ');
+    const event = paste('hi');
+    act(() => {
+      feature.onPaste(event as never);
+      if (!event.preventDefault.mock.calls.length) Editor.insertText(editor, 'hi');
+    });
+    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+      body: '    echo hi',
+      formatted_body: '<pre><code>echo hi\n</code></pre>',
+    });
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('does not send smart-pasted code in a rich link as a bare command', () => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness(undefined, { isMarkdown: false });
+    withInlineElements(editor);
+    Transforms.insertNodes(editor, createLinkElement('https://example.org', ' linked text'), {
+      at: Editor.start(editor, []),
+    });
+    Transforms.select(editor, Editor.start(editor, [0, 1]));
+    const event = paste('/compact');
+    act(() => feature.onPaste(event as never));
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(composeTextMessage(editor, false, undefined)).toMatchObject({
+      body: '`/compact` linked text',
+      formatted_body: '<a href="https://example.org"><code>/compact</code> linked text</a>',
+    });
   });
 
   it.each([
