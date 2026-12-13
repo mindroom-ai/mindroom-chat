@@ -303,7 +303,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         roomId: '!room:example.org',
         scrollElement,
         scrollToBottomRef: pins,
-        widthReflowRef,
         registerLiveEndPin: controller.registerLiveEndPin,
         pendingListShrinkPx: heldLayout.pendingListShrinkPx,
         committedView: '!room:example.org|classic',
