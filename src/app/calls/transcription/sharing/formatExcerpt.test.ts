@@ -79,10 +79,13 @@ describe('excerpt formatting', () => {
     expect(result.body).toBe(`### ${title}\n\n${duration}\n\n**Reader:** ${text}`);
 
     const options = getReactCustomHtmlParser(mx, room.roomId, { linkifyOpts: LINKIFY_OPTS });
-    const rendered = renderToStaticMarkup(parseHtml(result.formatted_body, options));
-    expect(rendered).toContain(`<h3>${title}</h3>`);
-    expect(rendered).toContain(`<p>${duration}</p>`);
-    expect(rendered).toContain('Spoken &lt;U+2068&gt;aside&lt;U+2069&gt;');
+    const markup = renderToStaticMarkup(parseHtml(result.formatted_body, options));
+    const rendered = new DOMParser().parseFromString(markup, 'text/html');
+    expect(rendered.querySelector('h3')?.textContent).toBe(title);
+    expect(Array.from(rendered.querySelectorAll('p'), ({ textContent }) => textContent)).toEqual([
+      duration,
+      'Reader: Spoken <U+2068>aside<U+2069>',
+    ]);
   });
 
   it('scrubs source metadata, standalone identifiers and permalinks from all editable and spoken content', () => {
