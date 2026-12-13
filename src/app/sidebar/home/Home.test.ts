@@ -1384,6 +1384,37 @@ describe('Home', () => {
 
     act(() => renderer.unmount());
   });
+
+  it('keeps Outside spaces options closed when an unspaced room returns', () => {
+    const roomId = '!room:example.org';
+    const spaceId = '!work:example.org';
+    const { renderer, store } = renderHome([roomId, spaceId]);
+    const buttons = () =>
+      renderer.root.findAll(
+        (node) => node.type === 'button' && node.props['aria-label'] === outsideOptions['aria-label']
+      );
+    const menuProps = { role: 'menu', ...outsideOptions };
+    const updateSpaceChildren = (children: string[]) =>
+      act(() =>
+        store.set(roomToParentsAtom, { type: 'PUT', parent: spaceId, children, chatRoom: false })
+      );
+
+    act(() => {
+      buttons()[0]!.props.onClick(fakeAnchorEvent);
+    });
+    expect(renderer.root.findByProps(menuProps)).toBeDefined();
+
+    updateSpaceChildren([roomId]);
+    expect(buttons()).toHaveLength(0);
+    expect(renderer.root.findAllByProps(menuProps)).toHaveLength(0);
+
+    updateSpaceChildren([]);
+    expect(renderer.root.findAllByProps(menuProps)).toHaveLength(0);
+    expect(buttons()[0]!.props['aria-expanded']).toBe(false);
+
+    act(() => renderer.unmount());
+  });
+
   it('keeps one creation action per header when Outside spaces and Spaces are folded', () => {
     const { renderer, store } = renderHome(['!room:example.org', '!work:example.org']);
     const header = (name: string) =>

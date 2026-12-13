@@ -1,4 +1,4 @@
-import { type MouseEventHandler, useCallback, useState } from 'react';
+import { type MouseEventHandler, useCallback, useEffect, useState } from 'react';
 import classNames from 'classnames';
 import type { RectCords } from 'folds';
 import type { Room } from 'matrix-js-sdk';
@@ -61,6 +61,9 @@ export function HomeUnspacedRoomsSection({
   const sectionLabel = t('featureUi.homeNav.outsideSpaces');
   const optionsLabel = t('featureUi.spaceNav.subspaceOptions', { name: sectionLabel });
   const hasRooms = shownRoomIds.length > 0;
+  useEffect(() => {
+    if (!hasRooms) setSortMenu(undefined);
+  }, [hasRooms]);
   const { className: sectionDropClassName, ...sectionDropProps } =
     useRoomSectionDrop(HOME_ROOM_LIST);
   const notificationPreferences = useRoomsNotificationPreferencesContext();

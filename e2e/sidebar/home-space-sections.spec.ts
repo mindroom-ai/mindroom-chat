@@ -259,7 +259,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
 
-  await expect(showTimesToggle).toHaveCount(0);
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show activity times' })).toHaveCount(0);
   const sortRooms = page.getByRole('menuitem', { name: /^Sort rooms/ });
   await sortRooms.click();
   await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
