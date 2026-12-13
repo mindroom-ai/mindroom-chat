@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { useLayoutEffect } from 'react';
 import {
+  ClientEvent,
   createClient,
   Direction,
   EventTimeline,
@@ -8,10 +9,12 @@ import {
   EventStatus,
   type IEvent,
   MatrixEvent,
+  PendingEventOrdering,
   Room,
   RoomEvent,
 } from 'matrix-js-sdk';
-import { ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
+import { FeatureSupport, Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
+import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useThreadSession } from './useThreadSession';
@@ -1486,6 +1489,140 @@ describe('thread session first paint', () => {
       expect(cacheView.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
     } finally {
       cacheView.unmount();
+    }
+  });
+
+  it('keeps Load Older visible when a partial chronological SDK thread with keepThreadReplyCounts has 11 confirmed replies, a lagging root bundle of 10, a stale cache of 10, and a failed NOT_SENT local echo', async () => {
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: '@user:example.org',
+      timelineSupport: true,
+    });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const stopKeep = keepThreadReplyCounts(mx);
+    try {
+      const room = new Room('!room:example.org', mx, '@user:example.org', {
+        pendingEventOrdering: PendingEventOrdering.Chronological,
+      });
+      mx.store.storeRoom(room);
+      mx.emit(ClientEvent.Room, room);
+
+      const makeReplyEvent = (id: string, ts: number) =>
+        new MatrixEvent({
+          event_id: id,
+          room_id: room.roomId,
+          sender: '@user:example.org',
+          origin_server_ts: ts,
+          type: 'm.room.message',
+          content: {
+            body: id,
+            msgtype: 'm.text',
+            'm.relates_to': { rel_type: 'm.thread', event_id: '$a' },
+          },
+        });
+
+      const cachedReplies = Array.from({ length: 10 }, (_, idx) =>
+        makeReplyEvent(`$r${idx + 1}`, 100 + idx + 1)
+      );
+      const r10 = makeReplyEvent('$r10', 110);
+      const r11 = makeReplyEvent('$r11', 111);
+      const root = new MatrixEvent({
+        event_id: '$a',
+        room_id: room.roomId,
+        sender: '@user:example.org',
+        origin_server_ts: 1,
+        type: 'm.room.message',
+        content: { body: 'Root', msgtype: 'm.text' },
+        unsigned: {
+          'm.relations': {
+            'm.thread': {
+              count: 10,
+              current_user_participated: true,
+              latest_event: r10.event,
+            },
+          },
+        },
+      });
+
+      const thread = room.createThread('$a', root, [r10, r11], false);
+      // Keep initialize() pending so no SDK backward cursor is available yet and cache proof is checked.
+      const initGate = deferred<void>();
+      vi.spyOn(thread, 'initialize').mockImplementation(() => initGate.promise);
+      vi.spyOn(room, 'findEventById').mockImplementation((id) => (id === '$a' ? root : undefined));
+      vi.spyOn(mx, 'paginateEventTimeline').mockResolvedValue(false);
+      vi.spyOn(mx, 'getEventTimeline').mockResolvedValue(thread.liveTimeline);
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+
+      // Failed chronological local echo settles replyCount=11, pendingReplyCount=1, thread.length=12.
+      const failedEcho = makeReplyEvent('~local:failed', 120);
+      failedEcho.setTxnId('txn-failed');
+      failedEcho.setStatus(EventStatus.NOT_SENT);
+      failedEcho.setThreadId('$a');
+      thread.addEvent(failedEcho, false);
+      expect(thread.length).toBe(12);
+
+      // Stale cache claims history is complete at 10 replies (matching the lagging root bundle).
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce({
+        events: [root, ...cachedReplies],
+        cachedPage: {
+          events: cachedReplies.map((event) => event.event),
+          rootEvent: root.event,
+          hasMoreBefore: false,
+          beforeToken: null,
+          tailLoaded: true,
+          snapshotComplete: true,
+          relationSnapshotComplete: true,
+          expectedReplyCount: 10,
+        },
+      } as unknown as ThreadCachedSnapshot);
+
+      const rendered = new Map<string, MatrixEvent>();
+      const runtime: ThreadOpenRuntime = {
+        mx,
+        room,
+        sessionId: 'session',
+        beginCacheWrite: () => vi.fn(),
+        reconcile: vi.fn(async () => ({
+          repaired: false,
+          fetchedCount: 0,
+          iterations: 1,
+          aborted: false,
+        })),
+        seed: { waitForExistingOrQueued: () => undefined },
+        render: {
+          reset: vi.fn(() => rendered.clear()),
+          append: vi.fn((_id, events: MatrixEvent[]) =>
+            events.forEach((event) => rendered.set(event.getId()!, event))
+          ),
+          getEvents: vi.fn(() => [...rendered.values()]),
+        },
+        viewport: { resetForOpen: vi.fn(), resetAfterLeave: vi.fn(), requestLatestPin: vi.fn() },
+      };
+
+      const view = renderOpen(runtime);
+      try {
+        await act(async () => undefined);
+        expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+        expect(view.session.snapshot.history.confirmedSdkReplyCount).toBe(11);
+        expect(
+          showThreadLoadOlderMessages({
+            token: null,
+            history: view.session.snapshot.history,
+            thread,
+            liveRoot: root,
+            loadedReplyCount: 10,
+            targetedOpen: false,
+          })
+        ).toBe(true);
+      } finally {
+        initGate.resolve();
+        view.unmount();
+      }
+    } finally {
+      stopKeep();
+      Thread.hasServerSideSupport = prevSupport;
     }
   });
 });

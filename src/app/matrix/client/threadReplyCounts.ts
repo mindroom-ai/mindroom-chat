@@ -20,7 +20,11 @@ import { watchRoomThreads } from '../watchRoomThreads';
 type ThreadSummary = IThreadBundledRelationship;
 
 /** The SDK thread's own reply counter; `Thread.length` adds the replies still being sent. */
-type ThreadReplyCounter = { replyCount: number; pendingReplyCount: number };
+type ThreadReplyCounter = {
+  replyCount: number;
+  pendingReplyCount: number;
+  summaryLatest?: { id: string; ts: number };
+};
 
 const readSummary = (event: MatrixEvent | null | undefined): ThreadSummary | undefined => {
   const summary = event?.getServerAggregatedRelation<ThreadSummary>(THREAD_RELATION_TYPE.name);
@@ -43,6 +47,16 @@ const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): 
   return sent.filter((event) => event.getTs() > summary.latest_event.origin_server_ts).length;
 };
 
+const impliedReplyCount = (thread: Thread, summary: ThreadSummary): number =>
+  summary.count + countRepliesAfterSummary(confirmedReplies(thread), summary);
+
+/** Mirrors `Thread.isCountedBySummary` in matrix-js-sdk. */
+const isCountedByThreadSummary = (
+  summaryLatest: ThreadReplyCounter['summaryLatest'],
+  event: MatrixEvent
+): boolean =>
+  !!summaryLatest && (event.getId() === summaryLatest.id || event.getTs() < summaryLatest.ts);
+
 /** The SDK folds pending (including detached) echoes into length, not its confirmed counter. */
 export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
   (thread as unknown as ThreadReplyCounter | undefined | null)?.pendingReplyCount ?? 0;
@@ -54,14 +68,24 @@ export type ConfirmedSdkThreadReplyCountSnapshot = {
 
 /**
  * Confirmed server reply count reported by an SDK Thread, excluding pending/unsent/failed
- * local echoes from both `pendingReplyCount` (Detached / SDK counter) and `thread.events`
- * (Chronological timelines and test mocks that place `status != null` echoes in `thread.events`).
+ * local echoes.
+ *
+ * In `matrix-js-sdk`, `Thread.length` is `replyCount + pendingReplyCount`:
+ * - Detached pending replies live in `room.getPendingEvents()`, so `replyCount` excludes them.
+ * - Chronological pending replies added to `thread.events` are counted by `pendingReplyCount`
+ *   AND incremented into `replyCount` by `Thread.onTimelineEvent` (when not covered by
+ *   `summaryLatest`), unless `settleThreadReplyCount` or a later `applyRootSummary` already
+ *   reset `replyCount` back to the confirmed count.
+ * - Unit-test mocks without SDK counters include pending `thread.events` once in `length`.
  */
 export const readConfirmedSdkThreadReplyCount = (
   thread: Thread | null | undefined
 ): ConfirmedSdkThreadReplyCountSnapshot | undefined => {
   if (!thread || typeof thread.length !== 'number') return undefined;
-  const pendingCounter = pendingThreadReplyCount(thread);
+  const counter = thread as unknown as Partial<ThreadReplyCounter>;
+  const pendingCounter = counter.pendingReplyCount ?? 0;
+  const hasSdkReplyCounter =
+    typeof counter.replyCount === 'number' && typeof counter.pendingReplyCount === 'number';
   const events = Array.isArray(thread.events) ? thread.events : [];
   let confirmedInEvents = 0;
   const pendingEvents: MatrixEvent[] = [];
@@ -73,8 +97,35 @@ export const readConfirmedSdkThreadReplyCount = (
       confirmedInEvents += 1;
     }
   }
+  if (!hasSdkReplyCounter) {
+    return {
+      count: Math.max(
+        confirmedInEvents,
+        thread.length - Math.max(pendingCounter, pendingEvents.length)
+      ),
+      pendingEvents,
+    };
+  }
+  const sdkReplyCount = thread.length - pendingCounter;
+  if (pendingEvents.length === 0) {
+    return {
+      count: Math.max(confirmedInEvents, sdkReplyCount),
+      pendingEvents,
+    };
+  }
+  let pendingCountedInReplyCount = 0;
+  for (const event of pendingEvents) {
+    if (!isCountedByThreadSummary(counter.summaryLatest, event)) {
+      pendingCountedInReplyCount += 1;
+    }
+  }
+  const withoutTimelinePending = sdkReplyCount - pendingCountedInReplyCount;
+  const summary = readSummary(thread.rootEvent);
+  const adjustedReplyCount = summary
+    ? Math.min(sdkReplyCount, Math.max(impliedReplyCount(thread, summary), withoutTimelinePending))
+    : withoutTimelinePending;
   return {
-    count: Math.max(confirmedInEvents, thread.length - pendingCounter - pendingEvents.length),
+    count: Math.max(confirmedInEvents, adjustedReplyCount),
     pendingEvents,
   };
 };
@@ -179,7 +230,7 @@ const settleThreadReplyCount = (thread: Thread): void => {
   const summary = readSummary(thread.rootEvent);
   if (!summary) return;
   const counter = thread as unknown as ThreadReplyCounter;
-  const implied = summary.count + countRepliesAfterSummary(confirmedReplies(thread), summary);
+  const implied = impliedReplyCount(thread, summary);
   const settled =
     counter.replyCount === summary.count ? implied : Math.min(counter.replyCount, implied);
   if (settled === counter.replyCount) return;
