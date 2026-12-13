@@ -1126,14 +1126,7 @@ describe('Home', () => {
     ]);
 
     // HomeHeader Mark as Read covers all visible rooms (including spaced rooms).
-    const optionsButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Home Options'
-    );
-    act(() => {
-      optionsButton.props.onClick({
-        currentTarget: { getBoundingClientRect: () => ({ x: 0, y: 0, width: 24, height: 24 }) },
-      });
-    });
+    openHomeOptions(renderer);
     expect(
       renderer.root.findByProps({
         'data-mark-read-rooms': '!sketches:example.org,!planning:example.org',
@@ -1496,12 +1489,7 @@ describe('Home', () => {
     ).toHaveLength(1);
 
     expect(shortcutCalls.at(-1)).toEqual(['!dm-dev:example.org']);
-    const optionsButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Home Options'
-    );
-    act(() => {
-      optionsButton.props.onClick(fakeAnchorEvent);
-    });
+    openHomeOptions(renderer);
     expect(
       renderer.root.findByProps({
         'data-mark-read-rooms':
