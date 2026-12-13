@@ -745,9 +745,9 @@ export const useThreadIndex = ({
     for (const [id, event] of compactThreadRootEventMap) {
       const thread = room.getThread(id);
       const source = thread?.serverThreadSummary ?? event;
-      if (published.current.has(source) || (!thread && threadReplyCountMap.has(id))) continue;
+      if (published.current.has(source)) continue;
       const next = (discover ??= createThreadDiscoveryReader(room))(event, thread);
-      if (!next) continue;
+      if (!next || (!next.indexed && threadReplyCountMap.has(id))) continue;
       published.current.add(source);
       changes.set(id, { next });
     }

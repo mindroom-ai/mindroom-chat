@@ -84,6 +84,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { useCrossRoomThreadIndex } from '../cross-room/useCrossRoomThreadIndex';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import { createInitializedThreadForRoot } from '../../event-store/sdk/threadBootstrapSdk';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { MINDROOM_THREAD_TAGS_EVENT, RESOLVED_TAG } from '../../event-store/threads/threadTags';
@@ -3543,28 +3544,46 @@ it('shares a Compact listing and standalone, not the cached tail or its writer',
   }
 });
 
-it('publishes a cached standalone discovery as a root only', async () => {
-  await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
-  const source = coldVisit();
-  const compact = source.compact();
-  await waitFor(() =>
-    expect(compact.result.current.compactThreadRecordMap.has('$root')).toBe(true)
-  );
-  expect(source.room.getThread('$root')).toBeFalsy();
-  compact.unmount();
-  expect(await savedRow()).toMatchObject({
-    id: '$root',
-    indexed: false,
-    replyCount: 0,
-    presentation: { root: 'Plant the lavender' },
-  });
-  const target = coldVisit().multi('all');
-  await waitFor(() =>
-    expect(target.result.current.displayKeys).toEqual([
-      getCrossRoomThreadIndexKey(ORCHARD, '$root'),
-    ])
-  );
-});
+it.each(['unopened', 'opened', 'opened with zero count'])(
+  'publishes a cached standalone discovery as a root only (%s)',
+  async (state) => {
+    await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
+    const source = coldVisit();
+    if (state !== 'unopened') {
+      const cached = new MatrixEvent(await loadCachedRoomEvent(SESSION, ORCHARD, '$root'));
+      source.room.addKnownEvent(cached);
+      const thread = createInitializedThreadForRoot(source.room, cached);
+      if (state === 'opened with zero count') {
+        const event = root();
+        event.setUnsigned({ 'm.relations': { 'm.thread': { count: 0 } } });
+        thread.setServerThreadSummary(event.event);
+      }
+    }
+    const compact = source.compact();
+    await waitFor(() =>
+      expect(compact.result.current.compactThreadRecordMap.has('$root')).toBe(true)
+    );
+    expect(!!source.room.getThread('$root')).toBe(state !== 'unopened');
+    expect(compact.result.current.overviewThreadRootIds).toContain('$root');
+    compact.unmount();
+    expect(await savedRow()).toMatchObject({
+      id: '$root',
+      indexed: false,
+      replyCount: 0,
+      presentation: { root: 'Plant the lavender' },
+    });
+    for (const scope of ['all', 'space'] as const) {
+      const target = coldVisit().multi(scope);
+      // eslint-disable-next-line no-await-in-loop
+      await waitFor(() =>
+        expect(target.result.current.displayKeys).toEqual([
+          getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+        ])
+      );
+      target.unmount();
+    }
+  }
+);
 
 it('keeps the adjusted count on first listing after a live redaction', async () => {
   const source = coldVisit();
@@ -3689,6 +3708,7 @@ it.each(['bare', 'bundled'])('keeps a %s cache replay in Space out of cold All',
     expect(visit.store.get(crossRoomThreadIndexAtom).entries.has(key)).toBe(true)
   );
   compact.unmount();
+  if (!bare) expect(await savedRow()).toBeUndefined();
   const space = visit.multi('space');
   await waitFor(() => expect(space.result.current.displayKeys).toContain(key));
   expect(visit.room.getThread('$root')?.serverThreadSummary).toBeUndefined();

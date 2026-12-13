@@ -253,7 +253,9 @@ export const createThreadDiscoveryReader = (room: Room) => {
   return (event: MatrixEvent | undefined, thread: Thread | null): AllThreadsFact | undefined => {
     if (!event) return undefined;
     const id = event.getId();
-    const wire = thread?.serverThreadSummary;
+    // Opening a standalone can create an empty SDK thread without discovering any replies.
+    const summary = thread?.serverThreadSummary;
+    const wire = summary?.count === 0 ? undefined : summary;
     if (
       !id?.startsWith('$') ||
       event.status ||
@@ -261,8 +263,8 @@ export const createThreadDiscoveryReader = (room: Room) => {
       event.getRoomId() !== room.roomId ||
       isNestedThreadReplyEvent(event) ||
       isKnownRedactedEventId(room, id) ||
-      (thread
-        ? !wire || wire.count <= 0 || !Number.isSafeInteger(wire.count)
+      (wire
+        ? wire.count < 0 || !Number.isSafeInteger(wire.count)
         : !hasNoKnownReplies(room, thread, event))
     )
       return undefined;
@@ -277,7 +279,7 @@ export const createThreadDiscoveryReader = (room: Room) => {
       rootEvent: event,
       bundledPreviews,
     });
-    const latest = serverThreadReplyBoundary(thread);
+    const latest = wire && serverThreadReplyBoundary(thread);
     const senderId = event.getSender();
     const participated = !!latest?.eventId && wire?.current_user_participated === true;
     const fact: AllThreadsFact = {
