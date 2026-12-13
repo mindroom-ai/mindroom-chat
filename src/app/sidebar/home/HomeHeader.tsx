@@ -5,7 +5,7 @@ import { MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
 import { PageNavHeader } from '../../ui/page/Page';
 import type { RoomOrder } from '../room-nav/roomOrder';
-import { ListChrome, ListHeaderAction } from '../ListNavigation.css';
+import { ListHeaderAction } from '../ListNavigation.css';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
 
@@ -18,7 +18,7 @@ export type HomeHeaderProps = {
 export function HomeHeader({ roomIds, activityTimes }: HomeHeaderProps) {
   const { t } = useTranslation();
   return (
-    <PageNavHeader className={ListChrome}>
+    <PageNavHeader>
       <Box gap="300" grow="Yes" alignItems="Center">
         <Box grow="Yes">
           <Text as="h2" truncate size="H5">

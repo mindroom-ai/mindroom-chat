@@ -60,7 +60,7 @@ import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from '.
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { TopNavCategory } from '../home/HomeSections.css';
 import { AllThreadsIcon } from '../home/HomeSectionChrome';
-import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
+import { ListInset, ListNavigation } from '../ListNavigation.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
 
@@ -165,7 +165,7 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   });
   const [parent, ...otherParents] = parents;
   return (
-    <PageNavHeader className={`${spaceHeaderCss.SpaceHeader} ${ListChrome}`}>
+    <PageNavHeader className={spaceHeaderCss.SpaceHeader}>
       <Box gap="100" grow="Yes" alignItems="Center">
         {parent ? (
           <ParentSpaceBack parent={parent} others={otherParents} />

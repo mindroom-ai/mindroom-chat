@@ -120,6 +120,33 @@ export const expectVerticalGlassRim = async (page: Page, surface: Locator) => {
   expect.soft(painted[8], `${surface}: rim leaves the interior clear`).toEqual(plain[8]);
 };
 
+export async function expectRoomListToMatchRail(header: Locator) {
+  const { actual, expected } = await header.evaluate((element) => {
+    const fill = (node: Element) => getComputedStyle(node).backgroundColor;
+    const rail = fill(document.querySelector('nav[aria-label="Main"]')!);
+    // PageNav is transparent; the nearest painted ancestor supplies the column's color.
+    let panel: Element = element.closest('nav')!;
+    while (fill(panel) === 'rgba(0, 0, 0, 0)' && panel.parentElement) panel = panel.parentElement;
+
+    // Compare the glass's tint without its alpha or browser-specific color serialization.
+    const probe = document.createElement('span');
+    element.append(probe);
+    const opaque = (color: string) => {
+      probe.style.color = `color(from ${color} srgb r g b / 1)`;
+      return getComputedStyle(probe).color;
+    };
+    const tint = opaque(rail);
+    const actual = {
+      panel: fill(panel),
+      titleTint: opaque(fill(element)),
+      controlsTint: opaque(fill(element.nextElementSibling!)),
+    };
+    probe.remove();
+    return { actual, expected: { panel: rail, titleTint: tint, controlsTint: tint } };
+  });
+  expect(actual).toEqual(expected);
+}
+
 // Catch a header outside its scrolling viewport, a strip of the list showing beside
 // it, an opaque material, or raised edges reappearing between navigation sections.
 export async function expectFloatingNavHeader(
