@@ -309,6 +309,34 @@ it('keeps label and feedback on the trigger without duplicating them inside the 
   expect(popup.queryByRole('alert')).toBeNull();
 });
 
+it('keeps an external label associated with the popover trigger as errors change', () => {
+  const picker = (error?: string) => (
+    <>
+      <label htmlFor="due">Due date</label>
+      <DateField
+        id="due"
+        ariaLabel="Due"
+        value="2030-05-04"
+        variant="popover"
+        onChange={vi.fn()}
+        error={error}
+      />
+    </>
+  );
+  const view = render(picker());
+  const label = screen.getByText<HTMLLabelElement>('Due date');
+  const trigger = screen.getByRole('button', { name: 'Due' });
+  expect(label.control).toBe(trigger);
+  fireEvent.click(label);
+  const popup = within(screen.getByRole('dialog', { name: 'Due' }));
+  const input = popup.getByLabelText('Due');
+  for (const error of ['Choose a different date.', undefined]) {
+    view.rerender(picker(error));
+    expect(label.control).toBe(trigger);
+    expect(input.id).not.toBe('due');
+  }
+});
+
 it('preserves the open popover, draft, and input focus when error feedback changes', () => {
   const onChange = vi.fn();
   const picker = (error?: string) => (

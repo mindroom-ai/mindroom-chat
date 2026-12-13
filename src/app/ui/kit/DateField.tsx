@@ -379,7 +379,7 @@ function DatePopover({
     if (input.reportValidity()) commit(input.value);
   };
   const hasFeedback = (label != null && label !== false) || !!hint || !!error;
-  const renderPicker = (triggerId?: string, describedBy = valueId) => (
+  const renderPicker = (triggerId: string, describedBy = valueId) => (
     <PickerPopover
       {...popoverProps}
       label={ariaLabel}
@@ -443,7 +443,6 @@ function DatePopover({
         <div className={css.Footer}>
           <DateInput
             {...inputProps}
-            id={hasFeedback ? undefined : fieldId}
             ref={inputRef}
             mode={mode}
             required={required}
@@ -472,14 +471,14 @@ function DatePopover({
   );
   return (
     <FieldChrome
-      id={hasFeedback ? fieldId : undefined}
+      id={fieldId}
       label={label}
       hint={hint}
       error={error}
       describedBy={valueId}
       compact={!hasFeedback}
     >
-      {(a11y) => renderPicker(hasFeedback ? a11y.id : undefined, a11y['aria-describedby'])}
+      {(a11y) => renderPicker(a11y.id, a11y['aria-describedby'])}
     </FieldChrome>
   );
 }
