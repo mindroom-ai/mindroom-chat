@@ -1557,7 +1557,7 @@
       "encrypted": "Os arquivos ficam desativados em salas criptografadas ou quando não é possível verificar a criptografia.",
       "statusError": "Não foi possível verificar a disponibilidade dos arquivos da sala.",
       "retry": "Tentar novamente",
-      "files": "Ficheiros",
+      "files": "Arquivos",
       "trash": "Lixeira",
       "root": "Raiz",
       "breadcrumb": "Caminho da pasta",

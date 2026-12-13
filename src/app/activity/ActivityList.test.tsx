@@ -278,6 +278,25 @@ const replies = (prefix: string, count: number): ActivityRow[] =>
 
 const listItems = () => within(screen.getByRole('list')).getAllByRole('listitem');
 
+/** jsdom does not lay out the chips. Model how badges and scrolling affect their edges. */
+const standInForTabLayout = () =>
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (this.getAttribute('role') === 'tablist') return new DOMRect(0, 0, 200, 32);
+    const list = this.parentElement;
+    if (this.getAttribute('role') !== 'tab' || list?.getAttribute('role') !== 'tablist') {
+      return new DOMRect();
+    }
+    let left = -list.scrollLeft;
+    for (const chip of list.children) {
+      const width = 60 + (chip.querySelector('[aria-hidden="true"]') ? 16 : 0);
+      if (chip === this) return new DOMRect(left, 0, width, 32);
+      left += width;
+    }
+    return new DOMRect();
+  });
+
 /** An IntersectionObserver that reports only what the test delivers with `intersect`. */
 const standInForIntersectionObserver = () => {
   const observers: { callback: IntersectionObserverCallback; live: boolean }[] = [];
@@ -669,29 +688,33 @@ describe('ActivityList', () => {
     expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
   });
 
-  it('scrolls the deep-linked Saved tab into view without moving focus', () => {
-    const prototype = HTMLElement.prototype;
-    const previous = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView');
-    const scrollIntoView = vi.fn();
-    Object.defineProperty(prototype, 'scrollIntoView', {
-      configurable: true,
-      value: scrollIntoView,
-    });
+  it('preserves manual tab scrolling until a different tab is selected', () => {
+    const layout = standInForTabLayout();
     try {
-      render(<button type="button">Existing focus</button>);
-      const focused = screen.getByRole('button', { name: 'Existing focus' });
-      focused.focus();
-      renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', '/activity/?tab=saved');
+      const store = renderList(
+        { rows: [], hiddenAutomations: 0 },
+        true,
+        {},
+        'page',
+        '/activity/?tab=saved'
+      );
+      const tablist = screen.getByRole('tablist');
       const saved = screen.getByRole('tab', { name: 'Saved', selected: true });
-      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({
-        block: 'nearest',
-        inline: 'nearest',
-      });
-      expect(scrollIntoView.mock.contexts[0]).toBe(saved);
-      expect(document.activeElement).toBe(focused);
+      expect(tablist.scrollLeft).toBe(100);
+
+      tablist.scrollLeft = 10;
+      fireEvent.scroll(tablist);
+      act(() => store.set(activityRowsAtom, { rows: replies('loaded', 1), hiddenAutomations: 0 }));
+      expect(saved.getBoundingClientRect().right).toBeGreaterThan(
+        tablist.getBoundingClientRect().right
+      );
+      expect(tablist.scrollLeft).toBe(10);
+
+      fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
+      expect(screen.getByRole('tab', { name: /^All/, selected: true })).toBeTruthy();
+      expect(tablist.scrollLeft).toBe(0);
     } finally {
-      if (previous) Object.defineProperty(prototype, 'scrollIntoView', previous);
-      else Reflect.deleteProperty(prototype, 'scrollIntoView');
+      layout.mockRestore();
     }
   });
 
@@ -1703,6 +1726,56 @@ describe('Activity reminders', () => {
     );
     return { client, route, send };
   }
+
+  it('keeps deep-linked Reminders visible as badges load without moving focus', async () => {
+    const layout = standInForTabLayout();
+    try {
+      const { client, send } = setup();
+      let resolvePending!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        resolvePending = resolve;
+      });
+      send.mockImplementation((path) =>
+        path.endsWith('?limit=1') ? Promise.resolve(new Response(null, { status: 200 })) : pending
+      );
+      const store = createStore();
+      render(<button type="button">Existing focus</button>);
+      const focused = screen.getByRole('button', { name: 'Existing focus' });
+      focused.focus();
+      render(
+        <Provider store={store}>
+          <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={['/activity/?tab=reminders']}>
+              <ActivityList variant="page" />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </Provider>
+      );
+
+      const tablist = screen.getByRole('tablist');
+      const selected = screen.getByRole('tab', { name: 'Reminders', selected: true });
+      expect(tablist.scrollLeft).toBe(160);
+      expect(document.activeElement).toBe(focused);
+      fireEvent.scroll(tablist);
+
+      // Unread badges widen All and Replies without changing the selected tab.
+      act(() => store.set(activityRowsAtom, { rows: replies('loaded', 1), hiddenAutomations: 0 }));
+      expect(tablist.scrollLeft).toBe(192);
+      expect(document.activeElement).toBe(focused);
+      fireEvent.scroll(tablist);
+
+      // The pending badge then widens the selected chip itself.
+      resolvePending(Response.json({ items: [reminder], next_cursor: null }));
+      expect(
+        await screen.findByRole('tab', { name: 'Reminders, 1 pending reminder', selected: true })
+      ).toBe(selected);
+      expect(tablist.scrollLeft).toBe(208);
+      expect(selected.getBoundingClientRect().right).toBe(tablist.getBoundingClientRect().right);
+      expect(document.activeElement).toBe(focused);
+    } finally {
+      layout.mockRestore();
+    }
+  });
 
   it.each([true, false])(
     'waits for cold-link route discovery (supported: %s)',

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import {
@@ -136,13 +136,33 @@ export function ActivityListTabs({
   pendingRemindersCount,
 }: ActivityListTabsProps) {
   const { t, i18n } = useTranslation();
-  const tabsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const selected = tabsRef.current?.querySelector('[role="tab"][aria-selected="true"]');
-    if (typeof selected?.scrollIntoView === 'function') {
-      selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const listRef = useRef<HTMLDivElement>(null);
+  const userScrolledRef = useRef(false);
+  const lastProgrammaticScrollRef = useRef<number | null>(null);
+  const unreadCounts = ACTIVITY_TABS.map((id) => unreadByTab[id]).join(',');
+
+  useLayoutEffect(() => {
+    userScrolledRef.current = false;
+  }, [tab]);
+
+  useLayoutEffect(() => {
+    if (userScrolledRef.current) return;
+    const list = listRef.current;
+    const chip = list?.querySelector('[role="tab"][aria-selected="true"]');
+    if (!list || !chip) return;
+
+    const listRect = list.getBoundingClientRect();
+    const chipRect = chip.getBoundingClientRect();
+    const before = list.scrollLeft;
+    // Move only the tab strip. The physical edge comparisons work in RTL too.
+    if (chipRect.right > listRect.right) {
+      list.scrollLeft += chipRect.right - listRect.right;
+    } else if (chipRect.left < listRect.left) {
+      list.scrollLeft += chipRect.left - listRect.left;
     }
-  }, [tab, remindersAvailable]);
+    // The browser may clamp the requested position. A no-op does not queue a scroll event.
+    if (list.scrollLeft !== before) lastProgrammaticScrollRef.current = list.scrollLeft;
+  }, [tab, remindersAvailable, pendingRemindersCount, unreadCounts]);
 
   const renderTab = (id: ActivityView, label: string, count = 0, ariaLabel?: string) => (
     <Chip
@@ -163,7 +183,23 @@ export function ActivityListTabs({
     </Chip>
   );
   return (
-    <div ref={tabsRef} className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
+    <div
+      ref={listRef}
+      className={css.Tabs}
+      role="tablist"
+      aria-label={t('activity.tabsLabel')}
+      onScroll={(event) => {
+        const lastProgrammaticScroll = lastProgrammaticScrollRef.current;
+        lastProgrammaticScrollRef.current = null;
+        if (
+          lastProgrammaticScroll !== null &&
+          Math.abs(event.currentTarget.scrollLeft - lastProgrammaticScroll) <= 1
+        ) {
+          return;
+        }
+        userScrolledRef.current = true;
+      }}
+    >
       {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
       {onSelectTab && renderTab('saved', t('featureUi.savedMessages.tab'))}
       {onSelectTab &&
