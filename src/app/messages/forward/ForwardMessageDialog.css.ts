@@ -13,6 +13,8 @@ export const Group = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',
   gap: config.space.S100,
+  paddingInlineEnd: config.space.S300,
+  selectors: { '& + &': { marginBlockStart: config.space.S200 } },
 });
 globalStyle(`${Group} h3`, { color: color.Surface.OnContainer });
 export const Preview = style({

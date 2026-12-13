@@ -149,8 +149,8 @@ export function PollEditorDialog({
               <div className={css.AnswerRow} key={answer.id}>
                 <TextField
                   disabled={busy}
-                  className={css.AnswerInput}
                   ariaLabel={t('featureUi.polls.answer', { number: index + 1 })}
+                  placeholder={t('featureUi.polls.answer', { number: index + 1 })}
                   {...ownDirectionLine}
                   value={answer.text}
                   onChange={(event) => setAnswer(answer.id, event.currentTarget.value)}
