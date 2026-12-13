@@ -34,16 +34,20 @@ export function useNestedMenuHost(active = true) {
       }
       pointerPress = false;
     };
-    const resetAfterPress = () => {
+    const scheduleReset = (delay: number) => {
       // Keep the snapshot through click dispatch, even if a trap stops the click. Also clear it
       // after a release that never produces a click (for example, on a disabled menu item).
       layerWindow.clearTimeout(resetTimer);
-      resetTimer = layerWindow.setTimeout(reset, 0);
+      resetTimer = layerWindow.setTimeout(reset, delay);
     };
+    const resetAfterPress = () => scheduleReset(0);
+    // Compatibility mouse events may arrive in a later task after a touch release.
+    const onPointerUp = (event: PointerEvent) =>
+      scheduleReset(event.pointerType === 'touch' ? 400 : 0);
     layerWindow.addEventListener('pointerdown', onPointerDown, true);
     layerWindow.addEventListener('mousedown', onMouseDown, true);
     layerWindow.addEventListener('pointercancel', reset, true);
-    layerWindow.addEventListener('pointerup', resetAfterPress, true);
+    layerWindow.addEventListener('pointerup', onPointerUp, true);
     layerWindow.addEventListener('mouseup', resetAfterPress, true);
     layerWindow.addEventListener('click', resetAfterPress, true);
     return () => {
@@ -51,7 +55,7 @@ export function useNestedMenuHost(active = true) {
       layerWindow.removeEventListener('pointerdown', onPointerDown, true);
       layerWindow.removeEventListener('mousedown', onMouseDown, true);
       layerWindow.removeEventListener('pointercancel', reset, true);
-      layerWindow.removeEventListener('pointerup', resetAfterPress, true);
+      layerWindow.removeEventListener('pointerup', onPointerUp, true);
       layerWindow.removeEventListener('mouseup', resetAfterPress, true);
       layerWindow.removeEventListener('click', resetAfterPress, true);
     };

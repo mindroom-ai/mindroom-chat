@@ -156,6 +156,41 @@ test('scrolls to the date input and actions past wrapped presets in a short view
   await expect(inspector(page)).toBeVisible();
 });
 
+test('stacks date presets above usable calendar days with enlarged text @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 430, height: 844 });
+  await page.goto(path);
+  await page.addStyleTag({ content: 'html { font-size: 150%; }' });
+  await openInspector(page);
+  await inspector(page).getByRole('button', { name: 'Due date' }).click();
+  const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+  const calendar = popup.getByRole('group', { name: 'Calendar' });
+  const lastPreset = popup.getByRole('button', { name: 'End of the current month' });
+  const days = calendar.locator('button[aria-pressed]');
+  await expect(days).toHaveCount(42);
+
+  const [popupBox, calendarBox, presetBox] = await Promise.all([
+    popup.boundingBox(),
+    calendar.boundingBox(),
+    lastPreset.boundingBox(),
+  ]);
+  if (!popupBox || !calendarBox || !presetBox) throw new Error('Date picker is not laid out');
+  expect(presetBox.y + presetBox.height).toBeLessThanOrEqual(calendarBox.y);
+  const dayBoxes = await days.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { left, right, width } = button.getBoundingClientRect();
+      return { left, right, width };
+    })
+  );
+  for (const [index, day] of dayBoxes.entries()) {
+    expect(day.width).toBeGreaterThanOrEqual(28);
+    expect(day.left).toBeGreaterThanOrEqual(popupBox.x);
+    expect(day.right).toBeLessThanOrEqual(popupBox.x + popupBox.width);
+    if (index % 7 !== 0) expect(day.left).toBeGreaterThanOrEqual(dayBoxes[index - 1]!.right);
+  }
+});
+
 test('the end-docked inspector closes child pickers first, while the page stays interactive @webkit', async ({
   page,
 }) => {

@@ -94,6 +94,41 @@ describe('findEventAtTime', () => {
       'M_FORBIDDEN'
     );
   });
+
+  it.each([false, true])(
+    'bounds the room lookup (with backward fallback: %s)',
+    async (fallback) => {
+      vi.useFakeTimers();
+      try {
+        const timestampToEvent = vi.fn<MatrixClient['timestampToEvent']>(
+          () => new Promise(() => {})
+        );
+        if (fallback) {
+          timestampToEvent.mockImplementationOnce(
+            () =>
+              new Promise((_resolve, reject) => {
+                setTimeout(() => reject(matrixError('M_NOT_FOUND', 404)), 10_000);
+              })
+          );
+        }
+        const failed = vi.fn();
+        const lookup = findEventAtTime({ timestampToEvent }, '!r', 4).catch(failed);
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect(failed).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(failed).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ name: 'TimeoutError' })
+        );
+        await lookup;
+        expect(timestampToEvent).toHaveBeenCalledTimes(fallback ? 2 : 1);
+        if (fallback)
+          expect(timestampToEvent).toHaveBeenLastCalledWith('!r', 4, Direction.Backward);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
 });
 
 const reply = (eventId: string, ts: number, extra: Record<string, unknown> = {}) => ({
@@ -202,7 +237,7 @@ describe('findThreadEventAtTime', () => {
           })
       );
       const lookup = findThreadEventAtTime(thread(fetchRelations), '!r', '$root', 320, 100);
-      const failure = expect(lookup).rejects.toThrow('Thread time lookup timed out');
+      const failure = expect(lookup).rejects.toMatchObject({ name: 'TimeoutError' });
       await vi.advanceTimersByTimeAsync(10_000);
       finishPage!({ chunk: [reply('$r500', 500)], next_batch: 'older' });
       await vi.advanceTimersByTimeAsync(5_000);
@@ -432,6 +467,33 @@ describe('JumpToTime', () => {
       expect.anything()
     );
     expect(state.fetchRelations).not.toHaveBeenCalled();
+  });
+
+  it('shows the timeout error and unlocks dismissal when a room search stalls', async () => {
+    vi.useFakeTimers();
+    try {
+      state.timestampToEvent.mockImplementation(() => new Promise(() => {}));
+      const requestClose = show();
+      await openTimeline();
+      const close = document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+      expect(close.disabled).toBe(true);
+      act(() => close.click());
+      expect(requestClose).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "The request didn't finish. Try again."
+      );
+      expect(button('Open Timeline').disabled).toBe(false);
+      expect(close.disabled).toBe(false);
+      act(() => close.click());
+      expect(requestClose).toHaveBeenCalledOnce();
+      expect(state.navigateRoom).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows a retryable error when a thread search times out, ignoring its late answer', async () => {

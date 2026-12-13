@@ -31,11 +31,12 @@ export function MultiSelect({
   return (
     <div className={css.TokenList} role="group" aria-label={ariaLabel}>
       {value.map((item) => {
-        const label = options.find((option) => option.value === item)?.label ?? item;
+        const option = options.find((entry) => entry.value === item);
+        const label = option?.label ?? item;
         return (
           <span key={item} className={css.Token}>
             <span className={css.Label}>{label}</span>
-            {!disabled && (
+            {!disabled && !option?.disabled && (
               <button
                 type="button"
                 className={css.TokenRemove}

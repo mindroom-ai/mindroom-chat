@@ -4,7 +4,8 @@ import { ScrollableMenuRows } from '../ScrollableMenu.css';
 import { ControlFocus } from './Fields.css';
 
 const divider = `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 48%, transparent)`;
-const stacked = '(inline-size < 370px)';
+// Leave room for the preset rail and seven day cells, even at larger text sizes.
+const stacked = '(inline-size < 25rem)';
 const weekColumns = 'repeat(7, minmax(0, 1fr))';
 
 export const Input = style({ inlineSize: '100%', maxInlineSize: '100%' });

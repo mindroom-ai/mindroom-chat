@@ -250,7 +250,12 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
       focus={{ initialFocus: false }}
     >
       <Dialog
-        style={{ inlineSize: dialogWidth, maxBlockSize: 'calc(100dvb - 2rem)', overflowY: 'auto' }}
+        style={{
+          inlineSize: dialogWidth,
+          maxInlineSize: 'none',
+          maxBlockSize: 'calc(100dvb - 2rem)',
+          overflowY: 'auto',
+        }}
       >
         <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
           <Text id={HEADING_ID} size="H4" style={{ flexGrow: 1 }}>

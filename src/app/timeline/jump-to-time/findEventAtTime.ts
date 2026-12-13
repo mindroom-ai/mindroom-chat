@@ -22,6 +22,23 @@ const lacksEndpoint = (error: unknown): boolean =>
 
 const noEvent = (error: unknown): boolean => errcodeOf(error) === 'M_NOT_FOUND';
 
+const LOOKUP_TIMEOUT_MS = 15_000;
+
+async function withLookupDeadline<T>(lookUp: (deadline: Promise<never>) => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new DOMException('Time lookup timed out', 'TimeoutError')),
+      LOOKUP_TIMEOUT_MS
+    );
+  });
+  try {
+    return await lookUp(deadline);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * The event the room shows at `timestamp`: the first one sent then or later, or when nothing
  * came after it, the last one before it. Other failures reject, with the server's error.
@@ -30,29 +47,31 @@ export const findEventAtTime = async (
   mx: Pick<MatrixClient, 'timestampToEvent'>,
   roomId: string,
   timestamp: number
-): Promise<TimeLookup> => {
-  const lookUp = async (direction: Direction): Promise<TimeLookup> => {
-    const { event_id: eventId } = await mx.timestampToEvent(roomId, timestamp, direction);
-    return { kind: 'found', eventId };
-  };
-  try {
-    return await lookUp(Direction.Forward);
-  } catch (error) {
-    if (lacksEndpoint(error)) return { kind: 'unsupported' };
-    if (!noEvent(error)) throw error;
-  }
-  try {
-    return await lookUp(Direction.Backward);
-  } catch (error) {
-    if (noEvent(error)) return { kind: 'notFound' };
-    throw error;
-  }
-};
+): Promise<TimeLookup> =>
+  withLookupDeadline(async (deadline) => {
+    const lookUp = async (direction: Direction): Promise<TimeLookup> => {
+      const { event_id: eventId } = await Promise.race([
+        mx.timestampToEvent(roomId, timestamp, direction),
+        deadline,
+      ]);
+      return { kind: 'found', eventId };
+    };
+    try {
+      return await lookUp(Direction.Forward);
+    } catch (error) {
+      if (lacksEndpoint(error)) return { kind: 'unsupported' };
+      if (!noEvent(error)) throw error;
+    }
+    try {
+      return await lookUp(Direction.Backward);
+    } catch (error) {
+      if (noEvent(error)) return { kind: 'notFound' };
+      throw error;
+    }
+  });
 
 /** Replies per page while a thread is read newest first. */
 const THREAD_PAGE_SIZE = 100;
-/** One deadline for all pages, including a server that never answers. */
-const THREAD_LOOKUP_TIMEOUT_MS = 15_000;
 
 /** A reply the thread shows as a row: a message, approval or sticker that was not deleted. */
 const shownReply = (raw: Partial<IEvent>): boolean =>
@@ -77,17 +96,10 @@ export const findThreadEventAtTime = async (
   if (rootTs !== undefined && timestamp <= rootTs) return threadId;
   if (newestKnownReply && timestamp > newestKnownReply.ts) return newestKnownReply.eventId;
 
-  let timer: ReturnType<typeof setTimeout>;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new DOMException('Thread time lookup timed out', 'TimeoutError')),
-      THREAD_LOOKUP_TIMEOUT_MS
-    );
-  });
-  let newest: string | undefined;
-  let atOrAfter: string | undefined;
-  let from: string | undefined;
-  try {
+  return withLookupDeadline(async (deadline) => {
+    let newest: string | undefined;
+    let atOrAfter: string | undefined;
+    let from: string | undefined;
     do {
       // eslint-disable-next-line no-await-in-loop
       const page = await Promise.race([
@@ -109,7 +121,5 @@ export const findThreadEventAtTime = async (
     } while (from);
     if (!atOrAfter || rootTs === undefined || timestamp <= rootTs) return threadId;
     return atOrAfter;
-  } finally {
-    clearTimeout(timer!);
-  }
+  });
 };

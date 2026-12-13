@@ -56,3 +56,25 @@ it('does not reopen after being disabled with a selected option and the menu sti
   fireEvent.click(add);
   expect(screen.getByRole('menuitemcheckbox', { name: 'Design', checked: true })).toBeTruthy();
 });
+
+it('does not offer removal for a selected disabled option', () => {
+  const onChange = vi.fn();
+  render(
+    <MultiSelect
+      ariaLabel="Topics"
+      options={[{ value: 'build', label: 'Build', disabled: true }]}
+      value={['build']}
+      onChange={onChange}
+    />
+  );
+  expect(screen.getByText('Build')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Remove Build' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+  const choice = screen.getByRole<HTMLButtonElement>('menuitemcheckbox', {
+    name: 'Build',
+    checked: true,
+  });
+  expect(choice.disabled).toBe(true);
+  choice.click();
+  expect(onChange).not.toHaveBeenCalled();
+});
