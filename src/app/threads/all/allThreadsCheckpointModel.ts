@@ -393,7 +393,8 @@ export const createCheckpointRoomReader = (
       const projected = buildCrossRoomThreadIndexEntry({
         room,
         threadRootId: id,
-        threadRootEvent: selectedRoot?.event ?? null,
+        threadRootEvent:
+          !selectedRoot && root?.isDecryptionFailure() ? root : (selectedRoot?.event ?? null),
         currentUserId: userId,
         summaryInfo,
         ...snapshot(id),
