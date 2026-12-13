@@ -62,6 +62,7 @@ it.each([403, 404, 405])(
 );
 
 const probeOrigin = 'https://api.example.org';
+const earlierOrigin = 'https://a.example.org';
 const sessionsPath = '/api/client-sessions';
 const healthPath = `${sessionsPath}/health`;
 const triggersPath = '/api/client/triggers';
@@ -79,14 +80,17 @@ function directProbeFixture(matrixStatus?: number) {
   const signInReply = vi.fn(() =>
     Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 })
   );
-  const probeDirect = vi.fn(() => new Response(null, { status: 200 }));
+  const probeEarlier = vi.fn(() => new Response(null, { status: 200 }));
+  const probeDirect = vi.fn<() => Response | Promise<Response>>(
+    () => new Response(null, { status: 200 })
+  );
   const fetchDirect = vi.fn<typeof fetch>(async (input) => {
-    const { pathname, search } = new URL(String(input));
+    const { origin, pathname, search } = new URL(String(input));
     const path = pathname + search;
     if (path === sessionsPath) return signInReply();
     if (path === healthPath) return Response.json({ status: 'ok', service: 'mindroom' });
     if (path === triggersPath) return Response.json({ rooms: {} });
-    if (path === remindersPath) return probeDirect();
+    if (path === remindersPath) return origin === earlierOrigin ? probeEarlier() : probeDirect();
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal('fetch', fetchDirect);
@@ -110,6 +114,8 @@ function directProbeFixture(matrixStatus?: number) {
     signIn,
     signInReply,
     sibling,
+    earlier: directMindroomTransport(mx, earlierOrigin)!,
+    probeEarlier,
     probeDirect,
     fetchDirect,
     sendMatrix,
@@ -267,6 +273,79 @@ it('does not try sibling carriers after a Matrix-only backend confirms it lacks 
   expect(sendB).not.toHaveBeenCalled();
 });
 
+it('falls through a direct 404 without showing unsupported while the next origin is pending', async () => {
+  const { earlier, sibling, wrapper, probeEarlier, probeDirect } = directProbeFixture();
+  probeEarlier.mockReturnValueOnce(new Response(null, { status: 404 }));
+  let reply!: (response: Response) => void;
+  probeDirect.mockReturnValueOnce(
+    new Promise((resolve) => {
+      reply = resolve;
+    })
+  );
+  const seen = new Set<ReturnType<typeof useRemindersRoute>['availability']>();
+  const { result } = renderHook(
+    () => {
+      const selection = useRemindersRoute([earlier, sibling]);
+      seen.add(selection.availability);
+      return selection;
+    },
+    { wrapper }
+  );
+
+  await waitFor(() => expect(probeDirect).toHaveBeenCalledOnce());
+  expect(result.current).toEqual({ route: sibling, availability: undefined, checking: true });
+  reply(new Response(null, { status: 200 }));
+  await waitFor(() =>
+    expect(result.current).toEqual({ route: sibling, availability: 'available', checking: false })
+  );
+  expect(seen).not.toContain('unsupported');
+});
+
+it.each([
+  { first: 404, second: 404, availability: 'unsupported', firstCalls: 1 },
+  { first: 503, second: 404, availability: undefined, firstCalls: 2 },
+  { first: 503, second: 200, availability: 'available', firstCalls: 1 },
+])(
+  'selects $availability after $first/$second, with $firstCalls total probes of the first origin at 31s',
+  async ({ first, second, availability, firstCalls }) => {
+    vi.useFakeTimers();
+    const { earlier, sibling, wrapper, probeEarlier, probeDirect } = directProbeFixture();
+    probeEarlier.mockImplementation(() => new Response(null, { status: first }));
+    probeDirect.mockReturnValueOnce(new Response(null, { status: second }));
+    const { result } = renderHook(() => useRemindersRoute([earlier, sibling]), { wrapper });
+    const selection = { route: second === 200 ? sibling : earlier, availability, checking: false };
+
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(result.current).toEqual(selection);
+    expect(probeEarlier).toHaveBeenCalledOnce();
+    expect(probeDirect).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(30_980));
+    expect(result.current).toEqual(selection);
+    expect(probeEarlier).toHaveBeenCalledTimes(firstCalls);
+    expect(probeDirect).toHaveBeenCalledOnce();
+  }
+);
+
+it('keeps a confirmed origin on a transient refetch error without probing another origin', async () => {
+  vi.useFakeTimers();
+  const { client, earlier, sibling, wrapper, probeEarlier, probeDirect } = directProbeFixture();
+  probeEarlier
+    .mockReturnValueOnce(new Response(null, { status: 200 }))
+    .mockReturnValueOnce(new Response(null, { status: 503 }));
+  const { result } = renderHook(() => useRemindersRoute([earlier, sibling]), { wrapper });
+  const selection = { route: earlier, availability: 'available', checking: false };
+
+  await act(() => vi.advanceTimersByTimeAsync(20));
+  expect(result.current).toEqual(selection);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ['reminders'] });
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(result.current).toEqual(selection);
+  expect(probeEarlier).toHaveBeenCalledTimes(2);
+  expect(probeDirect).not.toHaveBeenCalled();
+});
+
 it.each([
   { matrixStatus: 200, finalAvailability: 'available', queryStatus: 'success' },
   { matrixStatus: 404, finalAvailability: 'unsupported', queryStatus: 'success' },
@@ -302,32 +381,40 @@ it.each([
   }
 );
 
-it('switches from fresh direct availability to a hybrid without flicker or a second probe', async () => {
-  const { client, route, sibling, wrapper, probeDirect, sendMatrix } = directProbeFixture(200);
-  const { result, rerender } = renderHook((transport) => useRemindersRoute([transport]), {
-    initialProps: sibling,
-    wrapper,
-  });
-  await waitFor(() =>
-    expect(result.current).toEqual({ route: sibling, availability: 'available', checking: false })
-  );
-  const updatedAt = client.getQueryCache().getAll()[0]?.state.dataUpdatedAt;
+it.each([false, true])(
+  'switches fresh direct availability to a hybrid without flicker or a second probe (earlier origin: %s)',
+  async (withEarlier) => {
+    const { client, route, sibling, earlier, wrapper, probeEarlier, probeDirect, sendMatrix } =
+      directProbeFixture(200);
+    probeEarlier.mockReturnValueOnce(new Response(null, { status: 404 }));
+    const probeState = (key: string) =>
+      client
+        .getQueryCache()
+        .getAll()
+        .find((query) => query.queryKey.at(-2) === key)?.state;
+    const { result, rerender } = renderHook(
+      (transport) => useRemindersRoute(withEarlier ? [earlier, transport] : [transport]),
+      {
+        initialProps: sibling,
+        wrapper,
+      }
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({ route: sibling, availability: 'available', checking: false })
+    );
+    const updatedAt = probeState(sibling.key)?.dataUpdatedAt;
 
-  rerender(route);
-  expect(result.current).toEqual({ route, availability: 'available', checking: false });
-  expect(
-    client
-      .getQueryCache()
-      .getAll()
-      .find((query) => query.queryKey.at(-2) === route.key)?.state
-  ).toMatchObject({
-    data: 'available',
-    dataUpdatedAt: updatedAt,
-    fetchStatus: 'idle',
-  });
-  expect(probeDirect).toHaveBeenCalledOnce();
-  expect(sendMatrix).not.toHaveBeenCalled();
-});
+    rerender(route);
+    expect(result.current).toEqual({ route, availability: 'available', checking: false });
+    expect(probeState(route.key)).toMatchObject({
+      data: 'available',
+      dataUpdatedAt: updatedAt,
+      fetchStatus: 'idle',
+    });
+    expect(probeDirect).toHaveBeenCalledOnce();
+    expect(sendMatrix).not.toHaveBeenCalled();
+  }
+);
 
 it('rechecks a 503 at 30 seconds, then stops polling on success', async () => {
   vi.useFakeTimers();
