@@ -351,14 +351,10 @@ function CoreMessageContent({
     />
   );
 
-  const renderImageContent = (
-    attachmentKey: string,
-    image: RenderImageContentArgs,
-    style?: CSSProperties
-  ) => (
+  const renderImageContent = (image: RenderImageContentArgs, style?: CSSProperties) => (
     <ImageContent
       {...image}
-      attachmentKey={attachmentKey}
+      attachmentKey={imageAttachmentKey(content)}
       style={style}
       showAttachmentShortcuts={eventType !== MessageEvent.Sticker}
       groupedAttachment={groupedAttachment}
@@ -386,25 +382,19 @@ function CoreMessageContent({
   };
 
   if (eventType === MessageEvent.Sticker) {
-    return (
-      <MSticker
-        content={content}
-        renderImageContent={(image) => renderImageContent(imageAttachmentKey(content), image)}
-      />
-    );
+    return <MSticker content={content} renderImageContent={renderImageContent} />;
   }
 
   switch (type) {
     case MsgType.Image: {
-      const imageKey = imageAttachmentKey(content);
       const photo = (
         <MImage
-          key={imageKey}
+          key={imageAttachmentKey(content)}
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
           keepViewerOnFallback={!!albumMore}
-          renderImageContent={(image, style) => renderImageContent(imageKey, image, style)}
+          renderImageContent={renderImageContent}
         />
       );
       return albumMore === undefined ? withCaption(photo) : photo;
