@@ -711,7 +711,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           forkPrefixEventIds.has(id)
         );
       },
-      keepsRow: (event) => ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, forksByPoint),
+      keepsRow: (event, group) =>
+        ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, {
+          forksByPoint,
+          textAnchored: group.anchor === group.caption,
+        }),
     });
   }, [
     findResultId,

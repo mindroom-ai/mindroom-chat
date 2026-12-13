@@ -158,7 +158,7 @@ it('resolves reactions for a room-level sibling borrowed into an open thread', (
   );
   const [, file] = makeSend(false);
   const threadSet = {} as EventTimelineSet;
-  const ownsRow = () => ownsAttachmentSendRow(room, file, threadSet, new Set(), new Map());
+  const ownsRow = () => ownsAttachmentSendRow(room, file, threadSet, new Set());
   expect(ownsRow()).toBe(false);
   expect(memberTimelineSet(room, file, threadSet)).toBe(room.getUnfilteredTimelineSet());
   room.relations.aggregateChildEvent(
@@ -171,6 +171,46 @@ it('resolves reactions for a room-level sibling borrowed into an open thread', (
   );
   expect(ownsRow()).toBe(true);
 });
+
+it.each(['bundled', 'fallback'])(
+  'keeps an external file with %s replies and no SDK thread',
+  (source) => {
+    const room = new Room(
+      '!room:example.org',
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
+    const key = 'org.example.source_id';
+    const text = new MatrixEvent({
+      event_id: '$text',
+      room_id: room.roomId,
+      sender: '@sender:example.org',
+      type: 'm.room.message',
+      origin_server_ts: 7,
+      content: { msgtype: 'm.text', body: 'Text', [key]: 'joint' },
+    });
+    const file = new MatrixEvent({
+      ...text.event,
+      event_id: '$file',
+      content: { msgtype: 'm.file', body: 'File', url: 'mxc://example.org/file', [key]: 'joint' },
+      unsigned: source === 'bundled' ? { 'm.relations': { 'm.thread': { count: 2 } } } : undefined,
+    });
+    const rows = [text, file];
+    const options = { rows, relatedContentKeys: [key] };
+    expect(room.getThread('$file')).toBeNull();
+    expect(attachmentSendRows(options).hiddenEventIds.has('$file')).toBe(true);
+    const sends = attachmentSendRows({
+      ...options,
+      keepsRow: (event, group) =>
+        ownsAttachmentSendRow(room, event, room.getUnfilteredTimelineSet(), new Set(), {
+          textAnchored: group.anchor === group.caption,
+          fallbackReplyCount: source === 'fallback' ? 2 : undefined,
+        }),
+    });
+    expect(expandAttachmentSendRows(rows, sends)).toEqual(rows);
+    expect(sends.hiddenEventIds.size).toBe(0);
+  }
+);
 
 it('keeps attachment and gallery order when an earlier loaded file moves into the window', () => {
   const key = 'org.example.source_id';

@@ -54,6 +54,7 @@ import {
   relatedAttachmentIdentity,
 } from '../timeline/completeAttachmentSends';
 import { hasAttachmentSendRowOwner, memberTimelineSet } from '../timeline/attachmentSendRowOwners';
+import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { getRoomPinnedEventIds } from './threadPinning';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
@@ -517,9 +518,22 @@ export const buildThreadRecord = ({
     !hasLoadedEveryThreadReply(thread)
       ? relatedAttachmentFallbackReplies
       : undefined;
-  const sendReplies = fallbackReplies?.length
-    ? [...visibleReplyEvents, ...fallbackReplies]
-    : visibleReplyEvents;
+  // Plan external sends across already-loaded history, without changing SDK counts or coverage.
+  const liveReplies = relatedAttachmentKeys?.length ? new Set(visibleReplyEvents) : undefined;
+  const linkedReplies =
+    relatedAttachmentKeys?.length && thread && liveReplies
+      ? getThreadTimelineEvents(thread).filter(
+          (event) =>
+            !liveReplies.has(event) &&
+            (event.isRedacted() ||
+              (isVisibleThreadReplyEvent(event, room) &&
+                relatedAttachmentIdentity(event, relatedAttachmentKeys)))
+        )
+      : [];
+  const sendReplies =
+    linkedReplies.length || fallbackReplies?.length
+      ? [...linkedReplies, ...visibleReplyEvents, ...(fallbackReplies ?? [])]
+      : visibleReplyEvents;
   const completeSends = sendReplies.length
     ? planCompleteAttachmentSends(
         resolvedThreadRootEvent ? [resolvedThreadRootEvent, ...sendReplies] : sendReplies,
@@ -538,8 +552,7 @@ export const buildThreadRecord = ({
     : [];
   const foldedReplyIds = new Set<string>();
   const foldedAttachmentIds = new Set<string>();
-  const fallbackAnchorCandidates = fallbackReplies?.length ? new Set(fallbackReplies) : undefined;
-  const classicPreviewAnchors: MatrixEvent[] = [];
+  const additionalAttachmentPreviewAnchors: MatrixEvent[] = [];
   let attachmentPins = context?.attachmentPins;
   let rootCaption: MatrixEvent | undefined;
   let rootMemberIds: ReadonlySet<string> | undefined;
@@ -551,12 +564,16 @@ export const buildThreadRecord = ({
       const roomSet = room.getUnfilteredTimelineSet();
       if (
         children.some((event) =>
-          hasAttachmentSendRowOwner(room, event, roomSet, pinned, relatedAttachmentForks)
+          hasAttachmentSendRowOwner(room, event, roomSet, pinned, {
+            forksByPoint: relatedAttachmentForks,
+            textAnchored,
+          })
         )
       )
         continue;
       children.forEach((event) => foldedAttachmentIds.add(event.getId()!));
-      if (fallbackAnchorCandidates?.has(send.anchor)) classicPreviewAnchors.push(send.anchor);
+      if (!liveReplies?.has(send.anchor) && send.anchor.getId() !== threadRootId)
+        additionalAttachmentPreviewAnchors.push(send.anchor);
     }
     for (const child of children) {
       foldedReplyIds.add(child.getId()!);
@@ -587,7 +604,7 @@ export const buildThreadRecord = ({
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
     visibleReplyEvents,
-    classicPreviewAnchors,
+    additionalAttachmentPreviewAnchors,
     memberDisplayNameCache: context?.memberDisplayNames,
   });
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;

@@ -260,6 +260,17 @@ test('related media stays on its text in the room and thread while the plugin is
     await expect(
       row(answer).getByRole('button', { name: 'Copy Link: chart.png', exact: true })
     ).toBeVisible();
+    const classicFork = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Discuss the detail photo',
+      'io.mindroom.fork': { thread_id: root, event_id: detail },
+    });
+    await expect(row(detail)).toBeVisible();
+    await redactEvent(HOMESERVER, user.accessToken, roomId, classicFork, 'Remove Classic fork');
+    await expect(row(detail)).toHaveCount(0);
+    await expect(
+      row(answer).getByRole('button', { name: 'Copy Link: detail.png', exact: true })
+    ).toBeVisible();
 
     // Jump to Time stores Classic mode. Return to Threads for the badge baseline.
     await setRoomCompact(page, true);

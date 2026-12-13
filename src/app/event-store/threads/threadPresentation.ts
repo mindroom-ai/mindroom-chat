@@ -159,7 +159,7 @@ type ResolveThreadPresentationSnapshotOptions = {
   rootCaption?: MatrixEvent;
   rootMemberIds?: ReadonlySet<string>;
   foldedAttachmentIds?: ReadonlySet<string>;
-  classicPreviewAnchors?: MatrixEvent[];
+  additionalAttachmentPreviewAnchors?: MatrixEvent[];
   thread?: VisibleThreadEventCollectionLike | null;
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
@@ -175,7 +175,7 @@ export const resolveThreadPresentationSnapshot = ({
   rootCaption,
   rootMemberIds,
   foldedAttachmentIds,
-  classicPreviewAnchors,
+  additionalAttachmentPreviewAnchors,
   preferredSummaryInfo,
   preferredRootPreviewText,
   fallbackLatestReplyPreviewText,
@@ -228,8 +228,8 @@ export const resolveThreadPresentationSnapshot = ({
   let loadedPreviewEvent: MatrixEvent | undefined;
   let loadedPreview: ThreadPreview | undefined;
   let loadedActivityTs = -Infinity;
-  const previewEvents = classicPreviewAnchors?.length
-    ? [...classicPreviewAnchors, ...replyEvents]
+  const previewEvents = additionalAttachmentPreviewAnchors?.length
+    ? [...additionalAttachmentPreviewAnchors, ...replyEvents]
     : replyEvents;
   for (let i = previewEvents.length - 1; i >= 0; i -= 1) {
     const candidate = previewEvents[i]!;

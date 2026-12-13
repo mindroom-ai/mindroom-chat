@@ -255,7 +255,7 @@ export function RoomRowsTimeline({
     focusEventId
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
-  const { threadReplyCountMap, pinnedEventIds } = threadIndex;
+  const { threadReplyCountMap, pinnedEventIds, relatedAttachmentForksByThread } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
     () =>
@@ -352,6 +352,10 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
+  const attachmentThreadRecords = relatedAttachmentsEnabled
+    ? threadIndex.threadRecordMap
+    : undefined;
+  const attachmentReplyCounts = relatedAttachmentsEnabled ? threadReplyCountMap : undefined;
   const attachmentSends = useMemo(() => {
     void rowDataRevision;
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
@@ -379,16 +383,34 @@ export function RoomRowsTimeline({
         isHiddenWithoutPastes(event) ||
         voiceTranscripts.byVoiceId.has(event.getId() ?? '') ||
         voiceTranscripts.pendingVoiceIds.has(event.getId() ?? ''),
-      keepsRow: (event) =>
-        ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, feature.forksByPoint),
+      keepsRow: (event, group) => {
+        const id = event.getId()!;
+        const textAnchored = group.anchor === group.caption;
+        return ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, {
+          textAnchored,
+          forksByPoint:
+            (showThreadRepliesInRoom && textAnchored
+              ? relatedAttachmentForksByThread?.get(event.threadRootId ?? '')
+              : undefined) ?? feature.forksByPoint,
+          fallbackReplyCount: textAnchored
+            ? Math.max(
+                attachmentReplyCounts?.get(id) ?? 0,
+                attachmentThreadRecords?.get(id)?.status.replyCount ?? 0
+              )
+            : undefined,
+        });
+      },
     });
   }, [
+    attachmentReplyCounts,
+    attachmentThreadRecords,
     feature.forksByPoint,
     findResultId,
     findSearching,
     isHiddenWithoutPastes,
     membershipPinnedIds,
     pinnedEventIds,
+    relatedAttachmentForksByThread,
     relatedContentKeys,
     relatedAttachmentsEnabled,
     renderableEvents,

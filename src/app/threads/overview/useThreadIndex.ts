@@ -125,6 +125,7 @@ type WarmThreadIndexEntry = {
     | 'threadListReady'
     | 'threadListSettled'
     | 'pinnedEventIds'
+    | 'relatedAttachmentForksByThread'
     | 'triggersReady'
     | 'triggersFetching'
     | 'refreshRoomThreadList'
@@ -163,6 +164,7 @@ export type ThreadIndexSnapshot = {
 };
 
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
+  relatedAttachmentForksByThread: ReturnType<typeof useRoomThreadForks>;
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: VisibleThreadRootData;
   compactThreadRootData: VisibleThreadRootData;
@@ -988,6 +990,7 @@ export const useThreadIndex = ({
 
   return {
     ...data,
+    relatedAttachmentForksByThread,
     // A frozen index does not prove the server list finished paging.
     threadListLoading: roomThreadListLoading,
     threadListReady:

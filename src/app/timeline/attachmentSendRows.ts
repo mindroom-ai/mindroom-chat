@@ -96,7 +96,7 @@ export const attachmentSendRows = ({
   loadedChildren?: (anchor: MatrixEvent) => readonly MatrixEvent[] | undefined;
   getContent?: (event: MatrixEvent) => Record<string, unknown>;
   isHidden?: (event: MatrixEvent) => boolean;
-  keepsRow?: (event: MatrixEvent) => boolean;
+  keepsRow?: (event: MatrixEvent, group: CompleteAttachmentSend) => boolean;
   room?: Room;
 }): AttachmentSendRows => {
   const extra = loadedChildren && rows.flatMap((row) => loadedChildren(row) ?? []);
@@ -121,7 +121,7 @@ export const attachmentSendRows = ({
   for (const group of groups) {
     const id = group.anchor.getId()!;
     const tail = group.members.filter((event) => event !== group.anchor);
-    if (!rowIds.has(id) || tail.some((event) => keepsRow?.(event))) continue;
+    if (!rowIds.has(id) || tail.some((event) => keepsRow?.(event, group))) continue;
     byAnchor.set(id, group);
     tail.forEach((event) => hiddenEventIds.add(event.getId()!));
   }

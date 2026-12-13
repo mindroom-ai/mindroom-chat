@@ -1,5 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { createClient, EventStatus, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  Direction,
+  EventStatus,
+  EventTimeline,
+  MatrixEvent,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord, buildThreadRecordMap } from './threadRecord';
 import * as threadUtils from './threadUtils';
@@ -304,6 +312,52 @@ describe('buildThreadRecord', () => {
       foldedAttachmentReplies: 1,
       presentation: { latestReplyPreviewText: 'File 1', messageCount: 2 },
     });
+  });
+
+  it('folds a pair in an older linked SDK segment without shrinking raw reply counts', () => {
+    const key = 'org.example.source_id';
+    const reply = (id: string, ts: number, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: '!room:server',
+        sender: '@sender:server',
+        type: 'm.room.message',
+        origin_server_ts: ts,
+        content: { ...content, 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+      });
+    const root = makeRootWithServerCount(3);
+    const text = reply('$text', 2000, { body: 'Older text', msgtype: 'm.text', [key]: 'pair' });
+    const file = reply('$file', 2000, {
+      body: 'Older file',
+      msgtype: 'm.file',
+      url: 'mxc://server/file',
+      [key]: 'pair',
+    });
+    const recent = reply('$recent', 3000, { body: 'Newer reply', msgtype: 'm.text' });
+    const thread = makeSdkThread(root, [recent], 3);
+    const room = makeRoom({ rootEvent: root, thread });
+    vi.mocked(room.getThread).mockImplementation((id) => (id === '$root' ? thread : null));
+    const timelineSet = new Room(
+      room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:server'
+    ).getUnfilteredTimelineSet();
+    const older = new EventTimeline(timelineSet);
+    older.getEvents().push(text, file, new MatrixEvent(file.event));
+    const live = timelineSet.getLiveTimeline();
+    live.getEvents().push(recent);
+    live.setNeighbouringTimeline(older, Direction.Backward);
+    older.setNeighbouringTimeline(live, Direction.Forward);
+    vi.spyOn(thread, 'getUnfilteredTimelineSet').mockReturnValue(timelineSet);
+
+    const record = buildThreadRecord({ room, threadRootId: '$root', relatedAttachmentKeys: [key] });
+    expect(record).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 3 },
+      cache: { expectedReplyCount: 3 },
+      presentation: { messageCount: 3, latestReplyPreviewText: 'Newer reply' },
+    });
+    expect(thread.length).toBe(3);
   });
 
   it("shows a partly loaded thread's total count on the card and the badge", () => {
