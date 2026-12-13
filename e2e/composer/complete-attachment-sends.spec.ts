@@ -671,9 +671,18 @@ test.describe('on a narrow touchscreen', () => {
           );
         })
       ).toBe(true);
-      expect((await download.boundingBox())!.y).toBeGreaterThanOrEqual(
-        (await label.boundingBox())!.y + (await label.boundingBox())!.height
+      // Sample both edges in the same browser task so scrolling cannot skew the comparison.
+      const { labelBottom, downloadTop } = await label.evaluate(
+        (filename, button) => {
+          if (!filename.isConnected || !button.isConnected) throw new Error('Detached album tile');
+          return {
+            labelBottom: filename.getBoundingClientRect().bottom,
+            downloadTop: button.getBoundingClientRect().top,
+          };
+        },
+        await download.elementHandle()
       );
+      expect(downloadTop).toBeGreaterThanOrEqual(labelBottom);
     }
     await expect(row.getByText(overflowName, { exact: true })).toHaveCount(0);
     await row.getByRole('button', { name: `View ${retryName}`, exact: true }).tap();
