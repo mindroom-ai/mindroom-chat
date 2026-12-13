@@ -8,6 +8,8 @@ export const menuDividerInset = config.space.S300;
 const menuRowRadius = createVar();
 const menuDividerMargin = createVar();
 
+export const overlaySurface = style({ selectors: { ':where(&)': { borderRadius: menuRadius } } });
+
 export const menuSurface = style({
   selectors: {
     '&&': {

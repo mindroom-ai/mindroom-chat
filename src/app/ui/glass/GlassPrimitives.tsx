@@ -34,6 +34,7 @@ import {
   menuDividerSurface,
   menuItemSurface,
   menuSurface,
+  overlaySurface,
 } from './Surface.css';
 import { DialogNoticeSlot } from '../noticeSlots';
 import { MenuRoleProvider, useMenuBehaviour, useMenuItemRole } from './menuBehaviour';
@@ -130,6 +131,7 @@ export const Surface = as<'div', SurfaceProps>(
               surface.className,
               appearance === 'glass' && level === 'overlay' && glassScrollPanel,
               appearance === 'glass' && level === 'overlay' && glassFloating,
+              level === 'overlay' && overlaySurface,
               className
             )}
           />

@@ -148,6 +148,7 @@ test('scrolls to the date input and actions past wrapped presets in a short view
   await openInspector(page);
   await inspector(page).getByRole('button', { name: 'Due date' }).click();
   const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+  await expect(popup).toHaveCSS('border-radius', '14px');
   const apply = popup.getByRole('button', { name: 'Apply', exact: true });
   await expect(apply).not.toBeInViewport({ ratio: 1 });
 
