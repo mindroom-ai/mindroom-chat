@@ -22,6 +22,7 @@ import {
   type ThreadSource,
 } from './threadRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
   getRetainedThreadSummaryReply,
@@ -264,6 +265,7 @@ export const resolveThreadPresentationSnapshot = ({
   const remaining = new Set([saved?.eventId, rootCaptionId, ...extras.map((e) => e?.getId())]);
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
+  let failedReply: MatrixEvent | undefined;
   const consider = (id: string, loaded?: MatrixEvent) => {
     const extra = remaining.delete(id);
     const isCaption = id === rootCaptionId;
@@ -272,31 +274,36 @@ export const resolveThreadPresentationSnapshot = ({
     const activity = loaded && getThreadReplyActivityTs(loaded, finishOf(loaded));
     if (!extra && reply && activity !== undefined && activity <= (reply.ts ?? 0)) return;
     const retained = isCaption ? evidence?.caption : saved;
-    const revision = resolveThreadRevision(
-      room,
-      id,
-      extra ? [loaded, ...extras] : [loaded],
-      retained,
-      thread?.timelineSet
-    );
-    if (!revision) return;
-    const { event, source, content } = revision;
+    const copies = extra ? [loaded, ...extras] : [loaded];
+    const revision = resolveThreadRevision(room, id, copies, retained, thread?.timelineSet);
     if (isCaption) {
-      caption = threadPreviewSource(revision);
+      if (revision) caption = threadPreviewSource(revision);
       return;
     }
+    const event = revision
+      ? revision.event
+      : copies.find((copy) => copy?.getId() === id && copy.isDecryptionFailure?.());
     if (
       event &&
       (!isVisibleThreadReplyEvent(event, room) ||
         isFolded(event) ||
-        isThreadSummaryContent(content ?? {}))
+        isThreadSummaryContent(revision?.content ?? {}))
     )
       return;
+    if (!revision) {
+      if (
+        event &&
+        !isKnownRedactedEventId(room, id) &&
+        event.getTs() > (failedReply?.getTs() ?? -Infinity)
+      )
+        failedReply = event;
+      return;
+    }
     const ts = event
       ? event === loaded
         ? activity
         : getThreadReplyActivityTs(event, finishOf(event))
-      : source.ts;
+      : revision.source.ts;
     if (reply && (ts ?? 0) <= (reply.ts ?? 0)) return;
     const preview = threadPreviewSource(revision);
     if (preview.text) reply = { ...preview, ts };
@@ -321,14 +328,17 @@ export const resolveThreadPresentationSnapshot = ({
     reply = undefined;
   const fallback = !reply && allowFallback;
   const text = reply?.text ?? (fallback ? fallbackLatestReplyPreviewText : undefined);
+  const placeholder = text ? undefined : failedReply;
   const lastEvent =
     !text &&
+    !placeholder &&
     replyEvents.findLast(
       (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
     );
-  const display = reply ?? (lastEvent ? decryptionPlaceholder(lastEvent) : undefined);
+  const display = reply ?? decryptionPlaceholder(placeholder);
   const lastSenderId =
     reply?.senderId ??
+    placeholder?.getSender() ??
     (lastEvent ? getThreadParticipantSenderId(lastEvent) : undefined) ??
     (fallback ? fallbackLastSenderId : undefined) ??
     (onlyRootParts ? undefined : fallbackParticipantIds?.find((candidateId) => !!candidateId));
