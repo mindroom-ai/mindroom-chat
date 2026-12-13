@@ -586,7 +586,11 @@ describe('dictationAudioCapture immediate mic release', () => {
         handlers.message?.(new MessageEvent('message', { data: { type: 'stopped' } }));
         await stopPromise;
       } else {
-        const failed = expect(opening).rejects.toThrow(/microphone|audio capture/i);
+        const failed = expect(opening).rejects.toThrow(
+          mode === 'stalled startup'
+            ? /^Dictation audio capture timed out\.$/
+            : /microphone|audio capture/i
+        );
         await listening;
         if (mode === 'track ended') track.dispatchEvent(new Event('ended'));
         else if (mode === 'processor error') handlers.error?.();

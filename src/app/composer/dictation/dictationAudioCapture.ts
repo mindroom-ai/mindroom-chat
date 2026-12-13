@@ -185,7 +185,7 @@ export const createBrowserCaptureFactory =
         new Promise<never>((_, reject) => {
           failStartup = reject;
           startupTimer = setTimeout(
-            () => reject(new DictationCaptureError('The microphone did not deliver audio.')),
+            () => reject(new DictationCaptureError('Dictation audio capture timed out.')),
             BROWSER_CAPTURE_START_TIMEOUT_MS
           );
         });
