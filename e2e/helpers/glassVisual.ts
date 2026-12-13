@@ -120,31 +120,64 @@ export const expectVerticalGlassRim = async (page: Page, surface: Locator) => {
   expect.soft(painted[8], `${surface}: rim leaves the interior clear`).toEqual(plain[8]);
 };
 
-export async function expectRoomListToMatchRail(header: Locator) {
-  const { actual, expected } = await header.evaluate((element) => {
-    const fill = (node: Element) => getComputedStyle(node).backgroundColor;
-    const rail = fill(document.querySelector('nav[aria-label="Main"]')!);
-    // PageNav is transparent; the nearest painted ancestor supplies the column's color.
-    let panel: Element = element.closest('nav')!;
-    while (fill(panel) === 'rgba(0, 0, 0, 0)' && panel.parentElement) panel = panel.parentElement;
+// Runs in the page: keep the color parser inside this callback for Playwright serialization.
+function readNavHeader(element: Element, matchRail: boolean) {
+  const fill = (node: Element) => {
+    const background = getComputedStyle(node).backgroundColor;
+    if (background === 'transparent') return { rgb: [0, 0, 0], alpha: 0 };
+    const match = /^(?:(rgba?)\(|color\(srgb )(.+)\)$/.exec(background);
+    const values =
+      match?.[2]
+        ?.trim()
+        .split(/[\s,/]+/)
+        .map(Number) ?? [];
+    if (values.length < 3 || values.length > 4 || !values.every(Number.isFinite)) {
+      throw new Error(`Unexpected background color: ${background}`);
+    }
+    const scale = match?.[1] ? 1 : 255;
+    return {
+      rgb: values.slice(0, 3).map((value) => Math.round(value * scale)),
+      alpha: values[3] ?? 1,
+    };
+  };
+  const viewport = element.closest('[data-y-scrollbar-width]')!;
+  const css = getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  const viewportRect = viewport.getBoundingClientRect();
+  // PageNav is transparent; find the nearest painted ancestor starting at the column itself.
+  let panel = matchRail ? element.closest('nav') : element.parentElement;
+  while (panel && fill(panel).alpha === 0) panel = panel.parentElement;
 
-    // Compare the glass's tint without its alpha or browser-specific color serialization.
-    const probe = document.createElement('span');
-    element.append(probe);
-    const opaque = (color: string) => {
-      probe.style.color = `color(from ${color} srgb r g b / 1)`;
-      return getComputedStyle(probe).color;
-    };
-    const tint = opaque(rail);
-    const actual = {
-      panel: fill(panel),
-      titleTint: opaque(fill(element)),
-      controlsTint: opaque(fill(element.nextElementSibling!)),
-    };
-    probe.remove();
-    return { actual, expected: { panel: rail, titleTint: tint, controlsTint: tint } };
-  });
-  expect(actual).toEqual(expected);
+  return {
+    offset: rect.top - viewportRect.top,
+    edges: [rect.left - viewportRect.left, viewportRect.right - rect.right],
+    border: [css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth, css.borderLeftWidth],
+    shadow: css.boxShadow,
+    highlight: css.backgroundImage,
+    filter: css.backdropFilter,
+    scrolled: viewport.scrollTop > 0,
+    titleTint: fill(element),
+    panelFill: panel ? fill(panel) : null,
+    railFill: matchRail ? fill(document.querySelector('nav[aria-label="Main"]')!) : null,
+    controlsTint: matchRail ? fill(element.nextElementSibling!) : null,
+  };
+}
+
+export async function expectRoomListToMatchRail(header: Locator) {
+  const { panelFill, railFill, titleTint, controlsTint } = await header.evaluate(
+    readNavHeader,
+    true
+  );
+  expect(railFill?.alpha).toBe(1);
+  expect(panelFill, 'Room list background').toEqual(railFill);
+  for (const [label, tint] of [
+    ['Title glass', titleTint],
+    ['Controls glass', controlsTint!],
+  ] as const) {
+    expect(tint.rgb, label).toEqual(railFill?.rgb);
+    expect(tint.alpha, label).toBeGreaterThan(0);
+    expect(tint.alpha, label).toBeLessThan(1);
+  }
 }
 
 // Catch a header outside its scrolling viewport, a strip of the list showing beside
@@ -156,50 +189,16 @@ export async function expectFloatingNavHeader(
   await expect(header).toBeVisible();
   const scroll = header.locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
   await expect(scroll).toHaveCount(1);
-  const geometry = () =>
-    header.evaluate((element) => {
-      const viewport = element.closest('[data-y-scrollbar-width]')!;
-      const css = getComputedStyle(element);
-      const rect = element.getBoundingClientRect();
-      const viewportRect = viewport.getBoundingClientRect();
-      return {
-        offset: rect.top - viewportRect.top,
-        edges: [rect.left - viewportRect.left, viewportRect.right - rect.right],
-        border: [
-          css.borderTopWidth,
-          css.borderRightWidth,
-          css.borderBottomWidth,
-          css.borderLeftWidth,
-        ],
-        shadow: css.boxShadow,
-        highlight: css.backgroundImage,
-        filter: css.backdropFilter,
-        alpha: Number(css.backgroundColor.split('/')[1]?.replace(')', '').trim()),
-        // The fill's color, and that of the nearest panel around it, as 0 to 255 channels.
-        ...(() => {
-          const channels = (fill: string) => {
-            const numbers = (fill.match(/[\d.]+/g) ?? []).map(Number).slice(0, 3);
-            const scale = fill.startsWith('color(') ? 255 : 1;
-            return numbers.map((value) => Math.round(value * scale));
-          };
-          const clear = (node: Element) =>
-            /^rgba\(0, 0, 0, 0\)$|^transparent$/.test(getComputedStyle(node).backgroundColor);
-          let panel = element.parentElement;
-          while (panel && clear(panel)) panel = panel.parentElement;
-          return {
-            color: channels(css.backgroundColor),
-            panelColor: panel ? channels(getComputedStyle(panel).backgroundColor) : [],
-            scrolled: viewport.scrollTop > 0,
-          };
-        })(),
-      };
-    });
+  const geometry = () => header.evaluate(readNavHeader, false);
   await expect.poll(async () => (await geometry()).offset).toBeCloseTo(0, 0);
   // A nested title's tint follows the scroll event, which comes after a scroll.
   if (inheritsPanelTint) {
     await expect
       .poll(async () => {
-        const { scrolled, alpha } = await geometry();
+        const {
+          scrolled,
+          titleTint: { alpha },
+        } = await geometry();
         return scrolled ? alpha >= 0.9 : alpha === 0;
       })
       .toBe(true);
@@ -213,13 +212,14 @@ export async function expectFloatingNavHeader(
   expect(material.filter).not.toContain('url(');
   // Content scrolling beneath a title takes the dense tint (94%, 90% in dark themes) under it. A
   // title inside a panel has the panel's color, and no tint of its own until its list scrolls.
-  if (!inheritsPanelTint) expect(material.alpha).toBeGreaterThanOrEqual(0.9);
-  else if (!material.scrolled) expect(material.alpha).toBe(0);
+  const { titleTint, panelFill } = material;
+  if (!inheritsPanelTint) expect(titleTint.alpha).toBeGreaterThanOrEqual(0.9);
+  else if (!material.scrolled) expect(titleTint.alpha).toBe(0);
   else {
-    expect(material.alpha).toBeGreaterThanOrEqual(0.9);
-    expect(material.color).toEqual(material.panelColor);
+    expect(titleTint.alpha).toBeGreaterThanOrEqual(0.9);
+    expect(titleTint.rgb).toEqual(panelFill?.rgb);
   }
-  expect(material.alpha).toBeLessThan(1);
+  expect(titleTint.alpha).toBeLessThan(1);
   const scrollbar = scroll.getByRole('scrollbar', { includeHidden: true });
   await expect(scrollbar).toHaveCount(1);
   expect(await scroll.evaluate((el) => getComputedStyle(el).scrollbarWidth)).toBe('none');
