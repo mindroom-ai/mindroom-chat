@@ -9,6 +9,7 @@ import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
+import { useMobileKeyboardViewportFix } from '../../src/app/native/useMobileKeyboardViewportFix';
 import { ActionDialog } from '../../src/app/ui/ActionDialog';
 import { ChoiceMenu } from '../../src/app/ui/ChoiceMenu';
 import { PopOut } from '../../src/app/ui/directional';
@@ -31,6 +32,9 @@ import { TextAreaField } from '../../src/app/ui/kit/TextAreaField';
 import { TextField } from '../../src/app/ui/kit/TextField';
 
 const params = new URLSearchParams(location.search);
+const oppositeDir = params.get('dir') === 'rtl' ? 'ltr' : 'rtl';
+const defaultTitle = params.get('title');
+const longForm = params.has('longForm');
 const theme = THEMES.find(({ name }) => name === params.get('theme')) ?? LightTheme;
 applyThemeToDom(theme);
 if (params.get('dir') === 'rtl') {
@@ -40,6 +44,8 @@ if (params.get('dir') === 'rtl') {
   applyRtl();
   i18n.on('languageChanged', applyRtl);
 }
+
+const TrailPrefix = () => '@';
 
 const stages = [
   {
@@ -82,12 +88,14 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
   const [tags, setTags] = useState(['research']);
   return (
     <FormSheet
-      title="Trail inspector"
+      title={defaultTitle ?? 'Trail inspector'}
       placement={placement}
       onClose={onClose}
       closeLabel="Close inspector"
       headerContent={
-        <InlineEditableText label="Trail title" size="title" value={title} onCommit={setTitle} />
+        defaultTitle === null ? (
+          <InlineEditableText label="Trail title" size="title" value={title} onCommit={setTitle} />
+        ) : undefined
       }
       footer={
         <SheetActions>
@@ -138,6 +146,7 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
             <MultiSelect ariaLabel="Trail tags" value={tags} options={labels} onChange={setTags} />
           </PropertyRow>
         </PropertyList>
+        {longForm && <div aria-hidden="true" style={{ blockSize: 224 }} />}
         <TextAreaField
           label="Notes"
           defaultValue="Start beside the old pear trees."
@@ -158,6 +167,7 @@ function Gallery() {
   const [order, setOrder] = useState(0);
   const [orderAnchor, setOrderAnchor] = useState<RectCords>();
   const [name, setName] = useState('Orchard trail');
+  const [distance, setDistance] = useState('12');
   const [description, setDescription] = useState(
     'Bring a pencil, a notebook and a spare water bottle.'
   );
@@ -165,6 +175,7 @@ function Gallery() {
   const descriptionOverLimit = description.length > DESCRIPTION_LIMIT;
   const choices = [{ name: 'Latest changes' }, { name: 'Oldest changes', detail: 'First to last' }];
   useEffect(() => installOverlayFocus(), []);
+  useMobileKeyboardViewportFix();
 
   return (
     <ScreenSizeProvider value={size}>
@@ -263,6 +274,45 @@ function Gallery() {
                 mode="datetime"
                 value={date}
                 onChange={setDate}
+              />
+              <TextField label="Trail name" defaultValue="Old orchard" />
+              <TextField appearance="quiet" label="Quiet trail name" defaultValue="Old orchard" />
+              <TextField
+                appearance="quiet"
+                label="Quiet trail code"
+                before="@"
+                after=".net"
+                dir={oppositeDir}
+                defaultValue="ORC"
+              />
+              <TextField label="Trail handle" before="@" defaultValue="orchard" />
+              <TextField
+                label="Trail alias"
+                before={<TrailPrefix />}
+                after={<>.net</>}
+                defaultValue="orchard"
+              />
+              <TextField
+                label="Trail code"
+                dir={oppositeDir}
+                defaultValue="ORC"
+                clear={{ label: 'Clear trail code', onClear: () => {} }}
+              />
+              <TextField
+                label="Trail marker"
+                before={<bdi dir={oppositeDir}>A</bdi>}
+                after={<bdi dir={oppositeDir}>B</bdi>}
+                defaultValue="12"
+              />
+              <TextField
+                label="Distance"
+                before={<span aria-hidden>≈</span>}
+                after="km"
+                value={distance}
+                onChange={(event) => setDistance(event.currentTarget.value)}
+                clear={
+                  distance ? { label: 'Clear distance', onClear: () => setDistance('') } : undefined
+                }
               />
             </Box>
           </Surface>

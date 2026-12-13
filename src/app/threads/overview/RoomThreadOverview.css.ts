@@ -1,6 +1,7 @@
 import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { menuSurface } from '../../ui/glass/Surface.css';
+import { textFieldInset } from '../../ui/kit/Fields.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import {
@@ -456,14 +457,13 @@ export const SearchContainer = style({
   maxInlineSize: '100%',
 });
 export const SearchInput = style({
-  selectors: { '&&&': { padding: 0 } },
+  selectors: { '&&': { vars: { [textFieldInset]: toRem(4) } } },
   '@media': {
     'not all and (pointer: coarse)': {
       selectors: { '&&': { minBlockSize: TOOLBAR_CONTROL_SIZE } },
     },
   },
 });
-globalStyle(`${SearchInput} > input`, { paddingInline: toRem(4) });
 // Size the FieldChrome wrapper, not the input inside it.
 globalStyle(`${SearchContainer} > :has(> ${SearchInput})`, {
   flex: `1 1 ${toRem(140)}`,

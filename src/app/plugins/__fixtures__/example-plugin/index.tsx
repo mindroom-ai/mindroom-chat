@@ -1346,6 +1346,7 @@ function SaveTranscript({ transcript }: CallTranscriptActionProps) {
 }
 
 const plugin: ClientPlugin = {
+  relatedAttachmentKeys: ['org.example.source_id'],
   conversationCovers: [
     {
       covers: (room) => coveredRooms.has(room.roomId),

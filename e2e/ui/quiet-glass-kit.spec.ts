@@ -1,12 +1,152 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pressTab } from '../helpers/keyboard';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
 const inspector = (page: Page) => page.getByRole('dialog', { name: 'Trail inspector' });
-const openInspector = async (page: Page, placement: 'modal' | 'side' = 'modal') => {
+const openInspector = async (
+  page: Page,
+  placement: 'modal' | 'side' = 'modal',
+  title = 'Trail inspector'
+) => {
   await page.getByRole('button', { name: `Open ${placement} inspector` }).click();
-  await expect(inspector(page)).toBeVisible();
+  const sheet = page.getByRole('dialog', { name: title, exact: true });
+  await expect(sheet).toBeVisible();
+  return sheet;
 };
+
+const fieldCases = [
+  [
+    'uses its full inset hit area',
+    [
+      ['Trail name', false, false],
+      ['Board name', false, true],
+      ['Trail handle', true, false],
+      ['Distance', true, true],
+    ],
+  ],
+  [
+    'keeps text and mixed-direction slot insets',
+    [
+      ['Trail alias', true, true],
+      ['Trail code', false, true, 'input'],
+      ['Trail marker', true, true, 'slots'],
+    ],
+  ],
+  [
+    'keeps quiet edges flush with and without slots',
+    [
+      ['Quiet trail name', false, false],
+      ['Quiet trail code', true, true, 'input'],
+    ],
+    true,
+  ],
+] as const;
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone fields' : 'desktop fields', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+    });
+
+    for (const dir of ['ltr', 'rtl']) {
+      for (const [coverage, fields, quiet] of fieldCases) {
+        test(`TextField ${coverage} (${dir}) @webkit`, async ({ page }) => {
+          await page.goto(`${path}?dir=${dir}`);
+          expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+
+          for (const [name, before, after, opposite] of fields) {
+            await test.step(name, async () => {
+              const input = page.getByRole('textbox', { name, exact: true });
+              await input.scrollIntoViewIfNeeded();
+              const layout = await input.evaluate((node) => {
+                const wrapper = node.parentElement!;
+                const box = wrapper.getBoundingClientRect();
+                const rect = node.getBoundingClientRect();
+                const style = getComputedStyle(wrapper);
+                const inputStyle = getComputedStyle(node);
+                const { paddingLeft, paddingRight } = inputStyle;
+                const rtl = style.direction === 'rtl';
+                const start = (bounds: DOMRect) => (rtl ? -bounds.right : bounds.left);
+                const end = (bounds: DOMRect) => (rtl ? -bounds.left : bounds.right);
+                const children = [...wrapper.childNodes].map((child) => {
+                  if (child instanceof Element) return child.getBoundingClientRect();
+                  const range = document.createRange();
+                  range.selectNodeContents(child);
+                  return range.getBoundingClientRect();
+                });
+                // Hit-test just inside the painted wrapper, not relative to the native input.
+                const y = box.top + box.height / 2;
+                const point = (x: number) => ({
+                  x,
+                  y,
+                  hit: document.elementFromPoint(x, y)?.tagName,
+                });
+                return {
+                  dir: style.direction,
+                  height: box.height,
+                  blockGaps: [rect.top - box.top, box.bottom - rect.bottom],
+                  startInset: start(children[0]!) - start(box),
+                  endInset: end(box) - end(children.at(-1)!),
+                  inputDir: inputStyle.direction,
+                  slotDirs: [...wrapper.querySelectorAll('bdi')].map(
+                    (slot) => getComputedStyle(slot).direction
+                  ),
+                  paddingInlineStart: rtl ? paddingRight : paddingLeft,
+                  paddingInlineEnd: rtl ? paddingLeft : paddingRight,
+                  gaps: children.slice(1).map((child, i) => start(child) - end(children[i]!)),
+                  gap: parseFloat(style.columnGap),
+                  start: point(rtl ? box.right - 3 : box.left + 3),
+                  end: point(rtl ? box.left + 3 : box.right - 3),
+                };
+              });
+
+              for (const edge of ['start', 'end'] as const) {
+                if (edge === 'start' ? before : after) continue;
+                const { x, y, hit } = layout[edge];
+                expect.soft(hit, `${name}: ${edge} edge hit target`).toBe('INPUT');
+                await input.evaluate((node) => node.blur());
+                const press = () => (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+                await press();
+                await expect
+                  .soft(input, `${name}: focus at ${edge} edge`)
+                  .toBeFocused({ timeout: 1000 });
+                if (!before && !after) {
+                  await input.focus();
+                  await press();
+                  await expect
+                    .soft(input, `${name}: keeps focus at ${edge} edge`)
+                    .toBeFocused({ timeout: 1000 });
+                }
+              }
+
+              const oppositeDir = dir === 'rtl' ? 'ltr' : 'rtl';
+              expect(layout.dir).toBe(dir);
+              expect(layout.inputDir).toBe(opposite === 'input' ? oppositeDir : dir);
+              if (opposite === 'slots') expect(layout.slotDirs).toEqual([oppositeDir, oppositeDir]);
+              expect(layout.height).toBeGreaterThanOrEqual(phone ? 44 : quiet ? 30 : 34);
+              const inset = quiet ? 0 : 10;
+              for (const gap of layout.blockGaps) expect(gap).toBeCloseTo(0, 1);
+              expect
+                .soft(layout.startInset, `${name}: start inset`)
+                .toBeCloseTo(before ? inset : 0, 1);
+              expect.soft(layout.endInset, `${name}: end inset`).toBeCloseTo(after ? inset : 0, 1);
+              for (const gap of layout.gaps)
+                expect.soft(gap, `${name}: slot gap`).toBeCloseTo(layout.gap, 1);
+              expect
+                .soft(layout.paddingInlineStart, `${name}: start padding`)
+                .toBe(`${before ? 0 : inset}px`);
+              expect
+                .soft(layout.paddingInlineEnd, `${name}: end padding`)
+                .toBe(`${after ? 0 : inset}px`);
+            });
+          }
+        });
+      }
+    }
+  });
+}
 
 for (const phone of [false, true]) {
   test.describe(phone ? 'phone bottom sheet' : 'desktop modal', () => {
@@ -133,6 +273,34 @@ for (const phone of [false, true]) {
   });
 }
 
+test('sizes the modal inspector like the side dock and fits it after resize @webkit', async ({
+  page,
+}) => {
+  const desktop = { width: 1200, height: 820 };
+  const fullWidth = 480; // 30rem at the default root font size.
+  await page.setViewportSize(desktop);
+  await page.goto(path);
+  await openInspector(page);
+  const sheet = inspector(page);
+  // The modal role is on the focus wrapper, not the Folds dialog surface inside it.
+  const modal = sheet.locator(':scope > *').first();
+  await expect.poll(async () => (await modal.boundingBox())?.width).toBe(fullWidth);
+
+  await page.setViewportSize({ ...desktop, width: 420 });
+  await expect.poll(async () => (await modal.boundingBox())?.width).toBe(388);
+  await expect(modal).toBeInViewport({ ratio: 1 });
+
+  await sheet.getByRole('button', { name: 'Close inspector' }).click();
+  await expect(sheet).toBeHidden();
+  await page.setViewportSize(desktop);
+  await openInspector(page, 'side');
+  const dock = sheet.locator('xpath=..');
+  expect(await sheet.boundingBox()).toMatchObject({
+    width: fullWidth,
+    height: (await dock.boundingBox())!.height,
+  });
+});
+
 test('scrolls to the date input and actions past wrapped presets in a short viewport @webkit', async ({
   page,
 }) => {
@@ -231,3 +399,137 @@ test('the end-docked inspector closes child pickers first, while the page stays 
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
 });
+
+const bounds = (target: Locator) =>
+  target.evaluate((element) => {
+    const { top, bottom, left, right, height } = element.getBoundingClientRect();
+    return { top, bottom, left, right, height };
+  });
+
+const keyboardViewport = async (page: Page, height: number, top: number, eventName = 'resize') => {
+  const root = page.locator('html');
+  await page.evaluate(
+    ([height, top, eventName]) => window.__setKeyboardViewport!(height, top, eventName),
+    [height, top, eventName] as const
+  );
+  await expect(root).toHaveCSS('--app-height', `${height}px`);
+  await expect(root).toHaveCSS('--app-viewport-offset-top', `${top}px`);
+};
+
+test.describe('phone with a keyboard-panned visual viewport', () => {
+  test.use({ viewport: { width: 390, height: 793 }, hasTouch: true });
+
+  test('keeps the header, focused notes and pinned footer above the keyboard @webkit', async ({
+    context,
+    page,
+  }) => {
+    await standInVisualViewport(context);
+    await page.goto(path);
+    // Use a nonzero top inset like a native status bar so even the top edge of the header clears it.
+    await page.addStyleTag({ content: ':root { --app-inset-top: 20px; }' });
+    const sheet = await openInspector(page);
+    const notes = sheet.getByRole('textbox', { name: 'Notes' });
+    const save = sheet.getByRole('button', { name: 'Save changes' });
+    const header = sheet.locator('header');
+    const scroller = sheet.locator('[data-y-scrollbar-width]').filter({
+      has: page.getByRole('textbox', { name: 'Notes' }),
+    });
+    await notes.focus();
+
+    for (const top of [0, 170, 336]) {
+      await keyboardViewport(page, 457, top, top === 0 ? 'resize' : 'scroll');
+      await expect(notes).toBeFocused();
+      await expect(async () => {
+        const [dialog, titleBar, field, footer, viewport] = await Promise.all([
+          bounds(sheet),
+          bounds(header),
+          bounds(notes),
+          bounds(save),
+          bounds(scroller),
+        ]);
+        expect(dialog.top).toBeGreaterThanOrEqual(top + 20);
+        expect(dialog.bottom).toBeLessThanOrEqual(top + 457);
+        for (const control of [titleBar, field, footer]) {
+          expect(control.top).toBeGreaterThan(top);
+          expect(control.bottom).toBeLessThan(top + 457);
+        }
+        expect(field.top).toBeGreaterThanOrEqual(titleBar.bottom);
+        expect(field.bottom).toBeLessThanOrEqual(viewport.bottom);
+        expect(field.bottom).toBeLessThan(footer.top);
+      }).toPass({ timeout: 5000 });
+    }
+
+    await notes.blur();
+    await page.evaluate(() => window.__setKeyboardViewport!(793, 0, 'resize'));
+    await expect.poll(async () => (await bounds(sheet)).bottom).toBe(793);
+    await expect(page.locator('html')).toHaveCSS('--app-height', '');
+    await expect(page.locator('html')).toHaveCSS('--app-viewport-offset-top', '');
+
+    await notes.focus();
+    await keyboardViewport(page, 457, 0);
+    await expect.poll(async () => (await bounds(save)).bottom).toBeLessThan(457);
+    await save.tap();
+    await expect(sheet).toBeHidden();
+  });
+});
+
+const longTitle =
+  'mindroom-ai/extremely-long-unbroken-repository-name-without-any-spaces-for-narrow-sheet-overflow-check';
+
+for (const [width, height, placement] of [
+  [320, 700, 'modal'],
+  [390, 844, 'modal'],
+  [800, 700, 'modal'],
+  [800, 700, 'side'],
+] as const) {
+  test(`truncates a long default title at ${width}x${height} (${placement}) in LTR and RTL @webkit`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    for (const dir of ['ltr', 'rtl']) {
+      await page.goto(`${path}?title=${encodeURIComponent(longTitle)}&dir=${dir}`);
+      const sheet = await openInspector(page, placement, longTitle);
+      await expect(sheet).toHaveAccessibleName(longTitle);
+      const heading = sheet.getByRole('heading', { name: longTitle });
+      const close = sheet.getByRole('button', { name: 'Close inspector' });
+      await expect(heading).toHaveCSS('text-overflow', 'ellipsis');
+      await expect(heading).toHaveCSS('white-space', 'nowrap');
+      expect(await heading.evaluate((text) => text.scrollWidth > text.clientWidth)).toBe(true);
+      const dialog = await bounds(sheet);
+      const button = await bounds(close);
+      const text = await bounds(heading);
+      expect(button.left).toBeGreaterThan(dialog.left);
+      expect(button.right).toBeLessThan(dialog.right);
+      const gap = dir === 'rtl' ? text.left - button.right : button.left - text.right;
+      expect(gap).toBeGreaterThan(0);
+      expect((await bounds(sheet.locator('header'))).height).toBeLessThanOrEqual(64);
+    }
+  });
+}
+
+for (const placement of ['modal', 'side'] as const) {
+  test(`keeps focused notes and the footer visible in the keyboard-panned tablet ${placement} inspector @webkit`, async ({
+    context,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 820, height: 900 });
+    await standInVisualViewport(context);
+    await page.goto(`${path}?longForm`);
+    const sheet = await openInspector(page, placement);
+    const notes = sheet.getByRole('textbox', { name: 'Notes' });
+    await expect(notes).toBeInViewport({ ratio: 1 });
+    await notes.focus();
+    await keyboardViewport(page, 480, 120);
+    await expect(notes).toBeFocused();
+    await expect(notes).toBeInViewport({ ratio: 1 });
+    const dialog = await bounds(sheet);
+    const save = await bounds(sheet.getByRole('button', { name: 'Save changes' }));
+    const field = await bounds(notes);
+    expect(dialog.top).toBeGreaterThanOrEqual(120);
+    expect(dialog.bottom).toBeLessThanOrEqual(600);
+    expect(save.top).toBeGreaterThan(120);
+    expect(save.bottom).toBeLessThan(600);
+    expect(field.top).toBeGreaterThan(120);
+    expect(field.bottom).toBeLessThan(save.top);
+  });
+}

@@ -108,7 +108,7 @@ export function ThreadFilterPanel({
         if (
           target instanceof Element &&
           target !== searchRef.current &&
-          target.closest(`.${css.PopoverField}`)
+          searchRef.current?.parentElement?.contains(target)
         ) {
           event.preventDefault();
         }
@@ -116,7 +116,6 @@ export function ThreadFilterPanel({
       {...dataPart(name, 'panel')}
     >
       <TextField
-        className={css.PopoverField}
         ref={searchRef}
         type="search"
         clear={query ? { label: t('commandPalette.clearSearch'), onClear: clearQuery } : undefined}

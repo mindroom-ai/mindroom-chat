@@ -21,6 +21,8 @@ import {
   type ScreenshotTarget,
 } from '../native/nativeQuickCapture';
 import { isComposingKey } from '../shortcuts/shortcuts';
+import { KitButton } from '../ui/kit/Button';
+import { TextAreaField } from '../ui/kit/TextAreaField';
 import type { CaptureClient } from './captureChannel';
 import { captureKeyAction } from './captureKeys';
 import type { CaptureErrorCode } from './captureProtocol';
@@ -211,8 +213,9 @@ export function CaptureInput({
   const ready = text.trim() !== '' || images.length > 0;
 
   const toolButton = ({ label, icon, disabled, onClick }: ToolProps) => (
-    <button
-      type="button"
+    <KitButton
+      size="sm"
+      fill="None"
       className={css.ToolButton}
       aria-label={label}
       title={label}
@@ -220,8 +223,8 @@ export function CaptureInput({
       onMouseDown={keepFocus}
       onClick={onClick}
     >
-      <Icon size="100" src={icon} />
-    </button>
+      <Icon size="100" src={icon} aria-hidden />
+    </KitButton>
   );
 
   return (
@@ -249,11 +252,12 @@ export function CaptureInput({
           </div>
         )}
         <div className={css.EntryRow}>
-          <textarea
+          <TextAreaField
             ref={inputRef}
             className={css.EntryField}
-            aria-label={t('featureUi.quickCapture.input.label')}
+            ariaLabel={t('featureUi.quickCapture.input.label')}
             placeholder={t('featureUi.quickCapture.input.placeholder')}
+            rows={2}
             value={text}
             readOnly={sending}
             aria-busy={sending}
@@ -279,18 +283,19 @@ export function CaptureInput({
                 onClick: () => void screenshot('screen'),
               })}
             {/* Gray while there is nothing to send, the accent once there is. */}
-            <button
-              type="button"
-              className={css.SendButton}
+            <KitButton
+              size="sm"
+              tone={ready ? 'primary' : 'neutral'}
+              fill={ready ? 'Solid' : 'Soft'}
+              className={ready ? css.SendButton : css.IdleSendButton}
               aria-label={t('featureUi.quickCapture.input.send')}
               title={t('featureUi.quickCapture.input.send')}
               disabled={sending}
-              data-ready={ready}
               onMouseDown={keepFocus}
               onClick={() => void send(false)}
             >
-              <Icon size="50" src={Icons.ArrowTop} />
-            </button>
+              <Icon size="50" src={Icons.ArrowTop} aria-hidden />
+            </KitButton>
           </div>
         </div>
       </div>
@@ -312,13 +317,9 @@ export function CaptureInput({
             </span>
           )}
           {shotError === 'PERMISSION_DENIED' && (
-            <button
-              type="button"
-              className={css.SmallButton}
-              onClick={() => void openScreenRecordingSettings()}
-            >
+            <KitButton size="sm" onClick={() => void openScreenRecordingSettings()}>
               {t('featureUi.quickCapture.screenshot.openSettings')}
-            </button>
+            </KitButton>
           )}
         </div>
       )}

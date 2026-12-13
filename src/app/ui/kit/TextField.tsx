@@ -12,6 +12,11 @@ export type TextFieldProps = Omit<ComponentPropsWithRef<'input'>, 'size'> &
     clear?: { label: string; onClear: () => void };
   };
 
+function renderSlot(slot: ReactNode) {
+  if (slot === '' || typeof slot === 'boolean') return undefined;
+  return typeof slot === 'string' || typeof slot === 'number' ? <span>{slot}</span> : slot;
+}
+
 export function TextField({
   label,
   ariaLabel,
@@ -30,6 +35,8 @@ export function TextField({
   ...props
 }: TextFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const afterSlot = renderSlot(after);
+  const clearAction = readOnly ? undefined : clear;
   return (
     <FieldChrome {...{ id, label, ariaLabel, describedBy, hint, error }}>
       {(a11y) => (
@@ -55,19 +62,20 @@ export function TextField({
             css.TextInput,
             className
           )}
-          before={before}
+          before={renderSlot(before)}
           after={
-            after || (clear && !readOnly) ? (
+            // Keep the suffix mounted when the clear button appears or disappears.
+            afterSlot != null || clearAction ? (
               <>
-                {after}
-                {clear && !readOnly && (
+                {afterSlot}
+                {clearAction && (
                   <button
                     type="button"
                     className={css.ClearButton}
-                    aria-label={clear.label}
+                    aria-label={clearAction.label}
                     disabled={disabled}
                     onClick={() => {
-                      clear.onClear();
+                      clearAction.onClear();
                       inputRef.current?.focus();
                     }}
                   >

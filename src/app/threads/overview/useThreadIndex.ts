@@ -1,3 +1,7 @@
+import type { RelatedAttachmentContext } from '../../event-store/timeline/attachmentSendPresentation';
+import { useRelatedAttachmentKeys } from '../../plugins/relatedAttachments';
+import { useRoomThreadForks } from '../fork/useThreadForks';
+import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs';
@@ -114,6 +118,7 @@ type WarmThreadIndexEntry = {
   freeze: ThreadSortFreezeState | null;
   ignored: Set<string>;
   roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
+  relatedAttachmentForksByThread: ReturnType<typeof useRoomThreadForks>;
   result: Omit<
     UseThreadIndexResult,
     | 'standaloneRoots'
@@ -121,6 +126,7 @@ type WarmThreadIndexEntry = {
     | 'threadListReady'
     | 'threadListSettled'
     | 'pinnedEventIds'
+    | 'relatedAttachments'
     | 'triggersReady'
     | 'triggersFetching'
     | 'refreshRoomThreadList'
@@ -159,6 +165,7 @@ export type ThreadIndexSnapshot = {
 };
 
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
+  relatedAttachments?: RelatedAttachmentContext;
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: VisibleThreadRootData;
   compactThreadRootData: VisibleThreadRootData;
@@ -470,11 +477,17 @@ export const useThreadIndex = ({
       }),
     [requestedThreadFilterState, effectiveViewMode]
   );
+  const relatedAttachmentKeys = useRelatedAttachmentKeys();
+  const relatedAttachmentForksByThread = useRoomThreadForks(
+    room,
+    mx,
+    relatedAttachmentKeys.length > 0 && !threadId
+  );
   const warmKey = `${sessionId}\0${
     currentUserId ?? ''
   }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
-  }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}`;
+  }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}\0${JSON.stringify(relatedAttachmentKeys)}`;
   const bypassWarmPeek = focusedRoomOverviewRequested || Boolean(focusEventInRoom && eventId);
   const cachedWarm =
     paused && !threadId && !bypassWarmPeek && lastWarmThreadIndex?.room === room
@@ -485,6 +498,7 @@ export const useThreadIndex = ({
     cachedWarm.key === warmKey &&
     cachedWarm.freeze === threadSortFreezeState &&
     cachedWarm.roomIgnored === roomIgnored &&
+    cachedWarm.relatedAttachmentForksByThread === relatedAttachmentForksByThread &&
     sameSet(cachedWarm.ignored, ignoredUsersSet)
       ? cachedWarm.result
       : undefined;
@@ -493,12 +507,29 @@ export const useThreadIndex = ({
     if (skipBuild) return [] as MatrixEvent[];
     return getLinkedTimelineEvents(linkedTimelines);
   }, [skipBuild, linkedTimelines]);
+  const retainedAttachmentReplies = useMemo(() => {
+    // Retained replies can arrive on the same timeline chain and only repaint its row projection.
+    void renderableEventEntries;
+    return !skipBuild && relatedAttachmentKeys.length
+      ? getHistoryReplies(linkedTimelines)
+      : undefined;
+  }, [linkedTimelines, relatedAttachmentKeys, renderableEventEntries, skipBuild]);
   const threadReplyCountMap = useMemo(() => {
     void trustVersion;
     return skipBuild
       ? new Map<string, number>()
       : buildVisibleThreadReplyCountMap(loadedTimelineEvents, room);
   }, [skipBuild, loadedTimelineEvents, room, trustVersion]);
+  const relatedAttachments = useMemo<RelatedAttachmentContext | undefined>(
+    () =>
+      relatedAttachmentKeys.length
+        ? {
+            keys: relatedAttachmentKeys,
+            forksByThread: relatedAttachmentForksByThread,
+          }
+        : undefined,
+    [relatedAttachmentKeys, relatedAttachmentForksByThread]
+  );
   const threadWriters = useThreadWriters(room);
   const threadParticipantMap = useMemo(() => {
     void trustVersion;
@@ -643,6 +674,7 @@ export const useThreadIndex = ({
     trustVersion,
   ]);
   const pinnedEventIds = usePinnedEventIds(room);
+  const attachmentPins = relatedAttachmentKeys.length ? pinnedEventIds : undefined;
   const compactDiscovery = compactViewRequested && !threadId && !paused;
   const pinnedThreadEvents = usePinnedThreadEvents(room, compactDiscovery);
   const standalone = useRoomStandaloneRoots(room, compactDiscovery);
@@ -747,6 +779,7 @@ export const useThreadIndex = ({
   const baseRecordMaps = useMemo(() => {
     if (warmPeek) return EMPTY_RECORD_MAPS;
     // Hydration and trust changes can affect records without changing any input maps.
+    void attachmentPins;
     void overviewRefreshCounter;
     void trustVersion;
     const stats = isDeepTraceRecording()
@@ -776,6 +809,8 @@ export const useThreadIndex = ({
         threadResolutionMap,
         currentUserId,
         scheduledStatusMap,
+        relatedAttachments,
+        retainedAttachmentReplies,
         previous: builtRecordMapsRef.current,
         changes: overviewChanges,
         stats,
@@ -803,6 +838,9 @@ export const useThreadIndex = ({
     threadResolutionMap,
     currentUserId,
     scheduledStatusMap,
+    relatedAttachments,
+    retainedAttachmentReplies,
+    attachmentPins,
     overviewRefreshCounter,
     overviewChanges,
   ]);
@@ -954,12 +992,14 @@ export const useThreadIndex = ({
       freeze: threadSortFreezeState,
       ignored: ignoredUsersSet,
       roomIgnored,
+      relatedAttachmentForksByThread,
       result: data,
     };
   });
 
   return {
     ...data,
+    relatedAttachments,
     // A frozen index does not prove the server list finished paging.
     threadListLoading: roomThreadListLoading,
     threadListReady:

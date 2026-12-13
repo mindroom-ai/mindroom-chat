@@ -14,6 +14,7 @@ import {
   type ThreadRecordChanges,
 } from './threadRecord';
 import type { ThreadRecord } from './types';
+import * as threadPinning from './threadPinning';
 
 const mocked = vi.hoisted(() => ({ listed: false, receiptEventsVersion: vi.fn(() => 0) }));
 vi.mock('../../matrix/receiptReadTs', async (importOriginal) => ({
@@ -94,6 +95,45 @@ describe('buildThreadRecordMap reuse', () => {
     expect(second).not.toBe(first);
     expect(second.get('$a')).toBe(first.get('$a'));
     expect(second.get('$b')).toBe(first.get('$b'));
+  });
+
+  it('invalidates a warm record when the enabled attachment keys change, not when the list is copied', () => {
+    const before = build(undefined, { relatedAttachments: { keys: ['org.example.source_id'] } });
+    const equal = build(before, { relatedAttachments: { keys: ['org.example.source_id'] } });
+    expect(equal.get('$a')).toBe(before.get('$a'));
+    expect(build(equal, { relatedAttachments: undefined }).get('$a')).not.toBe(equal.get('$a'));
+  });
+
+  it('rebuilds external folds when a file is pinned or unpinned without a thread event', () => {
+    const key = 'org.example.source_id';
+    const reply = (id: string, msgtype: string) =>
+      new MatrixEvent({
+        ...root(id).event,
+        content: {
+          body: id,
+          msgtype,
+          url: 'mxc://example.org/file',
+          [key]: 'pair',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$a' },
+        },
+      });
+    const options = {
+      relatedAttachments: { keys: [key] },
+      retainedAttachmentReplies: [reply('$text', 'm.text'), reply('$file', 'm.file')],
+      fallbackReplyCountMap: new Map([['$a', 2]]),
+    };
+    const pins = vi.spyOn(threadPinning, 'getRoomPinnedEventIds').mockReturnValue([]);
+    try {
+      const first = build(undefined, options);
+      expect(first.get('$a')?.foldedAttachmentReplies).toBe(1);
+      pins.mockReturnValue(['$file']);
+      const pinned = build(first, options);
+      expect(pinned.get('$a')?.foldedAttachmentReplies).toBeUndefined();
+      pins.mockReturnValue([]);
+      expect(build(pinned, options).get('$a')?.foldedAttachmentReplies).toBe(1);
+    } finally {
+      pins.mockRestore();
+    }
   });
 
   it('builds only the record of the thread a change was marked for', () => {

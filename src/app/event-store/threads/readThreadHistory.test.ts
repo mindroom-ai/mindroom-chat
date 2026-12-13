@@ -75,6 +75,19 @@ const bundle = (target: IEvent, replacement: IEvent): IEvent => ({
   unsigned: { 'm.relations': { [RelationType.Replace]: replacement } },
 });
 
+it.each([undefined, '$a'] as const)(
+  'reads a root before its tied reply with cutoffEventId=%s',
+  async (cutoffEventId) => {
+    const { read, fetch, root } = fixture();
+    fetch.mockResolvedValue(nested(reply('$a', root.origin_server_ts)));
+
+    expect((await read({ cutoffEventId })).events.map((row) => row.getId())).toEqual([
+      '$root',
+      '$a',
+    ]);
+  }
+);
+
 it('reads bundled thread replies through the direct endpoint without using a backfill slot', async () => {
   const { sources, root, fetch, fetchRoot, read } = fixture();
   fetchRoot.mockResolvedValue(encrypted({ ...root, sender: VIEWER }));
@@ -674,6 +687,21 @@ it('uses the same detached drain for a fork draft and cuts rows and edit targets
     null,
     RelationType.Thread,
     null,
+  ]);
+});
+
+it('keeps walking ancestors when a cutoff reply ties the fork root', async () => {
+  const { read, fetch, prefix } = fork();
+  fetch.mockImplementation(async (roomId) =>
+    roomId === PARENT ? nested(...prefix) : nested(reply('$a', 10))
+  );
+
+  const result = await read({ cutoffEventId: '$a' });
+  expect(result.events.map((row) => row.getId())).toEqual([
+    '$parent',
+    '$parent-cut',
+    '$root',
+    '$a',
   ]);
 });
 

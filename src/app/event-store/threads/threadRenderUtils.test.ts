@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../cache/cacheProbe';
 import {
   buildResolveConfirmedEventId,
+  compareThreadRenderOrder,
   getThreadInitialRenderMode,
   mergeThreadRenderEvents,
   pickPreferredThreadRenderEvent,
@@ -337,7 +338,40 @@ describe('shouldPinThreadToBottomOnOpen', () => {
   });
 });
 
+describe('compareThreadRenderOrder', () => {
+  const root = makeMessageEvent('$p', 2);
+  const a = makeMessageEvent('$a', 2);
+  const b = makeMessageEvent('$b', 2);
+
+  it('puts the known root first in a tie, then orders replies by ID', () => {
+    expect(compareThreadRenderOrder(root, a, '$p')).toBeLessThan(0);
+    expect(compareThreadRenderOrder(a, root, '$p')).toBeGreaterThan(0);
+    expect(compareThreadRenderOrder(a, b, '$p')).toBeLessThan(0);
+  });
+
+  it('uses timestamps before root priority and defaults to ID order on ties', () => {
+    expect(compareThreadRenderOrder(root, makeMessageEvent('$a', 1), '$p')).toBeGreaterThan(0);
+    expect(compareThreadRenderOrder(root, makeMessageEvent('$a', 3), '$p')).toBeLessThan(0);
+    expect(compareThreadRenderOrder(root, a)).toBeGreaterThan(0);
+  });
+});
+
 describe('mergeThreadRenderEvents', () => {
+  it('only prioritizes the known root over replies at the same timestamp', () => {
+    const earlier = makeMessageEvent('$z', 1);
+    const root = makeMessageEvent('$p', 2);
+    const a = makeMessageEvent('$a', 2);
+    const b = makeMessageEvent('$b', 2);
+
+    expect(mergeThreadRenderEvents([b], [a, root, earlier], undefined, '$p')).toEqual([
+      earlier,
+      root,
+      a,
+      b,
+    ]);
+    expect(mergeThreadRenderEvents([b], [a, root, earlier])).toEqual([earlier, a, b, root]);
+  });
+
   it('does not overwrite a corrected cached event with a stale duplicate', () => {
     const correctedEvent = makeMessageEvent('$target');
     correctedEvent.makeReplaced(makeEditEvent('$target', '$edit-2', 2));

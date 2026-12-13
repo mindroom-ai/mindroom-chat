@@ -15,7 +15,6 @@ import { ErrorText } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
 import { ToolbarPopover } from './ToolbarPopover';
 import { TightTriggerIcon, TightTriggerLabel } from './RoomThreadOverview.css';
-import { PopoverField } from './ThreadFilterDropdown.css';
 import * as css from './ThreadTimeFilter.css';
 
 const PRESETS = [
@@ -106,7 +105,6 @@ function TimeOptions({
         }}
       >
         <TextField
-          className={PopoverField}
           type="number"
           inputMode="numeric"
           min={THREAD_TIME_FILTER_MIN_DAYS}

@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
@@ -47,9 +47,12 @@ export const ControlFocus = style({
   },
 });
 const invalid = '&&:is([data-invalid], :has(input[data-invalid]))';
+// The appearance supplies the inset; TextInput puts it on the input or occupied slot edge.
+export const textFieldInset = createVar();
 export const Inset = style([
   TouchControl,
   {
+    vars: { [textFieldInset]: toRem(10) },
     minBlockSize: toRem(34),
     minInlineSize: 0,
     border: 0,
@@ -57,7 +60,7 @@ export const Inset = style([
     selectors: {
       '&&': {
         borderRadius: toRem(10),
-        paddingInline: toRem(10),
+        paddingInline: textFieldInset,
         font: 'inherit',
         fontSize: toRem(13),
         backgroundColor: `color-mix(in srgb, ${color.Background.Container} 46%, transparent)`,
@@ -91,6 +94,7 @@ const quietHover = '&&:hover:where(:not(:focus-within))';
 export const Quiet = style([
   TouchControl,
   {
+    vars: { [textFieldInset]: '0px' },
     minBlockSize: toRem(30),
     minInlineSize: 0,
     border: 0,
@@ -99,7 +103,6 @@ export const Quiet = style([
       '&&': {
         backgroundColor: 'transparent',
         borderRadius: 0,
-        paddingInline: toRem(6),
         font: 'inherit',
         fontSize: toRem(13),
         boxShadow: 'inset 0 -1px 0 0 color-mix(in srgb, currentColor 24%, transparent)',
@@ -147,12 +150,35 @@ globalStyle(`${Inset}::placeholder, ${Inset} > input::placeholder, ${Quiet} > in
     },
   },
 });
-export const TextInput = style({ selectors: { '&&': { blockSize: 'auto', inlineSize: '100%' } } });
+const inputStartPadding = createVar();
+const inputEndPadding = createVar();
+export const TextInput = style({
+  vars: { [inputStartPadding]: textFieldInset, [inputEndPadding]: textFieldInset },
+  selectors: {
+    '&&': { blockSize: 'auto', inlineSize: '100%' },
+    // Beat both Inset and Folds' slot-specific padding, regardless of stylesheet order.
+    '&&&': { padding: 0 },
+    // A slot may render bare text. Keep occupied edge insets on the wrapper, using Folds' slot flags.
+    '&&&[data-ui-before=true]': {
+      paddingInlineStart: textFieldInset,
+      vars: { [inputStartPadding]: '0px' },
+    },
+    '&&&[data-ui-after=true]': {
+      paddingInlineEnd: textFieldInset,
+      vars: { [inputEndPadding]: '0px' },
+    },
+  },
+});
 globalStyle(`${TextInput} > input`, {
   alignSelf: 'stretch',
   blockSize: 'auto',
   minInlineSize: 0,
   fontSize: 'inherit',
+  paddingInline: `${inputStartPadding} ${inputEndPadding}`,
+});
+// Keep the padding on the wrapper's edges without overriding the input's text direction.
+globalStyle(`${TextInput}:dir(ltr) > input:dir(rtl), ${TextInput}:dir(rtl) > input:dir(ltr)`, {
+  paddingInline: `${inputEndPadding} ${inputStartPadding}`,
 });
 globalStyle(`${TextInput} input::-webkit-search-cancel-button`, { display: 'none' });
 export const ClearButton = style([

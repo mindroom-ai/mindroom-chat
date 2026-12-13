@@ -48,7 +48,6 @@ const errors = {
 
 const focusRename = (input: HTMLInputElement | null) => input?.focus({ preventScroll: true });
 const nameInput = {
-  className: shared.PopoverField,
   maxLength: MAX_SAVED_THREAD_VIEW_NAME_LENGTH,
   autoComplete: 'off',
   ...ownDirectionLine,

@@ -125,12 +125,8 @@ globalStyle(`${HistoryBody} > ${Receipt} > summary > ${ReceiptTool}`, { flex: '0
 globalStyle(`${HistoryBody} > ${Receipt}:not(:last-child)`, {
   borderBottom: `1px solid ${color.Surface.ContainerLine}`,
 });
-export const DialogScroll = style({
-  maxHeight: 'min(80dvh, calc(100dvh - 24px))',
-});
-export const DialogHeading = style({ minWidth: 0, lineHeight: 1.25 });
+export const DialogHeading = style({ minWidth: 0, lineHeight: 1.25, overflowWrap: 'anywhere' });
 export const DialogBody = style({
-  padding: config.space.S400,
   display: 'flex',
   flexDirection: 'column',
   gap: 16,

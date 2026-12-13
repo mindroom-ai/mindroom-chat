@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 
-import React from 'react';
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   OfflineRoomController,
   OfflineRoomSnapshot,
@@ -10,70 +9,6 @@ import type {
 import type { SyncEngine } from '../../../event-store/engine/types';
 import { SyncEngineProvider } from '../../../event-store/engine/engineContext';
 import { OfflineRoomSettings } from './OfflineRoomSettings';
-
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('div', null, children),
-}));
-
-vi.mock('folds', () => ({
-  Box: ({ children, ...props }: { children?: React.ReactNode }) =>
-    React.createElement('div', props, children),
-  Button: ({
-    children,
-    before,
-    ...props
-  }: {
-    children?: React.ReactNode;
-    before?: React.ReactNode;
-  }) => React.createElement('button', props, before, children),
-  Icon: () => null,
-  IconButton: ({ children, ...props }: { children?: React.ReactNode }) =>
-    React.createElement('button', props, children),
-  Icons: { Cross: 'cross' },
-  Overlay: ({ children, open }: { children?: React.ReactNode; open?: boolean }) =>
-    open ? React.createElement('div', { role: 'presentation' }, children) : null,
-  OverlayBackdrop: () => React.createElement('div'),
-  OverlayCenter: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('div', null, children),
-  Spinner: () => React.createElement('i'),
-  Switch: ({
-    value,
-    onChange,
-    disabled,
-    'aria-label': ariaLabel,
-  }: {
-    value: boolean;
-    onChange: (value: boolean) => void;
-    disabled?: boolean;
-    'aria-label'?: string;
-  }) =>
-    React.createElement('input', {
-      type: 'checkbox',
-      checked: value,
-      disabled,
-      'aria-label': ariaLabel,
-      onChange: () => onChange(!value),
-    }),
-  Text: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('span', null, children),
-  color: { Critical: { Main: 'red' } },
-  config: { borderWidth: { B300: '1px' }, space: { S200: '8px', S400: '16px' } },
-}));
-
-vi.mock('../../../ui/glass/GlassPrimitives', () => ({
-  Dialog: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('div', { role: 'dialog' }, children),
-  Header: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('header', null, children),
-  IconButton: ({ children, ref, ...props }: React.ComponentPropsWithRef<'button'>) =>
-    React.createElement('button', { ...props, ref }, children),
-}));
-
-vi.mock('react-i18next', async () => {
-  const { translateFromEn } = await import('../../../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
-});
 
 const baseSnapshot = (): OfflineRoomSnapshot => ({
   status: 'ready',
@@ -111,17 +46,14 @@ const createOfflineFixture = (initial: OfflineRoomSnapshot) => {
     clear: vi.fn(() => Promise.resolve()),
   };
   const engine = { offline: controller } as SyncEngine;
-  let renderer!: ReactTestRenderer;
-  act(() => {
-    renderer = create(
-      <SyncEngineProvider engine={engine}>
-        <OfflineRoomSettings roomId="!room:example.test" />
-      </SyncEngineProvider>
-    );
-  });
+  const { container } = render(
+    <SyncEngineProvider engine={engine}>
+      <OfflineRoomSettings roomId="!room:example.test" />
+    </SyncEngineProvider>
+  );
   return {
     controller,
-    renderer,
+    container,
     publish: (next: OfflineRoomSnapshot) => {
       snapshot = next;
       act(() => listeners.forEach((listener) => listener()));
@@ -129,28 +61,22 @@ const createOfflineFixture = (initial: OfflineRoomSnapshot) => {
   };
 };
 
-const nodeText = (node: ReactTestInstance): string =>
-  node.children.map((child) => (typeof child === 'string' ? child : nodeText(child))).join('');
-
-const button = (renderer: ReactTestRenderer, label: string): ReactTestInstance =>
-  renderer.root.findAllByType('button').find((candidate) => nodeText(candidate) === label)!;
-
-const switchInput = (renderer: ReactTestRenderer, label: string): ReactTestInstance =>
-  renderer.root
-    .findAllByType('input')
-    .find((candidate) => candidate.props['aria-label'] === label)!;
-
-const renderedText = (renderer: ReactTestRenderer): string =>
-  renderer.root
-    .findAllByType('span')
-    .flatMap((node) => node.children)
-    .join(' ');
+const button = (name: string) => screen.getByRole('button', { name });
 
 describe('OfflineRoomSettings', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      new DOMRect(),
+    ] as unknown as DOMRectList);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('reports partial history, unreadable content, and combined attachment coverage honestly', () => {
-    const { renderer } = createOfflineFixture({
+    const { container } = createOfflineFixture({
       ...baseSnapshot(),
       historyExhausted: false,
       historyComplete: false,
@@ -164,7 +90,7 @@ describe('OfflineRoomSettings', () => {
       missingEssential: 2,
     });
 
-    const text = renderedText(renderer);
+    const text = container.textContent;
     expect(text).toContain('Some earlier history has not been saved.');
     expect(text).toContain('Some history is currently inaccessible.');
     expect(text).toContain('Encrypted events waiting for keys: 1');
@@ -175,22 +101,20 @@ describe('OfflineRoomSettings', () => {
     expect(text).toContain('Attachment storage used: 1.2 MB');
   });
 
-  it('sends download, include-all, cancel, and pin intents to the room controller', async () => {
-    const { controller, renderer, publish } = createOfflineFixture(baseSnapshot());
+  it('sends download, include-all, cancel, and pin intents to the room controller', () => {
+    const { controller, publish } = createOfflineFixture(baseSnapshot());
 
-    await act(() => switchInput(renderer, 'Include all media').props.onChange());
-    await act(() => button(renderer, 'Download entire room').props.onClick());
+    fireEvent.click(screen.getByRole('switch', { name: 'Include all media' }));
+    fireEvent.click(button('Download entire room'));
     expect(controller.download).toHaveBeenCalledWith('!room:example.test', {
       includeAllMedia: true,
     });
 
     publish({ ...baseSnapshot(), downloading: true, status: 'saving' });
-    await act(() => button(renderer, 'Cancel download').props.onClick());
+    fireEvent.click(button('Cancel download'));
     expect(controller.cancel).toHaveBeenCalledWith('!room:example.test');
 
-    await act(async () => {
-      switchInput(renderer, 'Keep offline').props.onChange();
-    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep offline' }));
     expect(controller.setPinned).toHaveBeenCalledWith('!room:example.test', true);
   });
 
@@ -202,52 +126,74 @@ describe('OfflineRoomSettings', () => {
   ] as const)(
     'describes the %s pause without promising complete storage',
     (status, downloading, message) => {
-      const { renderer } = createOfflineFixture({ ...baseSnapshot(), status, downloading });
+      const { container } = createOfflineFixture({ ...baseSnapshot(), status, downloading });
 
-      expect(renderedText(renderer)).toContain(message);
+      expect(container.textContent).toContain(message);
     }
   );
 
-  it('requires confirmation before clearing room content and supports cancellation', async () => {
-    const { controller, renderer } = createOfflineFixture({
+  it('requires confirmation, supports cancellation, and locks dismissal while clearing', async () => {
+    const { controller } = createOfflineFixture({
       ...baseSnapshot(),
       bytes: 42_000,
       saved: 2,
     });
-
-    await act(() => button(renderer, 'Clear downloaded content').props.onClick());
-    expect(renderer.root.findByProps({ role: 'dialog' })).toBeDefined();
+    const open = button('Clear downloaded content');
+    fireEvent.click(open);
+    expect(screen.getByRole('alertdialog', { name: 'Clear downloaded content?' })).toBeTruthy();
     expect(controller.clear).not.toHaveBeenCalled();
 
-    await act(() => button(renderer, 'Cancel').props.onClick());
-    expect(renderer.root.findAllByProps({ role: 'dialog' })).toHaveLength(0);
+    fireEvent.click(button('Cancel'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
 
-    await act(() => button(renderer, 'Clear downloaded content').props.onClick());
-    await act(async () => button(renderer, 'Clear content').props.onClick());
-    expect(controller.clear).toHaveBeenCalledWith('!room:example.test');
-    expect(renderer.root.findAllByProps({ role: 'dialog' })).toHaveLength(0);
+    let finishClear: () => void = () => undefined;
+    vi.mocked(controller.clear).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishClear = resolve;
+        })
+    );
+    fireEvent.click(open);
+    fireEvent.click(button('Clear content'));
+    const dialog = screen.getByRole('alertdialog');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(document.body);
+    expect(screen.getByRole('alertdialog')).toBe(dialog);
+    for (const action of within(dialog).getAllByRole('button')) {
+      expect(action).toHaveProperty('disabled', true);
+    }
+    expect(controller.clear).toHaveBeenCalledExactlyOnceWith('!room:example.test');
+
+    await act(async () => finishClear());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('keeps the confirmation open and reports a rejected clear', async () => {
-    const { controller, renderer } = createOfflineFixture(baseSnapshot());
+    const { controller } = createOfflineFixture(baseSnapshot());
     vi.mocked(controller.clear).mockRejectedValueOnce(new Error('failed'));
 
-    await act(() => button(renderer, 'Clear downloaded content').props.onClick());
-    await act(async () => button(renderer, 'Clear content').props.onClick());
+    fireEvent.click(button('Clear downloaded content'));
+    await act(async () => {
+      fireEvent.click(button('Clear content'));
+    });
 
-    expect(renderer.root.findByProps({ role: 'dialog' })).toBeDefined();
-    expect(renderedText(renderer)).toContain('Downloaded content could not be cleared.');
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByRole('alert').textContent).toBe(
+      'Downloaded content could not be cleared.'
+    );
   });
 
   it('reports pin failures without changing the controller snapshot', async () => {
-    const { controller, renderer } = createOfflineFixture(baseSnapshot());
+    const { controller } = createOfflineFixture(baseSnapshot());
     vi.mocked(controller.setPinned).mockRejectedValueOnce(new Error('failed'));
+    const keepOffline = screen.getByRole('switch', { name: 'Keep offline' });
 
     await act(async () => {
-      switchInput(renderer, 'Keep offline').props.onChange();
+      fireEvent.click(keepOffline);
     });
 
-    expect(renderedText(renderer)).toContain('Keep offline could not be updated.');
-    expect(switchInput(renderer, 'Keep offline').props.checked).toBe(false);
+    expect(screen.getByText('Keep offline could not be updated.')).toBeTruthy();
+    expect(keepOffline.getAttribute('aria-checked')).toBe('false');
   });
 });

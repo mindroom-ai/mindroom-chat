@@ -41,6 +41,31 @@ it('filters across label and detail, skips disabled options and chooses a row', 
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+it('shows all options when search is disabled while the menu is open', () => {
+  const props = {
+    ariaLabel: 'Stage',
+    onChange: vi.fn(),
+    options: [
+      { value: 'planned', label: 'Planned' },
+      { value: 'ready', label: 'Ready' },
+    ],
+  };
+  const { rerender } = render(<Select {...props} searchable />);
+  fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
+  const menu = screen.getByRole('menu', { name: 'Stage' });
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ready' } });
+  expect(screen.getByRole('menuitemradio', { name: 'Ready' })).toBeTruthy();
+  expect(screen.queryByRole('menuitemradio', { name: 'Planned' })).toBeNull();
+
+  rerender(<Select {...props} searchable={false} />);
+  expect(screen.getByRole('menu', { name: 'Stage' })).toBe(menu);
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.getAllByRole('menuitemradio').map((option) => option.textContent)).toEqual([
+    'Planned',
+    'Ready',
+  ]);
+});
+
 it('keeps focus in an empty menu and leaves a composing Escape alone', () => {
   render(<Select ariaLabel="Stage" options={[]} onChange={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: 'Stage' }));

@@ -279,12 +279,14 @@ const checkSurfaces = async (
       await header.getByRole('button', { name: 'More Options', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Leave Room', exact: true }).click();
       const leave = page.getByRole('alertdialog', { name: 'Leave Room' });
+      // The alertdialog wrapper is transparent; probe the painted Dialog inside it.
+      const leaveHeader = leave.locator('header');
       await measure(
         page,
         results,
         `${prefix}-leave-dialog`,
-        leave,
-        leave.getByText('Leave Room', { exact: true }).first()
+        leaveHeader.locator('xpath=..'),
+        leaveHeader.getByRole('heading', { name: 'Leave Room', exact: true })
       );
       await page.keyboard.press('Escape');
       await expect(leave).toHaveCount(0);

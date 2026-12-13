@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
+import { textFieldInset } from '../ui/kit/Fields.css';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { roomArea } from '../ui/styles/roomArea.css';
@@ -306,10 +307,10 @@ export const TitleEditor = style({ flex: '1 1 0px', minInlineSize: 'min(8rem, 10
 export const TitleInput = style({
   selectors: {
     '&&&': {
+      vars: { [textFieldInset]: toRem(2) },
       fontSize: config.fontSize.T300,
       lineHeight: config.lineHeight.T300,
       fontWeight: config.fontWeight.W500,
-      padding: 0,
     },
   },
   // Keep the sticky banner at its resting height while the title is being edited.
@@ -320,11 +321,7 @@ export const TitleInput = style({
   },
 });
 
-// Let the input own the kit's inset, so pressing anywhere inside the painted field edits text.
-globalStyle(`${TitleInput} > input`, {
-  paddingInline: toRem(2),
-  fontWeight: 'inherit',
-});
+globalStyle(`${TitleInput} > input`, { fontWeight: 'inherit' });
 
 // A narrow title column gives the schedule a line of its own, as it does the byline: beside the
 // title it took all but a letter of the title's room. Short screens keep the one line.

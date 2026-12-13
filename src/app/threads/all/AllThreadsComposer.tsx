@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Icons, Text } from 'folds';
+import { Icon, IconButton, Icons, Text } from 'folds';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -50,6 +50,7 @@ import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { TextField } from '../../ui/kit/TextField';
 import { RoomDot } from './RoomDot';
 import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
 import { getAllThreadsLastDestinationAtom } from './allThreadsLastDestination';
@@ -72,6 +73,7 @@ function DestinationOptions({
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const search = rooms.length > SEARCH_THRESHOLD;
   const needle = normalizeThreadSearchText(query);
@@ -86,14 +88,38 @@ function DestinationOptions({
   return (
     <>
       {search && (
-        <input
-          className={css.ComposerRoomSearch}
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('allThreads.composer.searchRooms')}
-          aria-label={t('allThreads.composer.searchRooms')}
-        />
+        <div className={css.ComposerRoomSearch}>
+          <TextField
+            ref={searchInputRef}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t('allThreads.composer.searchRooms')}
+            ariaLabel={t('allThreads.composer.searchRooms')}
+            before={<Icon size="100" src={Icons.Search} aria-hidden />}
+            after={
+              query ? (
+                // The menu's ArrowDown navigation must skip the clear button.
+                <IconButton
+                  type="button"
+                  tabIndex={-1}
+                  size="300"
+                  variant="Surface"
+                  fill="None"
+                  radii="Pill"
+                  className={css.ComposerSearchClear}
+                  aria-label={t('sharedUi.kit.clear')}
+                  onClick={() => {
+                    setQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <Icon size="50" src={Icons.Cross} aria-hidden />
+                </IconButton>
+              ) : undefined
+            }
+          />
+        </div>
       )}
       {matches.map((item) => (
         <ComposerRadioMenuEntry
@@ -105,7 +131,7 @@ function DestinationOptions({
         />
       ))}
       {matches.length === 0 && (
-        <Text size="T200" role="status">
+        <Text size="T200" role="status" className={css.ComposerRoomSearch}>
           {t('allThreads.composer.noMatches')}
         </Text>
       )}

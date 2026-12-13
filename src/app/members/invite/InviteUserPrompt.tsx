@@ -1,22 +1,8 @@
 import { ChangeEvent, KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
-import { FocusTrap } from 'focus-trap-react';
 import classNames from 'classnames';
-import {
-  Avatar,
-  Box,
-  Button,
-  Icon,
-  Icons,
-  Input,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Switch,
-  Text,
-} from 'folds';
+import { Avatar, Box, Icon, Icons, Spinner, Switch, Text } from 'folds';
 import {
   KnownMembership,
   RoomEvent,
@@ -27,6 +13,10 @@ import {
 } from 'matrix-js-sdk';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { Dialog, Header, IconButton } from '../../ui/glass/GlassPrimitives';
+import { ModalLayer } from '../../ui/ModalLayer';
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
+import { useRevealFocusedEditorOnResize } from '../../ui/useRevealFocusedEditorOnResize';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { ErrorDetail } from '../../ui/ErrorDetail';
 import { isolateInSentence, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -35,7 +25,6 @@ import { describeError } from '../../lib/describeError';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { stopPropagation } from '../../lib/keyboard';
 import { isComposingKey } from '../../shortcuts/shortcuts';
 import { useDirectUsers } from '../../matrix/hooks/useDirectUsers';
 import { useLoadedRoomMembers } from '../../matrix/hooks/useLoadedRoomMembers';
@@ -156,7 +145,6 @@ function InviteDirectoryRow({
     : undefined;
   const status = state?.status;
   const disabled = status === 'inviting' || status === 'invited';
-  const variant = status === 'invited' ? 'Success' : status === 'failed' ? 'Critical' : 'Primary';
   const before =
     status === 'inviting' ? (
       <Spinner size="50" variant="Primary" />
@@ -222,12 +210,10 @@ function InviteDirectoryRow({
           </Text>
         )}
       </Box>
-      <Button
-        type="button"
-        size="300"
-        variant={variant}
-        fill={status === 'invited' || status === 'failed' ? 'Soft' : 'None'}
-        radii={status === 'invited' ? 'Pill' : '300'}
+      <KitButton
+        size="sm"
+        tone={status === 'failed' ? 'critical' : 'neutral'}
+        fill={status === 'failed' ? 'Soft' : 'None'}
         className={classNames(
           css.RowAction,
           (!status || status === 'inviting') && dialogCss.SheetRowActionIdle,
@@ -240,10 +226,8 @@ function InviteDirectoryRow({
         onClick={disabled ? undefined : onInvite}
         before={before}
       >
-        <Text as="span" size="B300">
-          {label}
-        </Text>
-      </Button>
+        {label}
+      </KitButton>
     </li>
   );
 }
@@ -326,18 +310,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
     };
   }, [client, room, bumpRoster]);
 
-  // Keep a focused input (e.g. the invite note at the foot) visible when the mobile keyboard shrinks Body.
-  useEffect(() => {
-    const body = bodyRef.current;
-    if (!body || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => {
-      const focused = document.activeElement;
-      if (focused?.tagName !== 'INPUT' || !body.contains(focused)) return;
-      focused.scrollIntoView({ block: 'nearest' });
-    });
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, []);
+  useRevealFocusedEditorOnResize(bodyRef);
 
   const roomGrantOffer = evaluateRoomModeratorGrant(room, me, levels, creators);
   const roomGrantLevel = roomGrantOffer.kind === 'grant' ? roomGrantOffer.level : undefined;
@@ -653,307 +626,265 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
     setEnterHint(undefined);
     setQuery('');
     if (trimmedQuery) setAttempts(resetSentAttempts);
-    inputRef.current?.focus();
   };
 
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter
-        className={classNames(
-          phone ? modalCss.PhoneOverlayCenter : modalCss.SafeOverlayCenter,
-          css.ViewportCenter
-        )}
-      >
-        <FocusTrap
-          focusTrapOptions={{
-            initialFocus: () => inputRef.current ?? false,
-            onDeactivate: requestClose,
-            escapeDeactivates: stopPropagation,
-            clickOutsideDeactivates: true,
-          }}
-        >
-          <Dialog
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={TITLE_ID}
-            variant="Surface"
-            className={classNames(css.Dialog, phone && modalCss.PhoneModal)}
-          >
-            <Header size="500" className={dialogCss.SheetTitleBar}>
-              <Box direction="Column" grow="Yes" style={{ minInlineSize: 0 }}>
-                <Text as="h2" size="H4" id={TITLE_ID} truncate>
-                  {title}
-                </Text>
-                <Text as="p" size="T200" priority="300" truncate>
-                  {subtitle}
-                </Text>
-              </Box>
-              <DialogCloseButton
-                label={t('sharedUi.joinAddressPrompt.close')}
-                onClick={requestClose}
-              />
-            </Header>
+    <ModalLayer
+      aria-labelledby={TITLE_ID}
+      onClose={requestClose}
+      centerClassName={phone ? modalCss.PhoneOverlayCenter : modalCss.SafeOverlayCenter}
+      fillFrame={phone}
+      // The members drawer's trap can take focus back before this trap activates.
+      focus={{ initialFocus: () => inputRef.current ?? false }}
+    >
+      <Dialog variant="Surface" className={classNames(css.Dialog, phone && modalCss.PhoneModal)}>
+        <Header size="500" className={dialogCss.SheetTitleBar}>
+          <Box direction="Column" grow="Yes" style={{ minInlineSize: 0 }}>
+            <Text as="h2" size="H4" id={TITLE_ID} truncate>
+              {title}
+            </Text>
+            <Text as="p" size="T200" priority="300" truncate>
+              {subtitle}
+            </Text>
+          </Box>
+          <DialogCloseButton label={t('sharedUi.joinAddressPrompt.close')} onClick={requestClose} />
+        </Header>
 
-            <div ref={bodyRef} className={css.Body}>
-              <div className={css.Controls}>
-                <Input
-                  ref={inputRef}
-                  className={dialogCss.InsetField}
-                  type="search"
-                  size="400"
-                  variant="Background"
-                  radii="400"
-                  value={query}
-                  onChange={handleQueryChange}
-                  onKeyDown={handleInputKeyDown}
-                  before={<Icon size="200" src={Icons.Search} />}
-                  after={
-                    query ? (
-                      <IconButton
-                        type="button"
-                        size="300"
-                        radii="Pill"
-                        className={dialogCss.TouchIcon}
-                        aria-label={t('mindroomUi.message-search.searchInput.clear')}
-                        onClick={handleClearSearch}
-                      >
-                        <Icon size="50" src={Icons.Cross} />
-                      </IconButton>
-                    ) : undefined
-                  }
-                  placeholder={t('sharedUi.inviteUserPrompt.searchPlaceholder')}
-                  aria-label={t('sharedUi.inviteUserPrompt.searchPlaceholder')}
-                  autoFocus
-                  autoComplete="off"
-                  spellCheck={false}
-                  data-1p-ignore
-                  data-lpignore="true"
-                  data-form-type="other"
-                />
-                <div
-                  role="group"
-                  aria-label={t('sharedUi.inviteUserPrompt.filterLabel')}
-                  className={css.FilterSegments}
-                >
-                  {FILTERS.map((entry) => (
-                    <button
-                      key={entry}
-                      type="button"
-                      className={css.FilterSegment}
-                      aria-pressed={entry === filter}
-                      onClick={() => handleFilterChange(entry)}
-                    >
-                      {t(FILTER_LABEL_KEY[entry])}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {grantError && (
-                <div className={css.GrantAlert}>
-                  <Text
-                    as="span"
-                    size="T200"
-                    role="alert"
-                    className={css.WrapText}
-                    style={{ flexGrow: 1 }}
-                  >
-                    {grantError}
-                  </Text>
-                  <IconButton
-                    type="button"
-                    size="300"
-                    radii="300"
-                    aria-label={t('mindroomUi.notices.dismiss')}
-                    onClick={() => setGrantError(undefined)}
-                  >
-                    <Icon size="100" src={Icons.Cross} />
-                  </IconButton>
-                </div>
-              )}
-
-              <SheetScrollArea
-                scrollRef={listRef}
-                chainOverscroll
-                className={css.ListFrame}
-                viewportClassName={css.ListArea}
-                onKeyDown={handleListKeyDown}
-              >
-                <div role="status">
-                  {activeHint && (
-                    <Text as="p" size="T200" priority="300" className={css.CenteredHint}>
-                      {activeHint}
-                    </Text>
-                  )}
-                </div>
-
-                {directoryFailed && (
-                  <Box direction="Column" alignItems="Center" gap="200" className={css.EmptyState}>
-                    <Text as="p" size="T200" priority="300" role="alert">
-                      {t('sharedUi.invites.actionFailed')}
-                    </Text>
-                    <Button
-                      type="button"
-                      size="300"
-                      variant="Secondary"
-                      fill="Soft"
-                      radii="300"
-                      onClick={() => void cache.refresh()}
-                    >
-                      <Text as="span" size="B300">
-                        {t('sharedUi.roomCard.retry')}
-                      </Text>
-                    </Button>
-                  </Box>
-                )}
-
-                {rowGroups.map((group) => (
-                  <div key={group.key}>
-                    {group.heading && (
-                      <Text
-                        as="h3"
-                        id={group.headingId}
-                        size="L400"
-                        priority="300"
-                        className={dialogCss.SheetSectionLabel}
-                      >
-                        {group.heading}
-                      </Text>
-                    )}
-                    {/* Keep list semantics in Safari VoiceOver when list-style is none. */}
-                    {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
-                    <ul
-                      role="list"
-                      className={css.List}
-                      aria-label={group.ariaLabel}
-                      aria-labelledby={group.headingId}
-                    >
-                      {group.rows.map((row, index) => (
-                        <InviteDirectoryRow
-                          key={row.user.userId}
-                          row={row}
-                          isAgent={isAgent(row.user.userId)}
-                          authenticatedMedia={authenticatedMedia}
-                          onInvite={() => void inviteUser(row, index)}
-                        />
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-
-                {(isDirectoryLoading || (isSearching && isFetching)) && (
-                  <Box
-                    alignItems="Center"
-                    justifyContent="Center"
-                    gap="200"
-                    className={css.CenteredHint}
-                  >
-                    <Spinner variant="Secondary" size="100" />
-                    {totalVisibleRows === 0 && (
-                      <Text as="span" size="T200" priority="300">
-                        {t('sharedUi.inviteUserAutocomplete.searching')}
-                      </Text>
-                    )}
-                  </Box>
-                )}
-
-                {!isDirectoryLoading &&
-                  !directoryFailed &&
-                  !(isSearching && isFetching) &&
-                  totalVisibleRows === 0 &&
-                  !activeHint && (
-                    <Text as="p" size="T200" priority="300" className={css.EmptyState}>
-                      {isSearching
-                        ? t('sharedUi.inviteUserPrompt.noMatches')
-                        : t('sharedUi.inviteUserPrompt.emptyDirectory')}
-                    </Text>
-                  )}
-              </SheetScrollArea>
-
-              <div className={css.Footer}>
-                {roomGrantLevel !== undefined && (
-                  <>
-                    <Box
-                      alignItems="Center"
-                      justifyContent="SpaceBetween"
-                      gap="300"
-                      style={{ minInlineSize: 0 }}
-                    >
-                      <Box alignItems="Center" gap="100" style={{ minInlineSize: 0 }}>
-                        <Text
-                          as="label"
-                          htmlFor={moderatorSwitchId}
-                          size="T200"
-                          className={css.ModeratorLabel}
-                        >
-                          {moderatorLabel}
-                        </Text>
-                        <button
-                          type="button"
-                          className={css.InfoButton}
-                          aria-expanded={modInfoOpen}
-                          aria-controls={modInfoOpen ? moderatorHelpId : undefined}
-                          aria-label={t('sharedUi.agentCard.groups.information')}
-                          onClick={() => setModInfoOpen((open) => !open)}
-                        >
-                          <Icon size="50" src={Icons.Info} />
-                        </button>
-                      </Box>
-                      <Switch
-                        id={moderatorSwitchId}
-                        variant="Primary"
-                        className={dialogCss.TouchIcon}
-                        value={grantModerator}
-                        onChange={setGrantOverride}
-                        aria-describedby={modInfoOpen ? moderatorHelpId : undefined}
-                      />
-                    </Box>
-                    {modInfoOpen && (
-                      <Text as="p" id={moderatorHelpId} size="T200" className={css.ModeratorHelp}>
-                        {t('sharedUi.inviteUserPrompt.giveRoleRightsHelp', { role: roleName })}
-                      </Text>
-                    )}
-                  </>
-                )}
+        <div ref={bodyRef} className={css.Body}>
+          <div className={css.Controls}>
+            <TextField
+              ref={inputRef}
+              type="search"
+              value={query}
+              onChange={handleQueryChange}
+              onKeyDown={handleInputKeyDown}
+              before={<Icon size="100" src={Icons.Search} />}
+              clear={
+                query
+                  ? {
+                      label: t('mindroomUi.message-search.searchInput.clear'),
+                      onClear: handleClearSearch,
+                    }
+                  : undefined
+              }
+              placeholder={t('sharedUi.inviteUserPrompt.searchPlaceholder')}
+              ariaLabel={t('sharedUi.inviteUserPrompt.searchPlaceholder')}
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              data-form-type="other"
+            />
+            <div
+              role="group"
+              aria-label={t('sharedUi.inviteUserPrompt.filterLabel')}
+              className={css.FilterSegments}
+            >
+              {FILTERS.map((entry) => (
                 <button
+                  key={entry}
                   type="button"
-                  className={css.NoteToggle}
-                  aria-expanded={noteOpen}
-                  aria-controls={noteOpen ? noteInputId : undefined}
-                  onClick={() => setNoteOpen((open) => !open)}
+                  className={css.FilterSegment}
+                  aria-pressed={entry === filter}
+                  onClick={() => handleFilterChange(entry)}
                 >
-                  <Text as="span" size="T200">
-                    {noteOpen
-                      ? t('sharedUi.inviteUserPrompt.hideNote')
-                      : t('sharedUi.inviteUserPrompt.addNote')}
-                  </Text>
+                  {t(FILTER_LABEL_KEY[entry])}
                 </button>
-                {noteOpen && (
-                  <Input
-                    id={noteInputId}
-                    className={dialogCss.InsetField}
-                    size="400"
-                    variant="Background"
-                    radii="400"
-                    value={note}
-                    onChange={(evt: ChangeEvent<HTMLInputElement>) => {
-                      noteRef.current = evt.target.value;
-                      setNote(evt.target.value);
-                    }}
-                    placeholder={t('sharedUi.inviteUserPrompt.notePlaceholder')}
-                    aria-label={t('sharedUi.inviteUserPrompt.notePlaceholder')}
-                    autoComplete="off"
-                  />
-                )}
-              </div>
+              ))}
+            </div>
+          </div>
+
+          {grantError && (
+            <div className={css.GrantAlert}>
+              <Text
+                as="span"
+                size="T200"
+                role="alert"
+                className={css.WrapText}
+                style={{ flexGrow: 1 }}
+              >
+                {grantError}
+              </Text>
+              <IconButton
+                type="button"
+                size="300"
+                radii="300"
+                aria-label={t('mindroomUi.notices.dismiss')}
+                onClick={() => setGrantError(undefined)}
+              >
+                <Icon size="100" src={Icons.Cross} />
+              </IconButton>
+            </div>
+          )}
+
+          <SheetScrollArea
+            scrollRef={listRef}
+            chainOverscroll
+            className={css.ListFrame}
+            viewportClassName={css.ListArea}
+            onKeyDown={handleListKeyDown}
+          >
+            <div role="status">
+              {activeHint && (
+                <Text as="p" size="T200" priority="300" className={css.CenteredHint}>
+                  {activeHint}
+                </Text>
+              )}
             </div>
 
-            <p role="status" className={css.VisuallyHidden}>
-              {announcement}
-            </p>
-          </Dialog>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+            {directoryFailed && (
+              <Box direction="Column" alignItems="Center" gap="200" className={css.EmptyState}>
+                <Text as="p" size="T200" priority="300" role="alert">
+                  {t('sharedUi.invites.actionFailed')}
+                </Text>
+                <KitButton size="sm" onClick={() => void cache.refresh()}>
+                  {t('sharedUi.roomCard.retry')}
+                </KitButton>
+              </Box>
+            )}
+
+            {rowGroups.map((group) => (
+              <div key={group.key}>
+                {group.heading && (
+                  <Text
+                    as="h3"
+                    id={group.headingId}
+                    size="L400"
+                    priority="300"
+                    className={dialogCss.SheetSectionLabel}
+                  >
+                    {group.heading}
+                  </Text>
+                )}
+                {/* Keep list semantics in Safari VoiceOver when list-style is none. */}
+                {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
+                <ul
+                  role="list"
+                  className={css.List}
+                  aria-label={group.ariaLabel}
+                  aria-labelledby={group.headingId}
+                >
+                  {group.rows.map((row, index) => (
+                    <InviteDirectoryRow
+                      key={row.user.userId}
+                      row={row}
+                      isAgent={isAgent(row.user.userId)}
+                      authenticatedMedia={authenticatedMedia}
+                      onInvite={() => void inviteUser(row, index)}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))}
+
+            {(isDirectoryLoading || (isSearching && isFetching)) && (
+              <Box
+                alignItems="Center"
+                justifyContent="Center"
+                gap="200"
+                className={css.CenteredHint}
+              >
+                <Spinner variant="Secondary" size="100" />
+                {totalVisibleRows === 0 && (
+                  <Text as="span" size="T200" priority="300">
+                    {t('sharedUi.inviteUserAutocomplete.searching')}
+                  </Text>
+                )}
+              </Box>
+            )}
+
+            {!isDirectoryLoading &&
+              !directoryFailed &&
+              !(isSearching && isFetching) &&
+              totalVisibleRows === 0 &&
+              !activeHint && (
+                <Text as="p" size="T200" priority="300" className={css.EmptyState}>
+                  {isSearching
+                    ? t('sharedUi.inviteUserPrompt.noMatches')
+                    : t('sharedUi.inviteUserPrompt.emptyDirectory')}
+                </Text>
+              )}
+          </SheetScrollArea>
+
+          <div className={css.Footer}>
+            {roomGrantLevel !== undefined && (
+              <>
+                <Box
+                  alignItems="Center"
+                  justifyContent="SpaceBetween"
+                  gap="300"
+                  style={{ minInlineSize: 0 }}
+                >
+                  <Box alignItems="Center" gap="100" style={{ minInlineSize: 0 }}>
+                    <Text
+                      as="label"
+                      htmlFor={moderatorSwitchId}
+                      size="T200"
+                      className={css.ModeratorLabel}
+                    >
+                      {moderatorLabel}
+                    </Text>
+                    <button
+                      type="button"
+                      className={css.InfoButton}
+                      aria-expanded={modInfoOpen}
+                      aria-controls={modInfoOpen ? moderatorHelpId : undefined}
+                      aria-label={t('sharedUi.agentCard.groups.information')}
+                      onClick={() => setModInfoOpen((open) => !open)}
+                    >
+                      <Icon size="50" src={Icons.Info} />
+                    </button>
+                  </Box>
+                  <Switch
+                    id={moderatorSwitchId}
+                    variant="Primary"
+                    className={dialogCss.TouchIcon}
+                    value={grantModerator}
+                    onChange={setGrantOverride}
+                    aria-describedby={modInfoOpen ? moderatorHelpId : undefined}
+                  />
+                </Box>
+                {modInfoOpen && (
+                  <Text as="p" id={moderatorHelpId} size="T200" className={css.ModeratorHelp}>
+                    {t('sharedUi.inviteUserPrompt.giveRoleRightsHelp', { role: roleName })}
+                  </Text>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              className={css.NoteToggle}
+              aria-expanded={noteOpen}
+              aria-controls={noteOpen ? noteInputId : undefined}
+              onClick={() => setNoteOpen((open) => !open)}
+            >
+              <Text as="span" size="T200">
+                {noteOpen
+                  ? t('sharedUi.inviteUserPrompt.hideNote')
+                  : t('sharedUi.inviteUserPrompt.addNote')}
+              </Text>
+            </button>
+            {noteOpen && (
+              <TextField
+                id={noteInputId}
+                value={note}
+                onChange={(evt: ChangeEvent<HTMLInputElement>) => {
+                  noteRef.current = evt.target.value;
+                  setNote(evt.target.value);
+                }}
+                placeholder={t('sharedUi.inviteUserPrompt.notePlaceholder')}
+                ariaLabel={t('sharedUi.inviteUserPrompt.notePlaceholder')}
+                autoComplete="off"
+              />
+            )}
+          </div>
+        </div>
+
+        <p role="status" className={css.VisuallyHidden}>
+          {announcement}
+        </p>
+      </Dialog>
+    </ModalLayer>
   );
 }

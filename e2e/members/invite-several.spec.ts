@@ -10,13 +10,13 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// The invite dialog stays open after an invitation, so a person can invite several people in a
-// row; it says who was invited and clears the field for the next one. Runs in Chromium and, when
-// PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit, against the homeserver of
-// `just hs-up` or of an e2e slot.
+// Invite takes focus from the overlaid members drawer so a person can start typing right away.
+// It stays open after each invitation, says who was invited, and clears the field for the next one.
+// Runs in Chromium and in WebKit when PLAYWRIGHT_WEBKIT_EXECUTABLE names it, against the
+// disposable homeserver of `just hs-up` or of an e2e slot.
 const PASSWORD = 'invite-several-spec-password';
 const RUN = Date.now().toString(36);
-const VIEWPORT = { width: 1280, height: 800 };
+const VIEWPORT = { width: 800, height: 800 };
 
 // AGENT_UI_SHOTS=<directory> also saves screenshots of the result.
 const shot = async (page: Page, name: string) => {
@@ -44,17 +44,19 @@ const inviteTwoInOneDialog = async (page: Page, name: string) => {
     password: PASSWORD,
   });
   await page.goto(`/home/${encodeURIComponent(roomId)}`);
-  // A 1280 px window leaves the room too narrow to read beside the members: they start closed.
+  // The tablet is too narrow to show the members beside the room, so they have a focus trap.
   await page.getByRole('button', { name: 'Show Members', exact: true }).click({ timeout: 60_000 });
-  await page.getByRole('button', { name: 'Invite people' }).click();
+  const members = page.getByRole('dialog', { name: 'Members', exact: true });
+  await members.getByRole('button', { name: 'Invite people' }).click();
   const dialog = page.getByRole('dialog', { name: /^Invite/ });
-  await expect(dialog).toBeVisible();
   const field = dialog.getByRole('searchbox');
+  await expect(field).toBeFocused();
 
   const invite = async (userId: string) => {
-    await field.fill(userId);
-    // Enter submits the typed ID; a click on Invite can miss while directory suggestions open.
-    await field.press('Enter');
+    // Type without focusing the field ourselves, and check that the address appears in the results.
+    await page.keyboard.type(userId);
+    await expect(dialog.getByRole('listitem').filter({ hasText: userId })).toBeVisible();
+    await page.keyboard.press('Enter');
     // The sheet has a second status region, for hints about the typed ID.
     await expect(dialog.getByRole('status').filter({ hasText: userId })).toHaveCount(1, {
       timeout: 15_000,
@@ -86,7 +88,7 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-const TITLE = 'the invite dialog stays open to invite several people';
+const TITLE = 'the members overlay opens Invite with search focused and allows several invites';
 
 test(`${TITLE} (Chromium)`, async ({ page }) => {
   test.setTimeout(180_000);

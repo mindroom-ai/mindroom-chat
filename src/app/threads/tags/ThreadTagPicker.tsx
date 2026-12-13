@@ -14,7 +14,6 @@ import * as pickerCss from '../../ui/kit/Picker.css';
 import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
 import { TextField } from '../../ui/kit/TextField';
 import { ScrollableMenuRows } from '../../ui/ScrollableMenu.css';
-import { PopoverField } from '../overview/ThreadFilterDropdown.css';
 import * as css from './ThreadTagPicker.css';
 
 type ThreadTagPickerProps = {
@@ -97,7 +96,6 @@ export function ThreadTagPicker({ availableTags, onAddTag, disabled }: ThreadTag
       <div className={pickerCss.Search}>
         <TextField
           appearance="quiet"
-          className={PopoverField}
           ref={inputRef}
           ariaLabel={t('mindroomUi.threads.threadTagPicker.filterOrCreateTag')}
           placeholder={t('mindroomUi.threads.threadTagPicker.filterNew')}

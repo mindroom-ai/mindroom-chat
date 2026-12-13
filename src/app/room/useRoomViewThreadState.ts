@@ -426,10 +426,10 @@ export const useRoomViewThreadState = ({
 
   // An event is its room's, so a thread whose event another joined room holds is that room's:
   // a thread that does not load here opens there, in place of this address. A thread no joined
-  // room holds and of which this room's event cache holds nothing either shows as not found until
-  // it is left; one the cache holds rows of stays, as its rows still show.
+  // room holds and of which this room's event cache holds nothing either shows as not found.
+  // A different permalink target may be readable even without the root, so retry on target changes.
   const [missingThreadId, setMissingThreadId] = useViewScopedState<string | undefined>(
-    `${roomId}|${effectiveThreadId ?? ''}`,
+    `${roomId}|${effectiveThreadId ?? ''}|${eventId ?? ''}`,
     () => undefined
   );
   const threadNotFound = !!effectiveThreadId && missingThreadId === effectiveThreadId;
