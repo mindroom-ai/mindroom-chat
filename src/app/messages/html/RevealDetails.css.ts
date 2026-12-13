@@ -2,8 +2,11 @@ import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
 const textInset = '1.55em';
+const decorationAxis = '0.6em';
+const guideWidth = config.borderWidth.B300;
 const rowPadding = createVar();
 const compactPadding = toRem(7);
+const touchTarget = `max(44px, ${toRem(44)})`;
 
 // Empty pseudo-elements keep both decorations out of the message selection and clipboard.
 const decoration = { content: '""', position: 'absolute', pointerEvents: 'none' } as const;
@@ -25,7 +28,8 @@ globalStyle(summary, {
   fontWeight: config.fontWeight.W500,
   '@media': {
     '(pointer: coarse)': {
-      vars: { [rowPadding]: `max(${compactPadding}, calc((${toRem(44)} - 1lh) / 2))` },
+      minBlockSize: touchTarget,
+      vars: { [rowPadding]: `max(${compactPadding}, calc((${touchTarget} - 1lh) / 2))` },
     },
   },
 });
@@ -38,9 +42,10 @@ globalStyle(`${summary}:focus-visible`, {
 const chevronSize = '0.47em';
 globalStyle(`${summary}::before`, {
   ...decoration,
+  boxSizing: 'border-box',
   inlineSize: chevronSize,
   blockSize: chevronSize,
-  insetInlineStart: '0.3em',
+  insetInlineStart: `calc(${decorationAxis} - ${chevronSize} / 2)`,
   insetBlockStart: `calc(${rowPadding} + (1lh - ${chevronSize}) / 2)`,
   borderBlockStart: `1.5px solid ${color.SurfaceVariant.OnContainer}`,
   borderInlineEnd: `1.5px solid ${color.SurfaceVariant.OnContainer}`,
@@ -61,8 +66,8 @@ export const Body = style({
   '::before': {
     ...decoration,
     insetBlock: 0,
-    insetInlineStart: '0.66em',
-    inlineSize: config.borderWidth.B300,
+    insetInlineStart: `calc(${decorationAxis} - ${guideWidth} / 2)`,
+    inlineSize: guideWidth,
     backgroundColor: color.SurfaceVariant.ContainerLine,
   },
 });
