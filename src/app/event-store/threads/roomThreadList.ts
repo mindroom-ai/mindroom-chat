@@ -133,11 +133,13 @@ export const isReplyUnread = (
   userId: string,
   reply: MatrixEvent,
   readState?: { readEventIds: Set<string>; readUpToTs: number | undefined },
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  detached?: MatrixEvent
 ): boolean => {
   if (reply.getSender() === userId) return false;
   const finish = getFinishingEdit(reply, thread);
-  const resolvedReadState = readState ?? getThreadReadState(thread, userId, lookup);
+  const resolvedReadState =
+    readState ?? getThreadReadState(thread, userId, lookup, undefined, detached);
   if (finish && isThreadFinishRead(thread, userId, finish, resolvedReadState)) return false;
   const readUpToTs = resolvedReadState?.readUpToTs;
   // The finishing edit comes after its reply, though both may carry the same timestamp.
@@ -165,8 +167,7 @@ export const getUnreadThreadReply = (
     ts = getThreadReplyActivityTs(reply, finish);
   }
   if (!latest) return undefined;
-  const state = getThreadReadState(thread, userId, lookup, undefined, detached);
-  return isReplyUnread(thread, userId, latest, state, lookup) ? latest : undefined;
+  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
 };
 
 export const getThreadUnread = (
