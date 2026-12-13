@@ -111,6 +111,11 @@ type Candidate = {
   ids: Set<string>;
 };
 const sameScope = (a: Scope, b: Scope) => a.thread === b.thread && a.reply === b.reply;
+const isSentMessage = (event: MatrixEvent) =>
+  event.status == null &&
+  !event.isRedacted() &&
+  event.getType() === 'm.room.message' &&
+  !event.isState();
 
 const completeGroup = ({
   invalid,
@@ -187,10 +192,7 @@ export const planCompleteAttachmentSends = (
         !confirmed ||
         !role ||
         scope.thread === id ||
-        event.status != null ||
-        event.isRedacted() ||
-        event.getType() !== 'm.room.message' ||
-        event.isState() ||
+        !isSentMessage(event) ||
         !isAvailable(event)
       )
         continue;
@@ -227,10 +229,7 @@ export const planCompleteAttachmentSends = (
       !scope ||
       !isConfirmedMatrixEventId(id) ||
       scope.thread === id ||
-      event.status != null ||
-      event.isRedacted() ||
-      event.getType() !== 'm.room.message' ||
-      event.isState() ||
+      !isSentMessage(event) ||
       !isAvailable(event) ||
       !rendersAs(original, part.role) ||
       !rendersAs(getContent(event), part.role) ||

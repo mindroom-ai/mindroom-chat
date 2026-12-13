@@ -1,0 +1,98 @@
+import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { readAgentNotice } from '../../matrix/protocol/agentNotices';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
+import { getEditedEvent, getEventReactions, getLatestMessageContent } from '../../matrix/room';
+import { getRoomPinnedEventIds } from '../threads/threadPinning';
+import { getKnownThreadReplyCount } from '../threads/threadUtils';
+import { planCompleteAttachmentSends } from './completeAttachmentSends';
+
+export type RelatedAttachmentContext = {
+  keys: readonly string[];
+  forksByThread?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
+  replyCounts?: ReadonlyMap<string, number>;
+};
+
+export const memberTimelineSet = (room: Room, event: MatrixEvent, fallback: EventTimelineSet) => {
+  const root = event.threadRootId;
+  return root && root !== event.getId()
+    ? (room.getThread(root)?.timelineSet ?? fallback)
+    : room.getUnfilteredTimelineSet();
+};
+
+export const hasAttachmentSendRowOwner = (
+  room: Room,
+  event: MatrixEvent,
+  timelineSet: EventTimelineSet
+): boolean => {
+  const id = event.getId()!;
+  const memberSet = memberTimelineSet(room, event, timelineSet);
+  return (
+    (room.getThread(id)?.length ?? 0) > 0 ||
+    !!getEventReactions(timelineSet, id)?.getRelations().length ||
+    (memberSet !== timelineSet && !!getEventReactions(memberSet, id)?.getRelations().length)
+  );
+};
+
+const isOrdinaryText = (room: Room, event: MatrixEvent, content: Record<string, unknown>) => {
+  return (
+    ![event.getOriginalContent(), content].some(
+      (version) =>
+        isThreadSummaryContent(version) ||
+        // A control acknowledgment is not an ordinary text message.
+        Object.hasOwn(version, 'io.mindroom.model_selection_result')
+    ) &&
+    !isSilentScheduledEvent(event, room) &&
+    !isFoldedSecretRequestEvent(event, room.myUserId, room) &&
+    !(
+      isTrustedMindroomAgent(event.getSender(), room.myUserId, room) &&
+      readAgentNotice(content, event.getTs())
+    )
+  );
+};
+
+/** Persistent presentation from loaded events only. Window placement and reveal are view concerns. */
+export const projectAttachmentSends = (
+  room: Room,
+  events: readonly MatrixEvent[],
+  related?: RelatedAttachmentContext,
+  timelineSet?: EventTimelineSet
+) => {
+  const roomSet = related?.keys.length ? room.getUnfilteredTimelineSet() : undefined;
+  const content = (event: MatrixEvent) => {
+    const set = roomSet ? memberTimelineSet(room, event, roomSet) : timelineSet;
+    return getLatestMessageContent(event, getEditedEvent(event.getId()!, event, set));
+  };
+  const planned = planCompleteAttachmentSends(events, {
+    getContent: content,
+    isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
+    relatedContentKeys: related?.keys,
+  });
+  const originalTextByFile = new Map<string, MatrixEvent>();
+  let pins: Set<string> | undefined;
+  const sends = planned.filter(({ anchor, caption, members }) => {
+    // Native numbered slots keep their existing count semantics.
+    if (anchor !== caption) return true;
+    if (!roomSet || !isOrdinaryText(room, anchor, content(anchor))) return false;
+    const files = members.slice(1);
+    pins ??= new Set(getRoomPinnedEventIds(room));
+    for (const file of files) {
+      const id = file.getId()!;
+      if (
+        pins.has(id) ||
+        related?.forksByThread?.get(file.threadRootId ?? id)?.has(id) ||
+        (related?.replyCounts?.get(id) ?? 0) > 0 ||
+        (getKnownThreadReplyCount(file) ?? 0) > 0 ||
+        hasAttachmentSendRowOwner(room, file, roomSet) ||
+        isSilentScheduledEvent(file, room)
+      )
+        return false;
+    }
+    for (const file of files) originalTextByFile.set(file.getId()!, anchor);
+    return true;
+  });
+  return { sends, originalTextByFile };
+};

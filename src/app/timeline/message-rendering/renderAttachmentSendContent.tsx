@@ -24,7 +24,7 @@ import { FailedSendActions } from '../../messages/FailedSendActions';
 import { MessageCopyLinkItem } from '../../messages/Message';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { revealDirectionControls } from '../../ui/directional';
-import { memberTimelineSet } from '../attachmentSendRows';
+import { memberTimelineSet } from '../../event-store/timeline/attachmentSendPresentation';
 import { CollapsibleMessage } from '../CollapsibleMessage';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {

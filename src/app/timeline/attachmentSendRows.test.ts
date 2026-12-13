@@ -1,21 +1,29 @@
-import {
-  createClient,
-  Direction,
-  EventTimeline,
-  MatrixEvent,
-  Room,
-  type EventTimelineSet,
-} from 'matrix-js-sdk';
+import { createClient, Direction, EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { isQuietAttachmentAnchor } from '../event-store/timeline/attachmentSendRowOwners';
+import { projectAttachmentSends } from '../event-store/timeline/attachmentSendPresentation';
 import {
   attachmentSendRows,
   expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
   loadedRoomAttachmentSiblings,
-  memberTimelineSet,
-  ownsAttachmentSendRow,
 } from './attachmentSendRows';
+
+const ROOM = '!room:example.org';
+const VIEWER = '@viewer:example.org';
+const KEY = 'org.example.source_id';
+const relatedAttachments = { keys: [KEY] };
+const makeRoom = (viewerId = VIEWER) =>
+  new Room(ROOM, createClient({ baseUrl: 'https://example.org' }), viewerId);
+const RELATED_MESSAGE = {
+  room_id: ROOM,
+  sender: '@sender:example.org',
+  type: 'm.room.message',
+  origin_server_ts: 7,
+};
+const related = (id: string, content: Record<string, unknown>) =>
+  new MatrixEvent({ ...RELATED_MESSAGE, event_id: id, content: { [KEY]: 'joint', ...content } });
+const file = { msgtype: 'm.image', body: 'Photo', url: 'mxc://example.org/photo' };
+const text = { msgtype: 'm.text', body: 'Text' };
 
 const makeSend = (threaded: boolean) => {
   const events = [0, 1].map(
@@ -51,28 +59,30 @@ describe('attachmentSendRows', () => {
   it('hides only members already represented by a drawn anchor', () => {
     const [anchor, next] = makeSend(false);
     const reply = new MatrixEvent({ event_id: '$reply', type: 'm.room.message' });
-    const plan = attachmentSendRows({ rows: [anchor, reply, next] });
+    const room = makeRoom();
+    const plan = attachmentSendRows({ room, rows: [anchor, reply, next] });
     expect([...plan.byAnchor.keys()]).toEqual(['$part0']);
     expect([...plan.hiddenEventIds]).toEqual(['$part1']);
-    expect(attachmentSendRows({ rows: [next, reply] }).hiddenEventIds.size).toBe(0);
+    expect(attachmentSendRows({ room, rows: [next, reply] }).hiddenEventIds.size).toBe(0);
   });
 
-  it('uses already loaded thread children but not separate room peers outside the window', () => {
+  it('borrows loaded native thread children but keeps a revealed member standalone', () => {
+    const room = makeRoom();
     const [anchor, next] = makeSend(true);
     const rows = [anchor];
-    expect(attachmentSendRows({ rows }).byAnchor.size).toBe(0);
-    expect(attachmentSendRows({ rows, loadedChildren: () => [next] }).byAnchor.size).toBe(1);
-  });
-
-  it('keeps a targeted member or one with its own controls standalone', () => {
-    const [anchor, next] = makeSend(false);
-    const rows = [anchor, next];
-    expect(
-      attachmentSendRows({ rows, keepsRow: (event) => event === next }).hiddenEventIds.size
-    ).toBe(0);
-    expect(
-      attachmentSendRows({ rows, keepsRow: (event) => event === anchor }).hiddenEventIds.size
-    ).toBe(1);
+    vi.spyOn(room, 'getThread').mockReturnValue({ events: [next] } as ReturnType<
+      Room['getThread']
+    >);
+    expect(attachmentSendRows({ room, rows }).byAnchor.size).toBe(0);
+    const plan = (id: string) =>
+      attachmentSendRows({
+        room,
+        rows,
+        includeNativeChildren: true,
+        keepIds: new Set([id]),
+      });
+    expect(plan('$part1').hiddenEventIds.size).toBe(0);
+    expect(plan('$part0').hiddenEventIds.size).toBe(1);
   });
 });
 
@@ -81,7 +91,7 @@ describe('expandAttachmentSendRows', () => {
     const [anchor, member] = makeSend(false);
     const next = new MatrixEvent({ event_id: '$next', type: 'm.room.message' });
     const rows = [anchor, member, next];
-    const sends = attachmentSendRows({ rows });
+    const sends = attachmentSendRows({ room: makeRoom(), rows });
     expect(expandAttachmentSendRows(rows, sends)).toEqual([anchor, member, next]);
   });
 });
@@ -93,7 +103,7 @@ describe('hiddenBeforeAttachmentSendFolding', () => {
     const idless = new MatrixEvent({ type: 'm.room.message' });
     const isHiddenWithPastes = vi.fn((event: MatrixEvent) => event === paste || event === anchor);
     const isHidden = hiddenBeforeAttachmentSendFolding(
-      attachmentSendRows({ rows: [anchor, member, paste, idless] }),
+      attachmentSendRows({ room: makeRoom(), rows: [anchor, member, paste, idless] }),
       isHiddenWithPastes
     );
 
@@ -105,28 +115,17 @@ describe('hiddenBeforeAttachmentSendFolding', () => {
   });
 });
 
-it('scans loaded room segments once and reads each Classic thread once, only after finding an enabled key', () => {
-  const [file] = makeSend(false);
-  const key = 'org.example.source_id';
-  const anchor = new MatrixEvent({
-    ...file.event,
-    event_id: '$text',
-    origin_server_ts: 7,
-    content: { msgtype: 'm.text', body: 'Text', [key]: 'joint' },
+it('scans loaded room segments and each participating Classic thread once, only after opt-in', () => {
+  const [native] = makeSend(false);
+  const anchor = related('$text', text);
+  const sibling = related('$file', file);
+  const reply = related('$reply', {
+    ...text,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$text' },
   });
-  const sibling = new MatrixEvent({
-    ...anchor.event,
-    event_id: '$file',
-    content: { msgtype: 'm.file', body: 'File', url: 'mxc://example.org/file', [key]: 'joint' },
-  });
-  const reply = new MatrixEvent({
-    ...anchor.event,
-    event_id: '$reply',
-    content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$text' } },
-  });
-  const readSegment = vi.fn(() => [sibling, reply, file]);
+  const readSegment = vi.fn(() => [sibling, reply, native]);
   const roomSegment = { getEvents: readSegment, getNeighbouringTimeline: () => null };
-  const readTimeline = vi.fn(() => [roomSegment]);
+  const readTimelines = vi.fn(() => [roomSegment]);
   const live = { getNeighbouringTimeline: () => null };
   const getThread = vi.fn(() => ({
     events: [reply],
@@ -134,179 +133,104 @@ it('scans loaded room segments once and reads each Classic thread once, only aft
   }));
   const room = {
     getUnfilteredTimelineSet: () => ({
-      getTimelines: readTimeline,
+      getTimelines: readTimelines,
       getLiveTimeline: () => roomSegment,
     }),
     getThread,
   } as unknown as Room;
   expect(loadedRoomAttachmentSiblings(room, [anchor], [])).toBeUndefined();
-  expect(loadedRoomAttachmentSiblings(room, [file], [key])).toBeUndefined();
-  expect(readTimeline).not.toHaveBeenCalled();
-  expect(loadedRoomAttachmentSiblings(room, [anchor, reply, reply], [key], true)).toEqual([
+  expect(loadedRoomAttachmentSiblings(room, [native], [KEY])).toBeUndefined();
+  expect(readTimelines).not.toHaveBeenCalled();
+  expect(loadedRoomAttachmentSiblings(room, [anchor, reply, reply], [KEY])).toEqual([
     sibling,
     reply,
   ]);
-  expect(readTimeline).toHaveBeenCalledTimes(1);
-  expect(readSegment).toHaveBeenCalledTimes(1);
+  expect(readTimelines).toHaveBeenCalledOnce();
+  expect(readSegment).toHaveBeenCalledOnce();
   expect(getThread.mock.calls).toEqual([['$text']]);
-
-  const visible = (rows: MatrixEvent[], keepsRow?: (event: MatrixEvent) => boolean) =>
-    attachmentSendRows({
-      rows,
-      extraEvents: [anchor, sibling],
-      keepsRow,
-      relatedContentKeys: [key],
-    });
-  expect(visible([sibling]).hiddenEventIds.size).toBe(0);
-  expect(visible([anchor], (event) => event === sibling).byAnchor.size).toBe(0);
-  expect(expandAttachmentSendRows([anchor], visible([anchor]))).toEqual([anchor, sibling]);
 });
 
-it('resolves reactions for a room-level sibling borrowed into an open thread', () => {
-  const room = new Room(
-    '!room:example.org',
-    createClient({ baseUrl: 'https://example.org' }),
-    '@author:example.org'
-  );
-  const [, file] = makeSend(false);
-  const threadSet = {} as EventTimelineSet;
-  const ownsRow = () => ownsAttachmentSendRow(room, file, threadSet, new Set());
-  expect(ownsRow()).toBe(false);
-  expect(memberTimelineSet(room, file, threadSet)).toBe(room.getUnfilteredTimelineSet());
+it('keeps a borrowed room file with a reaction, even from an open thread', () => {
+  const room = makeRoom();
+  const anchor = related('$text', text);
+  const peer = related('$file', file);
+  const timelineSet = makeRoom().getUnfilteredTimelineSet();
+  const plan = () => projectAttachmentSends(room, [anchor, peer], relatedAttachments, timelineSet);
+  expect(plan().originalTextByFile.get('$file')).toBe(anchor);
   room.relations.aggregateChildEvent(
     new MatrixEvent({
       type: 'm.reaction',
       event_id: '$reaction',
-      sender: '@author:example.org',
-      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: file.getId(), key: '👍' } },
+      sender: VIEWER,
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$file', key: '👍' } },
     })
   );
-  expect(ownsRow()).toBe(true);
+  expect(plan().originalTextByFile.size).toBe(0);
 });
 
-it.each(['bundled', 'fallback'])(
-  'keeps an external file with %s replies and no SDK thread',
-  (source) => {
-    const room = new Room(
-      '!room:example.org',
-      createClient({ baseUrl: 'https://example.org' }),
-      '@viewer:example.org'
-    );
-    const key = 'org.example.source_id';
-    const text = new MatrixEvent({
-      event_id: '$text',
-      room_id: room.roomId,
-      sender: '@sender:example.org',
-      type: 'm.room.message',
-      origin_server_ts: 7,
-      content: { msgtype: 'm.text', body: 'Text', [key]: 'joint' },
-    });
-    const file = new MatrixEvent({
-      ...text.event,
-      event_id: '$file',
-      content: { msgtype: 'm.file', body: 'File', url: 'mxc://example.org/file', [key]: 'joint' },
-      unsigned: source === 'bundled' ? { 'm.relations': { 'm.thread': { count: 2 } } } : undefined,
-    });
-    const rows = [text, file];
-    const options = { rows, relatedContentKeys: [key] };
-    expect(room.getThread('$file')).toBeNull();
-    expect(attachmentSendRows(options).hiddenEventIds.has('$file')).toBe(true);
-    const sends = attachmentSendRows({
-      ...options,
-      keepsRow: (event, group) =>
-        ownsAttachmentSendRow(room, event, room.getUnfilteredTimelineSet(), new Set(), {
-          textAnchored: group.anchor === group.caption,
-          fallbackReplyCount: source === 'fallback' ? 2 : undefined,
-        }),
-    });
-    expect(expandAttachmentSendRows(rows, sends)).toEqual(rows);
-    expect(sends.hiddenEventIds.size).toBe(0);
-  }
-);
-
-it('leaves the media reply visible when its text would render as a quiet trigger marker', () => {
-  const viewerId = '@viewer:example.org';
-  const room = new Room(
-    '!room:example.org',
-    createClient({ baseUrl: 'https://example.org' }),
-    viewerId
-  );
-  const key = 'org.example.source_id';
-  const reply = (id: string, content: Record<string, unknown>) =>
-    new MatrixEvent({
-      event_id: id,
-      room_id: room.roomId,
-      sender: '@mindroom_helper:example.org',
-      type: 'm.room.message',
-      origin_server_ts: 7,
-      content: {
-        ...content,
-        [key]: 'pair',
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-      },
-    });
-  const text = reply('$wake', {
-    msgtype: 'm.text',
-    body: 'Check the report',
-    'com.mindroom.source_kind': 'external_trigger',
-  });
-  const file = reply('$file', {
-    msgtype: 'm.file',
-    body: 'Report',
-    url: 'mxc://example.org/report',
-  });
-  const plan = (viewer: string | undefined) =>
-    attachmentSendRows({
-      rows: [text, file],
-      relatedContentKeys: [key],
-      keepsTextAnchorRow: (event) =>
-        isQuietAttachmentAnchor(room, event, event.getContent(), viewer),
-    });
-  expect(plan(undefined).hiddenEventIds.has('$file')).toBe(true);
-  expect(plan(viewerId).hiddenEventIds.has('$file')).toBe(false);
+it.each(['bundled', 'fallback'])('keeps a file with %s replies and no SDK thread', (source) => {
+  const room = makeRoom();
+  const anchor = related('$text', text);
+  const peer = related('$file', file);
+  if (source === 'bundled') peer.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
+  const replyCounts = source === 'fallback' ? new Map([['$file', 2]]) : undefined;
+  expect(room.getThread('$file')).toBeNull();
+  expect(
+    projectAttachmentSends(room, [anchor, peer], { ...relatedAttachments, replyCounts })
+      .originalTextByFile.size
+  ).toBe(0);
 });
 
-it('keeps attachment and gallery order when an earlier loaded file moves into the window', () => {
-  const key = 'org.example.source_id';
-  const event = (id: string, content: Record<string, unknown>) =>
-    new MatrixEvent({
-      event_id: id,
-      room_id: '!room:example.org',
-      sender: '@sender:example.org',
-      origin_server_ts: 7,
-      type: 'm.room.message',
-      content: { ...content, [key]: 'joint' },
-    });
-  const file = { msgtype: 'm.image', body: 'Photo', url: 'mxc://example.org/photo' };
-  const first = event('$first', file);
-  const anchor = event('$text', { msgtype: 'm.text', body: 'Text' });
-  const last = event('$last', file);
+it('leaves a file standalone when the trusted text renders as a quiet trigger marker', () => {
+  const anchor = new MatrixEvent({
+    ...RELATED_MESSAGE,
+    event_id: '$wake',
+    sender: '@mindroom_helper:example.org',
+    content: { ...text, [KEY]: 'joint', 'com.mindroom.source_kind': 'external_trigger' },
+  });
+  const peer = new MatrixEvent({
+    ...anchor.event,
+    event_id: '$file',
+    content: { ...file, [KEY]: 'joint' },
+  });
+  const plan = (room: Room) => projectAttachmentSends(room, [anchor, peer], relatedAttachments);
+  expect(plan(makeRoom('')).originalTextByFile.get('$file')).toBe(anchor);
+  expect(plan(makeRoom()).originalTextByFile.size).toBe(0);
+});
+
+it('keeps loaded media in order across windows, including disconnected room history', () => {
+  const first = related('$first', file);
+  const anchor = related('$text', text);
+  const last = related('$last', file);
+  const detached = related('$detached', file);
   const loaded = [first, anchor, last];
-  const room = new Room(
-    '!room:example.org',
-    createClient({ baseUrl: 'https://example.org' }),
-    '@viewer:example.org'
-  );
+  const room = makeRoom();
   const set = room.getUnfilteredTimelineSet();
   const live = set.getLiveTimeline();
   const older = new EventTimeline(set);
+  const disconnected = new EventTimeline(set);
   live.getEvents().push(anchor, last);
   older.getEvents().push(first);
+  disconnected.getEvents().push(detached);
   live.setNeighbouringTimeline(older, Direction.Backward);
   older.setNeighbouringTimeline(live, Direction.Forward);
-  vi.spyOn(set, 'getTimelines').mockReturnValue([live, older]);
-  const relatedContentKeys = [key];
-  const threadRows = [anchor];
-  const threadSend = attachmentSendRows({
-    rows: threadRows,
-    relatedContentKeys,
-    extraEvents: loadedRoomAttachmentSiblings(room, threadRows, relatedContentKeys),
-  });
-  expect(expandAttachmentSendRows(threadRows, threadSend)).toEqual([anchor, first, last]);
-  for (const rows of [loaded.slice(1), loaded]) {
-    const extraEvents = loadedRoomAttachmentSiblings(room, rows, relatedContentKeys, false, loaded);
-    const sends = attachmentSendRows({ rows, extraEvents, relatedContentKeys });
-    expect(sends.byAnchor.get('$text')?.members).toEqual([anchor, first, last]);
-    expect(expandAttachmentSendRows(loaded, sends)).toEqual([anchor, first, last]);
+  vi.spyOn(set, 'getTimelines').mockReturnValue([live, disconnected, older]);
+  const plan = (rows: MatrixEvent[], orderedRows?: MatrixEvent[], keepIds?: Set<string>) =>
+    attachmentSendRows({
+      room,
+      rows,
+      relatedAttachments,
+      keepIds,
+      loadedPeers: loadedRoomAttachmentSiblings(room, rows, [KEY], orderedRows),
+    });
+  expect(plan([last]).hiddenEventIds.size).toBe(0);
+  expect(plan([anchor], undefined, new Set(['$detached'])).hiddenEventIds.size).toBe(0);
+  for (const rows of [[anchor], loaded.slice(1), loaded]) {
+    expect(expandAttachmentSendRows(rows, plan(rows, loaded))).toEqual([
+      anchor,
+      first,
+      last,
+      detached,
+    ]);
   }
 });

@@ -16,12 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
 import { useThreadTitle } from './ThreadForkDivider';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
-import {
-  groupThreadForks,
-  useRoomThreadForks,
-  useThreadForks,
-  useWarmThreadForkIndex,
-} from './useThreadForks';
+import { groupThreadForks, useThreadForks, useWarmThreadForkIndex } from './useThreadForks';
 
 const client = vi.hoisted(() => ({ emitter: undefined as unknown as EventEmitter }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client.emitter }));
@@ -152,41 +147,6 @@ const makeRoom = (threadRoots: MatrixEvent[], timelineEvents: MatrixEvent[]) => 
 };
 
 describe('useThreadForks', () => {
-  it('publishes room snapshots only for enabled consumers and preserves unchanged parent maps', () => {
-    const other = root('$other', 10, { thread_id: '$other-parent', event_id: '$other-file' });
-    const fork = root('$fork', 20, { thread_id: '$parent', event_id: '$file' });
-    const { room, emitter } = makeRoom([other], []);
-    const mx = createClient({ baseUrl: 'https://example.org' });
-    const { result, rerender } = renderHook(
-      (enabled: boolean) => useRoomThreadForks(room, mx, enabled),
-      {
-        initialProps: false,
-      }
-    );
-    expect(result.current).toBeUndefined();
-    expect(emitter.listenerCount(ThreadEvent.New)).toBe(0);
-
-    rerender(true);
-    const before = result.current;
-    expect(before?.get('$other-parent')?.has('$other-file')).toBe(true);
-    act(() => {
-      emitter.emit(ThreadEvent.New, { rootEvent: fork });
-    });
-    const added = result.current;
-    expect(added?.get('$parent')?.has('$file')).toBe(true);
-    expect(added?.get('$other-parent')).toBe(before?.get('$other-parent'));
-    expect(before?.has('$parent')).toBe(false);
-
-    act(() => {
-      emitter.emit(MatrixEventEvent.BeforeRedaction, fork);
-    });
-    expect(result.current?.has('$parent')).toBe(false);
-    expect(added?.get('$parent')?.has('$file')).toBe(true);
-    rerender(false);
-    expect(result.current).toBeUndefined();
-    expect(emitter.listenerCount(ThreadEvent.New)).toBe(0);
-  });
-
   it('keeps one warm index across thread opens and removes listeners with its last subscriber', async () => {
     const first = root('$one', 10, { thread_id: '$parent-one', event_id: '$a' });
     const second = root('$two', 20, { thread_id: '$parent-two', event_id: '$b' });

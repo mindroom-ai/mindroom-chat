@@ -58,7 +58,7 @@ import {
   ImageSlidesContext,
   type ImageSlide,
 } from '../messages/content/imageSlides';
-import { memberTimelineSet } from './attachmentSendRows';
+import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import { ThreadConversationCostProvider } from '../event-store/threads/useThreadConversationCost';
 import {

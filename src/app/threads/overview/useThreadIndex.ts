@@ -1,3 +1,4 @@
+import type { RelatedAttachmentContext } from '../../event-store/timeline/attachmentSendPresentation';
 import { useRelatedAttachmentKeys } from '../../plugins/relatedAttachments';
 import { useRoomThreadForks } from '../fork/useThreadForks';
 import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
@@ -125,7 +126,7 @@ type WarmThreadIndexEntry = {
     | 'threadListReady'
     | 'threadListSettled'
     | 'pinnedEventIds'
-    | 'relatedAttachmentForksByThread'
+    | 'relatedAttachments'
     | 'triggersReady'
     | 'triggersFetching'
     | 'refreshRoomThreadList'
@@ -164,7 +165,7 @@ export type ThreadIndexSnapshot = {
 };
 
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
-  relatedAttachmentForksByThread: ReturnType<typeof useRoomThreadForks>;
+  relatedAttachments?: RelatedAttachmentContext;
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: VisibleThreadRootData;
   compactThreadRootData: VisibleThreadRootData;
@@ -506,7 +507,7 @@ export const useThreadIndex = ({
     if (skipBuild) return [] as MatrixEvent[];
     return getLinkedTimelineEvents(linkedTimelines);
   }, [skipBuild, linkedTimelines]);
-  const relatedAttachmentFallbackReplies = useMemo(() => {
+  const retainedAttachmentReplies = useMemo(() => {
     // Retained replies can arrive on the same timeline chain and only repaint its row projection.
     void renderableEventEntries;
     return !skipBuild && relatedAttachmentKeys.length
@@ -519,6 +520,17 @@ export const useThreadIndex = ({
       ? new Map<string, number>()
       : buildVisibleThreadReplyCountMap(loadedTimelineEvents, room);
   }, [skipBuild, loadedTimelineEvents, room, trustVersion]);
+  const relatedAttachments = useMemo<RelatedAttachmentContext | undefined>(
+    () =>
+      relatedAttachmentKeys.length
+        ? {
+            keys: relatedAttachmentKeys,
+            forksByThread: relatedAttachmentForksByThread,
+            replyCounts: warmPeek?.threadReplyCountMap ?? threadReplyCountMap,
+          }
+        : undefined,
+    [relatedAttachmentKeys, relatedAttachmentForksByThread, threadReplyCountMap, warmPeek]
+  );
   const threadWriters = useThreadWriters(room);
   const threadParticipantMap = useMemo(() => {
     void trustVersion;
@@ -798,9 +810,8 @@ export const useThreadIndex = ({
         threadResolutionMap,
         currentUserId,
         scheduledStatusMap,
-        relatedAttachmentKeys,
-        relatedAttachmentFallbackReplies,
-        relatedAttachmentForksByThread,
+        relatedAttachments,
+        retainedAttachmentReplies,
         previous: builtRecordMapsRef.current,
         changes: overviewChanges,
         stats,
@@ -828,9 +839,8 @@ export const useThreadIndex = ({
     threadResolutionMap,
     currentUserId,
     scheduledStatusMap,
-    relatedAttachmentKeys,
-    relatedAttachmentFallbackReplies,
-    relatedAttachmentForksByThread,
+    relatedAttachments,
+    retainedAttachmentReplies,
     attachmentPins,
     overviewRefreshCounter,
     overviewChanges,
@@ -990,7 +1000,7 @@ export const useThreadIndex = ({
 
   return {
     ...data,
-    relatedAttachmentForksByThread,
+    relatedAttachments,
     // A frozen index does not prove the server list finished paging.
     threadListLoading: roomThreadListLoading,
     threadListReady:

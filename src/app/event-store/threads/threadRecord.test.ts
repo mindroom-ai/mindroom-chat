@@ -231,7 +231,7 @@ describe('buildThreadRecord', () => {
     const options = {
       room,
       threadRootId: '$root',
-      relatedAttachmentKeys: [key],
+      relatedAttachments: { keys: [key] },
       fallbackReplyCount: 5,
     };
     for (const record of [
@@ -240,7 +240,7 @@ describe('buildThreadRecord', () => {
         ...options,
         room: makeRoom({ rootEvent: root }),
         threadRootIds: ['$root'],
-        relatedAttachmentFallbackReplies: replies,
+        retainedAttachmentReplies: replies,
         fallbackReplyCountMap: new Map([['$root', 5]]),
       }).get('$root'),
     ]) {
@@ -253,7 +253,7 @@ describe('buildThreadRecord', () => {
     }
     expect(thread.length).toBe(5);
     expect(
-      buildThreadRecord({ ...options, relatedAttachmentKeys: [] }).foldedAttachmentReplies
+      buildThreadRecord({ ...options, relatedAttachments: undefined }).foldedAttachmentReplies
     ).toBeUndefined();
 
     const sdkRoom = new Room(
@@ -350,7 +350,11 @@ describe('buildThreadRecord', () => {
     older.setNeighbouringTimeline(live, Direction.Forward);
     vi.spyOn(thread, 'getUnfilteredTimelineSet').mockReturnValue(timelineSet);
 
-    const record = buildThreadRecord({ room, threadRootId: '$root', relatedAttachmentKeys: [key] });
+    const record = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      relatedAttachments: { keys: [key] },
+    });
     expect(record).toMatchObject({
       foldedAttachmentReplies: 1,
       status: { replyCount: 3 },

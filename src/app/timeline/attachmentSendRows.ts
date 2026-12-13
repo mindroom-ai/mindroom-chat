@@ -1,6 +1,5 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import {
-  planCompleteAttachmentSends,
   relatedAttachmentIdentity,
   type CompleteAttachmentSend,
 } from '../event-store/timeline/completeAttachmentSends';
@@ -8,12 +7,13 @@ import {
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../event-store/timeline/linkedTimelines';
-import { hasAttachmentSendRowOwner } from '../event-store/timeline/attachmentSendRowOwners';
+import {
+  hasAttachmentSendRowOwner,
+  projectAttachmentSends,
+  type RelatedAttachmentContext,
+} from '../event-store/timeline/attachmentSendPresentation';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
-import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { SUBMISSION_CONTENT_KEY, readSubmissionPart } from '../matrix/protocol/submission';
-
-export { memberTimelineSet } from '../event-store/timeline/attachmentSendRowOwners';
 
 export type AttachmentSendRows = {
   byAnchor: ReadonlyMap<string, CompleteAttachmentSend>;
@@ -33,7 +33,7 @@ export const hiddenBeforeAttachmentSendFolding =
   };
 
 /** Room views that draw only roots can use children already available in the SDK thread. */
-export const loadedAttachmentSendChildren = (room: Room, anchor: MatrixEvent) => {
+const loadedAttachmentSendChildren = (room: Room, anchor: MatrixEvent) => {
   const id = anchor.getId();
   if (!id || readSubmissionPart(anchor.getOriginalContent()[SUBMISSION_CONTENT_KEY])?.index !== 0)
     return undefined;
@@ -46,17 +46,18 @@ export const loadedRoomAttachmentSiblings = (
   room: Room,
   rows: readonly MatrixEvent[],
   relatedContentKeys: readonly string[],
-  includeThreads = false,
   orderedRows?: readonly MatrixEvent[]
 ): MatrixEvent[] | undefined => {
   if (!relatedContentKeys.length) return undefined;
   const times = new Map<string, Set<number>>();
+  const roots = new Set<string>();
   for (const row of rows) {
     const identity = relatedAttachmentIdentity(row, relatedContentKeys);
     if (!identity) continue;
     const { sender, ts } = identity;
     if (!times.has(sender)) times.set(sender, new Set());
     times.get(sender)!.add(ts);
+    if (row.threadRootId && row.threadRootId !== row.getId()) roots.add(row.threadRootId);
   }
   if (!times.size) return undefined;
 
@@ -76,66 +77,64 @@ export const loadedRoomAttachmentSiblings = (
       }
     }
   }
-  if (includeThreads) {
-    const roots = new Set(rows.flatMap((row) => row.threadRootId ?? []));
-    for (const id of roots) {
-      const thread = room.getThread(id);
-      if (!thread) continue;
-      for (const event of getThreadTimelineEvents(thread)) {
-        if (matches(event)) siblings.push(event);
-      }
-    }
+  for (const id of roots) {
+    const thread = room.getThread(id);
+    if (thread) siblings.push(...getThreadTimelineEvents(thread).filter(matches));
   }
   return siblings;
 };
 
 export const attachmentSendRows = ({
-  rows,
-  loadedChildren,
-  relatedContentKeys,
-  extraEvents,
-  getContent,
-  isHidden,
-  keepsTextAnchorRow,
-  keepsRow,
   room,
+  rows,
+  relatedAttachments,
+  loadedPeers,
+  includeNativeChildren,
+  timelineSet = room.getUnfilteredTimelineSet(),
+  isHidden,
+  keepIds,
+  forksByPoint,
 }: {
+  room: Room;
   rows: readonly MatrixEvent[];
-  relatedContentKeys?: readonly string[];
-  extraEvents?: readonly MatrixEvent[];
-  loadedChildren?: (anchor: MatrixEvent) => readonly MatrixEvent[] | undefined;
-  getContent?: (event: MatrixEvent) => Record<string, unknown>;
+  relatedAttachments?: RelatedAttachmentContext;
+  loadedPeers?: readonly MatrixEvent[];
+  includeNativeChildren?: boolean;
+  timelineSet?: EventTimelineSet;
   isHidden?: (event: MatrixEvent) => boolean;
-  keepsTextAnchorRow?: (event: MatrixEvent) => boolean;
-  keepsRow?: (event: MatrixEvent, group: CompleteAttachmentSend) => boolean;
-  room?: Room;
+  keepIds?: ReadonlySet<string>;
+  forksByPoint?: ReadonlyMap<string, unknown>;
 }): AttachmentSendRows => {
-  const extra = loadedChildren && rows.flatMap((row) => loadedChildren(row) ?? []);
-  // Loaded candidates come first so moving the window cannot reorder a send's media.
+  // Loaded peers come first so moving the window cannot reorder a send's media.
+  const children = includeNativeChildren
+    ? rows.flatMap((row) => loadedAttachmentSendChildren(room, row) ?? [])
+    : [];
   const events =
-    relatedContentKeys?.length && extraEvents?.length
-      ? [...new Set([...extraEvents, ...rows, ...(extra ?? [])])]
-      : extra?.length || extraEvents?.length
-        ? [...rows, ...(extra ?? []), ...(extraEvents ?? [])]
-        : rows;
-  const groups = planCompleteAttachmentSends(events, {
-    relatedContentKeys,
-    getContent,
-    isAvailable: (event) =>
-      !isHidden?.(event) && !(room && isKnownRedactedEventId(room, event.getId()!)),
-  });
-  if (!groups.length) return EMPTY_ATTACHMENT_SEND_ROWS;
+    loadedPeers?.length || children.length
+      ? [...new Set([...(loadedPeers ?? []), ...rows, ...children])]
+      : rows;
+  const { sends } = projectAttachmentSends(room, events, relatedAttachments, timelineSet);
+  if (!sends.length) return EMPTY_ATTACHMENT_SEND_ROWS;
 
   const rowIds = new Set(rows.map((event) => event.getId()));
   const byAnchor = new Map<string, CompleteAttachmentSend>();
   const hiddenEventIds = new Set<string>();
-  for (const group of groups) {
-    const id = group.anchor.getId()!;
-    if (!rowIds.has(id) || (group.anchor === group.caption && keepsTextAnchorRow?.(group.anchor)))
+  for (const send of sends) {
+    const id = send.anchor.getId()!;
+    if (!rowIds.has(id) || send.members.some((event) => isHidden?.(event))) continue;
+    const tail = send.members.slice(1);
+    if (
+      tail.some((event) => {
+        const memberId = event.getId()!;
+        return (
+          keepIds?.has(memberId) ||
+          (send.anchor !== send.caption &&
+            (forksByPoint?.has(memberId) || hasAttachmentSendRowOwner(room, event, timelineSet)))
+        );
+      })
+    )
       continue;
-    const tail = group.members.filter((event) => event !== group.anchor);
-    if (tail.some((event) => keepsRow?.(event, group))) continue;
-    byAnchor.set(id, group);
+    byAnchor.set(id, send);
     tail.forEach((event) => hiddenEventIds.add(event.getId()!));
   }
   return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY_ATTACHMENT_SEND_ROWS;
@@ -153,6 +152,3 @@ export const expandAttachmentSendRows = (
     return sends.byAnchor.get(id)?.members ?? event;
   });
 };
-
-/** Keep reactions, forks and independently started threads on their own addressable rows. */
-export const ownsAttachmentSendRow = hasAttachmentSendRowOwner;

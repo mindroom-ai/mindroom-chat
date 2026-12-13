@@ -1,4 +1,5 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { RelatedAttachmentContext } from '../../event-store/timeline/attachmentSendPresentation';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { VisibleThreadRootData } from '../../event-store/threads/roomThreadOverviewModel';
 import { isDeletedThreadStandaloneRoot } from '../../event-store/threads/roomStandaloneRoots';
@@ -40,9 +41,8 @@ export type BuildThreadIndexRecordMapsOptions = {
   fallbackParticipantMap: ReadonlyMap<string, string[]>;
   threadResolutionMap: ReadonlyMap<string, ThreadResolutionLike>;
   currentUserId: string | undefined;
-  relatedAttachmentKeys?: readonly string[];
-  relatedAttachmentFallbackReplies?: readonly MatrixEvent[];
-  relatedAttachmentForksByThread?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
+  relatedAttachments?: RelatedAttachmentContext;
+  retainedAttachmentReplies?: readonly MatrixEvent[];
   scheduledStatusMap: ReadonlyMap<string, ThreadScheduledStatus>;
   /** The maps of the build before, whose records are kept for the threads without a change. */
   previous?: ThreadIndexRecordMaps;
@@ -72,9 +72,8 @@ export const buildThreadIndexRecordMaps = ({
   threadResolutionMap,
   currentUserId,
   scheduledStatusMap,
-  relatedAttachmentKeys,
-  relatedAttachmentFallbackReplies,
-  relatedAttachmentForksByThread,
+  relatedAttachments,
+  retainedAttachmentReplies,
   previous,
   changes,
   stats,
@@ -102,9 +101,8 @@ export const buildThreadIndexRecordMaps = ({
     threadResolutionMap,
     currentUserId,
     scheduledStatusMap,
-    relatedAttachmentKeys,
-    relatedAttachmentFallbackReplies,
-    relatedAttachmentForksByThread,
+    relatedAttachments,
+    retainedAttachmentReplies,
     cacheCoverageMap: cachedMetadata.coverageMap,
     // The normal and Compact maps resolve receipt targets against the same synchronous snapshot.
     receiptLookup: { room, targets: new Map<string, MatrixEvent | null>(), stats },

@@ -72,10 +72,8 @@ import {
   EMPTY_ATTACHMENT_SEND_ROWS,
   expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
-  memberTimelineSet,
-  ownsAttachmentSendRow,
+  loadedRoomAttachmentSiblings,
 } from './attachmentSendRows';
-import { useLoadedRootAttachmentSiblings } from './useLoadedRootAttachmentSiblings';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
@@ -93,7 +91,7 @@ import {
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { eventBelongsToThread, getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
-import { isQuietAttachmentAnchor } from '../event-store/timeline/attachmentSendRowOwners';
+import { relatedAttachmentIdentity } from '../event-store/timeline/completeAttachmentSends';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
@@ -385,6 +383,30 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     hideActivity: settings.hideActivity,
   });
   const { threadTimelineSet } = threadState;
+  // The feature revision includes trust changes in this room and cross-room fork prefixes.
+  const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
+  const relatedKeys = useRelatedAttachmentKeys();
+  const first = ownThreadEvents[0];
+  const roomRoot =
+    first?.getId() === threadId && (!first.threadRootId || first.threadRootId === threadId)
+      ? first
+      : undefined;
+  const rootPeers = useMemo(() => {
+    void rowDataRevision;
+    return roomRoot && loadedRoomAttachmentSiblings(room, [roomRoot], relatedKeys);
+  }, [relatedKeys, room, roomRoot, rowDataRevision]);
+  const matchesRootPeer = useMemo(() => {
+    const identity = roomRoot && relatedAttachmentIdentity(roomRoot, relatedKeys);
+    if (!identity) return undefined;
+    const ids = new Set(rootPeers?.map((event) => event.getId()));
+    ids.delete(undefined);
+    return (event: MatrixEvent) =>
+      event.getRoomId() === room.roomId &&
+      ((event.getSender() === identity.sender && event.getTs() === identity.ts) ||
+        ids.has(event.getAssociatedId()) ||
+        ids.has(event.getId()));
+  }, [relatedKeys, room.roomId, roomRoot, rootPeers]);
+  const matchesRootPeerRef = useLatestRef(matchesRootPeer);
   // The row renderer watches mounted events and edits; plans also depend on offscreen ones.
   useEffect(() => {
     let queued = false;
@@ -393,7 +415,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const onDecrypted = (event: MatrixEvent) => {
       const indexes = threadEventIndexMapRef.current;
       const id = event.getId() ?? '';
-      const indexed = indexes.has(id) || indexes.has(event.getAssociatedId() ?? '');
+      const indexed =
+        indexes.has(id) ||
+        indexes.has(event.getAssociatedId() ?? '') ||
+        matchesRootPeerRef.current?.(event);
       const grouping = groupRenderersEnabledRef.current;
       const wakeCandidate =
         (grouping || indexed) &&
@@ -427,7 +452,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       });
     };
     const onThreadUpdate = (thread: Thread) => {
-      if (thread.id !== threadId && threadEventIndexMapRef.current.has(thread.id))
+      if (
+        thread.id !== threadId &&
+        (threadEventIndexMapRef.current.has(thread.id) ||
+          (thread.rootEvent && matchesRootPeerRef.current?.(thread.rootEvent)))
+      )
         forceDataRender();
     };
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
@@ -439,6 +468,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     };
   }, [
     groupRenderersEnabledRef,
+    matchesRootPeerRef,
     mx,
     notifyEventsChanged,
     ownThreadEventIndexMapRef,
@@ -447,15 +477,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     threadTimelineSet,
   ]);
-  // The feature revision includes trust changes in this room and cross-room fork prefixes.
-  const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
   const timelineSetForRow = useCallback(
     (event: MatrixEvent) => {
       const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
       return prefix
         ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-        : memberTimelineSet(room, event, rowTimelineSet);
+        : rowTimelineSet;
     },
     [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
@@ -673,40 +701,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     }),
   });
 
-  const relatedContentKeys = useRelatedAttachmentKeys();
-  const root = ownThreadEvents[0];
-  const roomRoot =
-    relatedContentKeys.length &&
-    root?.getId() === threadId &&
-    (!root.threadRootId || root.threadRootId === threadId) &&
-    !forkPrefixEventIds.has(threadId)
-      ? root
-      : undefined;
-  const rootSiblings = useLoadedRootAttachmentSiblings(
-    mx,
-    room,
-    threadId,
-    roomRoot,
-    relatedContentKeys,
-    rowDataRevision,
-    forceDataRender
-  );
-  const relatedAttachmentForks = useRoomThreadForks(room, mx, !!rootSiblings?.length);
+  const forksByThread = useRoomThreadForks(room, mx, relatedKeys.length > 0);
+  const attachmentPins = relatedKeys.length ? roomPins : undefined;
   const attachmentSends = useMemo(() => {
+    void [attachmentPins, rowDataRevision];
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
-    const pinned = new Set(pinnedRowIds);
-    if (relatedContentKeys.length) roomPins.forEach((id) => pinned.add(id));
-    if (findResultId) pinned.add(findResultId);
     return attachmentSendRows({
       room,
       rows: threadEvents,
-      relatedContentKeys,
-      extraEvents: rootSiblings,
-      getContent: getRowContent,
-      keepsTextAnchorRow: (event) =>
-        modelChanges.byMarkerId.has(event.getId()!) ||
-        modelChanges.hiddenEventIds.has(event.getId()!) ||
-        isQuietAttachmentAnchor(room, event, getRowContent(event), viewerId),
+      timelineSet: rowTimelineSet,
+      relatedAttachments: relatedKeys.length ? { keys: relatedKeys, forksByThread } : undefined,
+      loadedPeers: rootPeers,
       isHidden: (event) => {
         const id = event.getId() ?? '';
         return (
@@ -718,32 +723,26 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           forkPrefixEventIds.has(id)
         );
       },
-      keepsRow: (event, group) =>
-        ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, {
-          forksByPoint,
-          forksByThread: relatedAttachmentForks,
-          textAnchored: group.anchor === group.caption,
-        }),
+      keepIds: findResultId ? new Set([...pinnedRowIds, findResultId]) : pinnedRowIds,
+      forksByPoint,
     });
   }, [
+    attachmentPins,
     findResultId,
     findSearching,
     forkPrefixEventIds,
     forksByPoint,
-    getRowContent,
+    forksByThread,
     isHiddenWithoutPastes,
-    modelChanges,
     pinnedRowIds,
-    relatedAttachmentForks,
-    relatedContentKeys,
+    relatedKeys,
     replyCards,
     room,
-    roomPins,
-    rootSiblings,
+    rootPeers,
+    rowDataRevision,
     rowTimelineSet,
     secretRequestPlan.byReply,
     threadEvents,
-    viewerId,
     voiceTranscripts,
   ]);
   const threadRowsWithAttachmentMembers = useMemo(
@@ -1304,6 +1303,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     observeLiveTail,
     notifyThreadEventsChanged: notifyEventsChanged,
     setTimeline: forceDataRender,
+    repaintsLoadedPeer: matchesRootPeer,
     threadEventIndexMapRef: ownThreadEventIndexMapRef,
     threadId,
     timelineAtLiveEnd,

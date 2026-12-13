@@ -12,13 +12,7 @@ import {
   useState,
   type MouseEvent,
 } from 'react';
-import {
-  Direction,
-  MatrixEventEvent,
-  type EventTimelineSet,
-  type MatrixEvent,
-} from 'matrix-js-sdk';
-import { coalesceOnNextFrame } from '../lib/nextPaint';
+import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
@@ -41,15 +35,11 @@ import {
   EMPTY_ATTACHMENT_SEND_ROWS,
   expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
-  loadedAttachmentSendChildren,
   loadedRoomAttachmentSiblings,
-  memberTimelineSet,
-  ownsAttachmentSendRow,
 } from './attachmentSendRows';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { hasGroupRenderers } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
-import { useRelatedAttachmentKeys } from '../plugins/relatedAttachments';
 import {
   collectRoomSilentWakeBreaks,
   isSilentScheduledWake,
@@ -107,8 +97,8 @@ import type { RoomTimelineProps } from './RoomTimeline';
 import type { RoomSurfaceState } from './RoomSurface';
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-const getRoomRowContent = (event: MatrixEvent, timelineSet?: EventTimelineSet) =>
-  getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, timelineSet));
+const getRoomRowContent = (event: MatrixEvent) =>
+  getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined));
 
 export function RoomRowsTimeline({
   props,
@@ -197,30 +187,20 @@ export function RoomRowsTimeline({
   const rowTimelineSet = room.getUnfilteredTimelineSet();
   const { setTimeline } = state;
   const groupRenderersEnabled = hasGroupRenderers(usePluginClientConfig());
-  const relatedContentKeys = useRelatedAttachmentKeys();
-  const relatedAttachmentsEnabled = relatedContentKeys.length > 0;
   const wasGroupingRef = useRef(groupRenderersEnabled);
   useEffect(() => {
     const wasGrouping = wasGroupingRef.current;
     wasGroupingRef.current = groupRenderersEnabled;
-    if (!groupRenderersEnabled && !relatedAttachmentsEnabled) return undefined;
-    const { schedule, cancel } = coalesceOnNextFrame(repaintDecrypted);
+    if (!groupRenderersEnabled) return undefined;
     // A wake may have decrypted while this listener was off.
-    if (groupRenderersEnabled && !wasGrouping) setTimeline((timeline) => ({ ...timeline }));
+    if (!wasGrouping) setTimeline((timeline) => ({ ...timeline }));
     // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
       if (!id || event.getRoomId() !== room.roomId) return;
       const { threadRootId } = event;
       if (!showThreadRepliesInRoom && isThreadReplyEvent(id, threadRootId)) return;
-      if (
-        relatedAttachmentsEnabled &&
-        [id, event.getAssociatedId()].some(
-          (target) => target && (rowTimelineSet.findEventById(target) || room.findEventById(target))
-        )
-      )
-        schedule();
-      if (!groupRenderersEnabled || !isSilentScheduledWake(event, room)) return;
+      if (!isSilentScheduledWake(event, room)) return;
       if (
         rowTimelineSet.findEventById(id) === event ||
         (showThreadRepliesInRoom &&
@@ -234,13 +214,11 @@ export function RoomRowsTimeline({
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     return () => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
-      cancel();
     };
   }, [
     groupRenderersEnabled,
     linkedTimelinesRef,
     mx,
-    relatedAttachmentsEnabled,
     room,
     rowTimelineSet,
     setTimeline,
@@ -255,7 +233,7 @@ export function RoomRowsTimeline({
     focusEventId
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
-  const { threadReplyCountMap, pinnedEventIds, relatedAttachmentForksByThread } = threadIndex;
+  const { threadReplyCountMap, pinnedEventIds, relatedAttachments } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
     () =>
@@ -352,69 +330,40 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
-  const attachmentThreadRecords = relatedAttachmentsEnabled
-    ? threadIndex.threadRecordMap
-    : undefined;
-  const attachmentReplyCounts = relatedAttachmentsEnabled ? threadReplyCountMap : undefined;
+  const attachmentPins = relatedAttachments ? pinnedEventIds : undefined;
   const attachmentSends = useMemo(() => {
-    void rowDataRevision;
+    void [rowDataRevision, attachmentPins];
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
-    const pinned = new Set(membershipPinnedIds);
-    if (relatedAttachmentsEnabled) pinnedEventIds.forEach((id) => pinned.add(id));
-    if (findResultId) pinned.add(findResultId);
+    const rows = state.loadedWindowRows;
     return attachmentSendRows({
       room,
-      rows: state.loadedWindowRows,
-      relatedContentKeys,
-      extraEvents: loadedRoomAttachmentSiblings(
-        room,
-        state.loadedWindowRows,
-        relatedContentKeys,
-        showThreadRepliesInRoom,
-        renderableEvents
-      ),
-      loadedChildren: showThreadRepliesInRoom
-        ? undefined
-        : (event) => loadedAttachmentSendChildren(room, event),
-      getContent: relatedAttachmentsEnabled
-        ? (event) => getRoomRowContent(event, memberTimelineSet(room, event, rowTimelineSet))
-        : getRoomRowContent,
+      rows,
+      relatedAttachments,
+      loadedPeers:
+        relatedAttachments &&
+        loadedRoomAttachmentSiblings(
+          room,
+          rows,
+          relatedAttachments.keys,
+          showThreadRepliesInRoom ? renderableEvents : undefined
+        ),
+      includeNativeChildren: !showThreadRepliesInRoom,
       isHidden: (event) =>
         isHiddenWithoutPastes(event) ||
         voiceTranscripts.byVoiceId.has(event.getId() ?? '') ||
         voiceTranscripts.pendingVoiceIds.has(event.getId() ?? ''),
-      keepsRow: (event, group) => {
-        const id = event.getId()!;
-        const textAnchored = group.anchor === group.caption;
-        return ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, {
-          textAnchored,
-          forksByPoint: feature.forksByPoint,
-          forksByThread: relatedAttachmentForksByThread,
-          fallbackReplyCount: textAnchored
-            ? Math.max(
-                attachmentReplyCounts?.get(id) ?? 0,
-                attachmentThreadRecords?.get(id)?.status.replyCount ?? 0
-              )
-            : undefined,
-        });
-      },
+      keepIds: findResultId ? new Set([...membershipPinnedIds, findResultId]) : membershipPinnedIds,
     });
   }, [
-    attachmentReplyCounts,
-    attachmentThreadRecords,
-    feature.forksByPoint,
+    attachmentPins,
     findResultId,
     findSearching,
     isHiddenWithoutPastes,
     membershipPinnedIds,
-    pinnedEventIds,
-    relatedAttachmentForksByThread,
-    relatedContentKeys,
-    relatedAttachmentsEnabled,
+    relatedAttachments,
     renderableEvents,
     room,
     rowDataRevision,
-    rowTimelineSet,
     showThreadRepliesInRoom,
     state.loadedWindowRows,
     voiceTranscripts,

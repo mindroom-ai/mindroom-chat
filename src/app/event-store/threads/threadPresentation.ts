@@ -158,8 +158,7 @@ type ResolveThreadPresentationSnapshotOptions = {
   rootEvent?: MatrixEvent;
   rootCaption?: MatrixEvent;
   rootMemberIds?: ReadonlySet<string>;
-  foldedAttachmentIds?: ReadonlySet<string>;
-  additionalAttachmentPreviewAnchors?: MatrixEvent[];
+  originalTextByFile?: ReadonlyMap<string, MatrixEvent>;
   thread?: VisibleThreadEventCollectionLike | null;
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
@@ -174,8 +173,7 @@ export const resolveThreadPresentationSnapshot = ({
   rootEvent,
   rootCaption,
   rootMemberIds,
-  foldedAttachmentIds,
-  additionalAttachmentPreviewAnchors,
+  originalTextByFile,
   preferredSummaryInfo,
   preferredRootPreviewText,
   fallbackLatestReplyPreviewText,
@@ -192,7 +190,7 @@ export const resolveThreadPresentationSnapshot = ({
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
   const isSendPart = (event: MatrixEvent) => {
     const id = event.getId() ?? '';
-    return rootMemberIds?.has(id) || foldedAttachmentIds?.has(id);
+    return rootMemberIds?.has(id) || originalTextByFile?.has(id);
   };
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
@@ -228,12 +226,13 @@ export const resolveThreadPresentationSnapshot = ({
   let loadedPreviewEvent: MatrixEvent | undefined;
   let loadedPreview: ThreadPreview | undefined;
   let loadedActivityTs = -Infinity;
-  const previewEvents = additionalAttachmentPreviewAnchors?.length
-    ? [...additionalAttachmentPreviewAnchors, ...replyEvents]
+  // Text owners can also come from a loaded older segment or a retained Classic page.
+  const previewEvents = originalTextByFile?.size
+    ? [...new Set(originalTextByFile.values()), ...replyEvents]
     : replyEvents;
   for (let i = previewEvents.length - 1; i >= 0; i -= 1) {
     const candidate = previewEvents[i]!;
-    if (isSendPart(candidate)) continue;
+    if (candidate.getId() === threadRootId || isSendPart(candidate)) continue;
     const finish = finishOf(candidate);
     const ts = getThreadReplyActivityTs(candidate, finish);
     if (ts <= loadedActivityTs) continue;

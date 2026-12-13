@@ -98,10 +98,10 @@ describe('buildThreadRecordMap reuse', () => {
   });
 
   it('invalidates a warm record when the enabled attachment keys change, not when the list is copied', () => {
-    const before = build(undefined, { relatedAttachmentKeys: ['org.example.source_id'] });
-    const equal = build(before, { relatedAttachmentKeys: ['org.example.source_id'] });
+    const before = build(undefined, { relatedAttachments: { keys: ['org.example.source_id'] } });
+    const equal = build(before, { relatedAttachments: { keys: ['org.example.source_id'] } });
     expect(equal.get('$a')).toBe(before.get('$a'));
-    expect(build(equal, { relatedAttachmentKeys: [] }).get('$a')).not.toBe(equal.get('$a'));
+    expect(build(equal, { relatedAttachments: undefined }).get('$a')).not.toBe(equal.get('$a'));
   });
 
   it('rebuilds external folds when a file is pinned or unpinned without a thread event', () => {
@@ -118,8 +118,8 @@ describe('buildThreadRecordMap reuse', () => {
         },
       });
     const options = {
-      relatedAttachmentKeys: [key],
-      relatedAttachmentFallbackReplies: [reply('$text', 'm.text'), reply('$file', 'm.file')],
+      relatedAttachments: { keys: [key] },
+      retainedAttachmentReplies: [reply('$text', 'm.text'), reply('$file', 'm.file')],
       fallbackReplyCountMap: new Map([['$a', 2]]),
     };
     const pins = vi.spyOn(threadPinning, 'getRoomPinnedEventIds').mockReturnValue([]);
