@@ -334,21 +334,7 @@ export function useAllThreadsCheckpoint({
       if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
       const held = visit.rooms.get(roomId);
       if (!held) return;
-      let stale = held.retainEdit(targetId);
-      if (!stale) {
-        // Replies outside the SDK have no parent lookup. Only the viewport and encrypted
-        // search hydrate previews, so an ordinary streamed edit need not scan the catalogue.
-        const rows = held.read();
-        const candidates =
-          visit.searchRooms?.has(roomId) && held.room.hasEncryptionStateEvent()
-            ? rows.values()
-            : (visit.viewport?.anchors.map(({ rootId }) => rows.get(rootId)) ?? []);
-        for (const row of candidates) {
-          if (row?.local?.reply?.getId() !== targetId) continue;
-          stale = row.fact;
-          break;
-        }
-      }
+      const stale = held.retainEdit(targetId);
       if (!stale) return;
       currentProjections.current.get(held.room)?.rows.delete(stale);
       refreshWindow();

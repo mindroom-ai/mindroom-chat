@@ -106,6 +106,7 @@ export const createAllThreadsRoomSnapshot = (
     if (!current()) rows.clear();
     else if (version !== fence.version) {
       version = fence.version;
+      lastReply = undefined;
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
         if (!valid) rows.delete(id);
@@ -120,23 +121,57 @@ export const createAllThreadsRoomSnapshot = (
     }
     return rows;
   };
-  // A confirmed plaintext revision belongs to the retained fact, even without a hydrated root.
-  const retainEdit = (row: SnapshotRow) => {
+  // A confirmed plaintext revision can update a saved preview even without its SDK event.
+  const retainEdit = (row: SnapshotRow, id: string) => {
     const { fact } = row;
-    const { senderId, presentation } = fact;
-    if (!presentation || !senderId || room.hasEncryptionStateEvent()) return;
-    const edit = getSyncedEdit(fact.id, room.client);
+    const { presentation } = fact;
+    const root = id === fact.id;
+    const sender = root ? fact.senderId : presentation?.latestSender;
+    if (!presentation || !sender || room.hasEncryptionStateEvent()) return;
+    const edit = getSyncedEdit(id, room.client);
     if (!edit || edit.isEncrypted()) return;
-    const rootEdit = threadEditRevision(room, fact.id, senderId, edit);
-    if (!rootEdit || compareReplacementRevision(rootEdit, fact.rootEdit) <= 0) return;
-    const root = presentation.caption
-      ? presentation.root
-      : getThreadMessagePreviewText(edit.getContent());
-    const involved = senderId === room.myUserId || directlyMentions(edit, room.myUserId);
-    row.fact = { ...fact, rootEdit, presentation: { ...presentation, root, involved } };
+    const revision = threadEditRevision(room, id, sender, edit);
+    const previous = root ? fact.rootEdit : fact.replyEdit;
+    if (!revision || compareReplacementRevision(revision, previous) <= 0) return;
+    const text = getThreadMessagePreviewText(edit.getContent());
+    const involved = sender === room.myUserId || directlyMentions(edit, room.myUserId);
+    if (root) {
+      row.fact = {
+        ...fact,
+        rootEdit: revision,
+        presentation: { ...presentation, root: presentation.caption ? presentation.root : text, involved },
+      };
+    } else {
+      const proof = presentation.replyParticipation;
+      const replyParticipation = involved
+        ? { eventId: id, senderId: sender }
+        : proof?.eventId === id && !proof.agentId ? undefined : proof;
+      row.fact = {
+        ...fact,
+        replyEdit: revision,
+        presentation: { ...presentation, preview: text, replyParticipation },
+      };
+    }
     dirtyRooms.add(roomId);
   };
-  const retainEdits = () => read().forEach(retainEdit);
+  const retainEdits = () => read().forEach((row) => {
+    retainEdit(row, row.fact.id);
+    if (row.fact.replyId) retainEdit(row, row.fact.replyId);
+  });
+  // A detached edit has no thread relation. Reuse the last target (including a miss)
+  // through a stream instead of searching the catalogue on every token.
+  let lastReply: { id: string; rootId?: string } | undefined;
+  const replyRow = (id: string) => {
+    if (lastReply?.id !== id) {
+      lastReply = { id };
+      for (const { fact } of rows.values()) {
+        if (fact.replyId !== id) continue;
+        lastReply.rootId = fact.id;
+        break;
+      }
+    }
+    return lastReply.rootId ? rows.get(lastReply.rootId) : undefined;
+  };
   retainEdits();
   return {
     room,
@@ -145,17 +180,18 @@ export const createAllThreadsRoomSnapshot = (
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
     retainEdit(id: string) {
-      const row = read().get(id);
+      const row = read().get(id) ?? replyRow(id);
       if (!row) return undefined;
       const previous = row.fact;
-      retainEdit(row);
-      // A hydrated root can show the new edit even when the stored fact is pointer-only.
-      return row.local?.root || previous !== row.fact ? previous : undefined;
+      retainEdit(row, id);
+      const event = id === previous.id ? row.local?.root : row.local?.reply;
+      return event || previous !== row.fact ? previous : undefined;
     },
     commit(id: string, next?: AllThreadsRow) {
       if (!current()) return;
       const previous = read().get(id);
       if (previous === next) return;
+      if (previous?.fact.replyId !== next?.fact.replyId) lastReply = undefined;
       if (next) rows.set(id, next);
       else rows.delete(id);
       if (previous?.fact !== next?.fact) dirtyRooms.add(roomId);
