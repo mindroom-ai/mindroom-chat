@@ -292,23 +292,14 @@ const buildSource = (language: CorpusLanguage): CorpusSource => {
     [
       ['viewSwitch', 'mindroomUi.threads.mindroomRoomViewHeader.compactView'],
       ['toolCalls', 'mindroomUi.messages.showToolCalls'],
-      [
-        'files',
-        'featureUi.roomFiles.files',
-        'featureUi.roomFiles.commandKeywords',
-        'featureUi.roomFiles.title',
-      ],
       ['createPoll', 'featureUi.polls.createTitle', 'featureUi.polls.commandKeywords'],
     ] as const
-  ).map(([id, key, keywords, fullTitle]): CommandPaletteActionItem => ({
+  ).map(([id, key, keywords]): CommandPaletteActionItem => ({
     id: `room-command:${id}`,
     kind: 'action',
     title: translate(key),
     description: 'General',
-    keywords: keywords && [
-      ...(fullTitle ? [translate(fullTitle)] : []),
-      ...splitLocalizedKeywords(translate(keywords)),
-    ],
+    keywords: keywords && splitLocalizedKeywords(translate(keywords)),
     sortRank: 45,
   }));
   const shortcutRows = (
