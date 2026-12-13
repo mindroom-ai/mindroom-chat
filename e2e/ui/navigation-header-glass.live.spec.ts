@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
-import { expectFloatingNavHeader } from '../helpers/glassVisual';
+import { expectFloatingNavHeader, expectRoomListToMatchRail } from '../helpers/glassVisual';
 import { expectInsetScrollbar } from '../helpers/insetScrollbar';
 import { createPrivateRoom, loginToMatrix, matrixFetch, setAccountData } from '../helpers/matrix';
 
@@ -104,6 +104,8 @@ for (const [themeId, width] of [
         const header = panel.locator('header').filter({ hasText: title });
         // eslint-disable-next-line no-await-in-loop
         const scroll = await expectFloatingNavHeader(header);
+        // eslint-disable-next-line no-await-in-loop
+        if (path === '/home/') await expectRoomListToMatchRail(header);
         if (path === '/home/' || path === '/direct/') {
           const lastControl = path === '/home/' ? panel.getByRole('tablist') : header;
           const dock = path === '/home/' ? panel.getByTestId('live-threads-dock') : undefined;

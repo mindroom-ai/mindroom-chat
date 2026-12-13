@@ -1,9 +1,7 @@
 import { createVar, style } from '@vanilla-extract/css';
 import { color, toRem } from 'folds';
-import { surfaceContainer } from '../ui/styles/Glass.css';
 import { PairedTouchTarget } from '../ui/styles/TouchTarget.css';
 
-const paper = `light-dark(${color.Surface.ContainerHover}, color-mix(in srgb, ${color.Background.Container} 90%, ${color.Primary.Container}))`;
 // Keep secondary copy readable on palettes with softer foregrounds; apply only one tint.
 export const quietNavInk = 'color-mix(in srgb, currentColor 89%, transparent)';
 export const roomFill = createVar();
@@ -13,7 +11,6 @@ export const listInset = toRem(11);
 const notched = '&:has(> [data-live-dock] > [data-live-selection])';
 
 export const ListNavigation = style({
-  backgroundColor: paper,
   vars: { [roomFill]: color.Background.ContainerActive },
   selectors: {
     // Match only the adjacent live dock's own category. It knows whether the selected thread
@@ -36,7 +33,7 @@ export const ListNavigation = style({
   },
 });
 
-/** Keep the masthead's menu targets, but leave the paper visible behind idle actions. */
+/** Keep the header's menu targets while letting its background show through idle actions. */
 export const ListHeaderAction = style([
   PairedTouchTarget,
   {
@@ -49,8 +46,3 @@ export const ListHeaderAction = style([
 ]);
 
 export const ListInset = style({ selectors: { '&&': { paddingInlineStart: listInset } } });
-
-/** The existing flat glass samples the list, but tints to the same paper as the viewport. */
-export const ListChrome = style({
-  selectors: { '&&&': { vars: { [surfaceContainer]: paper } } },
-});

@@ -6,6 +6,7 @@ import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { UserAvatar } from '../../avatars/UserAvatar';
+import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
@@ -101,6 +102,7 @@ export function ForwardMessageDialog({
   const dmIds = useAtomValue(mDirectAtom);
   const mediaConfig = useMediaConfig();
   const useAuth = useMediaAuthentication();
+  const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   const [query, setQuery] = useState('');
   const [roomId, setRoomId] = useState<string>();
   const [threadId, setThreadId] = useState('');
@@ -157,6 +159,7 @@ export function ForwardMessageDialog({
       hydrated,
       toolRows,
       targetThreadRootId: threadId || undefined,
+      linkSchemes,
     };
     preview = prepareForwardContent(source, options).previewBody;
     if (note.trim()) prepareForwardContent(source, { ...options, note });
@@ -240,6 +243,7 @@ export function ForwardMessageDialog({
         targetRoomId: sendTarget.room.roomId,
         targetThreadRootId: threadId || undefined,
         note,
+        linkSchemes,
         allowAgentTrigger,
         uploadLimit: mediaConfig['m.upload.size'],
         getActiveClient: () => active.current,

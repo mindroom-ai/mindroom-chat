@@ -240,6 +240,7 @@ export function ReactionsDialog({ open, onDismiss, initialKey, ...props }: React
 
   return (
     <ModalLayer
+      aria-label={title}
       onClose={onDismiss}
       focus={hideOpener ? { initialFocus: false, returnFocusOnDeactivate: false } : undefined}
     >
@@ -247,10 +248,7 @@ export function ReactionsDialog({ open, onDismiss, initialKey, ...props }: React
         size="300"
         flexHeight
         variant="Surface"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        style={{ maxHeight: 'min(75vh, 32rem)' }}
+        style={{ inlineSize: '100dvi', maxBlockSize: 'min(75vh, 32rem)' }}
       >
         <Header
           size="500"

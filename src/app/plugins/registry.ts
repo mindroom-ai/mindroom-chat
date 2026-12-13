@@ -36,7 +36,7 @@ export type ThreadHeaderSlotComponent = ComponentType<{ room: Room; threadId: st
 /** What the entry module of a client plugin exports by default: its contributions, by kind. */
 export type ClientPlugin = {
   conversationCovers?: readonly ConversationCover[];
-  /** Original content keys that group related files with a text message (SDK 83). */
+  /** Original content keys that group related files with a text message (SDK 84). */
   relatedAttachmentKeys?: readonly string[];
   messageRenderers?: readonly MessageRenderer[];
   messageBodyFormatters?: readonly MessageBodyFormatter[];

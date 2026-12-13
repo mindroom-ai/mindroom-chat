@@ -166,6 +166,48 @@ describe('eslint.config.plugin.mjs', () => {
     ).toEqual([]);
   });
 
+  it.each([
+    'Menu',
+    'MenuItem',
+    'Modal',
+    'Dialog',
+    'Header',
+    'Overlay',
+    'OverlayBackdrop',
+    'OverlayCenter',
+  ])('directs raw folds %s imports to the SDK', async (name) => {
+    expect(await lint(`export { ${name} } from 'folds';`)).toEqual([
+      {
+        ruleId: 'no-restricted-imports',
+        message: expect.stringContaining('@mindroom/client-sdk/ui'),
+      },
+    ]);
+  });
+
+  it.each([
+    '<input />',
+    '<select />',
+    '<textarea />',
+    '<dialog />',
+    '<input data-child={<input type="file" />} />',
+  ])('directs raw JSX %s to the SDK in TSX and JSX', async (control) => {
+    for (const file of ['src/panel.tsx', 'src/panel.jsx']) {
+      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([
+        {
+          ruleId: 'no-restricted-syntax',
+          message: expect.stringContaining('@mindroom/client-sdk/ui'),
+        },
+      ]);
+    }
+  });
+
+  it('allows file inputs and SDK kit controls', async () => {
+    expect(
+      await lint(`import { TextField, ModalLayer } from '@mindroom/client-sdk/ui';
+      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><TextField ariaLabel="Note" /><input type="file" /></ModalLayer>;`)
+    ).toEqual([]);
+  });
+
   it('passes a spec that takes the e2e helpers through @mindroom/e2e and needs no types', async () => {
     expect(
       await lint(

@@ -122,6 +122,20 @@
     "cryptoStoreMissing": "Bu hesabın şifreleme deposu eksik, ancak cihazdaki girişi hâlâ duruyor. Devam etmek bu cihazın kimliğini değiştirir ve şifreli mesajları ve aramaları diğer cihazlarda okunamaz hale getirir. Bu hesabı kaldırın, ardından tekrar giriş yapın."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Ekle",
+      "apply": "Uygula",
+      "calendar": "Takvim",
+      "choose": "Bir seçenek belirleyin",
+      "clear": "Temizle",
+      "datePlaceholder": "Bir tarih seçin",
+      "nextMonth": "Sonraki ay",
+      "noOptions": "Seçenek yok",
+      "previousMonth": "Önceki ay",
+      "remove": "{{label}} öğesini kaldır",
+      "search": "Seçenekleri ara",
+      "today": "Bugün"
+    },
     "pageScroll": {
       "scrollbar": "Kaydırma"
     },

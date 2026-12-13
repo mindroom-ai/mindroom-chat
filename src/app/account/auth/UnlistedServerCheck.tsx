@@ -26,14 +26,14 @@ export function UnlistedServerPrompt({ host, onCancel, onContinue }: UnlistedSer
   const { t } = useTranslation();
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    <ModalLayer onClose={onCancel} focus={{ initialFocus: () => cancelRef.current ?? false }}>
-      <Dialog
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={HEADING_ID}
-        aria-describedby={DESCRIPTION_ID}
-        style={{ width: `min(calc(100vw - 2 * ${config.space.S400}), ${toRem(420)})` }}
-      >
+    <ModalLayer
+      role="alertdialog"
+      aria-labelledby={HEADING_ID}
+      aria-describedby={DESCRIPTION_ID}
+      onClose={onCancel}
+      focus={{ initialFocus: () => cancelRef.current ?? false }}
+    >
+      <Dialog style={{ width: `min(calc(100vw - 2 * ${config.space.S400}), ${toRem(420)})` }}>
         <Header size="500" style={{ paddingInline: config.space.S400 }}>
           <Text id={HEADING_ID} size="H4" style={{ flexGrow: 1 }}>
             {t('sharedUi.unlistedServer.title')}

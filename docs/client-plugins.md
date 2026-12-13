@@ -170,6 +170,14 @@ Use `trailing` to show a value, status or selection indicator after the shortcut
 
 `saveFile(source: Blob | string, fileName: string, mimeType?: string): Promise<boolean>` (since version 82) saves a generated `Blob` or a file URL the client can read. Call it from a user action, such as a button click. It opens the native destination picker in the iOS and Android apps and uses the browser download elsewhere. It returns `false` if the native picker is canceled, `true` if the native save succeeded or the browser download was requested, and rejects on failure. The optional `mimeType` hint is used by Android; the browser and iOS use the file type and name.
 
+#### Quiet Glass forms and pickers (version 83)
+
+Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `FormSheet` uses `BottomSheet` on phones and opens as a centered modal or a non-modal side inspector on desktop. `ModalLayer` supplies modal focus and dismissal for custom surfaces. Name the `ModalLayer` with `aria-label` or `aria-labelledby` and use `Dialog` or `Modal` for its styled surface, without placing another modal role on that surface. `focus.fallbackFocus` gives the trap a target when it needs one, for example when it activates with no tabbable controls. It defaults to the named dialog. It does not override `initialFocus: false` or automatically move focus when controls become disabled while the dialog is open. Menus opened inside these layers dismiss before their parent.
+
+`Button`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, and `InlineEditableText` cover the common controls. `PropertyList`, `PropertyRow`, `SectionLabel`, and `SheetActions` compose their layout. `Chip`, `Surface`, `MenuItem`, `MenuSwitchEntry`, and `ChoiceMenu` are also available, along with the kit's prop and option types. `MemberPicker` takes display data, not Matrix objects.
+
+When migrating a plugin, replace raw `folds` surface and overlay imports and raw JSX `<input>`, `<select>`, `<textarea>`, and `<dialog>` elements with their SDK equivalents. `eslint.config.plugin.mjs` rejects these imports and elements, except `<input type="file">`. See the [component cookbook](design/components.md) for recipes.
+
 #### Text as the app shows it
 
 For text, such as an agent's, that a plugin shows as the app does, `ui` also has `useMarkdownHtml(markdown)`, the HTML of `markdown` as the app renders an agent's reply while it streams: sanitized, with the link schemes `messageRendering.additionalAllowedUriSchemes` in `config.json` adds;
@@ -232,7 +240,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 83), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 84), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -318,7 +326,8 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 80 `ui`'s `useThemePalette` and `ThemePalette`
 - version 81 optional `icon` and `trailing` on `ui`'s `MenuEntry`
 - version 82 `callTranscriptActions`, `CallTranscriptActionProps` and `CallTranscript` in `core`, `saveFile` in `ui`, and `useMindroomDeploymentServer()` in `server`
-- version 83 `ClientPlugin.relatedAttachmentKeys`
+- version 83 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
+- version 84 `ClientPlugin.relatedAttachmentKeys`
 
 ## Page zoom
 
@@ -410,7 +419,7 @@ Automation prompts that start a turn stay separate, and even a hidden wake-up br
 Individual message actions are available when a member is revealed by a permalink or jump.
 In Classic view, a group of thread replies quotes the thread root once, and the quote opens the thread.
 
-## Related attachments (API v83)
+## Related attachments (API v84)
 
 Declare `relatedAttachmentKeys?: readonly string[]` for original Matrix message content fields such as `org.example.source_id`. The host validates and deduplicates the names: they must contain a dot and no whitespace, and cannot use `m.*` or `io.mindroom.submission`.
 

@@ -72,11 +72,11 @@ const rowClasses = async (action: Locator) => [
   await classes(action.locator(':scope > *').first()),
 ];
 
-/** The classes of a dialog and of its header. */
-const dialogClasses = async (dialog: Locator) => [
-  await classes(dialog),
-  await classes(dialog.locator('header')),
-];
+/** The classes of the styled surface and its header, regardless of where the modal role lives. */
+const dialogClasses = async (dialog: Locator) => {
+  const header = dialog.locator('header');
+  return [await classes(header.locator('xpath=..')), await classes(header)];
+};
 
 /** Opens the example panel: its toggle in the room header's row, or on a phone its menu entry. */
 const openExamplePanel = async (page: Page) => {

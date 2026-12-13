@@ -4,7 +4,8 @@ import { isTag, isText, type Element } from 'domhandler';
 import { cleanup, render } from '@testing-library/react';
 import i18next from 'i18next';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Callout, extractCallout, type CalloutType } from './Callout';
+import { Callout } from './Callout';
+import { extractCallout, type CalloutType } from './extractCallout';
 
 afterEach(cleanup);
 

@@ -171,7 +171,9 @@ test('compact thread actions update tags, summaries and status without opening t
   await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Regenerate summary', exact: true }).click();
   const regenerate = page.getByRole('dialog', { name: 'Regenerate summary', exact: true });
-  await regenerate.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agent.userId);
+  await regenerate.getByRole('button', { name: 'Agent', exact: true }).click();
+  const agentPicker = page.getByRole('menu', { name: 'Agent', exact: true });
+  await agentPicker.getByRole('menuitemradio', { checked: true }).click();
   const request = page.waitForRequest(
     (req) =>
       req.method() === 'PUT' &&

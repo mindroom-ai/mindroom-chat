@@ -56,8 +56,6 @@ vi.mock('../../lib/media/zipFile', () => ({
 vi.mock('./UploadBoard.css', () => ({
   UploadBoard: 'UploadBoard',
   UploadBoardInline: 'UploadBoardInline',
-  UploadBoardBase: 'UploadBoardBase',
-  UploadBoardContainer: 'UploadBoardContainer',
   UploadBoardContent: 'UploadBoardContent',
   UploadBoardHeaderContent: 'UploadBoardHeaderContent',
 }));
@@ -117,7 +115,7 @@ describe('UploadBoardHeader', () => {
     );
   });
 
-  it('renders floating by default and in document flow when inline is true', () => {
+  it('renders only the card, with the full-width class when inline is true', () => {
     const classes = (inline?: boolean) => {
       let tree!: ReturnType<typeof create>;
       act(() => {
@@ -125,7 +123,7 @@ describe('UploadBoardHeader', () => {
       });
       return tree.root.findAllByType('div').map((node) => node.props.className);
     };
-    expect(classes()).toEqual(['UploadBoardBase', 'UploadBoardContainer', 'UploadBoard']);
+    expect(classes()).toEqual(['UploadBoard']);
     expect(classes(true)).toEqual(['UploadBoard UploadBoardInline']);
   });
 

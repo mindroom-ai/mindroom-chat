@@ -16,6 +16,7 @@ import {
   MText,
   MVideo,
   UnsupportedContent,
+  imageAttachmentKey,
   readFileName,
   readMediaSource,
 } from './MsgTypeRenderers';
@@ -35,7 +36,6 @@ import { PdfViewer } from '../viewers/PdfViewer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { MessageEditedContent } from './FallbackContent';
-import type { IEncryptedFile, IImageInfo } from '../../matrix/types/common';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { getMediaCaption } from './bodyUrls';
 import {
@@ -354,6 +354,7 @@ function CoreMessageContent({
   const renderImageContent = (image: RenderImageContentArgs, style?: CSSProperties) => (
     <ImageContent
       {...image}
+      attachmentKey={imageAttachmentKey(content)}
       style={style}
       showAttachmentShortcuts={eventType !== MessageEvent.Sticker}
       groupedAttachment={groupedAttachment}
@@ -386,23 +387,9 @@ function CoreMessageContent({
 
   switch (type) {
     case MsgType.Image: {
-      const file = content.file as IEncryptedFile | undefined;
-      const info = content.info as IImageInfo | undefined;
-      // Attachment changes reset load, viewer and spoiler state; caption changes do not.
-      const imageKey = JSON.stringify([
-        content.url,
-        file?.url,
-        file?.iv,
-        file?.hashes?.sha256,
-        info?.thumbnail_url,
-        info?.thumbnail_file?.url,
-        info?.thumbnail_file?.iv,
-        info?.mimetype,
-        content[MEDIA_SPOILER_PROPERTY] === true,
-      ]);
       const photo = (
         <MImage
-          key={imageKey}
+          key={imageAttachmentKey(content)}
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}

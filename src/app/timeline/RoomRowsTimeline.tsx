@@ -383,7 +383,7 @@ export function RoomRowsTimeline({
     () => expandAttachmentSendRows(loadedRoomRows, attachmentSends),
     [attachmentSends, loadedRoomRows]
   );
-  const getImageSlides = useTimelineImageSlides({
+  const imageSlideSource = useTimelineImageSlides({
     room,
     events: roomRowsWithAttachmentMembers,
     timelineSetForRow,
@@ -1025,7 +1025,7 @@ export function RoomRowsTimeline({
       list={list}
       hideRows={automaticFill.hideInitialRows}
       virtualInnerTestId="room-virtual-inner"
-      getImageSlides={getImageSlides}
+      imageSlideSource={imageSlideSource}
       feature={feature}
       runErrorReceiptEvents={runErrorReceiptEvents}
       atBottom={state.atBottom}

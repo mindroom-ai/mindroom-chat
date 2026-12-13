@@ -172,6 +172,7 @@ describe('ImageContent', () => {
       renderer = create(
         React.createElement(ImageContent, {
           body: 'Test image',
+          attachmentKey: 'test-image',
           url: 'mxc://mindroom/image',
           info,
           encInfo: FILE,

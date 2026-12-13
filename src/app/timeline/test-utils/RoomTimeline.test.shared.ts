@@ -699,6 +699,7 @@ vi.mock('../RoomTimeline.css', () => ({
   JumpToLatestFloat: 'JumpToLatestFloat',
   JumpToLatestLabel: 'JumpToLatestLabel',
   TimelineFloat: () => 'TimelineFloat',
+  VirtualGeometry: 'VirtualGeometry',
 }));
 
 vi.mock('../TimelineMinimap.css', () => ({

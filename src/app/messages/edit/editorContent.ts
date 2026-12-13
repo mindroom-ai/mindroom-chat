@@ -1,5 +1,6 @@
 import type { IContent } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
+import { EDIT_AS_SOURCE_KEY } from '../../matrix/protocol/editAsSource';
 import { trimReplyFromBody } from '../../matrix/room';
 import { createParagraphElement, getMentions } from '../../editor/utils';
 import {
@@ -27,8 +28,9 @@ export const getEditorDocument = (
 ): Descendant[] => {
   const html = content.format === CUSTOM_HTML ? content.formatted_body : undefined;
   const rawBody = typeof content.body === 'string' ? content.body : '';
-  const body = trimReplyFromBody(rawBody);
-  if (typeof html === 'string' && html.trim() !== '') {
+  const editAsSource = content[EDIT_AS_SOURCE_KEY] === true;
+  const body = editAsSource ? rawBody : trimReplyFromBody(rawBody);
+  if (!editAsSource && typeof html === 'string' && html.trim() !== '') {
     const plainForward = body === rawBody && matchesPlainForwardHtml(body, html);
     const matchesSource =
       body &&

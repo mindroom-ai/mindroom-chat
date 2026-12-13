@@ -186,6 +186,7 @@ vi.mock('folds', async (importOriginal) => {
       open ? createElement('div', null, children) : null,
     OverlayBackdrop: div(),
     OverlayCenter: div(),
+    PopOutContainerProvider: actual.PopOutContainerProvider,
     Scroll: div(),
     PopOut: ({
       children,
