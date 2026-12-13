@@ -20,6 +20,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import type { MindroomFetch } from '../lib/mindroomHttp';
 import {
   AgentAuditError,
+  AuditFilterError,
   fetchAgentActionDetail,
   fetchAgentActions,
   normalizeAgentActionFilters,
@@ -143,8 +144,8 @@ const normalizeFilters = (filters: AgentActionFilters) => {
   try {
     return { filters: normalizeAgentActionFilters(filters), error: undefined };
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    return { filters: undefined, error: error.message };
+    if (!(error instanceof AuditFilterError)) throw error;
+    return { filters: undefined, error: error.code };
   }
 };
 
@@ -173,7 +174,8 @@ export const useAgentAuditFeed = (
     enabled,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
-      if (!transport || !normalized) throw new Error('Audit query is not ready.');
+      if (!transport || !normalized)
+        throw new AgentAuditError({ ok: false, kind: 'unavailable', source: 'client', status: 0 });
       return unwrapAgentAuditResult(
         await fetchAgentActions(transport, normalized, pageParam, signal)
       );
@@ -214,7 +216,8 @@ export const useAgentActionDetail = (
     queryKey: ['agent-audit', 'detail', transport?.key, userId, actionId],
     enabled: Boolean(transport && userId && actionId),
     queryFn: async ({ signal }) => {
-      if (!transport) throw new Error('Audit query is not ready.');
+      if (!transport)
+        throw new AgentAuditError({ ok: false, kind: 'unavailable', source: 'client', status: 0 });
       return unwrapAgentAuditResult(await fetchAgentActionDetail(transport, actionId, signal));
     },
   });

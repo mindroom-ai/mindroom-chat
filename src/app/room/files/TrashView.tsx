@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { Button, Icon, Icons, Text } from 'folds';
@@ -8,7 +9,6 @@ import { ConfirmButtons, FileDialog, PageMore } from './controls';
 import { FolderPicker } from './FolderPicker';
 import { ChangeError, NameInput, suggestedName } from './RoomFilesDialogs';
 import { FolderIcon } from './RoomFilesIcons';
-import { filesText as s } from './strings';
 import type { RoomFilesError, RoomFilesStatus, TrashedEntryInfo } from './types';
 import { useCursorPage } from './useCursorPage';
 import { isPanelNoticeError, type RoomFilesMutations } from './useRoomFiles';
@@ -25,6 +25,7 @@ type RestoreOptions = Parameters<RoomFilesApi['restoreTrash']>[2];
 type Recovery = { kind: 'conflict' | 'parent'; options: RestoreOptions; suggested?: string };
 
 export function TrashView(props: TrashProps) {
+  const { t } = useTranslation();
   const { api, revision, status } = props;
   const [error, setError] = useState<{ entryId: string; error: RoomFilesError }>();
   const load = useCallback(
@@ -39,8 +40,12 @@ export function TrashView(props: TrashProps) {
     error !== undefined && page.items.some((item) => item.entry_id === error.entryId);
   return (
     <>
-      <Text size="T300">{s.retention(status.trash_retention_days)}</Text>
-      {!page.busy && !page.error && !page.items.length && <Text size="T300">{s.emptyTrash}</Text>}
+      <Text size="T300">
+        {t('featureUi.roomFiles.retention', { count: status.trash_retention_days })}
+      </Text>
+      {!page.busy && !page.error && !page.items.length && (
+        <Text size="T300">{t('featureUi.roomFiles.emptyTrash')}</Text>
+      )}
       {error && !rowMounted && <ChangeError error={error.error} />}
       <ul className={css.list}>
         {page.items.map((entry) => (
@@ -74,6 +79,7 @@ function TrashRow({
   rowError: RoomFilesError | undefined;
   setError: (error: RoomFilesError | undefined) => void;
 }) {
+  const { t } = useTranslation();
   const [recovery, setRecovery] = useState<Recovery>();
   const [purge, setPurge] = useState(false);
   const canRestore = status.enabled && status.can_write;
@@ -84,7 +90,10 @@ function TrashRow({
   useEffect(() => {
     if (!canPurge) setPurge(false);
   }, [canPurge]);
-  const size = s.trashSize(entry.item_count, bytesToSize(entry.total_bytes));
+  const size = t('featureUi.roomFiles.trashSize', {
+    count: entry.item_count,
+    size: bytesToSize(entry.total_bytes),
+  });
   const actor = room.getMember(entry.trashed_by)?.name ?? entry.trashed_by;
   const initialName = recovery?.suggested ?? recovery?.options.name ?? entry.name;
 
@@ -129,12 +138,19 @@ function TrashRow({
       <Text size="T300">
         {entry.original_path} · {size}
       </Text>
-      <Text size="T300">{s.trashedBy(actor, new Date(entry.trashed_at).toLocaleString())}</Text>
-      <Text size="T300">{s.expires(new Date(entry.expires_at).toLocaleString())}</Text>
+      <Text size="T300">
+        {t('featureUi.roomFiles.trashedBy', {
+          actor,
+          time: new Date(entry.trashed_at).toLocaleString(),
+        })}
+      </Text>
+      <Text size="T300">
+        {t('featureUi.roomFiles.expires', { time: new Date(entry.expires_at).toLocaleString() })}
+      </Text>
       <div className={css.row}>
         {canRestore && (
           <Chip type="button" disabled={changes.disabled} onClick={() => void restore({})}>
-            {s.restore}
+            {t('featureUi.roomFiles.restore')}
           </Chip>
         )}
         {canPurge && (
@@ -144,7 +160,7 @@ function TrashRow({
             disabled={changes.disabled}
             onClick={() => setPurge(true)}
           >
-            {s.purge}
+            {t('featureUi.roomFiles.purge')}
           </Chip>
         )}
       </div>
@@ -160,8 +176,8 @@ function TrashRow({
         />
       )}
       {canRestore && recovery?.kind === 'parent' && (
-        <FileDialog title={s.restore} onClose={() => setRecovery(undefined)}>
-          <Text size="T300">{s.restoreDestination}</Text>
+        <FileDialog title={t('featureUi.roomFiles.restore')} onClose={() => setRecovery(undefined)}>
+          <Text size="T300">{t('featureUi.roomFiles.restoreDestination')}</Text>
           <FolderPicker
             api={api}
             revision={revision}
@@ -171,11 +187,11 @@ function TrashRow({
         </FileDialog>
       )}
       {canPurge && purge && (
-        <FileDialog title={s.purge} onClose={() => setPurge(false)}>
+        <FileDialog title={t('featureUi.roomFiles.purge')} onClose={() => setPurge(false)}>
           <Text size="T300">
             {entry.original_path} · {size}
           </Text>
-          <Text size="T300">{s.purgeWarning}</Text>
+          <Text size="T300">{t('featureUi.roomFiles.purgeWarning')}</Text>
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -183,7 +199,7 @@ function TrashRow({
             }}
           >
             <ConfirmButtons
-              label={s.purge}
+              label={t('featureUi.roomFiles.purge')}
               disabled={changes.disabled}
               destructive
               onClose={() => setPurge(false)}
@@ -208,18 +224,21 @@ function RestoreConflict({
   restore: (options: RestoreOptions) => void;
   disabled: boolean;
 }) {
+  const { t } = useTranslation();
   const [name, setName] = useState(initialName);
   return (
-    <FileDialog title={s.restore} onClose={onClose}>
-      <Text size="T300">{s.restoreConflict}</Text>
-      {recovery.suggested && <Text size="T300">{s.suggested(recovery.suggested)}</Text>}
+    <FileDialog title={t('featureUi.roomFiles.restore')} onClose={onClose}>
+      <Text size="T300">{t('featureUi.roomFiles.restoreConflict')}</Text>
+      {recovery.suggested && (
+        <Text size="T300">{t('featureUi.roomFiles.suggested', { name: recovery.suggested })}</Text>
+      )}
       <Button
         type="button"
         variant="Secondary"
         disabled={disabled}
         onClick={() => restore({ ...recovery.options, name: undefined, on_conflict: 'rename' })}
       >
-        {s.restoreRename}
+        {t('featureUi.roomFiles.restoreRename')}
       </Button>
       <form
         className={css.stack}
@@ -229,7 +248,11 @@ function RestoreConflict({
         }}
       >
         <NameInput name={name} setName={setName} />
-        <ConfirmButtons label={s.restoreCustom} disabled={disabled} onClose={onClose} />
+        <ConfirmButtons
+          label={t('featureUi.roomFiles.restoreCustom')}
+          disabled={disabled}
+          onClose={onClose}
+        />
       </form>
     </FileDialog>
   );

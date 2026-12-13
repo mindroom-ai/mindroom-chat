@@ -1,9 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback, useState, type ComponentProps } from 'react';
 import { Button, Text } from 'folds';
 import { lazyPart, type PartLoadRetry } from '../../lib/lazyPart';
 import { PartUnavailable } from '../../ui/PartUnavailable';
 import type { RoomFilesPanel } from './RoomFilesPanel';
-import { filesText as s } from './strings';
 
 export function useRoomFilesPanel(roomId: string) {
   const [openRoom, setOpenRoom] = useState<string>();
@@ -19,10 +19,11 @@ function FilesUnavailable({
   onClose,
   retryLoad,
 }: ComponentProps<typeof RoomFilesPanel> & PartLoadRetry) {
+  const { t } = useTranslation();
   return (
     <PartUnavailable retryLoad={retryLoad}>
       <Button type="button" onClick={onClose}>
-        <Text>{s.close}</Text>
+        <Text>{t('featureUi.roomFiles.close')}</Text>
       </Button>
     </PartUnavailable>
   );

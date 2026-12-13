@@ -1,3 +1,4 @@
+import i18n from '../../../i18n/i18n';
 import { describe, expect, it } from 'vitest';
 import { transcript } from './testFixtures';
 import {
@@ -14,7 +15,7 @@ import {
 
 describe('excerpt selection', () => {
   it('defaults to one complete excerpt without a destination', () => {
-    expect(createInitialDrafts(4)).toEqual([
+    expect(createInitialDrafts(i18n.t, 4)).toEqual([
       {
         id: 1,
         title: 'Excerpt 1',
@@ -35,8 +36,12 @@ describe('excerpt selection', () => {
   });
 
   it('can add unassigned turns, keeps stable draft identities, and never removes the last draft', () => {
-    const initial = createInitialDrafts(4);
-    const drafts = addExcerptDraft([{ ...initial[0]!, selectedIndices: new Set([0, 2]) }], 5);
+    const initial = createInitialDrafts(i18n.t, 4);
+    const drafts = addExcerptDraft(
+      i18n.t,
+      [{ ...initial[0]!, selectedIndices: new Set([0, 2]) }],
+      5
+    );
     expect(drafts[1]).toMatchObject({ id: 5, selectedIndices: new Set(), destinationRoomId: null });
     expect(selectUnassignedTurns(drafts, 5, 4)).toEqual(new Set([1, 3]));
     expect(selectUnassignedTurns(drafts, 1, 4)).toEqual(selectAllTurns(4));

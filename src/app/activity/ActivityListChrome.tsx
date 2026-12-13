@@ -17,8 +17,6 @@ import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { TooltipProvider, ownDirectionLine } from '../ui/directional';
 import type { ActivityKind, ActivityTab } from './activityRows';
-import { remindersListStrings } from './reminders/strings';
-import { savedListStrings } from './saved/strings';
 import * as css from './ActivityList.css';
 
 export const ACTIVITY_TABS: readonly ActivityTab[] = ['all', 'mentions', 'replies', 'needsYou'];
@@ -159,17 +157,15 @@ export function ActivityListTabs({
   return (
     <div className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
       {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
-      {onSelectTab && renderTab('saved', savedListStrings.tab)}
+      {onSelectTab && renderTab('saved', t('featureUi.savedMessages.tab'))}
       {onSelectTab &&
         remindersAvailable &&
         renderTab(
           'reminders',
-          remindersListStrings.tab,
+          t('featureUi.reminders.tab'),
           pendingRemindersCount,
           pendingRemindersCount
-            ? remindersListStrings.tabWithCount(
-                localDigits(String(pendingRemindersCount), i18n.language)
-              )
+            ? t('featureUi.reminders.tabWithCount', { count: pendingRemindersCount })
             : undefined
         )}
     </div>

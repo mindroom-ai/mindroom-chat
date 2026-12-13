@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import { Icon, Icons, Input, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
@@ -6,7 +7,6 @@ import { Breadcrumbs, PageMore } from './controls';
 import { FileDownload } from './FileDownload';
 import { RoomFilesDialogs, type EntryDialog } from './RoomFilesDialogs';
 import { FolderIcon } from './RoomFilesIcons';
-import { filesText as s } from './strings';
 import type { EntryInfo, RoomFilesStatus, VersionInfo } from './types';
 import { useFolderEntries, type RoomFilesMutations, type useFolderPath } from './useRoomFiles';
 import * as css from './RoomFiles.css';
@@ -30,6 +30,7 @@ export function FileBrowser({
   onPreview?: (entry: EntryInfo, version: VersionInfo) => void;
   onVersions: (entry: EntryInfo) => void;
 }) {
+  const { t } = useTranslation();
   const [filter, setFilter] = useState('');
   const [dialog, setDialog] = useState<EntryDialog>();
   const canWrite = status.enabled && status.can_write;
@@ -46,8 +47,8 @@ export function FileBrowser({
       <Input
         type="search"
         size="300"
-        aria-label={s.filter}
-        placeholder={s.filter}
+        aria-label={t('featureUi.roomFiles.filter')}
+        placeholder={t('featureUi.roomFiles.filter')}
         value={filter}
         onChange={(event) => setFilter(event.target.value)}
       />
@@ -58,12 +59,14 @@ export function FileBrowser({
             disabled={changes.disabled}
             onClick={() => setDialog({ kind: 'create' })}
           >
-            {s.createFolder}
+            {t('featureUi.roomFiles.createFolder')}
           </Chip>
         </div>
       )}
       {!page.busy && !page.error && !shown.length && (
-        <Text size="T300">{needle ? s.emptyFilter : s.emptyFolder}</Text>
+        <Text size="T300">
+          {needle ? t('featureUi.roomFiles.emptyFilter') : t('featureUi.roomFiles.emptyFolder')}
+        </Text>
       )}
       <ul className={css.list}>
         {shown.map((entry) => {
@@ -91,12 +94,12 @@ export function FileBrowser({
                   <>
                     {onPreview && (
                       <Chip type="button" onClick={() => onPreview(entry, version)}>
-                        {s.preview}
+                        {t('featureUi.roomFiles.preview')}
                       </Chip>
                     )}
                     <FileDownload id={entry.entry_id} name={entry.name} version={version} />
                     <Chip type="button" onClick={() => onVersions(entry)}>
-                      {s.versions}
+                      {t('featureUi.roomFiles.versions')}
                     </Chip>
                   </>
                 )}
@@ -107,14 +110,14 @@ export function FileBrowser({
                       disabled={changes.disabled}
                       onClick={() => setDialog({ kind: 'rename', entry })}
                     >
-                      {s.rename}
+                      {t('featureUi.roomFiles.rename')}
                     </Chip>
                     <Chip
                       type="button"
                       disabled={changes.disabled}
                       onClick={() => setDialog({ kind: 'move', entry })}
                     >
-                      {s.move}
+                      {t('featureUi.roomFiles.move')}
                     </Chip>
                     {version && status.quota && (
                       <Chip
@@ -122,7 +125,7 @@ export function FileBrowser({
                         disabled={changes.disabled}
                         onClick={() => onUploadVersion(entry)}
                       >
-                        {s.uploadVersion}
+                        {t('featureUi.roomFiles.uploadVersion')}
                       </Chip>
                     )}
                     <Chip
@@ -130,7 +133,7 @@ export function FileBrowser({
                       disabled={changes.disabled}
                       onClick={() => setDialog({ kind: 'trash', entry })}
                     >
-                      {s.trashEntry}
+                      {t('featureUi.roomFiles.trashEntry')}
                     </Chip>
                   </>
                 )}

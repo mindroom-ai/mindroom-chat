@@ -16,7 +16,6 @@ import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
 import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 import { usage } from './commandRefusal';
-import { pollComposerStrings } from '../polls/strings';
 import type { CommandMenuItem, CommandSource } from './CommandAutocomplete';
 
 /**
@@ -248,7 +247,7 @@ export const useCommands = (
       commands.poll = {
         name: 'poll',
         source: 'app',
-        description: pollComposerStrings.commandDescription,
+        description: t('featureUi.polls.commandDescription'),
         run: async (args) => onCreatePoll(args.trim()),
       };
     }

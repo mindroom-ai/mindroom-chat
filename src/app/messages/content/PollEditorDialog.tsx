@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useMemo, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import type { PollDraft } from '../../event-store/polls/pollTypes';
 import {
@@ -11,7 +12,6 @@ import * as segmented from '../../ui/styles/Segmented.css';
 import { ownDirectionLine } from '../../ui/directional';
 import { Modal500 } from '../../ui/Modal500';
 import * as css from './PollEditorDialog.css';
-import { pollStrings as s } from './pollStrings';
 
 type PollEditorDialogProps = {
   mode: 'create' | 'edit';
@@ -48,15 +48,16 @@ export function PollEditorDialog({
   onClose,
   initialQuestion,
 }: PollEditorDialogProps) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<PollDraft>(() => initial ?? newDraft(initialQuestion));
   const [attempted, setAttempted] = useState(false);
-  const [requestError, setRequestError] = useState<string>();
+  const [requestError, setRequestError] = useState<'createError' | 'editError'>();
   const [busy, setBusy] = useState(false);
   const [multiple, setMultiple] = useState(draft.maxSelections > 1);
   const validation = useMemo(() => {
     const issue =
       multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft, mode);
-    return issue && s.validation[issue];
+    return issue;
   }, [draft, mode, multiple]);
   const error = attempted ? validation : undefined;
   const update = (patch: Partial<PollDraft>) => setDraft((current) => ({ ...current, ...patch }));
@@ -93,12 +94,13 @@ export function PollEditorDialog({
         answers: draft.answers.map((a) => ({ ...a, text: a.text.trim() })),
       });
     } catch {
-      setRequestError(mode === 'create' ? s.createError : s.editError);
+      setRequestError(mode === 'create' ? 'createError' : 'editError');
     } finally {
       setBusy(false);
     }
   };
-  const heading = mode === 'create' ? s.createTitle : s.editTitle;
+  const heading =
+    mode === 'create' ? t('featureUi.polls.createTitle') : t('featureUi.polls.editTitle');
 
   return (
     <Modal500 requestClose={onClose} narrow fitContent fillPhoneScreen closeDisabled={busy}>
@@ -112,31 +114,35 @@ export function PollEditorDialog({
           <h2 data-dialog-title className={css.Title}>
             {heading}
           </h2>
-          <DialogCloseButton label={s.editorClose} onClick={onClose} disabled={busy} />
+          <DialogCloseButton
+            label={t('featureUi.polls.editorClose')}
+            onClick={onClose}
+            disabled={busy}
+          />
         </header>
         <SheetScrollArea tabIndex={0}>
           <div className={css.Scroll}>
             <label className={css.Field}>
-              <span className={css.Label}>{s.question}</span>
+              <span className={css.Label}>{t('featureUi.polls.question')}</span>
               <input
                 autoFocus
                 className={css.Input}
                 disabled={busy}
-                aria-label={s.question}
+                aria-label={t('featureUi.polls.question')}
                 {...ownDirectionLine}
                 value={draft.question}
                 onChange={(event) => update({ question: event.currentTarget.value })}
               />
             </label>
             <fieldset className={css.Fieldset}>
-              <legend className={css.Label}>{s.answers}</legend>
+              <legend className={css.Label}>{t('featureUi.polls.answers')}</legend>
               <div className={css.Answers}>
                 {draft.answers.map((answer, index) => (
                   <div className={css.AnswerRow} key={answer.id}>
                     <input
                       className={css.Input}
                       disabled={busy}
-                      aria-label={s.answer(index + 1)}
+                      aria-label={t('featureUi.polls.answer', { number: index + 1 })}
                       {...ownDirectionLine}
                       value={answer.text}
                       onChange={(event) => setAnswer(answer.id, event.currentTarget.value)}
@@ -144,7 +150,7 @@ export function PollEditorDialog({
                     <button
                       className={css.Button}
                       type="button"
-                      aria-label={s.moveUp(index + 1)}
+                      aria-label={t('featureUi.polls.moveUp', { number: index + 1 })}
                       disabled={index === 0 || busy}
                       onClick={() => moveAnswer(index, -1)}
                     >
@@ -153,7 +159,7 @@ export function PollEditorDialog({
                     <button
                       className={css.Button}
                       type="button"
-                      aria-label={s.moveDown(index + 1)}
+                      aria-label={t('featureUi.polls.moveDown', { number: index + 1 })}
                       disabled={index === draft.answers.length - 1 || busy}
                       onClick={() => moveAnswer(index, 1)}
                     >
@@ -162,7 +168,7 @@ export function PollEditorDialog({
                     <button
                       className={`${css.Button} ${css.Remove}`}
                       type="button"
-                      aria-label={s.removeAnswer(index + 1)}
+                      aria-label={t('featureUi.polls.removeAnswer', { number: index + 1 })}
                       disabled={draft.answers.length <= MIN_POLL_ANSWERS || busy}
                       onClick={() => {
                         const answers = draft.answers.filter((a) => a.id !== answer.id);
@@ -183,12 +189,16 @@ export function PollEditorDialog({
                 onClick={addAnswer}
                 disabled={draft.answers.length >= MAX_POLL_ANSWERS || busy}
               >
-                {s.addAnswer}
+                {t('featureUi.polls.addAnswer')}
               </button>
             </fieldset>
             <fieldset className={css.Fieldset}>
-              <legend className={css.Label}>{s.selection}</legend>
-              <div className={segmented.Segments} role="radiogroup" aria-label={s.selection}>
+              <legend className={css.Label}>{t('featureUi.polls.selection')}</legend>
+              <div
+                className={segmented.Segments}
+                role="radiogroup"
+                aria-label={t('featureUi.polls.selection')}
+              >
                 {[false, true].map((value) => (
                   <button
                     key={String(value)}
@@ -201,13 +211,15 @@ export function PollEditorDialog({
                     disabled={busy}
                     onClick={() => changeMultiple(value)}
                   >
-                    {value ? s.multipleChoice : s.singleChoice}
+                    {value
+                      ? t('featureUi.polls.multipleChoice')
+                      : t('featureUi.polls.singleChoice')}
                   </button>
                 ))}
               </div>
               {multiple && (
                 <label className={css.Field}>
-                  <span className={css.Label}>{s.maxSelections}</span>
+                  <span className={css.Label}>{t('featureUi.polls.maxSelections')}</span>
                   <input
                     className={css.Input}
                     disabled={busy}
@@ -223,8 +235,12 @@ export function PollEditorDialog({
               )}
             </fieldset>
             <fieldset className={css.Fieldset}>
-              <legend className={css.Label}>{s.visibility}</legend>
-              <div className={segmented.Segments} role="radiogroup" aria-label={s.visibility}>
+              <legend className={css.Label}>{t('featureUi.polls.visibility')}</legend>
+              <div
+                className={segmented.Segments}
+                role="radiogroup"
+                aria-label={t('featureUi.polls.visibility')}
+              >
                 {(['disclosed', 'undisclosed'] as const).map((kind) => (
                   <button
                     key={kind}
@@ -237,25 +253,29 @@ export function PollEditorDialog({
                     onKeyDown={arrowToggle}
                     onClick={() => update({ kind })}
                   >
-                    {kind === 'disclosed' ? s.disclosed : s.undisclosed}
+                    {kind === 'disclosed'
+                      ? t('featureUi.polls.disclosed')
+                      : t('featureUi.polls.undisclosed')}
                   </button>
                 ))}
               </div>
-              <p className={css.Note}>{s.visibilityNote(draft.kind)}</p>
+              <p className={css.Note}>{t(`featureUi.polls.visibilityNote.${draft.kind}`)}</p>
             </fieldset>
             {(error || disabledReason || requestError) && (
               <p className={css.Error} role="alert">
-                {error ?? disabledReason ?? requestError}
+                {error
+                  ? t(`featureUi.polls.validation.${error}`)
+                  : (disabledReason ?? (requestError && t(`featureUi.polls.${requestError}`)))}
               </p>
             )}
           </div>
         </SheetScrollArea>
         <footer className={css.Footer}>
           <button className={css.Button} type="button" onClick={onClose} disabled={busy}>
-            {s.cancel}
+            {t('featureUi.polls.cancel')}
           </button>
           <button className={css.Button} type="submit" disabled={busy || !!disabledReason}>
-            {mode === 'create' ? s.createTitle : s.editSubmit}
+            {mode === 'create' ? t('featureUi.polls.createTitle') : t('featureUi.polls.editSubmit')}
           </button>
         </footer>
       </form>

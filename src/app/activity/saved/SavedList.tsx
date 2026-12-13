@@ -1,14 +1,14 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Button, Text } from 'folds';
-import { savedMessageStrings } from '../../messages/saved/strings';
 import { useSavedMessageItems, useToggleSaveMessage } from '../../messages/saved/useSavedMessages';
 import * as css from '../ActivityList.css';
 import { SavedRow } from './SavedRow';
-import { savedListStrings as strings } from './strings';
 
 const PAGE_SIZE = 25;
 
 export function SavedList({ onNavigate }: { onNavigate?: () => void }) {
+  const { t } = useTranslation();
   const { items, unsupportedVersion } = useSavedMessageItems();
   const { toggleSave, error } = useToggleSaveMessage();
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -17,15 +17,15 @@ export function SavedList({ onNavigate }: { onNavigate?: () => void }) {
     <>
       {problem && (
         <div className={css.Footer} role="status">
-          <Text size="T200">{savedMessageStrings[problem]}</Text>
+          <Text size="T200">{t(`featureUi.savedMessages.${problem}`)}</Text>
         </div>
       )}
       {items.length === 0 ? (
         <div className={css.Empty}>
-          <Text size="T300">{strings.empty}</Text>
+          <Text size="T300">{t('featureUi.savedMessages.empty')}</Text>
         </div>
       ) : (
-        <div role="list" aria-label={strings.tab} className={css.Rows}>
+        <div role="list" aria-label={t('featureUi.savedMessages.tab')} className={css.Rows}>
           {items.slice(0, limit).map((item) => (
             <SavedRow
               key={item.event_id}
@@ -45,7 +45,7 @@ export function SavedList({ onNavigate }: { onNavigate?: () => void }) {
             fill="None"
             onClick={() => setLimit(limit + PAGE_SIZE)}
           >
-            <Text size="B300">{strings.showMore}</Text>
+            <Text size="B300">{t('featureUi.savedMessages.showMore')}</Text>
           </Button>
         </div>
       )}

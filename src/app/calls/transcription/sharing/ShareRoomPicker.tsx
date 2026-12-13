@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Avatar, Icon, Icons, Input, Text } from 'folds';
@@ -20,7 +21,6 @@ import { SheetScrollArea } from '../../../ui/DialogChrome';
 import { InsetField, SheetRow } from '../../../ui/DialogChrome.css';
 import { ownDirectionLine } from '../../../ui/directional';
 import { listShareRooms, matchesRoomQuery, type ShareRoomCandidate } from './roomCandidates';
-import { shareStrings as s } from './strings';
 import * as css from './CallTranscriptShareDialog.css';
 
 /** Refresh choices when permissions, encryption, or a room name changes while the sheet is open. */
@@ -97,32 +97,33 @@ export function ShareRoomPicker({
   selectedId,
   onSelect,
 }: ShareRoomPickerProps) {
+  const { t } = useTranslation();
   const authenticated = useMediaAuthentication();
   const [query, setQuery] = useState('');
   const selected = rooms.find(({ roomId }) => roomId === selectedId);
   const shown = rooms.filter((room) => matchesRoomQuery(room, query));
   return (
-    <section className={css.Stack} aria-label={s.destination}>
+    <section className={css.Stack} aria-label={t('featureUi.transcriptSharing.destination')}>
       <Text as="h3" size="H6">
-        {s.destination}
+        {t('featureUi.transcriptSharing.destination')}
       </Text>
       <Text as="p" size="T200" {...ownDirectionLine}>
         {selected ? (
           <>
-            {s.destination}: <ShareRoomLabel room={selected} />
+            {t('featureUi.transcriptSharing.destination')}: <ShareRoomLabel room={selected} />
           </>
         ) : (
-          s.chooseRoom
+          t('featureUi.transcriptSharing.chooseRoom')
         )}
       </Text>
       {sourceEncrypted && (
         <Text as="p" size="T200" className={css.Warning}>
-          {s.blocked}
+          {t('featureUi.transcriptSharing.blocked')}
         </Text>
       )}
       {selectedId && !selected && (
         <Text as="p" size="T200" role="status">
-          {s.targetUnavailable}
+          {t('featureUi.transcriptSharing.targetUnavailable')}
         </Text>
       )}
       <Input
@@ -130,8 +131,8 @@ export function ShareRoomPicker({
         type="search"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder={s.search}
-        aria-label={s.search}
+        placeholder={t('featureUi.transcriptSharing.search')}
+        aria-label={t('featureUi.transcriptSharing.search')}
         before={<Icon size="100" src={Icons.Search} aria-hidden />}
       />
       <SheetScrollArea className={css.Choices} chainOverscroll>
@@ -162,12 +163,16 @@ export function ShareRoomPicker({
               >
                 <ShareRoomLabel room={room} />
               </span>
-              {direct && <span className={css.Badge}>{s.direct}</span>}
-              {room.isSourceRoom && <span className={css.Badge}>{s.source}</span>}
+              {direct && (
+                <span className={css.Badge}>{t('featureUi.transcriptSharing.direct')}</span>
+              )}
+              {room.isSourceRoom && (
+                <span className={css.Badge}>{t('featureUi.transcriptSharing.source')}</span>
+              )}
               {encrypted && (
                 <span className={css.Badge}>
                   <Icon size="50" src={Icons.Lock} aria-hidden />
-                  {s.encrypted}
+                  {t('featureUi.transcriptSharing.encrypted')}
                 </span>
               )}
             </button>
@@ -175,7 +180,7 @@ export function ShareRoomPicker({
         })}
         {shown.length === 0 && (
           <Text as="p" size="T200">
-            {s.noRooms}
+            {t('featureUi.transcriptSharing.noRooms')}
           </Text>
         )}
       </SheetScrollArea>

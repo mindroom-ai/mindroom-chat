@@ -20,7 +20,6 @@ import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directi
 import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
-import { filesText } from './files/strings';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useIsDirectRoom, useRoom } from '../matrix/hooks/useRoom';
@@ -691,7 +690,7 @@ export function RoomViewHeader({
     },
     showFiles && {
       id: 'files',
-      label: filesText.title,
+      label: t('featureUi.roomFiles.title'),
       icon: Icons.File,
       placement: 'auto',
       pressed: shownPanel === 'files',

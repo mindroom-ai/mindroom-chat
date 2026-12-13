@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Button, Icon, Text } from 'folds';
 import { bytesToSize } from '../../lib/common';
@@ -10,7 +11,6 @@ import type { RoomFilesApi } from './api';
 import { ConfirmButtons, FileDialog } from './controls';
 import { ChangeError, NameInput, suggestedName } from './RoomFilesDialogs';
 import { UploadIcon } from './RoomFilesIcons';
-import { filesText as s } from './strings';
 import { RoomFilesError, type EntryInfo } from './types';
 import { isPanelNoticeError, roomFilesAccessDenial, type RoomFilesMutations } from './useRoomFiles';
 import * as css from './RoomFiles.css';
@@ -23,6 +23,11 @@ type Conflict = {
   replaceDisabled?: boolean;
   attemptError?: RoomFilesError;
 };
+
+type UploadNotice =
+  | { kind: 'tooLarge'; name: string; max: string }
+  | { kind: 'uploadsSkipped'; count: number }
+  | { kind: 'dropBlocked' };
 
 export function FileUploader({
   api,
@@ -43,9 +48,10 @@ export function FileUploader({
   panelRef: RefObject<HTMLElement | null>;
   versionPicker: RefObject<((entry: EntryInfo) => void) | null>;
 }) {
+  const { t } = useTranslation();
   const [active, setActive] = useState<{ file: File; controller: AbortController }>();
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
-  const [messages, setMessages] = useState<string[]>([]);
+  const [messages, setMessages] = useState<UploadNotice[]>([]);
   const [error, setError] = useState<RoomFilesError>();
   const [working, setWorking] = useState(false);
   const alive = useAlive();
@@ -71,7 +77,10 @@ export function FileUploader({
           const { api: currentApi, maxBytes: limit } = latest.current;
           if (controller.signal.aborted || !latest.current.enabled) break;
           if (file.size > limit) {
-            setMessages((items) => [...items, s.tooLarge(file.name, bytesToSize(limit))]);
+            setMessages((items) => [
+              ...items,
+              { kind: 'tooLarge', name: file.name, max: bytesToSize(limit) },
+            ]);
             continue;
           }
           const single = new AbortController();
@@ -102,7 +111,8 @@ export function FileUploader({
           }
           if (result.kind === 'uncertain') {
             const skipped = uploads.length - index - 1;
-            if (skipped > 0) setMessages((items) => [...items, s.uploadsSkipped(skipped)]);
+            if (skipped > 0)
+              setMessages((items) => [...items, { kind: 'uploadsSkipped', count: skipped }]);
             break;
           }
           if (result.kind === 'failed') {
@@ -160,7 +170,11 @@ export function FileUploader({
       if (!latest.current.browsing) return;
       const { changes: currentChanges, parent: destination } = latest.current;
       if (batch.current || currentChanges.disabled) {
-        setMessages((items) => (items.includes(s.dropBlocked) ? items : [...items, s.dropBlocked]));
+        setMessages((items) =>
+          items.some(({ kind }) => kind === 'dropBlocked')
+            ? items
+            : [...items, { kind: 'dropBlocked' }]
+        );
         return;
       }
       void run(files.map((file) => ({ file, parent: destination, name: file.name })));
@@ -204,26 +218,28 @@ export function FileUploader({
           before={<Icon size="100" src={UploadIcon} />}
           onClick={pick}
         >
-          {s.upload}
+          {t('featureUi.roomFiles.upload')}
         </Chip>
       )}
       {active && (
         <div className={css.row}>
           <Text role="status" size="T300">
-            {s.uploading(active.file.name)}
+            {t('featureUi.roomFiles.uploading', { name: active.file.name })}
           </Text>
           <Chip
             type="button"
-            aria-label={s.cancelUpload(active.file.name)}
+            aria-label={t('featureUi.roomFiles.cancelUpload', { name: active.file.name })}
             onClick={() => active.controller.abort()}
           >
-            {s.cancel}
+            {t('featureUi.roomFiles.cancel')}
           </Chip>
         </div>
       )}
       {messages.length > 0 && (
         <Text role="alert" size="T300">
-          {messages.join(' ')}
+          {messages
+            .map((message) => t(`featureUi.roomFiles.${message.kind}`, { ...message }))
+            .join(' ')}
         </Text>
       )}
       <ChangeError error={error} />
@@ -250,11 +266,12 @@ function DropTarget({
   select: (files: File[]) => void;
   accepting: boolean;
 }) {
+  const { t } = useTranslation();
   // Keep consuming file drops while blocked so the browser does not navigate to the file.
   const active = useFileDropZone(panelRef, select);
   return active && accepting ? (
     <div className={css.drop}>
-      <Text size="H4">{s.drop}</Text>
+      <Text size="H4">{t('featureUi.roomFiles.drop')}</Text>
     </div>
   ) : null;
 }
@@ -268,13 +285,20 @@ function UploadConflict({
   onChoose: (name: string, replace: boolean) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const suggested = suggestedName(conflict.error);
   const [name, setName] = useState(suggested ?? conflict.upload.name);
   return (
-    <FileDialog title={s.upload} onClose={onClose}>
-      <Text size="T300">{conflict.replaceDisabled ? s.uploadRenameOnly : s.uploadConflict}</Text>
+    <FileDialog title={t('featureUi.roomFiles.upload')} onClose={onClose}>
+      <Text size="T300">
+        {conflict.replaceDisabled
+          ? t('featureUi.roomFiles.uploadRenameOnly')
+          : t('featureUi.roomFiles.uploadConflict')}
+      </Text>
       <ChangeError error={conflict.attemptError} />
-      {suggested && <Text size="T300">{s.suggested(suggested)}</Text>}
+      {suggested && (
+        <Text size="T300">{t('featureUi.roomFiles.suggested', { name: suggested })}</Text>
+      )}
       <form
         className={css.stack}
         onSubmit={(event) => {
@@ -283,7 +307,7 @@ function UploadConflict({
         }}
       >
         <NameInput name={name} setName={setName} />
-        <ConfirmButtons label={s.rename} onClose={onClose} />
+        <ConfirmButtons label={t('featureUi.roomFiles.rename')} onClose={onClose} />
       </form>
       <Button
         type="button"
@@ -291,7 +315,7 @@ function UploadConflict({
         disabled={conflict.replaceDisabled}
         onClick={() => onChoose(conflict.upload.name, true)}
       >
-        {s.replace}
+        {t('featureUi.roomFiles.replace')}
       </Button>
     </FileDialog>
   );

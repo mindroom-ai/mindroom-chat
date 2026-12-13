@@ -46,6 +46,9 @@ export class ReminderApiError extends Error {
   }
 }
 
+export const reminderErrorKind = (error: unknown): ReminderErrorKind =>
+  error instanceof ReminderApiError ? error.kind : 'unavailable';
+
 const validId = (value: unknown, sigil: '!' | '$'): value is string =>
   typeof value === 'string' &&
   value.startsWith(sigil) &&

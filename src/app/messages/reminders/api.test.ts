@@ -10,7 +10,7 @@ import {
   probeReminders,
   updateReminder,
 } from './api';
-import { reminderErrorText } from './strings';
+import { reminderErrorKind } from './api';
 
 const input = { room_id: reminder.room_id, event_id: reminder.event_id, due_at: reminder.due_at };
 
@@ -136,7 +136,7 @@ it.each([
   });
   await expect(cancelReminder(route, reminder.reminder_id)).rejects.toMatchObject({ kind: del });
   expect(body).not.toHaveBeenCalled();
-  expect(reminderErrorText(new Error('Example private traceback'))).not.toContain('traceback');
+  expect(reminderErrorKind(new Error('Example private traceback'))).toBe('unavailable');
 });
 
 it('treats a stale Matrix HTTP handshake as unavailable without replaying POST or PATCH', async () => {

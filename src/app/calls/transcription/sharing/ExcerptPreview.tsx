@@ -1,13 +1,14 @@
+import { useTranslation } from 'react-i18next';
 import { cloneElement, isValidElement, type AnchorHTMLAttributes, type MouseEvent } from 'react';
 import { Text } from 'folds';
 import { parseHtml } from '../../../rich-text/parseHtml';
 import { needsLongTextSidecar, type ExcerptContent } from './formatExcerpt';
-import { shareStrings as s } from './strings';
 import * as css from './CallTranscriptShareDialog.css';
 
 const preventNavigation = (event: MouseEvent<HTMLAnchorElement>) => event.preventDefault();
 
 export function ExcerptPreview({ content }: { content: ExcerptContent }) {
+  const { t } = useTranslation();
   return (
     <>
       <div className={css.Preview} data-call-excerpt-preview="">
@@ -24,7 +25,7 @@ export function ExcerptPreview({ content }: { content: ExcerptContent }) {
       </div>
       {needsLongTextSidecar(content) && (
         <Text as="p" size="T200">
-          {s.sidecar}
+          {t('featureUi.transcriptSharing.sidecar')}
         </Text>
       )}
     </>

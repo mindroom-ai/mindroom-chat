@@ -79,7 +79,6 @@ import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSend
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerFormattingToolbar } from './ComposerFormattingToolbar';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
-import { pollComposerStrings } from './polls/strings';
 import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -1453,7 +1452,7 @@ export function RoomInput({
               />
               {pollAllowed && (
                 <ComposerIconButton
-                  label={pollComposerStrings.createButton}
+                  label={t('featureUi.polls.createTitle')}
                   icon={Icons.UnorderList}
                   onPress={() => openPollEditor()}
                 />

@@ -1,9 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import { useRef, type ReactNode } from 'react';
 import { Button, Icon, Icons, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { usePanelFrame } from '../../ui/panels/panelFrameContext';
 import { RoomDialogFrame, RoomDialogOverlay } from '../../ui/RoomDialogOverlay';
-import { filesText as s } from './strings';
 import type { Crumb } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
@@ -11,12 +11,14 @@ export function FileTabs<T extends string>({
   id,
   label,
   choices,
+  getLabel,
   value,
   setValue,
 }: {
   id: string;
   label: string;
   choices: readonly T[];
+  getLabel: (choice: T) => string;
   value: T;
   setValue: (value: T) => void;
 }) {
@@ -52,7 +54,7 @@ export function FileTabs<T extends string>({
             list.current?.querySelectorAll('button')[next]?.focus();
           }}
         >
-          <Text size="B300">{choice}</Text>
+          <Text size="B300">{getLabel(choice)}</Text>
         </Chip>
       ))}
     </div>
@@ -66,14 +68,15 @@ export function Breadcrumbs({
   crumbs: readonly Crumb[];
   goTo: (depth: number) => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <nav className={css.row} aria-label={s.breadcrumb}>
+    <nav className={css.row} aria-label={t('featureUi.roomFiles.breadcrumb')}>
       <Chip
         type="button"
         aria-current={crumbs.length ? undefined : 'location'}
         onClick={() => goTo(0)}
       >
-        {s.root}
+        {t('featureUi.roomFiles.root')}
       </Chip>
       {crumbs.map((crumb, index) => (
         <span className={css.row} key={crumb.entry_id}>
@@ -92,13 +95,14 @@ export function Breadcrumbs({
 }
 
 export function RetryAlert({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className={css.row}>
       <Text role="alert" size="T300">
         {message}
       </Text>
       <Chip type="button" onClick={onRetry}>
-        {s.retry}
+        {t('featureUi.roomFiles.retry')}
       </Chip>
     </div>
   );
@@ -115,16 +119,17 @@ export function PageMore({
   next: string | null;
   more: () => void;
 }) {
+  const { t } = useTranslation();
   if (busy)
     return (
       <Text role="status" size="T300">
-        {s.loadingItems}
+        {t('featureUi.roomFiles.loadingItems')}
       </Text>
     );
-  if (error) return <RetryAlert message={s.loadError} onRetry={more} />;
+  if (error) return <RetryAlert message={t('featureUi.roomFiles.loadError')} onRetry={more} />;
   return next !== null ? (
     <Chip type="button" onClick={more}>
-      {s.more}
+      {t('featureUi.roomFiles.more')}
     </Chip>
   ) : null;
 }
@@ -138,11 +143,17 @@ export function FileDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   // The frame hides the panel, not its portaled dialogs. Keep the caller's pending recovery.
   if (usePanelFrame()?.layout === 'folded') return null;
   return (
     <RoomDialogOverlay onClose={onClose}>
-      <RoomDialogFrame icon={Icons.File} title={title} closeLabel={s.closeDialog} onClose={onClose}>
+      <RoomDialogFrame
+        icon={Icons.File}
+        title={title}
+        closeLabel={t('featureUi.roomFiles.closeDialog')}
+        onClose={onClose}
+      >
         {children}
       </RoomDialogFrame>
     </RoomDialogOverlay>
@@ -160,10 +171,11 @@ export function ConfirmButtons({
   onClose: () => void;
   destructive?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={css.row}>
       <Button type="button" variant="Secondary" fill="None" onClick={onClose}>
-        {s.cancel}
+        {t('featureUi.roomFiles.cancel')}
       </Button>
       <Button type="submit" variant={destructive ? 'Critical' : 'Primary'} disabled={disabled}>
         {label}

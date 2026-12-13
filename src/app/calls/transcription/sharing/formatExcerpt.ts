@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { EventType, type Room } from 'matrix-js-sdk';
 import { getClientConfig } from '../../../config/useClientConfig';
 import { getMxIdLocalPart } from '../../../lib/matrixIds';
@@ -13,7 +14,6 @@ import {
 } from '../../../matrix/room';
 import { renderComposerMarkdown } from '../../../rich-text/markdown/composerMarkdown';
 import { getOrderedSelectedTurns, type ExcerptDraft } from './segments';
-import { shareStrings as s } from './strings';
 
 export type ExcerptContent = {
   msgtype: 'm.text';
@@ -217,7 +217,7 @@ const addressRedactor = (room: Room) => {
   };
 };
 
-const roomNameRedactor = (room: Room) => {
+const roomNameRedactor = (room: Room, replacement: string) => {
   // A generated room title can be a participant's name, especially in DMs. Only redact the
   // actual title from state. Single-word titles keep their casing so Design does not eat "design".
   const name: unknown = getStateEvent(room, EventType.RoomName)?.getContent().name;
@@ -228,11 +228,15 @@ const roomNameRedactor = (room: Room) => {
     /\s/u.test(trimmed) ? 'giu' : 'gu'
   );
   return (text: string) =>
-    text.replace(pattern, (_, email: string | undefined) => email ?? s.redacted);
+    text.replace(pattern, (_, email: string | undefined) => email ?? replacement);
 };
 
 /** The room's speaker name without a disambiguating ID, or just the sender's localpart. */
-export const excerptSpeakerResolver = (sourceRoom: Room, redact = addressRedactor(sourceRoom)) => {
+export const excerptSpeakerResolver = (
+  t: TFunction,
+  sourceRoom: Room,
+  redact = addressRedactor(sourceRoom)
+) => {
   const names = new Map<string, string>();
   return (sender: string): string => {
     const cached = names.get(sender);
@@ -242,7 +246,7 @@ export const excerptSpeakerResolver = (sourceRoom: Room, redact = addressRedacto
     const name =
       redact(shown, '').trim() ||
       redact(getMxIdLocalPart(sender) ?? '', '').trim() ||
-      s.unnamedSpeaker;
+      t('featureUi.transcriptSharing.unnamedSpeaker');
     const singleLine = name.replace(/\s+/g, ' ');
     names.set(sender, singleLine);
     return singleLine;
@@ -260,15 +264,19 @@ const literalMarkdown = (text: string): string =>
     .replace(/^([ \t]*\d{1,9})\.(?=[ \t])/gm, '$1\\.');
 
 export const formatExcerpt = (
+  t: TFunction,
   sourceRoom: Room,
   transcript: CallTranscript,
   draft: Pick<ExcerptDraft, 'title' | 'note' | 'selectedIndices'>
 ): ExcerptContent => {
   const redactAddress = addressRedactor(sourceRoom);
-  const redactName = roomNameRedactor(sourceRoom);
-  const literal = (text: string) => literalMarkdown(redactName(redactAddress(text, s.redacted)));
-  const speaker = excerptSpeakerResolver(sourceRoom, redactAddress);
-  const title = literal(draft.title.trim().replace(/\s+/g, ' ')) || s.defaultTitle;
+  const redacted = t('featureUi.transcriptSharing.redacted');
+  const redactName = roomNameRedactor(sourceRoom, redacted);
+  const literal = (text: string) => literalMarkdown(redactName(redactAddress(text, redacted)));
+  const speaker = excerptSpeakerResolver(t, sourceRoom, redactAddress);
+  const title =
+    literal(draft.title.trim().replace(/\s+/g, ' ')) ||
+    literalMarkdown(t('featureUi.transcriptSharing.defaultTitle'));
   const note = literal(draft.note.trim());
   const turns = getOrderedSelectedTurns(transcript.turns, draft.selectedIndices).map((turn) => {
     const time =
@@ -277,7 +285,11 @@ export const formatExcerpt = (
   });
   const body = [
     `### ${title}`,
-    s.duration(formatCallDuration(transcript.durationSeconds)),
+    literalMarkdown(
+      t('featureUi.transcriptSharing.duration', {
+        duration: formatCallDuration(transcript.durationSeconds),
+      })
+    ),
     ...(note ? [note] : []),
     ...turns,
   ].join('\n\n');

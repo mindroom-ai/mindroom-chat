@@ -109,7 +109,6 @@ import { MessageSaveItem } from './saved/MessageSaveItem';
 import { SavedIndicator } from './saved/SavedIndicator';
 import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
 import { getForwardSource } from './forward/forwardContent';
-import { forwardStrings } from './forward/strings';
 
 type ToolbarActionProps = {
   label: string;
@@ -715,7 +714,7 @@ function MessageMenuContent(props: MessageMenuContentProps) {
         getForwardSource(room, mEvent) && (
           <MenuEntry
             key="forward"
-            label={forwardStrings.action}
+            label={t('featureUi.forwardMessage.action')}
             icon={Icons.ArrowRight}
             directional
             aria-haspopup="dialog"
