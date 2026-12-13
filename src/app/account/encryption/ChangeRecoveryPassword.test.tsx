@@ -265,6 +265,24 @@ describe('ChangeRecoveryPassword', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('can hide a revealed password after a retryable write locks the fields', async () => {
+    store.mockRejectedValueOnce(new Error(SECRET_STORAGE_INCOMPLETE));
+    renderChange(false);
+    const password = screen.getByLabelText<HTMLInputElement>('Recovery password');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show password' })[0]!);
+    expect(password.type).toBe('text');
+
+    await chooseNewPassword();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(password.disabled).toBe(true);
+    const hide = screen.getByRole<HTMLButtonElement>('button', { name: 'Hide password' });
+    expect(hide.disabled).toBe(false);
+    fireEvent.click(hide);
+    expect(password.type).toBe('password');
+    expect(screen.getAllByRole('button', { name: 'Show password' })).toContain(hide);
+    expect(hide.disabled).toBe(true);
+  });
+
   it('keeps the dialog open while running and on the saved step, never otherwise', async () => {
     const onKeepOpenChange = vi.fn();
     render(

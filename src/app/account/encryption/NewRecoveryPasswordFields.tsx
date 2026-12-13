@@ -39,7 +39,7 @@ function RecoveryPasswordField({
           type="button"
           size="300"
           radii="300"
-          disabled={disabled}
+          disabled={disabled && !visible}
           aria-label={visible ? t('sharedUi.passwordInput.hide') : t('sharedUi.passwordInput.show')}
           aria-pressed={visible}
           onClick={() => setVisible((current) => !current)}

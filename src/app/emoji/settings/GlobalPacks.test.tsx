@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
 import '../../ui/__tests__/kitSetup';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { AccountDataEvent } from '../../matrix/types/accountData';
+import { Modal500 } from '../../ui/Modal500';
 import { ImagePack } from '../custom/ImagePack';
 import { GlobalPacks } from './GlobalPacks';
 
@@ -35,6 +37,31 @@ const pressBackdrop = () => {
   if (!backdrop) throw new Error('Missing chooser backdrop');
   fireEvent.mouseDown(backdrop);
 };
+
+it('keeps Settings open when a pack is tapped in the mobile chooser', () => {
+  const requestClose = vi.fn();
+  render(
+    <ScreenSizeProvider value={ScreenSize.Mobile}>
+      <Modal500 requestClose={requestClose}>
+        <h2>Settings</h2>
+        <GlobalPacks onViewPack={vi.fn()} />
+      </Modal500>
+    </ScreenSizeProvider>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+  const dogs = within(dialog()).getByRole<HTMLInputElement>('checkbox', { name: 'Dogs' });
+  expect(dogs.checked).toBe(false);
+
+  fireEvent.pointerDown(dogs, { pointerType: 'touch' });
+  fireEvent.pointerUp(dogs, { pointerType: 'touch' });
+  fireEvent.mouseDown(dogs);
+  fireEvent.mouseUp(dogs);
+  fireEvent.click(dogs);
+
+  expect(requestClose).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
+  expect(within(dialog()).getByRole('checkbox', { name: 'Dogs', checked: true })).toBe(dogs);
+});
 
 it.each(['Close', 'Escape', 'backdrop'] as const)(
   'dismisses with %s and discards edits',

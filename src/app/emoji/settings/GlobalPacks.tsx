@@ -1,10 +1,16 @@
 import { useMemo, useState } from 'react';
 import { Box, Checkbox, Text, color } from 'folds';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
+import { SheetFooter, SheetTitleBar } from '../../ui/DialogChrome.css';
+import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
+import { ModalLayer } from '../../ui/ModalLayer';
 import { KitButton } from '../../ui/kit/Button';
-import { FormSheet } from '../../ui/kit/FormSheet';
+import * as sheetCss from '../../ui/kit/FormSheet.css';
 import { SheetActions } from '../../ui/kit/PropertyList';
+import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
 import { SettingTile } from '../../ui/SettingTile';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -134,50 +140,63 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
       .finally(() => setSaving(false));
   };
 
+  const title = t(`${GLOBAL}.roomPacks`);
+  // Unlike FormSheet on phones, ModalLayer pauses the enclosing Settings dialog's focus trap.
   return (
-    <FormSheet
-      title={t(`${GLOBAL}.roomPacks`)}
-      closeLabel={t(`${GLOBAL}.close`)}
-      onClose={requestClose}
-      busy={saving}
-      footer={
-        <SheetActions>
-          {failed && (
-            <Text size="T200" role="alert" style={{ color: color.Critical.Main, flexGrow: 1 }}>
-              {t(`${GLOBAL}.failedToApplyChangesPleaseTryAgain`)}
+    <ModalLayer aria-label={title} onClose={requestClose} busy={saving}>
+      <Dialog className={classNames(sheetCss.Sheet, glassDenseOverBackdrop)}>
+        <Header size="500" className={classNames(sheetCss.Header, SheetTitleBar)}>
+          <Box grow="Yes">
+            <Text as="h2" size="H4">
+              {title}
             </Text>
-          )}
-          <KitButton
-            tone="primary"
-            size="sm"
-            disabled={saving || groups.length === 0}
-            onClick={save}
-          >
-            {t(`${GLOBAL}.save`)}
-          </KitButton>
-        </SheetActions>
-      }
-    >
-      <Box direction="Column" gap="500">
-        {groups.length === 0 ? (
-          <SettingTile
-            title={t(`${GLOBAL}.noPacks`)}
-            description={t(`${GLOBAL}.packFromRoomsWillAppearHereYou`)}
+          </Box>
+          <DialogCloseButton
+            label={t(`${GLOBAL}.close`)}
+            onClick={requestClose}
+            disabled={saving}
           />
-        ) : (
-          groups.map(({ room, packs }) => (
-            <RoomPackGroup
-              key={room.roomId}
-              room={room}
-              packs={packs}
-              chosen={chosen}
-              disabled={saving}
-              onToggle={toggle}
-            />
-          ))
-        )}
-      </Box>
-    </FormSheet>
+        </Header>
+        <SheetScrollArea>
+          <Box className={sheetCss.Content} direction="Column" gap="500">
+            {groups.length === 0 ? (
+              <SettingTile
+                title={t(`${GLOBAL}.noPacks`)}
+                description={t(`${GLOBAL}.packFromRoomsWillAppearHereYou`)}
+              />
+            ) : (
+              groups.map(({ room, packs }) => (
+                <RoomPackGroup
+                  key={room.roomId}
+                  room={room}
+                  packs={packs}
+                  chosen={chosen}
+                  disabled={saving}
+                  onToggle={toggle}
+                />
+              ))
+            )}
+          </Box>
+        </SheetScrollArea>
+        <div className={SheetFooter}>
+          <SheetActions>
+            {failed && (
+              <Text size="T200" role="alert" style={{ color: color.Critical.Main, flexGrow: 1 }}>
+                {t(`${GLOBAL}.failedToApplyChangesPleaseTryAgain`)}
+              </Text>
+            )}
+            <KitButton
+              tone="primary"
+              size="sm"
+              disabled={saving || groups.length === 0}
+              onClick={save}
+            >
+              {t(`${GLOBAL}.save`)}
+            </KitButton>
+          </SheetActions>
+        </div>
+      </Dialog>
+    </ModalLayer>
   );
 }
 
