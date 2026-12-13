@@ -2600,6 +2600,25 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
 });
 
+it('discards the checkpoint when a room is forgotten elsewhere without a leave', async () => {
+  const { mx } = setup();
+  const engine = createSyncEngine({ mx });
+  const lease = captureAllThreadsWriteLease(engine.sessionId, ORCHARD);
+  const facts = [fact('$older', 'Old orchard bench')];
+  const load = async () => (await loadAllThreadsCheckpoint(engine.sessionId, [ORCHARD])).facts;
+  engine.start();
+  try {
+    await saveAllThreadsFacts(lease, facts);
+    expect((await load()).get(ORCHARD)).toEqual(facts);
+    mx.store.removeRoom(ORCHARD);
+    mx.emit(ClientEvent.DeleteRoom, ORCHARD);
+    expect.soft((await load()).has(ORCHARD)).toBe(false);
+    expect(await saveAllThreadsFacts(lease, facts)).toBe(false);
+  } finally {
+    engine.stop();
+  }
+});
+
 it.each(['replaces', 'restarts'])(
   'restores checkpoint-only cards when the same client %s its engine',
   async (mode) => {
