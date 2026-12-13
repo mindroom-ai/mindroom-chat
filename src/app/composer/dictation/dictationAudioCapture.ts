@@ -14,6 +14,8 @@ import {
   VOICE_RECORDER_AUDIO_CONSTRAINTS,
 } from '../voice/voiceCaptureSession';
 
+// This bounds an acquired microphone that never starts delivering audio, not permission prompts.
+const BROWSER_CAPTURE_START_TIMEOUT_MS = 10_000;
 const WORKLET_STOP_TIMEOUT_MS = 150;
 
 export class DictationCaptureError extends Error {}
@@ -28,6 +30,8 @@ export type DictationCaptureHandle = {
 
 export type DictationCaptureFactory = (callbacks: {
   onFrame: (frame: Float32Array) => void;
+  /** Browser Dictate only: deliver the first frame here before resolving the handle. */
+  onFirstBrowserFrame?: (frame: Float32Array) => void;
   onTrackEnded: () => void;
   signal?: AbortSignal;
   traceStartup?: boolean;
@@ -81,7 +85,7 @@ const requestMicrophone = async (
  */
 export const createBrowserCaptureFactory =
   (options: DictationAudioCaptureOptions): DictationCaptureFactory =>
-  async ({ onFrame, onTrackEnded, signal, traceStartup }) => {
+  async ({ onFrame, onFirstBrowserFrame, onTrackEnded, signal, traceStartup }) => {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (traceStartup) recordDeepTraceEvent('dictation.start.browser.setup');
     const makeContext =
@@ -100,9 +104,19 @@ export const createBrowserCaptureFactory =
     let silentGain: GainNode | undefined;
     let detachTrackEnded: (() => void) | undefined;
     let stoppedResolve: (() => void) | undefined;
+    let failStartup: ((error: Error) => void) | undefined;
+    let startupTimer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
 
-    const onAbort = () => cleanup();
+    const onAbort = () => {
+      failStartup?.(new DOMException('Aborted', 'AbortError'));
+      cleanup();
+    };
+    const captureEnded = (message: string) => {
+      if (disposed) return;
+      if (failStartup) failStartup(new DictationCaptureError(message));
+      else onTrackEnded();
+    };
     const cleanup = () => {
       if (disposed) return;
       disposed = true;
@@ -114,6 +128,7 @@ export const createBrowserCaptureFactory =
       if (workletNode) {
         try {
           workletNode.port.onmessage = null;
+          workletNode.onprocessorerror = null;
         } catch {
           // Ignore port errors on torn-down nodes.
         }
@@ -165,13 +180,26 @@ export const createBrowserCaptureFactory =
       }
       if (traceStartup) recordDeepTraceEvent('dictation.start.browser.mic_settled', { ok: true });
       stream = acquired;
+      const startupFailure =
+        onFirstBrowserFrame &&
+        new Promise<never>((_, reject) => {
+          failStartup = reject;
+          startupTimer = setTimeout(
+            () => reject(new DictationCaptureError('The microphone did not deliver audio.')),
+            BROWSER_CAPTURE_START_TIMEOUT_MS
+          );
+        });
+      const untilStartupFails = <T>(step: Promise<T>) =>
+        startupFailure ? Promise.race([startupFailure, step]) : step;
       const [audioTrack] = stream.getAudioTracks();
       if (audioTrack) {
-        audioTrack.addEventListener('ended', onTrackEnded);
-        detachTrackEnded = () => audioTrack.removeEventListener('ended', onTrackEnded);
+        const onEnded = () => captureEnded('The microphone track ended.');
+        audioTrack.addEventListener('ended', onEnded);
+        detachTrackEnded = () => audioTrack.removeEventListener('ended', onEnded);
+        if (failStartup && audioTrack.readyState === 'ended') onEnded();
       }
 
-      const loaded = await workletReady;
+      const loaded = await untilStartupFails(workletReady);
       if (disposed || signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       if (!loaded) throw new DictationCaptureError('Could not initialize dictation audio capture.');
 
@@ -189,17 +217,33 @@ export const createBrowserCaptureFactory =
       silentGain.gain.value = 0;
       silentGain.connect(context.destination);
 
+      let acceptFirstFrame: ((frame: Float32Array) => void) | undefined;
+      const firstFrame =
+        onFirstBrowserFrame &&
+        new Promise<void>((resolve) => {
+          acceptFirstFrame = (frame) => {
+            if (frame.length === 0) return;
+            acceptFirstFrame = undefined;
+            onFirstBrowserFrame(frame);
+            resolve();
+          };
+        });
       try {
         const node = new AudioWorkletNode(context, 'dictation-capture-processor', {
           channelCount: 1,
           channelCountMode: 'explicit',
           channelInterpretation: 'speakers',
         });
+        workletNode = node;
+        if (onFirstBrowserFrame) {
+          node.onprocessorerror = () => captureEnded('Dictation audio capture stopped.');
+        }
         node.port.onmessage = (event: MessageEvent<unknown>) => {
           if (disposed) return;
           const data = event.data;
-          if (data instanceof Float32Array) onFrame(data);
-          else if (data instanceof ArrayBuffer) onFrame(new Float32Array(data));
+          if (data instanceof Float32Array) (acceptFirstFrame ?? onFrame)(data);
+          else if (data instanceof ArrayBuffer)
+            (acceptFirstFrame ?? onFrame)(new Float32Array(data));
           else if (
             data &&
             typeof data === 'object' &&
@@ -211,7 +255,6 @@ export const createBrowserCaptureFactory =
         };
         sourceNode.connect(node);
         node.connect(silentGain);
-        workletNode = node;
       } catch (error) {
         if (disposed || signal?.aborted) throw error;
         throw new DictationCaptureError('Could not initialize dictation audio capture.');
@@ -252,10 +295,14 @@ export const createBrowserCaptureFactory =
         cleanup();
       };
 
+      if (firstFrame) await untilStartupFails(firstFrame);
       return { readLevel, stopAndFlush, dispose };
     } catch (error) {
       cleanup();
       throw error;
+    } finally {
+      clearTimeout(startupTimer);
+      failStartup = undefined;
     }
   };
 

@@ -514,24 +514,34 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('dictationAudioCapture immediate mic release', () => {
-  it('stops media stream tracks synchronously in stopAndFlush before worklet ack', async () => {
-    const trackStop = vi.fn();
+  const outcomes = ['flush', 'track ended', 'processor error', 'stalled startup'];
+  it.each(outcomes)('releases the microphone and context: %s', async (mode) => {
+    const track = Object.assign(new EventTarget(), { stop: vi.fn() });
     const fakeStream = {
-      getTracks: () => [{ stop: trackStop }],
-      getAudioTracks: () => [
-        { addEventListener: vi.fn(), removeEventListener: vi.fn(), stop: trackStop },
-      ],
+      getTracks: () => [track],
+      getAudioTracks: () => [track],
     } as unknown as MediaStream;
 
-    let workletPortOnMessage: ((e: MessageEvent) => void) | null = null;
+    const handlers: {
+      message: ((e: MessageEvent) => void) | null;
+      error: (() => void) | null;
+    } = { message: null, error: null };
+    let listen!: () => void;
+    const listening = new Promise<void>((resolve) => {
+      listen = resolve;
+    });
     const postMessage = vi.fn();
     class FakeWorkletNode {
+      set onprocessorerror(fn: (() => void) | null) {
+        handlers.error = fn;
+      }
       port = {
         get onmessage() {
-          return workletPortOnMessage;
+          return handlers.message;
         },
         set onmessage(fn: ((e: MessageEvent) => void) | null) {
-          workletPortOnMessage = fn;
+          handlers.message = fn;
+          if (fn) listen();
         },
         postMessage,
       };
@@ -557,19 +567,37 @@ describe('dictationAudioCapture immediate mic release', () => {
     } as unknown as AudioContext;
 
     try {
+      if (mode === 'stalled startup') vi.useFakeTimers();
       const factory = createBrowserCaptureFactory({
         getUserMedia: async () => fakeStream,
         createAudioContext: () => fakeContext,
         workletUrl: '/worklet.js',
       });
-      const handle = await factory({ onFrame: vi.fn(), onTrackEnded: vi.fn() });
-      const stopPromise = handle.stopAndFlush();
-      expect(trackStop).toHaveBeenCalledTimes(1);
-      expect(postMessage).toHaveBeenCalledWith({ type: 'stop' });
-      const deliver = workletPortOnMessage as ((e: MessageEvent) => void) | null;
-      deliver?.({ data: { type: 'stopped' } } as MessageEvent);
-      await stopPromise;
+      const opening = factory({
+        onFrame: vi.fn(),
+        onTrackEnded: vi.fn(),
+        onFirstBrowserFrame: mode === 'flush' ? undefined : vi.fn(),
+      });
+      if (mode === 'flush') {
+        const handle = await opening;
+        const stopPromise = handle.stopAndFlush();
+        expect(track.stop).toHaveBeenCalledOnce();
+        expect(postMessage).toHaveBeenCalledWith({ type: 'stop' });
+        handlers.message?.(new MessageEvent('message', { data: { type: 'stopped' } }));
+        await stopPromise;
+      } else {
+        const failed = expect(opening).rejects.toThrow(/microphone|audio capture/i);
+        await listening;
+        if (mode === 'track ended') track.dispatchEvent(new Event('ended'));
+        else if (mode === 'processor error') handlers.error?.();
+        else await vi.runOnlyPendingTimersAsync();
+        await failed;
+        expect(track.stop).toHaveBeenCalledOnce();
+        expect(handlers.message).toBeNull();
+      }
+      expect(fakeContext.close).toHaveBeenCalledOnce();
     } finally {
+      vi.useRealTimers();
       Object.defineProperty(globalThis, 'AudioWorkletNode', {
         configurable: true,
         value: prevWorklet,

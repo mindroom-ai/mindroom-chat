@@ -383,11 +383,13 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     activeCapture = undefined;
     if (!handle) return Promise.resolve();
     flushingCapture = true;
-    pendingCaptureStop = handle.stopAndFlush().finally(() => {
+    const stopping = handle.stopAndFlush().finally(() => {
+      if (pendingCaptureStop !== stopping) return;
       flushingCapture = false;
       pendingCaptureStop = undefined;
     });
-    return pendingCaptureStop;
+    pendingCaptureStop = stopping;
+    return stopping;
   };
 
   const resetRunState = () => {
@@ -706,46 +708,44 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     });
 
   const beginCapture = async (activeGen: number, mode: 'start' | 'resume'): Promise<boolean> => {
+    if (isStale(activeGen)) return false;
     captureGeneration += 1;
     const activeCaptureGen = captureGeneration;
     captureAbort?.abort();
     const requestAbort = new AbortController();
     captureAbort = requestAbort;
     requestMode = mode;
-    const traceStartup =
-      mode === 'start' && options.traceStartup === true && generation === activeGen;
+    const traceStartup = mode === 'start' && options.traceStartup === true;
     let awaitingFirstFrame = traceStartup;
     if (traceStartup) recordDeepTraceEvent('dictation.start.capture_request');
+    const isCurrentCapture = () =>
+      generation === activeGen && captureGeneration === activeCaptureGen;
+    const acceptFrame = (frame: Float32Array) => {
+      if (!isCurrentCapture()) return;
+      const pos = segmenter?.pushFrame(frame);
+      if (pos === null || pos === undefined) return;
+      if (awaitingFirstFrame && !flushingCapture && frame.length > 0) {
+        awaitingFirstFrame = false;
+        recordDeepTraceEvent('dictation.start.first_pcm_frame');
+      }
+      checkpointer.pushTailFrame(frame, pos);
+    };
 
     try {
       const handle = await captureFactory({
         onFrame: (frame) => {
-          if (generation === activeGen && (snapshot.phase === 'recording' || flushingCapture)) {
-            const pos = segmenter?.pushFrame(frame);
-            if (pos !== null && pos !== undefined) {
-              if (
-                awaitingFirstFrame &&
-                captureGeneration === activeCaptureGen &&
-                snapshot.phase === 'recording' &&
-                !flushingCapture &&
-                frame.length > 0
-              ) {
-                awaitingFirstFrame = false;
-                recordDeepTraceEvent('dictation.start.first_pcm_frame');
-              }
-              checkpointer.pushTailFrame(frame, pos);
-            }
-          }
+          if (snapshot.phase === 'recording' || flushingCapture) acceptFrame(frame);
         },
+        onFirstBrowserFrame: acceptFrame,
         onTrackEnded: () => {
-          if (generation === activeGen && snapshot.phase === 'recording') {
+          if (isCurrentCapture() && snapshot.phase === 'recording') {
             void pauseWithReason('interrupted');
           }
         },
         signal: requestAbort.signal,
         traceStartup,
       });
-      if (generation !== activeGen || captureGeneration !== activeCaptureGen) {
+      if (!isCurrentCapture()) {
         handle.dispose();
         return false;
       }
@@ -760,10 +760,11 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
         ...(mode === 'start' ? { elapsedMs: 0 } : { recovered: false }),
         errorMessage: undefined,
       });
-      startTimer(activeGen, handle.readLevel);
+      if (!isCurrentCapture()) return false;
+      if (getPhase() === 'recording') startTimer(activeGen, handle.readLevel);
       return true;
     } catch (error) {
-      if (generation === activeGen && captureGeneration === activeCaptureGen) {
+      if (isCurrentCapture()) {
         if (traceStartup) recordDeepTraceEvent('dictation.start.failed');
         requestMode = undefined;
         captureAbort = undefined;
@@ -889,10 +890,16 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
           nextInitialFramePos
         );
       }
+      const requestedCaptureGen = captureGeneration;
       requestMode = 'resume';
       publish({ phase: 'requesting', interrupted: false, errorMessage: undefined });
       await flushAndStopActiveCapture();
-      if (generation !== activeGen || getPhase() !== 'requesting') return false;
+      if (
+        generation !== activeGen ||
+        captureGeneration !== requestedCaptureGen ||
+        getPhase() !== 'requesting'
+      )
+        return false;
       return beginCapture(activeGen, 'resume');
     },
     finish: async () => {
