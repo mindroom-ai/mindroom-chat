@@ -30,6 +30,7 @@ export type ModalLayerProps = ModalLayerName & {
   onClose: () => void;
   /** While a request runs, Escape and outside clicks leave the dialog open. */
   busy?: boolean;
+  /** The named dialog keeps focus when no controls are tabbable, unless overridden here. */
   focus?: ModalLayerFocus;
   role?: 'dialog' | 'alertdialog';
   'aria-describedby'?: string;
@@ -59,6 +60,7 @@ export function ModalLayer({
   'aria-describedby': describedBy,
   children,
 }: ModalLayerProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   // focus-trap reads its options once, when the layer opens; the handlers read the latest props.
   const latest = useRef({ onClose, busy });
   latest.current = { onClose, busy };
@@ -84,6 +86,7 @@ export function ModalLayer({
         <FocusTrap
           focusTrapOptions={{
             ...focus,
+            fallbackFocus: focus?.fallbackFocus ?? (() => dialogRef.current ?? document.body),
             escapeDeactivates: (event) =>
               !menusRef.current?.hasChildNodes() && stopPropagation(event) && dismiss(),
             clickOutsideDeactivates: () =>
@@ -91,7 +94,9 @@ export function ModalLayer({
           }}
         >
           <div
+            ref={dialogRef}
             role={role}
+            tabIndex={-1}
             aria-modal="true"
             aria-label={label}
             aria-labelledby={labelledBy}

@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from 'react';
+import type { ReactNode } from 'react';
 import { Box, Text } from 'folds';
 import { Dialog } from './glass/GlassPrimitives';
 import { ModalLayer, type ModalLayerFocus } from './ModalLayer';
@@ -21,21 +21,9 @@ type ActionDialogProps = {
  * its own.
  */
 export function ActionDialog({ label, onClose, busy, initialFocus, children }: ActionDialogProps) {
-  const dialogRef = useRef<HTMLDivElement>(null);
   return (
-    <ModalLayer
-      aria-label={label}
-      onClose={onClose}
-      busy={busy}
-      focus={{
-        initialFocus,
-        // With every control disabled the dialog itself keeps focus.
-        fallbackFocus: () => dialogRef.current ?? document.body,
-      }}
-    >
+    <ModalLayer aria-label={label} onClose={onClose} busy={busy} focus={{ initialFocus }}>
       <Dialog
-        ref={dialogRef}
-        tabIndex={-1}
         style={{
           display: 'flex',
           flexDirection: 'column',

@@ -88,7 +88,6 @@ export function FormSheet({
   const screenSize = useScreenSizeContext();
   // Choose the shell on open so resizing cannot remount fields and lose unsaved edits.
   const [phone] = useState(screenSize === ScreenSize.Mobile);
-  const ref = useRef<HTMLDivElement>(null);
   const heading = headerContent ?? (
     <Text as="h2" size="H4">
       {title}
@@ -127,19 +126,8 @@ export function FormSheet({
       </SideSheet>
     );
   return (
-    <ModalLayer
-      aria-label={title}
-      busy={busy}
-      onClose={onClose}
-      focus={{ fallbackFocus: () => ref.current ?? document.body }}
-    >
-      <Dialog
-        ref={ref}
-        tabIndex={-1}
-        className={classNames(css.Sheet, glassDenseOverBackdrop)}
-      >
-        {content}
-      </Dialog>
+    <ModalLayer aria-label={title} busy={busy} onClose={onClose}>
+      <Dialog className={classNames(css.Sheet, glassDenseOverBackdrop)}>{content}</Dialog>
     </ModalLayer>
   );
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DialogOpenerContext, ModalLayer } from './ModalLayer';
 
@@ -58,6 +58,26 @@ describe('ModalLayer in a pop-out that opened it', () => {
     expect(hide).toHaveBeenCalledTimes(2);
     expect(show).toHaveBeenCalledTimes(2);
   });
+});
+
+it.each([
+  { target: 'the named dialog', focus: undefined },
+  { target: 'the supplied fallback', focus: { fallbackFocus: '#save-status' } },
+])('focuses $target when no controls are tabbable', async ({ focus }) => {
+  render(
+    <ModalLayer aria-label="Details" onClose={vi.fn()} busy focus={focus}>
+      <div id="save-status" tabIndex={-1}>
+        Saving
+      </div>
+      <button type="button" disabled>
+        Done
+      </button>
+    </ModalLayer>
+  );
+  const fallback = focus
+    ? screen.getByText('Saving')
+    : screen.getByRole('dialog', { name: 'Details' });
+  await waitFor(() => expect(document.activeElement).toBe(fallback));
 });
 
 function NestedMenu() {

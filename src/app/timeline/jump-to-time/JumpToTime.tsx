@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EventType, type Room } from 'matrix-js-sdk';
 import { Box, Button, Spinner, Text, color, config, toRem } from 'folds';
@@ -126,7 +126,6 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
   const [preset, setPreset] = useState<Preset | undefined>('today');
   const [lookup, setLookup] = useState<Lookup>({ kind: 'idle' });
   const looking = lookup.kind === 'looking';
-  const dialogRef = useRef<HTMLDivElement>(null);
 
   const createdAt = room.currentState.getStateEvents(EventType.RoomCreate, '')?.getTs();
   const thisYear = new Date().getFullYear();
@@ -248,11 +247,9 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
       aria-labelledby={HEADING_ID}
       onClose={requestClose}
       busy={looking}
-      focus={{ initialFocus: false, fallbackFocus: () => dialogRef.current ?? document.body }}
+      focus={{ initialFocus: false }}
     >
       <Dialog
-        ref={dialogRef}
-        tabIndex={-1}
         style={{ inlineSize: dialogWidth, maxBlockSize: 'calc(100dvb - 2rem)', overflowY: 'auto' }}
       >
         <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
