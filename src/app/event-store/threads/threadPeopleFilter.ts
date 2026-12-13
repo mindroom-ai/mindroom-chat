@@ -40,6 +40,7 @@ export const currentUserTookPart = (
     // Direct replies include non-visible contributions such as tool approval responses.
     return getThreadReplyEventsForRoot(thread.events, thread.id).some(
       (event) =>
+        (!selected?.eligible || selected.eligible(event)) &&
         !event.isRedacted?.() &&
         !event.isRedaction?.() &&
         getThreadParticipantSenderId(event) === userId

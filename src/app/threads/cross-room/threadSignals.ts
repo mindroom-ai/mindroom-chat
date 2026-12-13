@@ -285,12 +285,9 @@ const toReply = (roomId: string, { event, content, edit }: Shown): ThreadReply =
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
   const thread = room.getThread(rootId);
-  const through = local?.threadBundle?.through;
-  let loaded = thread?.events ?? [];
-  if (through !== undefined)
-    loaded = loaded.filter(
-      (event) => event.status !== null || event.getTs() <= through || !isFirstOrder(event)
-    );
+  const selected = local?.threadBundle;
+  const events = thread?.events ?? [];
+  const loaded = selected?.eligible ? events.filter(selected.eligible) : events;
   const all = [...loaded];
   const permitted = (event?: MatrixEvent) =>
     !event || event.isEncrypted() || !room.hasEncryptionStateEvent() ? event : undefined;
@@ -303,7 +300,6 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     (liveRoot && isUnreadableYet(liveRoot) && !isKnownRedactedEventId(room, rootId)
       ? liveRoot.getSender()
       : undefined);
-  const selected = local?.threadBundle;
   const bundled = getBundledThreadPreviews(room, root, selected).reply;
   let detached: MatrixEvent | undefined;
   const summary = selected ? selected.sdkReply : thread?.replyToEvent;

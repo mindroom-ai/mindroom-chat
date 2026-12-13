@@ -1462,20 +1462,51 @@ it.each(['new', 'restored'] as const)(
   }
 );
 
+it('advances a listed reply from newer downloaded history on a bare Compact reopen', async () => {
+  const warm = setup();
+  await saveRoomEventsToCache(SESSION, ORCHARD, [root().event]);
+  const live = listRoot(warm.roomById.get(ORCHARD)!, root(), reply('$old', 200, 'Use compost'));
+  const view = render(warm.page(false, [live]));
+  await waitFor(async () =>
+    expect(await savedRow()).toMatchObject({ confirmedCount: { eventId: '$old' }, replyCount: 1 })
+  );
+  view.unmount();
+
+  const newer = reply('$new', 300, 'Grow mint');
+  await saveThreadEventsToCache(SESSION, ORCHARD, '$root', [newer.event]);
+  const compact = coldVisit().compact();
+  const record = () => compact.result.current.compactSignals?.entries.get('$root')?.threadRecord;
+  await waitFor(() => expect(record()?.cache.newestTs).toBe(300));
+  expect.soft(record()).toMatchObject({
+    presentation: { latestReplyPreviewText: 'Grow mint', messageCount: 2 },
+    status: { lastActivityTs: 300 },
+  });
+  compact.unmount();
+  expect.soft(await savedRow()).toMatchObject({ replyId: '$new', replyCount: 2, activity: 300 });
+});
+
 it.each([
   ['before', 'edit'],
   ['after', 'finish'],
   ['after', 'stale reply'],
   ['after', 'unbundled stale reply'],
+  ['after', 'unbundled stale reply then title'],
+  ['before', 'unbundled own stale reply'],
 ] as const)(
   'uses the surviving preview when listed %s first capture (downloaded %s)',
   async (when, downloaded) => {
     const warm = setup();
     const room = warm.roomById.get(ORCHARD)!;
     const now = Date.now();
-    const event = new MatrixEvent({ ...root().event, sender: ME, origin_server_ts: now - 3000 });
+    const bare = downloaded.startsWith('unbundled');
+    const event = new MatrixEvent({
+      ...root().event,
+      ...(!bare && { sender: ME }),
+      origin_server_ts: now - 3000,
+    });
     const removed = new MatrixEvent({
       ...reply('$removed', now - 1000, 'Which tray?', {
+        ...(bare && { 'm.mentions': { user_ids: [ME] } }),
         'io.mindroom.interactive': {
           creator_agent: 'code',
           question_text: 'Which tray?',
@@ -1483,7 +1514,7 @@ it.each([
           source_event_id: '$root',
         },
       }).event,
-      sender: '@mindroom_code:example.org',
+      sender: downloaded === 'unbundled own stale reply' ? ME : '@mindroom_code:example.org',
     });
     const survivor = reply('$survivor', now - 2000, 'Use the clay pot');
     const bundle = (count: number, latest: MatrixEvent) => ({
@@ -1492,20 +1523,28 @@ it.each([
       },
     });
     event.setUnsigned(bundle(4, removed));
-    const bare = downloaded === 'unbundled stale reply';
+    // The viewer read the root, not $survivor. Only $removed mentioned them.
+    if (bare)
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: ORCHARD,
+          content: { $root: { 'm.read': { [ME]: { ts: event.getTs() } } } },
+        })
+      );
     await saveRoomEventsToCache(
       SESSION,
       ORCHARD,
       bare ? [{ ...event.event, unsigned: {} }] : [event.event, removed.event]
     );
-    const stale = downloaded.endsWith('stale reply');
+    const stale = bare || downloaded === 'stale reply';
     const finish = downloaded === 'finish';
     const edit = reply('$edit', now - 500, '* Try terracotta', {
       ...(finish && { 'io.mindroom.stream_status': 'completed' }),
       'm.relates_to': { rel_type: 'm.replace', event_id: '$survivor' },
       'm.new_content': { msgtype: 'm.text', body: 'Try terracotta' },
     });
-    const tail = stale ? [removed.event] : [survivor.event, edit.event];
+    const tail = stale ? [removed.event] : [survivor.event, removed.event, edit.event];
     await saveThreadEventsToCache(SESSION, ORCHARD, '$root', tail);
     await room.addLiveEvents([event], { addToState: false, fromCache: true });
     const live = liveEntry(room);
@@ -1519,13 +1558,14 @@ it.each([
     } else await screen.findByText('empty');
     // The server is the only witness: the removed reply and its redaction never entered sync.
     const refreshed = { ...event.event, unsigned: bundle(1, survivor) };
-    const mapped = warm.mx.getEventMapper()(refreshed);
+    const mapped = when === 'before' && bare ? event : warm.mx.getEventMapper()(refreshed);
     room.processListedThreadRoots([mapped], true, [refreshed]);
     view.rerender(warm.page(false, [when === 'after' ? liveEntry(room) : live]));
     const assertCard = (card: HTMLElement) =>
       expect.soft(card.dataset).toMatchObject({
         badge: '1',
         preview: 'Use the clay pot',
+        ...(bare && { unread: 'true' }),
       });
     assertCard(screen.getByText('Plant the lavender'));
     expect.soft(warm.entry(ORCHARD)?.lastActivityTs).toBe(survivor.getTs());
@@ -1541,6 +1581,23 @@ it.each([
       .soft(await savedRow())
       .toMatchObject({ replyId: '$survivor', activity: survivor.getTs() });
     view.unmount();
+    if (bare) {
+      const stop = keepUnthreadedReceiptEvents(warm.mx);
+      warm.mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: ORCHARD,
+          content: { $survivor: { 'm.read': { [ME]: { thread_id: '$root', ts: now } } } },
+        })
+      );
+      const read = checkpointModel.createCheckpointRoomReader(room, ME);
+      const row = read(await savedRow(), liveEntry(room));
+      expect.soft(row.entry?.isUnread).toBe(false);
+      const signals = getThreadSignalsReader(warm.mx).read(room, row.entry!, ME, now, row.local);
+      expect.soft(signals.newCount).toBe(0);
+      stop();
+    }
     const cold = setup(false, '', false, true);
     const reopened = render(cold.page(false));
     assertCard(await screen.findByText('Plant the lavender'));
@@ -1569,12 +1626,14 @@ it.each([
     const saved = await savedRow();
     expect.soft(saved).toMatchObject({
       confirmedCount: { eventId: '$survivor', ts: survivor.getTs() },
+      displacedReplyId: '$removed',
       replyId: '$survivor',
       replyTs: (finish ? edit : survivor).getTs(),
       activity,
       presentation: { preview },
     });
     expect.soft(saved?.unreadReply?.eventId).not.toBe('$removed');
+    if (bare) expect.soft(saved?.unreadReply?.eventId).toBe('$survivor');
     for (const scope of ['space', 'all'] as const) {
       const next = coldVisit().multi(scope);
       // eslint-disable-next-line no-await-in-loop
@@ -1585,16 +1644,39 @@ it.each([
     }
     if (stale) {
       const resumed = visit.compact();
-      await waitFor(() => expect(resumed.result.current.totalThreadCount).toBe(1));
-      await act(() =>
-        visit.room.addLiveEvents([reply('$new', now, 'Grow mint')], { addToState: false })
-      );
-      await waitFor(() =>
-        expect(resumed.result.current.threadRecordMap.get('$root')?.presentation).toMatchObject({
-          messageCount: 2,
-          latestReplyPreviewText: 'Grow mint',
-        })
-      );
+      const current = () => resumed.result.current.compactSignals?.entries.get('$root');
+      await waitFor(() => expect(current()?.threadRecord.presentation.messageCount).toBe(1));
+      if (bare) expect.soft(current()?.isForUser).toBe(false);
+      const title = downloaded.endsWith('title');
+      const next = title
+        ? reply('$new', now, 'Planters', {
+            msgtype: 'm.notice',
+            'io.mindroom.thread_summary': true,
+          })
+        : reply('$new', now, 'Grow mint');
+      await act(() => visit.room.addLiveEvents([next], { addToState: false }));
+      const updated = title ? preview : 'Grow mint';
+      await waitFor(() => expect(current()?.threadRecord.presentation.messageCount).toBe(2));
+      expect.soft(current()?.threadRecord.presentation.latestReplyPreviewText).toBe(updated);
+      if (bare) {
+        expect.soft(viewerMatches(visit.room, current()!)[0]).toBe(false);
+        expect
+          .soft(current()?.threadRecord.presentation.replyParticipantIds)
+          .not.toContain(removed.getSender());
+        resumed.unmount();
+        const row = await savedRow();
+        expect.soft(row).toMatchObject({
+          replyCount: 2,
+          displacedReplyId: '$removed',
+          presentation: { preview: updated },
+        });
+        expect.soft(row?.presentation?.replyParticipation).toBeUndefined();
+        const target = coldVisit();
+        const all = target.multi('all');
+        await waitFor(() => expect(all.result.current.displayKeys).toHaveLength(1));
+        const card = all.result.current.result.entryByKey.get(live.key)!;
+        expect.soft(viewerMatches(target.room, card)[0]).toBe(false);
+      }
     }
   }
 );

@@ -28,7 +28,6 @@ export type ThreadSource = {
   eventId: string;
   edit?: ReplacementRevision;
   ts?: number;
-  originalTs?: number;
   encrypted?: boolean;
   /** Failed decryption is a display hint, not a readable revision. */
   unreadable?: true;
@@ -150,7 +149,6 @@ export const resolveThreadRevision = (
       source: {
         eventId: id,
         edit,
-        originalTs: event.getTs?.(),
         senderId: event.getSender?.(),
         mentionsViewer: content && mentionsViewer(content, room.myUserId),
         encrypted: !!event.isEncrypted?.() || edits.some((edit) => edit.isEncrypted()),

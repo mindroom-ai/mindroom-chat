@@ -27,6 +27,7 @@ import type {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
+import type { RoomSignalProjection } from '../cross-room/useWaitingSignals';
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
@@ -43,6 +44,7 @@ type UseThreadOverviewCacheHydrationOptions = {
   mx: MatrixClient;
   showCompactRoomView: boolean;
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
+  projected?: RoomSignalProjection;
   cachedMetadata: ThreadOverviewCachedMetadataController;
   onStoreThreadSummary: ThreadSummaryWriter;
 };
@@ -99,10 +101,18 @@ export const buildCachedOverviewCoverage = (page: CachedThreadEventPage) =>
 /** The page is an observation even when the card happens to show a newer live copy. */
 const overviewUpdate = (
   { room, rootId, events, rootEvent }: FetchedRelationOverviewUpdateOptions,
-  activity: number | undefined,
+  activityEvents: MatrixEvent[],
   coverage: ThreadCacheCoverage,
+  projected?: RoomSignalProjection,
   removals: string[] = []
 ): CachedOverviewUpdate => {
+  // Select on the bounded page, before a displaced reply can hide a surviving edit.
+  // Coverage and SDK hydration still describe the entire download.
+  const eligible = projected?.entries.get(rootId)?.threadBundle?.eligible;
+  if (eligible) {
+    events = events.filter(eligible);
+    activityEvents = activityEvents.filter(eligible);
+  }
   const rootCopy = rootEvent ?? events.find((event) => event.getId() === rootId);
   // Fetched relations can arrive as separate events. Read them without installing an edit
   // on the supplied SDK object. Cached relations also need the ordinary redaction pass.
@@ -128,7 +138,7 @@ const overviewUpdate = (
     root,
     reply,
     messageCount,
-    activity,
+    activity: getCompactThreadActivityTs(rootId, activityEvents, room),
     coverage,
     summaryCandidates: summaryInfo
       ? retainedThreadSummaries(removed, ...getThreadSummaryInfosFromEventSources(events))
@@ -155,15 +165,17 @@ const publishSummaries = (
   });
 
 export const resolveFetchedRelationOverviewUpdate = (
-  options: FetchedRelationOverviewUpdateOptions
+  options: FetchedRelationOverviewUpdateOptions,
+  projected?: RoomSignalProjection
 ) =>
   overviewUpdate(
     options,
-    getCompactThreadActivityTs(options.rootId, options.events, options.room),
+    options.events,
     coverage(
       options.events.map((event) => event.getTs()),
       options
-    )
+    ),
+    projected
   );
 
 const hasCachedOverviewCoverage = (cachedPage: CachedThreadEventPage): boolean =>
@@ -175,12 +187,10 @@ const hasCachedOverviewCoverage = (cachedPage: CachedThreadEventPage): boolean =
   cachedPage.relationSnapshotComplete !== undefined ||
   cachedPage.tailLoaded !== undefined;
 
-export const resolveCachedOverviewUpdate = ({
-  rootId,
-  room,
-  mapper,
-  cachedPage,
-}: ResolveCachedOverviewUpdateOptions): CachedOverviewUpdate | null => {
+export const resolveCachedOverviewUpdate = (
+  { rootId, room, mapper, cachedPage }: ResolveCachedOverviewUpdateOptions,
+  projected?: RoomSignalProjection
+): CachedOverviewUpdate | null => {
   if (!hasCachedOverviewCoverage(cachedPage)) return null;
   const read = readOnlyEventMapper(room, mapper);
   const events = cachedPage.events.map((raw) => read(raw as IEvent));
@@ -200,8 +210,9 @@ export const resolveCachedOverviewUpdate = ({
   hydrateCachedEvents({ room, events: accepted });
   return overviewUpdate(
     { room, rootId, events, rootEvent },
-    getCompactThreadActivityTs(rootId, all, room),
+    all,
     buildCachedOverviewCoverage(cachedPage),
+    projected,
     removals
   );
 };
@@ -249,6 +260,7 @@ export const useThreadOverviewCacheHydration = ({
   mx,
   showCompactRoomView,
   threadRecordMap,
+  projected,
   cachedMetadata,
   onStoreThreadSummary,
 }: UseThreadOverviewCacheHydrationOptions): void => {
@@ -387,7 +399,10 @@ export const useThreadOverviewCacheHydration = ({
           const cachedPage = pages[index];
           if (!cachedPage) return;
           try {
-            const update = resolveCachedOverviewUpdate({ rootId, room, mapper, cachedPage });
+            const update = resolveCachedOverviewUpdate(
+              { rootId, room, mapper, cachedPage },
+              projected
+            );
             if (update) nextUpdates.push(update);
           } catch {
             // A single unreadable cached page must not block the others.
@@ -457,6 +472,7 @@ export const useThreadOverviewCacheHydration = ({
     showCompactRoomView,
     threadId,
     threadRecordMap,
+    projected,
     lease,
     isCurrent,
   ]);
@@ -465,19 +481,20 @@ export const useThreadOverviewCacheHydration = ({
 export const useThreadOverviewRelationUpdates = ({
   sessionId,
   threadId,
+  projected,
   cachedMetadata: { applyUpdates, rows, isCurrent },
   onStoreThreadSummary,
 }: Pick<
   UseThreadOverviewCacheHydrationOptions,
-  'sessionId' | 'threadId' | 'cachedMetadata' | 'onStoreThreadSummary'
+  'sessionId' | 'threadId' | 'cachedMetadata' | 'onStoreThreadSummary' | 'projected'
 >) =>
   useCallback(
     (options: FetchedRelationOverviewUpdateOptions) => {
       if (threadId || !isCurrent()) return;
 
-      const update = resolveFetchedRelationOverviewUpdate(options);
+      const update = resolveFetchedRelationOverviewUpdate(options, projected);
       applyUpdates([update]);
       publishSummaries(sessionId, options.room.roomId, onStoreThreadSummary, rows, [update]);
     },
-    [applyUpdates, isCurrent, onStoreThreadSummary, rows, sessionId, threadId]
+    [applyUpdates, isCurrent, onStoreThreadSummary, projected, rows, sessionId, threadId]
   );

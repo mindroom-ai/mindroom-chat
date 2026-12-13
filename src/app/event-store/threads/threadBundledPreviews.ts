@@ -30,10 +30,10 @@ export const getRootThreadBundle = (root?: MatrixEvent) => {
   return object(relations) ? relations['m.thread'] : undefined;
 };
 
-/** Detached summaries must not outlive a lower, confirmed reply boundary. */
+/** Use the same eligible replies for detached summaries and the loaded timeline. */
 export type ThreadBundleEvidence = {
   bundle: unknown;
-  through?: number;
+  eligible?: (event: MatrixEvent) => boolean;
   sdkReply?: MatrixEvent;
 };
 
@@ -132,7 +132,7 @@ export const getBundledThreadPreviews = (
         event,
       });
     }
-    return event;
+    return event && evidence?.eligible && !evidence.eligible(event) ? undefined : event;
   };
   const latest = bundle.latest_event;
   const editTs = object(latest) ? getSameSenderBundledEdit(latest)?.origin_server_ts : undefined;

@@ -36,7 +36,7 @@ const confirmedReplies = (thread: Thread) =>
   );
 
 /** How many replies the thread holds that came after the summary's latest reply. */
-const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): number => {
+export const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): number => {
   const latestIndex = sent.findIndex((event) => event.getId() === summary.latest_event.event_id);
   if (latestIndex !== -1) return sent.length - latestIndex - 1;
   // The latest reply is not held (a sync gap moved it out of the live timeline): go by time.
@@ -78,15 +78,13 @@ const repliesAfter = (sent: MatrixEvent[], { count, through }: ConfirmedReplies)
 export const reconcileThreadReplyCount = (
   thread: Thread | null | undefined,
   retained?: ConfirmedReplies,
-  previous?: ThreadReplyObservation
+  previous?: ThreadReplyObservation,
+  eligible?: (event: MatrixEvent) => boolean
 ) => {
   const server = thread?.serverThreadSummary;
   if (!server && !retained) return undefined;
-  const sent = thread ? confirmedReplies(thread) : [];
-  // restoreCachedRoomThreads can seed an empty timeline with one unbound preview.
-  // Unlike a reply the SDK added to the thread, it cannot extend a confirmed count.
-  const first = sent[0];
-  if (first && !first.getThread() && thread?.events[0] === first) sent.shift();
+  const held = thread ? confirmedReplies(thread) : [];
+  const sent = eligible ? held.filter(eligible) : held;
   const latest = server?.latest_event;
   const serverPoint =
     thread && latest?.event_id && Number.isFinite(latest.origin_server_ts)

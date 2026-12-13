@@ -379,11 +379,12 @@ export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent
 export const getThreadReplyParticipantIds = (
   room: Room,
   mEvent: MatrixEvent | undefined,
-  fallbackParticipantIds?: string[]
+  fallbackParticipantIds?: string[],
+  replies?: MatrixEvent[]
 ): string[] => {
   const eventId = mEvent?.getId();
   if (eventId) {
-    const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
+    const loadedThreadEvents = replies ?? getLoadedThreadEvents(room.getThread(eventId));
     if (loadedThreadEvents && loadedThreadEvents.length > 0) {
       const participants =
         buildVisibleThreadParticipantMap(loadedThreadEvents, THREAD_PARTICIPANT_LIMIT, room).get(
@@ -572,7 +573,8 @@ export const buildThreadRecord = ({
   const replyParticipantIds = getThreadReplyParticipantIds(
     room,
     resolvedThreadRootEvent,
-    fallbackParticipantIds
+    fallbackParticipantIds,
+    evidence?.visibleReplies
   );
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;

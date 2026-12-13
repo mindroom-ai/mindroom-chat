@@ -983,11 +983,13 @@ export const useThreadIndex = ({
     mx,
     showCompactRoomView: data.showCompactRoomView,
     threadRecordMap: data.threadRecordMap,
+    projected: projected.signals,
     cachedMetadata,
     onStoreThreadSummary,
   });
 
   const applyThreadOverviewRelationEvents = useThreadOverviewRelationUpdates({
+    projected: projected.signals,
     sessionId,
     threadId,
     cachedMetadata,

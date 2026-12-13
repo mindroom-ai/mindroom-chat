@@ -17,10 +17,7 @@ import {
   isThreadSummaryEvent,
   pickLatestThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import {
-  getThreadSummaryReply,
-  getThreadSummaryReplyThrough,
-} from '../../matrix/client/unopenedThreadEdits';
+import { getEligibleThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import {
   mergeThreadSources,
   resolveThreadRevision,
@@ -45,6 +42,7 @@ import {
   type ThreadBundleEvidence,
 } from '../../event-store/threads/threadBundledPreviews';
 import {
+  countRepliesAfterSummary,
   latestThreadReplyPoint,
   reconcileThreadReplyCount,
   threadReplyPoint,
@@ -78,7 +76,7 @@ import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/th
 
 const replyEvidence = (
   thread: Thread | null | undefined,
-  visible: MatrixEvent[],
+  loaded: MatrixEvent[],
   record?: ThreadRecord,
   fact?: AllThreadsFact,
   previous?: ThreadReplyObservation,
@@ -89,18 +87,44 @@ const replyEvidence = (
     (thread?.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward) ===
       null &&
       hasLoadedEveryThreadReply(thread));
+  // A listing can move the latest reply back before we even capture the old SDK
+  // summary. Remember that identity, not a timestamp that would block new history.
+  const wire = thread?.serverThreadSummary;
+  let displacedReplyId = fact?.displacedReplyId;
+  if (wire && wire !== previous?.summary) {
+    const latest = wire.latest_event;
+    // A listing racing a live suffix is not itself evidence of a decrease.
+    const suffix = latest ? countRepliesAfterSummary(loaded, wire) : 0;
+    const prior = fact?.replyId ?? thread?.replyToEvent?.getId();
+    const ts = fact?.replyTs ?? thread?.replyToEvent?.getTs();
+    if (latest?.event_id === displacedReplyId) displacedReplyId = undefined;
+    if (
+      prior &&
+      prior !== latest?.event_id &&
+      wire.count + suffix < (fact?.replyCount ?? thread?.length ?? 0) &&
+      (wire.count === 0 || (latest?.event_id && (ts ?? 0) > latest.origin_server_ts))
+    )
+      displacedReplyId = prior;
+  }
+  const eligible = displacedReplyId
+    ? (event: MatrixEvent) =>
+        event.getId() !== displacedReplyId && event.getRelation()?.event_id !== displacedReplyId
+    : undefined;
+  const visible = eligible ? loaded.filter(eligible) : loaded;
   const point = fact?.confirmedCount;
   const retained =
     point && fact?.replyCount !== undefined
       ? { count: fact.replyCount, through: point === true ? undefined : point }
       : undefined;
-  const summary = complete ? undefined : reconcileThreadReplyCount(thread, retained, previous);
+  const summary = complete
+    ? undefined
+    : reconcileThreadReplyCount(thread, retained, previous, eligible);
   const confirmed = complete ? visible.filter((event) => event.status === null) : undefined;
   const exactCount = confirmed?.length ?? summary?.count;
   const through = confirmed ? latestThreadReplyPoint(confirmed) : summary?.through;
   const serverReply = summary?.serverReply;
-  const fallbackReply =
-    serverReply ?? threadReplyPoint(getThreadSummaryReplyThrough(thread, through?.ts));
+  const sdkReply = exactCount === 0 ? undefined : getEligibleThreadSummaryReply(thread, eligible);
+  const fallbackReply = serverReply ?? threadReplyPoint(sdkReply);
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
     serverReply?.eventId || record?.presentation.replySource?.eventId || fallbackReply?.eventId;
@@ -112,6 +136,10 @@ const replyEvidence = (
     (!decreased && typeof point === 'object' && point.viewerParticipated);
   return {
     exactCount,
+    displacedReplyId,
+    eligible,
+    visible,
+    sdkReply,
     through: through && {
       ...through,
       viewerParticipated: partial && participated ? (true as const) : undefined,
@@ -137,18 +165,17 @@ type CheckpointProjection = {
 const threadBundleForCheckpoint = (
   root: MatrixEvent | undefined,
   thread: Thread | null | undefined,
-  { exactCount, through }: ReplyEvidence
+  { exactCount, through, eligible, sdkReply, displacedReplyId }: ReplyEvidence
 ): ThreadBundleEvidence | undefined => {
   if (exactCount === undefined) return undefined;
   const wire = thread?.serverThreadSummary;
   const latest = root && getSummaryLatestEvent(root.event);
   // Wire is a fresh observation, not an unsigned blob merged from saved-sync and cache copies.
   // On cold reopen the confirmed checkpoint supplies the same veto without an SDK thread.
-  const ts = through?.ts ?? (exactCount === 0 ? 0 : undefined);
   const cached =
-    ts === undefined || (latest?.origin_server_ts ?? 0) <= ts
-      ? getRootThreadBundle(root)
-      : undefined;
+    displacedReplyId && latest?.event_id === displacedReplyId
+      ? undefined
+      : getRootThreadBundle(root);
   // Only confirmed evidence can authorize participation, not a partially merged root bundle.
   const bundle = wire ?? cached;
   return {
@@ -156,8 +183,8 @@ const threadBundleForCheckpoint = (
       ...(exactCount !== 0 && isRecord(bundle) && bundle),
       current_user_participated: through?.viewerParticipated,
     },
-    through: ts,
-    sdkReply: exactCount === 0 ? undefined : getThreadSummaryReplyThrough(thread, ts),
+    eligible,
+    sdkReply,
   };
 };
 
@@ -258,13 +285,8 @@ export const createCheckpointRoomReader = (
       previous,
       omissionProvesZero
     );
-    const { complete, exactCount, decreased, superseded, through } = evidence;
-    // A downloaded tail can outlive a listing correction, even after reopen. Check the
-    // original reply, not the later edit or finish of the surviving message.
-    const tail = history?.reply;
-    const sentAt = tail?.originalTs ?? tail?.ts ?? 0;
-    const displaced = through && tail?.eventId !== through.eventId && sentAt > through.ts;
-    if (tail && (exactCount === 0 || displaced))
+    const { complete, exactCount, decreased, superseded, visible, displacedReplyId } = evidence;
+    if (history?.reply && (exactCount === 0 || history.reply.eventId === displacedReplyId))
       history = { ...history, reply: undefined, activity: undefined };
     const listed = getThreadListRoot(room, id);
     const sdkRoot = getThreadRootCandidate(room, id, thread);
@@ -312,12 +334,7 @@ export const createCheckpointRoomReader = (
     const current = record?.presentation;
     const cachedReply = !superseded ? permitted(restored?.reply) : undefined;
     const threadBundle = threadBundleForCheckpoint(root, thread, evidence);
-    const boundary = threadBundle?.through;
-    const visible =
-      boundary === undefined
-        ? loaded
-        : loaded.filter((event) => event.status !== null || event.getTs() <= boundary);
-    const summaryReply = threadBundle ? threadBundle.sdkReply : getThreadSummaryReply(thread);
+    const summaryReply = evidence.sdkReply;
     const savedReply =
       !superseded && fact?.replyId
         ? {
@@ -354,7 +371,7 @@ export const createCheckpointRoomReader = (
       (event) =>
         permitted(event) &&
         exactCount !== 0 &&
-        (boundary === undefined || event.getTs() <= boundary) &&
+        (!evidence.eligible || evidence.eligible(event)) &&
         (!superseded || event.getId() !== fact?.replyId) &&
         (!complete || !!thread?.findEventById(event.getId()!))
     );
@@ -385,14 +402,16 @@ export const createCheckpointRoomReader = (
         (rootTs ?? Infinity) > mainReadTs &&
         !isSeenThreadRoot(userId, room.roomId, id);
 
-    // An approval can be newer than the text preview. Select its source once for display and save.
+    // Rank eligible originals first. Even a read SDK tail can hide an unread wire reply.
+    const wireReply = thread?.serverThreadSummary && bundle;
+    const candidates = displacedReplyId ? [...visible, summaryReply, wireReply] : undefined;
     const latest =
-      (record?.status.isUnread || detached) && thread && exactCount !== 0
-        ? getUnreadThreadReply(thread, userId, receipts, detached)
+      (record?.status.isUnread || detached || candidates) && thread && exactCount !== 0
+        ? getUnreadThreadReply(thread, userId, receipts, detached ?? wireReply, candidates)
         : undefined;
     const eventId = latest?.getId();
     let unreadReply =
-      latest && eventId && !gone(eventId) && (boundary === undefined || latest.getTs() <= boundary)
+      latest && eventId && !gone(eventId)
         ? {
             eventId,
             ts: getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread ?? undefined)),
@@ -555,6 +574,7 @@ export const createCheckpointRoomReader = (
       titleId: keepTitle ? fact?.titleId : title?.eventId,
       titleTs: keepTitle ? fact?.titleTs : title?.eventTs,
       titleEditId: keepTitle ? fact?.titleEditId : title?.replacingEventId,
+      displacedReplyId,
       replyId: reply?.eventId,
       replyTs: reply?.ts,
       replyEdit: reply?.edit,

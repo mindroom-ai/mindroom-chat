@@ -18,6 +18,8 @@ type AllThreadsPointer = {
   activity: number;
   replyId?: string;
   replyTs?: number;
+  /** Previous latest reply disproved by a listing, not a history redaction. */
+  displacedReplyId?: string;
   /** A confirmed reply with the session viewer as its wire sender. */
   ownReplyId?: string;
   titleId?: string;
@@ -110,6 +112,7 @@ export const normalizeFact = (
   )
     return undefined;
   const { id, indexed, activity, presentation: p, replyCount, senderId, rootTs, unread } = raw;
+  const { displacedReplyId } = raw;
   const waitingIds = eventIds(raw.waitingIds, 2);
   const rootEdit = datedEvent(raw.rootEdit);
   const replyEdit = datedEvent(raw.replyEdit);
@@ -135,6 +138,7 @@ export const normalizeFact = (
       replyId: raw.replyId,
       replyTs: isNonnegative(raw.replyTs) ? raw.replyTs : undefined,
     }),
+    ...(isEventId(displacedReplyId) && displacedReplyId !== id && { displacedReplyId }),
     ...(isEventId(raw.ownReplyId) && raw.ownReplyId !== id && { ownReplyId: raw.ownReplyId }),
     ...(isEventId(raw.titleId) && {
       titleId: raw.titleId,
@@ -231,6 +235,7 @@ export const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined 
 export const factEventIds = ({
   id,
   replyId,
+  displacedReplyId,
   unreadReply,
   ownReplyId,
   titleId,
@@ -244,6 +249,7 @@ export const factEventIds = ({
   [
     id,
     replyId,
+    displacedReplyId,
     unreadReply?.eventId,
     ownReplyId,
     titleId,
@@ -276,6 +282,7 @@ export const scrubAllThreadsFact = (
   const titleChanged = titleGone || gone(fact.titleEditId) || gone(title?.replacingEventId);
   if (rootChanged) delete next.rootEdit;
   if (replyGone) delete next.replyId;
+  if (gone(fact.displacedReplyId)) delete next.displacedReplyId;
   if (replyChanged) {
     delete next.replyTs;
     delete next.replyEdit;

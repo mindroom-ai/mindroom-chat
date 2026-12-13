@@ -264,6 +264,7 @@ it('uses the listed root edit even when the SDK keeps a more recent reply', asyn
     cached.setUnsigned({ 'm.relations': { 'm.thread': bundle } });
     restoreCachedRoomThreads(room, [{ rootEvent: cached }]);
     await room.addLiveEvents([reply('$new', 400, 'Clay pot')], { addToState: false });
+    const before = createCheckpointRoomReader(room, userId)(undefined, liveEntry(room)).next!;
     const edit = reply('$edit', 300, '* Rosemary', {
       'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
       'm.new_content': {
@@ -284,6 +285,8 @@ it('uses the listed root edit even when the SDK keeps a more recent reply', asyn
     expect(row.entry).toMatchObject({ rootPreviewText: 'Rosemary', isInvolved: true });
     expect(row.next?.fact.rootEdit?.eventId).toBe('$edit');
     expect(row.next?.fact.replyId).toBe('$new');
+    const again = createCheckpointRoomReader(room, userId)(before.fact, liveEntry(room));
+    expect(again.next?.fact.replyId).toBe('$new');
     const signals = getThreadSignalsReader(mx).read(room, row.entry!, userId, NOW, row.local);
     expect.soft(signals.mentionedMe).toBe(true);
     render(card(row.entry!, {}, row.local));
