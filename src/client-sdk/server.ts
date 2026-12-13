@@ -5,16 +5,23 @@
 // scripts/client-plugins.mjs.
 import { useEffect, useMemo, useRef } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { isDeploymentServer } from '../app/account/auth/unlistedServer';
 import {
   ComputerApiError,
   createComputerSession,
+  resolveComputerApiUrl,
   type ComputerSessionClient,
 } from '../app/computer/api';
 import { MindroomServerError, tokenError, untilAborted } from '../app/computer/clientSessions';
+import { isDirectOriginEligible } from '../app/computer/mindroomTransport';
 import { useRoomAgentServers } from '../app/computer/useAgentServers';
 import { useRoomComputer } from '../app/computer/useRoomComputer';
 import { useRoomMindroomServer } from '../app/computer/useRoomMindroomServer';
-import { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
+import { useOptionalClientConfig } from '../app/config/useClientConfig';
+import { trimTrailingSlash } from '../app/lib/common';
+import { getMxIdServer } from '../app/lib/matrixIds';
+import { isClientClosed } from '../app/matrix/client/closeClient';
+import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
 import { requestAudienceOpenIdToken } from '../app/matrix/openidAudience';
 import { httpForTransport, serverAt, serverForTransport } from './internal/serverAt';
@@ -23,7 +30,7 @@ export { ComputerApiError, MindroomServerError };
 export type { ComputerSessionClient };
 export type { ComputerStatus, ComputerStreamConnection } from '../app/computer/types';
 
-/** A MindRoom server: the room's, which `useMindroomServer` gives, or an agent's own. */
+/** A MindRoom server: the room's, the deployment's, or an agent's own. */
 export type MindroomServer = {
   /** The server's origin, such as `https://mindroom.example.org`. */
   origin: string;
@@ -118,6 +125,31 @@ export const useMindroomServerStatus = (
     http: !pending && transport ? httpForTransport(transport) : undefined,
     pending,
   };
+};
+
+/** The explicitly configured MindRoom server for account-level routes, without room discovery. */
+export const useMindroomDeploymentServer = (): {
+  server: MindroomServer | undefined;
+  pending: boolean;
+} => {
+  const mx = useOptionalMatrixClient();
+  const deployment = useOptionalClientConfig();
+  const apiUrl: unknown = deployment?.mindroom?.computers?.apiUrl;
+  const origin = typeof apiUrl === 'string' ? resolveComputerApiUrl(apiUrl) : undefined;
+  if (!mx || !deployment || !origin || !isDirectOriginEligible(origin) || isClientClosed(mx)) {
+    return { server: undefined, pending: false };
+  }
+
+  const homeserver = getMxIdServer(mx.getUserId());
+  if (!homeserver || !mx.getAccessToken()) return { server: undefined, pending: false };
+
+  // A deployment may list the Matrix server name (whose well-known can delegate) or the base URL.
+  const listed =
+    isDeploymentServer(deployment, homeserver) ||
+    deployment.homeserverList?.some(
+      (entry) => trimTrailingSlash(entry.trim()) === trimTrailingSlash(mx.getHomeserverUrl())
+    );
+  return { server: listed ? serverAt(mx, origin) : undefined, pending: false };
 };
 
 /** An agent of the room with a computer, as `useRoomComputers` gives it. */

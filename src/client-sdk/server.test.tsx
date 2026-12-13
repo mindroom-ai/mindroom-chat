@@ -16,12 +16,14 @@ import { MindroomTransport } from '../app/computer/mindroomTransport';
 import { disposeMindroomTransports } from '../app/computer/mindroomTransportLifecycle';
 import { ClientConfigProvider } from '../app/config/useClientConfig';
 import { DEFAULT_TIMEOUT_MS } from '../app/lib/mindroomHttp';
+import { markClientClosed } from '../app/matrix/client/closeClient';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { setup as setupMatrixHttp } from '../app/matrix/matrixHttpTransport.testHarness';
 import { httpForTransport, serverAt } from './internal/serverAt';
 import {
   ComputerApiError,
   MindroomServerError,
+  useMindroomDeploymentServer,
   useMindroomServer,
   useMindroomServerStatus,
   useRoomComputers,
@@ -203,6 +205,130 @@ it('serverAt uses the configured HTTP loopback origin directly from an HTTPS web
   expect(answers.bearers()).toEqual(['Bearer session-1']);
   expect(openId.requestToken).toHaveBeenCalledExactlyOnceWith(mx, origin, {
     requireBinding: false,
+  });
+});
+
+describe('useMindroomDeploymentServer', () => {
+  const account = (
+    userId: string,
+    baseUrl = 'https://matrix.example.org',
+    token: string | null = 'access'
+  ) =>
+    ({
+      getUserId: () => userId,
+      getAccessToken: () => token,
+      getHomeserverUrl: () => baseUrl,
+      getRoom: vi.fn(),
+    }) as unknown as MatrixClient;
+
+  const wrapper = (apiUrl: unknown, homeserverList = ['example.org']) =>
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <MatrixClientProvider value={mx}>
+          <ClientConfigProvider
+            value={{
+              homeserverList,
+              mindroom: {
+                computers: { apiUrl: apiUrl as string | undefined, trustedApiUrls: [PUBLISHED] },
+              },
+            }}
+          >
+            {children}
+          </ClientConfigProvider>
+        </MatrixClientProvider>
+      );
+    };
+
+  beforeEach(() => {
+    mx = account('@ann:example.org');
+  });
+
+  it('uses the explicit origin synchronously without looking up a room, and shares its direct session', async () => {
+    state.published = PUBLISHED;
+    bindingAnswer();
+    const answers = fakeFetch();
+    const { result } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(`${DEPLOYMENT}/`),
+    });
+    const expected = serverAt(mx, DEPLOYMENT);
+    expect(result.current).toEqual({ server: expected, pending: false });
+    expect(result.current.server).toBe(expected);
+    expect(mx.getRoom).not.toHaveBeenCalled();
+    expect(openId.requestToken).not.toHaveBeenCalled();
+    await expect(result.current.server?.request('/api/plugins/example/account')).resolves.toEqual(
+      {}
+    );
+    await expected.request('/api/plugins/example/account');
+    expect(answers.signInOrigins()).toEqual([DEPLOYMENT]);
+    expect(answers.bearers()).toEqual(['Bearer session-1', 'Bearer session-1']);
+  });
+
+  it.each([
+    undefined,
+    ' ',
+    42,
+    'https://deployment.example.org/path',
+    'https://name:secret@deployment.example.org',
+  ])('fails closed for an invalid or missing deployment origin (%s)', (origin) => {
+    state.published = PUBLISHED;
+    const { result } = renderHook(useMindroomDeploymentServer, { wrapper: wrapper(origin) });
+    expect(result.current).toEqual({ server: undefined, pending: false });
+    expect(openId.requestToken).not.toHaveBeenCalled();
+  });
+
+  it('accepts an exact listed base URL, not another URL on the same host', () => {
+    mx = account('@ann:delegated.example.org', 'https://matrix.example.org/matrix');
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(DEPLOYMENT, ['https://matrix.example.org/matrix/']),
+    });
+    expect(result.current.server?.origin).toBe(DEPLOYMENT);
+    mx = account('@ann:delegated.example.org', 'https://matrix.example.org/other');
+    rerender();
+    expect(result.current).toEqual({ server: undefined, pending: false });
+  });
+
+  it('returns no server outside a signed-in client or when the platform cannot reach the origin', () => {
+    expect(renderHook(useMindroomDeploymentServer).result.current).toEqual({
+      server: undefined,
+      pending: false,
+    });
+    mx = account('@ann:example.org', undefined, null);
+    expect(
+      renderHook(useMindroomDeploymentServer, { wrapper: wrapper(DEPLOYMENT) }).result.current
+        .server
+    ).toBeUndefined();
+    mx = account('@ann:example.org');
+    vi.stubGlobal('location', { protocol: 'https:' });
+    expect(
+      renderHook(useMindroomDeploymentServer, { wrapper: wrapper('http://192.168.1.10') }).result
+        .current.server
+    ).toBeUndefined();
+  });
+
+  it('switches to the new account session and never returns a closed or unlisted account server', async () => {
+    const answers = fakeFetch();
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(DEPLOYMENT),
+    });
+    const oldServer = result.current.server;
+    await expect(oldServer?.token()).resolves.toBe('session-1');
+
+    markClientClosed(mx);
+    rerender();
+    expect(result.current.server).toBeUndefined();
+    await expect(oldServer?.token()).rejects.toBeInstanceOf(MindroomServerError);
+
+    mx = account('@ben:example.org');
+    rerender();
+    expect(result.current.server).not.toBe(oldServer);
+    await expect(result.current.server?.token()).resolves.toBe('session-2');
+    expect(openId.requestToken.mock.lastCall?.[0]).toBe(mx);
+    expect(answers.signInOrigins()).toEqual([DEPLOYMENT, DEPLOYMENT]);
+
+    markClientClosed(mx);
+    mx = account('@ben:unlisted.example.org', 'https://unlisted.example.org');
+    rerender();
+    expect(result.current).toEqual({ server: undefined, pending: false });
   });
 });
 

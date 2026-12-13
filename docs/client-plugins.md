@@ -118,6 +118,8 @@ The route can still change, as when an agent that just joined publishes its own 
 A check that could not reach the homeserver counts as an answer that it binds no tokens, and a member list that could not load as the members the client has.
 A room the client does not know has no member list to wait for: once the homeserver answered, it has no server, and once the client learns of the room, as by a join or an invite, it is `pending` again until the room's members are in.
 
+For account-level pages, `useMindroomDeploymentServer()` (since version 82) returns `{ server, pending }` without opening or inspecting a room. `server` is the direct `MindroomServer` for the validated `mindroom.computers.apiUrl` in `config.json`, bound to the current signed-in account. It is available only for a homeserver the deployment lists or defaults to, by Matrix server name or configured homeserver URL, and only when the platform supports that origin. It is `undefined` otherwise. There is no published, personal or Matrix HTTP fallback. The result is synchronous (`pending` is `false`); sign-in happens on request and shares the app's session for that account and origin.
+
 #### `MindroomHttp`
 
 `http` has `request(path, init?)` and `send(path, init?)` like `server`, plus a stable `key` for keying work on the transport, not a URL.
@@ -313,7 +315,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 - version 80 `ui`'s `useThemePalette` and `ThemePalette`
 - version 81 optional `icon` and `trailing` on `ui`'s `MenuEntry`
-- version 82 `callTranscriptActions`, `CallTranscriptActionProps` and `CallTranscript` in `core`, and `saveFile` in `ui`
+- version 82 `callTranscriptActions`, `CallTranscriptActionProps` and `CallTranscript` in `core`, `saveFile` in `ui`, and `useMindroomDeploymentServer()` in `server`
 
 ## Page zoom
 

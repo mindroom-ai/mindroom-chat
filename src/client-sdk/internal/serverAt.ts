@@ -93,6 +93,6 @@ export const serverForTransport = (
   return server;
 };
 
-/** Fixture pages and per-agent computer servers stay direct. */
+/** Account-level deployment routes, fixture pages and per-agent computer servers stay direct. */
 export const serverAt = (mx: MatrixClient, apiUrl: string): MindroomServer =>
   serverForTransport(mindroomTransport(mx, { directOrigin: apiUrl }), apiUrl);
