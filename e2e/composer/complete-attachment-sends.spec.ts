@@ -597,14 +597,20 @@ test('the grouped row copies the full long caption from its toolbar and menu', a
   await expect.poll(clipboard).toBe(caption);
 });
 
-test('two inline pastes keep their own event links beside Download', async ({
-  context,
-  page,
-  browserName,
-}) => {
-  await context.grantPermissions(
-    browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read']
-  );
+test('two inline pastes keep their own event links beside Download', async ({ page }) => {
+  // Other browser jobs share the machine's clipboard; capture this page's own writes.
+  await page.addInitScript(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text: string) => {
+          copied = text;
+          return Promise.resolve();
+        },
+        readText: () => Promise.resolve(copied),
+      },
+    });
+  });
   const world = await setup(page, 'paste_links', 'classic');
   const footer = footerOf(page, 'room');
   const composer = editorOf(footer);
