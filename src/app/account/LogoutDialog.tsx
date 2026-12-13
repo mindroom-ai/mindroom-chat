@@ -1,4 +1,4 @@
-import { CSSProperties, useEffect, useState } from 'react';
+import { CSSProperties, type Ref, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -55,6 +55,8 @@ type LogoutDialogProps = {
   inModalLayer?: boolean;
   /** An account other than the active one, to log out instead of the active one. */
   session?: StoredSession;
+  /** FocusTrap injects this ref for legacy callers such as CommandPaletteRenderer. */
+  ref?: Ref<HTMLDivElement>;
 };
 
 const RISK_PANEL_SHAPE: CSSProperties = {
@@ -63,7 +65,12 @@ const RISK_PANEL_SHAPE: CSSProperties = {
 };
 
 /** Confirms logging out, warning first when this device holds the only copy of message keys. */
-export function LogoutDialog({ handleClose, inModalLayer = false, session }: LogoutDialogProps) {
+export function LogoutDialog({
+  handleClose,
+  inModalLayer = false,
+  session,
+  ref,
+}: LogoutDialogProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const alive = useAlive();
@@ -104,6 +111,7 @@ export function LogoutDialog({ handleClose, inModalLayer = false, session }: Log
 
   return (
     <Dialog
+      ref={ref}
       role={inModalLayer ? undefined : 'dialog'}
       aria-labelledby={inModalLayer ? undefined : LOGOUT_DIALOG_TITLE_ID}
       variant="Surface"
