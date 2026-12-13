@@ -60,6 +60,7 @@ function MermaidDiagramViewer({
           type="button"
           className={mermaidCss.MermaidButton}
           aria-label={label}
+          data-mermaid-diagram-trigger=""
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();

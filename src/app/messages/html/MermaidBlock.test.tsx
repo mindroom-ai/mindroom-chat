@@ -15,6 +15,7 @@ import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, MidnightTheme } from '../../theme/useTheme';
+import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
 import type { ImageOverlay } from '../content/ImageOverlay';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from './react-custom-html-parser';
 import {
@@ -262,6 +263,28 @@ describe('MermaidBlock', () => {
       expect(viewerImage()).toBeNull();
     }
   );
+
+  it('finds the rendered diagram label without matching the code-block controls', async () => {
+    sandboxRenderMock.mockResolvedValue(sampleSvg('Source'));
+    const { container } = renderMessageHtml(
+      '<div data-message-id="$row"><div data-find-searchable="body">' +
+        '<pre><code class="language-mermaid">flowchart LR\n  A[Source]</code></pre>' +
+        '</div></div>'
+    );
+    const trigger = await diagramTrigger();
+    expect(screen.getByRole('button', { name: 'Show source' }).textContent).toBe('Source');
+
+    const { all, activeRange } = collectPaneFindRanges(container, 'Source', {
+      eventId: '$row',
+      field: 'body',
+      occurrenceInField: 0,
+      occurrenceInEvent: 0,
+    });
+
+    expect(all.map(String)).toEqual(['Source']);
+    expect(activeRange).toBe(all[0]);
+    expect(activeRange?.startContainer.parentElement).toBe(trigger.querySelector('svg text'));
+  });
 
   it('uses the rendered SVG viewport to open the info diagram without intrinsic size', async () => {
     sandboxRenderMock.mockResolvedValue(infoSvg);

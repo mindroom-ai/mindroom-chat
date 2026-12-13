@@ -9,7 +9,8 @@ const ROW = '[data-message-id]';
 const SEARCHABLE = '[data-find-searchable]';
 const OVERVIEW_TITLE = '[data-find-overview-searchable="true"]';
 const IGNORE_TEXT = '[data-find-ignore], [role="toolbar"], [aria-hidden="true"]';
-const IGNORE = `${IGNORE_TEXT}, button:not([data-find-searchable="sender"])`;
+// The Mermaid trigger wraps diagram text, so it is searchable like a sender button.
+const IGNORE = `${IGNORE_TEXT}, button:not([data-find-searchable="sender"], [data-mermaid-diagram-trigger])`;
 
 const panes = new Map<string, { all: Range[]; active: Range | null }>();
 const highlightRegistry = (): HighlightRegistry | undefined =>

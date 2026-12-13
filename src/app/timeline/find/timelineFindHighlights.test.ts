@@ -36,7 +36,7 @@ afterEach(() => {
 it('collects matches across inline markup with original text offsets and field ordinals', () => {
   const root = pane(`
     <div data-message-id="$row">
-      <span data-find-searchable="sender">Hello</span>
+      <button type="button" data-find-searchable="sender">Hello</button>
       <div data-find-searchable="body">İ hel<strong>lo</strong> HELLO</div>
       <span data-find-searchable="body">Hello!</span>
     </div>
