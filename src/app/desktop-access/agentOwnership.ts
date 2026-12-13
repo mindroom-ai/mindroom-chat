@@ -4,7 +4,8 @@ import { getClientConfig } from '../config/useClientConfig';
 import { normalizeHomeserverUrl } from '../lib/desktopAccountKey';
 import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
-import { isStrictMatrixUserId } from '../lib/matrixIds';
+import { isRecord } from '../lib/isRecord';
+import { getMxIdLocalPart, getMxIdServer, isStrictMatrixUserId } from '../lib/matrixIds';
 import {
   BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
@@ -17,8 +18,7 @@ import {
   onLocalMindroomConnectionsChanged,
   resolveProvisioningRequest,
 } from '../local-mindroom/provisioning';
-import { getMxIdLocalPart } from '../matrix/matrix';
-import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
+import { AGENT_USERNAME_PREFIX, isMindroomAgentName } from '../matrix/protocol/agentIdentity';
 import {
   AGENT_NAMESPACE_RE,
   canCheckDesktopAgent,
@@ -36,7 +36,6 @@ const OWNERSHIP_TIMEOUT_MS = 8_000;
 const CHECK_AGENTS_BATCH_SIZE = 64;
 const UNOWNED =
   'This agent does not belong to your account or a linked Local MindRoom installation.';
-const PLAIN_AGENT_LOCALPART_RE = new RegExp(`^${AGENT_USERNAME_PREFIX}([a-z0-9_]{1,128})$`);
 
 type Policy =
   | {
@@ -44,7 +43,7 @@ type Policy =
       namespaces: Map<string, string>;
       hasExemptConnection: boolean;
       hostedOwnedAgents: ReadonlyMap<string, string>;
-      desktopPairingGrants: ReadonlyMap<string, string>;
+      desktopPairingShares: ReadonlyMap<string, string | null>;
       unverifiedCrossOriginBrowser?: true;
     }
   | { kind: 'unmanaged'; unverifiedCrossOriginBrowser?: true };
@@ -134,17 +133,28 @@ const withDeadline = async <T>(work: (signal: AbortSignal) => Promise<T>, caller
   }
 };
 
-const readDesktopPairingGrants = (raw: unknown, viewerUserId: string) => {
-  const grants = new Map<string, string>();
-  if (!Array.isArray(raw)) return grants;
-  for (const id of raw as unknown[]) {
-    if (typeof id !== 'string' || !isStrictMatrixUserId(id)) continue;
-    if (!isLocalDesktopAgentCandidate(id, viewerUserId)) continue;
-    // The server checks namespace reservations. Bind the entire name without stripping a suffix.
-    const name = PLAIN_AGENT_LOCALPART_RE.exec(getMxIdLocalPart(id) ?? '')?.[1];
-    if (name !== undefined) grants.set(id, name);
+const readDesktopPairingShares = (rawShares: unknown, viewerUserId: string) => {
+  const shares = new Map<string, string | null>();
+  const server = getMxIdServer(viewerUserId);
+  if (!server || !Array.isArray(rawShares)) return shares;
+  for (const row of rawShares as unknown[]) {
+    if (!isRecord(row)) continue;
+    const { user_id: id, agent_name: name, namespace } = row;
+    if (
+      !isMindroomAgentName(name) ||
+      name !== name.toLowerCase() ||
+      name === 'router' ||
+      typeof namespace !== 'string' ||
+      (namespace !== '' && !AGENT_NAMESPACE_RE.test(namespace))
+    )
+      continue;
+    const expectedId = `@${AGENT_USERNAME_PREFIX}${name}${namespace ? `_${namespace}` : ''}:${server}`;
+    if (id !== expectedId || !isStrictMatrixUserId(id)) continue;
+    const previous = shares.get(id);
+    // A conflict stays blocked even if a later row repeats one of the names.
+    shares.set(id, previous === undefined || previous === name ? name : null);
   }
-  return grants;
+  return shares;
 };
 
 const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy> => {
@@ -205,10 +215,9 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     hasExemptConnection,
     hostedOwnedAgents: hostedOwnedAgents ?? new Map(),
     // Shares require mandatory provisioning so they cannot fall back to unmanaged access.
-    desktopPairingGrants: readDesktopPairingGrants(
-      context.localOnly ? response.desktop_pairing_grants : undefined,
-      context.userId
-    ),
+    desktopPairingShares: context.localOnly
+      ? readDesktopPairingShares(response.desktop_pairing_shares, context.userId)
+      : new Map(),
     unverifiedCrossOriginBrowser,
   };
 };
@@ -273,12 +282,6 @@ const resolveCandidateOwnership = async (
       owned.set(userId, { ...relayFlags, owned: true, source: 'hosted', agentName });
       continue;
     }
-    const sharedName =
-      policy.kind === 'enforced' ? policy.desktopPairingGrants.get(userId) : undefined;
-    if (sharedName !== undefined) {
-      owned.set(userId, { ...relayFlags, owned: true, source: 'shared', agentName: sharedName });
-      continue;
-    }
     const localpart = getMxIdLocalPart(userId)?.toLowerCase();
     if (!localpart || !isLocalDesktopAgentCandidate(userId, context.userId)) continue;
     if (policy.kind === 'unmanaged') {
@@ -297,8 +300,12 @@ const resolveCandidateOwnership = async (
         matchedNamespace: tail,
         installName: installName || undefined,
       });
-    } else if (policy.hasExemptConnection) {
-      exemptCandidates.push({ userId, localpart });
+    } else {
+      const sharedName = policy.desktopPairingShares.get(userId);
+      if (sharedName != null)
+        owned.set(userId, { ...relayFlags, owned: true, source: 'shared', agentName: sharedName });
+      // Verified exempt ownership takes precedence over share eligibility.
+      if (policy.hasExemptConnection) exemptCandidates.push({ userId, localpart });
     }
   }
 
@@ -318,7 +325,7 @@ const resolveCandidateOwnership = async (
       );
     } catch (error) {
       signal.throwIfAborted();
-      // No exemptions are proved by a missing endpoint. Keep the grants we already verified.
+      // No exemptions are proved by a missing endpoint. Keep the eligibility we already verified.
       if (error instanceof LocalMindroomApiError && error.status === 404) return owned;
       throw error;
     }

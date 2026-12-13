@@ -587,8 +587,8 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     'an older Mac with a reserved registered name',
     'unmanaged custom server',
     'shared agent',
-    'shared grant missing at receipt',
-    'shared grant missing at approval',
+    'shared agent missing at receipt',
+    'shared agent missing at approval',
   ] as const;
   it.each(browserToMacPairingVerificationModes)(
     'verifies eligibility separately on the Mac before pairing with %s',
@@ -614,6 +614,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         onServer(AGENT_DEVICE),
       ];
       if (hostedAgent) agentDevice.userId = `@z.alice.studio:${server}`;
+      if (shared) agentDevice.userId = `@mindroom_${agentName}_ab12cd34:${server}`;
       const net = createRelayNetwork([macDevice, browserDevice, agentDevice]);
       const mac = net.makeNode(macDevice, homeserver);
       const browser = net.makeNode(browserDevice, homeserver);
@@ -645,16 +646,15 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const ownedAgents = {
         owned_agents: [{ user_id: agentDevice.userId, agent_name: agentName }],
       };
-      const grants = { connections: [], desktop_pairing_grants: [agentDevice.userId] };
-      let connectionsMissingOnMac = unmanaged;
-      const sharedMissingAtReceipt = mode === 'shared grant missing at receipt';
-      const macProbeCount = shared
-        ? sharedMissingAtReceipt
-          ? 2
-          : 1
-        : hostedAgent || unmanaged
-          ? 2
-          : 3;
+      const shares = {
+        connections: [],
+        desktop_pairing_shares: [
+          { user_id: agentDevice.userId, agent_name: agentName, namespace: 'ab12cd34' },
+        ],
+      };
+      const sharedMissingAtReceipt = mode === 'shared agent missing at receipt';
+      let shareMissingOnMac = sharedMissingAtReceipt;
+      const macProbeCount = shared ? 1 : hostedAgent || unmanaged ? 2 : 3;
       const verifyOnMac = vi.fn<NonNullable<DesktopBridge['provisioningRequest']>>(
         async ({ url }) => {
           if (url.endsWith('/owned-agents')) {
@@ -665,11 +665,12 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
                 : { status: 404, text: '' },
             };
           }
-          if (connectionsMissingOnMac) return { ok: true, value: { status: 405, text: '' } };
+          if (unmanaged) return { ok: true, value: { status: 405, text: '' } };
+          const macShares = shareMissingOnMac ? { connections: [] } : shares;
           const payload = url.endsWith('/check-agents')
             ? { owned_usernames: ['mindroom_general'] }
-            : shared && !sharedMissingAtReceipt
-              ? grants
+            : shared
+              ? macShares
               : { connections: [{ namespace: '' }] };
           return { ok: true, value: { status: 200, text: JSON.stringify(payload) } };
         }
@@ -687,7 +688,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
           if (unmanaged) return new Response(null, { status: 405 });
           return path.endsWith('/check-agents')
             ? Response.json({ owned_usernames: ['mindroom_general'] })
-            : Response.json(shared ? grants : { connections: [{ namespace: '' }] });
+            : Response.json(shared ? shares : { connections: [{ namespace: '' }] });
         });
       }
       const store = createStore();
@@ -846,8 +847,8 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       }
 
       expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
-      if (mode === 'shared grant missing at approval') {
-        connectionsMissingOnMac = true;
+      if (mode === 'shared agent missing at approval') {
+        shareMissingOnMac = true;
         await Promise.all([
           expect(
             approveIncomingPairInvite(
@@ -859,8 +860,8 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
               undefined,
               store
             )
-          ).rejects.toMatchObject({ status: 405 }),
-          expect(relayPromise).rejects.toThrow(/405/),
+          ).rejects.toThrow(/does not belong/),
+          expect(relayPromise).rejects.toThrow(/does not belong/),
         ]);
         expect(verifyOnMac).toHaveBeenCalledTimes(2);
         expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
