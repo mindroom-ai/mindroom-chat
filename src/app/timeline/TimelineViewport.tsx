@@ -53,6 +53,7 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
 import { MediaEditScope, useMediaEditScope } from '../messages/edit/mediaEditScope';
+import { ImageGallery } from '../messages/content/ImageGallery';
 import {
   buildImageSlides,
   ImageSlidesContext,
@@ -88,7 +89,7 @@ import {
   useTimelineScrollElement,
   useViewportAtBottomNow,
 } from './roomTimelineScroll';
-import type { ViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
   useTimelineScrollLedgerController,
@@ -554,6 +555,22 @@ export function TimelineViewport(p: TimelineViewportProps) {
     p.tiles.rowDataRevision
   );
   const mediaEditScope = useMediaEditScope(mx, room, threadId, list.ledger.retainRow);
+  // Rows can be replaced by late attachment grouping while the conversation stays open.
+  const [gallerySlide, setGallerySlide] = useViewScopedState<ImageSlide | undefined>(
+    `${room.roomId}|${threadId ?? ''}`,
+    () => undefined
+  );
+  const openGallery = useCallback(
+    (slide: ImageSlide) => setGallerySlide((open) => open ?? slide),
+    [setGallerySlide]
+  );
+  const closeGallery = useCallback(() => setGallerySlide(undefined), [setGallerySlide]);
+  const { getImageSlides } = p;
+  const openingEventId = gallerySlide?.eventId;
+  const imageSlides = useMemo(
+    () => ({ getSlides: getImageSlides, openViewer: openGallery, openingEventId }),
+    [getImageSlides, openGallery, openingEventId]
+  );
   const hasStickyTop = Boolean(p.stickyTop);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
@@ -643,7 +660,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
         >
           {p.contentTop}
           <ThreadConversationCostProvider value={p.threadConversationCost}>
-            <ImageSlidesContext.Provider value={p.getImageSlides}>
+            <ImageSlidesContext value={imageSlides}>
               {feature.wrapExpansion(
                 <div
                   ref={list.ledger.virtualInnerRef}
@@ -671,7 +688,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   </InlineSecretRequestsContext.Provider>
                 </div>
               )}
-            </ImageSlidesContext.Provider>
+              {gallerySlide && <ImageGallery slide={gallerySlide} requestClose={closeGallery} />}
+            </ImageSlidesContext>
           </ThreadConversationCostProvider>
           {p.contentBottom}
         </Box>

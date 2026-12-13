@@ -388,7 +388,7 @@ function CoreMessageContent({
     case MsgType.Image: {
       const file = content.file as IEncryptedFile | undefined;
       const info = content.info as IImageInfo | undefined;
-      // Attachment changes reset load, viewer and spoiler state; caption changes do not.
+      // Attachment changes reset thumbnail and spoiler state; caption changes do not.
       const imageKey = JSON.stringify([
         content.url,
         file?.url,
