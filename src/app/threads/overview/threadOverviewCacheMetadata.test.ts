@@ -70,11 +70,11 @@ describe('useThreadOverviewCachedMetadata', () => {
       expect(current.compactRootPreviewAttemptCountsRef.current.size).toBe(0);
       expect(current.inheritedRootIdsRef.current.size).toBe(0);
       await act(async () => {
-        untrusted.applyUpdates([{ rootId: '$root', nextReplyPreviewText: 'old preview' }], {
+        untrusted.applyUpdates([{ rootId: '$root', nextReply: { text: 'old preview' } }], {
           includeCompactRootBody: true,
         });
       });
-      expect(current.latestReplyPreviewMap.size).toBe(0);
+      expect(current.replyMap.size).toBe(0);
     } finally {
       await act(async () => renderer.unmount());
       setKnownMindroomAgents(room.myUserId, new Set());
@@ -96,7 +96,7 @@ describe('useThreadOverviewCachedMetadata', () => {
       renderer = create(React.createElement(Harness));
     });
     await act(async () => {
-      shown?.applyUpdate({ rootId: '$root', nextActivityTs: 42, nextReplyPreviewText: 'reply' });
+      shown?.applyUpdate({ rootId: '$root', nextActivityTs: 42, nextReply: { text: 'reply' } });
     });
     await act(async () => renderer.unmount());
 
@@ -110,7 +110,7 @@ describe('useThreadOverviewCachedMetadata', () => {
       renderer = create(React.createElement(Again));
     });
     expect(first?.lastActivityTsMap.get('$root')).toBe(42);
-    expect(first?.latestReplyPreviewMap.get('$root')).toBe('reply');
+    expect(first?.replyMap.get('$root')?.text).toBe('reply');
     // A room the list never showed starts empty.
     const otherRoom = makeRoom('!other:server');
     let other: ThreadOverviewCachedMetadataController | undefined;
@@ -137,7 +137,7 @@ describe('useThreadOverviewCachedMetadata', () => {
       renderer = create(React.createElement(Harness));
     });
     await act(async () => {
-      snapshots.at(-1)?.applyUpdate({ rootId: '$root', nextReplyPreviewText: 'old preview' });
+      snapshots.at(-1)?.applyUpdate({ rootId: '$root', nextReply: { text: 'old preview' } });
     });
     await act(async () => renderer.unmount());
     snapshots.length = 0;
@@ -147,7 +147,7 @@ describe('useThreadOverviewCachedMetadata', () => {
       await act(async () => {
         renderer = create(React.createElement(Harness));
       });
-      expect(snapshots[0]?.latestReplyPreviewMap.size).toBe(0);
+      expect(snapshots[0]?.replyMap.size).toBe(0);
     } finally {
       await act(async () => renderer.unmount());
       setKnownMindroomAgents(room.myUserId, new Set());
@@ -172,8 +172,7 @@ describe('applyThreadOverviewCachedMetadataUpdates', () => {
           nextActivityTs: 123,
           nextPreview: 'root preview',
           nextPreviewSourceTs: 122,
-          nextReplyPreviewText: 'latest reply',
-          nextLastSenderId: '@alice:example.org',
+          nextReply: { text: 'latest reply', senderId: '@alice:example.org' },
           nextMessageCount: 3,
           nextCacheCoverage: coverage,
         },
@@ -184,8 +183,8 @@ describe('applyThreadOverviewCachedMetadataUpdates', () => {
     expect(next.compactRootBodyMap.get('$thread')).toBe('root preview');
     expect(next.compactRootSourceTsMap.get('$thread')).toBe(122);
     expect(next.lastActivityTsMap.get('$thread')).toBe(123);
-    expect(next.latestReplyPreviewMap.get('$thread')).toBe('latest reply');
-    expect(next.lastSenderIdMap.get('$thread')).toBe('@alice:example.org');
+    expect(next.replyMap.get('$thread')?.text).toBe('latest reply');
+    expect(next.replyMap.get('$thread')?.senderId).toBe('@alice:example.org');
     expect(next.messageCountMap.get('$thread')).toBe(3);
     expect(next.coverageMap.get('$thread')).toBe(coverage);
   });

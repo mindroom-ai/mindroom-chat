@@ -53,11 +53,11 @@ it('reads later overview batches even when the first threads have no cached repl
   const noThreads: [] = [];
   const noBodies = new Map();
   const noRecords = new Map();
-  let previews: ReadonlyMap<string, string> = new Map();
+  let previews: ReturnType<typeof useThreadOverviewCachedMetadata>['replyMap'] = new Map();
   function Harness() {
     const { storeThreadSummary } = useRoomThreadSummaryState({ sessionId, roomId: room.roomId });
     const cachedMetadata = useThreadOverviewCachedMetadata(room);
-    previews = cachedMetadata.latestReplyPreviewMap;
+    previews = cachedMetadata.replyMap;
     useThreadOverviewCacheHydration({
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: 2,
@@ -83,7 +83,7 @@ it('reads later overview batches even when the first threads have no cached repl
     });
     await vi.waitFor(async () => {
       await act(async () => {});
-      expect(previews.get('$saved-b')).toBe('Saved reply');
+      expect(previews.get('$saved-b')?.text).toBe('Saved reply');
       const summaries = getThreadSummaryStateSnapshot(sessionId, room.roomId);
       expect(summaries.get('$saved-b')).toEqual({
         summaryText: 'Saved summary',

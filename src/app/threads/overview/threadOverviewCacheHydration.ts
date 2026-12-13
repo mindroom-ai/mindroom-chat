@@ -23,7 +23,11 @@ import {
   loadLatestCachedThreadEventsBatch,
 } from '../../event-store/cache/eventRepository';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
-import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
+import {
+  replyOrderTimestamps,
+  resolveThreadPresentationSnapshot,
+  type ThreadPresentationSnapshot,
+} from '../../event-store/threads/threadPresentation';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import type {
   ThreadOverviewCachedMetadataController,
@@ -134,6 +138,32 @@ export const buildCachedOverviewCoverage = (
   });
 };
 
+const cacheReply = (
+  { replySource, latestReplyPreviewText, latestReplyTs, lastSenderId }: ThreadPresentationSnapshot,
+  currentRecord: ThreadRecord | undefined,
+  activityTs: number | undefined
+) => {
+  const current = currentRecord?.presentation;
+  const candidate = replySource ?? {
+    text: latestReplyPreviewText,
+    ts: latestReplyTs,
+    senderId: lastSenderId,
+  };
+  const [candidateTs, currentTs] = replyOrderTimestamps(
+    candidate,
+    current?.replySource ?? { ts: current?.latestReplyTs }
+  );
+  const behind =
+    currentTs === undefined
+      ? activityTs === undefined || activityTs < (currentRecord?.status.lastActivityTs ?? 0)
+      : candidateTs === undefined || candidateTs < currentTs;
+  // Keep the source even when its preview is already shown, since another copy of the root
+  // might not carry the bundle the card is showing.
+  return !(current?.latestReplyPreviewText && behind) && (candidate.text || candidate.senderId)
+    ? candidate
+    : undefined;
+};
+
 export const resolveFetchedRelationOverviewUpdate = ({
   rootId,
   room,
@@ -159,26 +189,9 @@ export const resolveFetchedRelationOverviewUpdate = ({
     thread: { room, events, timeline: events },
     rootEvent: rootEvent ?? undefined,
   });
-  const currentPresentation = currentRecord?.presentation;
-  // Reply against reply when the card shows a dated reply; else, as before, activity against
-  // activity: a later title raises the live activity above any reply's time.
-  const currentReplyTs = currentPresentation?.latestReplyTs;
-  const shouldUseFetchedReplyMetadata =
-    (currentReplyTs !== undefined
-      ? cachedPresentation.latestReplyTs !== undefined &&
-        cachedPresentation.latestReplyTs >= currentReplyTs
-      : fetchedActivityTs !== undefined && fetchedActivityTs >= liveActivityTs) ||
-    !currentPresentation?.latestReplyPreviewText;
-  // Stored even when the card shows the same reply: it may show it from a bundle on its root event,
-  // which another copy of the root does not carry. The metadata keeps an equal value as it is.
-  const nextReplyPreviewText = shouldUseFetchedReplyMetadata
-    ? cachedPresentation.latestReplyPreviewText || undefined
-    : undefined;
-  const nextLastSenderId = shouldUseFetchedReplyMetadata
-    ? cachedPresentation.lastSenderId || undefined
-    : undefined;
+  const nextReply = cacheReply(cachedPresentation, currentRecord, fetchedActivityTs);
   const currentMessageCount =
-    currentPresentation?.messageCount ?? currentRecord?.status.replyCount ?? 0;
+    currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =
     cachedPresentation.messageCount > 0 && cachedPresentation.messageCount > currentMessageCount
       ? cachedPresentation.messageCount
@@ -200,8 +213,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
 
   if (
     nextActivityTs === undefined &&
-    nextReplyPreviewText === undefined &&
-    nextLastSenderId === undefined &&
+    nextReply === undefined &&
     nextMessageCount === undefined &&
     nextSummaryInfo === undefined
   ) {
@@ -214,9 +226,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
   return {
     rootId,
     nextActivityTs,
-    nextReplyPreviewText,
-    nextReplyTs: shouldUseFetchedReplyMetadata ? cachedPresentation.latestReplyTs : undefined,
-    nextLastSenderId,
+    nextReply,
     nextMessageCount,
     nextSummaryInfo,
     summaryCandidates: getThreadSummaryInfosFromEventSources(events),
@@ -280,25 +290,9 @@ export const resolveCachedOverviewUpdate = ({
     thread: { room, events: cachedEvents, timeline: cachedEvents },
     rootEvent: cachedEvents.find((event) => event.getId() === rootId) ?? currentRootEvent,
   });
-  const currentPresentation = currentRecord?.presentation;
-  // As for fetched relations: reply against reply, else activity against activity.
-  const currentReplyTs = currentPresentation?.latestReplyTs;
-  const shouldUseCachedReplyMetadata =
-    (currentReplyTs !== undefined
-      ? cachedPresentation.latestReplyTs !== undefined &&
-        cachedPresentation.latestReplyTs >= currentReplyTs
-      : cachedActivityTs !== undefined && cachedActivityTs >= liveActivityTs) ||
-    !currentPresentation?.latestReplyPreviewText;
-  // Stored even when the card shows the same reply: it may show it from a bundle on its root event,
-  // which another copy of the root does not carry. The metadata keeps an equal value as it is.
-  const nextReplyPreviewText = shouldUseCachedReplyMetadata
-    ? cachedPresentation.latestReplyPreviewText || undefined
-    : undefined;
-  const nextLastSenderId = shouldUseCachedReplyMetadata
-    ? cachedPresentation.lastSenderId || undefined
-    : undefined;
+  const nextReply = cacheReply(cachedPresentation, currentRecord, cachedActivityTs);
   const currentMessageCount =
-    currentPresentation?.messageCount ?? currentRecord?.status.replyCount ?? 0;
+    currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =
     cachedPresentation.messageCount > 0 && cachedPresentation.messageCount > currentMessageCount
       ? cachedPresentation.messageCount
@@ -336,8 +330,7 @@ export const resolveCachedOverviewUpdate = ({
   if (
     nextActivityTs === undefined &&
     nextPreview === undefined &&
-    nextReplyPreviewText === undefined &&
-    nextLastSenderId === undefined &&
+    nextReply === undefined &&
     nextMessageCount === undefined &&
     nextSummaryInfo === undefined &&
     nextCacheCoverage === undefined
@@ -350,9 +343,7 @@ export const resolveCachedOverviewUpdate = ({
     nextActivityTs,
     nextPreview,
     nextPreviewSourceTs,
-    nextReplyPreviewText,
-    nextReplyTs: shouldUseCachedReplyMetadata ? cachedPresentation.latestReplyTs : undefined,
-    nextLastSenderId,
+    nextReply,
     nextMessageCount,
     nextSummaryInfo,
     summaryCandidates: getThreadSummaryInfosFromEventSources(cachedEvents),
