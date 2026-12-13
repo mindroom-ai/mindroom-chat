@@ -17,11 +17,13 @@ import { SUBMISSION_CONTENT_KEY, readSubmissionPart } from '../matrix/protocol/s
 
 export type AttachmentSendRows = {
   byAnchor: ReadonlyMap<string, CompleteAttachmentSend>;
+  anchorByTail: ReadonlyMap<string, string>;
   hiddenEventIds: ReadonlySet<string>;
 };
 
 export const EMPTY_ATTACHMENT_SEND_ROWS: AttachmentSendRows = {
   byAnchor: new Map(),
+  anchorByTail: new Map(),
   hiddenEventIds: new Set(),
 };
 
@@ -120,7 +122,7 @@ export const attachmentSendRows = ({
 
   const rowIds = new Set(rows.map((event) => event.getId()));
   const byAnchor = new Map<string, CompleteAttachmentSend>();
-  const hiddenEventIds = new Set<string>();
+  const anchorByTail = new Map<string, string>();
   for (const send of sends) {
     const id = send.anchor.getId()!;
     if (!rowIds.has(id) || isHidden?.(send.anchor)) continue;
@@ -147,9 +149,11 @@ export const attachmentSendRows = ({
       id,
       attached.length === tail.length ? send : { ...send, members: [send.anchor, ...attached] }
     );
-    attached.forEach((event) => hiddenEventIds.add(event.getId()!));
+    attached.forEach((event) => anchorByTail.set(event.getId()!, id));
   }
-  return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY_ATTACHMENT_SEND_ROWS;
+  return byAnchor.size
+    ? { byAnchor, anchorByTail, hiddenEventIds: new Set(anchorByTail.keys()) }
+    : EMPTY_ATTACHMENT_SEND_ROWS;
 };
 
 /** Include a drawn anchor's members for gallery and paste matching, once each. */

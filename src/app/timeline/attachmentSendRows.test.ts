@@ -5,6 +5,7 @@ import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { projectAttachmentSends } from '../event-store/timeline/attachmentSendPresentation';
 import {
   attachmentSendRows,
+  EMPTY_ATTACHMENT_SEND_ROWS,
   expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
   loadedRoomAttachmentSiblings,
@@ -65,7 +66,10 @@ describe('attachmentSendRows', () => {
     const plan = attachmentSendRows({ room, rows: [anchor, reply, next] });
     expect([...plan.byAnchor.keys()]).toEqual(['$part0']);
     expect([...plan.hiddenEventIds]).toEqual(['$part1']);
-    expect(attachmentSendRows({ room, rows: [next, reply] }).hiddenEventIds.size).toBe(0);
+    expect([...plan.anchorByTail]).toEqual([['$part1', '$part0']]);
+    const withoutAnchor = attachmentSendRows({ room, rows: [next, reply] });
+    expect(withoutAnchor.hiddenEventIds.size).toBe(0);
+    expect(withoutAnchor.anchorByTail.size).toBe(0);
   });
 
   it('keeps a native room file standalone once it has its own thread replies', () => {
@@ -77,7 +81,7 @@ describe('attachmentSendRows', () => {
     const thread = { length: 2 } as ReturnType<Room['getThread']>;
     vi.spyOn(room, 'getThread').mockImplementation((id) => (id === '$part1' ? thread : null));
 
-    expect(plan()).toEqual({ byAnchor: new Map(), hiddenEventIds: new Set() });
+    expect(plan()).toEqual(EMPTY_ATTACHMENT_SEND_ROWS);
   });
 
   it('keeps native sends ungrouped when a member is hidden', () => {
@@ -105,7 +109,9 @@ describe('attachmentSendRows', () => {
         keepIds: new Set([id]),
       });
     expect(plan('$part1').hiddenEventIds.size).toBe(0);
+    expect(plan('$part1').anchorByTail.size).toBe(0);
     expect(plan('$part0').hiddenEventIds.size).toBe(1);
+    expect(plan('$part0').anchorByTail.get('$part1')).toBe('$part0');
   });
 });
 
@@ -205,6 +211,7 @@ it.each(['reaction', 'fork'])('keeps borrowed siblings after a %s', (owner) => {
   const projected = plan();
   expect(projected.byAnchor.get('$text')?.members).toEqual([anchor, sibling]);
   expect([...projected.hiddenEventIds]).toEqual(['$sibling']);
+  expect([...projected.anchorByTail]).toEqual([['$sibling', '$text']]);
 });
 
 it.each(['bundled', 'cached'])('keeps a file with %s replies and no SDK thread', (source) => {
@@ -345,6 +352,7 @@ it('keeps loaded media in order across windows, including disconnected room hist
   const revealedRows = [...loaded, detached];
   const revealed = plan(revealedRows, loaded, reveal);
   expect([...revealed.hiddenEventIds]).toEqual(['$first', '$last']);
+  expect(revealed.anchorByTail.has('$detached')).toBe(false);
   expect(expandAttachmentSendRows(revealedRows, revealed)).toEqual([anchor, first, last, detached]);
   for (const rows of [[anchor], loaded.slice(1), loaded]) {
     expect(expandAttachmentSendRows(rows, plan(rows, loaded))).toEqual([

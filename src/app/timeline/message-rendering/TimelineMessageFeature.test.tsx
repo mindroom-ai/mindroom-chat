@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { createRef, type ComponentProps, type ReactNode } from 'react';
 import {
+  createClient,
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  Room,
   RoomState,
-  type Room,
   type EventTimelineSet,
   type Relations,
 } from 'matrix-js-sdk';
@@ -46,6 +47,8 @@ import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { attachmentSendRows } from '../attachmentSendRows';
 
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
@@ -981,6 +984,7 @@ describe('timeline message feature', () => {
           attachmentSends: {
             byAnchor: new Map([['$file', { anchor, caption, members: [anchor, caption] }]]),
             hiddenEventIds: new Set(['$caption']),
+            anchorByTail: new Map([['$caption', '$file']]),
           },
         }
       );
@@ -995,6 +999,71 @@ describe('timeline message feature', () => {
       expect(feature().isLiveExpansionCandidate('$caption')).toBe(false);
       update();
       expect(fold().props.collapseMode).toBe('default');
+    }
+  );
+
+  it.each(['native', 'related'])(
+    'quotes a grouped %s part only when another message separates it from the reply',
+    async (kind) => {
+      const related = kind === 'related';
+      const key = 'org.example.source_id';
+      const room = new Room(
+        '!room:example.org',
+        createClient({ baseUrl: 'https://example.org' }),
+        '@viewer:example.org'
+      );
+      const events = ['$anchor', '$part', '$first', '$aside', '$later'].map((id, index) => {
+        const isReply = id === '$first' || id === '$later';
+        const media = index === (related ? 1 : 0);
+        return new MatrixEvent({
+          event_id: id,
+          type: MessageEvent.RoomMessage,
+          room_id: room.roomId,
+          sender: '@reader:example.org',
+          origin_server_ts: Date.UTC(2026, 5, 1, 12, 0, related && index < 2 ? 0 : index),
+          content: {
+            msgtype: media ? 'm.file' : 'm.text',
+            body: media ? 'harbor.txt' : id,
+            ...(media && { url: 'mxc://example.org/harbor' }),
+            ...(index < 2 &&
+              (related
+                ? { [key]: 'send' }
+                : {
+                    [SUBMISSION_CONTENT_KEY]: {
+                      id: 'send',
+                      version: 2,
+                      more: index === 0,
+                      index,
+                      total: 2,
+                      role: media ? 'attachment' : 'caption',
+                    },
+                  })),
+            'm.relates_to': {
+              rel_type: 'm.thread',
+              event_id: '$root',
+              is_falling_back: !isReply,
+              ...(isReply && { 'm.in_reply_to': { event_id: '$part' } }),
+            },
+          },
+        });
+      });
+      const { renderer } = await mountFeature(
+        events.map((event, index) => rowFor(event, index)),
+        '$root',
+        undefined,
+        {
+          tilePlacement: { start: 0 },
+          attachmentSends: attachmentSendRows({
+            room,
+            rows: events,
+            relatedAttachments: related ? { keys: [key] } : undefined,
+          }),
+        }
+      );
+      const reply = (id: string) => renderer.root.findByProps({ 'data-message-id': id }).props.reply;
+      expect(renderer.root.findAllByProps({ 'data-message-id': '$part' })).toHaveLength(0);
+      expect(reply('$later')?.props.replyEventId).toBe('$part');
+      expect(reply('$first')).toBeUndefined();
     }
   );
 
@@ -1238,6 +1307,7 @@ describe('timeline message feature', () => {
     const { renderer } = await mountFeature([rowFor(anchor)], threadId, undefined, {
       attachmentSends: {
         byAnchor: new Map([['$anchor', { anchor, caption, members }]]),
+        anchorByTail: new Map([[members[1]!.getId()!, '$anchor']]),
         hiddenEventIds: new Set([members[1]!.getId()!]),
       },
     });
@@ -1858,6 +1928,7 @@ describe('Fork from here', () => {
         room,
         attachmentSends: {
           byAnchor: new Map([[anchorId, { anchor, caption, members: [anchor, file] }]]),
+          anchorByTail: new Map([[fileId, anchorId]]),
           hiddenEventIds: new Set([fileId]),
         },
       });

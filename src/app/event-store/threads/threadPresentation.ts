@@ -360,7 +360,9 @@ export const resolveThreadPresentationSnapshot = ({
     (datedRetainedOwner ||
       reply.eventId === cacheAnchorId(summaryReply) ||
       (cacheAnchorId(bundledReply) &&
-        !knownReplies.some((event) => event?.getId() === bundledReply?.getId() && isFolded(event))))
+        !knownReplies.some(
+          (event) => event && event.getId() === bundledReply?.getId() && isFolded(event)
+        )))
   )
     reply = undefined;
   const fallback = !reply && allowFallback;

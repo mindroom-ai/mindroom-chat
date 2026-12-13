@@ -146,7 +146,8 @@ const send = async (footer: Locator, caption?: string) => {
 const sendThreadReply = (
   { roomId, accessToken }: { roomId: string; accessToken: string },
   rootId: string,
-  body: string
+  body: string,
+  replyTo?: string
 ) =>
   sendRoomMessage(HOMESERVER, accessToken, roomId, {
     msgtype: 'm.text',
@@ -154,8 +155,8 @@ const sendThreadReply = (
     'm.relates_to': {
       rel_type: 'm.thread',
       event_id: rootId,
-      is_falling_back: true,
-      'm.in_reply_to': { event_id: rootId },
+      is_falling_back: replyTo === undefined,
+      'm.in_reply_to': { event_id: replyTo ?? rootId },
     },
   });
 
@@ -280,6 +281,36 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
   await expect(chip).toHaveText('3 replies');
   await expect(copyFileLink(row, 'crossing.zip')).toBeVisible();
   await findParts(page, captionEvent, file);
+});
+
+test('a reply to a grouped caption quotes it only after an intervening message', async ({
+  page,
+}) => {
+  const world = await setup(page, 'caption_reply', 'compact', true);
+  const caption = 'Map of the fictional harbor';
+  const file = 'harbor-map.png';
+  await sendFiles(page, footerOf(page, 'thread'), [imageFile(file)], caption);
+  const anchor = await eventByBody(world, file);
+  const { event_id: captionId } = await eventByBody(world, caption);
+  const group = rowOf(page, anchor.event_id);
+  await expect(group.getByRole('img', { name: file, exact: true })).toBeVisible();
+  await expect(group.getByText(caption, { exact: true })).toBeVisible();
+
+  const firstBody = 'The map is clear';
+  const first = await sendThreadReply(world, world.rootId, firstBody, captionId);
+  const middle = await sendThreadReply(world, world.rootId, 'The ferry has arrived');
+  const laterBody = 'Please mark the pier on the map';
+  const later = await sendThreadReply(world, world.rootId, laterBody, captionId);
+
+  const firstRow = rowOf(page, first);
+  await expect(firstRow).toContainText(firstBody);
+  await expect(rowOf(page, middle)).toBeVisible();
+  const laterRow = rowOf(page, later);
+  await expect(laterRow).toContainText(laterBody);
+  const quote = `button[data-event-id="${captionId}"]`;
+  await expect(laterRow.locator(quote).filter({ hasText: caption })).toBeVisible();
+  await expect(rowOf(page, captionId)).toHaveCount(0);
+  await expect(firstRow.locator(quote)).toHaveCount(0);
 });
 
 test('media-only sends are one reply in an existing thread, with the member deep link still available', async ({
