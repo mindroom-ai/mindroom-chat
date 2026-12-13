@@ -19,7 +19,11 @@ export type ModalLayerFocus = Pick<
   'initialFocus' | 'fallbackFocus' | 'returnFocusOnDeactivate' | 'setReturnFocus'
 >;
 
-export type ModalLayerProps = {
+type ModalLayerName =
+  | { 'aria-label': string; 'aria-labelledby'?: string }
+  | { 'aria-label'?: string; 'aria-labelledby': string };
+
+export type ModalLayerProps = ModalLayerName & {
   /** Defaults to open; a closed layer renders nothing. */
   open?: boolean;
   /** Runs once when Escape or a click outside the dialog dismisses it. */
@@ -27,7 +31,9 @@ export type ModalLayerProps = {
   /** While a request runs, Escape and outside clicks leave the dialog open. */
   busy?: boolean;
   focus?: ModalLayerFocus;
-  /** The dialog surface. */
+  role?: 'dialog' | 'alertdialog';
+  'aria-describedby'?: string;
+  /** The styled surface, without its own modal role. */
   children: ReactNode;
 };
 
@@ -47,6 +53,10 @@ export function ModalLayer({
   onClose,
   busy = false,
   focus,
+  role = 'dialog',
+  'aria-label': label,
+  'aria-labelledby': labelledBy,
+  'aria-describedby': describedBy,
   children,
 }: ModalLayerProps) {
   // focus-trap reads its options once, when the layer opens; the handlers read the latest props.
@@ -80,7 +90,14 @@ export function ModalLayer({
               !menusRef.current?.hasChildNodes() && !hadMenuOnPress.current && dismiss(),
           }}
         >
-          <div style={{ display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }}>
+          <div
+            role={role}
+            aria-modal="true"
+            aria-label={label}
+            aria-labelledby={labelledBy}
+            aria-describedby={describedBy}
+            style={{ display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }}
+          >
             <PopOutContainerProvider value={menus ?? undefined}>
               {children}
               <div ref={mountMenus} />

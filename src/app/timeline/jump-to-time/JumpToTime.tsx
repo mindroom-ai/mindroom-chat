@@ -245,6 +245,7 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
 
   return (
     <ModalLayer
+      aria-labelledby={HEADING_ID}
       onClose={requestClose}
       busy={looking}
       focus={{ initialFocus: false, fallbackFocus: () => dialogRef.current ?? document.body }}
@@ -252,9 +253,6 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
       <Dialog
         ref={dialogRef}
         tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={HEADING_ID}
         style={{ inlineSize: dialogWidth, maxBlockSize: 'calc(100dvb - 2rem)', overflowY: 'auto' }}
       >
         <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>

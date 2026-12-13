@@ -1176,8 +1176,8 @@ function ExampleCover({ room }: { room: Room }) {
 
 function RoomDialog({ room, close }: { room: Room; close: () => void }) {
   return (
-    <ModalLayer onClose={close}>
-      <Dialog role="dialog" aria-label="Example dialog">
+    <ModalLayer aria-label="Example dialog" onClose={close}>
+      <Dialog>
         <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
           <Text size="H4" style={{ flexGrow: 1 }}>
             Example dialog

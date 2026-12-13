@@ -204,7 +204,7 @@ describe('eslint.config.plugin.mjs', () => {
   it('allows file inputs and SDK kit controls', async () => {
     expect(
       await lint(`import { TextField, ModalLayer } from '@mindroom/client-sdk/ui';
-      export const Panel = () => <ModalLayer onClose={() => {}}><TextField ariaLabel="Note" /><input type="file" /></ModalLayer>;`)
+      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><TextField ariaLabel="Note" /><input type="file" /></ModalLayer>;`)
     ).toEqual([]);
   });
 

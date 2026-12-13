@@ -128,15 +128,13 @@ export function FormSheet({
     );
   return (
     <ModalLayer
+      aria-label={title}
       busy={busy}
       onClose={onClose}
       focus={{ fallbackFocus: () => ref.current ?? document.body }}
     >
       <Dialog
         ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
         tabIndex={-1}
         className={classNames(css.Sheet, glassDenseOverBackdrop)}
       >

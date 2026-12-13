@@ -135,6 +135,7 @@ export function AiRunControls({ info, content, eventId, children }: AiRunControl
       {children(renderableInfo && controls)}
       {renderableInfo && returnFocus && (
         <ModalLayer
+          aria-label={title}
           onClose={closeDetails}
           focus={{
             initialFocus: () => closeRef.current ?? false,
@@ -144,9 +145,6 @@ export function AiRunControls({ info, content, eventId, children }: AiRunControl
           <Dialog
             className={glassDenseOverBackdrop}
             variant="Background"
-            role="dialog"
-            aria-modal="true"
-            aria-label={title}
             // As wide as the details, which set their own width for desktop and phone.
             style={{ width: 'fit-content', maxWidth: 'calc(100vw - 24px)' }}
           >

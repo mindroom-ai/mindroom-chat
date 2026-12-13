@@ -649,8 +649,8 @@ describe('androidBackButton', () => {
         };
         const button = <button type="button">OK</button>;
         return layer === 'ModalLayer' ? (
-          <ModalLayer busy={busy} onClose={close}>
-            <div role="dialog">{button}</div>
+          <ModalLayer aria-label="Details" busy={busy} onClose={close}>
+            {button}
           </ModalLayer>
         ) : (
           <BottomSheet busy={busy} title="Details" closeLabel="Close" requestClose={close}>

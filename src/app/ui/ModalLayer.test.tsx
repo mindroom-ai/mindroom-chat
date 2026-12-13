@@ -5,6 +5,7 @@ import { cleanup, createEvent, fireEvent, render, screen } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DialogOpenerContext, ModalLayer } from './ModalLayer';
 
+import { ActionDialog } from './ActionDialog';
 import { BottomSheet } from './BottomSheet';
 import { PopOut } from './directional';
 
@@ -35,10 +36,8 @@ describe('ModalLayer in a pop-out that opened it', () => {
     const hide = vi.fn(() => show);
     const layer = (open: boolean) => (
       <DialogOpenerContext value={hide}>
-        <ModalLayer open={open} onClose={vi.fn()}>
-          <div role="dialog">
-            <button type="button">Details</button>
-          </div>
+        <ModalLayer aria-label="Details" open={open} onClose={vi.fn()}>
+          <button type="button">Details</button>
         </ModalLayer>
       </DialogOpenerContext>
     );
@@ -94,14 +93,28 @@ function NestedMenu() {
   );
 }
 
+it('includes an ActionDialog\'s portaled menu in its named modal without nesting modal roles', () => {
+  render(
+    <ActionDialog label="Regenerate summary" busy={false} onClose={vi.fn()}>
+      <NestedMenu />
+    </ActionDialog>
+  );
+  const dialog = screen.getByRole('dialog', { name: 'Regenerate summary' });
+  fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+  const choice = screen.getByRole('menuitem', { name: 'Choice' });
+  expect(dialog.getAttribute('aria-modal')).toBe('true');
+  expect(choice.closest('[data-layer-host]')?.parentElement).toBe(dialog);
+  expect(screen.getAllByRole('dialog')).toEqual([dialog]);
+});
+
 describe.each(['ModalLayer', 'BottomSheet'] as const)('%s dismissal', (layer) => {
   const show = () => {
     const close = vi.fn();
     const content = <NestedMenu />;
     render(
       layer === 'ModalLayer' ? (
-        <ModalLayer onClose={close}>
-          <div role="dialog">{content}</div>
+        <ModalLayer aria-label="Details" onClose={close}>
+          {content}
         </ModalLayer>
       ) : (
         <BottomSheet title="Details" closeLabel="Close" requestClose={close}>

@@ -24,6 +24,7 @@ export function ActionDialog({ label, onClose, busy, initialFocus, children }: A
   const dialogRef = useRef<HTMLDivElement>(null);
   return (
     <ModalLayer
+      aria-label={label}
       onClose={onClose}
       busy={busy}
       focus={{
@@ -34,9 +35,6 @@ export function ActionDialog({ label, onClose, busy, initialFocus, children }: A
     >
       <Dialog
         ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
         tabIndex={-1}
         style={{
           display: 'flex',
