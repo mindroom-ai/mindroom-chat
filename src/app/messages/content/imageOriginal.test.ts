@@ -55,21 +55,26 @@ describe('imageOriginal', () => {
   });
 
   it('skips probing for non-HEIC and caches native support only for real HEIF containers', async () => {
-    mocks.downloadCachedAttachment.mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
-    expect(await load('mxc://ex/png', 'image/png')).toEqual({ src: 'blob:img-1' });
+    const png = new Blob(['png'], { type: 'image/png' });
+    mocks.downloadCachedAttachment.mockResolvedValueOnce(png);
+    expect(await load('mxc://ex/png', 'image/png')).toEqual({
+      src: 'blob:img-1',
+      downloadBlob: png,
+    });
     expect(probe).not.toHaveBeenCalled();
 
     const close = vi.fn();
     probe.mockResolvedValue({ close });
     const jpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: 'image/heic' });
     const signal = new AbortController().signal;
+    const heic = makeHeicBlob('heic');
     mocks.downloadCachedAttachment
       .mockResolvedValueOnce(jpeg)
-      .mockResolvedValueOnce(makeHeicBlob('heic'))
+      .mockResolvedValueOnce(heic)
       .mockResolvedValueOnce(makeHeicBlob('mif1'));
 
     await load('mxc://ex/jpg');
-    await load('mxc://ex/h1');
+    expect((await load('mxc://ex/h1')).downloadBlob).toBe(heic);
     await load('mxc://ex/h2', 'image/heic', signal);
 
     // Mislabeled JPEG did not cache native support; h1 did, so h2 skipped probing while keeping cap+signal.

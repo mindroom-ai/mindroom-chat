@@ -355,7 +355,13 @@ export const ImageContent = as<'div', ImageContentProps>(
           </>
         ) : (
           <>
-            {preview}
+            {shortcuts && albumMore === undefined ? (
+              <div className={css.PhotoTraySpace} style={{ inlineSize: style?.width }}>
+                {preview}
+              </div>
+            ) : (
+              preview
+            )}
             {unavailable && actions}
           </>
         )}

@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { MAX_ATTACHMENT_PHOTO_PREVIEWS as MAX_TILES } from '../../event-store/timeline/completeAttachmentSends';
 import { MsgType, type MatrixEvent } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -21,6 +20,8 @@ type Attachment = {
   shownInCaption: boolean;
   plain: boolean;
 };
+
+const MAX_TILES = 4;
 
 /** Only consecutive plain photos share a grid. All other bodies stay in their own slot. */
 export function AttachmentSendFiles({

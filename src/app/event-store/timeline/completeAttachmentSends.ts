@@ -9,8 +9,6 @@ import {
 } from '../../matrix/protocol/submission';
 import { isConfirmedMatrixEventId } from '../threads/threadRouteUtils';
 
-export const MAX_ATTACHMENT_PHOTO_PREVIEWS = 4;
-
 export type CompleteAttachmentSend = {
   anchor: MatrixEvent;
   caption: MatrixEvent | undefined;

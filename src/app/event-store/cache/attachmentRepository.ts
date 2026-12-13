@@ -33,8 +33,6 @@ import {
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
 import { MAX_CANVAS_DOCUMENT_BYTES } from '../../matrix/protocol/chatUiProtocol';
-import { readSubmissionPart, SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
-import { MAX_ATTACHMENT_PHOTO_PREVIEWS } from '../timeline/completeAttachmentSends';
 
 export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent };
 
@@ -370,18 +368,6 @@ export const prefetchEventAttachments = async (
 ): Promise<void> => {
   const sessionId = getSessionId(mx);
   const messages = collectEventAttachments(events).filter((message) => message.attachments.length);
-  const deferredPhotos = new Set<string | undefined>();
-  if (options.tier === 'media') {
-    // An offline sweep may see only part of a send. Leave possible overflow to the timeline
-    // or the viewer; an explicit offline download still includes every attachment it did before.
-    for (const event of events) {
-      const content = event.getOriginalContent();
-      if (content.msgtype !== 'm.image') continue;
-      const part = readSubmissionPart(content[SUBMISSION_CONTENT_KEY]);
-      if (part?.role === 'attachment' && part.index >= MAX_ATTACHMENT_PHOTO_PREVIEWS)
-        deferredPhotos.add(event.getId());
-    }
-  }
   const leases = new Map(
     messages.map((message) => [
       message.roomId,
@@ -393,7 +379,6 @@ export const prefetchEventAttachments = async (
       if (options.signal?.aborted) throw abortError();
       const writeLease = leases.get(message.roomId)!;
       if (!isCacheStoreWriteLeaseCurrent(writeLease)) continue;
-      if (attachment.tier === 'images' && deferredPhotos.has(message.eventId)) continue;
       const maxBytes = getAttachmentDownloadMaxBytes(attachment, options);
       if (maxBytes === false) continue;
       const cached = await getCachedAttachmentMetadata(sessionId, attachment.mxcUri);

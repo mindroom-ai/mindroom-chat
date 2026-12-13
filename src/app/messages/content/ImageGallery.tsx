@@ -97,7 +97,7 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
     if (next) setCurrentId(next.eventId);
   };
   const retry = () => setAttempt((count) => count + 1);
-  const failDecode = () => setOriginal({ key, failed: true });
+  const failDecode = () => setOriginal({ key, downloadBlob: shown?.downloadBlob, failed: true });
 
   return (
     <ImageOverlay

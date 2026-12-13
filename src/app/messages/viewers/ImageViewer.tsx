@@ -43,7 +43,7 @@ type DownloadState = 'idle' | 'saving' | 'failed';
  * at a plain Download.
  */
 const useSaveMedia = (src: string | undefined, fileName: string, downloadBlob?: Blob) => {
-  const mediaKey: string | Blob | undefined = src || downloadBlob;
+  const mediaKey: string | Blob | undefined = downloadBlob ?? src;
   const [saved, setSaved] = useState<{ key: string | Blob; state: DownloadState }>();
   const blobRef = useRef<{ key: string | Blob; blob: Blob }>(undefined);
   const state = mediaKey !== undefined && saved?.key === mediaKey ? saved.state : 'idle';
@@ -74,7 +74,7 @@ type ImageViewerProps = {
   alt: string;
   /** The picture; until it is there the image area shows a spinner. */
   src?: string;
-  /** Original attachment bytes to save when `src` is a converted display copy (e.g. HEIC). */
+  /** Original attachment bytes to save, even if no display image is available. */
   downloadBlob?: Blob;
   allowDownload?: boolean;
   headerActions?: ReactNode;

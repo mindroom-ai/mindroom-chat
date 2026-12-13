@@ -23,13 +23,18 @@ export const PhotoPreview = style({
 
 const photoFrame = createContainer();
 export const PhotoFrame = style({ containerName: photoFrame, containerType: 'size' });
+const shortPhotoSpace = '5rem';
+export const PhotoTraySpace = style({
+  maxInlineSize: '100%',
+  selectors: { [`&:has(> ${PhotoFrame})`]: { minBlockSize: shortPhotoSpace } },
+});
 export const PhotoUnavailable = style({ minBlockSize: '2.5rem' });
 
 export const PhotoActions = style([
   glassSurface({ level: 'overlay', variant: 'Surface' }),
   {
     position: 'absolute',
-    insetBlockStart: '100%',
+    insetBlockEnd: `min(0px, calc(100% - ${shortPhotoSpace}))`,
     insetInlineEnd: 'min(0rem, calc(100% - 4.5rem))',
     padding: config.space.S100,
     borderRadius: config.radii.R300,
@@ -40,11 +45,16 @@ export const PhotoActions = style([
       [`${RelativeBase}:has(${PhotoPreview} :focus-visible) > &`]: { visibility: 'visible' },
       '&:focus-within': { visibility: 'visible' },
     },
-    // Below a short thumbnail, not across its open target.
-    '@container': { [`${photoFrame} (min-height: 5rem)`]: { insetBlockStart: 0 } },
+    // In the reserved space for a short photo; at the top edge otherwise (including albums).
+    '@container': {
+      [`${photoFrame} (min-height: ${shortPhotoSpace})`]: { insetBlockStart: 0, insetBlockEnd: 'auto' },
+    },
     '@media': {
       '(hover: hover)': {
-        selectors: { [`${RelativeBase}:hover > &`]: { visibility: 'visible' } },
+        selectors: {
+          [`${RelativeBase}:hover > &`]: { visibility: 'visible' },
+          [`${PhotoTraySpace}:hover > ${RelativeBase} > &`]: { visibility: 'visible' },
+        },
       },
     },
   },

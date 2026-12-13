@@ -313,6 +313,36 @@ describe('ImageGallery', () => {
     expect(shown()).toBe('blob:2');
   });
 
+  it.each(['jpeg', 'png'])(
+    'keeps the original and event link for an overflow %s that cannot be decoded',
+    async (format) => {
+      saveFile.mockClear();
+      const fourth = slide('$d');
+      const name = `e.${format}`;
+      const mimeType = `image/${format}`;
+      const fifth = { ...slide('$e'), body: name, mimeType };
+      const original = new Blob(['original photo bytes'], { type: mimeType });
+      render(<Conversation slides={[A, B, C, fourth, fifth]} origin={fourth} />);
+
+      press('ArrowRight');
+      expect(screen.getByText('5 / 5')).toBeTruthy();
+      await act(async () => {
+        downloads.calls.at(-1)?.resolve(original);
+      });
+      fireEvent.error(screen.getByRole('img', { name }));
+
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: `Copy Link: ${name}` })).toBeTruthy();
+      const download = screen.getByRole('button', { name: 'Download' });
+      expect(download.hasAttribute('disabled')).toBe(false);
+      await act(async () => {
+        fireEvent.click(download);
+      });
+      expect(saveFile).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), name);
+      expect(saveFile.mock.calls[0]?.[0]?.size).toBe(original.size);
+    }
+  );
+
   it('shows only its own picture outside a conversation, without a counter or arrows', async () => {
     render(<Conversation origin={B} />);
     await finish(B.url);

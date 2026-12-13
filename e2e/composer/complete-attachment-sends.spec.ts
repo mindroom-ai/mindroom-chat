@@ -25,6 +25,10 @@ const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAMAAADipIp7AAAAA1BMVEU8gs1ma2XqAAAAIklEQVR42u3BAQEAAACCIP+vbkhAAQAAAAAAAAAAAAAA7wYwYAAB7wCmQgAAAABJRU5ErkJggg==',
   'base64'
 );
+const shortPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAIAAAAAYCAAAAAAXYKo5AAAAJUlEQVR4nO3OIQEAAAACIKc73RkWWEB6FgEBAQEBAQEBAQGBd2AsbgBbdoatRQAAAABJRU5ErkJggg==',
+  'base64'
+);
 const textFile = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('Notes') });
 const imageFile = (name: string, buffer = png) => ({ name, mimeType: 'image/png', buffer });
 const zipFile = (name: string) => ({
@@ -374,11 +378,6 @@ test('a compact photo album keeps all twenty originals in timeline order', async
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const world = await setup(page, 'album', 'threaded');
-  const mediaRequests: string[] = [];
-  page.on('request', (request) => {
-    if (/\/(download|thumbnail)\//.test(request.url()))
-      mediaRequests.push(new URL(request.url()).pathname);
-  });
   const files = Array.from({ length: 20 }, (_, i) => imageFile(`album-${i + 1}.png`));
   await sendFiles(page, footerOf(page, 'room'), files);
   const root = await eventByBody(world, 'album-1.png');
@@ -388,9 +387,6 @@ test('a compact photo album keeps all twenty originals in timeline order', async
   await expect(photos).toHaveCount(4);
   const [a, b, c, d] = await Promise.all(
     [0, 1, 2, 3].map(async (i) => (await photos.nth(i).boundingBox())!)
-  );
-  expect(mediaRequests).not.toContainEqual(
-    expect.stringContaining(String(last.content.url).slice('mxc://'.length))
   );
   expect(a!.y).toBe(b!.y);
   expect(c!.y).toBe(d!.y);
@@ -429,10 +425,6 @@ test('a short photo keeps View and the loaded preview clickable at their centers
   await seedSettings(page, { mediaAutoLoad: false });
   const world = await setup(page, 'short_photo', 'classic');
   const filename = 'short-chart.png';
-  const shortPng = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAIAAAAAYCAAAAAAXYKo5AAAAJUlEQVR4nO3OIQEAAAACIKc73RkWWEB6FgEBAQEBAQEBAQGBd2AsbgBbdoatRQAAAABJRU5ErkJggg==',
-    'base64'
-  );
   await sendFiles(page, footerOf(page, 'room'), [imageFile(filename, shortPng)]);
   const event = await eventByBody(world, filename);
   const row = rowOf(page, event.event_id);
@@ -511,6 +503,57 @@ test.describe('on a narrow touchscreen', () => {
       expect(box.height + 0.01).toBeGreaterThanOrEqual(44);
     }
     expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+
+  test('a held short photo keeps its center and the next file’s shortcuts tappable', async ({
+    context,
+    page,
+  }) => {
+    const world = await setup(page, 'short_photo_touch', 'classic');
+    const filename = 'short-chart.png';
+    await sendFiles(page, footerOf(page, 'room'), [
+      imageFile(filename, shortPng),
+      zipFile('charts.zip'),
+    ]);
+    const root = await eventByBody(world, filename);
+    const row = rowOf(page, root.event_id);
+    const photo = row.getByRole('img', { name: filename, exact: true });
+    const copy = copyFileLink(row, 'charts.zip');
+    const download = row.getByRole('button', { name: 'Download charts.zip', exact: true });
+    const photoLink = copyFileLink(row, filename);
+    await expect(row.locator('[data-photo-preview]')).toBeVisible();
+    await expect(photoLink).toBeHidden();
+    await expect(download).toBeInViewport();
+    await photo.scrollIntoViewIfNeeded();
+    const box = (await photo.boundingBox())!;
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+    });
+    await expect(photoLink).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    for (const action of [photo, copy, download]) {
+      await expect(action).toBeInViewport({ ratio: 1 });
+      expect(
+        await action.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+          );
+        })
+      ).toBe(true);
+    }
+    const photoDownload = row.getByRole('button', { name: `Download ${filename}`, exact: true });
+    const original = page.waitForEvent('download');
+    await photoDownload.tap();
+    expect((await original).suggestedFilename()).toBe(filename);
+    const saved = page.waitForEvent('download');
+    await download.tap();
+    expect((await saved).suggestedFilename()).toBe('charts.zip');
+    await photo.tap();
+    await expect(page.getByRole('dialog', { name: filename, exact: true })).toBeVisible();
   });
 
   test('the overflow opens an unloaded album without taking the View or Retry hitbox', async ({
