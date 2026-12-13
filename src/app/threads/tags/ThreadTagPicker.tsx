@@ -87,14 +87,27 @@ export function ThreadTagPicker({ availableTags, onAddTag, disabled }: ThreadTag
       </div>
       <div className={classNames(ScrollableMenuRows, pickerCss.Rows)}>
         {canCreate && (
-          <MenuItem type="button" size="300" radii="300" onClick={() => choose(normalizedQuery)}>
+          <MenuItem
+            type="button"
+            size="300"
+            radii="300"
+            className={pickerCss.Option}
+            onClick={() => choose(normalizedQuery)}
+          >
             <Text size="T300" truncate>
               {t('mindroomUi.threads.threadTagPicker.createTag', { tag: normalizedQuery })}
             </Text>
           </MenuItem>
         )}
         {suggestions.map((tag) => (
-          <MenuItem key={tag} type="button" size="300" radii="300" onClick={() => choose(tag)}>
+          <MenuItem
+            key={tag}
+            type="button"
+            size="300"
+            radii="300"
+            className={pickerCss.Option}
+            onClick={() => choose(tag)}
+          >
             <Text size="T300" truncate>
               {tag}
             </Text>

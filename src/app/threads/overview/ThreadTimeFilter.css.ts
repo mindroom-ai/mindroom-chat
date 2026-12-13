@@ -37,4 +37,8 @@ export const Custom = style({
   padding: config.space.S100,
   borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
 });
-export const Apply = style({ minBlockSize: toRem(34) });
+export const Apply = style({
+  '@media': {
+    'not all and (pointer: coarse)': { selectors: { '&&': { minBlockSize: toRem(34) } } },
+  },
+});

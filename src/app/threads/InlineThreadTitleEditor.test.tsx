@@ -185,7 +185,7 @@ describe('InlineThreadTitleEditor', () => {
     startEditing(renderer);
     const click = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
     await act(async () => {
-      input(renderer).props.onContextMenu(click);
+      renderer.root.findByProps({ className: 'TitleEditor' }).props.onContextMenu(click);
     });
     expect(click.stopPropagation).toHaveBeenCalled();
     expect(click.preventDefault).not.toHaveBeenCalled();

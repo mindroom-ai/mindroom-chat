@@ -129,7 +129,11 @@ export function InlineThreadTitleEditor({
   const tooLong = shown.tooLong && length > SUMMARY_MAX_LENGTH;
   return (
     <>
-      <div className={css.TitleEditor}>
+      <div
+        className={css.TitleEditor}
+        // A right-click anywhere in the editor belongs to the field, not the banner's menu.
+        onContextMenu={(event) => event.stopPropagation()}
+      >
         <TextField
           ref={inputRef}
           className={css.TitleInput}
@@ -140,8 +144,6 @@ export function InlineThreadTitleEditor({
           disabled={shown.saving}
           onChange={(event) => update({ ...shown, draft: event.target.value })}
           onBlur={save}
-          // The banner's own menu waits: right-click and the menu keys keep the field's native menu.
-          onContextMenu={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
             if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
               event.stopPropagation();
