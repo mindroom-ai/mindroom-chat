@@ -7,7 +7,7 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import { Suspense, useEffect, type ReactNode } from 'react';
+import { Suspense, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TranscriptionClient } from '../app/calls/transcription/api';
 import type { AgentServer } from '../app/computer/agentServer';
@@ -376,28 +376,128 @@ describe('useMindroomDeploymentServer', () => {
     await expect(server.token()).rejects.toMatchObject({ status: 0 });
   });
 
-  it('does not return a token or socket that finishes after authorization changes', async () => {
+  it('uses the committed config when a child layout effect requests on mount and origin change', async () => {
+    const answers = fakeFetch();
+    let config = configFor([BASE_URL]);
+    const requests: Promise<unknown>[] = [];
+    const Page = () => {
+      const { server } = useMindroomDeploymentServer();
+      useLayoutEffect(() => {
+        if (server) requests.push(server.request(PATH).catch((error: unknown) => error));
+      }, [server]);
+      return null;
+    };
+    const Wrapper = wrapper(() => config);
+    const view = render(
+      <Wrapper>
+        <Page />
+      </Wrapper>
+    );
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]).toEqual({});
+    config = configFor([BASE_URL], 'https://new.example.org');
+    view.rerender(
+      <Wrapper>
+        <Page />
+      </Wrapper>
+    );
+    expect(requests).toHaveLength(2);
+    expect(await requests[1]).toEqual({});
+    expect(answers.signInOrigins()).toEqual([DEPLOYMENT, 'https://new.example.org']);
+  });
+
+  it.each(['openid', 'exchange'])(
+    'does not dispatch account operations revoked during %s',
+    async (stage) => {
+      const answers = fakeFetch();
+      const openid = deferred<IOpenIDToken>();
+      const exchange = deferred<Response>();
+      if (stage === 'openid') openId.requestToken.mockReturnValueOnce(openid.promise);
+      else answers.request.mockReturnValueOnce(exchange.promise);
+      const opened = vi.fn();
+      vi.stubGlobal(
+        'WebSocket',
+        class {
+          constructor() {
+            opened();
+          }
+          addEventListener() {}
+          close() {}
+        }
+      );
+      let config = configFor([BASE_URL]);
+      const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+        wrapper: wrapper(() => config),
+      });
+      const server = result.current.server!;
+      const operations = Promise.allSettled([
+        server.request(PATH),
+        server.send(PATH),
+        server.token(),
+        server.openSocket(PATH),
+      ]);
+      await vi.waitFor(() =>
+        expect(stage === 'openid' ? openId.requestToken : answers.request).toHaveBeenCalledOnce()
+      );
+      config = configFor([]);
+      rerender();
+      openid.resolve(OPENID_TOKEN);
+      exchange.resolve(json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 }));
+      const outcomes = await operations;
+      expect(answers.request).toHaveBeenCalledTimes(stage === 'openid' ? 0 : 1);
+      expect(opened).not.toHaveBeenCalled();
+      expect(outcomes).toEqual(
+        Array.from({ length: 4 }, () => ({
+          status: 'rejected',
+          reason: expect.objectContaining({ status: 0 }),
+        }))
+      );
+    }
+  );
+
+  it('does not retry an old origin after a 401 arrives following revocation', async () => {
+    const answers = fakeFetch();
+    const refusal = deferred<Response>();
+    answers.route.mockReturnValueOnce(refusal.promise);
     let config = configFor([BASE_URL]);
     const { result, rerender } = renderHook(useMindroomDeploymentServer, {
       wrapper: wrapper(() => config),
     });
-    const server = result.current.server!;
-    const shared = serverAt(mx, DEPLOYMENT);
-    const token = deferred<string>();
-    const socket = deferred<WebSocket>();
-    const close = vi.fn();
-    vi.spyOn(shared, 'token').mockReturnValueOnce(token.promise);
-    vi.spyOn(shared, 'openSocket').mockReturnValueOnce(socket.promise);
-    const signIn = server.token();
-    const connect = server.openSocket(PATH);
+    const pending = Promise.allSettled([result.current.server!.send(PATH)]);
+    await vi.waitFor(() => expect(answers.routes()).toEqual([`${DEPLOYMENT}${PATH}`]));
+    config = configFor([BASE_URL], 'https://new.example.org');
+    rerender();
+    refusal.resolve(json({}, 401));
+    const [outcome] = await pending;
+    expect(answers.signIns()).toBe(1);
+    expect(answers.routes()).toEqual([`${DEPLOYMENT}${PATH}`]);
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { status: 0 } });
+  });
+
+  it('keeps a shared sign-in for an ordinary caller, but not the revoked deployment request', async () => {
+    const answers = fakeFetch();
+    const openid = deferred<IOpenIDToken>();
+    openId.requestToken.mockReturnValueOnce(openid.promise);
+    let config = configFor([BASE_URL]);
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(() => config),
+    });
+    const ordinary = '/api/plugins/example/ordinary';
+    const pending = Promise.allSettled([
+      result.current.server!.request(PATH),
+      serverAt(mx, DEPLOYMENT).request(ordinary),
+    ]);
+    await vi.waitFor(() => expect(openId.requestToken).toHaveBeenCalledOnce());
     config = configFor([]);
     rerender();
-    expect(result.current).toEqual({ server: undefined, pending: false });
-    token.resolve('session');
-    socket.resolve({ close } as unknown as WebSocket);
-    await expect(signIn).rejects.toMatchObject({ status: 0 });
-    await expect(connect).rejects.toMatchObject({ status: 0 });
-    expect(close).toHaveBeenCalledOnce();
+    openid.resolve(OPENID_TOKEN);
+    const outcomes = await pending;
+    expect(answers.routes()).toEqual([`${DEPLOYMENT}${ordinary}`]);
+    expect(outcomes).toMatchObject([
+      { status: 'rejected', reason: { status: 0 } },
+      { status: 'fulfilled', value: {} },
+    ]);
+    expect(answers.signIns()).toBe(1);
   });
 
   it('never uses the old account or device session after switching', async () => {

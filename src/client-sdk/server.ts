@@ -165,45 +165,6 @@ const deploymentOrigin = (
   return origin && isDirectOriginEligible(origin) ? origin : undefined;
 };
 
-const deploymentServerAt = (
-  mx: MatrixClient,
-  origin: string,
-  sessionId: string
-): MindroomServer => {
-  const shared = serverAt(mx, origin);
-  const assertAuthorized = () => {
-    if (deploymentOrigin(mx, getClientConfig(), sessionId) !== origin) {
-      throw new MindroomServerError('The MindRoom deployment server is no longer available.', 0);
-    }
-  };
-  const guard = async <T>(call: () => Promise<T>): Promise<T> => {
-    assertAuthorized();
-    return call();
-  };
-  return {
-    origin,
-    request: <T>(path: string, init?: RequestInit) => guard(() => shared.request<T>(path, init)),
-    send: (path, init) => guard(() => shared.send(path, init)),
-    openSocket: (path) =>
-      guard(async () => {
-        const socket = await shared.openSocket(path);
-        try {
-          assertAuthorized();
-          return socket;
-        } catch (error) {
-          socket.close();
-          throw error;
-        }
-      }),
-    token: (options) =>
-      guard(async () => {
-        const token = await shared.token(options);
-        assertAuthorized();
-        return token;
-      }),
-  };
-};
-
 /** The explicitly configured direct server for the active account, without room discovery. */
 export const useMindroomDeploymentServer = (): {
   server: MindroomServer | undefined;
@@ -217,7 +178,10 @@ export const useMindroomDeploymentServer = (): {
     userId && isHomeserverBaseUrl(baseUrl) ? createSessionId(baseUrl, userId) : undefined;
   const origin = mx && sessionId ? deploymentOrigin(mx, config, sessionId) : undefined;
   const server = useMemo(
-    () => (mx && sessionId && origin ? deploymentServerAt(mx, origin, sessionId) : undefined),
+    () =>
+      mx && sessionId && origin
+        ? serverAt(mx, origin, () => deploymentOrigin(mx, getClientConfig(), sessionId) === origin)
+        : undefined,
     [mx, sessionId, origin]
   );
   return { server, pending: false };
