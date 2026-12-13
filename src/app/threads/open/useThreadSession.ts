@@ -422,7 +422,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
         viewport.resetForOpen();
         if (isLocalEchoEventId(threadId)) {
-          reset(shouldScrollToLatestOnOpen);
+          reset();
           render.reset(threadId);
           const localRoot = room.findEventById(threadId);
           if (localRoot) render.append(threadId, [localRoot]);

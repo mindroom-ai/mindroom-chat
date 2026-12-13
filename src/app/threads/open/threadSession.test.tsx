@@ -730,7 +730,7 @@ describe('thread session opening', () => {
       threadId: '~local',
     });
     expect(fixture.rendered.get('~local')).toBe(local);
-    expect(view.session.snapshot.open).toMatchObject({ editResetEpoch: 1, latestPending: true });
+    expect(view.session.snapshot.open).toMatchObject({ editResetEpoch: 1, latestPending: false });
     expect(fixture.runtime.viewport.resetForOpen).toHaveBeenCalledOnce();
     expect(fixture.runtime.render.reset).toHaveBeenCalledExactlyOnceWith('~local');
     expect(loadThreadCachedSnapshot).not.toHaveBeenCalled();
@@ -766,6 +766,7 @@ describe('thread session opening', () => {
       const previous = view.session.snapshot;
       expect(fixture.thread.initialize).toHaveBeenCalledOnce();
       expect(previous.open.firstPaintHeld).toBe(true);
+      expect(previous.open.latestPending).toBe(true);
       expect(previous.history).toMatchObject({
         initialBackwardLoading: true,
         hasMoreCachedBack: true,
@@ -786,6 +787,7 @@ describe('thread session opening', () => {
       await act(async () => firstPage.resolve());
       for (const { open, history } of [firstRender, opened, view.session.snapshot]) {
         expect(open).toMatchObject({ firstPaintHeld: false, loadError: false });
+        expect(open.latestPending).toBe(false);
         expect(history).toMatchObject(EMPTY_HISTORY);
         expect(history.cacheCoverage).toBeUndefined();
         expect(
