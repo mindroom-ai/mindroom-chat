@@ -132,12 +132,7 @@ const sendThreadReply = (
     },
   });
 
-const sendFiles = async (
-  page: Page,
-  footer: Locator,
-  files: ReturnType<typeof textFile>[],
-  caption?: string
-) => {
+const stageFiles = async (page: Page, footer: Locator, files: ReturnType<typeof textFile>[]) => {
   await expect(editorOf(footer)).toBeVisible({ timeout: 60_000 });
   const chooser = page.waitForEvent('filechooser');
   const more = footer.getByRole('button', { name: 'More actions', exact: true });
@@ -149,6 +144,15 @@ const sendFiles = async (
   }
   await (await chooser).setFiles(files);
   await expect(footer.getByText(files[0]!.name, { exact: true })).toBeVisible();
+};
+
+const sendFiles = async (
+  page: Page,
+  footer: Locator,
+  files: ReturnType<typeof textFile>[],
+  caption?: string
+) => {
+  await stageFiles(page, footer, files);
   await send(footer, caption);
 };
 
@@ -440,6 +444,29 @@ test('a short photo keeps View and the loaded preview clickable at their centers
   await expect(copyFileLink(row, filename)).toBeVisible();
   await photo.click();
   await expect(page.getByRole('dialog', { name: filename, exact: true })).toBeVisible();
+});
+
+test('a spoiler photo clips its blur until revealed', async ({ page }) => {
+  const world = await setup(page, 'spoiler_photo', 'classic');
+  const filename = 'spoiler.png';
+  const footer = footerOf(page, 'room');
+  await stageFiles(page, footer, [imageFile(filename)]);
+  await footer.getByRole('button', { name: 'Spoiler', exact: true }).click();
+  await send(footer);
+
+  const event = await eventByBody(world, filename);
+  const row = rowOf(page, event.event_id);
+  const photo = row.getByRole('img', { name: filename, exact: true });
+  const layer = photo.locator('..');
+  const frame = layer.locator('..');
+  await expect(layer).toHaveCSS('filter', /^blur\(/);
+  await expect(frame).toHaveCSS('overflow', 'hidden');
+
+  await row.getByRole('button', { name: 'Spoiler', exact: true }).click();
+  await expect(layer).toHaveCSS('filter', 'none');
+  await expect(frame).toHaveCSS('overflow', 'visible');
+  await photo.hover();
+  await expect(copyFileLink(row, filename)).toBeVisible();
 });
 
 test.describe('on a narrow touchscreen', () => {
