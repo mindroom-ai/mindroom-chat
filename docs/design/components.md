@@ -197,6 +197,26 @@ export function BoardInspector({ onClose }: { onClose: () => void }) {
 }
 ```
 
+### Actions, non-modal panes, and status cards
+
+Use `KitButton` from `kit/Button` (`Button` in `@mindroom/client-sdk/ui`) for actions.
+Use `tone="primary"` for the main action, the default neutral tone for secondary actions,
+`fill="None"` for a ghost action, and `tone="critical"` for destructive actions.
+Do not use bare Folds `Button` or `Chip` defaults: a bare `Chip` looks like transparent text.
+For pills and tags, use `Chip` from `glass/GlassPrimitives` with an explicit variant, such as
+`variant="SurfaceVariant"`, `variant="Secondary"`, or `variant="Critical"`.
+
+An in-flight submission pane or sub-view is not necessarily a modal. Use `Header` from
+`glass/GlassPrimitives` with `SheetTitleBar` from `DialogChrome.css` for the pane title.
+Use `PhoneBackButton` from `ui/page/PhoneBackButton` on phones. On wider screens, use a glass
+`IconButton` with `Icons.ArrowLeft`, an accessible label, and a directional icon that mirrors in RTL.
+Do not use a bare text "Back" chip.
+
+Pair the in-flight message (`role="status"`) with a Folds `Spinner`; the text should say what
+is happening without relying on the animation. Use a Quiet Glass `Surface` for a floating status
+card, or a subtle bordered card for status inside a pane, to set it apart from the surrounding
+content without making it look like a modal.
+
 ### Plugin SDK
 
 Declare `mindroomClientPlugin.apiVersion: 82` in the plugin manifest. Use the SDK components rather than direct Folds overlay imports or raw controls (except a literal `type="file"` input). The [client plugin guide](../client-plugins.md) describes the SDK boundary and compatibility.

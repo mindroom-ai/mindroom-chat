@@ -375,6 +375,32 @@ describe('overlay focus', () => {
     }
   );
 
+  it('observes a pre-registered layer host on install and reinstall', async () => {
+    uninstall();
+    const host = document.createElement('div');
+    document.getElementById('root')!.append(host);
+    observeLayerHost(host);
+
+    const openAndClose = async () => {
+      trigger.focus();
+      press(trigger, 'Enter');
+      const { layer, first } = menuLayer();
+      host.append(layer);
+      await flush();
+      expect(document.activeElement).toBe(first);
+
+      press(first, 'Escape');
+      layer.remove();
+      await flush();
+      expect(document.activeElement).toBe(trigger);
+    };
+    uninstall = installOverlayFocus(document);
+    await openAndClose();
+    uninstall();
+    uninstall = installOverlayFocus(document);
+    await openAndClose();
+  });
+
   it('treats a dialog in a layer host inside the app as one portaled into the body', async () => {
     // A phone's members sheet: a layer below the top bar, in the app's own tree.
     const host = document.createElement('div');

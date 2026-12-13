@@ -99,3 +99,105 @@ it('folds Turkish dotless I using the app language', async () => {
     expect(screen.queryByRole('menuitemradio', { name: 'Güneş' })).toBeNull();
   }
 });
+
+it.each([
+  { key: 'ArrowDown', name: 'First', value: 'first' },
+  { key: 'ArrowUp', name: 'Last', value: 'last' },
+])('opens on $key and focuses the $name enabled option for Enter', async ({ key, name, value }) => {
+  const onChange = vi.fn();
+  render(
+    <Select
+      ariaLabel="Stage"
+      value="first"
+      clearable
+      searchable
+      onChange={onChange}
+      options={[
+        { value: 'start', label: 'Unavailable start', disabled: true },
+        { value: 'first', label: 'First' },
+        { value: 'last', label: 'Last' },
+        { value: 'end', label: 'Unavailable end', disabled: true },
+      ]}
+    />,
+    { reactStrictMode: true }
+  );
+  const trigger = screen.getByRole('button', { name: 'Stage' });
+  trigger.focus();
+  for (const modifier of [
+    { altKey: true },
+    { ctrlKey: true },
+    { metaKey: true },
+    { isComposing: true },
+    { keyCode: 229 },
+  ]) {
+    expect(fireEvent.keyDown(trigger, { key, ...modifier })).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+  }
+  expect(fireEvent.keyDown(trigger, { key })).toBe(false);
+  const option = screen.getByRole('menuitemradio', { name });
+  expect(document.activeElement).toBe(option);
+  // jsdom does not synthesize a button click for Enter. Send it unless the key was consumed.
+  if (fireEvent.keyDown(option, { key: 'Enter' })) fireEvent.click(option, { detail: 0 });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(value);
+  expect(screen.queryByRole('menu')).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+it('opens and cycles enabled options by their first letter using the app language', async () => {
+  const language = i18next.cloneInstance();
+  await language.changeLanguage('tr');
+  const onChange = vi.fn();
+  render(
+    <I18nextProvider i18n={language}>
+      <Select
+        ariaLabel="Lighting"
+        onChange={onChange}
+        options={[
+          { value: 'unavailable', label: 'IŞIK', disabled: true },
+          { value: 'pearl', label: 'İnci' },
+          { value: 'linden', label: 'Ihlamur' },
+          { value: 'ray', label: 'Işın' },
+        ]}
+      />
+    </I18nextProvider>,
+    { reactStrictMode: true }
+  );
+  const trigger = screen.getByRole('button', { name: 'Lighting' });
+  trigger.focus();
+  for (const event of [
+    { key: 'ı', ctrlKey: true },
+    { key: 'ı', isComposing: true },
+    { key: ' ' },
+  ]) {
+    expect(fireEvent.keyDown(trigger, event)).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+  }
+  expect(fireEvent.keyDown(trigger, { key: 'ı' })).toBe(false);
+  const first = screen.getByRole('menuitemradio', { name: 'Ihlamur' });
+  const second = screen.getByRole('menuitemradio', { name: 'Işın' });
+  expect(document.activeElement).toBe(first);
+  expect(fireEvent.keyDown(first, { key: 'ı' })).toBe(false);
+  expect(document.activeElement).toBe(second);
+  expect(fireEvent.keyDown(second, { key: 'ı' })).toBe(false);
+  expect(document.activeElement).toBe(first);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('displays and clears a value missing from its options', () => {
+  const onChange = vi.fn();
+  render(
+    <Select
+      ariaLabel="Owner"
+      options={[{ value: 'sam', label: 'Sam' }]}
+      value="removed-user"
+      placeholder="Choose an owner"
+      clearable
+      onChange={onChange}
+    />
+  );
+  const trigger = screen.getByRole('button', { name: 'Owner', description: 'removed-user' });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Clear' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('');
+  expect(screen.queryByRole('menu')).toBeNull();
+});

@@ -1,4 +1,5 @@
 import {
+  type KeyboardEventHandler,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -16,7 +17,7 @@ import { ScrollableMenu } from '../ScrollableMenu.css';
 import { useLiveAnchor } from '../useAnchoredCard';
 import * as css from './Picker.css';
 
-type PickerRole = 'listbox' | 'menu' | 'dialog';
+type PickerRole = 'menu' | 'dialog';
 
 export function usePicker(role: PickerRole, disabled?: boolean) {
   const id = useId();
@@ -49,6 +50,8 @@ function TrappedPicker({
   role,
   id,
   panelClassName,
+  focusOnOpen,
+  onKeyDown,
   children,
 }: {
   contentRef: RefObject<HTMLDivElement | null>;
@@ -58,12 +61,15 @@ function TrappedPicker({
   role: PickerRole;
   id: string;
   panelClassName?: string;
+  focusOnOpen?: (panel: HTMLDivElement) => boolean;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   children: ReactNode;
 }) {
   // Focus the popup itself, not a text field that would summon a phone keyboard.
   useEffect(() => {
-    contentRef.current?.focus({ preventScroll: true });
-  }, [contentRef]);
+    const panel = contentRef.current;
+    if (panel && !focusOnOpen?.(panel)) panel.focus({ preventScroll: true });
+  }, [contentRef, focusOnOpen]);
   const Panel = role === 'dialog' ? Surface : Menu;
   const isOpener = (event: Event) => triggerRef.current?.contains(event.target as Node) ?? false;
   const dismiss = () => {
@@ -95,6 +101,7 @@ function TrappedPicker({
         onKeyDown={(event) => {
           // Focus-trap handles wrapping in capture. Don't give the same Tab to FocusScope.
           if (event.key === 'Tab') event.stopPropagation();
+          onKeyDown?.(event);
         }}
       >
         {children}

@@ -19,6 +19,29 @@ export type SelectOption = {
   disabled?: boolean;
 };
 
+export function focusPickerOption(
+  menu: HTMLElement,
+  key: string,
+  locale: string,
+  from?: Element | null
+): boolean {
+  const options = [
+    ...menu.querySelectorAll<HTMLButtonElement>('button[data-picker-label]:enabled'),
+  ];
+  let next: HTMLButtonElement | undefined;
+  if (key === 'ArrowDown') next = options[0];
+  else if (key === 'ArrowUp') next = options.at(-1);
+  else {
+    const after = options.findIndex((option) => option === from) + 1;
+    const needle = key.toLocaleLowerCase(locale);
+    next = [...options.slice(after), ...options.slice(0, after)].find((option) =>
+      option.dataset.pickerLabel?.trimStart().toLocaleLowerCase(locale).startsWith(needle)
+    );
+  }
+  next?.focus();
+  return !!next;
+}
+
 export function PickerOptions({
   options,
   searchable,
@@ -75,6 +98,7 @@ export function PickerOptions({
               type="button"
               role={multiple ? 'menuitemcheckbox' : 'menuitemradio'}
               aria-checked={checked}
+              data-picker-label={label}
               variant={critical ? 'Critical' : 'Surface'}
               fill={checked ? 'Soft' : 'None'}
               size="300"
