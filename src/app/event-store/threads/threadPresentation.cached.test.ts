@@ -77,19 +77,20 @@ it.each([false, true])(
             },
           ],
         },
-        currentRecord: record,
-        currentRootEvent: root,
-        showCompactRoomView: true,
-        compactCachedThreadRootBodyMap: new Map(),
-        compactThreadRootBodyMap: new Map(),
       });
-      expect(update?.nextReplyPreviewText).toBe('Last message before summary');
+      expect(update?.reply?.text).toBe('Last message before summary');
     }
     const newer = buildThreadRecord({
       room,
       threadRootId: '$root',
-      fallbackLatestReplyPreviewText: 'Newer cached reply',
-      fallbackLastSenderId: '@bob:example.org',
+      history: {
+        reply: {
+          eventId: '$cached',
+          ts: 3000,
+          text: 'Newer cached reply',
+          senderId: '@bob:example.org',
+        },
+      },
       summaryInfo: { summaryText: 'Newer cached summary', generatedTs: 3000 },
     });
     expect(newer.presentation.latestReplyPreviewText).toBe('Newer cached reply');
@@ -135,7 +136,7 @@ it.each([false, true])(
       buildThreadRecord({
         room,
         threadRootId: '$root',
-        fallbackLatestReplyPreviewText: 'Newer cached reply',
+        history: { reply: { eventId: '$cached', ts: 3000, text: 'Newer cached reply' } },
       }).presentation.latestReplyPreviewText
     ).toBe('New live reply');
   }

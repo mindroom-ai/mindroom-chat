@@ -76,12 +76,6 @@ export {
   type SerializedThreadFilterState,
 } from './threadFilterSerialization';
 
-export type VisibleThreadRootData = {
-  ids: string[];
-  indexMap: Map<string, number>;
-  bodyMap: Map<string, string>;
-};
-
 // ─── Tri-state helpers ───────────────────────────────────────────────────────
 
 export const matchesTriState = (value: boolean, state: TriState): boolean => {

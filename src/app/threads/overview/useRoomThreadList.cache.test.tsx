@@ -155,7 +155,7 @@ it('restores 400 cached threads while only one is in the SDK and discovery is pe
       threads,
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
     }).ids;
     return null;
   }

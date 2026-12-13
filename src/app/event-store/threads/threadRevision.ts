@@ -8,6 +8,7 @@ import {
   type ReplacementRevision,
 } from '../../matrix/eventRevision';
 import { collectMessageEdits, isReadableEdit, resolveMessageEdits } from '../../matrix/room';
+import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { getEventPreviewContent } from './threadUtils';
 import { resolveThreadPreview, type ThreadPreviewLocalization } from './threadMessagePreview';
 
@@ -20,6 +21,26 @@ export type ThreadSource = {
   senderId?: string;
   text?: string;
   localization?: ThreadPreviewLocalization;
+};
+
+/** Compare observations of one event by edit, distinct replies by their activity. */
+export const mergeThreadSources = (
+  room: Room,
+  current?: ThreadSource,
+  incoming?: ThreadSource
+): ThreadSource | undefined => {
+  const usable = (source?: ThreadSource) =>
+    source &&
+    !isKnownRedactedEventId(room, source.eventId) &&
+    (!source.edit || !isKnownRedactedEventId(room, source.edit.eventId));
+  if (!current || !usable(current)) return usable(incoming) ? incoming : undefined;
+  if (!incoming || !usable(incoming)) return current;
+  if (current.eventId !== incoming.eventId)
+    return (incoming.ts ?? 0) > (current.ts ?? 0) ? incoming : current;
+  if (current.senderId && incoming.senderId !== current.senderId) return current;
+  const order = compareReplacementRevision(incoming.edit, current.edit);
+  if (order !== 0) return order > 0 ? incoming : current;
+  return hasLikelyIncompleteStreamingBody(current.text) ? incoming : current;
 };
 
 export const threadEditRevision = (
@@ -59,22 +80,28 @@ export const resolveThreadRevision = (
   id: string,
   copies: readonly (MatrixEvent | undefined | null)[],
   saved?: ThreadSource,
-  timeline?: EventTimelineSet
+  timeline?: EventTimelineSet,
+  pageEdits?: readonly MatrixEvent[]
 ): ThreadRevision | undefined => {
   if (!id || isKnownRedactedEventId(room, id)) return undefined;
-  let best: ThreadRevision | undefined = saved?.eventId === id ? { source: saved } : undefined;
+  let best: ThreadRevision | undefined =
+    saved?.eventId === id && (!saved.edit || !isKnownRedactedEventId(room, saved.edit.eventId))
+      ? { source: saved }
+      : undefined;
   for (const event of copies) {
     if (event?.getId?.() !== id || event === best?.event || isUnreadableYet(event)) continue;
     if (event.isRedacted?.()) return undefined;
     if (room.roomId && event.getRoomId?.() && event.getRoomId() !== room.roomId) continue;
     const sender = best?.source.senderId;
     if (sender && event.getSender?.() !== sender) continue;
-    const edits =
+    const candidates =
       event instanceof MatrixEvent
-        ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client)).filter((edit) =>
-            threadEditRevision(room, id, event.getSender(), edit, event.getType())
-          )
+        ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client))
         : [];
+    if (pageEdits) candidates.push(...pageEdits);
+    const edits = candidates.filter((edit) =>
+      threadEditRevision(room, id, event.getSender(), edit, event.getType())
+    );
     const { shown, content } = edits.length
       ? resolveMessageEdits(event, edits)
       : {
@@ -87,6 +114,14 @@ export const resolveThreadRevision = (
     const edit = getReplacementRevision(event.getSender(), shown?.event);
     const order = compareReplacementRevision(edit, best?.source.edit);
     if (order < 0 || (order === 0 && best?.event)) continue;
+    // At the same revision a complete saved copy can repair a streaming placeholder.
+    if (
+      order === 0 &&
+      best?.source.text &&
+      !hasLikelyIncompleteStreamingBody(best.source.text) &&
+      hasLikelyIncompleteStreamingBody(content?.body)
+    )
+      continue;
     best = {
       event,
       shown,

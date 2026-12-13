@@ -9,37 +9,15 @@ import {
 import type { Room } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
-import type { ThreadCacheCoverage } from '../../event-store/threads/types';
-import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
+import type { ThreadHistory } from '../../event-store/threads/threadRecord';
+import { mergeThreadSources } from '../../event-store/threads/threadRevision';
 
-export type ThreadOverviewCachedMetadataSnapshot = {
-  compactRootBodyMap: Map<string, string>;
-  compactRootSourceTsMap: Map<string, number>;
-  lastActivityTsMap: Map<string, number>;
-  latestReplyPreviewMap: Map<string, string>;
-  latestReplyTsMap?: Map<string, number>;
-  lastSenderIdMap: Map<string, string>;
-  messageCountMap: Map<string, number>;
-  coverageMap: Map<string, ThreadCacheCoverage>;
-};
+type HistoryRows = ReadonlyMap<string, ThreadHistory>;
+export type ThreadOverviewCachedMetadataUpdate = ThreadHistory & { rootId: string };
 
-export type ThreadOverviewCachedMetadataUpdate = {
-  rootId: string;
-  nextActivityTs?: number;
-  nextPreview?: string;
-  nextPreviewSourceTs?: number;
-  nextReplyPreviewText?: string;
-  nextReplyTs?: number;
-  nextLastSenderId?: string;
-  nextMessageCount?: number;
-  nextCacheCoverage?: ThreadCacheCoverage;
-};
-
-export type ApplyThreadOverviewCachedMetadataUpdatesOptions = {
-  includeCompactRootBody: boolean;
-};
-
-export type ThreadOverviewCachedMetadataController = ThreadOverviewCachedMetadataSnapshot & {
+export type ThreadOverviewCachedMetadataController = {
+  rows: HistoryRows;
   trustVersion: number;
   compactRootPreviewAttemptCountsRef: MutableRefObject<Map<string, number>>;
   /**
@@ -47,158 +25,36 @@ export type ThreadOverviewCachedMetadataController = ThreadOverviewCachedMetadat
    * Cache writes while the list was disconnected went unheard.
    */
   inheritedRootIdsRef: MutableRefObject<Set<string>>;
-  applyUpdate: (
-    update: ThreadOverviewCachedMetadataUpdate | null | undefined,
-    options?: ApplyThreadOverviewCachedMetadataUpdatesOptions
-  ) => void;
-  applyUpdates: (
-    updates: ThreadOverviewCachedMetadataUpdate[],
-    options: ApplyThreadOverviewCachedMetadataUpdatesOptions
-  ) => void;
-};
-
-export const createEmptyThreadOverviewCachedMetadata =
-  (): ThreadOverviewCachedMetadataSnapshot => ({
-    compactRootBodyMap: new Map(),
-    compactRootSourceTsMap: new Map(),
-    lastActivityTsMap: new Map(),
-    latestReplyPreviewMap: new Map(),
-    latestReplyTsMap: new Map(),
-    lastSenderIdMap: new Map(),
-    messageCountMap: new Map(),
-    coverageMap: new Map(),
-  });
-
-const updateMap = <K, V>(
-  previous: Map<K, V>,
-  entries: Array<{ key: K; value: V | undefined }>
-): Map<K, V> => {
-  let next: Map<K, V> | undefined;
-
-  entries.forEach(({ key, value }) => {
-    if (value === undefined || Object.is(previous.get(key), value)) return;
-    if (!next) next = new Map(previous);
-    next.set(key, value);
-  });
-
-  return next ?? previous;
+  applyUpdates: (updates: ThreadOverviewCachedMetadataUpdate[]) => void;
 };
 
 export const applyThreadOverviewCachedMetadataUpdates = (
-  previous: ThreadOverviewCachedMetadataSnapshot,
-  updates: ThreadOverviewCachedMetadataUpdate[],
-  { includeCompactRootBody }: ApplyThreadOverviewCachedMetadataUpdatesOptions
-): ThreadOverviewCachedMetadataSnapshot => {
-  if (updates.length === 0) return previous;
-
-  const compactRootBodyMap = includeCompactRootBody
-    ? updateMap(
-        previous.compactRootBodyMap,
-        updates.map(({ rootId, nextPreview }) => ({ key: rootId, value: nextPreview }))
-      )
-    : previous.compactRootBodyMap;
-  const compactRootSourceTsMap = includeCompactRootBody
-    ? updateMap(
-        previous.compactRootSourceTsMap,
-        updates.map(({ rootId, nextPreviewSourceTs }) => ({
-          key: rootId,
-          value: nextPreviewSourceTs,
-        }))
-      )
-    : previous.compactRootSourceTsMap;
-  const lastActivityTsMap = updateMap(
-    previous.lastActivityTsMap,
-    updates.map(({ rootId, nextActivityTs }) => ({ key: rootId, value: nextActivityTs }))
-  );
-  const latestReplyPreviewMap = updateMap(
-    previous.latestReplyPreviewMap,
-    updates.map(({ rootId, nextReplyPreviewText }) => ({
-      key: rootId,
-      value: nextReplyPreviewText,
-    }))
-  );
-  const lastSenderIdMap = updateMap(
-    previous.lastSenderIdMap,
-    updates.map(({ rootId, nextLastSenderId }) => ({ key: rootId, value: nextLastSenderId }))
-  );
-  const latestReplyTsMap = updateMap(
-    previous.latestReplyTsMap ?? new Map<string, number>(),
-    updates.map(({ rootId, nextReplyTs }) => ({ key: rootId, value: nextReplyTs }))
-  );
-  const messageCountMap = updateMap(
-    previous.messageCountMap,
-    updates.map(({ rootId, nextMessageCount }) => ({ key: rootId, value: nextMessageCount }))
-  );
-  const coverageMap = updateMap(
-    previous.coverageMap,
-    updates.map(({ rootId, nextCacheCoverage }) => ({ key: rootId, value: nextCacheCoverage }))
-  );
-
-  if (
-    compactRootBodyMap === previous.compactRootBodyMap &&
-    compactRootSourceTsMap === previous.compactRootSourceTsMap &&
-    lastActivityTsMap === previous.lastActivityTsMap &&
-    latestReplyPreviewMap === previous.latestReplyPreviewMap &&
-    latestReplyTsMap === previous.latestReplyTsMap &&
-    lastSenderIdMap === previous.lastSenderIdMap &&
-    messageCountMap === previous.messageCountMap &&
-    coverageMap === previous.coverageMap
-  ) {
-    return previous;
+  room: Room,
+  previous: HistoryRows,
+  updates: ThreadOverviewCachedMetadataUpdate[]
+): HistoryRows => {
+  let rows: Map<string, ThreadHistory> | undefined;
+  for (const update of updates) {
+    const { rootId } = update;
+    const current = (rows ?? previous).get(rootId);
+    const next: ThreadHistory = {
+      root: mergeThreadSources(room, current?.root, update.root),
+      reply: mergeThreadSources(room, current?.reply, update.reply),
+      activity: Math.max(current?.activity ?? 0, update.activity ?? 0) || undefined,
+      messageCount: Math.max(current?.messageCount ?? 0, update.messageCount ?? 0) || undefined,
+      coverage: update.coverage ?? current?.coverage,
+    };
+    if (arePlainValuesEqual(current ?? {}, next)) continue;
+    rows ??= new Map(previous);
+    rows.set(rootId, next);
   }
-
-  return {
-    compactRootBodyMap,
-    compactRootSourceTsMap,
-    lastActivityTsMap,
-    latestReplyPreviewMap,
-    latestReplyTsMap,
-    lastSenderIdMap,
-    messageCountMap,
-    coverageMap,
-  };
-};
-
-export const mergeCompactThreadRootBodyMaps = (
-  liveBodyMap: ReadonlyMap<string, string>,
-  cachedBodyMap: ReadonlyMap<string, string>,
-  liveSourceTsMap: ReadonlyMap<string, number> = new Map(),
-  cachedSourceTsMap: ReadonlyMap<string, number> = new Map()
-): Map<string, string> => {
-  // Prefer a complete preview over a truncated streaming placeholder. When
-  // both observations are complete, revision timestamps decide; unavailable
-  // timestamps retain the SDK-first fallback instead of guessing freshness.
-  const bodyMap = new Map(cachedBodyMap);
-  liveBodyMap.forEach((value, key) => {
-    const cachedValue = bodyMap.get(key);
-    if (!cachedValue) {
-      bodyMap.set(key, value);
-      return;
-    }
-
-    const liveIncomplete = hasLikelyIncompleteStreamingBody(value);
-    const cachedIncomplete = hasLikelyIncompleteStreamingBody(cachedValue);
-    if (liveIncomplete !== cachedIncomplete) {
-      bodyMap.set(key, liveIncomplete ? cachedValue : value);
-      return;
-    }
-
-    const liveSourceTs = liveSourceTsMap.get(key);
-    const cachedSourceTs = cachedSourceTsMap.get(key);
-    bodyMap.set(
-      key,
-      cachedSourceTs !== undefined && liveSourceTs !== undefined && cachedSourceTs > liveSourceTs
-        ? cachedValue
-        : value
-    );
-  });
-  return bodyMap;
+  return rows ?? previous;
 };
 
 type RoomSnapshot = {
   room: Room;
   trustVersion: number;
-  snapshot: ThreadOverviewCachedMetadataSnapshot;
+  rows: HistoryRows;
 };
 
 /**
@@ -217,7 +73,7 @@ const snapshotOf = (room: Room, trustVersion: number): RoomSnapshot =>
   retainedRoomSnapshot(room, trustVersion) ?? {
     room,
     trustVersion,
-    snapshot: createEmptyThreadOverviewCachedMetadata(),
+    rows: new Map(),
   };
 
 export const useThreadOverviewCachedMetadata = (
@@ -231,7 +87,7 @@ export const useThreadOverviewCachedMetadata = (
     current = snapshotOf(room, trustVersion);
     setEntry(current);
   }
-  const { snapshot } = current;
+  const { rows } = current;
   const compactRootPreviewAttemptCountsRef = useRef(new Map<string, number>());
   const inheritedRootIdsRef = useRef(new Set<string>());
   const connected = useRef<Pick<RoomSnapshot, 'room' | 'trustVersion'>>(undefined);
@@ -242,7 +98,7 @@ export const useThreadOverviewCachedMetadata = (
     }
     // Activity reconnects before hydration's passive effects. Recheck the cache as on a remount.
     const kept = retainedRoomSnapshot(room, trustVersion);
-    inheritedRootIdsRef.current = new Set(kept?.snapshot.coverageMap.keys());
+    inheritedRootIdsRef.current = new Set(kept?.rows.keys());
   }, [room, trustVersion]);
   const published = useRef<RoomSnapshot>(undefined);
   useLayoutEffect(() => {
@@ -254,43 +110,26 @@ export const useThreadOverviewCachedMetadata = (
   }, [room, current]);
 
   const applyUpdates = useCallback(
-    (
-      updates: ThreadOverviewCachedMetadataUpdate[],
-      options: ApplyThreadOverviewCachedMetadataUpdatesOptions
-    ) => {
+    (updates: ThreadOverviewCachedMetadataUpdate[]) => {
       // Async work can finish after trust changes but before React cleans up the old effect.
       if (getAgentTrustVersion(room.roomId) !== trustVersion) return;
       setEntry((previous) => {
         if (previous.room !== room || previous.trustVersion !== trustVersion) return previous;
-        const next = applyThreadOverviewCachedMetadataUpdates(previous.snapshot, updates, options);
-        return next === previous.snapshot ? previous : { ...previous, snapshot: next };
+        const next = applyThreadOverviewCachedMetadataUpdates(room, previous.rows, updates);
+        return next === previous.rows ? previous : { ...previous, rows: next };
       });
     },
     [room, trustVersion]
   );
 
-  const applyUpdate = useCallback(
-    (
-      update: ThreadOverviewCachedMetadataUpdate | null | undefined,
-      options: ApplyThreadOverviewCachedMetadataUpdatesOptions = {
-        includeCompactRootBody: true,
-      }
-    ) => {
-      if (!update) return;
-      applyUpdates([update], options);
-    },
-    [applyUpdates]
-  );
-
   return useMemo(
     () => ({
-      ...snapshot,
+      rows,
       trustVersion,
       compactRootPreviewAttemptCountsRef,
       inheritedRootIdsRef,
-      applyUpdate,
       applyUpdates,
     }),
-    [applyUpdate, applyUpdates, snapshot, trustVersion]
+    [applyUpdates, rows, trustVersion]
   );
 };

@@ -3,6 +3,7 @@ import { EventStatus, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord, buildThreadRecordMap } from './threadRecord';
+import { threadRecordSearchText } from './threadFreeText';
 import * as threadUtils from './threadUtils';
 import * as roomThreadList from './roomThreadList';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
@@ -59,6 +60,39 @@ const makeRoom = ({
   }) as unknown as Room;
 
 describe('buildThreadRecord', () => {
+  it('does not reintroduce a removed detached edit through the root preview or search', () => {
+    const room = makeRoom();
+    const root = new MatrixEvent({
+      room_id: room.roomId,
+      event_id: '$root',
+      sender: '@sender:server',
+      origin_server_ts: 100,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Original' },
+    });
+    root.makeReplaced(
+      new MatrixEvent({
+        ...root.event,
+        event_id: '$removed',
+        origin_server_ts: 200,
+        content: {
+          msgtype: 'm.text',
+          body: '* Stale',
+          'm.new_content': { msgtype: 'm.text', body: 'Stale' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+        },
+      })
+    );
+    const options = { room, threadRootId: '$root', threadRootEvent: root };
+    const before = buildThreadRecord(options).presentation.rootSource!;
+    expect(before.edit?.eventId).toBe('$removed');
+    Object.assign(room, { redactedBundledEdits: new Set(['$removed']) });
+    const record = buildThreadRecord({ ...options, history: { root: before } });
+    expect(threadRecordSearchText(record)).not.toContain('Stale');
+    expect(record.presentation.rootPreviewText).toBe('Original');
+    expect(record.presentation.rootSource?.edit).toBeUndefined();
+  });
+
   it('shares one visible-reply snapshot within a build and refreshes it after redaction', () => {
     const root = makeEvent({ eventId: '$root', sender: '@me:server', body: 'Root' });
     const reply = makeEvent({
@@ -180,8 +214,12 @@ describe('buildThreadRecord', () => {
     const loaded = [root, caption];
     const thread = Object.assign(makeSdkThread(root, loaded, 1), { replyToEvent: caption });
     const room = makeRoom({ rootEvent: root, thread });
-    const build = (fallbackLatestReplyPreviewText?: string) =>
-      buildThreadRecord({ room, threadRootId: '$root', fallbackLatestReplyPreviewText });
+    const build = (text?: string) =>
+      buildThreadRecord({
+        room,
+        threadRootId: '$root',
+        history: { reply: text ? { eventId: '$caption', ts: 1500, text } : undefined },
+      });
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,
       status: { replyCount: 1 },
@@ -228,7 +266,11 @@ describe('buildThreadRecord', () => {
       thread: makeSdkThread(rootEvent, makeReplies(13), 24),
     });
 
-    const record = buildThreadRecord({ room, threadRootId: '$root', fallbackMessageCount: 13 });
+    const record = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      history: { messageCount: 13 },
+    });
 
     expect(record.presentation.messageCount).toBe(24);
     expect(record.status.replyCount).toBe(24);
@@ -242,7 +284,7 @@ describe('buildThreadRecord', () => {
       room,
       threadRootId: '$root',
       threadRootEvent: rootEvent,
-      fallbackMessageCount: 13,
+      history: { messageCount: 13 },
     });
 
     expect(record.presentation.messageCount).toBe(24);
@@ -258,7 +300,7 @@ describe('buildThreadRecord', () => {
       threadRootId: '$root',
       threadRootEvent: rootEvent,
       fallbackReplyCount: 1,
-      fallbackMessageCount: 13,
+      history: { messageCount: 13 },
     });
 
     expect(record.presentation.messageCount).toBe(13);
@@ -273,7 +315,7 @@ describe('buildThreadRecord', () => {
       thread: makeSdkThread(rootEvent, [rootEvent, ...makeReplies(1)], 1),
     });
 
-    const record = buildThreadRecord({ room, threadRootId: '$root', fallbackMessageCount: 2 });
+    const record = buildThreadRecord({ room, threadRootId: '$root', history: { messageCount: 2 } });
 
     expect(record.presentation.messageCount).toBe(1);
     expect(record.status.replyCount).toBe(1);
@@ -293,7 +335,7 @@ describe('buildThreadRecord', () => {
       threadRootId: '$root',
       threadRootEvent: rootEvent,
       fallbackReplyCount: 12,
-      fallbackMessageCount: 12,
+      history: { messageCount: 12 },
     };
 
     const record = buildThreadRecord(options);
@@ -368,9 +410,15 @@ describe('buildThreadRecord', () => {
         messageCount: 8,
         generatedTs: 2000,
       },
-      rootPreviewText: 'Cached root preview',
-      fallbackLatestReplyPreviewText: 'stale cached reply',
-      fallbackMessageCount: 4,
+      history: {
+        root: {
+          eventId: '$root',
+          edit: { eventId: '$edit', ts: 2000 },
+          text: 'Cached root preview',
+        },
+        reply: { eventId: '$old', text: 'stale cached reply', ts: 100 },
+        messageCount: 4,
+      },
       scheduledStatus: {
         scheduledTaskCount: 1,
         cronDescription: 'At 09:00',
@@ -523,8 +571,9 @@ describe('buildThreadRecord', () => {
         ],
       ]),
       fallbackReplyCountMap: new Map([['$root', 1]]),
-      rootPreviewTextMap: new Map([['$root', 'Cached root']]),
-      fallbackMessageCountMap: new Map([['$root', 1]]),
+      historyMap: new Map([
+        ['$root', { root: { eventId: '$root', text: 'Cached root' }, messageCount: 1 }],
+      ]),
       fallbackParticipantMap: new Map([['$root', ['@fallback:server']]]),
       threadResolutionMap: new Map([
         [
@@ -565,7 +614,7 @@ describe('buildThreadRecord', () => {
     });
   });
 
-  it('builds a per-room record map directly from overview fallback maps', () => {
+  it('builds a per-room record map directly from overview history', () => {
     const rootEvent = makeEvent({
       eventId: '$root',
       sender: '@me:server',
@@ -578,22 +627,32 @@ describe('buildThreadRecord', () => {
       room,
       threadRootIds: ['$root'],
       threadRootEventMap: new Map([['$root', rootEvent]]),
-      rootPreviewTextMap: new Map([['$root', 'Cached root preview']]),
-      fallbackLatestReplyPreviewMap: new Map([['$root', 'Cached latest reply']]),
-      fallbackLastSenderIdMap: new Map([['$root', '@cached:server']]),
-      fallbackMessageCountMap: new Map([['$root', 3]]),
-      fallbackLastActivityTsMap: new Map([['$root', 9000]]),
-      cacheCoverageMap: new Map([
+      historyMap: new Map([
         [
           '$root',
           {
-            eventCount: 3,
-            oldestTs: 1000,
-            newestTs: 9000,
-            backwardToken: null,
-            relationSnapshotComplete: true,
-            tailLoaded: true,
-            expectedReplyCount: 3,
+            root: {
+              eventId: '$root',
+              edit: { eventId: '$edit', ts: 2000 },
+              text: 'Cached root preview',
+            },
+            reply: {
+              eventId: '$reply',
+              senderId: '@cached:server',
+              ts: 9000,
+              text: 'Cached latest reply',
+            },
+            messageCount: 3,
+            activity: 9000,
+            coverage: {
+              eventCount: 3,
+              oldestTs: 1000,
+              newestTs: 9000,
+              backwardToken: null,
+              relationSnapshotComplete: true,
+              tailLoaded: true,
+              expectedReplyCount: 3,
+            },
           },
         ],
       ]),

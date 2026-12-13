@@ -406,12 +406,16 @@ it('retains cached reply metadata for an answered room-scope root before threads
   const record = buildStandaloneIndexRecord(rootId, roots, {
     room,
     cachedMetadata: {
-      messageCountMap: new Map([[rootId, 1]]),
-      latestReplyPreviewMap: new Map([[rootId, 'Cached reply']]),
-      latestReplyTsMap: new Map([[rootId, replyTs]]),
-      lastSenderIdMap: new Map([[rootId, replier]]),
-      lastActivityTsMap: new Map([[rootId, replyTs]]),
-      coverageMap: new Map(),
+      rows: new Map([
+        [
+          rootId,
+          {
+            messageCount: 1,
+            activity: replyTs,
+            reply: { eventId: '$reply', senderId: replier, ts: replyTs, text: 'Cached reply' },
+          },
+        ],
+      ]),
     },
     fallbackParticipantMap: new Map([[rootId, [replier]]]),
   });
@@ -482,14 +486,19 @@ it.each(['mounted', 'unmounted'])(
     const before = thread.rootEvent?.getUnsigned()['m.relations'];
     expect(before?.['m.thread']).toBeDefined();
     act(() =>
-      first.result.current.cachedMetadata.applyUpdate({
-        rootId,
-        nextReplyPreviewText: 'Sample reply',
-        nextReplyTs: lastReply.getTs(),
-        nextActivityTs: lastReply.getTs(),
-        nextLastSenderId: replier,
-        nextMessageCount: 1,
-      })
+      first.result.current.cachedMetadata.applyUpdates([
+        {
+          rootId,
+          reply: {
+            eventId: '$last-reply',
+            text: 'Sample reply',
+            ts: lastReply.getTs(),
+            senderId: replier,
+          },
+          activity: lastReply.getTs(),
+          messageCount: 1,
+        },
+      ])
     );
     if (compact === 'unmounted') first.unmount();
 
@@ -505,7 +514,7 @@ it.each(['mounted', 'unmounted'])(
     const checkRecord = () => {
       const { cachedMetadata, standaloneRoots } = result.current;
       expect(standaloneRoots).toEqual([thread.rootEvent]);
-      expect(cachedMetadata.latestReplyPreviewMap.get(rootId)).toBe('Sample reply');
+      expect(cachedMetadata.rows.get(rootId)?.reply?.text).toBe('Sample reply');
       const record = buildStandaloneIndexRecord(rootId, standaloneRoots, {
         room,
         fallbackReplyCountMap: new Map([[rootId, 1]]),

@@ -1,18 +1,13 @@
-import { Direction, IEvent, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import {
   getEditedEvent,
-  getLatestEdit,
   getLatestMessageContent,
   isHiddenReferenceEvent,
   isEventOrderedAfter,
 } from '../../matrix/room';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
-import type { CachedThreadEventPage } from '../cache/eventRepository';
-import { applySerializedCachedReplaceRelations } from '../cache/eventCacheEditUtils';
-import { createIsKnownRedacted } from '../../matrix/eventRevision';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
-import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import {
   getEffectiveThreadRootActivityTs,
   isPendingLocalEchoThreadRootEvent,
@@ -33,13 +28,7 @@ import { getThreadEditActivityTs, getThreadEventActivityTs } from './useThreadLa
 export type CompactThreadRootData = {
   ids: string[];
   indexMap: Map<string, number>;
-  bodyMap: Map<string, string>;
-  sourceTsMap: Map<string, number>;
-};
-
-export type CompactThreadRootPreviewInfo = {
-  previewText: string;
-  sourceTs: number;
+  eventMap: Map<string, MatrixEvent>;
 };
 
 export type CompactThreadRootEntry = {
@@ -153,14 +142,15 @@ const hasCompactThreadActivity = (thread: Thread, rootEvent: MatrixEvent | undef
   return linkedReplyState ? !linkedReplyState.historyComplete : false;
 };
 
-export const getCompactThreadRootPreviewInfo = (
+/** Only for deciding whether to request missing edits, not for card presentation. */
+export const getCompactThreadRootBodyPreviewText = (
   event: MatrixEvent | undefined,
   options?: {
     eventId?: string;
     room?: Pick<Room, 'getUnfilteredTimelineSet'>;
     editedEvent?: MatrixEvent;
   }
-): CompactThreadRootPreviewInfo | undefined => {
+): string | undefined => {
   if (!event) return undefined;
 
   let editedEvent = options?.editedEvent ?? event.replacingEvent() ?? undefined;
@@ -178,84 +168,7 @@ export const getCompactThreadRootPreviewInfo = (
   }
   const content = getLatestMessageContent(event, editedEvent) as
     Record<string, unknown> | null | undefined;
-  const previewText = getThreadMessagePreviewText(content);
-  if (!previewText) return undefined;
-
-  const sourceTs = editedEvent?.getTs() ?? event.getTs();
-  return {
-    previewText,
-    sourceTs: Number.isFinite(sourceTs) ? sourceTs : 0,
-  };
-};
-
-export const getCompactThreadRootBodyPreviewText = (
-  event: MatrixEvent | undefined,
-  options?: {
-    eventId?: string;
-    room?: Pick<Room, 'getUnfilteredTimelineSet'>;
-    editedEvent?: MatrixEvent;
-  }
-): string | undefined => getCompactThreadRootPreviewInfo(event, options)?.previewText;
-
-export const getCompactCachedThreadRootPreviewInfo = ({
-  threadId,
-  cachedPage,
-  mapper,
-  room,
-}: {
-  threadId: string;
-  cachedPage: Pick<CachedThreadEventPage, 'rootEvent' | 'events'>;
-  mapper: (rawEvent: IEvent) => MatrixEvent;
-  /** The room, whose redactions leave out the edits a page read before the cache stored them. */
-  room?: Room;
-}): CompactThreadRootPreviewInfo | undefined => {
-  const mappedRootEvent = cachedPage.rootEvent ? mapper(cachedPage.rootEvent as IEvent) : undefined;
-  const mappedEvents = cachedPage.events.map((rawEvent) => mapper(rawEvent as IEvent));
-  const allEvents = mappedRootEvent ? [mappedRootEvent, ...mappedEvents] : mappedEvents;
-
-  if (allEvents.length === 0) return undefined;
-
-  const isKnownRedacted = room ? createIsKnownRedacted(room, new Set()) : undefined;
-  applySerializedCachedReplaceRelations(allEvents, isKnownRedacted);
-
-  const targetEvent = mappedRootEvent ?? allEvents.find((event) => event.getId() === threadId);
-  if (!targetEvent) return undefined;
-
-  const relationEditEvents = mappedEvents.filter((event) => {
-    const relation = event.getRelation();
-    return (
-      relation?.rel_type === 'm.replace' &&
-      relation.event_id === threadId &&
-      !isKnownRedacted?.(event)
-    );
-  });
-  const latestEdit = getLatestEdit(
-    targetEvent,
-    [targetEvent.replacingEvent(), ...relationEditEvents].filter(
-      (event): event is MatrixEvent => !!event
-    )
-  );
-
-  return getCompactThreadRootPreviewInfo(targetEvent, { editedEvent: latestEdit });
-};
-
-export const getCompactCachedThreadActivityTs = ({
-  room,
-  threadId,
-  cachedPage,
-  mapper,
-}: {
-  room: Room;
-  threadId: string;
-  cachedPage: Pick<CachedThreadEventPage, 'rootEvent' | 'events'>;
-  mapper: (rawEvent: IEvent) => MatrixEvent;
-}): number | undefined => {
-  const mappedRootEvent = cachedPage.rootEvent ? mapper(cachedPage.rootEvent as IEvent) : undefined;
-  const mappedEvents = cachedPage.events.map((rawEvent) => mapper(rawEvent as IEvent));
-  const allEvents = mappedRootEvent ? [mappedRootEvent, ...mappedEvents] : mappedEvents;
-
-  applySerializedCachedReplaceRelations(allEvents);
-  return getCompactThreadActivityTs(threadId, allEvents, room);
+  return getThreadMessagePreviewText(content);
 };
 
 /** Read activity from an overview page without attaching any edits to its events. */
@@ -291,24 +204,6 @@ export const getCompactThreadActivityTs = (
   }, undefined);
 };
 
-export const pickPreferredThreadRootPreviewText = ({
-  preferredPreviewText,
-  fallbackPreviewText,
-}: {
-  preferredPreviewText: string | undefined;
-  fallbackPreviewText: string | undefined;
-}): string | undefined => {
-  if (preferredPreviewText && !hasLikelyIncompleteStreamingBody(preferredPreviewText)) {
-    return preferredPreviewText;
-  }
-
-  if (fallbackPreviewText && !hasLikelyIncompleteStreamingBody(fallbackPreviewText)) {
-    return fallbackPreviewText;
-  }
-
-  return preferredPreviewText ?? fallbackPreviewText;
-};
-
 /**
  * The room's listed threads that have replies and whose root is no reply itself, with their roots,
  * in the list's order; the roots in `known` stay out.
@@ -334,21 +229,18 @@ export const buildCompactThreadRootData = ({
   room,
   visibleIds,
   visibleIndexMap,
-  visibleBodyMap,
-  visibleSourceTsMap,
+  visibleEventMap,
   threads,
 }: {
   room: Pick<Room, 'getThread' | 'getUnfilteredTimelineSet'>;
   visibleIds: string[];
   visibleIndexMap: Map<string, number>;
-  visibleBodyMap: Map<string, string>;
-  visibleSourceTsMap?: ReadonlyMap<string, number>;
+  visibleEventMap: Map<string, MatrixEvent>;
   threads: Thread[];
 }): CompactThreadRootData => {
   const ids = [...visibleIds];
   const indexMap = new Map(visibleIndexMap);
-  const bodyMap = new Map(visibleBodyMap);
-  const sourceTsMap = new Map(visibleSourceTsMap);
+  const eventMap = new Map(visibleEventMap);
   let nextIndex =
     visibleIndexMap.size > 0 ? Math.max(...Array.from(visibleIndexMap.values())) + 1 : 0;
 
@@ -357,18 +249,13 @@ export const buildCompactThreadRootData = ({
     indexMap.set(id, nextIndex);
     nextIndex += 1;
 
-    const previewInfo = getCompactThreadRootPreviewInfo(rootEvent, { eventId: id, room });
-    if (previewInfo) {
-      bodyMap.set(id, previewInfo.previewText);
-      sourceTsMap.set(id, previewInfo.sourceTs);
-    }
+    if (rootEvent) eventMap.set(id, rootEvent);
   });
 
   return {
     ids,
     indexMap,
-    bodyMap,
-    sourceTsMap,
+    eventMap,
   };
 };
 
@@ -385,8 +272,7 @@ export const buildCompactZeroReplyRootData = ({
 }): CompactThreadRootData => {
   const ids: string[] = [];
   const indexMap = new Map<string, number>();
-  const bodyMap = new Map<string, string>();
-  const sourceTsMap = new Map<string, number>();
+  const eventMap = new Map<string, MatrixEvent>();
   const seenKnownIds = new Set(knownThreadRootIds);
 
   roomSurfaceEntries.forEach(({ event, absoluteIndex }) => {
@@ -398,21 +284,13 @@ export const buildCompactZeroReplyRootData = ({
     ids.push(eventId);
     indexMap.set(eventId, absoluteIndex);
 
-    const previewInfo = getCompactThreadRootPreviewInfo(event, {
-      eventId,
-      room,
-    });
-    if (previewInfo) {
-      bodyMap.set(eventId, previewInfo.previewText);
-      sourceTsMap.set(eventId, previewInfo.sourceTs);
-    }
+    eventMap.set(eventId, event);
   });
 
   return {
     ids,
     indexMap,
-    bodyMap,
-    sourceTsMap,
+    eventMap,
   };
 };
 
@@ -429,14 +307,7 @@ export const mergeCompactThreadRootData = (
   secondary.indexMap.forEach((value, key) => {
     indexMap.set(key, value);
   });
-  const bodyMap = new Map(primary.bodyMap);
-  secondary.bodyMap.forEach((value, key) => {
-    bodyMap.set(key, value);
-  });
-  const sourceTsMap = new Map(primary.sourceTsMap);
-  secondary.sourceTsMap.forEach((value, key) => {
-    sourceTsMap.set(key, value);
-  });
+  const eventMap = new Map([...primary.eventMap, ...secondary.eventMap]);
   const originalOrder = new Map<string, number>();
 
   [...primary.ids, ...secondary.ids].forEach((id) => {
@@ -455,7 +326,6 @@ export const mergeCompactThreadRootData = (
   return {
     ids,
     indexMap,
-    bodyMap,
-    sourceTsMap,
+    eventMap,
   };
 };

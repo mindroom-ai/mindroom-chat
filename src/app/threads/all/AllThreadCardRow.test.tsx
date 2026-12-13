@@ -166,6 +166,40 @@ it('does not render a plugin preview from an SDK reply superseded by a saved cle
   expect(screen.queryByText(/Old renderer/)).toBeNull();
 });
 
+it('discards a detached root edit on removal, including the plugin and search input', () => {
+  const { room, userId, card } = makeCardFixture();
+  const event = root();
+  event.makeReplaced(
+    reply('$removed', 200, '* Stale', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Stale',
+        'com.example.preview': 'Stale renderer',
+      },
+    })
+  );
+  const read = createCheckpointRoomReader(room, userId);
+  const before = read(saved, undefined, { root: event });
+  expect(before.entry?.rootPreviewText).toBe('Stale');
+  room.redactedBundledEdits.add('$removed');
+  const live = liveEntry(room, event);
+  expect(live.searchableText).not.toContain('stale');
+  const row = read(
+    {
+      ...saved,
+      rootEdit: { eventId: '$removed', ts: 200 },
+      presentation: { ...saved.presentation!, root: 'Stale' },
+    },
+    live,
+    { root: event }
+  );
+  expect(row.entry?.searchableText).not.toContain('stale');
+  expect(row.next?.fact.rootEdit).toBeUndefined();
+  render(card(row.entry!, {}, row.local));
+  expect(screen.queryByText(/Stale/)).toBeNull();
+});
+
 it('uses the listed root edit even when the SDK keeps a more recent reply', async () => {
   const { mx, room, userId, card } = makeCardFixture();
   const support = Thread.hasServerSideSupport;

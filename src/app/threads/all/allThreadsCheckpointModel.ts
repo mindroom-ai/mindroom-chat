@@ -52,6 +52,7 @@ import {
   threadReplyPoint,
   type ThreadReplyObservation,
 } from '../../matrix/client/threadReplyCounts';
+import { resolveThreadRootRevision } from '../../event-store/threads/threadRecord';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import {
   getPreferredVisibleThreadReplyEvents,
@@ -246,18 +247,17 @@ export const createCheckpointRoomReader = (
       !encrypted || event?.isEncrypted() ? event : undefined;
     const localRoot = permitted(restored?.root);
     const saved = encrypted ? undefined : fact?.presentation;
-    const savedRoot = saved && {
-      eventId: id,
-      text: saved.caption ? undefined : saved.root,
-      edit: fact?.rootEdit,
-    };
-    const selectedRoot = resolveThreadRevision(
-      room,
-      id,
-      [sdkRoot, listed, localRoot],
-      savedRoot,
-      room.getUnfilteredTimelineSet()
-    );
+    const sender = (liveRoot ?? localRoot)?.getSender();
+    const savedRoot =
+      saved && (!sender || !fact?.senderId || sender === fact.senderId)
+        ? {
+            eventId: id,
+            text: saved.caption ? undefined : saved.root,
+            edit: fact?.rootEdit,
+            senderId: fact?.senderId,
+          }
+        : undefined;
+    const selectedRoot = resolveThreadRootRevision(room, id, localRoot, savedRoot);
     // An older live copy can still establish identity, not content or mentions.
     const root = selectedRoot?.event ?? liveRoot ?? localRoot;
     if (root?.isRedacted() || isNestedThreadReplyEvent(root)) return { removed: true };

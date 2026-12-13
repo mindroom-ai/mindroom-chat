@@ -132,9 +132,7 @@ describe('folded secret-request notices as thread reply previews', () => {
         threadRootId: ROOT,
         rootEvent: root,
         thread: unopenedThread,
-        fallbackLatestReplyPreviewText: 'API token needed',
-        fallbackLatestReplyTs: 3,
-        fallbackLastSenderId: AGENT,
+        historyReply: { eventId: '$secret', ts: 3, text: 'API token needed', senderId: AGENT },
         ...overrides,
       });
 
@@ -157,8 +155,7 @@ describe('folded secret-request notices as thread reply previews', () => {
     // Cached answer predating the request (t=2 < 3) is NOT the stale prompt and is kept.
     expect(
       presentCached({
-        fallbackLatestReplyPreviewText: 'The release is ready.',
-        fallbackLatestReplyTs: 2,
+        historyReply: { eventId: '$reply', ts: 2, text: 'The release is ready.', senderId: AGENT },
       })
     ).toMatchObject({
       latestReplyPreviewText: 'The release is ready.',
@@ -169,9 +166,7 @@ describe('folded secret-request notices as thread reply previews', () => {
     // Cached reply from a different sender at t=4 (between request t=3 and fold t=5) is preserved.
     expect(
       presentCached({
-        fallbackLatestReplyPreviewText: 'Hold on, checking logs',
-        fallbackLatestReplyTs: 4,
-        fallbackLastSenderId: VIEWER,
+        historyReply: { eventId: '$log', ts: 4, text: 'Hold on, checking logs', senderId: VIEWER },
       })
     ).toMatchObject({
       latestReplyPreviewText: 'Hold on, checking logs',
@@ -184,9 +179,12 @@ describe('folded secret-request notices as thread reply previews', () => {
       presentCached({
         thread: loadedThread,
         bundledPreviews,
-        fallbackLatestReplyPreviewText: 'Follow-up after deploy',
-        fallbackLatestReplyTs: 10,
-        fallbackLastSenderId: VIEWER,
+        historyReply: {
+          eventId: '$follow',
+          ts: 10,
+          text: 'Follow-up after deploy',
+          senderId: VIEWER,
+        },
       })
     ).toMatchObject({
       latestReplyPreviewText: 'Follow-up after deploy',

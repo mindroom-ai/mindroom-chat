@@ -284,9 +284,9 @@ it('uses an unopened bundled reply or the cold record as reply evidence without 
     room,
     threadRootId,
     currentUserId: userId,
-    fallbackLatestReplyPreviewText: 'I checked the bulbs',
-    fallbackLatestReplyTs: 121,
-    fallbackLastSenderId: userId,
+    history: {
+      reply: { eventId: '$cached', ts: 121, text: 'I checked the bulbs', senderId: userId },
+    },
   });
   expect(isThreadCurrentlyIgnored({ ...scope, record })).toBe(false);
   const unreadOnly = {
@@ -307,8 +307,7 @@ it('takes the maximum confirmed event, edit, or record time instead of a pending
     room,
     threadRootId,
     currentUserId: userId,
-    fallbackLastActivityTs: 9999,
-    fallbackLatestReplyTs: 110,
+    history: { activity: 9999, reply: { eventId: '$cached', ts: 110, text: 'Checked' } },
   });
   record.cache.newestTs = 105;
   expect(computeThreadIgnoreWatermarkTs({ room, threadRootId, now: 8000 })).toEqual({

@@ -1,13 +1,13 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import type { VisibleThreadRootData } from '../../event-store/threads/roomThreadOverviewModel';
+import type { CompactThreadRootData } from '../../event-store/threads/compactThreadRootData';
 import { isDeletedThreadStandaloneRoot } from '../../event-store/threads/roomStandaloneRoots';
 import {
   buildThreadRecordMap,
   type ThreadRecordBuildStats,
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
-import type { ThreadOverviewCachedMetadataSnapshot } from './threadOverviewCacheMetadata';
+import type { ThreadOverviewCachedMetadataController } from './threadOverviewCacheMetadata';
 import type { ThreadScheduledStatus } from '../../event-store/threads/threadScheduledStatus';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
@@ -20,23 +20,12 @@ export type BuildThreadIndexRecordMapsOptions = {
   threadId: string | undefined;
   compactViewRequested: boolean;
   room: Room;
-  visibleThreadRootData: VisibleThreadRootData;
-  compactThreadRootData: VisibleThreadRootData;
-  visibleThreadRootEventMap: ReadonlyMap<string, MatrixEvent>;
-  compactThreadRootEventMap: ReadonlyMap<string, MatrixEvent>;
-  compactThreadRootBodyMap: ReadonlyMap<string, string>;
+  visibleThreadRootData: CompactThreadRootData;
+  compactThreadRootData: CompactThreadRootData;
   summaryMap: ReadonlyMap<string, ThreadSummaryInfo>;
   fallbackSummaryMap: ReadonlyMap<string, ThreadSummaryInfo>;
   fallbackReplyCountMap: ReadonlyMap<string, number>;
-  cachedMetadata: Pick<
-    ThreadOverviewCachedMetadataSnapshot,
-    | 'latestReplyPreviewMap'
-    | 'latestReplyTsMap'
-    | 'lastSenderIdMap'
-    | 'messageCountMap'
-    | 'lastActivityTsMap'
-    | 'coverageMap'
-  >;
+  cachedMetadata: Pick<ThreadOverviewCachedMetadataController, 'rows'>;
   fallbackParticipantMap: ReadonlyMap<string, string[]>;
   threadResolutionMap: ReadonlyMap<string, ThreadResolutionLike>;
   currentUserId: string | undefined;
@@ -58,9 +47,6 @@ export const buildThreadIndexRecordMaps = ({
   room,
   visibleThreadRootData,
   compactThreadRootData,
-  visibleThreadRootEventMap,
-  compactThreadRootEventMap,
-  compactThreadRootBodyMap,
   summaryMap,
   fallbackSummaryMap,
   fallbackReplyCountMap,
@@ -87,16 +73,11 @@ export const buildThreadIndexRecordMaps = ({
     fallbackSummaryMap,
     fallbackReplyCountMap,
     ignoreReplyFallback: (id: string) => isDeletedThreadStandaloneRoot(room, id),
-    fallbackLatestReplyPreviewMap: cachedMetadata.latestReplyPreviewMap,
-    fallbackLatestReplyTsMap: cachedMetadata.latestReplyTsMap,
-    fallbackLastSenderIdMap: cachedMetadata.lastSenderIdMap,
-    fallbackMessageCountMap: cachedMetadata.messageCountMap,
-    fallbackLastActivityTsMap: cachedMetadata.lastActivityTsMap,
+    historyMap: cachedMetadata.rows,
     fallbackParticipantMap,
     threadResolutionMap,
     currentUserId,
     scheduledStatusMap,
-    cacheCoverageMap: cachedMetadata.coverageMap,
     // The normal and Compact maps resolve receipt targets against the same synchronous snapshot.
     receiptLookup: { room, targets: new Map<string, MatrixEvent | null>(), stats },
   };
@@ -105,8 +86,7 @@ export const buildThreadIndexRecordMaps = ({
   const normalThreadRecordMap = buildThreadRecordMap({
     ...sharedRecordOptions,
     threadRootIds: visibleThreadRootData.ids,
-    threadRootEventMap: visibleThreadRootEventMap,
-    rootPreviewTextMap: visibleThreadRootData.bodyMap,
+    threadRootEventMap: visibleThreadRootData.eventMap,
     absoluteIndexMap: visibleThreadRootData.indexMap,
     reuse: { previous: previous?.normalThreadRecordMap, changes, pass },
   });
@@ -114,8 +94,7 @@ export const buildThreadIndexRecordMaps = ({
     ? buildThreadRecordMap({
         ...sharedRecordOptions,
         threadRootIds: compactThreadRootData.ids,
-        threadRootEventMap: compactThreadRootEventMap,
-        rootPreviewTextMap: compactThreadRootBodyMap,
+        threadRootEventMap: compactThreadRootData.eventMap,
         absoluteIndexMap: compactThreadRootData.indexMap,
         // Share records from `normalThreadRecordMap` only when they were freshly built in this
         // same synchronous `pass`, never older records kept from `previous`.

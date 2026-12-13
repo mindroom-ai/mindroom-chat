@@ -55,6 +55,7 @@ import {
   resolveThreadRevision,
   type ThreadRevision,
 } from '../../event-store/threads/threadRevision';
+import { resolveThreadRootRevision } from '../../event-store/threads/threadRecord';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 
@@ -196,14 +197,7 @@ export const threadRootForDisplay = (
   id: string,
   selected?: LocalThreadSignalEvents['root']
 ) => {
-  if (!selected)
-    return resolveThreadRevision(
-      room,
-      id,
-      [getThreadRootCandidate(room, id)],
-      undefined,
-      room.getUnfilteredTimelineSet?.()
-    );
+  if (!selected) return resolveThreadRootRevision(room, id);
   const { event, source } = selected;
   if (
     !event ||

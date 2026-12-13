@@ -25,7 +25,6 @@ import {
   type StatusCounts,
   type ThreadFilterState,
   type ThreadSortFreezeState,
-  type VisibleThreadRootData,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 import {
@@ -55,7 +54,7 @@ import {
 import {
   buildCompactThreadRootData,
   buildCompactZeroReplyRootData,
-  getCompactThreadRootPreviewInfo,
+  type CompactThreadRootData,
   listedThreadRoots,
   mergeCompactThreadRootData,
 } from '../../event-store/threads/compactThreadRootData';
@@ -73,10 +72,7 @@ import {
   buildRoomThreadSchedules,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
-import {
-  mergeCompactThreadRootBodyMaps,
-  useThreadOverviewCachedMetadata,
-} from './threadOverviewCacheMetadata';
+import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './threadIndexRecords';
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useThreadTimeNow } from './useThreadTimeNow';
@@ -105,8 +101,7 @@ const EMPTY_RECORD_MAPS: ThreadIndexRecordMaps = {
 const EMPTY_ROOT_DATA = {
   ids: [] as string[],
   indexMap: new Map<string, number>(),
-  bodyMap: new Map<string, string>(),
-  sourceTsMap: new Map<string, number>(),
+  eventMap: new Map<string, MatrixEvent>(),
 };
 type WarmThreadIndexEntry = {
   room: Room;
@@ -160,8 +155,8 @@ export type ThreadIndexSnapshot = {
 
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
   roomSurfaceEventEntries: TimelineEventEntry[];
-  visibleThreadRootData: VisibleThreadRootData;
-  compactThreadRootData: VisibleThreadRootData;
+  visibleThreadRootData: CompactThreadRootData;
+  compactThreadRootData: CompactThreadRootData;
   standaloneRoots: ReturnType<typeof useRoomStandaloneRoots>;
   threadReplyCountMap: Map<string, number>;
   threadParticipantMap: Map<string, string[]>;
@@ -251,20 +246,6 @@ export const withStandaloneThreadRoots = (
     if (isShown(event)) detached.push({ event, absoluteIndex: -(rank + 1) });
   });
   return [...detached, ...entries];
-};
-
-export const buildThreadRootEventMap = (
-  roomSurfaceEventEntries: TimelineEventEntry[],
-  indexMap: ReadonlyMap<string, number>
-): Map<string, MatrixEvent> => {
-  const eventMap = new Map<string, MatrixEvent>();
-  roomSurfaceEventEntries.forEach(({ event }) => {
-    const eventId = event.getId();
-    if (eventId && indexMap.has(eventId)) {
-      eventMap.set(eventId, event);
-    }
-  });
-  return eventMap;
 };
 
 export const resolveFocusedRoomOverviewRootId = ({
@@ -615,25 +596,17 @@ export const useThreadIndex = ({
     if (warmPeek) return EMPTY_ROOT_DATA;
     const ids: string[] = [];
     const indexMap = new Map<string, number>();
-    const bodyMap = new Map<string, string>();
-    const sourceTsMap = new Map<string, number>();
+    const eventMap = new Map<string, MatrixEvent>();
     roomSurfaceEventEntries.forEach(({ event, absoluteIndex }) => {
       const evtId = event.getId();
       if (!evtId) return;
       if (isVisibleThreadRootEvent(event, room, threadResolutionMap, threadReplyCountMap)) {
         ids.push(evtId);
         indexMap.set(evtId, absoluteIndex);
-        const previewInfo = getCompactThreadRootPreviewInfo(event, {
-          eventId: evtId,
-          room,
-        });
-        if (previewInfo) {
-          bodyMap.set(evtId, previewInfo.previewText);
-          sourceTsMap.set(evtId, previewInfo.sourceTs);
-        }
+        eventMap.set(evtId, event);
       }
     });
-    return { ids, indexMap, bodyMap, sourceTsMap };
+    return { ids, indexMap, eventMap };
   }, [
     warmPeek,
     roomSurfaceEventEntries,
@@ -677,8 +650,7 @@ export const useThreadIndex = ({
       room,
       visibleIds: visibleThreadRootData.ids,
       visibleIndexMap: visibleThreadRootData.indexMap,
-      visibleBodyMap: visibleThreadRootData.bodyMap,
-      visibleSourceTsMap: visibleThreadRootData.sourceTsMap,
+      visibleEventMap: visibleThreadRootData.eventMap,
       threads: roomThreadListThreads,
     });
     // Opening a detached root can create an empty SDK Thread. Keep the standalone card
@@ -710,30 +682,7 @@ export const useThreadIndex = ({
   ]);
   const cachedMetadata = useThreadOverviewCachedMetadata(room);
 
-  const compactThreadRootBodyMap = useMemo(() => {
-    if (warmPeek) return compactThreadRootData.bodyMap;
-    return mergeCompactThreadRootBodyMaps(
-      compactThreadRootData.bodyMap,
-      cachedMetadata.compactRootBodyMap,
-      compactThreadRootData.sourceTsMap,
-      cachedMetadata.compactRootSourceTsMap
-    );
-  }, [
-    warmPeek,
-    compactThreadRootData.bodyMap,
-    compactThreadRootData.sourceTsMap,
-    cachedMetadata.compactRootBodyMap,
-    cachedMetadata.compactRootSourceTsMap,
-  ]);
-
-  const visibleThreadRootEventMap = useMemo(
-    () => buildThreadRootEventMap(roomSurfaceEventEntries, visibleThreadRootData.indexMap),
-    [roomSurfaceEventEntries, visibleThreadRootData.indexMap]
-  );
-  const compactThreadRootEventMap = useMemo(
-    () => buildThreadRootEventMap(compactRoomSurfaceEntries, compactThreadRootData.indexMap),
-    [compactRoomSurfaceEntries, compactThreadRootData.indexMap]
-  );
+  const compactThreadRootEventMap = compactThreadRootData.eventMap;
   const { jobs } = useRoomBackgroundJobs(room);
   const { triggers: roomTriggers, triggersReady, triggersFetching } = useRoomTriggers(room);
   const jobStates = useMemo(
@@ -765,9 +714,6 @@ export const useThreadIndex = ({
         room,
         visibleThreadRootData,
         compactThreadRootData,
-        visibleThreadRootEventMap,
-        compactThreadRootEventMap,
-        compactThreadRootBodyMap,
         summaryMap,
         fallbackSummaryMap: threadSummaryInfoMap,
         fallbackReplyCountMap: threadReplyCountMap,
@@ -792,9 +738,6 @@ export const useThreadIndex = ({
     room,
     visibleThreadRootData,
     compactThreadRootData,
-    visibleThreadRootEventMap,
-    compactThreadRootEventMap,
-    compactThreadRootBodyMap,
     summaryMap,
     threadSummaryInfoMap,
     threadReplyCountMap,
@@ -925,25 +868,17 @@ export const useThreadIndex = ({
     overviewThreadRootIds: data.overviewThreadRootIds,
     overviewThreadMetadataCacheLimit: THREAD_OVERVIEW_METADATA_CACHE_LIMIT,
     room,
-    roomThreadListThreads,
     sessionId,
     mx,
     showCompactRoomView: data.showCompactRoomView,
-    compactThreadRootBodyMap: data.compactThreadRootData.bodyMap,
-    compactThreadRecordMap: data.compactThreadRecordMap,
-    threadRecordMap: data.normalThreadRecordMap,
+    threadRecordMap: data.threadRecordMap,
     cachedMetadata,
     onStoreThreadSummary,
   });
 
   const applyThreadOverviewRelationEvents = useThreadOverviewRelationUpdates({
     threadId,
-    showCompactRoomView: data.showCompactRoomView,
-    compactThreadRecordMap,
-    normalThreadRecordMap,
     cachedMetadata,
-    room,
-    roomThreadListThreads,
     onStoreThreadSummary,
   });
   useLayoutEffect(() => {

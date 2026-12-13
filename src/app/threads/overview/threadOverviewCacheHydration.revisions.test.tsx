@@ -4,15 +4,92 @@ import { act, create } from 'react-test-renderer';
 import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
-import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
+import {
+  applyThreadOverviewCachedMetadataUpdates,
+  useThreadOverviewCachedMetadata,
+} from './threadOverviewCacheMetadata';
 import {
   resolveCachedOverviewUpdate,
+  resolveFetchedRelationOverviewUpdate,
   useThreadOverviewCacheHydration,
 } from './threadOverviewCacheHydration';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
-import type { ThreadRecord } from '../../event-store/threads/types';
+import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
+
+it.each([false, true])(
+  'retains a clearing history edit through older reads and opaque copies (cache first: %s)',
+  (cacheFirst) => {
+    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+    const room = new Room('!room:example.org', mx, '@reader:example.org');
+    const rootId = '$root';
+    const reply = {
+      event_id: '$reply',
+      room_id: room.roomId,
+      sender: '@writer:example.org',
+      type: 'm.room.message',
+      origin_server_ts: 100,
+      content: {
+        msgtype: 'm.text',
+        body: 'Old answer',
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      },
+    };
+    const clear = {
+      ...reply,
+      event_id: '$clear',
+      origin_server_ts: 300,
+      content: {
+        msgtype: 'm.text',
+        body: '* ---',
+        'm.new_content': { msgtype: 'm.text', body: '---' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      },
+    };
+    const cache = (events: (typeof reply)[]) =>
+      resolveCachedOverviewUpdate({
+        room,
+        rootId,
+        mapper: mx.getEventMapper(),
+        cachedPage: { events, hasMoreBefore: false },
+      })!;
+    const held = new MatrixEvent(reply);
+    const older = resolveFetchedRelationOverviewUpdate({
+      room,
+      rootId,
+      events: [held],
+    });
+    const newer = cache([reply, clear]);
+    const opaque = cache([{ ...reply, type: 'm.room.encrypted' }]);
+    expect(opaque.reply).toBeUndefined();
+    const updates = cacheFirst ? [newer, older] : [older, newer];
+    const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [...updates, opaque]);
+    const history = rows.get(rootId)!;
+    const winner = history.reply!;
+    const record = buildThreadRecord({
+      room,
+      threadRootId: rootId,
+      history,
+      evidence: {
+        preview: { reply: { source: older.reply!, event: held, content: held.getContent() } },
+      },
+    });
+    expect(record.presentation.replySource).toEqual(winner);
+    expect(threadRecordSearchText(record)).not.toContain('Old answer');
+    expect(winner.edit?.eventId).toBe('$clear');
+    expect(winner.text).toBeUndefined();
+    expect(winner.ts).toBe(100);
+    expect(winner.senderId).toBe(reply.sender);
+    const fetched = resolveFetchedRelationOverviewUpdate({
+      room,
+      rootId,
+      events: [held, new MatrixEvent(clear)],
+    });
+    expect(fetched.reply).toEqual(winner);
+    expect(held.replacingEvent()).toBeFalsy();
+  }
+);
 
 it('applies a separately cached terminal edit before deriving the reply preview', () => {
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
@@ -49,11 +126,8 @@ it('applies a separately cached terminal edit before deriving the reply preview'
     room,
     mapper: mx.getEventMapper(),
     cachedPage: { events: [reply, edit], hasMoreBefore: false },
-    showCompactRoomView: true,
-    compactCachedThreadRootBodyMap: new Map(),
-    compactThreadRootBodyMap: new Map(),
   });
-  expect(update?.nextReplyPreviewText).toBe('The release notes are ready.');
+  expect(update?.reply?.text).toBe('The release notes are ready.');
 });
 
 it('keeps the cached final reply when only the newer title notice is loaded', () => {
@@ -76,7 +150,7 @@ it('keeps the cached final reply when only the newer title notice is loaded', ()
     room,
     threadRootId: '$root',
     thread: { events: [title], timeline: [title] },
-    fallbackLatestReplyPreviewText: 'The release notes are ready.',
+    historyReply: { eventId: '$reply', ts: 2000, text: 'The release notes are ready.' },
   });
   expect(presentation.latestReplyPreviewText).toBe('The release notes are ready.');
 });
@@ -130,12 +204,8 @@ it('lets a cached final reply replace a title notice previewed after it', () => 
     room,
     mapper: mx.getEventMapper(),
     cachedPage: { events: [reply, edit, title], hasMoreBefore: false },
-    currentRecord: { presentation, status: { lastActivityTs: 3000 } } as ThreadRecord,
-    showCompactRoomView: true,
-    compactCachedThreadRootBodyMap: new Map(),
-    compactThreadRootBodyMap: new Map(),
   });
-  expect(update?.nextReplyPreviewText).toBe('The release notes are ready.');
+  expect(update?.reply?.text).toBe('The release notes are ready.');
 });
 
 it('stores the cached reply even when the card already shows the same text', () => {
@@ -166,24 +236,14 @@ it('stores the cached reply even when the card already shows the same text', () 
       'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
     },
   };
-  const presentation = {
-    ...resolveThreadPresentationSnapshot({ room, threadRootId: '$root' }),
-    latestReplyPreviewText: 'The release notes are ready.',
-    latestReplyTs: 2000,
-    lastSenderId: '@agent:example.org',
-  };
   const update = resolveCachedOverviewUpdate({
     rootId: '$root',
     room,
     mapper: mx.getEventMapper(),
     cachedPage: { events: [reply, edit], hasMoreBefore: false },
-    currentRecord: { presentation, status: { lastActivityTs: 2000 } } as ThreadRecord,
-    showCompactRoomView: true,
-    compactCachedThreadRootBodyMap: new Map(),
-    compactThreadRootBodyMap: new Map(),
   });
-  expect(update?.nextReplyPreviewText).toBe('The release notes are ready.');
-  expect(update?.nextLastSenderId).toBe('@agent:example.org');
+  expect(update?.reply?.text).toBe('The release notes are ready.');
+  expect(update?.reply?.senderId).toBe('@agent:example.org');
 });
 
 it('announces committed changes only, scoped to the reader, and ignores an older replay', async () => {
@@ -260,27 +320,25 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
     },
   };
   const roots = [rootId];
-  const noThreads: [] = [];
-  const noBodies = new Map<string, string>();
   const storeSummary = () => {};
   let records = new Map([[rootId, buildThreadRecord({ room, threadRootId: rootId })]]);
   let preview: string | undefined;
   let overviewRootCached = false;
+  let revision: string | undefined;
   function Harness() {
     const cachedMetadata = useThreadOverviewCachedMetadata(room);
-    preview = cachedMetadata.latestReplyPreviewMap.get(rootId);
-    overviewRootCached =
-      cachedMetadata.coverageMap.has(rootId) && cachedMetadata.compactRootBodyMap.has(rootId);
+    const row = cachedMetadata.rows.get(rootId);
+    const card = buildThreadRecord({ room, threadRootId: rootId, history: row });
+    preview = card.presentation.latestReplyPreviewText;
+    revision = card.presentation.replySource?.edit?.eventId;
+    overviewRootCached = !!row?.coverage && !!row.root;
     useThreadOverviewCacheHydration({
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: 32,
       room,
-      roomThreadListThreads: noThreads,
       sessionId,
       mx,
       showCompactRoomView: true,
-      compactThreadRootBodyMap: noBodies,
-      compactThreadRecordMap: records,
       threadRecordMap: records,
       cachedMetadata,
       onStoreThreadSummary: storeSummary,
@@ -335,7 +393,7 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
       const record = buildThreadRecord({
         room,
         threadRootId: rootId,
-        fallbackLastActivityTs: 2000,
+        history: { activity: 2000 },
       });
       records = new Map([[rootId, record]]);
     }
@@ -343,6 +401,24 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(preview).toBe('The release notes are ready.');
+    });
+    const clear = {
+      ...edit,
+      event_id: '$clear',
+      origin_server_ts: 3000,
+      content: {
+        ...edit.content,
+        body: '* ---',
+        'm.new_content': { msgtype: 'm.text', body: '---' },
+      },
+    };
+    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
+      { ...reply, unsigned: { 'm.relations': { 'm.replace': clear } } },
+    ]);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(revision).toBe('$clear');
+      expect(preview).toBeUndefined();
     });
   } finally {
     await act(async () => renderer?.unmount());

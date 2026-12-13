@@ -182,9 +182,15 @@ describe('fresh-device bundled thread presentation', () => {
       threadRootId: rootId,
       threadRootEvent: root,
       summaryInfo: { summaryText: 'Cached checklist', eventTs: 9000 },
-      fallbackLatestReplyPreviewText: 'Cached answer',
-      fallbackLastSenderId: '@writer:example.org',
-      fallbackLastActivityTs: 8000,
+      history: {
+        activity: 8000,
+        reply: {
+          eventId: '$cached',
+          ts: 8000,
+          text: 'Cached answer',
+          senderId: '@writer:example.org',
+        },
+      },
     });
     expect(record.presentation.summaryText).toBe('Cached checklist');
     expect(record.presentation.latestReplyPreviewText).toBe('Cached answer');
@@ -204,10 +210,15 @@ describe('fresh-device bundled thread presentation', () => {
       room,
       threadRootId: rootId,
       threadRootEvent: root,
-      fallbackLatestReplyPreviewText: 'Old cached answer',
-      fallbackLastSenderId: '@old:example.org',
-      fallbackLastActivityTs: 9000,
-      fallbackLatestReplyTs: 1500,
+      history: {
+        activity: 9000,
+        reply: {
+          eventId: '$cached',
+          ts: 1500,
+          text: 'Old cached answer',
+          senderId: '@old:example.org',
+        },
+      },
     });
     expect(record.presentation.latestReplyPreviewText).toBe('Final answer with dates');
     expect(record.presentation.lastSenderId).toBe(author);

@@ -18,7 +18,11 @@ import {
   getBundledThreadPreviews,
   type ThreadBundleEvidence,
 } from '../../event-store/threads/threadBundledPreviews';
-import { buildThreadRecord, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
+import {
+  buildThreadRecord,
+  resolveThreadRootRevision,
+  type ThreadCardEvidence,
+} from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
@@ -287,11 +291,16 @@ export const buildCrossRoomThreadIndexEntry = ({
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
   const bundledPreviews = previews ?? getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
+  const root =
+    evidence?.preview?.root ??
+    (threadRootEvent === null
+      ? undefined
+      : resolveThreadRootRevision(room, threadRootId, resolvedRootEvent));
   const record = buildThreadRecord({
     room,
     threadRootId,
     threadRootEvent: resolvedRootEvent ?? (evidence ? null : undefined),
-    evidence,
+    evidence: root ? { ...evidence, preview: { ...evidence?.preview, root } } : evidence,
     bundledPreviews,
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
@@ -315,9 +324,9 @@ export const buildCrossRoomThreadIndexEntry = ({
     room,
     threadRootId,
     thread,
-    rootEvent: threadRootEvent === null ? null : resolvedRootEvent,
+    rootEvent: root?.event ?? null,
     rootSenderId: evidence?.rootSender,
-    rootContent: evidence?.preview?.root?.content,
+    rootContent: root?.content,
     userId: currentUserId,
     visibleReplies,
     selectedReply: evidence?.preview?.reply,

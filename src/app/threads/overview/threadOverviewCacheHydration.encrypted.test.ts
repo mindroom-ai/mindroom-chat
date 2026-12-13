@@ -75,21 +75,18 @@ const readPreview = (mapper: (raw: IEvent) => MatrixEvent) =>
     room,
     mapper,
     cachedPage: page,
-    showCompactRoomView: false,
-    compactCachedThreadRootBodyMap: new Map(),
-    compactThreadRootBodyMap: new Map(),
   });
 
 describe("an encrypted room's cached thread pages", () => {
   it('give the card the reply once they decrypted', async () => {
     const mx = client();
     // Read as they are mapped, the copies are still ciphertext.
-    expect(readPreview(mx.getEventMapper())?.nextReplyPreviewText).toBeUndefined();
+    expect(readPreview(mx.getEventMapper())?.reply?.text).toBeUndefined();
 
     const mapper = await mapCachedPagesForOverview(mx, room, [page]);
     const update = readPreview(mapper);
-    expect(update?.nextReplyPreviewText).toBe('word1 word2');
-    expect(update?.nextLastSenderId).toBe(HELPER);
+    expect(update?.reply?.text).toBe('word1 word2');
+    expect(update?.reply?.senderId).toBe(HELPER);
   });
 
   it('are read as they are in a room without encryption', async () => {
