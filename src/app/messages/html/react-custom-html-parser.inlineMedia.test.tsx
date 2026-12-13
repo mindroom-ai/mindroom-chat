@@ -15,6 +15,7 @@ import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import { InlineMediaContext } from './InlineImage';
+import { clearInlineImageSizeCache, getInlineImageSize } from './inlineImageSizeCache';
 import { LINKIFY_OPTS, getReactCustomHtmlParser } from './react-custom-html-parser';
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +29,8 @@ vi.mock('../../event-store/cache/attachmentRepository', () => ({
 vi.mock('../../rich-text/CustomHtml.css', () => ({
   InlineImage: 'InlineImage',
   InlineImageButton: 'InlineImageButton',
+  InlineImageLoading: 'InlineImageLoading',
+  InlineImagePlaceholderWrap: 'InlineImagePlaceholderWrap',
   EmoticonBase: 'EmoticonBase',
   Emoticon: () => 'Emoticon',
   Paragraph: 'Paragraph',
@@ -81,6 +84,7 @@ describe('encrypted inline message images', () => {
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
+    clearInlineImageSizeCache();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -105,7 +109,7 @@ describe('encrypted inline message images', () => {
     </MatrixClientProvider>
   );
 
-  it('decrypts inline images, reuses the blob in ImageOverlay, handles decode error, and revokes on unmount', async () => {
+  it('reserves space while decrypting, remembers the size, reuses the blob in the viewer, and revokes on unmount', async () => {
     mocks.loadImageOriginal.mockResolvedValueOnce({ src: 'blob:decrypted-1' });
     const entries = readInlineMedia({ 'mxc://ex/chart': enc('mxc://ex/chart') })!;
     const owner = {
@@ -117,22 +121,40 @@ describe('encrypted inline message images', () => {
     };
     const options = getReactCustomHtmlParser(mx, '!r:ex', { linkifyOpts: LINKIFY_OPTS });
 
-    act(() => {
-      renderer = create(
-        <InlineMediaContext value={{ entries, owner }}>
-          <div>{parse('<img src="mxc://ex/chart" alt="Revenue chart">', options)}</div>
-        </InlineMediaContext>
-      );
-    });
-    await flush();
-
-    expect(mocks.loadImageOriginal).toHaveBeenCalledWith(
+    const mountImage = () => {
+      act(() => {
+        renderer = create(
+          <InlineMediaContext value={{ entries, owner }}>
+            <div>{parse('<p><img src="mxc://ex/chart" alt="Revenue chart"></p>', options)}</div>
+          </InlineMediaContext>
+        );
+      });
+      return renderer!.root
+        .findByProps({ className: 'InlineImagePlaceholderWrap' })
+        .findByProps({ 'aria-hidden': 'true' });
+    };
+    const placeholder = mountImage();
+    expect(placeholder.props.style).toEqual({ width: '24rem', aspectRatio: '4 / 3' });
+    expect(placeholder.props.className).toContain('InlineImageLoading');
+    expect(mocks.loadImageOriginal).toHaveBeenCalledExactlyOnceWith(
       mx,
       expect.objectContaining({ url: 'mxc://ex/chart', mimeType: 'image/png', owner })
     );
-    expect(renderer!.root.findByType('img').props).toMatchObject({
+    await flush();
+
+    const image = renderer!.root.findByType('img');
+    expect(image.props).toMatchObject({
       src: 'blob:decrypted-1',
       alt: 'Revenue chart',
+      className: 'InlineImage InlineImageLoading',
+    });
+    act(() => {
+      image.props.onLoad({ currentTarget: { naturalWidth: 600, naturalHeight: 400 } });
+    });
+    expect(image.props.className).toBe('InlineImage');
+    expect(getInlineImageSize(mx, 'enc:mxc://ex/chart|h-1')).toEqual({
+      width: 600,
+      height: 400,
     });
 
     act(() => {
@@ -154,6 +176,18 @@ describe('encrypted inline message images', () => {
     act(() => renderer!.unmount());
     renderer = undefined;
     expect(revokeSpy).toHaveBeenCalledWith('blob:decrypted-1');
+
+    mocks.loadImageOriginal.mockResolvedValueOnce({ src: 'blob:decrypted-2' });
+    const remounted = mountImage();
+    const rememberedStyle = { width: 'min(600px, calc(24rem * 1.5))', aspectRatio: '600 / 400' };
+    expect(remounted.props.style).toEqual(rememberedStyle);
+    expect(remounted.props.className).not.toContain('InlineImageLoading');
+    await flush();
+    expect(mocks.loadImageOriginal).toHaveBeenCalledTimes(2);
+    expect(renderer!.root.findByType('img').props).toMatchObject({
+      src: 'blob:decrypted-2',
+      style: rememberedStyle,
+    });
   });
 
   it('shows alt text with no plaintext fetch for mismatched, bad, emoticon, or failed entries, and retries on sync recovery', async () => {

@@ -34,7 +34,8 @@ vi.mock('../avatars/UserAvatar', () => ({ UserAvatar: () => null }));
 // The dialog needs a layout jsdom lacks; a lightweight marker reflects whether it opened.
 vi.mock('../ui/ModalLayer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ui/ModalLayer')>()),
-  ModalLayer: ({ open }: { open: boolean }) => (open ? <div data-reply-details-open="" /> : null),
+  ModalLayer: ({ open = true }: { open?: boolean }) =>
+    open ? <div data-reply-details-open="" /> : null,
 }));
 vi.mock('./Time.css', () => ({ ReplyTime: 'ReplyTime', Fold: 'Fold', FoldText: 'FoldText' }));
 

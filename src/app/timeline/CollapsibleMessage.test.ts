@@ -530,10 +530,16 @@ describe('CollapsibleMessage', () => {
       getBoundingClientRect: () => ({ bottom: 200 }),
     } as unknown as MockContentElement;
     const link = { tagName: 'A' };
+    const preventDefault = vi.fn();
     const click = (clientY: number, onLink = false, inPortal = false) => {
       const target = { closest: () => (onLink ? link : null) };
       const inside = new Set<unknown>(inPortal ? [] : [target, link]);
-      return { clientY, target, currentTarget: { contains: (node: unknown) => inside.has(node) } };
+      return {
+        clientY,
+        target,
+        currentTarget: { contains: (node: unknown) => inside.has(node) },
+        preventDefault,
+      };
     };
     const getContainer = (renderer: ReactTestRenderer) =>
       renderer.root.find(
@@ -554,8 +560,10 @@ describe('CollapsibleMessage', () => {
     await act(() => getContainer(renderer).props.onClick(click(180)));
     expect(expanded()).toBe(false);
     vi.stubGlobal('getSelection', () => ({ isCollapsed: true }));
+    expect(preventDefault).not.toHaveBeenCalled();
 
     await act(() => getContainer(renderer).props.onClick(click(180)));
+    expect(preventDefault).toHaveBeenCalledOnce();
     expect(expanded()).toBe(true);
     // Unfolded, the lines are plain text again.
     expect(getContainer(renderer).props.onClick).toBeUndefined();

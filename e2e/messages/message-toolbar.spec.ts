@@ -100,7 +100,7 @@ const toolbarGeometry = (row: Locator) =>
     const onScreen = [...buttons.map((b) => b.box), ...dividers].sort((a, b) => a.left - b.left);
     const first = onScreen[0]!;
     const last = onScreen[onScreen.length - 1]!;
-    const toggle = document.querySelector('[data-timeline-overlay] button');
+    const toggle = document.querySelector('[data-timeline-overlay=""] button');
     const sender = rowElement.querySelector('[data-message-sender-line]');
     const body = rowElement.querySelector('[data-message-fold]');
     return {

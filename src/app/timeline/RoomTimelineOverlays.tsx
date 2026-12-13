@@ -98,6 +98,7 @@ export function JumpToLatestAction({
   const label = t('mindroomUi.threads.mindroomRoomTimeline.jumpToLatest');
   return (
     <div
+      data-timeline-overlay="latest"
       data-jump-to-latest={showLatest ? '' : undefined}
       className={classNames(
         css.TimelineFloat({ position: 'Bottom' }),

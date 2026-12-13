@@ -6,10 +6,11 @@ import {
   useEffect,
   useState,
 } from 'react';
+import classNames from 'classnames';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { AuthenticatedImage } from '../../avatars/AuthenticatedImage';
-import type { AvatarMediaClient } from '../../avatars/avatarMedia';
+import { ImagePlaceholder } from '../../avatars/AuthenticatedImage.css';
 import { useAvatarImage, useSyncReconnectCount } from '../../avatars/useAvatarImage';
 import { revokeBlobUrl } from '../../lib/hooks/useBlobUrlCleanup';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
@@ -17,8 +18,16 @@ import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachment
 import type { InlineMediaEntry, InlineMediaMap } from '../../matrix/protocol/inlineMedia';
 import * as css from '../../rich-text/CustomHtml.css';
 import { revealDirectionControls } from '../../ui/directional';
+import { findScrollContainer } from '../../ui/disclosureReveal';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { loadImageOriginal, type LoadedImageOriginal } from '../content/imageOriginal';
+import {
+  encryptedInlineImageSizeKey,
+  getInlineImageSize,
+  plainInlineImageSizeKey,
+  rememberInlineImageSize,
+  type InlineImageSize,
+} from './inlineImageSizeCache';
 
 export type InlineImageKind = 'standalone' | 'linked' | 'emoticon';
 
@@ -31,6 +40,70 @@ const displayAlt = (alt: string, kind: InlineImageKind): string =>
 
 const inlineImageClassName = (kind: InlineImageKind): string =>
   kind === 'emoticon' ? css.Emoticon() : css.InlineImage;
+
+const resolveTimelineImageObserverOptions = (sentinel: HTMLElement): IntersectionObserverInit => ({
+  root: findScrollContainer(sentinel),
+  rootMargin: '800px 0px',
+});
+
+type ImageBoxProps = Pick<ComponentPropsWithoutRef<'img'>, 'width' | 'height' | 'style' | 'onLoad'>;
+
+const hasExplicitSize = ({ width, height, style }: ImageBoxProps): boolean =>
+  width !== undefined ||
+  height !== undefined ||
+  style?.width !== undefined ||
+  style?.height !== undefined ||
+  style?.inlineSize !== undefined ||
+  style?.blockSize !== undefined ||
+  style?.aspectRatio !== undefined;
+
+const pendingBox = { width: '24rem', aspectRatio: '4 / 3' };
+
+function useInlineImageBox(
+  client: MatrixClient,
+  sizeKey: string,
+  kind: InlineImageKind,
+  props: ImageBoxProps
+) {
+  const standalone = kind === 'standalone';
+  const readSize = (): {
+    client: MatrixClient;
+    key: string;
+    size?: InlineImageSize;
+    loadedKey?: string;
+  } => ({
+    client,
+    key: sizeKey,
+    size: standalone ? getInlineImageSize(client, sizeKey) : undefined,
+  });
+  const [state, setState] = useState(readSize);
+  let current = state;
+  if (state.client !== client || state.key !== sizeKey) {
+    current = readSize();
+    setState(current);
+  }
+
+  const { size, loadedKey } = current;
+  const reserveBox = standalone && !hasExplicitSize(props);
+  const loading = reserveBox && !size && loadedKey !== sizeKey;
+  let boxStyle = props.style;
+  if (reserveBox && size) {
+    const { width, height } = size;
+    boxStyle = {
+      ...boxStyle,
+      width: `min(${width}px, calc(24rem * ${width / height}))`,
+      aspectRatio: `${width} / ${height}`,
+    };
+  } else if (loading) boxStyle = { ...boxStyle, ...pendingBox };
+
+  const onLoad: ImageBoxProps['onLoad'] = (event) => {
+    const { naturalWidth, naturalHeight } = event.currentTarget;
+    const measured = rememberInlineImageSize(client, sizeKey, naturalWidth, naturalHeight);
+    setState({ ...current, size: measured ?? size, loadedKey: sizeKey });
+    props.onLoad?.(event);
+  };
+  return { boxStyle, hasKnownSize: !!size, loading, onLoad: standalone ? onLoad : props.onLoad };
+}
 
 function InlineImageButton(props: {
   alt: string;
@@ -94,6 +167,12 @@ function EncryptedInlineImage({
   const latestRef = useLatestRef({ entry, owner, reconnectCount });
   const { file, mimeType } = entry;
   const entryKey = `${file.url}|${file.iv}|${file.hashes.sha256}|${file.key.k}|${mimeType ?? ''}`;
+  const { boxStyle, hasKnownSize, loading, onLoad } = useInlineImageBox(
+    client,
+    encryptedInlineImageSizeKey(file.url, file.hashes.sha256),
+    kind,
+    props
+  );
 
   if (
     result?.key === entryKey &&
@@ -135,13 +214,30 @@ function EncryptedInlineImage({
   const current = result?.key === entryKey ? result : undefined;
   const loaded = current?.loaded;
   const shownAlt = displayAlt(alt, kind);
+  if (!loaded && !current && kind === 'standalone') {
+    return (
+      <span className={css.InlineImagePlaceholderWrap}>
+        <span
+          aria-hidden="true"
+          className={classNames(
+            ImagePlaceholder,
+            css.InlineImage,
+            !hasKnownSize && css.InlineImageLoading
+          )}
+          style={boxStyle}
+        />
+      </span>
+    );
+  }
   if (!loaded) return current || kind === 'linked' ? <>{shownAlt}</> : null;
   const img = (
     <img
       {...props}
       src={loaded.src}
       alt={shownAlt}
-      className={inlineImageClassName(kind)}
+      className={classNames(inlineImageClassName(kind), loading && css.InlineImageLoading)}
+      style={boxStyle}
+      onLoad={onLoad}
       loading="lazy"
       onError={(event) => {
         setResult({ key: entryKey });
@@ -166,13 +262,20 @@ function EncryptedInlineImage({
 function PlainInlineImage({
   alt = '',
   client,
+  mxcUri,
   src,
   ...props
-}: ComponentPropsWithoutRef<'img'> & { client?: AvatarMediaClient }) {
+}: ComponentPropsWithoutRef<'img'> & { client: MatrixClient; mxcUri: string }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   // Resolve a live URL on open so an inline image whose cached blob was evicted still opens.
   const viewer = useAvatarImage(viewerOpen ? src : undefined, client);
   const shownAlt = displayAlt(alt, 'standalone');
+  const { boxStyle, loading, onLoad } = useInlineImageBox(
+    client,
+    plainInlineImageSizeKey(mxcUri),
+    'standalone',
+    props
+  );
   return (
     <InlineImageButton
       alt={alt}
@@ -187,7 +290,10 @@ function PlainInlineImage({
         src={src}
         alt={shownAlt}
         fallback={alt ? shownAlt : null}
-        className={css.InlineImage}
+        className={classNames(css.InlineImage, loading && css.InlineImageLoading)}
+        style={boxStyle}
+        onLoad={onLoad}
+        getObserverOptions={resolveTimelineImageObserverOptions}
         loading="lazy"
       />
     </InlineImageButton>
@@ -230,10 +336,11 @@ export function InlineImage({
         alt={shownAlt}
         fallback={shownAlt}
         showFallbackWhileLoading={kind === 'linked'}
+        getObserverOptions={kind === 'linked' ? resolveTimelineImageObserverOptions : undefined}
         className={inlineImageClassName(kind)}
         loading="lazy"
       />
     );
   }
-  return <PlainInlineImage {...props} client={client} alt={alt} />;
+  return <PlainInlineImage {...props} client={client} mxcUri={mxcUri} alt={alt} />;
 }

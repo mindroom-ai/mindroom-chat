@@ -20,15 +20,18 @@ const wordPoint = (row: Locator, word: string): Promise<{ x: number; y: number }
 
 /**
  * Opens the menu of the message `row` as a person would, at a `word` of its text that is no link:
- * a right click on a desktop, and on a phone (a page with touch) a tap on the word, then on the
- * message's More Options. A synthetic `contextmenu` event carries no pointer position, so the menu
- * it opens sits at the window's top-left.
+ * a right click on a desktop, and on a phone a tap on the word. If the tap shows the inline
+ * actions instead of opening the menu directly, tap More Options. A synthetic `contextmenu`
+ * event carries no pointer position, so the menu it opens sits at the window's top-left.
  */
 export const openMessageMenu = async (page: Page, row: Locator, word: string, phone: boolean) => {
   const { x, y } = await wordPoint(row, word);
   if (phone) {
     await page.touchscreen.tap(x, y);
-    await row.getByRole('button', { name: 'More Options', exact: true }).tap();
+    const menu = page.getByRole('menu');
+    const more = row.getByRole('button', { name: 'More Options', exact: true });
+    await menu.or(more).first().waitFor({ timeout: 10_000 });
+    if (!(await menu.isVisible())) await more.tap();
     return;
   }
   await page.mouse.move(x, y);

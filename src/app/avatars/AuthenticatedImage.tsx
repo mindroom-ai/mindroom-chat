@@ -11,6 +11,8 @@ type AuthenticatedImageProps = ImgHTMLAttributes<HTMLImageElement> & {
   fallback?: ReactNode;
   /** Render `fallback` during the initial fetch too, e.g. to keep an anchor labelled. */
   showFallbackWhileLoading?: boolean;
+  /** Configure the observer for a lazy renderer fetch using its placeholder element. */
+  getObserverOptions?: (sentinel: HTMLElement) => IntersectionObserverInit;
 };
 
 const numericDimension = (value: number | string | undefined): number | undefined =>
@@ -28,6 +30,7 @@ export function AuthenticatedImage({
   alt = '',
   fallback = null,
   showFallbackWhileLoading = false,
+  getObserverOptions,
   onError,
   className,
   style,
@@ -54,11 +57,11 @@ export function AuthenticatedImage({
         setInView(true);
         observer.disconnect();
       },
-      { rootMargin: '200px' }
+      getObserverOptions ? getObserverOptions(sentinel) : { rootMargin: '200px' }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [deferred]);
+  }, [deferred, getObserverOptions]);
 
   const w = numericDimension(width);
   const h = numericDimension(height);

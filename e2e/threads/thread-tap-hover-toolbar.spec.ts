@@ -18,7 +18,7 @@ import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 // card opens the thread, whose root row then lies under the finger; WebKit hovers that row with
 // its emulated mouse, and the toolbar opened there and stayed. A tap on another message then
 // opened a second one. On a phone (390 by 844, touch) a navigating tap leaves no toolbar, a tap on
-// a message shows only that message's, and a tap on blank space leaves none. Checked in Chromium
+// a headerless reply opens its menu instead, and a tap outside closes it. Checked in Chromium
 // and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. Set
 // TAP_TOOLBAR_SHOTS=<directory> to save the thread after each step.
 const PASSWORD = 'thread-tap-hover-toolbar-spec-password';
@@ -38,9 +38,7 @@ const REPLIES = [
   'I moved the kickoff call to Thursday at 10:00 so the regional leads can join.',
 ] as const;
 
-/** The message toolbars on screen, by the reaction button only they have. */
-const toolbars = (page: Page) =>
-  page.getByRole('button', { name: 'Add Reaction', exact: true }).filter({ visible: true });
+const toolbars = (page: Page) => page.locator('[data-message-toolbar]').filter({ visible: true });
 
 const tapLeavesNoToolbar = async (page: Page, label: string) => {
   const reader = await registerDisposableUser(`tht_reader_${label}_${RUN}`, PASSWORD);
@@ -90,18 +88,25 @@ const tapLeavesNoToolbar = async (page: Page, label: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/tap-toolbar-${label}-opened.png` });
   await expect(toolbars(page), 'toolbars after the navigating tap').toHaveCount(0);
 
-  // A tap on a message shows its toolbar, and only its own.
-  const thanks = thread.getByText('Thanks!', { exact: true }).first();
+  // The middle reply has no sender line, so a tap opens its full menu instead of a toolbar.
+  const reply = thread
+    .locator('[data-message-id]')
+    .filter({ has: page.getByText(REPLIES[1], { exact: true }) });
+  await expect(reply.locator('[data-message-sender-line]')).toHaveCount(0);
+  const thanks = reply.getByText(REPLIES[1], { exact: true });
   const thanksBox = await thanks.boundingBox();
   if (!thanksBox) throw new Error('the reply has no box');
   await page.touchscreen.tap(thanksBox.x + 4, thanksBox.y + thanksBox.height / 2);
-  await page.waitForTimeout(800);
+  const menu = page
+    .getByRole('menu')
+    .filter({ has: page.getByRole('menuitem', { name: 'Reply', exact: true }) });
+  await expect(menu).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/tap-toolbar-${label}-message.png` });
-  await expect(toolbars(page), 'toolbars after a tap on a message').toHaveCount(1);
+  await expect(toolbars(page), 'toolbars after tapping a headerless reply').toHaveCount(0);
 
   // A tap on blank space below the messages leaves none.
   await page.touchscreen.tap(195, 640);
-  await page.waitForTimeout(800);
+  await expect(menu).toBeHidden();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/tap-toolbar-${label}-blank.png` });
   await expect(toolbars(page), 'toolbars after a tap on blank space').toHaveCount(0);
 };
