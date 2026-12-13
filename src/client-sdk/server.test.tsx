@@ -19,6 +19,8 @@ import { DEFAULT_TIMEOUT_MS } from '../app/lib/mindroomHttp';
 import { markClientClosed } from '../app/matrix/client/closeClient';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { setup as setupMatrixHttp } from '../app/matrix/matrixHttpTransport.testHarness';
+import { SessionDiscoveryProvider } from '../app/matrix/SessionDiscoveryProvider';
+import { putSession, SESSION_STORE_KEY } from '../app/matrix/session/sessions';
 import { httpForTransport, serverAt } from './internal/serverAt';
 import {
   ComputerApiError,
@@ -209,19 +211,22 @@ it('serverAt uses the configured HTTP loopback origin directly from an HTTPS web
 });
 
 describe('useMindroomDeploymentServer', () => {
-  const account = (
-    userId: string,
-    baseUrl = 'https://matrix.example.org',
-    token: string | null = 'access'
-  ) =>
-    ({
+  const BASE_URL = 'https://matrix.example.org';
+  const account = (userId: string, baseUrl = BASE_URL, token: string | null = 'access') => {
+    const deviceId = 'DEVICE';
+    if (token) putSession({ userId, baseUrl, deviceId, accessToken: token });
+    return {
+      baseUrl,
       getUserId: () => userId,
+      getDomain: () => userId.split(':')[1],
       getAccessToken: () => token,
+      getDeviceId: () => deviceId,
       getHomeserverUrl: () => baseUrl,
       getRoom: vi.fn(),
-    }) as unknown as MatrixClient;
+    } as unknown as MatrixClient;
+  };
 
-  const wrapper = (apiUrl: unknown, homeserverList = ['example.org']) =>
+  const wrapper = (apiUrl: unknown, homeserverList = [BASE_URL], discover = false) =>
     function Wrapper({ children }: { children: ReactNode }) {
       return (
         <MatrixClientProvider value={mx}>
@@ -233,7 +238,7 @@ describe('useMindroomDeploymentServer', () => {
               },
             }}
           >
-            {children}
+            {discover ? <SessionDiscoveryProvider>{children}</SessionDiscoveryProvider> : children}
           </ClientConfigProvider>
         </MatrixClientProvider>
       );
@@ -242,23 +247,26 @@ describe('useMindroomDeploymentServer', () => {
   beforeEach(() => {
     mx = account('@ann:example.org');
   });
+  afterEach(() => localStorage.removeItem(SESSION_STORE_KEY));
 
   it('uses the explicit origin synchronously without looking up a room, and shares its direct session', async () => {
     state.published = PUBLISHED;
     bindingAnswer();
     const answers = fakeFetch();
-    const { result } = renderHook(useMindroomDeploymentServer, {
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, {
       wrapper: wrapper(`${DEPLOYMENT}/`),
     });
-    const expected = serverAt(mx, DEPLOYMENT);
-    expect(result.current).toEqual({ server: expected, pending: false });
-    expect(result.current.server).toBe(expected);
+    const found = result.current.server;
+    expect(found?.origin).toBe(DEPLOYMENT);
+    expect(result.current.pending).toBe(false);
+    rerender();
+    expect(result.current.server).toBe(found);
     expect(mx.getRoom).not.toHaveBeenCalled();
     expect(openId.requestToken).not.toHaveBeenCalled();
     await expect(result.current.server?.request('/api/plugins/example/account')).resolves.toEqual(
       {}
     );
-    await expected.request('/api/plugins/example/account');
+    await serverAt(mx, DEPLOYMENT).request('/api/plugins/example/account');
     expect(answers.signInOrigins()).toEqual([DEPLOYMENT]);
     expect(answers.bearers()).toEqual(['Bearer session-1', 'Bearer session-1']);
   });
@@ -284,6 +292,46 @@ describe('useMindroomDeploymentServer', () => {
     expect(result.current.server?.origin).toBe(DEPLOYMENT);
     mx = account('@ann:delegated.example.org', 'https://matrix.example.org/other');
     rerender();
+    expect(result.current).toEqual({ server: undefined, pending: false });
+  });
+
+  it('requires the exact discovered base URL for the same MXID on a listed Matrix server', async () => {
+    let respond!: (response: Response) => void;
+    const discovery = new Promise<Response>((resolve) => {
+      respond = resolve;
+    });
+    const request = vi.fn(() => discovery);
+    vi.stubGlobal('fetch', request);
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(DEPLOYMENT, ['example.org'], true),
+    });
+    expect(result.current).toEqual({ server: undefined, pending: true });
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      'https://example.org/.well-known/matrix/client',
+      {
+        method: 'GET',
+      }
+    );
+    await act(async () => respond(json({ 'm.homeserver': { base_url: `${BASE_URL}/` } })));
+    expect(result.current.server?.origin).toBe(DEPLOYMENT);
+    expect(result.current.pending).toBe(false);
+    mx = account('@ann:example.org', 'https://matrix.example.org/other');
+    rerender();
+    expect(result.current).toEqual({ server: undefined, pending: false });
+    expect(openId.requestToken).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when discovery of a listed Matrix server fails', async () => {
+    const discovery = Promise.resolve(new Response(null, { status: 503 }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => discovery)
+    );
+    const { result } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(DEPLOYMENT, ['example.org'], true),
+    });
+    expect(result.current).toEqual({ server: undefined, pending: true });
+    await act(() => discovery);
     expect(result.current).toEqual({ server: undefined, pending: false });
   });
 
@@ -313,19 +361,19 @@ describe('useMindroomDeploymentServer', () => {
     const oldServer = result.current.server;
     await expect(oldServer?.token()).resolves.toBe('session-1');
 
-    markClientClosed(mx);
-    rerender();
-    expect(result.current.server).toBeUndefined();
-    await expect(oldServer?.token()).rejects.toBeInstanceOf(MindroomServerError);
-
+    const outgoing = mx;
     mx = account('@ben:example.org');
+    await expect(oldServer?.token()).rejects.toBeInstanceOf(MindroomServerError);
     rerender();
     expect(result.current.server).not.toBe(oldServer);
+    disposeMindroomTransports(outgoing);
     await expect(result.current.server?.token()).resolves.toBe('session-2');
     expect(openId.requestToken.mock.lastCall?.[0]).toBe(mx);
     expect(answers.signInOrigins()).toEqual([DEPLOYMENT, DEPLOYMENT]);
 
     markClientClosed(mx);
+    rerender();
+    expect(result.current.server).toBeUndefined();
     mx = account('@ben:unlisted.example.org', 'https://unlisted.example.org');
     rerender();
     expect(result.current).toEqual({ server: undefined, pending: false });

@@ -17,7 +17,7 @@ import {
   noAnswer,
   untilAborted,
 } from '../lib/mindroomRequestError';
-import { onClientClose } from '../matrix/client/closeClient';
+import { markClientDeactivated, onClientClose } from '../matrix/client/closeClient';
 import type { ClientSessions } from './clientSessions';
 import { configuredComputerServiceOrigins } from './computerServiceSettings';
 import type { MindroomTransport } from './mindroomTransport';
@@ -395,7 +395,9 @@ export const disposeMindroomTransports = (mx: MatrixClient) => {
   state?.routes.forEach((transport) => transport.dispose());
 };
 
+/** Ends account-facing access before draining the app's final requests on still-open transports. */
 export const flushMindroomBeforeRevoke = async (mx: MatrixClient, timeoutMs = 2000) => {
+  markClientDeactivated(mx);
   await Promise.all(
     [...(mindroomTransports.get(mx)?.routes.values() ?? [])].map((t) =>
       t.flushBeforeRevoke(timeoutMs)
