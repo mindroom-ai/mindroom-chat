@@ -141,19 +141,13 @@ export const useHeldRowsLayout = ({
   const prevItemCountRef = useRef(itemCount);
   const itemCountChanged = prevItemCountRef.current !== itemCount;
   const renderedList = virtualInnerRef.current?.style;
-  const inRowReport = ledger.unrenderedRowMove() && ledger.unrenderedInRowReport();
   const deferRowReport =
-    !itemCountChanged && !hasPendingVirtualizerAnchor(virtualizer) && inRowReport;
-  // A row ResizeObserver flush can also commit a queued item-count or anchor change. In
-  // oldest-first lists, keep the sizer held and let `heldEndSpacer` expose the growth
-  // outside `contentRef` so resizing the list inside RO delivery never triggers a loop error.
-  const canHoldWithSpacer = !latestAtTop && itemCount > 0 && prevItemCountRef.current > 0;
+    !itemCountChanged &&
+    !hasPendingVirtualizerAnchor(virtualizer) &&
+    ledger.unrenderedRowMove() &&
+    ledger.unrenderedInRowReport();
   const heldList =
-    (deferRowReport || (inRowReport && canHoldWithSpacer)) &&
-    !ledger.unrenderedRewrap() &&
-    renderedList?.height
-      ? renderedList
-      : undefined;
+    deferRowReport && !ledger.unrenderedRewrap() && renderedList?.height ? renderedList : undefined;
   // Never call `virtualizer.getTotalSize()` while `heldList` is truthy.
   const listHeight = heldList ? Number.parseFloat(heldList.height) : virtualizer.getTotalSize();
 

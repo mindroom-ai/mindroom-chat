@@ -211,10 +211,24 @@ export const positionThreadForPrepend = async (page: Page) => {
   const readPosition = () =>
     page.locator('[data-e2e-scroller="1"]').evaluate((scroller) => {
       const scrollerTop = scroller.getBoundingClientRect().top;
-      const rows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-index]')).filter(
+      const allTiles = Array.from(scroller.querySelectorAll<HTMLElement>('[data-index]'));
+      const tileIndexes = allTiles
+        .map((tile) => Number(tile.dataset.index))
+        .filter((index) => Number.isFinite(index))
+        .sort((a, b) => a - b);
+      // `pinThreadLeadingItem` keeps index 0 (root + inline Load Older) mounted offscreen at
+      // the top while the contiguous overscan window starts further down.
+      const hasPinnedOffscreenRoot =
+        tileIndexes.length > 1 &&
+        tileIndexes[0] === 0 &&
+        tileIndexes[1] > 1 &&
+        (allTiles
+          .find((tile) => Number(tile.dataset.index) === 0)
+          ?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY) <= scrollerTop;
+      const rows = allTiles.filter(
         (row) =>
           row.querySelector('[data-message-id]') !== null &&
-          row.getBoundingClientRect().bottom > scrollerTop
+          !(hasPinnedOffscreenRoot && Number(row.dataset.index) === 0)
       );
       return {
         top: scroller.scrollTop,
