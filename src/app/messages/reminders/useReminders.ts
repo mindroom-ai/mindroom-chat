@@ -122,14 +122,18 @@ const probeKey = (mx: MatrixClient, key: string) => [...clientKey(mx), key, 'pro
 const backendGroup = (route: MindroomTransport) => route.directOrigin ?? '';
 
 export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
+  return useRemindersRouteState(candidates, true);
+}
+
+function useRemindersRouteState(candidates: readonly MindroomTransport[], pinBackend: boolean) {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
   const eligible = client !== fallbackClient && !isClientClosed(mx) ? candidates : [];
   const cachedProbe = (route: MindroomTransport) =>
     client.getQueryState<ReminderAvailability>(probeKey(mx, route.key));
-  // The menu can unmount before a reminder is saved. Keep Activity on the same backend even
-  // after unused probes expire, but allow fallthrough if that backend is gone or unsupported.
-  const confirmedGroup = confirmedBackends.get(mx);
+  // Pin for the MatrixClient lifetime so reminders don't migrate on transient errors (e.g. 503)
+  // after probes expire. Fall through if the backend disappears or explicitly reports unsupported.
+  const confirmedGroup = pinBackend ? confirmedBackends.get(mx) : undefined;
   const confirmedRoutes = eligible.filter((route) => backendGroup(route) === confirmedGroup);
   const confirmedUnsupported = confirmedRoutes.some((route) => {
     const state = cachedProbe(route);
@@ -254,17 +258,17 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
   const rejectedConfirmation =
     confirmedGroup !== undefined && resultUnsupportedGroups.has(confirmedGroup);
   useEffect(() => {
-    if (isClientClosed(mx)) return;
+    if (!pinBackend || isClientClosed(mx)) return;
     if (availability === 'available' && selectedGroup !== undefined)
       confirmedBackends.set(mx, selectedGroup);
     else if (rejectedConfirmation && confirmedBackends.get(mx) === confirmedGroup)
       confirmedBackends.delete(mx);
-  }, [mx, availability, selectedGroup, rejectedConfirmation, confirmedGroup]);
+  }, [mx, pinBackend, availability, selectedGroup, rejectedConfirmation, confirmedGroup]);
   return { route, availability, checking };
 }
 
 export function useRemindersAvailability(transport?: MindroomTransport) {
-  return useRemindersRoute(transport ? [transport] : []).availability;
+  return useRemindersRouteState(transport ? [transport] : [], false).availability;
 }
 
 const selectReminders = ({ pages }: { pages: ReminderListResponse[] }) => {

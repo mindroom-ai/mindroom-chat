@@ -326,7 +326,7 @@ it.each([
   }
 );
 
-it.each([200, 404])(
+it.each([200, 404, 503])(
   'rechecks the menu backend first when Activity opens after the probes expire (response: %i)',
   async (status) => {
     vi.useFakeTimers();
@@ -350,14 +350,31 @@ it.each([200, 404])(
     const activity = renderHook(() => useRemindersRoute(candidates), { wrapper });
     await act(() => vi.advanceTimersByTimeAsync(20));
     expect(activity.result.current).toEqual({
-      route: status === 200 ? sibling : earlier,
-      availability: 'available',
+      route: status === 404 ? earlier : sibling,
+      availability: status === 503 ? undefined : 'available',
       checking: false,
     });
     expect(probeDirect).toHaveBeenCalledTimes(2);
-    expect(probeEarlier).toHaveBeenCalledTimes(status === 200 ? 1 : 2);
+    expect(probeEarlier).toHaveBeenCalledTimes(status === 404 ? 2 : 1);
   }
 );
+
+it('does not pin a backend from a standalone availability probe', async () => {
+  vi.useFakeTimers();
+  const { client, earlier, sibling, wrapper, probeEarlier, probeDirect } = directProbeFixture();
+  const probe = renderHook(() => useRemindersAvailability(sibling), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(20));
+  expect(probe.result.current).toBe('available');
+  probe.unmount();
+  // A fresh cached success would win even without a pin.
+  client.removeQueries({ queryKey: ['reminders'] });
+
+  const { result } = renderHook(() => useRemindersRoute([earlier, sibling]), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(20));
+  expect(result.current).toEqual({ route: earlier, availability: 'available', checking: false });
+  expect(probeEarlier).toHaveBeenCalledOnce();
+  expect(probeDirect).toHaveBeenCalledOnce();
+});
 
 it('keeps a confirmed origin on a transient refetch error without probing another origin', async () => {
   vi.useFakeTimers();
@@ -417,27 +434,31 @@ it.each([
 it.each([false, true])(
   'switches fresh direct availability to a hybrid without flicker or a second probe (earlier origin: %s)',
   async (withEarlier) => {
+    vi.useFakeTimers();
     const { client, route, sibling, earlier, wrapper, probeEarlier, probeDirect, sendMatrix } =
       directProbeFixture(200);
-    probeEarlier.mockReturnValueOnce(new Response(null, { status: 404 }));
     const probeState = (key: string) =>
       client
         .getQueryCache()
         .getAll()
         .find((query) => query.queryKey.at(-2) === key)?.state;
+    const direct = renderHook(() => useRemindersAvailability(sibling), { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(direct.result.current).toBe('available');
+    const updatedAt = probeState(sibling.key)?.dataUpdatedAt;
+    direct.unmount();
+
     const { result, rerender } = renderHook(
       (transport) => useRemindersRoute(withEarlier ? [earlier, transport] : [transport]),
-      {
-        initialProps: sibling,
-        wrapper,
-      }
+      { initialProps: withEarlier ? route : sibling, wrapper }
     );
-    await waitFor(() =>
-      expect(result.current).toEqual({ route: sibling, availability: 'available', checking: false })
-    );
-    const updatedAt = probeState(sibling.key)?.dataUpdatedAt;
 
-    rerender(route);
+    if (withEarlier) {
+      // Verify the earlier origin is present but idle, not filtered out by a pin.
+      expect(probeState(earlier.key)).toMatchObject({ status: 'pending', fetchStatus: 'idle' });
+    } else {
+      rerender(route);
+    }
     expect(result.current).toEqual({ route, availability: 'available', checking: false });
     expect(probeState(route.key)).toMatchObject({
       data: 'available',
@@ -445,6 +466,7 @@ it.each([false, true])(
       fetchStatus: 'idle',
     });
     expect(probeDirect).toHaveBeenCalledOnce();
+    expect(probeEarlier).not.toHaveBeenCalled();
     expect(sendMatrix).not.toHaveBeenCalled();
   }
 );
