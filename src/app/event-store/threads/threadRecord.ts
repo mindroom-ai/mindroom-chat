@@ -10,7 +10,7 @@ import { getThreadStreamingState } from './useThreadStreamingState';
 import { withRoomActiveRunsSnapshot } from '../../matrix/protocol/activeRunsContract';
 import type { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getThreadLastActivityTs } from './useThreadLastActivityTs';
-import { resolveRecentThreadSummaryText } from './recentThreadSummaryUtils';
+import { truncateRecentThreadSummaryText } from './recentThreadSummaryUtils';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
 import { getThreadUnread, roomThreadListIsListed } from './roomThreadList';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
@@ -45,7 +45,6 @@ import { parseThreadSnooze } from './threadSnooze';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { resolveThreadRevision } from './threadRevision';
 import { planCompleteAttachmentSends } from '../timeline/completeAttachmentSends';
 
@@ -533,9 +532,9 @@ export const buildThreadRecord = ({
           ? [resolvedThreadRootEvent, ...visibleReplyEvents]
           : visibleReplyEvents,
         {
-          isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
           getContent: (event) =>
-            resolveThreadRevision(room, event.getId()!, [event], undefined, thread?.timelineSet)?.content ?? {},
+            resolveThreadRevision(room, event.getId()!, [event], undefined, thread?.timelineSet)
+              ?.content ?? {},
         }
       )
     : [];
@@ -667,12 +666,7 @@ export const buildThreadRecord = ({
         presentation.summaryText ??
         presentation.captionSource?.text ??
         rootPreviewText ??
-        resolveRecentThreadSummaryText({
-          room,
-          threadRootId,
-          rootEvent: resolvedThreadRootEvent,
-          summaryInfo: presentation.summaryInfo,
-        }),
+        (presentation.rootPreviewText && truncateRecentThreadSummaryText(presentation.rootPreviewText)),
       participantIds,
       replyParticipantIds,
       peopleIds: collectThreadPeopleIds(rootSenderId, [

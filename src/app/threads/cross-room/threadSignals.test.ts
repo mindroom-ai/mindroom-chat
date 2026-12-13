@@ -56,7 +56,12 @@ const event = ({ id, ts, sender = BOB, type = 'm.room.message', content, editOf 
     content: {
       ...(type === 'm.room.message' ? { msgtype: 'm.text', body: id } : {}),
       ...content,
-      ...(id !== ROOT && { 'm.relates_to': { rel_type: editOf ? RelationType.Replace : RelationType.Thread, event_id: editOf ?? ROOT } }),
+      ...(id !== ROOT && {
+        'm.relates_to': {
+          rel_type: editOf ? RelationType.Replace : RelationType.Thread,
+          event_id: editOf ?? ROOT,
+        },
+      }),
     },
   });
 

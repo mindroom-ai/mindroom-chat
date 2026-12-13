@@ -86,7 +86,9 @@ export const getBundledThreadPreviews = (
       rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
     const replacement: unknown = rawRelations?.['m.replace'];
     const replacementContent = object(replacement) ? replacement.content : undefined;
-    const redactedEdit = object(replacement) && typeof replacement.event_id === 'string' &&
+    const redactedEdit =
+      object(replacement) &&
+      typeof replacement.event_id === 'string' &&
       isKnownRedactedEventId(room, replacement.event_id);
     const redactedBecause = rawUnsigned?.redacted_because;
     const cached = bundledEventCache.get(raw);
@@ -141,9 +143,10 @@ export const getBundledThreadPreviews = (
   const extended = read('io.mindroom.latest_reply', false);
   const id = extended?.getId();
   // The extension chooses the conversational reply. Either slot can carry its newest edit.
-  const reply = id && object(latest) && latest.event_id === id
-    ? resolveThreadRevision(room, id, [extended, read('latest_event', false)])?.event
-    : extended ?? (evidence && read('latest_event', false));
+  const reply =
+    id && object(latest) && latest.event_id === id
+      ? resolveThreadRevision(room, id, [extended, read('latest_event', false)])?.event
+      : (extended ?? (evidence && read('latest_event', false)));
   return {
     source: evidence,
     title: read('io.mindroom.title', true),

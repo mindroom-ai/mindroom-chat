@@ -75,7 +75,8 @@ export const isUserInvolvedInThread = ({
 }: ThreadInvolvementInput): boolean => {
   if (!userId) return false;
   if (rootEvent?.getSender?.() === userId) return true;
-  if (rootContent ? mentions(rootContent, userId) : directlyMentions(rootEvent, userId)) return true;
+  if (rootContent ? mentions(rootContent, userId) : directlyMentions(rootEvent, userId))
+    return true;
 
   return (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
     (event) => event.getSender?.() === userId || directlyMentions(event, userId)

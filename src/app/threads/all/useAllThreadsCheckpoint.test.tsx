@@ -445,7 +445,12 @@ it.each(['latest_event', 'io.mindroom.latest_reply'])(
     check(cold(saved).entry!);
     check(list(saved, editCaption('$old', 300, 'Sage')).entry!);
     const room = setup().roomById.get(ORCHARD)!;
-    const answered = listRoot(room, new MatrixEvent(file.event), reply('$answer', 350, 'Bring a spade'), 2);
+    const answered = listRoot(
+      room,
+      new MatrixEvent(file.event),
+      reply('$answer', 350, 'Bring a spade'),
+      2
+    );
     const next = checkpointModel.createCheckpointRoomReader(room, ME)(saved, answered).next!;
     const reopened = cold(await save(next.fact)).entry!;
     expect(reopened.summaryText).toBe('Rosemary');

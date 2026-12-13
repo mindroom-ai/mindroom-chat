@@ -15,7 +15,10 @@ import {
 import { directlyMentions } from '../../event-store/threads/threadInvolvement';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
-import { resolveThreadRevision, threadEditRevision } from '../../event-store/threads/threadRevision';
+import {
+  resolveThreadRevision,
+  threadEditRevision,
+} from '../../event-store/threads/threadRevision';
 
 export type AllThreadsLocalEvents = {
   root?: MatrixEvent;
@@ -67,7 +70,9 @@ export const scrubAllThreadsLocalEvents = (
     waiting?.every((event, i) => event === local.waiting?.[i]) !== false
   )
     return local;
-  return root || reply || caption || title || waiting?.length ? { root, reply, caption, title, waiting } : undefined;
+  return root || reply || caption || title || waiting?.length
+    ? { root, reply, caption, title, waiting }
+    : undefined;
 };
 
 export const previewPointers = (fact: AllThreadsFact) =>
@@ -162,8 +167,13 @@ export const createAllThreadsRoomSnapshot = (
       let added = false;
       for (const [field, pointer] of previewPointers(row.fact)) {
         const event = local[field];
-        if (!pointer || !event || event === next[field] ||
-          resolveThreadRevision(room, pointer, [next[field], event])?.event !== event) continue;
+        if (
+          !pointer ||
+          !event ||
+          event === next[field] ||
+          resolveThreadRevision(room, pointer, [next[field], event])?.event !== event
+        )
+          continue;
         next[field] = event;
         added = true;
       }

@@ -14,7 +14,12 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
-import { resolveThreadRevision, threadPreviewSource, type ThreadRevision, type ThreadSource } from './threadRevision';
+import {
+  resolveThreadRevision,
+  threadPreviewSource,
+  type ThreadRevision,
+  type ThreadSource,
+} from './threadRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
@@ -91,9 +96,16 @@ const resolveRootPreview = ({
   if (preferredPreviewText && !hasLikelyIncompleteStreamingBody(preferredPreviewText)) {
     return { rootPreviewText: preferredPreviewText };
   }
-  const revision = rootRevision ?? (rootEvent && resolveThreadRevision(
-    room, threadRootId, [rootEvent], undefined, room.getUnfilteredTimelineSet?.()
-  ));
+  const revision =
+    rootRevision ??
+    (rootEvent &&
+      resolveThreadRevision(
+        room,
+        threadRootId,
+        [rootEvent],
+        undefined,
+        room.getUnfilteredTimelineSet?.()
+      ));
   const source = revision && threadPreviewSource(revision);
   const rootPreviewText = pickPreferredThreadRootPreviewText({
     preferredPreviewText,
@@ -214,7 +226,7 @@ export const resolveThreadPresentationSnapshot = ({
   const bundleLatest = bundle.latest;
   const outgrown =
     !!bundleLatest &&
-    [...knownReplies, summaryReply].some(
+    knownReplies.some(
       (event) =>
         !!event &&
         (event.getId() === bundleLatest.id
@@ -259,7 +271,7 @@ export const resolveThreadPresentationSnapshot = ({
       room,
       id,
       extra ? [loaded, ...extras] : [loaded],
-      retained?.eventId === id ? retained : undefined,
+      retained,
       thread?.timelineSet
     );
     if (!revision) return;
@@ -268,8 +280,18 @@ export const resolveThreadPresentationSnapshot = ({
       caption = threadPreviewSource(revision);
       return;
     }
-    if (event && (!isVisibleThreadReplyEvent(event, room) || isFolded(event) || isThreadSummaryContent(content ?? {}))) return;
-    const ts = event ? (event === loaded ? activity : getThreadReplyActivityTs(event, finishOf(event))) : source.ts;
+    if (
+      event &&
+      (!isVisibleThreadReplyEvent(event, room) ||
+        isFolded(event) ||
+        isThreadSummaryContent(content ?? {}))
+    )
+      return;
+    const ts = event
+      ? event === loaded
+        ? activity
+        : getThreadReplyActivityTs(event, finishOf(event))
+      : source.ts;
     if (reply && (ts ?? 0) <= (reply.ts ?? 0)) return;
     const preview = threadPreviewSource(revision);
     if (preview.text) reply = { ...preview, ts };
@@ -282,18 +304,25 @@ export const resolveThreadPresentationSnapshot = ({
 
   // Legacy overview text carries no ID. It can outrank a bundle by time, never a loaded
   // reply just because an undated cache entry exists.
-  const revisionTs = reply && Math.max(reply.ts ?? 0, reply.edit?.ts ?? 0);
+  const revisionTs = reply?.edit ? Math.max(reply.ts ?? 0, reply.edit.ts) : reply?.ts;
   const allowFallback = !onlyRootParts && !cachedSupersededByFoldedSecret;
-  if (allowFallback && fallbackLatestReplyPreviewText && reply &&
-      (bundledReply || reply.eventId === summaryReply?.getId()) &&
-      (cachedReplyTs === undefined ? !replyEvents.length : cachedReplyTs > (revisionTs ?? 0)))
+  if (
+    allowFallback &&
+    fallbackLatestReplyPreviewText &&
+    reply &&
+    (bundledReply || reply.eventId === summaryReply?.getId()) &&
+    (cachedReplyTs === undefined ? !replyEvents.length : cachedReplyTs > (revisionTs ?? 0))
+  )
     reply = undefined;
   const fallback = !reply && allowFallback;
   const text = reply?.text ?? (fallback ? fallbackLatestReplyPreviewText : undefined);
-  const lastEvent = !text && replyEvents.findLast(
-    (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
-  );
-  const lastSenderId = reply?.senderId ??
+  const lastEvent =
+    !text &&
+    replyEvents.findLast(
+      (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
+    );
+  const lastSenderId =
+    reply?.senderId ??
     (lastEvent ? getThreadParticipantSenderId(lastEvent) : undefined) ??
     (fallback ? fallbackLastSenderId : undefined) ??
     (onlyRootParts ? undefined : fallbackParticipantIds?.find((candidateId) => !!candidateId));

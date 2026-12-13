@@ -1,8 +1,5 @@
 import { Direction, RelationType, type MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
-import {
-  compareReplacementRevision,
-  isKnownRedactedEventId,
-} from '../../matrix/eventRevision';
+import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
@@ -251,7 +248,13 @@ export const createCheckpointRoomReader = (
       text: saved.caption ? undefined : saved.root,
       edit: fact?.rootEdit,
     };
-    const selectedRoot = resolveThreadRevision(room, id, [liveRoot, listed, localRoot], savedRoot, room.getUnfilteredTimelineSet());
+    const selectedRoot = resolveThreadRevision(
+      room,
+      id,
+      [liveRoot, listed, localRoot],
+      savedRoot,
+      room.getUnfilteredTimelineSet()
+    );
     // An older live copy can still establish identity, not content or mentions.
     const root = selectedRoot?.event ?? liveRoot ?? localRoot;
     if (root?.isRedacted() || isNestedThreadReplyEvent(root)) return { removed: true };
@@ -274,11 +277,17 @@ export const createCheckpointRoomReader = (
     const threadBundle = threadBundleForCheckpoint(root, thread, evidence);
     const summaryReply = threadBundle ? threadBundle.sdkReply : getThreadSummaryReply(thread);
     const replyId = cachedReply?.getId();
-    const preferredReply = replyId && resolveThreadRevision(room, replyId, [
-      thread?.findEventById(replyId), summaryReply, cachedReply,
-    ])?.event;
-    const detached = preferredReply && permitted(preferredReply) && isVisibleThreadReplyEvent(preferredReply, room)
-      ? preferredReply : undefined;
+    const preferredReply =
+      replyId &&
+      resolveThreadRevision(room, replyId, [
+        thread?.findEventById(replyId),
+        summaryReply,
+        cachedReply,
+      ])?.event;
+    const detached =
+      preferredReply && permitted(preferredReply) && isVisibleThreadReplyEvent(preferredReply, room)
+        ? preferredReply
+        : undefined;
     // A pending question may also be the detached preview. Do not reintroduce a displaced
     // reply through its waiting pointer, or inject missing replies into a fully loaded history.
     const waiting = restored?.waiting?.filter(
@@ -292,9 +301,17 @@ export const createCheckpointRoomReader = (
     const retained = evidence.keepPeople ? saved : undefined;
     // A partial list can rediscover just the file and a later reply. A complete or reduced
     // history must still fold the caption itself to keep it.
-    const caption = saved?.caption && (current?.captionSource || retained)
-      ? { ...saved.caption, text: saved.root, senderId: rootSender }
-      : undefined;
+    const caption =
+      saved?.caption && (current?.captionSource || retained)
+        ? { ...saved.caption, text: saved.root, senderId: rootSender }
+        : undefined;
+    const savedReply = !superseded && fact?.replyId ? {
+      eventId: fact.replyId,
+      ts: fact.replyTs ?? detached?.getTs(),
+      edit: fact.replyEdit,
+      text: saved?.preview,
+      senderId: saved?.latestSender,
+    } : undefined;
     const missingRoot = !selectedRoot?.event;
     const source = saved?.replyParticipation;
     const replyParticipation =
@@ -393,13 +410,7 @@ export const createCheckpointRoomReader = (
             caption,
             detachedCaption: caption ? permitted(restored?.caption) : undefined,
             detachedReply: detached,
-            reply: !superseded && saved?.preview && fact?.replyId ? {
-              eventId: fact.replyId,
-              edit: fact.replyEdit,
-              text: saved.preview,
-              ts: fact.replyTs,
-              senderId: saved.latestSender,
-            } : undefined,
+            reply: savedReply?.text ? savedReply : undefined,
             sender: saved?.latestSender
               ? { id: saved.latestSender, name: saved.senderName }
               : undefined,
@@ -420,19 +431,18 @@ export const createCheckpointRoomReader = (
       p.captionSource?.encrypted;
     const title = p.summaryInfo;
     // Opaque pointers can outlive their keys. Plaintext uses the selected sources directly.
-    const keepTitle = pointersOnly && !omissionProvesZero && fact?.titleId &&
+    const keepTitle =
+      pointersOnly &&
+      !omissionProvesZero &&
+      fact?.titleId &&
       (!title?.eventId || (fact.titleTs ?? localSummary?.eventTs ?? 0) > (title.eventTs ?? 0));
     let reply: ThreadSource | undefined = p.replySource;
     if (pointersOnly) {
       const fallback = evidence.fallbackReply;
       if (!reply && fallback?.eventId) reply = { eventId: fallback.eventId, ts: fallback.ts };
-      if (!superseded && fact?.replyId) {
-        const ts = fact.replyTs ?? detached?.getTs();
-        if (!reply || (reply.eventId === fact.replyId
-          ? compareReplacementRevision(fact.replyEdit, reply.edit) > 0
-          : (ts ?? 0) > (reply.ts ?? 0)))
-          reply = { eventId: fact.replyId, ts, edit: fact.replyEdit };
-      }
+      if (savedReply && (!reply || (reply.eventId === savedReply.eventId
+        ? compareReplacementRevision(savedReply.edit, reply.edit) > 0
+        : (savedReply.ts ?? 0) > (reply.ts ?? 0)))) reply = savedReply;
     }
     if (exactCount === 0 || reply?.eventId === title?.eventId) reply = undefined;
     const next: AllThreadsFact = {

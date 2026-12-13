@@ -19,7 +19,6 @@ import {
 } from '../../event-store/threads/streamFinish';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { AllThreadsLocalEvents } from '../all/allThreadsRoomSnapshot';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
@@ -136,7 +135,13 @@ type Shown = {
 };
 
 const shownOf = (room: Room, event: MatrixEvent, thread: Thread | null | undefined): Shown => {
-  const revision = resolveThreadRevision(room, event.getId()!, [event], undefined, thread?.timelineSet);
+  const revision = resolveThreadRevision(
+    room,
+    event.getId()!,
+    [event],
+    undefined,
+    thread?.timelineSet
+  );
   const edit = revision?.shown;
   const content = revision?.content ?? {};
   const finish = getFinishingEdit(event, thread ?? undefined);
@@ -257,16 +262,20 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     !room.hasEncryptionStateEvent() || event?.isEncrypted() ? event : undefined;
   const root = resolveThreadRevision(room, rootId, [liveRoot, permitted(local?.root)])?.event;
   const selected = local?.threadBundle;
-  const bundled =
-    thread && hasLoadedFirstThreadPage(thread)
-      ? undefined
-      : getBundledThreadPreviews(room, root, selected).reply;
+  const bundled = getBundledThreadPreviews(room, root, selected).reply;
   let detached: MatrixEvent | undefined;
   const summary = selected ? selected.sdkReply : thread?.replyToEvent;
-  for (const event of [summary, bundled, ...(local?.waiting ?? []).map(permitted), permitted(local?.reply)]) {
+  for (const event of [
+    summary,
+    bundled,
+    ...(local?.waiting ?? []).map(permitted),
+    permitted(local?.reply),
+  ]) {
     const id = event?.getId();
-    if (!event || !id || event.threadRootId !== rootId || isKnownRedactedEventId(room, id)) continue;
+    if (!event || !id || event.threadRootId !== rootId) continue;
     const at = all.findIndex((candidate) => candidate.getId() === id);
+    // Once opened, a bundle may upgrade a loaded copy but not add missing history.
+    if (at === -1 && event === bundled && thread && hasLoadedFirstThreadPage(thread)) continue;
     const live = all[at] ?? room.findEventById(id);
     const winner = resolveThreadRevision(room, id, [live, event])?.event;
     if (!winner) continue;

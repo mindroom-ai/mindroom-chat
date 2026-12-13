@@ -324,11 +324,14 @@ export const reportCheckpointViewport = async (
     const summary = getThreadSummaryReply(thread);
     const needed = previewPointers(row.fact).some(([field, id, edit]) => {
       if (!id) return false;
-      const live = field === 'root' ? root ?? getThreadListRoot(room, rootId) : summary;
+      const live = field === 'root' ? (root ?? getThreadListRoot(room, rootId)) : summary;
       const copies = [live, row.local?.[field], thread?.findEventById(id)];
-      return !resolveThreadRevision(room, id,
+      return !resolveThreadRevision(
+        room,
+        id,
         encrypted ? copies.filter((event) => event?.isEncrypted()) : copies,
-        { eventId: id, edit })?.event;
+        { eventId: id, edit }
+      )?.event;
     });
     if (needed) {
       snapshot.pending.add(rootId);

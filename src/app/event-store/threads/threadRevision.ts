@@ -8,6 +8,7 @@ import {
   type ReplacementRevision,
 } from '../../matrix/eventRevision';
 import { collectMessageEdits, isReadableEdit, resolveMessageEdits } from '../../matrix/room';
+import { getEventPreviewContent } from './threadUtils';
 import { resolveThreadPreview, type ThreadPreviewLocalization } from './threadMessagePreview';
 
 /** The activity of a reply and the revision of its text are different clocks. */
@@ -60,24 +61,26 @@ export const resolveThreadRevision = (
   saved?: ThreadSource,
   timeline?: EventTimelineSet
 ): ThreadRevision | undefined => {
-  if (isKnownRedactedEventId(room, id)) return undefined;
-  let best: ThreadRevision | undefined;
+  if (!id || isKnownRedactedEventId(room, id)) return undefined;
+  let best: ThreadRevision | undefined = saved?.eventId === id ? { source: saved } : undefined;
   for (const event of copies) {
     if (event?.getId?.() !== id || event === best?.event || isUnreadableYet(event)) continue;
     if (event.isRedacted?.()) return undefined;
     if (room.roomId && event.getRoomId?.() && event.getRoomId() !== room.roomId) continue;
-    const sender = best?.source.senderId ?? saved?.senderId;
+    const sender = best?.source.senderId;
     if (sender && event.getSender?.() !== sender) continue;
-    const edits = event instanceof MatrixEvent
-      ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client)).filter((edit) =>
-          threadEditRevision(room, id, event.getSender(), edit, event.getType())
-        )
-      : [];
+    const edits =
+      event instanceof MatrixEvent
+        ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client)).filter((edit) =>
+            threadEditRevision(room, id, event.getSender(), edit, event.getType())
+          )
+        : [];
     const { shown, content } = edits.length
       ? resolveMessageEdits(event, edits)
-      : { shown: undefined, content: event.getOriginalContent?.() ?? event.getContent?.() };
+      : { shown: undefined, content: event.getOriginalContent?.() ?? getEventPreviewContent(event) ?? undefined };
     const edit = getReplacementRevision(event.getSender(), shown?.event);
-    if (best && compareReplacementRevision(edit, best.source.edit) <= 0) continue;
+    const order = compareReplacementRevision(edit, best?.source.edit);
+    if (order < 0 || (order === 0 && best?.event)) continue;
     best = {
       event,
       shown,
@@ -90,8 +93,6 @@ export const resolveThreadRevision = (
       },
     };
   }
-  if (saved && (!best || compareReplacementRevision(saved.edit, best.source.edit) > 0))
-    return { source: saved };
   return best;
 };
 
