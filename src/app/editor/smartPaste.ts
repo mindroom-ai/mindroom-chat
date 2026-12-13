@@ -93,6 +93,11 @@ const touchesMarkdownCode = (source: string, from: number, to: number, block: bo
   let blockIndex = 0;
   for (const [index, line] of source.split('\n').entries()) {
     const end = offset + line.length;
+    // Empty indentation has no code token yet. Any tab reaches at least column four.
+    if (block && offset <= from && from <= end) {
+      const prefix = line.slice(0, from - offset);
+      if ((prefix.length >= 4 || prefix.includes('\t')) && !/[^ \t]/.test(prefix)) return true;
+    }
     const codeBlock = codeBlocks[blockIndex];
     if (codeBlock && index >= codeBlock[0]) {
       if (touches(offset, end)) return true;

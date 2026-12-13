@@ -51,6 +51,12 @@ describe('smart paste', () => {
     );
   });
 
+  it('still smart-pastes after prose followed by four spaces', () => {
+    const editor = editorWith([paragraph('Run    ')]);
+    expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBe('inserted');
+    expect(toPlainText(editor.children)).toBe('Run    `git status`');
+  });
+
   it('inserts rich inline code with one-step replacement and does not carry the mark forward', () => {
     const editor = editorWith([paragraph('run this now')]);
     Transforms.select(editor, {

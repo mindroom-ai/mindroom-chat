@@ -297,25 +297,35 @@ describe('smart paste routing', () => {
     expect(toPlainText(editor.children)).toBe('`/kick @user:example.org`');
   });
 
-  it('sends a Terminal paste inside indented Markdown code literally', () => {
-    vi.stubGlobal('window', {
-      ...globalThis.window,
-      mindroomDesktop: { getPasteSource: () => 'code' },
-    });
-    const { editor, feature } = renderHarness();
-    Transforms.select(editor, Editor.start(editor, []));
-    Editor.insertText(editor, '    echo ');
-    const event = paste('hi');
-    act(() => {
-      feature.onPaste(event as never);
-      if (!event.preventDefault.mock.calls.length) Editor.insertText(editor, 'hi');
-    });
-    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
-      body: '    echo hi',
-      formatted_body: '<pre><code>echo hi\n</code></pre>',
-    });
-    expect(event.preventDefault).not.toHaveBeenCalled();
-  });
+  it.each([
+    [['    echo '], 'hi', 'echo hi'],
+    [['    echo hi', '    '], 'git status', 'echo hi\ngit status'],
+    [['    echo hi', '  \t'], 'git status', 'echo hi\ngit status'],
+  ] as const)(
+    'sends a Terminal paste inside indented Markdown code literally (%j)',
+    (lines, text, code) => {
+      vi.stubGlobal('window', {
+        ...globalThis.window,
+        mindroomDesktop: { getPasteSource: () => 'code' },
+      });
+      const { editor, feature } = renderHarness();
+      Transforms.select(editor, Editor.start(editor, []));
+      for (const [index, line] of lines.entries()) {
+        if (index) Editor.insertBreak(editor);
+        Editor.insertText(editor, line);
+      }
+      const event = paste(text);
+      act(() => {
+        feature.onPaste(event as never);
+        if (!event.preventDefault.mock.calls.length) Editor.insertText(editor, text);
+      });
+      expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+        body: lines.join('\n') + text,
+        formatted_body: `<pre><code>${code}\n</code></pre>`,
+      });
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+  );
 
   it('does not send smart-pasted code in a rich link as a bare command', () => {
     vi.stubGlobal('window', {
