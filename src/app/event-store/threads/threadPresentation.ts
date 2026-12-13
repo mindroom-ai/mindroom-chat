@@ -51,10 +51,12 @@ export type ThreadPresentationSnapshot = {
   lastSenderId: string | undefined;
   lastSenderDisplayName: string | undefined;
   messageCount: number;
-  /** Selected preview identities, including clears and renderer-only originals. */
+  /** Selected preview evidence, including clearing edits. */
   rootSource?: ThreadSource;
   captionSource?: ThreadSource;
   replySource?: ThreadSource;
+  /** Resolved originals without a core preview, not history or checkpoint evidence. */
+  textlessReplyIds?: readonly string[];
 };
 
 type ResolveThreadSummaryInfoOptions = {
@@ -268,6 +270,7 @@ export const resolveThreadPresentationSources = ({
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
   let fallback: ThreadSource | undefined;
+  let textlessReplyIds: string[] | undefined;
   const consider = (id: string, loaded?: MatrixEvent) => {
     const extra = remaining.delete(id);
     const isCaption = id === rootCaptionId;
@@ -316,12 +319,12 @@ export const resolveThreadPresentationSources = ({
     const preview = revision ? threadPreviewSource(revision) : failedSource(room, event, page);
     if (!preview) return;
     if (!isPreviewFallback(preview)) reply = { ...preview, ts };
-    // Only room messages can supply a renderer. An approval can be unread without being a preview.
-    else if (
-      (!revision?.event || revision.event.getType() === 'm.room.message') &&
-      (!fallback || (ts ?? 0) > (fallback.ts ?? 0))
-    )
-      fallback = { ...preview, ts };
+    else if (preview.unreadable) {
+      if (!fallback || (ts ?? 0) > (fallback.ts ?? 0)) fallback = { ...preview, ts };
+    } else if (revision?.event) {
+      // Signals alone choose the renderer. Remember which originals passed revision and role checks.
+      (textlessReplyIds ??= []).push(id);
+    }
   };
   for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
     const event = replyEvents[i]!;
@@ -355,6 +358,7 @@ export const resolveThreadPresentationSources = ({
     ...primary,
     caption,
     reply,
+    textlessReplyIds,
     lastSenderId,
     messageCount:
       exactMessageCount ??
@@ -373,7 +377,7 @@ export const resolveThreadPresentationSnapshot = (
 ): ThreadPresentationSnapshot => {
   const { room, memberDisplayNameCache, evidence } = options;
   const sources = resolveThreadPresentationSources(options);
-  const { caption, lastSenderId, messageCount } = sources;
+  const { caption, textlessReplyIds, lastSenderId, messageCount } = sources;
   const reply = sources.reply?.unreadable ? undefined : sources.reply;
   const preview = displayPreview(sources.reply);
   let resolvedMemberDisplayName: string | undefined;
@@ -399,6 +403,7 @@ export const resolveThreadPresentationSnapshot = (
     }),
     latestReplyPreviewText: preview?.text,
     ...(reply && { replySource: reply }),
+    ...(textlessReplyIds && { textlessReplyIds }),
     latestReplyTs: reply?.edit ? Math.max(reply.ts ?? 0, reply.edit.ts) : reply?.ts,
     ...(preview?.localization && { latestReplyPreviewLocalization: preview.localization }),
     lastSenderId,

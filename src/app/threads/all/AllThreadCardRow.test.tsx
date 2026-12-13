@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
@@ -17,7 +17,7 @@ import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk'
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
-import { liveEntry, reply, root, saved, setup } from './test-utils/checkpointFixtures';
+import { captureLive, liveEntry, reply, root, saved, setup } from './test-utils/checkpointFixtures';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -47,6 +47,10 @@ vi.mock('../../plugins/pluginEntries', () => ({
 afterEach(cleanup);
 
 const NOW = 3000;
+const disabled = {
+  homeserverList: ['example.org'],
+  plugins: { 'example-preview': { enabled: false } },
+};
 
 const makeCardFixture = () => {
   const room = setup();
@@ -110,8 +114,14 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
     'org.matrix.msc3245.voice': {},
     'com.example.preview': '  Listen to\n the excerpt  ',
   });
+  // An ordinary notice is not the last reply for a renderer, even when it comes later.
+  const notice = message('$notice', 3000, {
+    msgtype: 'm.notice',
+    body: '---',
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+  });
   room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-  room.createThread('$root', root, [reply], false);
+  room.createThread('$root', root, [reply, notice], false);
 
   const row = (summaryText?: string, config?: ClientConfig) =>
     card(
@@ -136,10 +146,6 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
     screen.getByRole('button', { name: /Open thread: Recording session.*Listen to the excerpt/ })
   ).toBeTruthy();
 
-  const disabled = {
-    homeserverList: ['example.org'],
-    plugins: { 'example-preview': { enabled: false } },
-  };
   view.rerender(row(undefined, disabled));
   expect(
     screen.getByRole('button', { name: /Open thread: Studio notes.*Voice message/ })
@@ -150,20 +156,45 @@ it('shows a reply renderer even when the original has no plain preview', async (
   const { room, card } = makeCardFixture();
   const note = reply('$note', 300, '---', { 'com.example.preview': 'Water the basil' });
   await room.addLiveEvents([root(), note], { addToState: false, fromCache: true });
-  render(card(liveEntry(room)));
+  const entry = liveEntry(room);
+  const view = render(card(entry));
   expect(screen.getByRole('button', { name: /Open thread:.*Water the basil/ })).toBeTruthy();
   expect(screen.getByText(/: Water the basil$/)).toBeTruthy();
+  expect(captureLive(room, entry).replyId).toBeUndefined();
+
+  // The signal can still have the original while the card already knows it was removed.
+  room.redactedBundledEdits.add('$note');
+  view.rerender(card(liveEntry(room)));
+  expect(screen.queryByText(/Water the basil/)).toBeNull();
 });
 
-it('does not replace a readable reply with the renderer of a later textless reply', async () => {
+it('shows the latest renderer but keeps the older readable reply when disabled', async () => {
   const { room, card } = makeCardFixture();
   const note = reply('$note', 300, '---', { 'com.example.preview': 'Water the basil' });
-  await room.addLiveEvents([root(), reply('$pot', 200, 'Clay pot'), note], {
+  const notice = reply('$notice', 400, '---', { msgtype: 'm.notice' });
+  await room.addLiveEvents([root(), reply('$pot', 200, 'Clay pot'), note, notice], {
     addToState: false,
     fromCache: true,
   });
-  render(card(liveEntry(room)));
+  const entry = liveEntry(room);
+  const view = render(card(entry));
+  expect(screen.getByText(/: Water the basil$/)).toBeTruthy();
+  expect(captureLive(room, entry).replyId).toBe('$pot');
+  view.rerender(card(entry, disabled));
   expect(screen.getByText(/: Clay pot$/)).toBeTruthy();
+  expect(screen.queryByText(/Water the basil/)).toBeNull();
+});
+
+it('does not render an older signal over a newer saved reply', async () => {
+  const { room, userId, card } = makeCardFixture();
+  const note = reply('$note', 200, '---', { 'com.example.preview': 'Water the basil' });
+  await room.addLiveEvents([root(), note], { addToState: false, fromCache: true });
+  const timeline = room.getThread('$root')!.getUnfilteredTimelineSet().getLiveTimeline();
+  timeline.setPaginationToken('limited', Direction.Backward);
+  const row = createCheckpointRoomReader(room, userId)(saved, liveEntry(room));
+  expect(row.entry!.threadRecord.presentation.replySource?.eventId).toBe('$reply');
+  render(card(row.entry!, {}, row.local));
+  expect(screen.getByText(/: Use the wooden planter$/)).toBeTruthy();
   expect(screen.queryByText(/Water the basil/)).toBeNull();
 });
 

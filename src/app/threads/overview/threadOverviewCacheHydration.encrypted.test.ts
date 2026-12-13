@@ -11,6 +11,7 @@ import type { CachedThreadEventPage } from '../../event-store/cache/db/cacheStor
 import {
   mapCachedPagesForOverview,
   resolveCachedOverviewUpdate,
+  resolveFetchedRelationOverviewUpdate,
 } from './threadOverviewCacheHydration';
 
 // Regression (P3-webkit-cards-F010): after a reload, the cards of an encrypted room's older threads
@@ -139,6 +140,24 @@ describe("an encrypted room's cached thread pages", () => {
     });
     expect(presentation.rootSource).toBeUndefined();
     expect(presentation.replySource).toBeUndefined();
+
+    // A later separator has no core preview, whether read together or on another page.
+    const separator = new MatrixEvent({
+      ...encrypted('$separator', 3),
+      type: 'm.room.message',
+      content: { ...inThread, msgtype: 'm.text', body: '---' },
+    });
+    const observe = (...events: MatrixEvent[]) =>
+      resolveFetchedRelationOverviewUpdate({ room: empty, rootId: ROOT, events });
+    const later = observe(separator);
+    expect.soft(later.reply).toBeUndefined();
+    expect.soft(observe(mapper(cachedPage.events[0]!), separator).reply).toEqual(history.reply);
+    const card = buildThreadRecord({
+      room: empty,
+      threadRootId: ROOT,
+      history: merge(update, later),
+    });
+    expect(card.presentation.latestReplyPreviewText).toBe('Encrypted message');
 
     // A failed copy never erases a readable root or a clearing edit of an earlier reply.
     const readable = {

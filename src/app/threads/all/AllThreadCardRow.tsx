@@ -99,10 +99,15 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const reply = hasMessagePreviews()
     ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local).lastReply
     : undefined;
-  // Signals can still hold a live original when a newer saved edit won the card.
-  const { replySource } = threadRecord.presentation;
+  // A signal must match the selected revision or a newer, verified textless original.
+  const { replySource, textlessReplyIds } = threadRecord.presentation;
   const replyEvent =
-    reply && reply.eventId === replySource?.eventId && reply.editId === replySource.edit?.eventId
+    reply &&
+    (reply.eventId === replySource?.eventId
+      ? reply.editId === replySource.edit?.eventId
+      : reply.editId === undefined &&
+        textlessReplyIds?.includes(reply.eventId) &&
+        (!replySource || (replySource.ts !== undefined && reply.ts > replySource.ts)))
       ? reply.event
       : undefined;
   const replyPreview = useMessagePreview(replyEvent, myUserId);
