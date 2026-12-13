@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { withInlineElements } from '../../editor/utils';
 import toolPositions from '../../matrix/protocol/__fixtures__/tool-positions-v1.json';
 import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
+import { getMessageBodyUrls } from '../content/bodyUrls';
 import { getEditedContent, getEditorDocument } from '../edit/editorContent';
 import { prepareForwardContent } from './forwardContent';
 
@@ -150,6 +151,21 @@ it.each([
       .map((line) => `<span style="white-space:pre-wrap">${line}</span>`)
       .join('<br>')}</p></blockquote>`
   );
+  expect(content).not.toHaveProperty('io.mindroom.edit_as_source');
+});
+
+it('preserves the literal image reference and its preview URL alongside a caption', () => {
+  const url = 'https://example.org/sample.png';
+  const image = `![Diagram](${url})`;
+  const { content } = prepare(
+    restoreToolReply(`Chart:\n\n${image}`, `<p>Chart:</p><p><img src="${url}" alt="Diagram"></p>`)
+  );
+
+  expect(content.formatted_body).toBe(
+    '<blockquote><p><span style="white-space:pre-wrap">Chart:</span><br><br>' +
+      `<span style="white-space:pre-wrap">${image}</span></p></blockquote>`
+  );
+  expect(getMessageBodyUrls(content)).toEqual([url]);
   expect(content).not.toHaveProperty('io.mindroom.edit_as_source');
 });
 

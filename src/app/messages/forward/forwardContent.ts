@@ -17,9 +17,9 @@ import {
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
-import { extractCallout } from '../../rich-text/Callout';
-import { parseHtmlToDom } from '../../rich-text/parseHtml';
+import { extractCallout } from '../../rich-text/extractCallout';
 import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
+import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import {
   customHtmlSanitizerPolicy,
   sanitizeComposedHtml,
@@ -256,8 +256,17 @@ const hasQuoteContent = (nodes: ChildNode[]): boolean =>
 
 /** Retain sender HTML only when every proved marker occupies its own v3-style paragraph. */
 const recoverToolQuoteHtml = (html: string, markerCount: number): string => {
+  let dropsImage = false;
+  const sanitized = sanitizeCustomHtml(html, {
+    imageSource: () => {
+      dropsImage = true;
+      return undefined;
+    },
+  });
+  // Keep the literal image reference instead of silently dropping it from the quote.
+  if (dropsImage) return '';
   const template = document.createElement('template');
-  template.innerHTML = sanitizeCustomHtml(html);
+  template.innerHTML = sanitized;
   const paragraphs = [...template.content.children].filter(
     (node) =>
       node.localName === 'p' && !node.hasAttributes() && parseToolBlockMarker(node.innerHTML)
