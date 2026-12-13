@@ -453,6 +453,61 @@ for (const phone of [false, true]) {
   });
 }
 
+test('aligns the sort trigger with its toolbar buttons and changes the order @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await page.goto(path);
+  const trigger = page.getByRole('button', { name: /^(Latest|Oldest) changes$/ });
+  await expect(trigger).toHaveText('Latest changes');
+  const { top, height } = await bounds(trigger);
+  for (const name of ['Open modal inspector', 'Open side inspector', 'Archive trail']) {
+    expect(await bounds(page.getByRole('button', { name, exact: true }))).toMatchObject({
+      top,
+      height,
+    });
+  }
+
+  await trigger.click();
+  const menu = page.getByRole('menu', { name: 'Sort order' });
+  await expect(menu).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await menu.getByRole('menuitemradio', { name: /^Oldest changes/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(trigger).toHaveText('Oldest changes');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('gives bare chip labels size-specific typography that scales with chip height @webkit', async ({
+  page,
+}) => {
+  await page.goto(path);
+  await expect(page.getByRole('heading', { name: 'Chip samples' })).toBeVisible();
+  const chips = [
+    { chip: page.getByRole('button', { name: 'Trail filter' }), font: 12, line: 16, height: 24 },
+    { chip: page.getByRole('button', { name: 'Large filter' }), font: 14, line: 18, height: 32 },
+  ];
+  for (const { chip, font, line, height } of chips) {
+    await expect(chip).toHaveCSS('font-size', `${font}px`);
+    await expect(chip).toHaveCSS('line-height', `${line}px`);
+    await expect(chip).toHaveCSS('font-weight', '500');
+    await expect(chip).toHaveCSS('white-space', 'nowrap');
+    await expect(chip).toHaveCSS('height', `${height}px`);
+  }
+  const explicitLabel = page.getByRole('button', { name: 'Export GPX' }).getByText('Export GPX');
+  await expect(explicitLabel).toHaveCSS('font-size', '12px');
+  await expect(explicitLabel).toHaveCSS('line-height', '16px');
+  await expect(explicitLabel).toHaveCSS('font-weight', '500');
+
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '150%';
+  });
+  for (const { chip, font, height } of chips) {
+    await expect(chip).toHaveCSS('font-size', `${font * 1.5}px`);
+    await expect(chip).toHaveCSS('height', `${height * 1.5}px`);
+  }
+});
+
 const keyboardViewport = async (page: Page, height: number, top: number, eventName = 'resize') => {
   const root = page.locator('html');
   await page.evaluate(

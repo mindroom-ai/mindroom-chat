@@ -29,6 +29,7 @@ import {
   useSurfaceContext,
 } from './SurfaceContext';
 import {
+  chipSurface,
   iconButtonSurface,
   inheritSurface,
   menuDividerSurface,
@@ -91,15 +92,17 @@ type ChipProps = Pick<
 >;
 
 export const Chip = as<'button', ChipProps>(
-  ({ className, variant = 'SurfaceVariant', ...props }, ref) => (
+  ({ className, size, variant = 'SurfaceVariant', ...props }, ref) => (
     <FoldsChip
       {...props}
       ref={ref}
       variant={variant}
+      size={size}
       className={classNames(
         glassSurface({ level: 'control', variant }),
         glassFloating,
         glassOutline,
+        chipSurface({ size }),
         className
       )}
     />
