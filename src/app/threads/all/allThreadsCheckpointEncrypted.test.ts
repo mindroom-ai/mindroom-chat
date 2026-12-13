@@ -1,7 +1,11 @@
 import { MatrixEvent } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import type { TFunction } from 'i18next';
 import { expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
+import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
@@ -18,6 +22,27 @@ import {
   enableEncryption,
   decrypted,
 } from './test-utils/checkpointFixtures';
+
+it('shows but never saves the translated placeholder for a failed encrypted root', async () => {
+  const room = setup();
+  enableEncryption(room);
+  const readable = decrypted(root());
+  const failed = new MatrixEvent(readable.event);
+  const code = DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID;
+  const decryptEvent = vi.fn().mockRejectedValue(new DecryptionError(code, 'no key'));
+  await failed.attemptDecryption({ decryptEvent } as never);
+  const live = listRoot(room, failed, decrypted(reply('$reply', 300, 'Water it')));
+  const read = createCheckpointRoomReader(room, ME);
+  const { entry, next } = read(captureLive(room, live), live);
+  const presentation = entry!.threadRecord.presentation;
+  const t = ((key: string) => `translated:${key}`) as unknown as TFunction;
+  expect(getThreadPrimarySummaryText(presentation, t)).toBe(
+    'translated:sharedUi.threadPreviews.encrypted'
+  );
+  expect(presentation.rootSource).toBeUndefined();
+  expect(next!.fact).not.toHaveProperty('presentation');
+  expect(read(next!.fact, live, { root: readable }).entry?.summaryText).toBe('Plant the lavender');
+});
 
 it.each(['readable', 'without its key'] as const)(
   'drops a removed detached encrypted reply when the older survivor is %s',
