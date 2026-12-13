@@ -1279,9 +1279,8 @@ export function RoomInput({
       </>
     ));
 
-  const showPendingRow = Boolean(pendingUpload && pendingThread?.selected !== pendingUpload);
   const pendingRow =
-    showPendingRow && pendingUpload ? (
+    pendingUpload && pendingThread?.selected !== pendingUpload ? (
       <PendingSubmissionPane pending={pendingUpload} inline={deferredDraft} />
     ) : null;
   const aiSelection = !aiEdit.panel && aiEdit.selection;
@@ -1397,7 +1396,7 @@ export function RoomInput({
         ai={aiEdit}
         phone={phone}
         floating
-        hasFloatingUploadBoard={!deferredDraft && (!!attachments.board || showPendingRow)}
+        hasFloatingUploadBoard={!deferredDraft && (!!attachments.board || !!pendingRow)}
       />
       <CustomEditor
         editor={editor}

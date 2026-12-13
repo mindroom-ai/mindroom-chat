@@ -12,7 +12,6 @@ export const Pane = style({
 export const FullPane = style({ flex: '1 1 auto' });
 export const DockedPane = style({ maxBlockSize: '55dvh' });
 export const RowPane = style({
-  minBlockSize: 0,
   selectors: {
     // Override the shared upload surface's maxHeight independently of CSS load order.
     '&&': { maxBlockSize: '30dvh' },

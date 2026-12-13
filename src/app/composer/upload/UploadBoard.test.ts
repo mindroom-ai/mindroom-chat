@@ -56,8 +56,6 @@ vi.mock('../../lib/media/zipFile', () => ({
 vi.mock('./UploadBoard.css', () => ({
   UploadBoard: 'UploadBoard',
   UploadBoardInline: 'UploadBoardInline',
-  UploadBoardBase: 'UploadBoardBase',
-  UploadBoardContainer: 'UploadBoardContainer',
   UploadBoardContent: 'UploadBoardContent',
   UploadBoardHeaderContent: 'UploadBoardHeaderContent',
 }));
