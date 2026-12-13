@@ -97,18 +97,27 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   const matching = audit.getByRole('button', {
     name: new RegExp(`Tool approval decided.*${tool}.*Approved`),
   });
-  const status = audit.getByRole('combobox', { name: 'Status', exact: true });
+  const lobby = await matrixFetch<{ name: string }>(
+    stack.homeserver,
+    `/rooms/${encodeURIComponent(stack.rooms.lobby)}/state/m.room.name/`,
+    { accessToken: stack.tester.accessToken }
+  );
+  const choose = async (filter: string, option: string) => {
+    await audit.getByRole('button', { name: filter, exact: true }).click();
+    await page
+      .getByRole('menu', { name: filter, exact: true })
+      .getByRole('menuitemradio', { name: option, exact: true })
+      .click();
+  };
   const filterApproval = async () => {
-    await audit
-      .getByRole('combobox', { name: 'Room', exact: true })
-      .selectOption(stack.rooms.lobby);
-    await audit.getByRole('combobox', { name: 'Category', exact: true }).selectOption('approval');
-    await status.selectOption('approved');
+    await choose('Room', lobby.name);
+    await choose('Category', 'Approval');
+    await choose('Status', 'Approved');
     // The feed is newest first. Jump from detail below to prove it's this run even on a reused slot.
     await expect(matching.first()).toBeVisible({ timeout: 30_000 });
   };
   await filterApproval();
-  await status.selectOption('denied');
+  await choose('Status', 'Denied');
   const denied = page.getByText('Denied', { exact: true });
   const deniedList = audit.getByRole('list', { name: 'Agent actions', exact: true }).filter({
     hasNot: page.getByRole('listitem').filter({ hasNot: denied }),
@@ -116,7 +125,7 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   const empty = audit.getByText('No agent activity matches these filters.', { exact: true });
   // No list is rendered while loading. Require the loaded empty state or only denied rows.
   await expect(empty.or(deniedList)).toBeVisible({ timeout: 30_000 });
-  await status.selectOption('approved');
+  await choose('Status', 'Approved');
   await expect(matching.first()).toBeVisible();
 
   const detail = page.getByRole('dialog', { name: 'Action detail' });
