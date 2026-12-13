@@ -61,7 +61,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../messages/reminders/useRemindersTransport', () => ({
-  useRemindersTransports: vi.fn().mockReturnValue([]),
+  useRemindersTransports: vi.fn().mockReturnValue({ candidates: [], discoveryPending: false }),
 }));
 
 vi.mock('../agent-audit/useAgentAudit', () => ({
@@ -557,12 +557,17 @@ describe('ActivityList', () => {
     expect(store.get(activityShowAutomationsAtom)).toBe(true);
   });
 
-  it('opens a row in the Activity section', () => {
-    renderList({ rows: ROWS, hiddenAutomations: 0 });
+  it('opens a row in the Activity section without resetting the list filter', () => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', '/activity/');
+    fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+    const mentions = screen.getByRole('tab', { name: /^Mentions/ });
+    fireEvent.click(mentions);
+    expect(mentions.getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByText('✉️ Launch email draft'));
     expect(screen.getByRole('status', { name: 'Current path' }).textContent).toBe(
       '/activity/!m%3Ax?threadId=%24m-root'
     );
+    expect(mentions.getAttribute('aria-selected')).toBe('true');
   });
 
   it('marks the row of the thread shown beside the list', () => {
@@ -1597,14 +1602,50 @@ describe('Activity reminders', () => {
   function setup(origin?: string) {
     const client = new QueryClient();
     const { route, send } = matrixRoute(origin, origin);
-    vi.mocked(useRemindersTransports).mockReturnValue([route]);
+    vi.mocked(useRemindersTransports).mockReturnValue({
+      candidates: [route],
+      discoveryPending: false,
+    });
     send.mockImplementation(async (path) =>
       path.endsWith('?limit=1')
         ? new Response(null, { status: 200 })
         : Response.json({ items: [reminder], next_cursor: null })
     );
-    return { client, send };
+    return { client, route, send };
   }
+
+  it.each([true, false])(
+    'waits for cold-link route discovery (supported: %s)',
+    async (supported) => {
+      const { client, route, send } = setup();
+      const discovery = vi.mocked(useRemindersTransports);
+      discovery.mockReturnValue({ candidates: [], discoveryPending: true });
+      const view = () => (
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={['/activity/?tab=reminders']}>
+            <ActivityList variant="page" />
+            <CurrentPath />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const { rerender } = render(view());
+      const current = screen.getByLabelText('Current path');
+      expect(screen.getByRole('tab', { name: 'Reminders', selected: true })).toBeTruthy();
+      expect(screen.getByText('Loading reminders…')).toBeTruthy();
+      expect(current.textContent).toBe('/activity/?tab=reminders');
+      expect(send).not.toHaveBeenCalled();
+
+      discovery.mockReturnValue({ candidates: supported ? [route] : [], discoveryPending: false });
+      rerender(view());
+      if (supported) {
+        expect(await screen.findByText('Follow up')).toBeTruthy();
+        expect(current.textContent).toBe('/activity/?tab=reminders');
+      } else {
+        expect(screen.getByRole('tab', { name: 'All', selected: true })).toBeTruthy();
+        expect(current.textContent).toBe('/activity/');
+      }
+    }
+  );
 
   it.each([false, true])(
     'waits for a deep-link probe without overriding a manual switch (%s)',
@@ -1692,7 +1733,10 @@ describe('Activity reminders', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delivered' }));
     await screen.findByText('No delivered reminders.');
 
-    vi.mocked(useRemindersTransports).mockReturnValue([hybrid.route]);
+    vi.mocked(useRemindersTransports).mockReturnValue({
+      candidates: [hybrid.route],
+      discoveryPending: false,
+    });
     rerender(view());
     expect(
       screen.getByRole('tab', { name: 'Reminders, 1 pending reminder', selected: true })

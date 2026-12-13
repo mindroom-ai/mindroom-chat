@@ -15,8 +15,8 @@ function AvailableRemindItem({ roomId, onOpen }: RemindItemProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const { hasAgent } = useRoomMindroomServer(mx, roomId);
-  const candidates = useRemindersTransports(hasAgent);
-  const { route, availability } = useRemindersRoute(hasAgent ? candidates : []);
+  const { candidates } = useRemindersTransports(hasAgent);
+  const { route, availability } = useRemindersRoute(candidates);
   if (!route || availability !== 'available') return null;
   return (
     <MenuEntry

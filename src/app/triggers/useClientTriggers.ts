@@ -236,7 +236,7 @@ export const useAllRoomTriggers = (
   const watching = enabled && roomIds?.length !== 0;
   // The aggregate key is shared, so cooldown eligibility must include every room on the origin.
   const emptyScope = roomIds?.length === 0 ? roomIds : undefined;
-  const allRoutes = useRoomMindroomServerMap(mx, watching, emptyScope);
+  const { routes: allRoutes } = useRoomMindroomServerMap(mx, watching, emptyScope);
   const { serverByRoom, routesByServer } = useMemo(() => {
     const serverByRoom = new Map<string, MindroomTransport>();
     const routesByServer = new Map<MindroomTransport, MindroomTransport[]>();

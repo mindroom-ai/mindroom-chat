@@ -64,6 +64,7 @@ import {
   SWIPE_UNDER_THREAD,
   type LiveThreadBackUnder,
 } from '../navigation/phonePageSlide';
+import { phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
 import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerContext';
 import { useRoomViewThreadState, type LiveRoomPeekFocus } from './useRoomViewThreadState';
@@ -204,6 +205,7 @@ export function RoomView(props: RoomViewProps) {
   const canCancelJobs = permissions.event(BACKGROUND_JOB_CANCEL_EVENT, myUserId);
 
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const phoneLayerOpen = useAtomValue(phoneLayerOpenAtom);
   const spaceUnderLayer = useSpaceUnderLayer();
   const allThreadsUnderLayer = useAllThreadsUnderLayer();
   type LiveLayerState =
@@ -620,7 +622,12 @@ export function RoomView(props: RoomViewProps) {
   // composer can still take one if the fork is beside it rather than over it.
   const useThreadPollOpener = columnOpen && !isSameRoomForkDraft && !crossRoomFork;
   const canOfferPoll =
-    !covered && !behindPanel && !parentCollapsed && !parentPassive && !peekingForwardOnly;
+    !(phone && phoneLayerOpen) &&
+    !covered &&
+    !behindPanel &&
+    !parentCollapsed &&
+    !parentPassive &&
+    !peekingForwardOnly;
   const offerRoomPoll = canOfferPoll && !useThreadPollOpener && composerShown && !hidden;
   const offerThreadPoll = canOfferPoll && useThreadPollOpener;
   const openPoll = offerRoomPoll || offerThreadPoll ? pollOpener : undefined;

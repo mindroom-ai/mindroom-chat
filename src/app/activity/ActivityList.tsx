@@ -12,7 +12,13 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { useAtom, useAtomValue } from 'jotai';
 import { Button, Icon, Icons, Spinner, Text } from 'folds';
 import { IconListSearch } from '@tabler/icons-react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Link,
+  NavigationType,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -25,8 +31,10 @@ import { useSetting } from '../preferences/useSetting';
 import { getActivitySearchParams } from '../routes/pathSearchParam';
 import {
   getActivityInvitesPath,
+  getActivityPath,
   getActivityRoomPath,
   getAuditPath,
+  matchesIndexPath,
   withSearchParam,
 } from '../routes/pathUtils';
 import type { MindroomTransport } from '../computer/mindroomTransport';
@@ -102,7 +110,7 @@ export function ActivityList(props: ActivityListProps) {
 }
 
 function ActivityListWithReminders(props: ActivityListProps) {
-  const candidates = useRemindersTransports();
+  const { candidates, discoveryPending } = useRemindersTransports();
   const { route: selectedRoute, availability, checking } = useRemindersRoute(candidates);
   const route = availability === 'available' ? selectedRoute : undefined;
   const { items } = useRemindersList(route, 'pending');
@@ -110,7 +118,7 @@ function ActivityListWithReminders(props: ActivityListProps) {
     <ActivityListContent
       {...props}
       route={route}
-      checking={checking}
+      remindersLoading={discoveryPending || checking}
       pendingRemindersCount={items?.length}
     />
   );
@@ -122,11 +130,11 @@ function ActivityListContent({
   onClose,
   onExpand,
   route,
-  checking = false,
+  remindersLoading = false,
   pendingRemindersCount,
 }: ActivityListProps & {
   route?: MindroomTransport;
-  checking?: boolean;
+  remindersLoading?: boolean;
   pendingRemindersCount?: number;
 }) {
   const result = useActivityRows();
@@ -135,16 +143,26 @@ function ActivityListContent({
   const auditAvailable = useAgentAuditAvailable();
   const location = useLocation();
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
   const searchTab =
     variant === 'page'
       ? getActivitySearchParams(new URLSearchParams(location.search)).tab
       : undefined;
+  // Back or a link to the unfiltered index chooses All. A replace may be our own tab switch.
+  const bareRootEntry =
+    variant === 'page' &&
+    !searchTab &&
+    navigationType !== NavigationType.Replace &&
+    matchesIndexPath(location.pathname, getActivityPath())
+      ? location.key
+      : undefined;
   const [view, setView] = useState<ActivityView>(searchTab ?? 'all');
-  const [previousTab, setPreviousTab] = useState(searchTab);
+  const [previous, setPrevious] = useState({ tab: searchTab, bareRootEntry });
   // A row can change the permalink without choosing a different list filter.
-  if (previousTab !== searchTab) {
-    setPreviousTab(searchTab);
+  if (previous.tab !== searchTab || previous.bareRootEntry !== bareRootEntry) {
+    setPrevious({ tab: searchTab, bareRootEntry });
     if (searchTab) setView(searchTab);
+    else if (bareRootEntry !== undefined) setView('all');
   }
   const replaceTab = useCallback(
     (tab: typeof searchTab) => {
@@ -167,7 +185,7 @@ function ActivityListContent({
     const nextTab = isSupplementalView(next) ? next : undefined;
     if (nextTab !== searchTab) replaceTab(nextTab);
   };
-  const remindersUnavailable = view === 'reminders' && !route && !checking;
+  const remindersUnavailable = view === 'reminders' && !route && !remindersLoading;
   useEffect(() => {
     if (!remindersUnavailable) return;
     setView('all');
@@ -337,7 +355,7 @@ function ActivityListContent({
         tab={activeView}
         unreadByTab={unreadByTab}
         onSelectTab={selectView}
-        remindersAvailable={!!route || (activeView === 'reminders' && checking)}
+        remindersAvailable={!!route || (activeView === 'reminders' && remindersLoading)}
         pendingRemindersCount={pendingRemindersCount}
       />
       {auditAvailable && (
@@ -359,7 +377,7 @@ function ActivityListContent({
       )}
       {activeView === 'reminders' && route ? (
         <RemindersList key={reminderRouteKey(route)} route={route} onNavigate={onNavigate} />
-      ) : activeView === 'reminders' && checking ? (
+      ) : activeView === 'reminders' && remindersLoading ? (
         <div role="status" className={css.Empty}>
           <Spinner size="400" variant="Secondary" />
           <Text size="T200">{t('featureUi.reminders.loading')}</Text>

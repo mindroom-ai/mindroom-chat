@@ -24,6 +24,7 @@ import {
   SWIPE_UNDER_THREAD,
   type LiveThreadBackUnder,
 } from '../navigation/phonePageSlide';
+import { phoneNavDrawerOpenAtom, phoneSheetOpenAtom } from '../navigation/phoneNavDrawer';
 import { isNavigationMotionActive } from '../navigation/motionState';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
 import {
@@ -439,6 +440,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   getDefaultStore().set(conversationBehindPanelAtom, false);
   getDefaultStore().set(conversationCoveredAtom, false);
+  getDefaultStore().set(phoneNavDrawerOpenAtom, false);
+  getDefaultStore().set(phoneSheetOpenAtom, false);
 });
 
 // The room's Escape handler (Room.tsx), which reads the open thread or the room's messages.
@@ -526,6 +529,27 @@ it('offers the poll action for only the visible foreground composer', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   rerender(tree({ forkAt: '$point' }));
   run('room');
+});
+
+it.each(['room', '$thread'])('withdraws the %s poll action under phone layers', (destination) => {
+  state.thread = destination === 'room' ? undefined : destination;
+  renderView({}, ScreenSize.Mobile);
+  const pollAction = { name: 'Run poll command' };
+  const store = getDefaultStore();
+  fireEvent.click(screen.getByRole('button', pollAction));
+  expect(state.pollTarget).toHaveBeenLastCalledWith(destination);
+
+  act(() => store.set(phoneNavDrawerOpenAtom, true));
+  expect(screen.queryByRole('button', pollAction)).toBeNull();
+  act(() => store.set(phoneNavDrawerOpenAtom, false));
+  expect(screen.getByRole('button', pollAction)).toBeTruthy();
+
+  act(() => store.set(phoneSheetOpenAtom, true));
+  expect(screen.queryByRole('button', pollAction)).toBeNull();
+  act(() => store.set(phoneSheetOpenAtom, false));
+  fireEvent.click(screen.getByRole('button', pollAction));
+  expect(state.pollTarget).toHaveBeenCalledTimes(2);
+  expect(state.pollTarget).toHaveBeenLastCalledWith(destination);
 });
 
 it('opens every thread in the column, filling the page with the layout full', () => {
