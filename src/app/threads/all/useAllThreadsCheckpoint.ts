@@ -91,7 +91,13 @@ type RoomProjections = {
   rows: WeakMap<AllThreadsFact, Projection>;
 };
 
-const createCheckpointVisit = (engine: SyncEngine | undefined) => ({
+const joined = (mx: MatrixClient, room?: Room) =>
+  !!room &&
+  matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
+  mx.getRoom(room.roomId) === room;
+
+const createCheckpointVisit = (engine: SyncEngine | undefined, scopeKey: string) => ({
+  scopeKey,
   engine,
   dirty: new Set<string>(),
   timer: undefined as ReturnType<typeof setTimeout> | undefined,
@@ -134,7 +140,12 @@ export function useAllThreadsCheckpoint({
   searchRoomIds?: ReadonlySet<string>;
 }) {
   const providedEngine = useOptionalSyncEngine();
-  const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
+  const engine =
+    global !== undefined &&
+    providedEngine?.isStarted?.() &&
+    (!compact || joined(mx, roomById.get(scopeKey)))
+      ? providedEngine
+      : undefined;
   const compactRoomId = compact && scopeKey;
   const sessionId = engine?.sessionId;
   const visit = useMemo(() => {
@@ -146,7 +157,7 @@ export function useAllThreadsCheckpoint({
       isCacheStoreWriteLeaseCurrent(warm.locationLease)
     )
       return warm;
-    return createCheckpointVisit(engine);
+    return createCheckpointVisit(engine, scopeKey);
   }, [mx, engine, global, scopeKey]);
   useLayoutEffect(() => {
     if (sessionId && global) checkpoints.set(mx, visit);
@@ -185,7 +196,7 @@ export function useAllThreadsCheckpoint({
     const restore = async (after?: ThreadFactCursor) => {
       if (!current()) return;
       const leases = [...roomById.keys()].map((id) => captureAllThreadsWriteLease(sessionId, id));
-      const saved = scrollMemory.get(scopeKey);
+      const saved = scrollMemory.get(visit.scopeKey);
       const memory = saved?.anchors.length ? checkpointLocation(saved, compactRoomId) : undefined;
       const { facts, location, next } = await loadAllThreadsCheckpoint(
         sessionId,
@@ -448,11 +459,7 @@ export function useAllThreadsCheckpoint({
     visit.dirty.forEach((id) => {
       const held = visit.rooms.get(id);
       void held
-        ?.save(
-          () =>
-            matchesEnum(held.room.getMyMembership(), KnownMembership.Join) &&
-            mx.getRoom(id) === held.room
-        )
+        ?.save(() => joined(mx, held.room))
         .then((changed) => {
           if (changed) refreshWindow();
         });

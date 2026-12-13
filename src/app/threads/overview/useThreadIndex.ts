@@ -1,3 +1,4 @@
+import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { useAllThreadsCheckpoint } from '../all/useAllThreadsCheckpoint';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
@@ -203,7 +204,7 @@ export type ResolveThreadIndexSnapshotOptions = {
   compactViewRequested: boolean;
   visibleThreadRootIds: string[];
   compactThreadRootIds: string[];
-  forUser?: ReadonlyMap<string, boolean>;
+  projectedEntries?: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   compactThreadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
   normalThreadRecordMap: Map<string, ThreadRecord>;
   compactThreadRecordMap: Map<string, ThreadRecord>;
@@ -298,7 +299,7 @@ export const resolveThreadIndexSnapshot = ({
   visibleThreadRootIds,
   compactThreadRootIds,
   compactThreadRootEventMap,
-  forUser,
+  projectedEntries,
   normalThreadRecordMap,
   compactThreadRecordMap,
   threadFilterState,
@@ -350,7 +351,8 @@ export const resolveThreadIndexSnapshot = ({
       ? normalOverviewOrdering
       : resolveThreadRecordOverviewRootIds({
           ...overviewOptions,
-          isForUser: isForUser && ((id: string) => forUser?.get(id) ?? isForUser(id)),
+          isForUser:
+            isForUser && ((id: string) => projectedEntries?.get(id)?.isForUser ?? isForUser(id)),
           threadRootIds: compactThreadRootIds,
           pinnedThreadRootIds,
           recordMap: compactThreadRecordMap,
@@ -803,21 +805,22 @@ export const useThreadIndex = ({
     const base = compact.records;
     if (!checkpoint.entries.length) return { records: base, ids: compactThreadRootData.ids };
     const records = new Map(base);
-    const forUser = new Map<string, boolean>();
+    const entries = new Map<string, CrossRoomThreadIndexEntry>();
     for (const entry of checkpoint.entries) {
       const { threadRootId: id, rootSenderId } = entry;
       if (rootSenderId && ignoredUsersSet.has(rootSenderId)) continue;
       records.set(id, entry.threadRecord);
-      forUser.set(id, entry.isForUser);
+      entries.set(id, entry);
     }
-    return { records, ids: [...records.keys()], forUser };
-  }, [compact, compactThreadRootData, checkpoint.entries, ignoredUsersSet]);
+    return { records, ids: [...records.keys()], signals: { entries, roots: checkpoint.roots } };
+  }, [compact, compactThreadRootData, checkpoint.entries, checkpoint.roots, ignoredUsersSet]);
   const { records, compactRecords, snoozeNow } = useRoomWorkflowOverlay({
     room,
     mx,
     userId: currentUserId,
     records: baseRecordMaps.normalThreadRecordMap,
     compactRecords: projected.records,
+    projected: projected.signals,
     triggers: roomTriggers,
     roomIgnored,
     activeRunThreads,
@@ -872,7 +875,7 @@ export const useThreadIndex = ({
         compactViewRequested,
         visibleThreadRootIds: visibleThreadRootData.ids,
         compactThreadRootIds: projected.ids,
-        forUser: projected.forUser,
+        projectedEntries: projected.signals?.entries,
         compactThreadRootEventMap,
         normalThreadRecordMap,
         compactThreadRecordMap,

@@ -83,6 +83,7 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { MINDROOM_THREAD_TAGS_EVENT, RESOLVED_TAG } from '../../event-store/threads/threadTags';
+import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { StateEvent } from '../../matrix/types/room';
 import * as detached from '../../matrix/client/detachedEventDecryption';
 import * as eventRepository from '../../event-store/cache/eventRepository';
@@ -969,7 +970,7 @@ it.each(['with the same server summary', 'after restart from cache'] as const)(
   }
 );
 
-it('drops a deleted checkpoint question from workflow and the next save after listing', async () => {
+const saveQuestion = async () => {
   const now = Date.now();
   const root = new MatrixEvent({
     event_id: '$root',
@@ -1009,6 +1010,11 @@ it('drops a deleted checkpoint question from workflow and the next save after li
       presentation: { ...row.presentation, preview: question.content.body },
     },
   ]);
+  return { root, question, now };
+};
+
+it('drops a deleted checkpoint question from workflow and the next save after listing', async () => {
+  const { root, question, now } = await saveQuestion();
   await saveLocation({
     scrollTop: 0,
     anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }],
@@ -3251,6 +3257,24 @@ const coldVisit = () => {
   return { room, space, multi, compact, store };
 };
 
+const edited = (event: MatrixEvent, body: string) => {
+  const copy = new MatrixEvent(event.event);
+  copy.makeReplaced(
+    new MatrixEvent({
+      ...event.event,
+      event_id: `${event.getId()}-edit`,
+      origin_server_ts: 300,
+      content: {
+        msgtype: 'm.text',
+        body,
+        'm.new_content': { msgtype: 'm.text', body },
+        'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+      },
+    })
+  );
+  return copy;
+};
+
 it('shares offscreen Compact discoveries and detached relation edits on first Space and All open', async () => {
   const source = coldVisit();
   const original = root();
@@ -3263,23 +3287,6 @@ it('shares offscreen Compact discoveries and detached relation edits on first Sp
   });
   const compact = source.compact([alone]);
   await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(2));
-  const edited = (event: MatrixEvent, body: string) => {
-    const copy = new MatrixEvent(event.event);
-    copy.makeReplaced(
-      new MatrixEvent({
-        ...event.event,
-        event_id: `${event.getId()}-edit`,
-        origin_server_ts: 300,
-        content: {
-          msgtype: 'm.text',
-          body,
-          'm.new_content': { msgtype: 'm.text', body },
-          'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
-        },
-      })
-    );
-    return copy;
-  };
   act(() =>
     compact.result.current.applyThreadOverviewRelationEvents({
       room: source.room,
@@ -3399,4 +3406,89 @@ it('includes SDK listing discoveries outside the bounded sidebar index', async (
   await waitFor(() => expect(space.result.current.displayKeys).toEqual([entry.key]));
   space.unmount();
   expect((await savedRow())?.presentation?.preview).toBe('From the listing');
+});
+
+it('does not open a saved Compact catalogue on an unjoined room', async () => {
+  await save(ORCHARD, 'Joined only');
+  const target = coldVisit();
+  target.room.updateMyMembership(KnownMembership.Leave);
+  const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  const view = target.compact();
+  expect(read).not.toHaveBeenCalled();
+  expect(view.result.current.totalThreadCount).toBe(0);
+});
+
+it('lets an offscreen waiting signal keep a scheduled Compact card out of Later', async () => {
+  await saveQuestion();
+  const target = coldVisit();
+  target.room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: ORCHARD,
+      event_id: '$schedule',
+      state_key: 'task',
+      origin_server_ts: 1,
+      sender: '@mindroom_router:example.org',
+      type: MINDROOM_SCHEDULED_TASK_EVENT,
+      content: { status: 'pending', thread_id: '$root' },
+    }),
+  ]);
+  const compact = target.compact();
+  const status = () => compact.result.current.threadRecordMap.get('$root')?.status;
+  await waitFor(() => expect(status()?.scheduledTaskCount).toBe(1));
+  expect(status()?.hasWaitingSignal).toBe(true);
+  expect(target.room.getThreads()).toEqual([]);
+});
+
+it('adopts a concurrent newer edit in Compact without recapturing every other root', async () => {
+  const source = coldVisit();
+  const events = [
+    root(),
+    ...Array.from(
+      { length: 31 },
+      (_, i) => new MatrixEvent({ ...root().event, event_id: `$aside-${i}` })
+    ),
+  ];
+  const read = checkpointModel.createCheckpointRoomReader;
+  const projections: string[] = [];
+  vi.spyOn(checkpointModel, 'createCheckpointRoomReader').mockImplementation((...args) => {
+    const reader = read(...args);
+    return (...inputs) => {
+      projections.push(inputs[0]?.id ?? inputs[4]?.record?.threadRootId ?? '');
+      return reader(...inputs);
+    };
+  });
+  const compact = source.compact(events);
+  await waitFor(async () => expect(await savedIds(ORCHARD)).toHaveLength(32));
+  const before = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts
+    .get(ORCHARD)!
+    .find((row) => row.id === '$root')!;
+  const next = {
+    ...before,
+    rootEdit: { eventId: '$winning', ts: 500 },
+    presentation: { ...before.presentation!, root: 'A newer winner' },
+  };
+  await saveAllThreadsFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    new Map([['$root', { before, next }]])
+  );
+  const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+  projections.length = 0;
+  act(() =>
+    compact.result.current.applyThreadOverviewRelationEvents({
+      room: source.room,
+      rootId: '$root',
+      rootEvent: edited(root(), 'A stale edit'),
+      events: [],
+    })
+  );
+  const title = () =>
+    compact.result.current.threadRecordMap.get('$root')?.presentation.rootPreviewText;
+  expect(title()).toBe('A stale edit');
+  await waitFor(() => expect(title()).toBe('A newer winner'));
+  compact.unmount();
+  expect(new Set(projections)).toEqual(new Set(['$root']));
+  expect(writes.mock.calls.flatMap(([, changes]) => [...changes.keys()])).toEqual(['$root']);
+  const saved = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)!;
+  expect(saved).toHaveLength(32);
+  expect(saved.find((row) => row.id === '$root')?.rootEdit?.eventId).toBe('$winning');
 });

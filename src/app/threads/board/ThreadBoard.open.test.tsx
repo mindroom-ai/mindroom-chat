@@ -41,7 +41,8 @@ vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
   useRoomBackgroundJobs: () => ({ jobs: [], total: 0 }),
 }));
 vi.mock('../../schedules/useScheduledTaskEvents', () => ({ useScheduledTaskEvents: () => [] }));
-vi.mock('../../event-store/threads/roomThreadList', () => ({
+vi.mock('../../event-store/threads/roomThreadList', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/threads/roomThreadList')>()),
   loadRoomThreads: async () => undefined,
   roomThreadListIsComplete: () => true,
 }));
