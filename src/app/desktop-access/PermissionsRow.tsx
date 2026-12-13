@@ -1,7 +1,6 @@
 import { useId, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
-import { hasDesktopGuiPolicy } from '../lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { SheetRow, SheetRowAction, SheetRowActionIdle } from '../ui/DialogChrome.css';
@@ -10,13 +9,19 @@ import { useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
 type PermissionsRowProps = {
-  snapshot: DesktopAccessSnapshot;
+  snapshot: Pick<DesktopAccessSnapshot, 'helperRunning' | 'permissions' | 'relaunchRequired'>;
+  /** The caller scopes the GUI policy and knows whether setup has finished. */
+  offerDirectCapture: boolean;
   /** Always render live permission statuses (for Settings -> This Mac). Defaults to hiding when all granted. */
   showWhenAllGranted?: boolean;
 };
 
 /** Zero-nag macOS Accessibility and Screen Recording permission controls. */
-export function PermissionsRow({ snapshot, showWhenAllGranted = false }: PermissionsRowProps) {
+export function PermissionsRow({
+  snapshot,
+  offerDirectCapture,
+  showWhenAllGranted = false,
+}: PermissionsRowProps) {
   const dt = useDesktopT();
   const [busyAction, setBusyAction] = useState<'accessibility' | 'screen_recording' | 'relaunch'>();
   const [error, setError] = useState<string | null>(null);
@@ -26,10 +31,7 @@ export function PermissionsRow({ snapshot, showWhenAllGranted = false }: Permiss
 
   const basePermissionsGranted =
     accessibilityGranted && screenRecordingGranted && !snapshot.relaunchRequired;
-  const showDirectCapture =
-    basePermissionsGranted &&
-    snapshot.helperRunning &&
-    Object.values(snapshot.accounts).some(({ status }) => hasDesktopGuiPolicy(status.config));
+  const showDirectCapture = basePermissionsGranted && snapshot.helperRunning && offerDirectCapture;
 
   if (!showWhenAllGranted && basePermissionsGranted && !showDirectCapture) return null;
 

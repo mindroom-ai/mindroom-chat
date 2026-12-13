@@ -5,6 +5,7 @@ import {
   AuthenticationCancelled,
   useAuthenticatedAction,
 } from '../account/uia/useAuthenticatedAction';
+import { hasDesktopGuiPolicy } from '../lib/desktopAccessStatus';
 import type { DesktopAccessMode } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -170,7 +171,10 @@ export function IncomingPairInviteModalDialog({
                       )}
               </Text>
             </div>
-            <PermissionsRow snapshot={deviceSnapshot} />
+            <PermissionsRow
+              snapshot={deviceSnapshot}
+              offerDirectCapture={hasDesktopGuiPolicy(snapshot?.status?.config)}
+            />
           </div>
           <div className={css.ModalFooter}>
             <Button

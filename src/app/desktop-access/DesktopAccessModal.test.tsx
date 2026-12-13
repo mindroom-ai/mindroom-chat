@@ -249,6 +249,14 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): ScopedDesktopAccess =>
   });
 };
 
+const withOtherGuiAccount = (
+  snapshot: ScopedDesktopAccess,
+  controller: DesktopAccessControllerConfig
+) => {
+  const other = makeSnapshot({ userId: '@other:example.org', controllers: [controller] });
+  return { ...snapshot, accounts: { ...snapshot.accounts, ...other.accounts } };
+};
+
 const makeDesktopAccessMock = (
   initialSnapshot: DesktopAccessSnapshot,
   installedApps: InstalledMacApp[] = [
@@ -2377,56 +2385,64 @@ describe('IncomingPairInviteModal', () => {
     });
   });
 
-  it('approves Full Access and offers the direct screen check only after GUI setup', async () => {
-    const access = makeDesktopAccessMock(makeSnapshot());
-    mocks.mx = makeRoomClient([]);
-    mocks.approveIncomingPairInvite.mockResolvedValueOnce(
-      makeSnapshot({ accessibility: 'missing', screenRecording: 'missing' })
-    );
+  it.each(['GUI', 'shell-only'])(
+    'scopes the incoming direct screen check to the %s paired account',
+    async (policy) => {
+      const access = makeDesktopAccessMock(makeSnapshot({ allowedAppIds: [] }));
+      mocks.mx = makeRoomClient([]);
+      mocks.approveIncomingPairInvite.mockResolvedValueOnce(makeSnapshot());
 
-    const store = createStore();
-    store.set(incomingPairInviteAtom, sampleIncoming);
-    renderWithStore(<IncomingPairInviteModal />, store);
+      const store = createStore();
+      store.set(incomingPairInviteAtom, sampleIncoming);
+      renderWithStore(<IncomingPairInviteModal />, store);
 
-    const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
-    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
-    fireEvent.click(allow);
-    await waitFor(() => {
-      expect(mocks.approveIncomingPairInvite).toHaveBeenCalledWith(
-        mocks.mx,
-        sampleIncoming,
-        expect.any(Function),
-        'full',
-        undefined
-      );
-    });
-    expect(
-      await screen.findByText('Shell ready - Waiting for macOS screen & input permissions')
-    ).toBeTruthy();
-    expectIdentity();
-    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
-    const { user_id, device_id, ed25519 } = sampleIncoming.invite.controller;
-    const paired = makeSnapshot({
-      accessibility: 'granted',
-      screenRecording: 'granted',
-      controllers: [
-        {
-          controller_key: 'ctrl:code',
-          user_id,
-          device_id,
-          ed25519,
-          allowed_requester_ids: ['@alice:example.org'],
-          allowed_agent_names: ['code'],
-        },
-      ],
-    });
-    pushSnapshot({
-      ...paired,
-      permissions: { ...paired.permissions, direct_capture_check_supported: true },
-    });
-    expect(await screen.findByRole('button', { name: 'Check now' })).toBeTruthy();
-    expect(access.checkDirectCapture).not.toHaveBeenCalled();
-  });
+      const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
+      expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+      if (policy === 'GUI') {
+        fireEvent.click(allow);
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
+      }
+      await waitFor(() => {
+        expect(mocks.approveIncomingPairInvite).toHaveBeenCalledWith(
+          mocks.mx,
+          sampleIncoming,
+          expect.any(Function),
+          policy === 'GUI' ? 'full' : 'restricted',
+          policy === 'GUI' ? undefined : expect.objectContaining({ allowedAppIds: [] })
+        );
+      });
+      expect(
+        await screen.findByText('Shell ready - Waiting for macOS screen & input permissions')
+      ).toBeTruthy();
+      expectIdentity();
+      expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+      const controller = {
+        ...sampleIncoming.invite.controller,
+        controller_key: 'ctrl:code',
+        allowed_requester_ids: ['@alice:example.org'],
+        allowed_agent_names: ['code'],
+      };
+      const paired = makeSnapshot({
+        allowedAppIds: policy === 'GUI' ? ['primary-screen'] : [],
+        accessibility: 'granted',
+        screenRecording: 'granted',
+        controllers: [controller],
+      });
+      pushSnapshot({
+        ...withOtherGuiAccount(paired, controller),
+        permissions: { ...paired.permissions, direct_capture_check_supported: true },
+      });
+      if (policy === 'GUI') {
+        expect(await screen.findByRole('button', { name: 'Check now' })).toBeTruthy();
+      } else {
+        expect(screen.getByText('Restricted access active on this Mac.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+      }
+      expect(access.checkDirectCapture).not.toHaveBeenCalled();
+    }
+  );
 
   it('discloses the identity when approval fails', async () => {
     makeDesktopAccessMock(makeSnapshot());
@@ -2902,8 +2918,26 @@ describe('paired computers in the Desktop Access modal', () => {
     }
   );
 
-  it('shows pairing progress when the helper publishes a controller before confirmation', async () => {
-    makeDesktopAccessMock(makeSnapshot());
+  it('hides the direct screen check when managing a shell-only account alongside a GUI account', async () => {
+    const localShell = makeSnapshot({
+      accessibility: 'granted',
+      screenRecording: 'granted',
+      controllers: [controller],
+      allowedAppIds: [],
+    });
+    makeDesktopAccessMock({
+      ...withOtherGuiAccount(localShell, controller),
+      permissions: { ...localShell.permissions, direct_capture_check_supported: true },
+    });
+    mocks.listAgentPairedComputers.mockResolvedValue(roster(local));
+    open();
+
+    expect(await screen.findByRole('button', { name: 'Edit limits...' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+  });
+
+  it('shows pairing progress and defers the direct screen check while enabled policy is still finishing', async () => {
+    const access = makeDesktopAccessMock(makeSnapshot());
     let finishPair!: (snapshot: DesktopAccessSnapshot) => void;
     mocks.pairAgentOnThisMac.mockReturnValueOnce(
       new Promise<DesktopAccessSnapshot>((resolve) => {
@@ -2929,12 +2963,25 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(screen.queryByText(/This Mac is no longer paired/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Pair this Mac again' })).toBeNull();
 
-    const paired = makeSnapshot({ controllers: [controller] });
+    const ready = makeSnapshot({
+      accessibility: 'granted',
+      screenRecording: 'granted',
+      controllers: [controller],
+    });
+    const paired = {
+      ...ready,
+      permissions: { ...ready.permissions, direct_capture_check_supported: true as const },
+    };
+    pushSnapshot(paired);
+
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
     await act(async () => {
       publishSnapshot(paired);
       finishPair(paired);
     });
     expect(screen.queryByText('Contacting code...')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Check now' })).toBeTruthy();
+    expect(access.checkDirectCapture).not.toHaveBeenCalled();
     expect(screen.queryByText(/This Mac is no longer paired/)).toBeNull();
 
     await act(async () => finishRoster(roster(travel, local)));

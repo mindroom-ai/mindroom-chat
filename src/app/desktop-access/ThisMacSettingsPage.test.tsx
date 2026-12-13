@@ -332,6 +332,7 @@ describe('ThisMacSettingsPage', () => {
     const mine = makeSnapshot();
     const myStatus = mine.status!;
     myStatus.bridge.state = 'stopped';
+    myStatus.config.allowed_app_ids = [];
     const otherHomeserver = 'https://other.example.org';
     const otherUserId = '@bob:example.org';
     const otherKey = desktopAccountKey(otherHomeserver, otherUserId);
@@ -399,7 +400,12 @@ describe('ThisMacSettingsPage', () => {
     const deviceSnapshot: DesktopAccessSnapshot = {
       ...other,
       accounts,
-
+      permissions: {
+        accessibility: 'granted',
+        screen_recording: 'granted',
+        gui_permissions_ready: true,
+        direct_capture_check_supported: true,
+      },
       browserExtension: {
         extensionId: 'test-extension',
         extensionDir: '/tmp/test-browser-extension',
@@ -441,6 +447,7 @@ describe('ThisMacSettingsPage', () => {
         .getAttribute('aria-checked')
     ).toBe('false');
     expect(screen.getByText('Device-wide macOS Permissions')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Check now' })).toBeTruthy();
     expect(screen.getByText('Browser extension on this Mac')).toBeTruthy();
     fireEvent.click(screen.getByText(MANUAL_INSTALL));
     fireEvent.click(screen.getByRole('button', { name: 'Open Extension Folder' }));
@@ -450,6 +457,8 @@ describe('ThisMacSettingsPage', () => {
       screen.getByRole('button', { name: `Revoke access for ${otherUserId} (${otherHomeserver})` })
     );
     await waitFor(() => expect(screen.queryByText(otherUserId)).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    expect(access.checkDirectCapture).not.toHaveBeenCalled();
     expect(access.revokeAccount).toHaveBeenCalledExactlyOnceWith(otherKey);
     expect(access.revokeAll).not.toHaveBeenCalled();
     expect(screen.getAllByRole('button', { name: 'Manage' })).toHaveLength(2);

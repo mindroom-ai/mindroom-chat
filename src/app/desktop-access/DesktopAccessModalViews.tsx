@@ -1,7 +1,11 @@
 import type { ComponentProps, ReactNode } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
-import { fullAccessControlState, type ScopedDesktopAccess } from '../lib/desktopAccessStatus';
+import {
+  fullAccessControlState,
+  hasDesktopGuiPolicy,
+  type ScopedDesktopAccess,
+} from '../lib/desktopAccessStatus';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
   findPairedController,
@@ -392,7 +396,10 @@ export function DesktopAccessManage({
             {onRetry && <TryAgain onClick={onRetry} />}
           </Box>
         ) : !pairingMissing ? (
-          <PermissionsRow snapshot={snapshot} />
+          <PermissionsRow
+            snapshot={snapshot}
+            offerDirectCapture={!busy && hasDesktopGuiPolicy(snapshot.status?.config)}
+          />
         ) : null}
         {canUpgrade && (
           <FullAccessDisclosure
