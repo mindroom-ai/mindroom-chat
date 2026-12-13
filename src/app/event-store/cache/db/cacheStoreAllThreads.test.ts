@@ -14,6 +14,7 @@ import {
 } from './cacheStoreAllThreads';
 import {
   captureCacheStoreWriteLease,
+  deleteCacheStoreDb,
   resetCacheStoreForTesting,
   revokeCacheStoreWrites,
   revokeAllCacheStoreWrites,
@@ -145,14 +146,30 @@ describe('All threads checkpoint', () => {
     expect(await saveAllThreadsFacts(other, [fact()])).toBe(false);
   });
 
-  it('removes the root but only scrubs fields supplied by a redacted reply edit or title', async () => {
+  it('finishes an encryption scrub after stop without reopening a deleted cache', async () => {
+    await save(ORCHARD, fact());
+    const scrub = scrubAllThreadsPlaintext(SESSION, ORCHARD);
+    revokeCacheStoreWrites(SESSION);
+    await scrub;
+    const row = await readMetaRecord(SESSION, ORCHARD, SCOPE);
+    expect.soft(row?.allThreads?.facts).toEqual([pointerFact()]);
+
+    await save(ORCHARD, fact());
+    await Promise.all([scrubAllThreadsPlaintext(SESSION, ORCHARD), deleteCacheStoreDb(SESSION)]);
+    expect(await indexedDB.databases()).toEqual([]);
+  });
+
+  it('removes the root but only scrubs fields supplied by redacted edits or replies', async () => {
     const edited: AllThreadsFact = {
       ...fact(),
       replyId: '$reply',
-      waitingIds: ['$waiting'],
+      waitingIds: ['$reply', '$waiting'],
+      rootEdit: { eventId: '$root-edit', ts: 40 },
       titleId: '$title',
       presentation: {
         ...fact().presentation!,
+        root: 'Gate caption',
+        caption: { eventId: '$caption' },
         title: { summaryText: GATE, eventId: '$title', isManual: false },
       },
     };
@@ -170,19 +187,27 @@ describe('All threads checkpoint', () => {
       },
     ]);
     expect(await saveAllThreadsFacts(stale, [fact()])).toBe(false);
-    await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench', '$title']);
+    await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench', '$title', '$root-edit']);
     const [kept, path] = (await load(ORCHARD)).facts.get(ORCHARD) ?? [];
     expect(kept).toMatchObject({
       id: '$gate',
       replyCount: 2,
       replyId: '$reply',
-      waitingIds: ['$waiting'],
+      waitingIds: ['$reply', '$waiting'],
+      presentation: { root: 'Gate caption', caption: { eventId: '$caption' } },
     });
+    expect(kept?.rootEdit).toBeUndefined();
     expect(kept?.replyEdit).toBeUndefined();
     expect(kept?.titleId).toBeUndefined();
     expect(kept?.presentation?.title).toBeUndefined();
     expect(kept?.presentation?.preview).toBeUndefined();
     expect(path).toEqual(fact('$path', false));
+
+    await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$reply', '$caption']);
+    const after = (await load(ORCHARD)).facts.get(ORCHARD)?.[0];
+    expect(after?.waitingIds).toEqual(['$waiting']);
+    expect(after?.presentation?.caption).toBeUndefined();
+    expect(after?.presentation?.root).toBeUndefined();
   });
 
   it('fences a removed encrypted participation pointer even when it is not the preview', async () => {

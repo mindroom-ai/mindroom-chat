@@ -8,6 +8,7 @@ import {
   captureCacheStoreWriteLease,
   getCacheStoreRevocationVersion,
   isCacheStoreWriteLeaseCurrent,
+  openCacheStore,
   subscribeCacheStoreRevocation,
   roomLeaseKey,
   type CacheStoreWriteLease,
@@ -15,11 +16,11 @@ import {
 import { isEncryptedRoom } from './cacheStoreEncryptedRooms';
 import {
   loadKnownRedactedRelationEventIds,
-  readMetaRecord,
   readMetaRecords,
   updateMetaRecord,
 } from './cacheStoreMeta';
-import { buildMetaKey, type CachedMetaRecord } from './cacheStoreSchema';
+import { transactionComplete } from './cacheStorePages';
+import { buildMetaKey, META_STORE, type CachedMetaRecord } from './cacheStoreSchema';
 
 const SCOPE = '__allThreads';
 export { SCOPE as ALL_THREADS_CHECKPOINT_SCOPE };
@@ -326,9 +327,7 @@ export const scrubAllThreadsFact = (
   )
     next.activity = Math.max(next.rootTs ?? 0, next.replyTs ?? 0, next.rootEdit?.ts ?? 0);
   if (fact.waitingIds) {
-    const waiting = fact.waitingIds.filter(
-      (id) => !gone(id) && !(replyChanged && id === fact.replyId)
-    );
+    const waiting = fact.waitingIds.filter((id) => !gone(id));
     if (waiting.length) next.waitingIds = waiting;
     else delete next.waitingIds;
   }
@@ -343,7 +342,7 @@ export const scrubAllThreadsFact = (
     const captionGone = gone(p.caption?.eventId);
     if (captionGone && p.caption?.eventId !== counted?.eventId && next.replyCount !== undefined)
       next.replyCount = Math.max(0, next.replyCount - 1);
-    if (rootChanged || captionGone) {
+    if (captionGone || (rootChanged && !p.caption)) {
       delete p.root;
       delete p.caption;
     } else if (p.caption && gone(p.caption.edit?.eventId)) {
@@ -583,25 +582,25 @@ export const saveAllThreadsFacts = (
 export const saveAllThreadsLocation = (lease: CacheStoreWriteLease, location: AllThreadsLocation) =>
   write(lease, location);
 
-/** Encryption is permanent; drop an earlier plaintext catalogue even when saves are disabled. */
+/** Scrub even after engine stop, without reopening the database or recreating a deleted row. */
 export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
-  const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  const row = await readMetaRecord(sessionId, roomId, SCOPE).catch(() => undefined);
-  if (!hasPlaintextFacts(row?.allThreads?.facts)) return;
-  await updateMetaRecord(
-    sessionId,
-    roomId,
-    SCOPE,
-    (row, store) => {
-      if (!row || !hasPlaintextFacts(row.allThreads?.facts)) return;
-      store.put({
+  try {
+    const db = await openCacheStore(sessionId);
+    if (!db) return;
+    const txn = db.transaction(META_STORE, 'readwrite');
+    const request = txn.objectStore(META_STORE).openCursor(buildMetaKey(roomId, SCOPE));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const row = cursor.value as CachedMetaRecord;
+      if (!hasPlaintextFacts(row.allThreads?.facts)) return;
+      cursor.update({
         ...row,
         allThreads: { v: 2, facts: normalizeFacts(row.allThreads?.facts, true).map(pointerOnly) },
       });
-    },
-    lease
-  ).catch((error: unknown) => {
-    if (isCacheStoreWriteLeaseCurrent(lease))
-      reportCacheWriteError('allThreadsCheckpoint.scrub', error);
-  });
+    };
+    await transactionComplete(txn);
+  } catch (error) {
+    reportCacheWriteError('allThreadsCheckpoint.scrub', error);
+  }
 };
