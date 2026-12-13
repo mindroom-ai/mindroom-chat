@@ -93,6 +93,8 @@ export type RoomFocusScrollControllerOptions = {
   scrollThreadToEnd?: (smooth?: boolean) => void;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
+  /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
+  cancelRowJump?: () => void;
   scrollToElement: ScrollToElement;
   scrollToItem: ScrollToItem;
   setAtBottom: Dispatch<SetStateAction<boolean>>;
@@ -544,7 +546,7 @@ const finishSmoothBottomPin = (scrollArea: HTMLElement, wanted: () => boolean) =
  * smooth one to the bottom is finished at once if it stops short, until a newer request or a
  * gesture.
  */
-const useBottomPinRequests = (o: Options) => {
+const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
   const seenCountRef = useRef(o.scrollToBottomRef.current.count);
   const guardRef = useLatestRef(o.shouldApplyThreadBottomPin);
   useLayoutEffect(() => {
@@ -555,8 +557,13 @@ const useBottomPinRequests = (o: Options) => {
       seenCountRef.current = count;
       return undefined;
     }
+    const isFooterPin = request.footerPinDeferred !== undefined;
     const applyPin = () => {
       seenCountRef.current = count;
+      if (!isFooterPin) {
+        endMarkerOpening();
+        o.cancelRowJump?.();
+      }
       const scrollArea = o.scrollRef.current;
       if (!scrollArea) return;
       const latestAtTop = !!o.latestAtTopRef?.current;
@@ -582,7 +589,6 @@ const useBottomPinRequests = (o: Options) => {
       }
     };
 
-    const isFooterPin = request.footerPinDeferred !== undefined;
     if (isFooterPin && o.ownsHeldOffset?.()) {
       request.footerPinDeferred = true;
       return undefined;
@@ -730,7 +736,7 @@ export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControll
   useRoomFocusJump(options);
   useThreadOpeningPin(options);
   useThreadJumpTarget(options);
-  useBottomPinRequests(options);
+  useBottomPinRequests(options, endMarkerOpening);
   // After paint.
   useReaderGestures(options, endMarkerOpening);
   useFocusIndexTracking(options);

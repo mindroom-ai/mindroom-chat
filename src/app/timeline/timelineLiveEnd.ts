@@ -225,9 +225,11 @@ const followDirectLiveEnd = (
   if (targetSpacer === undefined) return undefined;
   const { scrollElement, virtualInner, measurements, setSpacerHeight, writeScrollTop } = ctx;
   setSpacerHeight(targetSpacer);
-  const pendingShrink = () => listShrinkNotRendered(virtualInner, measurements);
-  if (isAtHeldListEnd(scrollElement, true, pendingShrink)) return undefined;
-  const bottom = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+  const shrink = listShrinkNotRendered(virtualInner, measurements);
+  const bottom = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight - shrink);
+  if (shrink >= 1 && Math.abs(scrollElement.scrollTop - bottom) < AT_HELD_LIST_END_PX) {
+    return undefined;
+  }
   return writeScrollTop(bottom);
 };
 
@@ -397,6 +399,8 @@ export type TimelineLiveEndOptions = {
    * (`listShrinkNotRendered`).
    */
   pendingListShrinkPx?: () => number;
+  /** Applied upward row-measurement scroll corrections (`timelineScrollLedgerController`). */
+  readMeasurementCorrectionPx?: () => number;
   /** Scroll content container observed for streaming-growth follow and end clamping. */
   contentRef?: RefObject<HTMLElement | null>;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
@@ -415,13 +419,15 @@ type LiveEndPin = {
   followGrowth: boolean;
   pinnedTop?: number;
   pinnedClientHeight?: number;
+  pinnedCorrection?: number;
 };
 
 const hasPinLeftEdge = (
   pin: LiveEndPin | undefined,
   scrollElement: HTMLElement | null | undefined,
   latestAtTop: boolean,
-  pendingListShrinkPx?: () => number
+  pendingListShrinkPx?: () => number,
+  readMeasurementCorrectionPx?: () => number
 ): boolean => {
   if (!pin?.followGrowth || pin.pinnedTop === undefined || !scrollElement) return false;
   if (
@@ -437,16 +443,20 @@ const hasPinLeftEdge = (
     return false;
   }
   const top = scrollElement.scrollTop;
-  return latestAtTop ? top > pin.pinnedTop + 1 : top < pin.pinnedTop - 1;
+  if (latestAtTop) return top > pin.pinnedTop + 1;
+  const correctionDelta = (readMeasurementCorrectionPx?.() ?? 0) - (pin.pinnedCorrection ?? 0);
+  return top < pin.pinnedTop + correctionDelta - 1;
 };
 
 const recordPinPosition = (
   pin: LiveEndPin | undefined,
-  scrollElement: HTMLElement | null | undefined
+  scrollElement: HTMLElement | null | undefined,
+  readMeasurementCorrectionPx?: () => number
 ): void => {
   if (!pin?.followGrowth || !scrollElement) return;
   pin.pinnedTop = scrollElement.scrollTop;
   pin.pinnedClientHeight = scrollElement.clientHeight;
+  pin.pinnedCorrection = readMeasurementCorrectionPx?.() ?? 0;
 };
 
 /**
@@ -475,6 +485,7 @@ export const useTimelineLiveEnd = ({
   focusItem,
   onReaderGesture,
   pendingListShrinkPx,
+  readMeasurementCorrectionPx,
   contentRef,
   footerProbeRef,
   bottomFollow: sharedBottomFollow,
@@ -501,6 +512,7 @@ export const useTimelineLiveEnd = ({
     onReaderGesture,
     latestAtTop,
     pendingListShrinkPx,
+    readMeasurementCorrectionPx,
     scrollToBottomRef,
     widthReflowRef,
     matchesReply,
@@ -545,7 +557,13 @@ export const useTimelineLiveEnd = ({
       };
       const pinLeft =
         !bottomFollow.isArmed() &&
-        hasPinLeftEdge(pin, ctx.scrollElement, cur.latestAtTop, pendingShrink);
+        hasPinLeftEdge(
+          pin,
+          ctx.scrollElement,
+          cur.latestAtTop,
+          pendingShrink,
+          cur.readMeasurementCorrectionPx
+        );
       const pinAllowed = pin !== undefined && !pinLeft && canApply(pin.count);
       if (!pinAllowed) pinRef.current = undefined;
       const pending = cur.scrollToBottomRef?.current;
@@ -558,7 +576,7 @@ export const useTimelineLiveEnd = ({
         (openingRef.current && bottomFollow.isArmed()) || pinAllowed || pendingAllowed;
       if (!hasRequest) return false;
       followDirectLiveEnd(ctx, readTargetSpacer());
-      recordPinPosition(pinRef.current, ctx.scrollElement);
+      recordPinPosition(pinRef.current, ctx.scrollElement, cur.readMeasurementCorrectionPx);
       return true;
     });
   }, [bottomFollow, latestRef, registerLiveEndPin]);
@@ -627,7 +645,13 @@ export const useTimelineLiveEnd = ({
     const pin = pinRef.current;
     const pinLeft =
       !bottomFollow.isArmed() &&
-      hasPinLeftEdge(pin, scrollElement, latestAtTop, pendingListShrinkPx);
+      hasPinLeftEdge(
+        pin,
+        scrollElement,
+        latestAtTop,
+        pendingListShrinkPx,
+        readMeasurementCorrectionPx
+      );
     const requestAllowed = pin !== undefined && !pinLeft && canApplyPin(pin.count);
     if (!requestAllowed) pinRef.current = undefined;
     if (
@@ -647,7 +671,7 @@ export const useTimelineLiveEnd = ({
     if (surface === 'room' && latestAtTop) {
       virtualizer?.cancelScroll();
       scrollElement?.scrollTo({ top: 0 });
-      recordPinPosition(pinRef.current, scrollElement);
+      recordPinPosition(pinRef.current, scrollElement, readMeasurementCorrectionPx);
       return;
     }
     // A commit that holds the list's height over rows that shrank ends the list below its newest
@@ -655,12 +679,12 @@ export const useTimelineLiveEnd = ({
     // will end is at the newest row: the end the list has now would show a blank band above the
     // composer for a frame. Any other reader is brought to the end the list has.
     if (isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx)) {
-      recordPinPosition(pinRef.current, scrollElement);
+      recordPinPosition(pinRef.current, scrollElement, readMeasurementCorrectionPx);
       return;
     }
     if (surface === 'room') virtualizer?.scrollToIndex(itemCount - 1, { align: 'end' });
     else if (scrollElement) scrollToBottom(scrollElement, 'instant');
-    recordPinPosition(pinRef.current, scrollElement);
+    recordPinPosition(pinRef.current, scrollElement, readMeasurementCorrectionPx);
   });
 
   useEffect(() => {
@@ -684,7 +708,13 @@ export const useTimelineLiveEnd = ({
       if (pin?.followGrowth) {
         const pinLeft =
           !bottomFollow.isArmed() &&
-          hasPinLeftEdge(pin, scrollElement, cur.latestAtTop, cur.pendingListShrinkPx);
+          hasPinLeftEdge(
+            pin,
+            scrollElement,
+            cur.latestAtTop,
+            cur.pendingListShrinkPx,
+            cur.readMeasurementCorrectionPx
+          );
         const allowed = !pinLeft && canApply(pin.count);
         if (!allowed) pinRef.current = undefined;
         return allowed;
@@ -749,7 +779,13 @@ export const useTimelineLiveEnd = ({
       }
       const layoutScroll = clientHeight !== lastViewportHeight || ownedWrite || pendingShrink;
       if (!atEdge && away && !clampedInGrowth && !layoutScroll) release();
-      else if (atEdge || pendingShrink) recordPinPosition(pinRef.current, scrollElement);
+      else if (atEdge || pendingShrink) {
+        recordPinPosition(
+          pinRef.current,
+          scrollElement,
+          latestRef.current.readMeasurementCorrectionPx
+        );
+      }
       if (!grew) atObservedEdge = atEdge;
       lastTop = top;
       lastViewportHeight = clientHeight;
@@ -786,7 +822,11 @@ export const useTimelineLiveEnd = ({
                 top: latestRef.current.latestAtTop ? 0 : listEnd(),
                 behavior: 'instant',
               });
-              recordPinPosition(pinRef.current, scrollElement);
+              recordPinPosition(
+                pinRef.current,
+                scrollElement,
+                latestRef.current.readMeasurementCorrectionPx
+              );
               if (framed) {
                 bottomFollow.onSettledAtEnd();
                 openingRef.current = false;
@@ -802,7 +842,14 @@ export const useTimelineLiveEnd = ({
         }
         if (probe && !held) {
           const end = listEnd();
-          if (scrollElement.scrollTop > end) scrollElement.scrollTop = end;
+          if (scrollElement.scrollTop > end) {
+            scrollElement.scrollTop = end;
+            recordPinPosition(
+              pinRef.current,
+              scrollElement,
+              latestRef.current.readMeasurementCorrectionPx
+            );
+          }
         }
       });
       observer.observe(content);

@@ -11,6 +11,7 @@ import {
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
+import type { TimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { contentResizeEntries, ingestLiveFrame } from './test-utils/liveEndFixture';
 import {
   computeHeldEndSpacer,
@@ -1036,6 +1037,188 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
 
     act(() => renderer?.unmount());
     liveReplies.clear();
+  });
+
+  it('records pin position when the footer probe clamps past-end scrollTop before the next growth commit', () => {
+    const ro = stubResizeObserver();
+    const { scroller } = createTrackedScroller();
+    scroller.scrollHeight = 799;
+    scroller.clientHeight = 784;
+    scroller.setScrollTopSilent(15);
+    const content = {} as HTMLElement;
+    const probe = {} as HTMLElement;
+    const contentRef = { current: content };
+    const footerProbeRef = { current: probe };
+    const liveReplies = new LiveReplyStore();
+    const atLiveEndRef = { current: true };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    let pendingShrink = 0;
+    const virtualizer = {
+      scrollToIndex: vi.fn(() => {
+        const end = Math.max(0, scroller.scrollHeight - scroller.clientHeight - pendingShrink);
+        scroller.scrollTo({ top: end });
+      }),
+      cancelScroll: vi.fn(),
+    };
+
+    function Room({ itemCount }: { itemCount: number }) {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount,
+        virtualizer,
+        pendingListShrinkPx: () => pendingShrink,
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef,
+        committedView: '!room||threaded',
+        contentRef,
+        footerProbeRef,
+        atLiveEndRef,
+        bottomFollow,
+        liveReplies,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<Room itemCount={11} />);
+    });
+    act(() => ro.resize?.(contentResizeEntries(content, 799)));
+    act(() => scroller.dispatch('pointerdown'));
+    expect(bottomFollow.isArmed()).toBe(false);
+
+    // Arm an unarmed live pin at scrollTop = 15 (scrollHeight 799, clientHeight 784).
+    requestLiveBottomPin(scrollToBottomRef, false);
+    act(() => renderer?.update(<Room itemCount={11} />));
+    expect(scroller.scrollTop).toBe(15);
+    virtualizer.scrollToIndex.mockClear();
+
+    // Pending shrink (-144 px) runs through the probe ResizeObserver clamp before any scroll event
+    // fires: scrollTop clamps from 15 to 0 while pinRef must record the new 0 px position.
+    pendingShrink = 144;
+    act(() => ro.resize?.(contentResizeEntries(probe, 64)));
+    expect(scroller.scrollTop).toBe(0);
+
+    // Next commit renders the new rows (scrollHeight 1844, pendingShrink 0): pin must stay alive.
+    pendingShrink = 0;
+    scroller.scrollHeight = 1844;
+    act(() => renderer?.update(<Room itemCount={50} />));
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(49, { align: 'end' });
+    expect(scroller.scrollTop).toBe(1060);
+
+    act(() => renderer?.unmount());
+    liveReplies.clear();
+  });
+
+  it('preserves an unarmed live pin across upward measurement correction and targets held end in direct RO placement', () => {
+    const { scroller } = createTrackedScroller();
+    scroller.scrollHeight = 2814;
+    scroller.clientHeight = 784;
+    scroller.setScrollTopSilent(2030);
+    const content = makeBox(0, 2814);
+    const contentRef = { current: content };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    let correction = 0;
+    let directFollow:
+      Parameters<TimelineScrollLedgerController['registerLiveEndPin']>[0] | undefined;
+    const registerLiveEndPin: TimelineScrollLedgerController['registerLiveEndPin'] = (follow) => {
+      directFollow = follow;
+      return () => {
+        if (directFollow === follow) directFollow = undefined;
+      };
+    };
+    const virtualizer = {
+      scrollToIndex: vi.fn(() => {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollHeight - scroller.clientHeight) });
+      }),
+      cancelScroll: vi.fn(),
+    };
+
+    function Room() {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount: 50,
+        virtualizer,
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef,
+        committedView: '!room||threaded',
+        contentRef,
+        registerLiveEndPin,
+        readMeasurementCorrectionPx: () => correction,
+        startAligned: true,
+        bottomFollow,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<Room />);
+    });
+    act(() => scroller.dispatch('pointerdown'));
+    expect(bottomFollow.isArmed()).toBe(false);
+
+    requestLiveBottomPin(scrollToBottomRef, false);
+    act(() => renderer?.update(<Room />));
+    expect(scroller.scrollTop).toBe(2030);
+
+    // An upward past-end measurement correction moves scrollTop from 2030 to 479 while the held
+    // list still includes 880 px of unrendered shrink below the newest mounted tile.
+    correction = -1551;
+    scroller.setScrollTopSilent(479);
+    const newestTile = {
+      dataset: { index: '49' },
+      offsetHeight: 34,
+      getBoundingClientRect: () => ({ top: 1900, bottom: 1934, height: 34 }),
+    } as unknown as HTMLElement;
+    const virtualInner = {
+      style: { height: '2814px' },
+      getBoundingClientRect: () => ({ top: 0, bottom: 2814 }),
+      querySelectorAll: () => [newestTile],
+    } as unknown as HTMLDivElement;
+    const measurements = Array.from({ length: 50 }, (_, index) =>
+      makeVirtualItem(index, (index + 1) * 38.68)
+    );
+    const writeScrollTop = vi.fn((target: number) => {
+      scroller.setScrollTopSilent(target);
+      return target;
+    });
+
+    expect(
+      directFollow?.({
+        scrollElement: scroller as unknown as HTMLDivElement,
+        virtualInner,
+        measurements,
+        spacerHeight: 0,
+        setSpacerHeight: vi.fn(),
+        writeScrollTop,
+      })
+    ).toBe(true);
+    expect(writeScrollTop).toHaveBeenCalledWith(1150);
+    expect(scroller.scrollTop).toBe(1150);
+
+    // Without a matching measurement correction, moving up from 1150 still releases the pin.
+    writeScrollTop.mockClear();
+    scroller.setScrollTopSilent(500);
+    expect(
+      directFollow?.({
+        scrollElement: scroller as unknown as HTMLDivElement,
+        virtualInner,
+        measurements,
+        spacerHeight: 0,
+        setSpacerHeight: vi.fn(),
+        writeScrollTop,
+      })
+    ).toBe(false);
+    expect(writeScrollTop).not.toHaveBeenCalled();
+
+    act(() => renderer?.unmount());
   });
 });
 

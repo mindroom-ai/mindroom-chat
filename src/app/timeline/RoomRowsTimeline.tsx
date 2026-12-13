@@ -733,6 +733,7 @@ export function RoomRowsTimeline({
     ...timelineFocusBase(env, room, scroll, list, feature),
     focusItem: state.focusItem,
     latestAtTopRef,
+    cancelRowJump,
     retryPagination: paginator.retryPagination,
     scrollToElement,
     scrollToItem,

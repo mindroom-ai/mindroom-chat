@@ -1071,7 +1071,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pluginAnchors: pluginGroups?.byAnchor,
   });
 
-  const { scrollToElement, scrollThreadEventIntoView } = useTimelineRowJumps({
+  const { scrollToElement, scrollThreadEventIntoView, cancelRowJump } = useTimelineRowJumps({
     getScrollElement,
     virtualizerRef,
     threadEventIndexMapRef,
@@ -1130,6 +1130,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
+    cancelRowJump,
     cancelThreadBottomSettle,
     focusItem,
     threadTargets: session.targets,

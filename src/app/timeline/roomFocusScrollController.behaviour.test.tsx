@@ -265,6 +265,36 @@ describe('unread marker opening', () => {
     expect(mocks.scrollToItem).toHaveBeenLastCalledWith(4, atTop);
   });
 
+  it('ends unread-marker opening and cancels active row jumps on non-footer bottom pins only', () => {
+    const area = makeScrollArea();
+    area.scrollTo = vi.fn();
+    const cancelRowJump = vi.fn();
+    const { options, mocks } = setup(area, {
+      unreadInfo: marker,
+      unreadScrollAnchorIndex: 7,
+      cancelRowJump,
+    });
+    const renderer = render(<Harness options={options} />);
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(1);
+    expect(mocks.scrollToItem).toHaveBeenLastCalledWith(7, atTop);
+
+    // Footer geometry corrections keep unread-marker opening intact.
+    options.scrollToBottomRef.current = { count: 1, smooth: false, footerPinDeferred: false };
+    act(() => renderer.update(<Harness options={{ ...options, unreadScrollAnchorIndex: 12 }} />));
+    expect(cancelRowJump).not.toHaveBeenCalled();
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(2);
+    expect(mocks.scrollToItem).toHaveBeenLastCalledWith(12, atTop);
+
+    // A live or explicit bottom pin hands ownership to the live end and cancels any row jump.
+    options.scrollToBottomRef.current = { count: 2, smooth: false, followGrowth: true };
+    act(() => renderer.update(<Harness options={{ ...options, unreadScrollAnchorIndex: 12 }} />));
+    expect(cancelRowJump).toHaveBeenCalledTimes(1);
+
+    // Later anchor changes must not pull the reader back to the stale unread marker.
+    act(() => renderer.update(<Harness options={{ ...options, unreadScrollAnchorIndex: 27 }} />));
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a fitting tail at the bottom through reveal when its anchor starts unmounted', () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
     const area = makeScrollArea();

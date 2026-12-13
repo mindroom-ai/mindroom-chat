@@ -380,6 +380,7 @@ export type TimelineListLedger = ReturnType<typeof useTimelineListLedger>;
 const timelinePinBase = (scroll: TimelineScrollSetup, list: TimelineListLedger) => ({
   listHeightHeld: list.heldLayout.listHeightHeld,
   pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
+  readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
   registerLiveEndPin: list.ledger.registerLiveEndPin,
   contentRef: scroll.contentRef,
   startAligned: list.startAligned,
@@ -395,7 +396,6 @@ export const timelineFocusBase = (
   feature: Pick<ReturnType<typeof useTimelineMessageFeature>, 'editingEventId'>
 ) => ({
   ...timelinePinBase(scroll, list),
-  readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
   widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
