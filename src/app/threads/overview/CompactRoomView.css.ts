@@ -8,7 +8,7 @@ import {
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
-import { footerInset, topInset, Scroll } from '../../ui/styles/RoomOverlay.css';
+import { footerInset, overviewInset, topInset, Scroll } from '../../ui/styles/RoomOverlay.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { COMPACT_COLUMN_MIN_WIDTH_PX } from './compactColumnsLayout';
@@ -42,6 +42,7 @@ const roomInsets = {
   paddingBlockStart: topInset,
   paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
 };
+const pageTopPadding = `calc(${overviewInset} + ${config.space.S100})`;
 const scrollOverflow = { overflowY: 'auto', overflowX: 'hidden' } as const;
 
 export const View = style([ViewBase, Scroll, { ...roomInsets, ...scrollOverflow }]);
@@ -50,8 +51,9 @@ export const ViewPage = style([
   {
     ...scrollOverflow,
     minBlockSize: 0,
-    paddingBlockStart: config.space.S100,
+    paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S400,
+    scrollPaddingTop: overviewInset,
   },
 ]);
 export const ViewColumns = style([
@@ -63,7 +65,7 @@ export const ViewColumnsPage = style([
   {
     minBlockSize: 0,
     overflow: 'hidden',
-    paddingBlockStart: config.space.S100,
+    paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S300,
   },
 ]);

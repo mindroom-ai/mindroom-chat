@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { overviewZIndex } from '../../ui/styles/RoomOverlay.css';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -17,13 +18,6 @@ const OutlinedPill = style([
     color: color.SurfaceVariant.OnContainer,
   },
 ]);
-
-const overviewZIndex = 5;
-export const OverviewSlot = style({
-  flexShrink: 0,
-  position: 'relative',
-  zIndex: overviewZIndex,
-});
 
 export const HeaderBadge = style([
   OutlinedPill,
@@ -104,6 +98,7 @@ export const ThreadListHost = style({
   minInlineSize: 0,
   overflow: 'hidden',
 });
+export const ThreadPage = style([ThreadListHost, { position: 'relative' }]);
 
 export const RoomBadge = style([
   OutlinedPill,

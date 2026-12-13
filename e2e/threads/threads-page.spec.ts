@@ -23,6 +23,7 @@ import {
   openFilterFacet,
   openFilters,
   saveCurrentThreadFilter,
+  selectThreadLayout,
 } from '../helpers/threadOverview';
 
 const PASSWORD = 'all-threads-e2e-password';
@@ -166,6 +167,46 @@ test.beforeEach(async ({ page }) => {
     username: person.username,
     password: person.password,
   });
+});
+
+test('All Threads cards scroll behind the filter bar in List and Group', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+
+  const bar = overview(page);
+  const scroller = list(page);
+  const firstCard = scroller.locator('[data-thread-root-id]').first();
+  const checkLayout = async (layout: 'list' | 'group') => {
+    await selectThreadLayout(bar, layout);
+    await scroller.evaluate((el) => (el.scrollTop = 0));
+    const { y, height } = (await bar.boundingBox())!;
+    const content = scroller.locator('[data-allow-body-swipe]');
+    expect(
+      (await content.boundingBox())!.y,
+      'content clears the bar at rest'
+    ).toBeGreaterThanOrEqual(y + height - 1);
+    const { y: cardTop } = (await firstCard.boundingBox())!;
+    await scroller.evaluate((el, delta) => (el.scrollTop = delta), cardTop - y - height / 2);
+
+    // The card's own rect can extend above a scroller that clips it there. Measure the
+    // un-clipped intersection, which must reach into the area behind the stationary bar.
+    const exposedTop = await firstCard.evaluate(
+      (card) =>
+        new Promise<number>((resolve) => {
+          const observer = new IntersectionObserver(([entry]) => {
+            observer.disconnect();
+            resolve(entry?.isIntersecting ? entry.intersectionRect.top : Infinity);
+          });
+          observer.observe(card);
+        })
+    );
+    expect((await bar.boundingBox())!.y).toBeCloseTo(y, 0);
+    expect(exposedTop, `${layout}: card is not clipped below the bar`).toBeLessThan(y + height - 8);
+  };
+  await checkLayout('list');
+  await checkLayout('group');
 });
 
 test('Home opens Welcome and links to the full-width All Threads view', async ({
