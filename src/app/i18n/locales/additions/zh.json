@@ -1801,6 +1801,7 @@
         "completed": "已完成",
         "approved": "已批准",
         "denied": "被拒绝",
+        "expired": "已到期",
         "failed": "失败",
         "running": "运行中"
       },

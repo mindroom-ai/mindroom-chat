@@ -495,6 +495,18 @@ describe('Space navigation', () => {
 
   const headerOptions = () => renderer!.root.findByProps({ 'data-nav-options': 'Space Options' });
 
+  const sortChoices = (options: ReactTestInstance) => {
+    const sort = options.find(
+      (node) => node.type === 'button' && textOf(node).startsWith('Sort rooms')
+    );
+    if (!sort.props['aria-expanded']) {
+      act(() => {
+        sort.props.onClick();
+      });
+    }
+    return options;
+  };
+
   const sectionButtons = () =>
     renderer!.root.findAll((node) => node.type === 'button' && 'data-section-button' in node.props);
 
@@ -754,7 +766,7 @@ describe('Space navigation', () => {
     ]);
 
     // Switch Space to A to Z: compost (invited) sorts before seedlings (joined), lists stay intact.
-    const aToZ = headerOptions().find(
+    const aToZ = sortChoices(headerOptions()).find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
     );
     act(() => {
@@ -777,7 +789,7 @@ describe('Space navigation', () => {
     ]);
 
     // Switching back to Custom order restores the preserved custom list without losing it.
-    const custom = headerOptions().find(
+    const custom = sortChoices(headerOptions()).find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Custom order')
     );
     expect(textOf(custom)).toContain('Saved');
@@ -815,7 +827,7 @@ describe('Space navigation', () => {
     act(() => {
       showTimesRow.props.onClick();
     });
-    const recentItem = headerOptions().find(
+    const recentItem = sortChoices(headerOptions()).find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
     );
     act(() => {
@@ -901,7 +913,7 @@ describe('Space navigation', () => {
     };
     const subMenu = () => renderer!.root.findByProps({ 'data-popout': true });
     openDesignOptions();
-    const matchSpaceRadio = subMenu().find(
+    const matchSpaceRadio = sortChoices(subMenu()).find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Match space (Recent)')
     );
     expect(matchSpaceRadio.props['aria-checked']).toBe(true);
@@ -936,7 +948,7 @@ describe('Space navigation', () => {
 
     // Reset Design Team back via "Match space (Recent)".
     openDesignOptions();
-    const resetMatch = subMenu().find(
+    const resetMatch = sortChoices(subMenu()).find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Match space (Recent)')
     );
     expect(resetMatch.props['aria-checked']).toBe(false);
@@ -975,7 +987,7 @@ describe('Space navigation', () => {
     expect(
       rows().find((node) => node.props['data-row-room'] === iconSketches)!.props['data-activity-ts']
     ).toBe(4000);
-    const options = headerOptions();
+    const options = sortChoices(headerOptions());
     expect(
       options.find(
         (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
@@ -1716,7 +1728,7 @@ describe('Space navigation', () => {
     const topPopout = renderer!.root.find(
       (node) => typeof node.type === 'string' && 'data-popout' in node.props
     );
-    const topRadios = topPopout
+    const topRadios = sortChoices(topPopout)
       .findAll((node) => node.props.role === 'menuitemradio')
       .map((node) => textOf(node));
     const topEntries = topPopout
@@ -1740,7 +1752,7 @@ describe('Space navigation', () => {
     const subPopout = renderer!.root.findAll(
       (node) => typeof node.type === 'string' && 'data-popout' in node.props
     )[1]!;
-    const subRadios = subPopout
+    const subRadios = sortChoices(subPopout)
       .findAll((node) => node.props.role === 'menuitemradio')
       .map((node) => textOf(node));
     const subEntries = subPopout

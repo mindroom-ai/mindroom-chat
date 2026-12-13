@@ -11,9 +11,8 @@ import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
 /**
  * The routes whose segments name rooms and spaces, in the order they are tried. The space room
- * pattern takes every path of two or three segments outside Home and Direct Messages, the space
- * lobby and search routes among them; their fixed second segment is not an alias, so they come
- * back unchanged.
+ * pattern takes the remaining paths of two or three segments, including /room links. Fixed
+ * segments like `room`, `lobby`, or `search` are not aliases and come back unchanged.
  */
 const ROOM_ROUTE_PATTERNS = [HOME_ROOM_PATH, DIRECT_ROOM_PATH, SPACE_ROOM_PATH, SPACE_PATH];
 

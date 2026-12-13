@@ -18,14 +18,16 @@ type MenuEntryProps = Omit<
   'size' | 'radii' | 'variant' | 'after' | 'onClick' | 'children'
 > & {
   label: string;
-  icon: IconSrc;
-  /** Shown instead of the icon, such as a spinner while the entry works. */
+  icon?: IconSrc;
+  /** Replaces the icon with trailing content and takes precedence over `trailing`. */
   after?: ReactNode;
+  /** A trailing value, status or selection indicator that keeps the leading icon. */
+  trailing?: ReactNode;
   onSelect: MouseEventHandler<HTMLButtonElement>;
   critical?: boolean;
   /** The icon points along the reading direction, so right-to-left languages mirror it. */
   directional?: boolean;
-  /** The keyboard shortcut for the same action, shown before the icon. */
+  /** The keyboard shortcut for the same action, shown after the label. */
   shortcut?: ShortcutId;
   /**
    * Why the entry cannot be used here. The entry keeps its place, dimmed, says why under its
@@ -37,19 +39,20 @@ type MenuEntryProps = Omit<
   description?: string;
 };
 
-// The label takes the row's free width, so the icons line up, and starts at the leading edge
-// (the item is a button, which would center it).
+// The label takes the row's free width and aligns to the start, leaving indicators at the end.
 const labelStyle = { flexGrow: 1, textAlign: 'start' } as const;
 // The label over a disabled entry's reason or another entry's description, which wraps rather
 // than being cut off; the row grows to hold them (css.Unavailable, css.Described), with a little
 // space above and below.
 const reasonColumnStyle = { minWidth: 0, textAlign: 'start', whiteSpace: 'normal' } as const;
 
-/** One row of a menu: its label, then its shortcut's keys and its icon at the end of the line. */
+/** One menu row: leading content, label, then shortcut keys and trailing content. */
 export function MenuEntry({
   label,
   icon,
+  before,
   after,
+  trailing,
   onSelect,
   critical,
   directional,
@@ -62,9 +65,20 @@ export function MenuEntry({
   const reasonId = useId();
   // A disabled entry dims its label and icon as folds dims a disabled item; its reason stays legible.
   const dimmed = disabledReason ? { opacity: config.opacity.Disabled } : undefined;
-  const end = after ?? (
-    <Icon size="100" src={icon} data-directional={directional || undefined} style={dimmed} />
+  // Preserve the trailing icon for legacy radio rows and rows with custom leading content.
+  const iconTrails = props.role === 'menuitemradio' || before != null;
+  // Match the row's 8px leading inset by adding 4px to folds' 4px gap after a leading icon.
+  const actionIcon = icon && (
+    <Icon
+      size="100"
+      src={icon}
+      aria-hidden="true"
+      data-directional={directional || undefined}
+      style={iconTrails ? dimmed : { ...dimmed, marginInlineEnd: '0.25rem' }}
+    />
   );
+  const end = after ?? trailing ?? (iconTrails ? actionIcon : undefined);
+  const keys = shortcut && <ShortcutHint id={shortcut} />;
   const note = disabledReason ?? description;
   const labelText = (
     <Text as="span" size="T300" truncate style={{ ...labelStyle, ...dimmed }}>
@@ -81,14 +95,15 @@ export function MenuEntry({
         disabledReason && css.Unavailable,
         description && css.Described
       )}
+      before={before ?? (!iconTrails && after == null ? actionIcon : undefined)}
       after={
-        shortcut ? (
+        keys && end != null ? (
           <Box as="span" alignItems="Center" gap="200">
-            <ShortcutHint id={shortcut} />
+            {keys}
             {end}
           </Box>
         ) : (
-          end
+          (keys ?? end)
         )
       }
       onClick={disabledReason ? undefined : onSelect}

@@ -47,8 +47,7 @@ function PluginPageEntry({ tab, onClose }: HiddenPluginPageProps) {
   return (
     <HiddenPageEntry
       label={tab.label}
-      icon={Icons.Category}
-      after={<tab.icon active={false} />}
+      before={<tab.icon active={false} />}
       onSelect={() => {
         onClose();
         void navigate(pluginRoutePath(tab.pluginId, tab.path));

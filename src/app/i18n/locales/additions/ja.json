@@ -1801,6 +1801,7 @@
         "completed": "完了",
         "approved": "承認済み",
         "denied": "拒否済み",
+        "expired": "期限切れ",
         "failed": "失敗",
         "running": "実行中"
       },

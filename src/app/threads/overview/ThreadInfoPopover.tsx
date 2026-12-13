@@ -1,5 +1,5 @@
-import { IconCheck, IconMessages } from '@tabler/icons-react';
-import { Box, Text, toRem } from 'folds';
+import { IconCheck } from '@tabler/icons-react';
+import { Box, Icon, Text, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type {
   StatusCounts,
@@ -8,6 +8,7 @@ import type {
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
+import { ThreadMessagesIcon } from './ThreadMessagesIcon';
 import { ToolbarPopover } from './ToolbarPopover';
 import * as css from './RoomThreadOverview.css';
 
@@ -48,9 +49,10 @@ export function ThreadInfoPopover({
       buttonData={{ 'data-thread-count': 'true' }}
       trigger={
         <>
-          <IconMessages
+          <Icon
+            size="Inherit"
+            src={ThreadMessagesIcon}
             style={iconSizeStyle(14)}
-            stroke={1.8}
             aria-hidden="true"
             data-icon-motion="messages"
           />

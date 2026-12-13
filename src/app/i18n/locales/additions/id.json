@@ -1801,6 +1801,7 @@
         "completed": "Selesai",
         "approved": "Disetujui",
         "denied": "Ditolak",
+        "expired": "Kedaluwarsa",
         "failed": "Gagal",
         "running": "Berjalan"
       },

@@ -1,6 +1,6 @@
 # Quiet Glass UI Pattern Kit & Native Consistency Implementation Plan
 
-**Goal:** Deliver Phase 1 of the shared Quiet Glass UI kit in `mindroom-chat`: hardened nested-popover dialog/sheet layering, compact kit primitives in `src/app/ui/kit/`, Client SDK v81 exports, native + plugin ESLint guardrails, 3 native dialog migrations + example-plugin migration, `docs/design/components.md`, and an interactive fixture gallery with persistent Playwright interaction tests and PR screenshots.
+**Goal:** Deliver Phase 1 of the shared Quiet Glass UI kit in `mindroom-chat`: hardened nested-popover dialog/sheet layering, compact kit primitives in `src/app/ui/kit/`, Client SDK v82 exports, native + plugin ESLint guardrails, 3 native dialog migrations + example-plugin migration, `docs/design/components.md`, and an interactive fixture gallery with persistent Playwright interaction tests and PR screenshots.
 
 **Architecture:** Compose every primitive on MindRoom Chat's existing Quiet Glass stack (`folds` + Vanilla Extract + `GlassPrimitives` + `DialogChrome` + `ModalLayer` + `BottomSheet` + `PopOut` + `ScrollableMenu` + `useLiveAnchor`). Keep `src/app/ui/kit/` strictly in Layer 2 (no imports from `matrix`/`avatars`/`members`), avoid barrel files, and keep kit modules lazily loaded so initial JS/CSS bundle budgets stay green.
 
@@ -82,19 +82,19 @@
 
 ---
 
-### Task 3: Expose Kit via Client SDK v81
+### Task 3: Expose Kit via Client SDK v82
 
 **Files:**
 - Modify: `src/client-sdk/ui.ts`
-- Modify: `scripts/client-plugins.mjs` (`CLIENT_PLUGIN_API_VERSION = 81`)
+- Modify: `scripts/client-plugins.mjs` (`CLIENT_PLUGIN_API_VERSION = 82`)
 - Modify: `src/client-sdk/ui.test.tsx`
 - Modify: `docs/client-plugins.md`
 
 **Steps:**
 1. Export existing Quiet Glass primitives (`Chip`, `MenuItem`, `Modal`, `Surface`, `MenuSwitchEntry`, `ChoiceMenu`, `DialogCloseButton`, `SheetScrollArea`, `ActionDialog`, `BottomSheet`, `ModalLayer`) and all new kit primitives + types (`FormSheet`, `PropertyList`, `PropertyRow`, `SectionLabel`, `SheetActions`, `InlineEditableText`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, `Button`) from `src/client-sdk/ui.ts`.
-2. Bump `CLIENT_PLUGIN_API_VERSION` to `81` in `scripts/client-plugins.mjs`.
+2. Bump `CLIENT_PLUGIN_API_VERSION` to `82` in `scripts/client-plugins.mjs`.
 3. Update `src/client-sdk/ui.test.tsx` exact export list and identity checks.
-4. Document API version 81 and the new `ui` exports in `docs/client-plugins.md`.
+4. Document API version 82 and the new `ui` exports in `docs/client-plugins.md`.
 
 ---
 
@@ -108,7 +108,7 @@
 - Modify: `src/app/timeline/jump-to-time/JumpToTime.tsx`
 - Modify: `src/app/timeline/jump-to-time/JumpToTime.css.ts`
 - Modify: `src/app/plugins/__fixtures__/example-plugin/index.tsx`
-- Modify: `src/app/plugins/__fixtures__/example-plugin/package.json` (if `apiVersion` needs bumping to 81; check plugin fixture tests!)
+- Modify: `src/app/plugins/__fixtures__/example-plugin/package.json` (if `apiVersion` needs bumping to 82; check plugin fixture tests!)
 
 **Steps:**
 1. `ThreadActionsMenu.tsx`:

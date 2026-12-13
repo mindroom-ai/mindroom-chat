@@ -135,6 +135,7 @@ const renderRunErrorCard = (
   const aiRun = getAiRunInfo(bodyContent) ?? getAiRunInfo(options.content);
   return aiRun?.error ? (
     <RunErrorCard
+      key={JSON.stringify([aiRun.runId, aiRun.error.action])}
       error={aiRun.error}
       aiRun={aiRun}
       mEvent={options.mEvent}

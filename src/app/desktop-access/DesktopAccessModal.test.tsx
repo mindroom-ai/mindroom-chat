@@ -422,12 +422,16 @@ describe('DesktopAccessModal', () => {
 
   it('offers only the shared agent in a mixed room and discloses its operator before approval', async () => {
     makeDesktopAccessMock(makeSnapshot({ userId: SHARED_VIEWER }));
-    const sharedId = '@mindroom_lark:mindroom.chat';
-    listing = () => Response.json({ connections: [], desktop_pairing_grants: [sharedId] });
+    const sharedId = '@mindroom_lark_ab12cd34:mindroom.chat';
+    listing = () =>
+      Response.json({
+        connections: [],
+        desktop_pairing_shares: [{ user_id: sharedId, agent_name: 'lark', namespace: 'ab12cd34' }],
+      });
     mocks.mx = makeRoomClient(
       [
         { userId: sharedId, name: 'Shared Lark' },
-        { userId: '@mindroom_lark_helper:mindroom.chat', name: 'Other Lark' },
+        { userId: '@mindroom_lark_ef56abcd:mindroom.chat', name: 'Other Lark' },
       ],
       { viewerUserId: SHARED_VIEWER }
     );
@@ -477,7 +481,11 @@ describe('DesktopAccessModal', () => {
       const access = makeDesktopAccessMock(
         makeSnapshot({ controllers: [controller], userId: SHARED_VIEWER })
       );
-      listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
+      listing = () =>
+        Response.json({
+          connections: [],
+          desktop_pairing_shares: [{ user_id: userId, agent_name: 'lark', namespace: '' }],
+        });
       mocks.mx = makeRoomClient([{ userId, name: 'Lark' }], { viewerUserId: SHARED_VIEWER });
       const store = createStore();
       store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
@@ -1220,8 +1228,12 @@ describe('DesktopAccessModal', () => {
   it('relays a shared agent with disclosure and 6-digit SAS, then refreshes its roster', async () => {
     mocks.bridge = undefined;
     mocks.macDevices = [{ device_id: 'MAC1', label: 'Studio Mac', updated_at: 1000 }];
-    const userId = '@mindroom_code:mindroom.chat';
-    listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
+    const userId = '@mindroom_code_ab12cd34:mindroom.chat';
+    listing = () =>
+      Response.json({
+        connections: [],
+        desktop_pairing_shares: [{ user_id: userId, agent_name: 'code', namespace: 'ab12cd34' }],
+      });
     mocks.mx = makeRoomClient([{ userId, name: 'Code' }], { viewerUserId: SHARED_VIEWER });
 
     const travel = {
@@ -2165,10 +2177,10 @@ describe('DesktopAccessModal ownership', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it.each(['revoked', 'shared grant removed', 'outage', 'unavailable helper'])(
+  it.each(['revoked', 'share removed', 'outage', 'unavailable helper'])(
     'preserves Disconnect but blocks changes after %s',
     async (problem) => {
-      const shared = problem === 'shared grant removed';
+      const shared = problem === 'share removed';
       const userId = shared ? '@mindroom_code:mindroom.chat' : agentUserId;
       const controller = {
         controller_key: 'ctrl:code',
@@ -2185,7 +2197,10 @@ describe('DesktopAccessModal ownership', () => {
       listing = () =>
         Response.json(
           shared
-            ? { connections: [], desktop_pairing_grants: [userId] }
+            ? {
+                connections: [],
+                desktop_pairing_shares: [{ user_id: userId, agent_name: 'code', namespace: '' }],
+              }
             : { connections: [{ namespace: 'ab12cd34', client_name: 'Studio Mac' }] }
         );
       open([{ userId, name: 'Code' }]);
@@ -2294,10 +2309,10 @@ describe('IncomingPairInviteModal', () => {
         ...sampleIncoming.invite,
         v: 3 as const,
         user_id: SHARED_VIEWER,
-        agent_user_id: '@mindroom_code:mindroom.chat',
+        agent_user_id: '@mindroom_code_ab12cd34:mindroom.chat',
         controller: {
           ...sampleIncoming.invite.controller,
-          user_id: '@mindroom_code:mindroom.chat',
+          user_id: '@mindroom_code_ab12cd34:mindroom.chat',
         },
       },
     };
@@ -2487,7 +2502,13 @@ describe('paired computers in the Desktop Access modal', () => {
   const open = (resumeControllerKey?: string, shared = false) => {
     const target = shared ? sharedAgent : agent;
     if (shared) {
-      listing = () => Response.json({ connections: [], desktop_pairing_grants: [target.userId] });
+      listing = () =>
+        Response.json({
+          connections: [],
+          desktop_pairing_shares: [
+            { user_id: target.userId, agent_name: target.agentName, namespace: '' },
+          ],
+        });
     }
     mocks.mx = makeRoomClient([{ userId: target.userId, name: target.displayName }], {
       viewerUserId: shared ? SHARED_VIEWER : undefined,

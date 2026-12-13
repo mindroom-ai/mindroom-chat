@@ -1865,6 +1865,7 @@
         "completed": "Terminé",
         "approved": "Approuvé",
         "denied": "Refusé",
+        "expired": "Expiré",
         "failed": "Échec",
         "running": "En cours"
       },

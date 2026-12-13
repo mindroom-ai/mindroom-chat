@@ -1801,6 +1801,7 @@
         "completed": "완료",
         "approved": "승인됨",
         "denied": "거부됨",
+        "expired": "만료됨",
         "failed": "실패",
         "running": "실행 중"
       },

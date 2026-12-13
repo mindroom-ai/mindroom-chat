@@ -10,6 +10,7 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { JoinBeforeNavigate } from '../rooms/join/JoinBeforeNavigate';
 import { getRoomSearchParams } from '../routes/pathSearchParam';
 import { getSpacePath } from '../routes/pathUtils';
+import { CanonicalRoomLinkRedirect } from '../navigation/CanonicalRoomLinkRedirect';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import { pendingPluginPanelAtom } from '../plugins/sidePanels';
@@ -29,7 +30,13 @@ export function RouteResolving() {
  * summary with a way to join. The joined rooms list re-renders the route when a join lands, so
  * the room opens without another click.
  */
-export function RoomRoute({ children }: { children: ReactNode }) {
+export function RoomRoute({
+  children,
+  redirectToCanonical = false,
+}: {
+  children: ReactNode;
+  redirectToCanonical?: boolean;
+}) {
   const mx = useMatrixClient();
   const { roomIdOrAlias = '', eventId } = useRoomRouteParams();
   const [searchParams] = useSearchParams();
@@ -57,21 +64,25 @@ export function RoomRoute({ children }: { children: ReactNode }) {
   }, [key, resolving, showsRoom, store]);
 
   if (resolving) return <RouteResolving />;
+  const isDirect = !!joined && directs.has(joined.roomId);
+  if (redirectToCanonical && joined) {
+    return <CanonicalRoomLinkRedirect roomId={joined.roomId} eventId={eventId} isSpace={space} />;
+  }
   if (!joined) {
     return (
       <JoinBeforeNavigate
         key={roomIdOrAlias}
         roomIdOrAlias={roomIdOrAlias}
         eventId={eventId}
-        viaServers={viaServers?.split(',').filter(Boolean)}
+        viaServers={viaServers}
         threadId={threadId}
+        redirectToCanonical={redirectToCanonical}
       />
     );
   }
 
   // A joined space opened by a room address (a link, Join with Address) shows as a space.
   if (space) return <Navigate to={getSpacePath(roomIdOrAlias)} replace />;
-  const isDirect = directs.has(joined.roomId);
   return (
     <RoomProvider value={joined}>
       <IsDirectRoomProvider value={isDirect}>{children}</IsDirectRoomProvider>

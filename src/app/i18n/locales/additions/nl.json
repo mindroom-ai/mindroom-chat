@@ -1833,6 +1833,7 @@
         "completed": "Voltooid",
         "approved": "Goedgekeurd",
         "denied": "Geweigerd",
+        "expired": "Verlopen",
         "failed": "Mislukt",
         "running": "Actief"
       },

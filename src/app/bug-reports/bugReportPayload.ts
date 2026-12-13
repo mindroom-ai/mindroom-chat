@@ -4,6 +4,7 @@ import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'ma
 import { APP_BUILD_VERSION } from '../config/appVersion';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { getViaServers } from '../matrix/via-servers';
+import { getDebugModeEnabled } from '../diagnostics/debugMode';
 import { buildDiagnosticsPayload, type DiagnosticsPayload } from '../diagnostics/diagnosticsExport';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 
@@ -156,6 +157,8 @@ export const buildBugReport = async (
 ): Promise<BugReport> => {
   const eventId = mEvent.getId() ?? '';
   const { events, omittedEventCount } = collectReportEvents(room, mEvent);
+  // Browser opt-out applies even if clearing IndexedDB failed.
+  const includeDeepTrace = Capacitor.isNativePlatform() || isDesktopApp() || getDebugModeEnabled();
   return {
     type: BUG_REPORT_TYPE,
     version: BUG_REPORT_VERSION,
@@ -175,7 +178,7 @@ export const buildBugReport = async (
     events: events.map(serializeEvent),
     omittedEventCount,
     client: buildClientState(mx),
-    diagnostics: await buildDiagnosticsPayload(now.getTime()),
+    diagnostics: await buildDiagnosticsPayload(now.getTime(), { includeDeepTrace }),
   };
 };
 

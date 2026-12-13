@@ -36,7 +36,7 @@ const expectNoHomeSort = async (page: Page) => {
   await homeNav(page).getByRole('button', { name: 'Home Options', exact: true }).click();
   const menu = page.getByRole('menu', { name: 'Home Options', exact: true });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: /^Sort rooms/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
 };
 
@@ -239,13 +239,15 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   // 5. A top-level Space has no inherited sort, but does have shortcut and overview actions.
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).hover();
   await homeNav(page).getByRole('button', { name: 'Work options' }).click();
-  await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
   await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
 
   const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
   await showTimesToggle.click();
   await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
+  const sortRooms = page.getByRole('menuitem', { name: /^Sort rooms/ });
+  await sortRooms.click();
+  await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
   await page.getByRole('menuitemradio', { name: 'Recent activity' }).click();
 
   await page.mouse.move(0, 0);
@@ -263,6 +265,8 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   // Sub-space menu DOES show Match space (Recent), Pin to Sidebar, and Space overview.
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Design Team' }).hover();
   await homeNav(page).getByRole('button', { name: 'Design Team options' }).click();
+  await expect(sortRooms).toHaveText(/Match space \(Recent\)/);
+  await sortRooms.click();
   await expect(page.getByRole('menuitemradio', { name: 'Match space (Recent)' })).toHaveAttribute(
     'aria-checked',
     'true'

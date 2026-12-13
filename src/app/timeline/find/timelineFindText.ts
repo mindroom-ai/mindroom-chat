@@ -4,7 +4,10 @@ const blockTags = new Set(
   )
 );
 export const isFindBlock = (tag: string): boolean => blockTags.has(tag);
-export const isFindPreformatted = (tag: string): boolean => tag === 'pre' || tag === 'code';
+export const findPreservesWhitespace = (tag: string, inherited: boolean, whiteSpace: string) =>
+  whiteSpace
+    ? /^(pre|pre-wrap|break-spaces)$/.test(whiteSpace)
+    : inherited || tag === 'pre' || tag === 'code';
 
 /** Builds the rendered text projection. The same offsets can be mapped back to real text nodes. */
 export function createFindText<T>(

@@ -6,7 +6,7 @@ Choose the smallest surface that fits the task. A menu chooses an option or runs
 
 ## Canonical components
 
-Native paths in the table are relative to `src/app/ui/`. Plugins import the same components and their types from `@mindroom/client-sdk/ui` with API version **81**. Import individual native modules rather than a barrel.
+Native paths in the table are relative to `src/app/ui/`. Plugins import the same components and their types from `@mindroom/client-sdk/ui` with API version **82**. Import individual native modules rather than a barrel.
 
 | Pattern                            | Native module and component                                                                                                                                                 | SDK names / notes                                                                                            |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -199,7 +199,7 @@ export function BoardInspector({ onClose }: { onClose: () => void }) {
 
 ### Plugin SDK
 
-Declare `mindroomClientPlugin.apiVersion: 81` in the plugin manifest. Use the SDK components rather than direct Folds overlay imports or raw controls (except a literal `type="file"` input). The [client plugin guide](../client-plugins.md) describes the SDK boundary and compatibility.
+Declare `mindroomClientPlugin.apiVersion: 82` in the plugin manifest. Use the SDK components rather than direct Folds overlay imports or raw controls (except a literal `type="file"` input). The [client plugin guide](../client-plugins.md) describes the SDK boundary and compatibility.
 
 ```tsx
 import { ActionDialog, Button, SheetActions, TextField } from '@mindroom/client-sdk/ui';

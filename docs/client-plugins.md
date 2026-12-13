@@ -158,7 +158,11 @@ a handshake it refused shows only as a socket that closes before it opens, so th
 `PopOut`, folds' pop-out placed in reading order, so on a right-to-left page its `position` `Left` and `Right` trade places, and so do its `align` `Start` and `End` along the anchor's top or bottom;
 and `IconTooltip`, an icon button's tooltip, placed so too.
 
-#### Quiet Glass forms and pickers (version 81)
+In SDK version 81, `MenuEntry`'s `icon` is optional and normally leads the label. Use `before` for custom leading content and omit `icon` if you want only that content.
+In `menuitemradio` rows or rows with custom `before` content, the icon still trails the label as a fallback. A non-nullish `after` takes precedence over `trailing` and replaces the icon.
+Use `trailing` to show a value, status or selection indicator after the shortcut without replacing a leading icon. Declare `apiVersion` 81 or higher to omit `icon` or use `trailing`.
+
+#### Quiet Glass forms and pickers (version 82)
 
 Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `FormSheet` uses `BottomSheet` on phones and opens as a centered modal or a non-modal side inspector on desktop. `ModalLayer` supplies modal focus and dismissal for custom surfaces. Name the `ModalLayer` with `aria-label` or `aria-labelledby` and use `Dialog` or `Modal` for its styled surface, without placing another modal role on that surface. `focus.fallbackFocus` gives the trap a target when it needs one, for example when it activates with no tabbable controls. It defaults to the named dialog. It does not override `initialFocus: false` or automatically move focus when controls become disabled while the dialog is open. Menus opened inside these layers dismiss before their parent.
 
@@ -228,7 +232,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 81), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 82), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -312,7 +316,8 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 78 `ui`'s `useThemeName` and `ThemeName`
 - version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 - version 80 `ui`'s `useThemePalette` and `ThemePalette`
-- version 81 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
+- version 81 optional `icon` and `trailing` on `ui`'s `MenuEntry`
+- version 82 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
 
 ## Page zoom
 

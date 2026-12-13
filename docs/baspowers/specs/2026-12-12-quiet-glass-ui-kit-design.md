@@ -22,7 +22,7 @@ Phase 1 delivers:
    - `InlineEditableText` (simple controlled value + local draft while focused, IME-safe Enter/Escape)
    - `PropertyList`, `PropertyRow`, `SectionLabel`, `SheetActions`
    - `FormSheet` (responsive: `BottomSheet` on `Mobile`, `ModalLayer` modal or non-modal docked end-side Quiet Glass `Surface` with `data-owns-focus` on desktop)
-3. **Client SDK v81 exports** in `src/client-sdk/ui.ts` (bumping `CLIENT_PLUGIN_API_VERSION` from 80 to 81 in `scripts/client-plugins.mjs`), updating `src/client-sdk/ui.test.tsx` and `docs/client-plugins.md`.
+3. **Client SDK v82 exports** in `src/client-sdk/ui.ts` (bumping `CLIENT_PLUGIN_API_VERSION` from 81 to 82 in `scripts/client-plugins.mjs`), updating `src/client-sdk/ui.test.tsx` and `docs/client-plugins.md`.
 4. **ESLint guardrails in both native `eslint.config.mjs` and plugin `eslint.config.plugin.mjs`**:
    - Flag raw `<input>` (excluding direct-child `type="file"`), `<select>`, `<textarea>`, and `<dialog>` outside `src/app/ui/` (with a central, shrinking legacy allowlist in `scripts/eslint-legacy-ui.mjs` for untouched native files).
    - Flag direct `folds` `Overlay` / `OverlayBackdrop` / `OverlayCenter` imports outside `src/app/ui/` in native `eslint.config.mjs` (with a central legacy allowlist), and flag direct `folds` `Menu`, `MenuItem`, `Modal`, `Dialog`, `Header`, `Overlay`, `OverlayBackdrop`, `OverlayCenter` imports in `eslint.config.plugin.mjs`.
@@ -105,8 +105,8 @@ Phase 1 delivers:
   - On desktop `modal`: renders `ModalLayer` + Quiet Glass `Dialog` (`glassDenseOverBackdrop`) + header with `DialogCloseButton` + `SheetScrollArea` + optional sticky `footer`.
   - On desktop `side`: renders non-modal end-docked Quiet Glass `Surface` (`role="dialog"`, `aria-label={title}`, `data-owns-focus=""`) + observed `PopOutContainerProvider` menu host + header with `DialogCloseButton` + `SheetScrollArea` + optional sticky `footer`; Escape closes only when `!event.defaultPrevented && !event.isComposing && !busy && !menusRef.current?.hasChildNodes()`.
 
-### 4.3 Client SDK v81 (`src/client-sdk/ui.ts`)
-Additive exports (raising `CLIENT_PLUGIN_API_VERSION` from 80 to 81):
+### 4.3 Client SDK v82 (`src/client-sdk/ui.ts`)
+Additive exports (raising `CLIENT_PLUGIN_API_VERSION` from 81 to 82):
 - Existing Quiet Glass primitives: `Chip`, `MenuItem`, `Modal`, `Surface`, `MenuSwitchEntry`, `ChoiceMenu`, `DialogCloseButton`, `SheetScrollArea`, `ActionDialog`, `BottomSheet`, `ModalLayer` (+ `type Choice`, `type ModalLayerFocus`).
 - New kit primitives: `FormSheet`, `PropertyList`, `PropertyRow`, `SectionLabel`, `SheetActions`, `InlineEditableText`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, `Button` (+ accompanying prop/option types).
 
