@@ -470,9 +470,11 @@ export function prepareForwardContent(
         format: 'org.matrix.custom.html',
         formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(quote)}`,
       });
-      const formatted = recoveredToolHtml || (html && sanitizeComposedHtml(html));
       const editAsSource =
         !!recoveredToolHtml || (!toolRows && original[EDIT_AS_SOURCE_KEY] === true);
+      const formatted =
+        recoveredToolHtml ||
+        (html && sanitizeComposedHtml(html, editAsSource ? linkSchemes : undefined));
       const marked = editAsSource &&
         formatted && {
           ...withQuote(formatted),

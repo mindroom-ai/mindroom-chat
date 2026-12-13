@@ -227,6 +227,12 @@ it('keeps configured link destinations in v3 quotes without allowing forbidden s
   expect(content.formatted_body).toBe(
     `<blockquote><p><a href="${escaped}">Project notes</a> and <a>Sample</a></p></blockquote>`
   );
+
+  const second = prepareForwardContent(
+    { kind: 'text', msgtype: 'm.text', content },
+    { ...options, toolRows: false }
+  ).content;
+  expect(second.formatted_body).toBe(`<blockquote>${content.formatted_body}</blockquote>`);
 });
 
 it('does not try to recover HTML shared by a legacy marker and visible text', () => {
