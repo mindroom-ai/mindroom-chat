@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
+import { isComposingKey } from '../../lib/keyboard';
 import { MenuItem } from '../glass/GlassPrimitives';
 import { moveMenuFocus } from '../glass/menuBehaviour';
 import { ScrollableMenuRows } from '../ScrollableMenu.css';
@@ -77,7 +78,7 @@ export function PickerOptions({
               const menu = event.currentTarget.closest<HTMLElement>('[role="menu"]');
               if (
                 menu &&
-                !event.nativeEvent.isComposing &&
+                !isComposingKey(event) &&
                 (event.key === 'ArrowDown' || event.key === 'ArrowUp')
               ) {
                 moveMenuFocus(

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { layerOf, OWNS_FOCUS_ATTRIBUTE } from '../../lib/overlayFocus';
 import '../__tests__/kitSetup';
+import { ActionDialog } from '../ActionDialog';
 import { FormSheet } from './FormSheet';
 import { Side } from './FormSheet.css';
 import { InlineEditableText } from './InlineEditableText';
@@ -100,6 +102,57 @@ it('opens a non-modal side inspector with focus and closes its nested menu first
   expect(close).not.toHaveBeenCalled();
   fireEvent.keyDown(trigger, { key: 'Escape' });
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('dismisses a portaled confirmation before its side inspector without losing the draft', async () => {
+  function Inspector() {
+    const [open, setOpen] = useState(true);
+    const [confirming, setConfirming] = useState(false);
+    return (
+      open && (
+        <FormSheet
+          title="Inspector"
+          closeLabel="Close"
+          placement="side"
+          onClose={() => setOpen(false)}
+        >
+          <TextAreaField label="Notes" defaultValue="Original notes" />
+          <button type="button" onClick={() => setConfirming(true)}>
+            Delete
+          </button>
+          {confirming && (
+            <ActionDialog label="Delete notes?" busy={false} onClose={() => setConfirming(false)}>
+              <button type="button" onClick={() => setConfirming(false)}>
+                Cancel
+              </button>
+            </ActionDialog>
+          )}
+        </FormSheet>
+      )
+    );
+  }
+
+  render(
+    <ScreenSizeProvider value={ScreenSize.Desktop}>
+      <Inspector />
+    </ScreenSizeProvider>
+  );
+  const inspector = screen.getByRole('dialog', { name: 'Inspector' });
+  const notes = within(inspector).getByRole<HTMLTextAreaElement>('textbox', { name: 'Notes' });
+  fireEvent.change(notes, { target: { value: 'Unsaved draft' } });
+  fireEvent.click(within(inspector).getByRole('button', { name: 'Delete' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete notes?' });
+  expect(inspector.contains(confirmation)).toBe(false);
+  const cancel = within(confirmation).getByRole('button', { name: 'Cancel' });
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+  fireEvent.keyDown(cancel, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Delete notes?' })).toBeNull();
+  expect(screen.getByRole('dialog', { name: 'Inspector' })).toBe(inspector);
+  expect(notes.value).toBe('Unsaved draft');
+
+  act(() => notes.focus());
+  fireEvent.keyDown(notes, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Inspector' })).toBeNull();
 });
 
 it('lets Tab advance once and wrap inside a real BottomSheet FocusScope', () => {

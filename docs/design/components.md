@@ -208,8 +208,9 @@ For pills and tags, use `Chip` from `glass/GlassPrimitives` with an explicit var
 
 An in-flight submission pane or sub-view is not necessarily a modal. Use `Header` from
 `glass/GlassPrimitives` with `SheetTitleBar` from `DialogChrome.css` for the pane title.
-Use `PhoneBackButton` from `ui/page/PhoneBackButton` on phones. On wider screens, use a glass
-`IconButton` with `Icons.ArrowLeft`, an accessible label, and a directional icon that mirrors in RTL.
+On phones, use the native-only `PhoneBackButton` from `ui/page/PhoneBackButton`. On wider screens
+and in plugins, use a glass `IconButton` with `Icons.ArrowLeft`, an accessible label, and a
+directional icon that mirrors in RTL.
 Do not use a bare text "Back" chip.
 
 Pair the in-flight message (`role="status"`) with a Folds `Spinner`; the text should say what

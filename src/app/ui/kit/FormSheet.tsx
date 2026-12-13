@@ -56,6 +56,7 @@ function SideSheet({
         onKeyDown={(event) => {
           if (
             event.key !== 'Escape' ||
+            !(event.target instanceof Node && event.currentTarget.contains(event.target)) ||
             event.defaultPrevented ||
             isComposingKey(event) ||
             hasMenu()

@@ -31,6 +31,8 @@ it('filters across label and detail, skips disabled options and chooses a row', 
   fireEvent.change(search, { target: { value: 'awaiting' } });
   expect(screen.queryByRole('menuitemradio', { name: 'Planned' })).toBeNull();
   const ready = screen.getByRole('menuitemradio', { name: /Ready/ });
+  fireEvent.keyDown(search, { key: 'ArrowDown', keyCode: 229 });
+  expect(document.activeElement).not.toBe(ready);
   fireEvent.keyDown(search, { key: 'ArrowDown' });
   expect(document.activeElement).toBe(ready);
   fireEvent.click(ready);
@@ -143,7 +145,7 @@ it.each([
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-it('opens and cycles enabled options by their first letter using the app language', async () => {
+it('opens and cycles enabled options by their first character using the app language', async () => {
   const language = i18next.cloneInstance();
   await language.changeLanguage('tr');
   const onChange = vi.fn();
@@ -157,6 +159,7 @@ it('opens and cycles enabled options by their first letter using the app languag
           { value: 'pearl', label: 'İnci' },
           { value: 'linden', label: 'Ihlamur' },
           { value: 'ray', label: 'Işın' },
+          { value: 'two', label: '2 lights' },
         ]}
       />
     </I18nextProvider>,
@@ -178,8 +181,10 @@ it('opens and cycles enabled options by their first letter using the app languag
   expect(document.activeElement).toBe(first);
   expect(fireEvent.keyDown(first, { key: 'ı' })).toBe(false);
   expect(document.activeElement).toBe(second);
-  expect(fireEvent.keyDown(second, { key: 'ı' })).toBe(false);
+  expect(fireEvent.keyDown(second, { key: 'I', shiftKey: true })).toBe(false);
   expect(document.activeElement).toBe(first);
+  expect(fireEvent.keyDown(first, { key: '2' })).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: '2 lights' }));
   expect(onChange).not.toHaveBeenCalled();
 });
 

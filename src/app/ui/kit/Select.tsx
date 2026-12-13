@@ -30,8 +30,7 @@ const isUnmodified = (event: KeyboardEvent): boolean =>
   !event.metaKey &&
   !isComposingKey(event);
 
-const isTypeaheadKey = (event: KeyboardEvent): boolean =>
-  !event.shiftKey && /^\p{L}$/u.test(event.key);
+const isTypeaheadKey = (event: KeyboardEvent): boolean => /^[\p{L}\p{N}]$/u.test(event.key);
 
 export function Select({
   ariaLabel,
