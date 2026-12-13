@@ -587,8 +587,8 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     'an older Mac with a reserved registered name',
     'unmanaged custom server',
     'shared agent',
-    'shared grant missing at receipt',
-    'shared grant missing at approval',
+    'shared agent missing at receipt',
+    'shared agent missing at approval',
   ] as const;
   it.each(browserToMacPairingVerificationModes)(
     'verifies eligibility separately on the Mac before pairing with %s',
@@ -652,7 +652,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
           { user_id: agentDevice.userId, agent_name: agentName, namespace: 'ab12cd34' },
         ],
       };
-      const sharedMissingAtReceipt = mode === 'shared grant missing at receipt';
+      const sharedMissingAtReceipt = mode === 'shared agent missing at receipt';
       let shareMissingOnMac = sharedMissingAtReceipt;
       const macProbeCount = shared ? 1 : hostedAgent || unmanaged ? 2 : 3;
       const verifyOnMac = vi.fn<NonNullable<DesktopBridge['provisioningRequest']>>(
@@ -847,7 +847,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       }
 
       expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
-      if (mode === 'shared grant missing at approval') {
+      if (mode === 'shared agent missing at approval') {
         shareMissingOnMac = true;
         await Promise.all([
           expect(

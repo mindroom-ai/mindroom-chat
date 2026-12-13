@@ -75,9 +75,8 @@ it.each([
     state: 'a desktop pairing share but no connections',
     response: {
       connections: [],
-      desktop_pairing_grants: ['@mindroom_lark:example.org'],
       desktop_pairing_shares: [
-        { user_id: '@mindroom_lark:example.org', agent_name: 'lark', namespace: '' },
+        { user_id: '@mindroom_lark:example.test', agent_name: 'lark', namespace: '' },
       ],
     },
   },

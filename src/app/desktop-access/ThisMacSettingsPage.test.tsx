@@ -526,7 +526,7 @@ describe('ThisMacSettingsPage', () => {
     }
   );
 
-  it.each(['unlinked installation', 'missing share provisioning', 'wrong requester'] as const)(
+  it.each(['unlinked installation', 'share removed', 'wrong requester'] as const)(
     'blocks Resume without issuing a grant: %s',
     async (problem) => {
       const paused = makeSnapshot({
@@ -538,10 +538,14 @@ describe('ThisMacSettingsPage', () => {
       });
       paused.status!.bridge.state = 'observe_only';
       const [target, other] = paused.status!.config.controllers;
-      const shared = problem === 'missing share provisioning';
+      const shared = problem === 'share removed';
       const wrongRequester = problem === 'wrong requester';
       const viewer = '@alice:mindroom.chat';
-      const grant = { connections: [], desktop_pairing_grants: ['@mindroom_code:mindroom.chat'] };
+      const sharedUserId = '@mindroom_code:mindroom.chat';
+      const shares = {
+        connections: [],
+        desktop_pairing_shares: [{ user_id: sharedUserId, agent_name: 'code', namespace: '' }],
+      };
       if (!wrongRequester) {
         if (shared) {
           const mockUserId = vi.spyOn(mocks.mx, 'getUserId').mockReturnValue(viewer);
@@ -549,16 +553,16 @@ describe('ThisMacSettingsPage', () => {
             mockUserId.mockRestore();
           });
           paused.status!.pairing.user_id = viewer;
-          target!.user_id = '@mindroom_code:mindroom.chat';
+          target!.user_id = sharedUserId;
           target!.allowed_requester_ids = [viewer];
         } else target!.user_id = '@mindroom_code_ab12cd34:example.org';
         provision.mockResolvedValueOnce(
-          Response.json(shared ? grant : { connections: [{ namespace: 'ab12cd34' }] })
+          Response.json(shared ? shares : { connections: [{ namespace: 'ab12cd34' }] })
         );
         await expect(requireOwnedAgent(mocks.mx, target!.user_id)).resolves.toMatchObject({
           owned: true,
         });
-        if (!shared) provision.mockResolvedValueOnce(Response.json({ connections: [] }));
+        provision.mockResolvedValueOnce(Response.json({ connections: [] }));
       } else {
         target!.allowed_requester_ids = ['@other:example.org'];
         // The same agent has a different pairing that does allow the signed-in requester.
@@ -575,13 +579,13 @@ describe('ThisMacSettingsPage', () => {
       );
 
       fireEvent.click(await screen.findByRole('button', { name: 'Resume Control for code' }));
-      const message = wrongRequester ? /signed-in account/ : shared ? /404/ : /does not belong/;
+      const message = wrongRequester ? /signed-in account/ : /does not belong/;
       await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(message));
       expect(provision).toHaveBeenCalledTimes(wrongRequester ? 0 : shared ? 2 : 4);
       expect(access.updateLimits).not.toHaveBeenCalled();
       expect(store.get(desktopAccessModalAtom)).toBeNull();
       if (shared) {
-        provision.mockResolvedValueOnce(Response.json(grant));
+        provision.mockResolvedValueOnce(Response.json(shares));
         fireEvent.click(screen.getByRole('button', { name: 'Resume Control for code' }));
         await waitFor(() =>
           expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith(

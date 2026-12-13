@@ -931,7 +931,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     expect(desktopAccess.finishSetup).not.toHaveBeenCalled();
   });
 
-  it('checks the shared agent disclosure and current grant before opening setup', async () => {
+  it('checks the shared agent disclosure and current share before opening setup', async () => {
     const userId = '@alice:mindroom.chat';
     const agentUserId = '@mindroom_general_ab12cd34:mindroom.chat';
     const homeserver = 'https://mindroom.chat';

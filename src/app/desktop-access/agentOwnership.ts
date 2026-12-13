@@ -36,7 +36,6 @@ const OWNERSHIP_TIMEOUT_MS = 8_000;
 const CHECK_AGENTS_BATCH_SIZE = 64;
 const UNOWNED =
   'This agent does not belong to your account or a linked Local MindRoom installation.';
-const PLAIN_AGENT_LOCALPART_RE = new RegExp(`^${AGENT_USERNAME_PREFIX}([a-z0-9_]{1,128})$`);
 
 type Policy =
   | {
@@ -134,46 +133,26 @@ const withDeadline = async <T>(work: (signal: AbortSignal) => Promise<T>, caller
   }
 };
 
-const readDesktopPairingShares = (
-  rawShares: unknown,
-  legacyGrants: unknown,
-  viewerUserId: string
-) => {
+const readDesktopPairingShares = (rawShares: unknown, viewerUserId: string) => {
   const shares = new Map<string, string | null>();
   const server = getMxIdServer(viewerUserId);
-  if (!server) return shares;
-  if (rawShares !== undefined) {
-    if (!Array.isArray(rawShares)) return shares;
-    for (const row of rawShares as unknown[]) {
-      if (typeof row === 'string') shares.set(row, null);
-      if (!isRecord(row)) continue;
-      const { user_id: id, agent_name: name, namespace } = row;
-      let exactName: string | null = null;
-      if (
-        isMindroomAgentName(name) &&
-        name === name.toLowerCase() &&
-        name !== 'router' &&
-        typeof namespace === 'string' &&
-        (namespace === '' || AGENT_NAMESPACE_RE.test(namespace))
-      ) {
-        const expectedId = `@${AGENT_USERNAME_PREFIX}${name}${namespace ? `_${namespace}` : ''}:${server}`;
-        // A reconstructed ID can block a legacy downgrade, but never grant eligibility.
-        if (id !== expectedId) shares.set(expectedId, null);
-        else if (isStrictMatrixUserId(id)) exactName = name;
-      }
-      if (typeof id !== 'string') continue;
-      const previous = shares.get(id);
-      // Keep invalid or conflicting IDs blocked, including in the legacy field below.
-      shares.set(id, previous === undefined || previous === exactName ? exactName : null);
-    }
-  }
-  if (!Array.isArray(legacyGrants)) return shares;
-  for (const id of legacyGrants as unknown[]) {
-    if (typeof id !== 'string' || shares.has(id) || !isStrictMatrixUserId(id)) continue;
-    if (!isLocalDesktopAgentCandidate(id, viewerUserId)) continue;
-    // The server checks namespace reservations. Bind the entire name without stripping a suffix.
-    const name = PLAIN_AGENT_LOCALPART_RE.exec(getMxIdLocalPart(id) ?? '')?.[1];
-    if (name !== undefined) shares.set(id, name);
+  if (!server || !Array.isArray(rawShares)) return shares;
+  for (const row of rawShares as unknown[]) {
+    if (!isRecord(row)) continue;
+    const { user_id: id, agent_name: name, namespace } = row;
+    if (
+      !isMindroomAgentName(name) ||
+      name !== name.toLowerCase() ||
+      name === 'router' ||
+      typeof namespace !== 'string' ||
+      (namespace !== '' && !AGENT_NAMESPACE_RE.test(namespace))
+    )
+      continue;
+    const expectedId = `@${AGENT_USERNAME_PREFIX}${name}${namespace ? `_${namespace}` : ''}:${server}`;
+    if (id !== expectedId || !isStrictMatrixUserId(id)) continue;
+    const previous = shares.get(id);
+    // A conflict stays blocked even if a later row repeats one of the names.
+    shares.set(id, previous === undefined || previous === name ? name : null);
   }
   return shares;
 };
@@ -237,11 +216,7 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     hostedOwnedAgents: hostedOwnedAgents ?? new Map(),
     // Shares require mandatory provisioning so they cannot fall back to unmanaged access.
     desktopPairingShares: context.localOnly
-      ? readDesktopPairingShares(
-          response.desktop_pairing_shares,
-          response.desktop_pairing_grants,
-          context.userId
-        )
+      ? readDesktopPairingShares(response.desktop_pairing_shares, context.userId)
       : new Map(),
     unverifiedCrossOriginBrowser,
   };
@@ -329,7 +304,7 @@ const resolveCandidateOwnership = async (
       const sharedName = policy.desktopPairingShares.get(userId);
       if (sharedName != null)
         owned.set(userId, { ...relayFlags, owned: true, source: 'shared', agentName: sharedName });
-      // A verified exemption overrides share eligibility, even for a projected plain grant.
+      // Verified exempt ownership takes precedence over share eligibility.
       if (policy.hasExemptConnection) exemptCandidates.push({ userId, localpart });
     }
   }
@@ -350,7 +325,7 @@ const resolveCandidateOwnership = async (
       );
     } catch (error) {
       signal.throwIfAborted();
-      // No exemptions are proved by a missing endpoint. Keep the grants we already verified.
+      // No exemptions are proved by a missing endpoint. Keep the eligibility we already verified.
       if (error instanceof LocalMindroomApiError && error.status === 404) return owned;
       throw error;
     }

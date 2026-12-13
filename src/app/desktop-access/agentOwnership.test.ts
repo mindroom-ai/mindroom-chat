@@ -100,6 +100,11 @@ const larkShare = {
 const wrenShare = { user_id: '@mindroom_wren:mindroom.chat', agent_name: 'wren', namespace: '' };
 
 describe('desktop agent ownership', () => {
+  it('does not grant desktop pairing from the obsolete grants field', async () => {
+    listing = () => Response.json({ connections: [], desktop_pairing_grants: [wrenShare.user_id] });
+    await expect(requireOwnedAgent(hosted, wrenShare.user_id)).rejects.toThrow(/does not belong/);
+  });
+
   it('discovers the exact namespaced and plain shares only for the authenticated viewer', async () => {
     const namespaced = larkShare.user_id;
     const plain = wrenShare.user_id;
@@ -110,7 +115,6 @@ describe('desktop agent ownership', () => {
         ? Response.json({
             connections: [],
             desktop_pairing_shares: [larkShare, wrenShare],
-            desktop_pairing_grants: [plain, plain],
           })
         : connections();
     });
@@ -125,86 +129,46 @@ describe('desktop agent ownership', () => {
     expect(isValidAgentNameForUserId('lark_ab12cd34', namespaced, binding)).toBe(false);
     expect(result.current.owned?.get(plain)).toMatchObject({ source: 'shared', agentName: 'wren' });
 
-    request.mockImplementationOnce(async () =>
-      Response.json({ connections: [], desktop_pairing_shares: [wrenShare] })
-    );
-    await expect(requireOwnedAgent(hosted, plain, force)).resolves.toMatchObject({
-      source: 'shared',
-      agentName: 'wren',
-    });
-
     mintToken.mockResolvedValueOnce({ ...openIdToken, access_token: 'other-openid' });
     await expect(requireOwnedAgent(client('mindroom.chat', 'bob'), namespaced)).rejects.toThrow(
       /does not belong/
     );
   });
 
-  it.each([
-    wrenShare.user_id,
-    { ...wrenShare, agent_name: 'other' },
-    { ...wrenShare, agent_name: 'Wren' },
-    { ...wrenShare, namespace: 'AB12CD34' },
-    { user_id: wrenShare.user_id, agent_name: 'wren' },
-  ])('does not downgrade or recover a malformed share for the same ID: %j', async (bad) => {
+  it('ignores malformed shares without suppressing valid shares', async () => {
+    const invalidNamespace = '@mindroom_wren_AB12CD34:mindroom.chat';
+    const inconsistentId = '@mindroom_owl:mindroom.chat';
     listing = () =>
       Response.json({
         connections: [],
-        desktop_pairing_shares: [bad, wrenShare, larkShare],
-        desktop_pairing_grants: [wrenShare.user_id],
+        desktop_pairing_shares: [
+          larkShare,
+          wrenShare.user_id,
+          { ...wrenShare, user_id: '@mindroom_wren:other.example' },
+          { ...wrenShare, user_id: inconsistentId },
+          { ...wrenShare, user_id: invalidNamespace, namespace: 'AB12CD34' },
+          { user_id: wrenShare.user_id, agent_name: 'wren' },
+        ],
       });
-    await expect(requireOwnedAgent(hosted, wrenShare.user_id)).rejects.toThrow(/does not belong/);
-    await expect(requireOwnedAgent(hosted, larkShare.user_id)).resolves.toMatchObject({
-      source: 'shared',
-    });
-  });
-
-  it.each([
-    { agent_name: 'wren', namespace: '' },
-    { ...wrenShare, user_id: 42 },
-    { ...wrenShare, user_id: '' },
-  ])('rejects legacy fallback on a fresh check for a share with an invalid ID: %j', async (bad) => {
-    let share: unknown = wrenShare;
-    const other = '@mindroom_owl:mindroom.chat';
-    listing = () =>
-      Response.json({
-        connections: [],
-        desktop_pairing_shares: [share],
-        desktop_pairing_grants: [wrenShare.user_id, other],
-      });
-    await expect(requireOwnedAgent(hosted, wrenShare.user_id)).resolves.toMatchObject({
-      source: 'shared',
-    });
-    share = bad;
-    await expect(requireOwnedAgent(hosted, wrenShare.user_id, force)).rejects.toThrow(
-      /does not belong/
+    const candidates = [larkShare.user_id, wrenShare.user_id, inconsistentId, invalidNamespace].map(
+      (userId) => ({ userId })
     );
-    await expect(requireOwnedAgent(hosted, other, force)).resolves.toMatchObject({
-      source: 'shared',
-      agentName: 'owl',
-    });
+    const { result } = renderHook(() => useAgentOwnership(hosted, candidates));
+    await waitFor(() => expect(result.current.kind).toBe('ready'));
+    expect([...result.current.owned!.keys()]).toEqual([larkShare.user_id]);
   });
 
-  it('rejects conflicting exact names for an ID even with a legacy grant', async () => {
+  it('rejects conflicting exact names for the same shared ID', async () => {
     listing = () =>
       Response.json({
         connections: [],
         desktop_pairing_shares: [
           larkShare,
           { ...larkShare, agent_name: 'lark_ab12cd34', namespace: '' },
+          larkShare,
         ],
-        desktop_pairing_grants: [larkShare.user_id],
       });
     await expect(requireOwnedAgent(hosted, larkShare.user_id)).rejects.toThrow(/does not belong/);
-  });
-
-  it('does not fall back to legacy grants if the structured field is not an array', async () => {
-    listing = () =>
-      Response.json({
-        connections: [],
-        desktop_pairing_shares: wrenShare,
-        desktop_pairing_grants: [wrenShare.user_id],
-      });
-    await expect(requireOwnedAgent(hosted, wrenShare.user_id)).rejects.toThrow(/does not belong/);
   });
 
   it('prefers active namespace and verified exempt ownership to a share', async () => {
@@ -212,7 +176,6 @@ describe('desktop agent ownership', () => {
       Response.json({
         connections: [ownInstall, { namespace: '' }],
         desktop_pairing_shares: [larkShare, wrenShare],
-        desktop_pairing_grants: [wrenShare.user_id],
       });
     check = () => Response.json({ owned_usernames: ['mindroom_wren'] });
     await expect(requireOwnedAgent(hosted, larkShare.user_id)).resolves.toMatchObject({
@@ -229,58 +192,26 @@ describe('desktop agent ownership', () => {
     });
   });
 
-  it('discovers only exact, valid desktop pairing grants without a linked installation', async () => {
-    const granted = '@mindroom_lark_studio:mindroom.chat';
-    const invalid = [
-      '@mindroom_Lark:mindroom.chat',
-      '@Mindroom_lark:mindroom.chat',
-      '@mindroom_lark*:mindroom.chat',
-      '@mindroom_lark:other.example',
-      '@mindroom_router:mindroom.chat',
-      `@mindroom_${'a'.repeat(129)}:mindroom.chat`,
-      'mindroom_lark:mindroom.chat',
-    ];
-    const sibling = '@mindroom_lark_studio_ab12cd34:mindroom.chat';
-    listing = () =>
-      Response.json({ connections: [], desktop_pairing_grants: [granted, ...invalid, 3] });
-    const candidates = [granted, sibling, ...invalid].map((userId) => ({ userId }));
-    const { result } = renderHook(() => useAgentOwnership(hosted, candidates));
-    await waitFor(() => expect(result.current.kind).toBe('ready'));
-    expect([...result.current.owned!.keys()]).toEqual([granted]);
-    const eligibility = await requireOwnedAgent(hosted, granted);
-    expect(eligibility).toMatchObject({ source: 'shared', agentName: 'lark_studio' });
-    const binding = ownedAgentNameBinding(eligibility);
-    expect(isValidAgentNameForUserId('lark_studio', granted, binding)).toBe(true);
-    expect(isValidAgentNameForUserId('Lark_studio', granted, binding)).toBe(false);
-    expect(isValidAgentNameForUserId('lark', granted, binding)).toBe(false);
-    expect(request).toHaveBeenCalledOnce();
-  });
-
-  it('refreshes a revoked desktop pairing grant and does not accept a malformed replacement', async () => {
-    const granted = '@mindroom_lark:mindroom.chat';
-    listing = () => Response.json({ connections: [], desktop_pairing_grants: [granted] });
-    const { result } = renderHook(() => useAgentOwnership(hosted, [{ userId: granted }]));
-    await waitFor(() => expect(result.current.owned?.has(granted)).toBe(true));
-    listing = () => Response.json({ connections: [], desktop_pairing_grants: granted });
-    await expect(requireOwnedAgent(hosted, granted, force)).rejects.toThrow(/does not belong/);
-    expect(result.current.owned?.has(granted)).toBe(true);
+  it('rejects a malformed share listing on a fresh check and clears removed shares on refresh', async () => {
+    const userId = larkShare.user_id;
+    listing = () => Response.json({ connections: [], desktop_pairing_shares: [larkShare] });
+    const { result } = renderHook(() => useAgentOwnership(hosted, [{ userId }]));
+    await waitFor(() => expect(result.current.owned?.has(userId)).toBe(true));
+    listing = () => Response.json({ connections: [], desktop_pairing_shares: larkShare });
+    await expect(requireOwnedAgent(hosted, userId, force)).rejects.toThrow(/does not belong/);
     listing = () => connections();
-    await expect(requireOwnedAgent(client('mindroom.chat', 'bob'), granted)).rejects.toThrow(
-      /does not belong/
-    );
     act(() => notifyLocalMindroomConnectionsChanged(hosted.getUserId()!));
-    await waitFor(() => expect(result.current.owned?.has(granted)).toBe(false));
+    await waitFor(() => expect(result.current.owned?.has(userId)).toBe(false));
   });
 
   it.each([undefined, 'https://example.org/provisioning'])(
-    'ignores desktop pairing grants for a custom server with override %s',
+    'ignores desktop pairing shares for a custom server with override %s',
     async (mindRoomProvisioningUrl) => {
       vi.mocked(getClientConfig).mockReturnValue({ sidebar: { mindRoomProvisioningUrl } });
       listing = () =>
         Response.json({
           connections: [],
           desktop_pairing_shares: [{ user_id: safe, agent_name: 'code', namespace: '' }],
-          desktop_pairing_grants: [safe],
         });
       await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toThrow(/does not belong/);
     }
