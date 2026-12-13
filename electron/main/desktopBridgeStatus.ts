@@ -203,6 +203,9 @@ const normalizeDevice = (raw: Record<string, unknown>): DesktopAccessDeviceStatu
         typeof perms?.gui_permissions_ready === 'boolean'
           ? perms.gui_permissions_ready
           : accessibility === 'granted' && screenRecording === 'granted',
+      ...(perms?.direct_capture_check_supported === true
+        ? { direct_capture_check_supported: true }
+        : {}),
     },
     extensionPeer: parseExtensionPeer(raw.extension_peer),
   };

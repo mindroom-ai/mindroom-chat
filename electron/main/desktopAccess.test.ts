@@ -266,6 +266,7 @@ const createFakeBridgeClient = (
       if (
         action !== 'status' &&
         action !== 'request_permission' &&
+        action !== 'check_direct_capture' &&
         !(action === 'stop' && parameters.all === true) &&
         account_key !== accountKey
       ) {
@@ -273,6 +274,7 @@ const createFakeBridgeClient = (
       }
       parameters = scoped;
       calls.push({ action, parameters: structuredClone(parameters) });
+      if (action === 'check_direct_capture') return {};
       if (action === 'login') return { account_key, status: deviceStatus() };
       if (action === 'status') {
         return { status: deviceStatus() };
@@ -3908,6 +3910,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     screenRecording?: 'granted' | 'missing';
     diskScreenStatus?: string;
     fullConsent?: boolean;
+    directCaptureCheckSupported?: true;
   }) => {
     let now = 1_000_000;
     let axTrusted = opts?.axTrusted ?? false;
@@ -3942,6 +3945,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
           accessibility: axTrusted ? 'granted' : 'missing',
           screen_recording: opts?.screenRecording ?? 'missing',
           gui_permissions_ready: axTrusted && opts?.screenRecording === 'granted',
+          ...(opts?.directCaptureCheckSupported ? { direct_capture_check_supported: true } : {}),
         },
       })
     );
@@ -4051,13 +4055,61 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     expect(hRelaunch.permCalls()).toEqual([]);
     expect(hRelaunch.openExternal).not.toHaveBeenCalled();
 
-    const h3 = makeAutoPermHarness({ axTrusted: true, screenRecording: 'granted' });
+    const h3 = makeAutoPermHarness({
+      axTrusted: true,
+      screenRecording: 'granted',
+      directCaptureCheckSupported: true,
+    });
     h3.access.noteGesture();
     expect(
       (await h3.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' }, testAccountKey)).ok
     ).toBe(true);
     expect(h3.permCalls()).toEqual([]);
+    expect(h3.fake.calls.some(({ action }) => action === 'check_direct_capture')).toBe(false);
     expect(h3.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('runs the local direct capture check only after a gesture and with current GUI policy and permissions', async () => {
+    const h = makeAutoPermHarness({ axTrusted: true, screenRecording: 'granted' });
+    const checkCalls = () => h.fake.calls.filter(({ action }) => action === 'check_direct_capture');
+    h.access.noteGesture();
+    expect(await h.access.checkDirectCapture()).toMatchObject({ ok: false });
+    expect(h.fake.client.start).not.toHaveBeenCalled();
+
+    h.access.noteGesture();
+    expect(
+      (await h.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' }, testAccountKey)).ok
+    ).toBe(true);
+    h.access.noteGesture();
+    expect(await h.access.checkDirectCapture()).toMatchObject({ ok: false }); // Older helper.
+    const { permissions, config } = h.fake.currentStatus();
+    h.fake.pushStatus({ permissions: { ...permissions, direct_capture_check_supported: true } });
+    expect(await h.access.getStatus()).toMatchObject({
+      ok: true,
+      value: { permissions: { direct_capture_check_supported: true } },
+    });
+    expect(await h.access.checkDirectCapture()).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    for (const policy of [
+      { ...config, allowed_app_ids: [] },
+      { ...config, controllers: [] },
+      { ...config, enabled: false },
+    ]) {
+      h.fake.pushStatus({ config: policy });
+      h.access.noteGesture();
+      expect(await h.access.checkDirectCapture()).toMatchObject({ ok: false });
+    }
+    h.fake.pushStatus({ config });
+    h.setAx(false);
+    h.access.noteGesture();
+    expect(await h.access.checkDirectCapture()).toMatchObject({ ok: false });
+    expect(checkCalls()).toEqual([]);
+
+    h.setAx(true);
+    h.access.noteGesture();
+    expect(await h.access.checkDirectCapture()).toEqual({ ok: true, value: undefined });
+    expect(checkCalls()).toEqual([{ action: 'check_direct_capture', parameters: {} }]);
+    expect(await h.access.checkDirectCapture()).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(h.openExternal).not.toHaveBeenCalled();
   });
 
   it('handles updateLimits, helper-pushed auto-advance, TTL expiry, cancellations, errors, and platform/testHelper guards', async () => {

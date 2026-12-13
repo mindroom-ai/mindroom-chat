@@ -1287,7 +1287,7 @@
       },
       "consent": {
         "sharedDisclosure": "이 공유 에이전트는 외부 운영자가 운영합니다. 운영자를 신뢰할 수 있는 경우에만 접근을 허용하세요.",
-        "fullDisclosure": "{{agent}}은(는) 재시작 후에도 묻지 않고 화면을 보고, 모든 앱을 제어하며, macOS 사용자로 셸 명령을 실행할 수 있습니다. 메뉴 막대에서 언제든지 중지할 수 있습니다.",
+        "fullDisclosure": "{{agent}}은(는) 재시작 후에도 화면을 보고, 모든 앱을 제어하며, macOS 사용자로 셸 명령을 실행할 수 있습니다. MindRoom은 매번 묻지 않습니다. macOS는 여전히 화면 접근 권한을 요청할 수 있습니다. 메뉴 막대에서 언제든지 접근을 중지할 수 있습니다.",
         "reconnectDescription": "이 연결은 이전 버전의 MindRoom에서 설정했습니다. 지속적인 전체 접근을 다시 활성화하려면 {{agent}}에 한 번 다시 연결하세요.",
         "reconnectHeading": "전체 접근을 활성화하려면 다시 연결해야 합니다",
         "upgradeHeading": "전체 접근으로 전환"
@@ -1340,9 +1340,15 @@
         "allowAccessibility": "손쉬운 사용 허용",
         "allowScreenRecording": "화면 기록 허용",
         "allowed": "허용됨",
+        "directCapture": "직접 화면 접근",
+        "directCaptureCheck": "지금 확인",
+        "directCaptureChecked": "윈도우 목록을 확인했습니다. macOS는 첫 스크린샷을 찍을 때 또는 나중에 여전히 허용 여부를 물을 수 있습니다.",
+        "directCaptureFailed": "윈도우 목록을 확인할 수 없었습니다. 준비되면 다시 시도하세요.",
+        "directCaptureHint": "이 Mac의 윈도우 목록만 확인합니다. 아무것도 저장하거나 공유하지 않습니다. macOS는 지금, 첫 스크린샷을 찍을 때 또는 나중에 허용 여부를 물을 수 있습니다.",
+        "directCaptureUnavailable": "이 도우미는 확인을 실행할 수 없습니다. macOS는 첫 스크린샷을 찍을 때 또는 나중에 여전히 허용 여부를 물을 수 있습니다.",
         "relaunchToActivate": "다시 실행하여 화면 제어 활성화",
         "screenRecording": "화면 기록",
-        "screenRecordingGrantedHint": "화면 보기가 허용되었습니다.",
+        "screenRecordingGrantedHint": "macOS에서 켜져 있습니다.",
         "screenRecordingMissingHint": "페어링된 에이전트가 화면을 볼 수 있도록 허용합니다.",
         "screenRecordingRelaunchHint": "macOS가 화면 기록을 활성화하도록 MindRoom Chat을 한 번 다시 실행하세요."
       },

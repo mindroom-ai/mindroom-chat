@@ -1287,7 +1287,7 @@
       },
       "consent": {
         "sharedDisclosure": "Agen bersama ini dijalankan oleh operator eksternal. Izinkan akses hanya jika Anda memercayai operator tersebut.",
-        "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda tanpa bertanya, termasuk setelah restart. Hentikan kapan saja dari bilah menu.",
+        "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda, termasuk setelah mulai ulang. MindRoom tidak akan meminta izin setiap kali. macOS masih dapat meminta akses layar. Hentikan akses kapan saja dari bilah menu.",
         "reconnectDescription": "Koneksi ini disiapkan dengan MindRoom versi lama. Sambungkan ulang {{agent}} sekali untuk mengaktifkan kembali Akses Penuh yang persisten.",
         "reconnectHeading": "Sambungkan ulang untuk mengaktifkan Akses Penuh",
         "upgradeHeading": "Beralih ke Akses Penuh"
@@ -1340,9 +1340,15 @@
         "allowAccessibility": "Izinkan Aksesibilitas",
         "allowScreenRecording": "Izinkan Perekaman Layar",
         "allowed": "Diizinkan",
+        "directCapture": "Akses layar langsung",
+        "directCaptureCheck": "Periksa sekarang",
+        "directCaptureChecked": "Daftar jendela telah diperiksa. macOS masih dapat meminta izin saat tangkapan layar pertama atau nanti.",
+        "directCaptureFailed": "Daftar jendela tidak dapat diperiksa. Coba lagi saat Anda siap.",
+        "directCaptureHint": "Hanya memeriksa daftar jendela di Mac ini. Tidak ada yang disimpan atau dibagikan. macOS mungkin meminta izin sekarang, saat tangkapan layar pertama, atau nanti.",
+        "directCaptureUnavailable": "Aplikasi pembantu ini tidak dapat menjalankan pemeriksaan. macOS masih dapat meminta izin saat tangkapan layar pertama atau nanti.",
         "relaunchToActivate": "Buka ulang untuk mengaktifkan kontrol layar",
         "screenRecording": "Perekaman Layar",
-        "screenRecordingGrantedHint": "Tampilan layar diizinkan.",
+        "screenRecordingGrantedHint": "Diaktifkan di macOS.",
         "screenRecordingMissingHint": "Mengizinkan agen terpasang melihat layar Anda.",
         "screenRecordingRelaunchHint": "Buka ulang MindRoom Chat sekali agar macOS mengaktifkan Perekaman Layar."
       },

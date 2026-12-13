@@ -1309,7 +1309,7 @@
       },
       "consent": {
         "sharedDisclosure": "An external operator runs this shared agent. Allow access only if you trust the operator.",
-        "fullDisclosure": "{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.",
+        "fullDisclosure": "{{agent}} can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.",
         "reconnectDescription": "This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.",
         "reconnectHeading": "Reconnect required for Full Access",
         "upgradeHeading": "Switching to Full Access"
@@ -1362,9 +1362,15 @@
         "allowAccessibility": "Allow Accessibility",
         "allowScreenRecording": "Allow Screen Recording",
         "allowed": "Allowed",
+        "directCapture": "Direct screen access",
+        "directCaptureCheck": "Check now",
+        "directCaptureChecked": "Window list checked. macOS may still ask on the first screenshot or later.",
+        "directCaptureFailed": "Couldn’t check the window list. Try again when you’re ready.",
+        "directCaptureHint": "Only checks the window list on this Mac. Nothing is saved or shared. macOS may ask now, on the first screenshot, or later.",
+        "directCaptureUnavailable": "This helper can’t run the check. macOS may still ask on the first screenshot or later.",
         "relaunchToActivate": "Relaunch to activate screen control",
         "screenRecording": "Screen Recording",
-        "screenRecordingGrantedHint": "Screen viewing allowed.",
+        "screenRecordingGrantedHint": "Enabled in macOS.",
         "screenRecordingMissingHint": "Allows paired agents to see your screen.",
         "screenRecordingRelaunchHint": "Relaunch MindRoom Chat once so macOS activates Screen Recording."
       },

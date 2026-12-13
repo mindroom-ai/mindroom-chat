@@ -199,6 +199,7 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
         })
       )
     ),
+    checkDirectCapture: vi.fn(async () => ({ ok: true as const, value: undefined })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),
@@ -726,6 +727,62 @@ describe('ThisMacSettingsPage', () => {
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
     expect(access.status).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers only an informed, manual direct screen check after relaunch and lets the user retry', async () => {
+    const initial = makeSnapshot();
+    const ready: DesktopAccessSnapshot = {
+      ...initial,
+      permissions: {
+        accessibility: 'granted',
+        screen_recording: 'granted',
+        gui_permissions_ready: true,
+      },
+    };
+    const access = installDesktopAccess({ ...initial, relaunchRequired: true });
+    vi.mocked(access.checkDirectCapture).mockResolvedValueOnce({
+      ok: false,
+      code: 'DIRECT_CAPTURE_CHECK_FAILED',
+      message: 'Untrusted diagnostic detail',
+    });
+    const page = (
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+    const beforeRelaunch = render(page);
+    expect(await screen.findByRole('button', { name: /Relaunch to activate/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    beforeRelaunch.unmount();
+
+    vi.mocked(access.status).mockResolvedValue({ ok: true, value: ready });
+    render(page);
+    expect(await screen.findByText(/This helper can’t run the check/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    act(() => {
+      pushStatus({
+        ...ready,
+        permissions: { ...ready.permissions, direct_capture_check_supported: true },
+      });
+    });
+    const check = await screen.findByRole('button', {
+      name: 'Check now',
+      description: /window list.*nothing is saved or shared.*macOS may ask/i,
+    });
+    expect(access.checkDirectCapture).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/try again/i);
+    expect(screen.queryByText('Untrusted diagnostic detail')).toBeNull();
+    expect(access.checkDirectCapture).toHaveBeenCalledExactlyOnceWith();
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toMatch(/macOS may still ask/i)
+    );
+    expect(access.checkDirectCapture).toHaveBeenCalledTimes(2);
+    expect(access.requestPermission).not.toHaveBeenCalled();
+    expect(access.relaunch).not.toHaveBeenCalled();
   });
 
   it('checks for revoked Accessibility on reopen with both permissions previously allowed', async () => {

@@ -11,7 +11,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { Modal500 } from '../ui/Modal500';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import { useDesktopAccessSnapshot, type DesktopAccessLimits } from './desktopAccessController';
-import { useDesktopT } from './desktopAccessHelpers';
+import { fullAccessDisclosure, useDesktopT } from './desktopAccessHelpers';
 import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
 import {
   approveIncomingPairInvite,
@@ -228,13 +228,7 @@ export function IncomingPairInviteModalDialog({
                 )}
               </Text>
               <div className={css.DisclosureBox}>
-                <Text size="T300">
-                  {dt(
-                    'featureUi.desktopAccess.consent.fullDisclosure',
-                    '{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.',
-                    { agent: agentName }
-                  )}
-                </Text>
+                <Text size="T300">{fullAccessDisclosure(dt, agentName)}</Text>
               </div>
               {error && (
                 <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>

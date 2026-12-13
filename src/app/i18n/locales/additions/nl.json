@@ -1309,7 +1309,7 @@
       },
       "consent": {
         "sharedDisclosure": "Deze gedeelde agent wordt beheerd door een externe beheerder. Sta toegang alleen toe als je de beheerder vertrouwt.",
-        "fullDisclosure": "{{agent}} kan je scherm zien, elke app bedienen en zonder te vragen shell-opdrachten uitvoeren als jouw macOS-gebruiker, ook na herstart. Je kunt dit op elk moment stoppen via de menubalk.",
+        "fullDisclosure": "{{agent}} kan je scherm zien, elke app bedienen en shell-opdrachten uitvoeren als jouw macOS-gebruiker, ook na een herstart. MindRoom vraagt niet elke keer om toestemming. macOS kan nog steeds om schermtoegang vragen. Je kunt de toegang op elk moment stoppen via de menubalk.",
         "reconnectDescription": "Deze verbinding is ingesteld met een oudere versie van MindRoom. Verbind {{agent}} één keer opnieuw om blijvende volledige toegang weer in te schakelen.",
         "reconnectHeading": "Opnieuw verbinden is nodig voor volledige toegang",
         "upgradeHeading": "Overschakelen naar volledige toegang"
@@ -1362,9 +1362,15 @@
         "allowAccessibility": "Toegankelijkheid toestaan",
         "allowScreenRecording": "Schermopname toestaan",
         "allowed": "Toegestaan",
+        "directCapture": "Directe schermtoegang",
+        "directCaptureCheck": "Nu controleren",
+        "directCaptureChecked": "Vensterlijst gecontroleerd. macOS kan bij de eerste schermafbeelding of later nog om toestemming vragen.",
+        "directCaptureFailed": "Kon de vensterlijst niet controleren. Probeer het opnieuw wanneer je wilt.",
+        "directCaptureHint": "Controleert alleen de vensterlijst op deze Mac. Niets wordt opgeslagen of gedeeld. macOS kan nu, bij de eerste schermafbeelding of later om toestemming vragen.",
+        "directCaptureUnavailable": "Dit hulpprogramma kan de controle niet uitvoeren. macOS kan bij de eerste schermafbeelding of later nog om toestemming vragen.",
         "relaunchToActivate": "Herstart om schermbediening te activeren",
         "screenRecording": "Schermopname",
-        "screenRecordingGrantedHint": "Schermweergave toegestaan.",
+        "screenRecordingGrantedHint": "Ingeschakeld in macOS.",
         "screenRecordingMissingHint": "Staat gekoppelde agents toe om je scherm te zien.",
         "screenRecordingRelaunchHint": "Herstart MindRoom Chat één keer zodat macOS Schermopname activeert."
       },

@@ -5,6 +5,7 @@ import { fullAccessControlState, type ScopedDesktopAccess } from '../lib/desktop
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
   findPairedController,
+  fullAccessDisclosure,
   isControllerFullAccess,
   useDesktopT,
   type DesktopT,
@@ -273,13 +274,7 @@ const FullAccessDisclosure = ({
             )}
           </Text>
         )}
-        <Text size="T300">
-          {dt(
-            'featureUi.desktopAccess.consent.fullDisclosure',
-            '{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.',
-            { agent }
-          )}
-        </Text>
+        <Text size="T300">{fullAccessDisclosure(dt, agent)}</Text>
       </Box>
     </div>
   );

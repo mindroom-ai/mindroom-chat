@@ -271,6 +271,7 @@ const makeDesktopAccessMock = (
     removeController: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     revokeAccount: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     revokeAll: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
+    checkDirectCapture: vi.fn(async () => ({ ok: true as const, value: undefined })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: installedApps })),
@@ -411,7 +412,7 @@ describe('DesktopAccessModal', () => {
     expect(screen.queryByText(SHARED_DISCLOSURE)).toBeNull();
     expect(
       screen.getByText(
-        'Code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
+        'Code can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.'
       )
     ).toBeTruthy();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
@@ -1091,7 +1092,7 @@ describe('DesktopAccessModal', () => {
     ).toBeNull();
     expect(
       await screen.findByText(
-        'code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
+        'code can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.'
       )
     ).toBeTruthy();
 
@@ -1619,7 +1620,7 @@ describe('DesktopAccessModal', () => {
     expect(screen.queryByText(/router/i)).toBeNull();
     expect(
       screen.getByText(
-        'Helper can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
+        'Helper can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.'
       )
     ).toBeTruthy();
 
@@ -1642,6 +1643,8 @@ describe('DesktopAccessModal', () => {
     // Post-pair view with gui_permissions_ready renders a single Full Access active banner (no duplicate pill).
     expect(await screen.findByText('Helper on this Mac')).toBeTruthy();
     expect(screen.getAllByText('Full Access active')).toHaveLength(1);
+    expect(screen.getByText(/This helper can’t run the check/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
   });
 
   it('resolves clean displayName from room members when opened with preselected agentUserId and roomId', async () => {
@@ -2364,7 +2367,7 @@ describe('IncomingPairInviteModal', () => {
     expectIdentity();
     expect(
       screen.getByText(
-        'code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
+        'code can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.'
       )
     ).toBeTruthy();
 
@@ -2374,8 +2377,8 @@ describe('IncomingPairInviteModal', () => {
     });
   });
 
-  it('approves Full Access and renders post-pair permissions row', async () => {
-    makeDesktopAccessMock(makeSnapshot());
+  it('approves Full Access and offers the direct screen check only after GUI setup', async () => {
+    const access = makeDesktopAccessMock(makeSnapshot());
     mocks.mx = makeRoomClient([]);
     mocks.approveIncomingPairInvite.mockResolvedValueOnce(
       makeSnapshot({ accessibility: 'missing', screenRecording: 'missing' })
@@ -2385,7 +2388,9 @@ describe('IncomingPairInviteModal', () => {
     store.set(incomingPairInviteAtom, sampleIncoming);
     renderWithStore(<IncomingPairInviteModal />, store);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Allow Full Access' }));
+    const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    fireEvent.click(allow);
     await waitFor(() => {
       expect(mocks.approveIncomingPairInvite).toHaveBeenCalledWith(
         mocks.mx,
@@ -2399,6 +2404,28 @@ describe('IncomingPairInviteModal', () => {
       await screen.findByText('Shell ready - Waiting for macOS screen & input permissions')
     ).toBeTruthy();
     expectIdentity();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    const { user_id, device_id, ed25519 } = sampleIncoming.invite.controller;
+    const paired = makeSnapshot({
+      accessibility: 'granted',
+      screenRecording: 'granted',
+      controllers: [
+        {
+          controller_key: 'ctrl:code',
+          user_id,
+          device_id,
+          ed25519,
+          allowed_requester_ids: ['@alice:example.org'],
+          allowed_agent_names: ['code'],
+        },
+      ],
+    });
+    pushSnapshot({
+      ...paired,
+      permissions: { ...paired.permissions, direct_capture_check_supported: true },
+    });
+    expect(await screen.findByRole('button', { name: 'Check now' })).toBeTruthy();
+    expect(access.checkDirectCapture).not.toHaveBeenCalled();
   });
 
   it('discloses the identity when approval fails', async () => {

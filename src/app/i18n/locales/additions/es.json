@@ -1331,7 +1331,7 @@
       },
       "consent": {
         "sharedDisclosure": "Un operador externo gestiona este agente compartido. Permite el acceso solo si confías en el operador.",
-        "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS sin preguntar, incluso tras reiniciar. Puedes detenerlo en cualquier momento desde la barra de menús.",
+        "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS, incluso tras reiniciar. MindRoom no te preguntará cada vez. macOS aún puede pedir acceso a la pantalla. Puedes detener el acceso en cualquier momento desde la barra de menús.",
         "reconnectDescription": "Esta conexión se configuró con una versión anterior de MindRoom. Vuelve a conectar con {{agent}} una vez para reactivar el acceso completo persistente.",
         "reconnectHeading": "Es necesario reconectar para activar el acceso completo",
         "upgradeHeading": "Cambiando a acceso completo"
@@ -1384,9 +1384,15 @@
         "allowAccessibility": "Permitir Accesibilidad",
         "allowScreenRecording": "Permitir Grabación de pantalla",
         "allowed": "Permitido",
+        "directCapture": "Acceso directo a la pantalla",
+        "directCaptureCheck": "Comprobar ahora",
+        "directCaptureChecked": "Lista de ventanas comprobada. macOS aún puede preguntar en la primera captura de pantalla o más adelante.",
+        "directCaptureFailed": "No se pudo comprobar la lista de ventanas. Vuelve a intentarlo cuando quieras.",
+        "directCaptureHint": "Solo comprueba la lista de ventanas en este Mac. No se guarda ni se comparte nada. macOS puede preguntar ahora, en la primera captura de pantalla o más adelante.",
+        "directCaptureUnavailable": "El asistente local no puede hacer la comprobación. macOS aún puede preguntar en la primera captura de pantalla o más adelante.",
         "relaunchToActivate": "Reiniciar para activar el control de pantalla",
         "screenRecording": "Grabación de pantalla",
-        "screenRecordingGrantedHint": "Visualización de pantalla permitida.",
+        "screenRecordingGrantedHint": "Activado en macOS.",
         "screenRecordingMissingHint": "Permite a los agentes emparejados ver tu pantalla.",
         "screenRecordingRelaunchHint": "Reinicia MindRoom Chat una vez para que macOS active la Grabación de pantalla."
       },
