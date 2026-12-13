@@ -497,6 +497,32 @@ test.describe.serial('Space Threads overview', () => {
       });
       await expect(phone.page.locator('[data-space-composer-picker="true"]')).toBeVisible();
       await saveShot(phone.page, 'after-space-threads-phone.png');
+
+      await phone.page.setViewportSize({ width: 390, height: 450 });
+      const list = threadsPage.locator('[data-space-threads-list]');
+      const bar = threadsPage.locator('[data-room-thread-overview]');
+      const search = bar.locator('[data-search-input]');
+      const padding = () =>
+        list.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingTop));
+      await phone.page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expect(list).not.toHaveAttribute('data-cards-pending');
+      // Record transient jumps too: a later commit can put the list back where it started.
+      const offsets = await list.evaluateHandle((el) => {
+        el.scrollTop = 150;
+        const seen = new Set([el.scrollTop]);
+        el.addEventListener('scroll', () => seen.add(el.scrollTop));
+        return seen;
+      });
+      const before = await padding();
+      await bar.locator('[data-search-toggle]').tap();
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue('');
+      await expect.poll(padding).toBeGreaterThan(before);
+      await search.press('Escape');
+      await expect(search).toHaveCount(0);
+      await expect.poll(padding).toBe(before);
+      expect(await list.evaluate((el) => el.scrollTop)).toBe(150);
+      expect(await offsets.evaluate((seen) => [...seen])).toEqual([150]);
     } finally {
       await phone.context.close();
     }
