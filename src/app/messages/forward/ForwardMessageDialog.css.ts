@@ -2,8 +2,16 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { SheetRow } from '../../ui/DialogChrome.css';
 
-export const Fields = style({ display: 'grid', gap: config.space.S200 });
-export const Group = style({ display: 'grid', gap: config.space.S100 });
+export const Fields = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: config.space.S200,
+});
+export const Group = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: config.space.S100,
+});
 globalStyle(`${Group} h3`, { color: color.Surface.OnContainer });
 export const Preview = style({
   overflow: 'hidden',
