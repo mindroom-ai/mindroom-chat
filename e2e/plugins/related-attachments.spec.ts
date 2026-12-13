@@ -202,6 +202,7 @@ test('related media stays on its text in the room and thread while the plugin is
 
     const reaction = await sendReaction(HOMESERVER, user.accessToken, roomId, west, '👍');
     await expect(copy('west.png')).toHaveCount(0);
+    await expect(copy('east.png')).toBeVisible();
     await expect(row(west)).toHaveCount(0);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(row(west)).toBeVisible();
@@ -216,6 +217,7 @@ test('related media stays on its text in the room and thread while the plugin is
       'io.mindroom.fork': { thread_id: west, event_id: west },
     });
     await expect(copy('west.png')).toHaveCount(0);
+    await expect(copy('east.png')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(row(west)).toBeVisible();
     await chip.click();
@@ -228,20 +230,23 @@ test('related media stays on its text in the room and thread while the plugin is
       body: 'Follow up on the detail photo',
       'io.mindroom.fork': { thread_id: root, event_id: detail },
     });
-    await expect(chip.getByText('4 replies', { exact: true })).toBeVisible();
+    await expect(chip.getByText('3 replies', { exact: true })).toBeVisible();
     await chip.click();
     await expect(row(detail)).toBeVisible();
+    await expect(
+      row(answer).getByRole('button', { name: 'Copy Link: chart.png', exact: true })
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await setRoomCompact(page, true);
     const card = page.locator(`[data-compact-room-view] button[data-thread-root-id="${root}"]`);
-    await expect(card.getByTitle('4 msgs')).toBeVisible();
+    await expect(card.getByTitle('3 msgs')).toBeVisible();
     await redactEvent(HOMESERVER, user.accessToken, roomId, fork, 'Remove fork');
     await expect(card.getByTitle('2 msgs')).toBeVisible();
     await expect(card.locator('[data-compact-card-preview]')).toContainText(
       'Survey answer with charts'
     );
     const replyReaction = await sendReaction(HOMESERVER, user.accessToken, roomId, detail, '👍');
-    await expect(card.getByTitle('4 msgs')).toBeVisible();
+    await expect(card.getByTitle('3 msgs')).toBeVisible();
     await redactEvent(HOMESERVER, user.accessToken, roomId, replyReaction, 'Remove reaction');
     await expect(card.getByTitle('2 msgs')).toBeVisible();
     const preferExample = (enabled: boolean) =>
@@ -278,6 +283,7 @@ test('related media stays on its text in the room and thread while the plugin is
       'io.mindroom.fork': { thread_id: root, event_id: detail },
     });
     await expect(row(detail)).toBeVisible();
+    await expect(row(chart)).toHaveCount(0);
     await redactEvent(HOMESERVER, user.accessToken, roomId, classicFork, 'Remove Classic fork');
     await expect(row(detail)).toHaveCount(0);
     await expect(

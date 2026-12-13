@@ -79,13 +79,14 @@ export const projectAttachmentSends = (
   });
   const originalTextByFile = new Map<string, MatrixEvent>();
   let pins: Set<string> | undefined;
-  const sends = planned.filter(({ anchor, caption, members }) => {
+  const sends = planned.flatMap((send) => {
+    const { anchor, caption, members } = send;
     // Native numbered slots keep their existing count semantics.
-    if (anchor !== caption) return true;
-    if (!roomSet || !isOrdinaryText(room, anchor, content(anchor))) return false;
-    const files = members.slice(1);
+    if (anchor !== caption) return [send];
+    if (!roomSet || !isOrdinaryText(room, anchor, content(anchor))) return [];
     pins ??= new Set(getRoomPinnedEventIds(room));
-    for (const file of files) {
+    const grouped = [anchor];
+    for (const file of members.slice(1)) {
       const id = file.getId()!;
       if (
         pins.has(id) ||
@@ -98,10 +99,11 @@ export const projectAttachmentSends = (
         ) ||
         isSilentScheduledEvent(file, room)
       )
-        return false;
+        continue;
+      grouped.push(file);
+      originalTextByFile.set(id, anchor);
     }
-    for (const file of files) originalTextByFile.set(file.getId()!, anchor);
-    return true;
+    return grouped.length > 1 ? [{ ...send, members: grouped }] : [];
   });
   return { sends, originalTextByFile };
 };

@@ -163,22 +163,37 @@ it('scans loaded room segments and each participating Classic thread once, only 
   expect(getThread.mock.calls).toEqual([['$text']]);
 });
 
-it('keeps a borrowed room file with a reaction, even from an open thread', () => {
+it.each(['reaction', 'fork'])('keeps borrowed siblings after a %s', (owner) => {
   const room = makeRoom();
   const anchor = related('$text', text);
   const peer = related('$file', file);
+  const sibling = related('$sibling', file);
   const timelineSet = makeRoom().getUnfilteredTimelineSet();
-  const plan = () => projectAttachmentSends(room, [anchor, peer], relatedAttachments, timelineSet);
-  expect(plan().originalTextByFile.get('$file')).toBe(anchor);
-  room.relations.aggregateChildEvent(
-    new MatrixEvent({
-      type: 'm.reaction',
-      event_id: '$reaction',
-      sender: VIEWER,
-      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$file', key: '👍' } },
-    })
-  );
-  expect(plan().originalTextByFile.size).toBe(0);
+  const forksByThread = new Map<string, Map<string, boolean>>();
+  const plan = () =>
+    attachmentSendRows({
+      room,
+      rows: [anchor],
+      loadedPeers: [peer, sibling],
+      timelineSet,
+      relatedAttachments: { ...relatedAttachments, forksByThread },
+    });
+  expect(plan().byAnchor.get('$text')?.members).toEqual([anchor, peer, sibling]);
+  if (owner === 'reaction') {
+    room.relations.aggregateChildEvent(
+      new MatrixEvent({
+        type: 'm.reaction',
+        event_id: '$reaction',
+        sender: VIEWER,
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$file', key: '👍' } },
+      })
+    );
+  } else {
+    forksByThread.set('$file', new Map([['$file', true]]));
+  }
+  const projected = plan();
+  expect(projected.byAnchor.get('$text')?.members).toEqual([anchor, sibling]);
+  expect([...projected.hiddenEventIds]).toEqual(['$sibling']);
 });
 
 it.each(['bundled', 'cached'])('keeps a file with %s replies and no SDK thread', (source) => {
@@ -207,26 +222,37 @@ it.each(['bundled', 'cached'])('keeps a file with %s replies and no SDK thread',
   ).toBe(0);
 });
 
-it('keeps a room file with a restored visible reply before its server count arrives', () => {
+it.each([
+  { kind: 'related', folded: false },
+  { kind: 'native', folded: true },
+])('keeps $kind row semantics with a restored reply and zero SDK count', ({ kind, folded }) => {
   const room = makeRoom();
   vi.spyOn(room.client, 'supportsThreads').mockReturnValue(true);
-  const anchor = related('$text', text);
-  const peer = related('$file', file);
+  const [anchor, peer] =
+    kind === 'native'
+      ? makeSend(false)
+      : ([related('$text', text), related('$file', file)] as const);
+  const peerId = peer.getId()!;
   const latestReply = new MatrixEvent({
     ...RELATED_MESSAGE,
     event_id: '$reply',
-    content: { ...text, 'm.relates_to': { rel_type: 'm.thread', event_id: '$file' } },
+    content: { ...text, 'm.relates_to': { rel_type: 'm.thread', event_id: peerId } },
   });
   const rows = [anchor, peer];
-  const plan = () => attachmentSendRows({ room, rows, relatedAttachments });
-  expect(plan().hiddenEventIds.has('$file')).toBe(true);
+  const plan = () =>
+    attachmentSendRows({
+      room,
+      rows,
+      relatedAttachments: kind === 'related' ? relatedAttachments : undefined,
+    });
+  expect(plan().hiddenEventIds.has(peerId)).toBe(true);
 
   restoreCachedRoomThreads(room, [{ rootEvent: peer, latestReply }]);
 
-  expect(room.getThread('$file')?.length).toBe(0);
-  const record = buildThreadRecord({ room, threadRootId: '$file', threadRootEvent: peer });
+  expect(room.getThread(peerId)?.length).toBe(0);
+  const record = buildThreadRecord({ room, threadRootId: peerId, threadRootEvent: peer });
   expect(record.status.replyCount).toBe(1);
-  expect(plan().hiddenEventIds.has('$file')).toBe(false);
+  expect(plan().hiddenEventIds.has(peerId)).toBe(folded);
 });
 
 it('leaves a file standalone when the trusted text renders as a quiet trigger marker', () => {

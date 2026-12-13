@@ -129,7 +129,13 @@ export const attachmentSendRows = ({
         return (
           keepIds?.has(memberId) ||
           (send.anchor !== send.caption &&
-            (forksByPoint?.has(memberId) || hasAttachmentSendRowOwner(room, event, timelineSet)))
+            (forksByPoint?.has(memberId) ||
+              hasAttachmentSendRowOwner(
+                room,
+                event,
+                timelineSet,
+                room.getThread(memberId)?.length ?? 0
+              )))
         );
       })
     )

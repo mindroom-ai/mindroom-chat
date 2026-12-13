@@ -307,10 +307,13 @@ describe('buildThreadRecord', () => {
       content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$tail', key: '👍' } },
     });
     sdkRoom.relations.aggregateChildEvent(reaction);
-    const unfolded = buildThreadRecord(options);
-    expect(unfolded.foldedAttachmentReplies).toBeUndefined();
-    expect(unfolded.presentation.latestReplyPreviewText).toBe('Last');
-    expect(unfolded.cache.expectedReplyCount).toBe(5);
+    const partial = buildThreadRecord(options);
+    expect(partial).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 5 },
+      presentation: { latestReplyPreviewText: 'Last', messageCount: 5 },
+      cache: { expectedReplyCount: 5 },
+    });
     reaction.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }), sdkRoom);
     expect(buildThreadRecord(options)).toMatchObject({
       foldedAttachmentReplies: 2,
