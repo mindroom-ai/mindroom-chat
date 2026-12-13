@@ -1802,7 +1802,7 @@
       "duration": "Dauer",
       "tool": "Werkzeug",
       "requester": "Anfragende Person",
-      "source": "Quelltext",
+      "source": "Quelle",
       "args": "Bereinigte Argumente",
       "result": "Bereinigtes Ergebnis",
       "error": "Bereinigte Fehlermeldung",

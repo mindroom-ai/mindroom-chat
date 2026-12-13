@@ -22,7 +22,6 @@ import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getViewedPlace } from '../navigation/viewedPlace';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
-import { getActivitySearchParams } from '../routes/pathSearchParam';
 import {
   getActivityInvitesPath,
   getActivityRoomPath,
@@ -53,12 +52,12 @@ import {
   ActivityListHeader,
   ActivityListTabs,
   isSupplementalView,
-  type ActivityView,
 } from './ActivityListChrome';
 import { RemindersList } from './reminders/RemindersList';
 import { SavedList } from './saved/SavedList';
 import { ActivityRowItem } from './ActivityRowItem';
 import { ActivityInvitesRow, INVITES_GATHERED_FROM } from './ActivityInvitesRow';
+import { useActivityViewTab } from './useActivityViewTab';
 import * as css from './ActivityList.css';
 
 const PAGE_SIZE = 40;
@@ -135,48 +134,11 @@ function ActivityListContent({
   const auditAvailable = useAgentAuditAvailable();
   const location = useLocation();
   const navigate = useNavigate();
-  const searchTab =
-    variant === 'page'
-      ? getActivitySearchParams(new URLSearchParams(location.search)).tab
-      : undefined;
-  const [view, setView] = useState<ActivityView>(searchTab ?? 'all');
-  const [previousTab, setPreviousTab] = useState(searchTab);
-  if (previousTab !== searchTab) {
-    setPreviousTab(searchTab);
-    if (searchTab) setView(searchTab);
-    // Back can leave a supplemental tab at any Activity URL. An explicit local filter switch
-    // already set the ordinary view before removing the tab parameter, so keep that selection.
-    else if (isSupplementalView(view)) setView('all');
-  }
-  const replaceTab = useCallback(
-    (tab: typeof searchTab) => {
-      const search = new URLSearchParams(location.search);
-      if (tab) search.set('tab', tab);
-      else search.delete('tab');
-      void navigate(
-        { pathname: location.pathname, search: search.toString(), hash: location.hash },
-        {
-          replace: true,
-          state: location.state,
-        }
-      );
-    },
-    [location, navigate]
-  );
-  const selectView = (next: ActivityView) => {
-    setView(next);
-    if (variant !== 'page') return;
-    const nextTab = isSupplementalView(next) ? next : undefined;
-    if (nextTab !== searchTab) replaceTab(nextTab);
-  };
-  const remindersUnavailable = view === 'reminders' && !route && !remindersLoading;
-  useEffect(() => {
-    if (!remindersUnavailable) return;
-    setView('all');
-    if (searchTab === 'reminders') replaceTab(undefined);
-  }, [remindersUnavailable, replaceTab, searchTab]);
-  const activeView = remindersUnavailable ? 'all' : view;
-  const tab = isSupplementalView(activeView) ? 'all' : activeView;
+  const { activeView, selectView, tab } = useActivityViewTab({
+    syncToUrl: variant === 'page',
+    remindersAvailable: !!route,
+    remindersLoading,
+  });
   const mx = useMatrixClient();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
   const [showAutomations, setShowAutomations] = useAtom(activityShowAutomationsAtom);

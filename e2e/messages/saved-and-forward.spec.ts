@@ -200,13 +200,22 @@ test('saves privately, opens exact messages and threads from Activity, and remov
 
   const banner = page.locator('[data-thread-context-banner]');
   await banner.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname.startsWith('/activity/') &&
-      url.searchParams.get('focusEvent') === '1' &&
-      !url.searchParams.has('threadId') &&
-      url.searchParams.get('tab') === 'saved'
-  );
+  await expect
+    .poll(() => {
+      const { pathname, searchParams } = new URL(page.url());
+      return {
+        segments: pathname.split('/').filter(Boolean).map(decodeURIComponent),
+        focusEvent: searchParams.get('focusEvent'),
+        hasThreadId: searchParams.has('threadId'),
+        tab: searchParams.get('tab'),
+      };
+    })
+    .toEqual({
+      segments: ['activity', room, root],
+      focusEvent: '1',
+      hasThreadId: false,
+      tab: 'saved',
+    });
   await expect(banner).toHaveCount(0);
   await expect(savedTab).toHaveAttribute('aria-selected', 'true');
 });

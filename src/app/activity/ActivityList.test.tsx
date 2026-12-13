@@ -625,6 +625,32 @@ describe('ActivityList', () => {
     expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
   });
 
+  it('scrolls the deep-linked Saved tab into view without moving focus', () => {
+    const prototype = HTMLElement.prototype;
+    const previous = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView');
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    try {
+      render(<button type="button">Existing focus</button>);
+      const focused = screen.getByRole('button', { name: 'Existing focus' });
+      focused.focus();
+      renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', '/activity/?tab=saved');
+      const saved = screen.getByRole('tab', { name: 'Saved', selected: true });
+      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+        block: 'nearest',
+        inline: 'nearest',
+      });
+      expect(scrollIntoView.mock.contexts[0]).toBe(saved);
+      expect(document.activeElement).toBe(focused);
+    } finally {
+      if (previous) Object.defineProperty(prototype, 'scrollIntoView', previous);
+      else Reflect.deleteProperty(prototype, 'scrollIntoView');
+    }
+  });
+
   it('keeps Saved active across a permalink jump and reopening, and preserves params when switching tabs', async () => {
     renderList(
       { rows: ROWS, hiddenAutomations: 0 },

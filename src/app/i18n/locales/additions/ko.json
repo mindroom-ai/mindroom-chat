@@ -1770,7 +1770,7 @@
       "duration": "길이",
       "tool": "도구",
       "requester": "요청자",
-      "source": "소스",
+      "source": "출처",
       "args": "가림 처리된 인수",
       "result": "가림 처리된 결과",
       "error": "가림 처리된 오류",

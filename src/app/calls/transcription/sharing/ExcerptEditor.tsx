@@ -42,7 +42,8 @@ export function ExcerptEditor({
   rooms,
   sourceEncrypted,
 }: ExcerptEditorProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const { language } = i18n;
   const titleId = useId();
   const [anchor, setAnchor] = useState<number>();
   // The SDK mutates rooms in place. The picker list refreshes when room state changes.
@@ -54,8 +55,10 @@ export function ExcerptEditor({
   const { selectedIndices } = draft;
   const preview = useMemo(() => {
     void rooms;
-    return draft.selectedIndices.size ? formatExcerpt(t, sourceRoom, transcript, draft) : undefined;
-  }, [draft, rooms, sourceRoom, t, transcript]);
+    return draft.selectedIndices.size
+      ? formatExcerpt(t, sourceRoom, transcript, draft, language)
+      : undefined;
+  }, [draft, language, rooms, sourceRoom, t, transcript]);
   const replaceSelection = (selection: ReadonlySet<number>) => {
     setAnchor(undefined);
     onEdit({ selectedIndices: selection });

@@ -1834,7 +1834,7 @@
       "duration": "Duración",
       "tool": "Herramienta",
       "requester": "Solicitante",
-      "source": "Código",
+      "source": "Origen",
       "args": "Argumentos censurados",
       "result": "Resultado censurado",
       "error": "Error censurado",

@@ -97,7 +97,7 @@ function ShareDialogSession({
   opener,
   requestClose,
 }: DialogProps & { mx: MatrixClient }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const routed = useInRouterContext();
   // Keep draft turn indices tied to the transcript that opened this session.
   const [sessionTranscript] = useState(transcript);
@@ -187,7 +187,7 @@ function ShareDialogSession({
     for (const item of drafts) {
       const room = reviewRoom(item);
       if (!room) return;
-      const content = formatExcerpt(t, sourceRoom, sessionTranscript, item);
+      const content = formatExcerpt(t, sourceRoom, sessionTranscript, item, i18n.language);
       snapshot.push({
         id: item.id,
         room,

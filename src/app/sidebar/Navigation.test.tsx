@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { ExploreTab } from './rail/ExploreTab';
 import { NavToActivePathProvider } from '../routes/useNavToActivePath';
 import { makeNavToActivePathAtom } from '../routes/navToActivePath';
@@ -121,6 +121,7 @@ const navigationAtWidth = (width: number, initialPath = '/home/') => (
           <SectionPageRoot nav={<aside data-testid="page-nav" />}>
             <main data-testid="page-content" />
             <LocationProbe />
+            <Link to="/activity?tab=saved">Go to Saved</Link>
           </SectionPageRoot>
         </NavigationProvider>
       </ScreenSizeProvider>
@@ -351,6 +352,16 @@ describe('MindroomNavigation', () => {
       act(() => renderer.unmount());
     }
   );
+
+  it('reveals a collapsed panel when pushing the same tab to the slashless Activity index', async () => {
+    const renderer = renderNavigation(1280, '/activity/?tab=saved');
+    await act(() => findButtons(renderer, COLLAPSE_LABEL)[0]!.props.onClick());
+    expectNavigationState(renderer, true);
+    const jump = renderer.root.findByType(Link).findByType('a');
+    await act(() => jump.props.onClick({ button: 0, preventDefault: () => undefined }));
+    expectNavigationState(renderer, false);
+    act(() => renderer.unmount());
+  });
 
   it('ignores malformed persisted collapse values', () => {
     localStorage.setItem(storageKey, JSON.stringify('true'));

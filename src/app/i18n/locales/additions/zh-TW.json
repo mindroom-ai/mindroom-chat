@@ -1770,7 +1770,7 @@
       "duration": "時長",
       "tool": "工具",
       "requester": "請求者",
-      "source": "原始碼",
+      "source": "來源",
       "args": "已脫敏的參數",
       "result": "已脫敏的結果",
       "error": "已脫敏的錯誤",
@@ -2794,7 +2794,7 @@
       "openCurrentRoomMindroomSettingsDescription": "開啟 {{room}} 的 MindRoom 設定",
       "goSaved": "前往已儲存的訊息",
       "goSavedDescription": "在活動中開啟已儲存的訊息",
-      "goSavedKeywords": "已已儲存訊息, 書簽, 稍後閱讀",
+      "goSavedKeywords": "已儲存訊息, 書籤, 稍後閱讀",
       "goReminders": "前往提醒",
       "goRemindersDescription": "在活動中開啟訊息提醒",
       "goRemindersKeywords": "提醒, 提醒我, 到期, 待傳送提醒"

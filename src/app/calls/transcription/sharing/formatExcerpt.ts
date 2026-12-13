@@ -268,7 +268,8 @@ export const formatExcerpt = (
   t: TFunction,
   sourceRoom: Room,
   transcript: CallTranscript,
-  draft: Pick<ExcerptDraft, 'title' | 'note' | 'selectedIndices'>
+  draft: Pick<ExcerptDraft, 'title' | 'note' | 'selectedIndices'>,
+  language = 'en'
 ): ExcerptContent => {
   const redactAddress = addressRedactor(sourceRoom);
   const redacted = t('featureUi.transcriptSharing.redacted');
@@ -282,7 +283,7 @@ export const formatExcerpt = (
   // isolates from this generated line, but leave the user's note and transcript text alone.
   const duration = stripBidiControls(
     t('featureUi.transcriptSharing.duration', {
-      duration: formatCallDuration(transcript.durationSeconds),
+      duration: formatCallDuration(transcript.durationSeconds, language),
     })
   );
   const note = literal(draft.note.trim());

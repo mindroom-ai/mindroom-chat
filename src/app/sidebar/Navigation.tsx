@@ -14,7 +14,8 @@ import { Icon, Icons } from 'folds';
 import { PageRoot } from '../ui/page/Page';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../ui/sidebar/SidebarItem';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { getActivityPath } from '../routes/pathUtils';
+import { ACTIVITY_PATH } from '../routes/paths';
+import { matchesIndexPath } from '../routes/pathUtils';
 import { getActivitySearchParams } from '../routes/pathSearchParam';
 import { useActivitySelected } from '../routes/useActivitySelected';
 import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
@@ -71,7 +72,7 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     // A palette jump to the Activity root can explicitly reopen the same tab. Permalink changes
     // inside Activity are not new arrivals, even if they preserve the tab in the URL.
     const paletteJump =
-      pathname === getActivityPath() &&
+      matchesIndexPath(pathname, ACTIVITY_PATH) &&
       navigationType === NavigationType.Push &&
       previous.key !== key;
     if (tab && collapsed && (tab !== previous.tab || paletteJump)) setCollapsed(false);

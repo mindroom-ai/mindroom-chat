@@ -1770,7 +1770,7 @@
       "duration": "时长",
       "tool": "工具",
       "requester": "请求者",
-      "source": "源码",
+      "source": "来源",
       "args": "已脱敏的参数",
       "result": "已脱敏的结果",
       "error": "已脱敏的错误",

@@ -71,11 +71,13 @@ describe('excerpt formatting', () => {
     const result = formatExcerpt(
       t,
       room,
-      { ...transcript, turns: [{ sender: ME, text }] },
-      createInitialDrafts(t, 1)[0]!
+      { durationSeconds: 180, turns: [{ sender: ME, text }] },
+      createInitialDrafts(t, 1)[0]!,
+      'ar'
     );
     const title = `المقتطف ${localDigits('1', 'ar')}`;
-    const duration = 'مدة المكالمة: 2 min';
+    const minutes = new Intl.NumberFormat('ar', { style: 'unit', unit: 'minute' }).format(3);
+    const duration = `مدة المكالمة: ${minutes}`;
     expect(result.body).toBe(`### ${title}\n\n${duration}\n\n**Reader:** ${text}`);
 
     const options = getReactCustomHtmlParser(mx, room.roomId, { linkifyOpts: LINKIFY_OPTS });

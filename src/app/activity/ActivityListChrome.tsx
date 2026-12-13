@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import {
@@ -136,6 +136,14 @@ export function ActivityListTabs({
   pendingRemindersCount,
 }: ActivityListTabsProps) {
   const { t, i18n } = useTranslation();
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const selected = tabsRef.current?.querySelector('[role="tab"][aria-selected="true"]');
+    if (typeof selected?.scrollIntoView === 'function') {
+      selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [tab, remindersAvailable]);
+
   const renderTab = (id: ActivityView, label: string, count = 0, ariaLabel?: string) => (
     <Chip
       key={id}
@@ -155,7 +163,7 @@ export function ActivityListTabs({
     </Chip>
   );
   return (
-    <div className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
+    <div ref={tabsRef} className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
       {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
       {onSelectTab && renderTab('saved', t('featureUi.savedMessages.tab'))}
       {onSelectTab &&
