@@ -95,7 +95,7 @@ export const cutThreadAtForkPoint = (
   eventId: string
 ): MatrixEvent[] | undefined => {
   const own = events.filter((event) => eventBelongsToThread(event, threadId));
-  own.sort(compareThreadRenderOrder);
+  own.sort((a, b) => compareThreadRenderOrder(a, b, threadId));
   const index = own.findIndex((event) => event.getId() === eventId);
   return index === -1 ? undefined : own.slice(0, index + 1);
 };
@@ -127,7 +127,7 @@ export const latestForkPoint = (room: Room, threadId: string): ThreadForkRef | u
   const thread = room.getThread(threadId);
   const root = thread?.rootEvent ?? room.findEventById(threadId);
   const events = [...(root ? [root] : []), ...(thread ? getThreadTimelineEvents(thread) : [])];
-  events.sort(compareThreadRenderOrder);
+  events.sort((a, b) => compareThreadRenderOrder(a, b, threadId));
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     const ref = isThreadSummaryEvent(event) ? undefined : forkTargetFor(event, room.roomId);

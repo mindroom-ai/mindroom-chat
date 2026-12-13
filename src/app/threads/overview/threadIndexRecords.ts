@@ -1,4 +1,5 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { RelatedAttachmentContext } from '../../event-store/timeline/attachmentSendPresentation';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { VisibleThreadRootData } from '../../event-store/threads/roomThreadOverviewModel';
 import { isDeletedThreadStandaloneRoot } from '../../event-store/threads/roomStandaloneRoots';
@@ -30,16 +31,13 @@ export type BuildThreadIndexRecordMapsOptions = {
   fallbackReplyCountMap: ReadonlyMap<string, number>;
   cachedMetadata: Pick<
     ThreadOverviewCachedMetadataSnapshot,
-    | 'latestReplyPreviewMap'
-    | 'latestReplyTsMap'
-    | 'lastSenderIdMap'
-    | 'messageCountMap'
-    | 'lastActivityTsMap'
-    | 'coverageMap'
+    'replyMap' | 'messageCountMap' | 'lastActivityTsMap' | 'coverageMap'
   >;
   fallbackParticipantMap: ReadonlyMap<string, string[]>;
   threadResolutionMap: ReadonlyMap<string, ThreadResolutionLike>;
   currentUserId: string | undefined;
+  relatedAttachments?: RelatedAttachmentContext;
+  retainedAttachmentReplies?: readonly MatrixEvent[];
   scheduledStatusMap: ReadonlyMap<string, ThreadScheduledStatus>;
   /** The maps of the build before, whose records are kept for the threads without a change. */
   previous?: ThreadIndexRecordMaps;
@@ -69,6 +67,8 @@ export const buildThreadIndexRecordMaps = ({
   threadResolutionMap,
   currentUserId,
   scheduledStatusMap,
+  relatedAttachments,
+  retainedAttachmentReplies,
   previous,
   changes,
   stats,
@@ -87,15 +87,15 @@ export const buildThreadIndexRecordMaps = ({
     fallbackSummaryMap,
     fallbackReplyCountMap,
     ignoreReplyFallback: (id: string) => isDeletedThreadStandaloneRoot(room, id),
-    fallbackLatestReplyPreviewMap: cachedMetadata.latestReplyPreviewMap,
-    fallbackLatestReplyTsMap: cachedMetadata.latestReplyTsMap,
-    fallbackLastSenderIdMap: cachedMetadata.lastSenderIdMap,
+    fallbackReplyMap: cachedMetadata.replyMap,
     fallbackMessageCountMap: cachedMetadata.messageCountMap,
     fallbackLastActivityTsMap: cachedMetadata.lastActivityTsMap,
     fallbackParticipantMap,
     threadResolutionMap,
     currentUserId,
     scheduledStatusMap,
+    relatedAttachments,
+    retainedAttachmentReplies,
     cacheCoverageMap: cachedMetadata.coverageMap,
     // The normal and Compact maps resolve receipt targets against the same synchronous snapshot.
     receiptLookup: { room, targets: new Map<string, MatrixEvent | null>(), stats },

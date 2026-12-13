@@ -131,6 +131,7 @@ describe('cutThreadAtForkPoint', () => {
   const b = makeEvent('$b', 3, '$p');
   const c = makeEvent('$c', 4, '$p');
   const other = makeEvent('$o', 2, '$x');
+  const tiedReply = makeEvent('$a', 1, '$p');
 
   it('keeps the root and replies up to the point, in thread order', () => {
     expect(cutThreadAtForkPoint('$p', [c, other, b, a, root], '$b')).toEqual([root, a, b]);
@@ -140,7 +141,14 @@ describe('cutThreadAtForkPoint', () => {
     expect(cutThreadAtForkPoint('$p', [a, root], '$p')).toEqual([root]);
   });
 
-  it('breaks timestamp ties by event ID', () => {
+  it.each([
+    ['$a', [root, tiedReply]],
+    ['$p', [root]],
+  ] as const)('keeps the root first when cutting a timestamp tie at %s', (point, expected) => {
+    expect(cutThreadAtForkPoint('$p', [tiedReply, root], point)).toEqual(expected);
+  });
+
+  it('breaks reply timestamp ties by event ID', () => {
     const x = makeEvent('$y', 5, '$p');
     const z = makeEvent('$x', 5, '$p');
     expect(cutThreadAtForkPoint('$p', [x, z, root], '$y')).toEqual([root, z, x]);
@@ -225,6 +233,13 @@ describe('latestForkPoint', () => {
     expect(latestForkPoint(roomWith(root, [a, edit, b, pending]), '$p')).toEqual({
       threadId: '$p',
       eventId: '$b',
+    });
+  });
+
+  it('chooses the reply over a root at the same timestamp regardless of ID order', () => {
+    expect(latestForkPoint(roomWith(root, [makeEvent('$a', 1, '$p')]), '$p')).toEqual({
+      threadId: '$p',
+      eventId: '$a',
     });
   });
 

@@ -537,6 +537,7 @@ export const useCompactThreadCardViewModels = ({
         record.roomId,
         record.threadRootId,
         record.presentation,
+        record.foldedAttachmentReplies ?? 0,
         record.status,
         workflow,
         // Read from the SDK room, which may not hold the root yet when the record is built.

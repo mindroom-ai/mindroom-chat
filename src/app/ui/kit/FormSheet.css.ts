@@ -5,8 +5,9 @@ import { color, config, toRem } from 'folds';
 export const Side = style({
   position: 'fixed',
   insetInlineEnd: config.space.S300,
-  insetBlockStart: 'max(0.75rem, var(--app-inset-top, 0px))',
-  insetBlockEnd: config.space.S300,
+  insetBlockStart:
+    'calc(var(--app-viewport-offset-top, 0px) + max(0.75rem, var(--app-inset-top, 0px)))',
+  insetBlockEnd: `calc(max(0px, 100% - var(--app-height, 100%) - var(--app-viewport-offset-top, 0px)) + ${config.space.S300})`,
   // Above room overlays (including the filter dropdown at 200), below folds overlays and popouts.
   zIndex: 201,
 });
@@ -14,7 +15,7 @@ export const Sheet = style({
   display: 'flex',
   flexDirection: 'column',
   inlineSize: 'min(30rem, calc(100vi - 2rem))',
-  maxBlockSize: 'calc(100dvb - 2rem)',
+  maxBlockSize: 'max(0px, calc(var(--app-height, 100dvb) - var(--app-inset-top, 0px) - 2rem))',
   overflow: 'hidden',
   selectors: {
     '&&': { borderRadius: toRem(18) },

@@ -51,9 +51,9 @@ const readInitialSnapshot = (mx: MatrixClient): SyncSnapshot => {
  * How the connection is, while that needs saying: a lost connection (failed requests, an
  * unanswered /sync, or the sync loop's error), a needed organization sign-in, or catching up,
  * also before the sync loop has reported at all (`reported` false). Read out from the client
- * root's polite status region, which stays mounted, and shown as a pill in the page's notice place
- * (ui/noticeSlots.tsx), over the page without moving it; before the layout offers that place, over
- * the top of the app from the status region.
+ * root's polite status region, which stays mounted. The page notice place shows a pill without
+ * moving the page, or a progress line at the top of a phone page while catching up. Before the
+ * layout offers that place, the pill floats over the top of the app from the status region.
  */
 export function SyncStatus({ mx, reported = true }: SyncStatusProps) {
   const { t } = useTranslation();
@@ -77,7 +77,7 @@ export function SyncStatus({ mx, reported = true }: SyncStatusProps) {
   const syncFailed = snapshot.current === SyncState.Error;
   let status: Status | undefined;
   if (!reported) {
-    status = { message: t('sharedUi.clientRoot.catchingUp'), critical: false };
+    status = { message: t('sharedUi.clientRoot.catchingUp'), critical: false, catchup: true };
   } else if (signInRequired && syncFailed) {
     status = {
       message: t('mindroomUi.native.cloudflareAccess.signInRequired', { value1: hostOf(baseUrl) }),
@@ -92,7 +92,7 @@ export function SyncStatus({ mx, reported = true }: SyncStatusProps) {
       critical: true,
     };
   } else if (snapshot.catchingUp) {
-    status = { message: t('sharedUi.syncStatus.catchingUp'), critical: false };
+    status = { message: t('sharedUi.syncStatus.catchingUp'), critical: false, catchup: true };
   } else if (mediaUnavailable) {
     status = { message: t('sharedUi.syncStatus.mediaUnavailable'), critical: false, settled: true };
   }
@@ -108,16 +108,21 @@ export function SyncStatus({ mx, reported = true }: SyncStatusProps) {
 }
 
 /** `settled`: nothing is in progress, so the pill shows no spinner. */
-type Status = { message: string; critical: boolean; settled?: boolean };
+type Status = { message: string; critical: boolean; settled?: boolean; catchup?: true };
 
 /**
- * The pill: it comes in when there is something to say, changes in place, and plays its way out
+ * The notice: it comes in when there is something to say, changes in place, and plays its way out
  * once there is nothing (NOTICE_LEAVE_MS), from the place it was in.
  */
 function SyncStatusPill({ status }: { status: Status | undefined }) {
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   const [shown, setShown] = useState(status);
-  if (status && (status.message !== shown?.message || status.critical !== shown.critical)) {
+  if (
+    status &&
+    (status.message !== shown?.message ||
+      status.critical !== shown.critical ||
+      status.catchup !== shown.catchup)
+  ) {
     setShown(status);
   }
   // It comes in once a time: rebuilt in the page's place after showing over the start, it stays.
@@ -133,18 +138,20 @@ function SyncStatusPill({ status }: { status: Status | undefined }) {
   }, [leaving]);
 
   if (!shown) return null;
+  const presence = {
+    'aria-hidden': true,
+    'data-testid': 'client-sync-status',
+    'data-leaving': leaving || undefined,
+    'data-settled': cameIn.current || undefined,
+    onAnimationEnd: (event: AnimationEvent<HTMLElement>) => {
+      if (event.target === event.currentTarget && !leaving) cameIn.current = true;
+    },
+  };
+  if (shown.catchup && pageSlot?.hasAttribute('data-phone') === true) {
+    return createPortal(<div className={css.Progress} {...presence} />, pageSlot);
+  }
   const pill = (
-    <Surface
-      className={css.Pill}
-      variant={shown.critical ? 'Critical' : 'Surface'}
-      aria-hidden
-      data-testid="client-sync-status"
-      data-leaving={leaving || undefined}
-      data-settled={cameIn.current || undefined}
-      onAnimationEnd={(event: AnimationEvent<HTMLElement>) => {
-        if (event.target === event.currentTarget && !leaving) cameIn.current = true;
-      }}
-    >
+    <Surface className={css.Pill} variant={shown.critical ? 'Critical' : 'Surface'} {...presence}>
       {shown.critical || shown.settled ? (
         <Icon src={Icons.Warning} size="100" filled={shown.critical} />
       ) : (

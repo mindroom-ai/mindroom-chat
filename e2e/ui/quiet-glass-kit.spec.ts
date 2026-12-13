@@ -1,11 +1,18 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pressTab } from '../helpers/keyboard';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
 const inspector = (page: Page) => page.getByRole('dialog', { name: 'Trail inspector' });
-const openInspector = async (page: Page, placement: 'modal' | 'side' = 'modal') => {
+const openInspector = async (
+  page: Page,
+  placement: 'modal' | 'side' = 'modal',
+  title = 'Trail inspector'
+) => {
   await page.getByRole('button', { name: `Open ${placement} inspector` }).click();
-  await expect(inspector(page)).toBeVisible();
+  const sheet = page.getByRole('dialog', { name: title, exact: true });
+  await expect(sheet).toBeVisible();
+  return sheet;
 };
 
 for (const phone of [false, true]) {
@@ -231,3 +238,137 @@ test('the end-docked inspector closes child pickers first, while the page stays 
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
 });
+
+const bounds = (target: Locator) =>
+  target.evaluate((element) => {
+    const { top, bottom, left, right, height } = element.getBoundingClientRect();
+    return { top, bottom, left, right, height };
+  });
+
+const keyboardViewport = async (page: Page, height: number, top: number, eventName = 'resize') => {
+  const root = page.locator('html');
+  await page.evaluate(
+    ([height, top, eventName]) => window.__setKeyboardViewport!(height, top, eventName),
+    [height, top, eventName] as const
+  );
+  await expect(root).toHaveCSS('--app-height', `${height}px`);
+  await expect(root).toHaveCSS('--app-viewport-offset-top', `${top}px`);
+};
+
+test.describe('phone with a keyboard-panned visual viewport', () => {
+  test.use({ viewport: { width: 390, height: 793 }, hasTouch: true });
+
+  test('keeps the header, focused notes and pinned footer above the keyboard @webkit', async ({
+    context,
+    page,
+  }) => {
+    await standInVisualViewport(context);
+    await page.goto(path);
+    // Use a nonzero top inset like a native status bar so even the top edge of the header clears it.
+    await page.addStyleTag({ content: ':root { --app-inset-top: 20px; }' });
+    const sheet = await openInspector(page);
+    const notes = sheet.getByRole('textbox', { name: 'Notes' });
+    const save = sheet.getByRole('button', { name: 'Save changes' });
+    const header = sheet.locator('header');
+    const scroller = sheet.locator('[data-y-scrollbar-width]').filter({
+      has: page.getByRole('textbox', { name: 'Notes' }),
+    });
+    await notes.focus();
+
+    for (const top of [0, 170, 336]) {
+      await keyboardViewport(page, 457, top, top === 0 ? 'resize' : 'scroll');
+      await expect(notes).toBeFocused();
+      await expect(async () => {
+        const [dialog, titleBar, field, footer, viewport] = await Promise.all([
+          bounds(sheet),
+          bounds(header),
+          bounds(notes),
+          bounds(save),
+          bounds(scroller),
+        ]);
+        expect(dialog.top).toBeGreaterThanOrEqual(top + 20);
+        expect(dialog.bottom).toBeLessThanOrEqual(top + 457);
+        for (const control of [titleBar, field, footer]) {
+          expect(control.top).toBeGreaterThan(top);
+          expect(control.bottom).toBeLessThan(top + 457);
+        }
+        expect(field.top).toBeGreaterThanOrEqual(titleBar.bottom);
+        expect(field.bottom).toBeLessThanOrEqual(viewport.bottom);
+        expect(field.bottom).toBeLessThan(footer.top);
+      }).toPass({ timeout: 5000 });
+    }
+
+    await notes.blur();
+    await page.evaluate(() => window.__setKeyboardViewport!(793, 0, 'resize'));
+    await expect.poll(async () => (await bounds(sheet)).bottom).toBe(793);
+    await expect(page.locator('html')).toHaveCSS('--app-height', '');
+    await expect(page.locator('html')).toHaveCSS('--app-viewport-offset-top', '');
+
+    await notes.focus();
+    await keyboardViewport(page, 457, 0);
+    await expect.poll(async () => (await bounds(save)).bottom).toBeLessThan(457);
+    await save.tap();
+    await expect(sheet).toBeHidden();
+  });
+});
+
+const longTitle =
+  'mindroom-ai/extremely-long-unbroken-repository-name-without-any-spaces-for-narrow-sheet-overflow-check';
+
+for (const [width, height, placement] of [
+  [320, 700, 'modal'],
+  [390, 844, 'modal'],
+  [800, 700, 'modal'],
+  [800, 700, 'side'],
+] as const) {
+  test(`truncates a long default title at ${width}x${height} (${placement}) in LTR and RTL @webkit`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    for (const dir of ['ltr', 'rtl']) {
+      await page.goto(`${path}?title=${encodeURIComponent(longTitle)}&dir=${dir}`);
+      const sheet = await openInspector(page, placement, longTitle);
+      await expect(sheet).toHaveAccessibleName(longTitle);
+      const heading = sheet.getByRole('heading', { name: longTitle });
+      const close = sheet.getByRole('button', { name: 'Close inspector' });
+      await expect(heading).toHaveCSS('text-overflow', 'ellipsis');
+      await expect(heading).toHaveCSS('white-space', 'nowrap');
+      expect(await heading.evaluate((text) => text.scrollWidth > text.clientWidth)).toBe(true);
+      const dialog = await bounds(sheet);
+      const button = await bounds(close);
+      const text = await bounds(heading);
+      expect(button.left).toBeGreaterThan(dialog.left);
+      expect(button.right).toBeLessThan(dialog.right);
+      const gap = dir === 'rtl' ? text.left - button.right : button.left - text.right;
+      expect(gap).toBeGreaterThan(0);
+      expect((await bounds(sheet.locator('header'))).height).toBeLessThanOrEqual(64);
+    }
+  });
+}
+
+for (const placement of ['modal', 'side'] as const) {
+  test(`keeps focused notes and the footer visible in the keyboard-panned tablet ${placement} inspector @webkit`, async ({
+    context,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 820, height: 900 });
+    await standInVisualViewport(context);
+    await page.goto(`${path}?longForm`);
+    const sheet = await openInspector(page, placement);
+    const notes = sheet.getByRole('textbox', { name: 'Notes' });
+    await expect(notes).toBeInViewport({ ratio: 1 });
+    await notes.focus();
+    await keyboardViewport(page, 480, 120);
+    await expect(notes).toBeFocused();
+    await expect(notes).toBeInViewport({ ratio: 1 });
+    const dialog = await bounds(sheet);
+    const save = await bounds(sheet.getByRole('button', { name: 'Save changes' }));
+    const field = await bounds(notes);
+    expect(dialog.top).toBeGreaterThanOrEqual(120);
+    expect(dialog.bottom).toBeLessThanOrEqual(600);
+    expect(save.top).toBeGreaterThan(120);
+    expect(save.bottom).toBeLessThan(600);
+    expect(field.top).toBeGreaterThan(120);
+    expect(field.bottom).toBeLessThan(save.top);
+  });
+}

@@ -5,7 +5,8 @@ import { config } from 'folds';
 export const SheetContainer = style({
   position: 'fixed',
   insetInline: 0,
-  insetBlockEnd: 0,
+  insetBlockEnd:
+    'max(0px, calc(100% - var(--app-height, 100%) - var(--app-viewport-offset-top, 0px)))',
   display: 'flex',
   justifyContent: 'center',
 });
@@ -24,6 +25,7 @@ export const Footer = style({ flexShrink: 0, paddingBlockEnd: homeInset });
 
 // The sheet's title lines up with the content under it; its close button keeps to the corner.
 globalStyle(`${SheetContainer} header`, {
+  gap: config.space.S300,
   paddingInlineStart: config.space.S400,
   paddingInlineEnd: config.space.S200,
 });

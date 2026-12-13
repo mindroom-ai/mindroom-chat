@@ -53,7 +53,7 @@ it('applies a separately cached terminal edit before deriving the reply preview'
     compactCachedThreadRootBodyMap: new Map(),
     compactThreadRootBodyMap: new Map(),
   });
-  expect(update?.nextReplyPreviewText).toBe('The release notes are ready.');
+  expect(update?.nextReply?.text).toBe('The release notes are ready.');
 });
 
 it('keeps the cached final reply when only the newer title notice is loaded', () => {
@@ -135,7 +135,7 @@ it('lets a cached final reply replace a title notice previewed after it', () => 
     compactCachedThreadRootBodyMap: new Map(),
     compactThreadRootBodyMap: new Map(),
   });
-  expect(update?.nextReplyPreviewText).toBe('The release notes are ready.');
+  expect(update?.nextReply?.text).toBe('The release notes are ready.');
 });
 
 it('stores the cached reply even when the card already shows the same text', () => {
@@ -182,8 +182,13 @@ it('stores the cached reply even when the card already shows the same text', () 
     compactCachedThreadRootBodyMap: new Map(),
     compactThreadRootBodyMap: new Map(),
   });
-  expect(update?.nextReplyPreviewText).toBe('The release notes are ready.');
-  expect(update?.nextLastSenderId).toBe('@agent:example.org');
+  expect(update?.nextReply).toMatchObject({
+    eventId: '$reply',
+    ts: 1000,
+    edit: { eventId: '$terminal-edit', ts: 2000 },
+    text: 'The release notes are ready.',
+    senderId: '@agent:example.org',
+  });
 });
 
 it('announces committed changes only, scoped to the reader, and ignores an older replay', async () => {
@@ -268,7 +273,7 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
   let overviewRootCached = false;
   function Harness() {
     const cachedMetadata = useThreadOverviewCachedMetadata(room);
-    preview = cachedMetadata.latestReplyPreviewMap.get(rootId);
+    preview = cachedMetadata.replyMap.get(rootId)?.text;
     overviewRootCached =
       cachedMetadata.coverageMap.has(rootId) && cachedMetadata.compactRootBodyMap.has(rootId);
     useThreadOverviewCacheHydration({

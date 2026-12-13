@@ -407,9 +407,7 @@ it('retains cached reply metadata for an answered room-scope root before threads
     room,
     cachedMetadata: {
       messageCountMap: new Map([[rootId, 1]]),
-      latestReplyPreviewMap: new Map([[rootId, 'Cached reply']]),
-      latestReplyTsMap: new Map([[rootId, replyTs]]),
-      lastSenderIdMap: new Map([[rootId, replier]]),
+      replyMap: new Map([[rootId, { text: 'Cached reply', ts: replyTs, senderId: replier }]]),
       lastActivityTsMap: new Map([[rootId, replyTs]]),
       coverageMap: new Map(),
     },
@@ -484,10 +482,8 @@ it.each(['mounted', 'unmounted'])(
     act(() =>
       first.result.current.cachedMetadata.applyUpdate({
         rootId,
-        nextReplyPreviewText: 'Sample reply',
-        nextReplyTs: lastReply.getTs(),
+        nextReply: { text: 'Sample reply', ts: lastReply.getTs(), senderId: replier },
         nextActivityTs: lastReply.getTs(),
-        nextLastSenderId: replier,
         nextMessageCount: 1,
       })
     );
@@ -505,7 +501,7 @@ it.each(['mounted', 'unmounted'])(
     const checkRecord = () => {
       const { cachedMetadata, standaloneRoots } = result.current;
       expect(standaloneRoots).toEqual([thread.rootEvent]);
-      expect(cachedMetadata.latestReplyPreviewMap.get(rootId)).toBe('Sample reply');
+      expect(cachedMetadata.replyMap.get(rootId)?.text).toBe('Sample reply');
       const record = buildStandaloneIndexRecord(rootId, standaloneRoots, {
         room,
         fallbackReplyCountMap: new Map([[rootId, 1]]),
