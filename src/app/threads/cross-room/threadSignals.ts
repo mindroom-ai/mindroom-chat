@@ -259,7 +259,7 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   const all = [...(thread?.events ?? [])];
   const liveRoot = thread?.rootEvent ?? room.findEventById(rootId);
   const permitted = (event?: MatrixEvent) =>
-    !room.hasEncryptionStateEvent() || event?.isEncrypted() ? event : undefined;
+    !event || event.isEncrypted() || !room.hasEncryptionStateEvent() ? event : undefined;
   const root = resolveThreadRevision(room, rootId, [liveRoot, permitted(local?.root)])?.event;
   const selected = local?.threadBundle;
   const bundled = getBundledThreadPreviews(room, root, selected).reply;

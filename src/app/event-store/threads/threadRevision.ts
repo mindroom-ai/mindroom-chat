@@ -79,7 +79,10 @@ export const resolveThreadRevision = (
       ? resolveMessageEdits(event, edits)
       : {
           shown: undefined,
-          content: event.getOriginalContent?.() ?? getEventPreviewContent(event) ?? undefined,
+          content:
+            event instanceof MatrixEvent && event.replacingEvent()
+              ? event.getOriginalContent()
+              : (getEventPreviewContent(event) ?? undefined),
         };
     const edit = getReplacementRevision(event.getSender(), shown?.event);
     const order = compareReplacementRevision(edit, best?.source.edit);
