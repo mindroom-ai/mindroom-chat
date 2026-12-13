@@ -3,7 +3,11 @@ import { useLayoutEffect, useReducer } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createBottomFollowOwner } from './bottomFollowOwner';
+import {
+  createBottomFollowOwner,
+  requestBottomPin,
+  requestLiveBottomPin,
+} from './bottomFollowOwner';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
@@ -440,6 +444,179 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     }
     act(() => nullContent.scroller.dispatch('wheel'));
     expect(onNullContentGesture).toHaveBeenCalledTimes(1);
+    act(() => renderer?.unmount());
+    liveReplies.clear();
+  });
+
+  it('follows post-measurement growth of a live edit after manual scroll to the exact bottom edge without live frames', () => {
+    const ro = stubResizeObserver();
+    const { scroller } = createTrackedScroller(() => scroller.dispatch('scroll'));
+    const content = {} as HTMLElement;
+    const contentRef = { current: content };
+    const liveReplies = new LiveReplyStore();
+    const atLiveEndRef = { current: true };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    const virtualizer = {
+      scrollToIndex: vi.fn(() => {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollHeight - scroller.clientHeight) });
+      }),
+      cancelScroll: vi.fn(),
+    };
+    let itemCount = 10;
+
+    function ClassicRoom() {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount,
+        virtualizer,
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef,
+        committedView: '!room||classic',
+        contentRef,
+        atLiveEndRef,
+        bottomFollow,
+        liveReplies,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<ClassicRoom />);
+    });
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+
+    // 1. Reader wheels up, then wheels back to the exact bottom edge (unarmed follow).
+    act(() => {
+      scroller.dispatch('wheel');
+      scroller.setScrollTopSilent(400);
+      scroller.dispatch('scroll');
+      scroller.setScrollTopSilent(600);
+      scroller.dispatch('scroll');
+    });
+    expect(bottomFollow.isArmed()).toBe(false);
+    expect(bottomFollow.isFollowing(scroller)).toBe(true);
+
+    // 2. Short top-level message arrives and settles at the bottom.
+    itemCount = 11;
+    scroller.scrollHeight = 1060;
+    requestLiveBottomPin(scrollToBottomRef, true);
+    act(() => renderer?.update(<ClassicRoom />));
+    act(() => ro.resize?.(contentResizeEntries(content, 1060)));
+    expect(scroller.scrollTop).toBe(660);
+    expect(bottomFollow.isArmed()).toBe(false);
+
+    // 3. Multi-paragraph m.replace edit arrives (no ephemeral live frames):
+    // Commit 1 renders the new text before TanStack's row ResizeObserver measures the taller row.
+    scroller.scrollTo.mockClear();
+    virtualizer.scrollToIndex.mockClear();
+    requestLiveBottomPin(scrollToBottomRef, false);
+    act(() => renderer?.update(<ClassicRoom />));
+    expect(scroller.scrollTop).toBe(660);
+
+    // Commit 2: TanStack measures the taller edited row (+240 px) and re-renders.
+    virtualizer.scrollToIndex.mockClear();
+    scroller.scrollTo.mockClear();
+    scroller.scrollHeight = 1300;
+    act(() => renderer?.update(<ClassicRoom />));
+    expect(virtualizer.scrollToIndex).toHaveBeenCalledExactlyOnceWith(10, { align: 'end' });
+    expect(scroller.scrollTop).toBe(900);
+
+    // 3b. A one-shot footer correction during the edit must not clear the active edit pin.
+    requestBottomPin(scrollToBottomRef, false, false);
+    act(() => renderer?.update(<ClassicRoom />));
+
+    // 4. Subsequent RO-only growth (e.g. async media/layout inside the edited message, no commit,
+    // no live frames) also stays at the bottom edge while the edit pin is still active.
+    scroller.scrollTo.mockClear();
+    scroller.scrollHeight = 1420;
+    act(() => ro.resize?.(contentResizeEntries(content, 1420)));
+    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 1020, behavior: 'instant' });
+    expect(scroller.scrollTop).toBe(1020);
+
+    // 5. Negative case: scrolling away by 10 px cancels the pin; later edit measurement/RO growth
+    // must not pull the reader back down.
+    scroller.scrollTo.mockClear();
+    virtualizer.scrollToIndex.mockClear();
+    act(() => {
+      scroller.setScrollTopSilent(1010);
+      scroller.dispatch('scroll');
+    });
+    expect(bottomFollow.isFollowing(scroller)).toBe(false);
+    scroller.scrollHeight = 1600;
+    act(() => renderer?.update(<ClassicRoom />));
+    act(() => ro.resize?.(contentResizeEntries(content, 1600)));
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(1010);
+
+    act(() => renderer?.unmount());
+    liveReplies.clear();
+  });
+
+  it('does not pull a reader down if they scroll 10 px away between Commit 1 and row measurement of an edit', () => {
+    const ro = stubResizeObserver();
+    const { scroller } = createTrackedScroller(() => scroller.dispatch('scroll'));
+    const content = {} as HTMLElement;
+    const contentRef = { current: content };
+    const liveReplies = new LiveReplyStore();
+    const atLiveEndRef = { current: true };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    const virtualizer = {
+      scrollToIndex: vi.fn(() => {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollHeight - scroller.clientHeight) });
+      }),
+      cancelScroll: vi.fn(),
+    };
+
+    function ClassicRoom() {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount: 10,
+        virtualizer,
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef,
+        committedView: '!room||classic',
+        contentRef,
+        atLiveEndRef,
+        bottomFollow,
+        liveReplies,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<ClassicRoom />);
+    });
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+    act(() => scroller.dispatch('wheel'));
+
+    // Edit Commit 1 arrives while at the exact bottom edge.
+    requestLiveBottomPin(scrollToBottomRef, false);
+    act(() => renderer?.update(<ClassicRoom />));
+    scroller.scrollTo.mockClear();
+    virtualizer.scrollToIndex.mockClear();
+
+    // Reader scrolls 10 px up before the edited row measures taller.
+    act(() => {
+      scroller.setScrollTopSilent(590);
+      scroller.dispatch('scroll');
+    });
+
+    scroller.scrollHeight = 1300;
+    act(() => renderer?.update(<ClassicRoom />));
+    act(() => ro.resize?.(contentResizeEntries(content, 1300)));
+    expect(virtualizer.scrollToIndex).not.toHaveBeenCalled();
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(590);
+
     act(() => renderer?.unmount());
     liveReplies.clear();
   });

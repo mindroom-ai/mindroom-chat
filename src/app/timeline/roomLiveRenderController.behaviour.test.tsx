@@ -262,7 +262,7 @@ describe('useRoomLiveRenderController, room view', () => {
     expect(markMainTimelineAsRead).toHaveBeenCalledWith(view.mx, ROOM_ID, true);
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
     expect(view.ranges()).toEqual([{ start: 0, end: 11 }]);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
   it.each([
@@ -296,7 +296,7 @@ describe('useRoomLiveRenderController, room view', () => {
     });
     // The reader still follows the live end, so the row comes in and the view follows it.
     expect(view.ranges()).toEqual([{ start: 0, end: 11 }]);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
   it('counts a missing document as no focus', () => {
@@ -392,7 +392,7 @@ describe('useRoomLiveRenderController, room view', () => {
 
     view.arrive(threadReply('$thread-reply-2'), true);
 
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
     expect(view.ranges()).toEqual([UNCHANGED]);
     expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
@@ -433,7 +433,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.arrive(makeEvent('$news'), true);
 
     expect(view.ranges()).toEqual([UNCHANGED]);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
   it('grows the window once for a thread root that the thread timeline takes too', () => {
@@ -500,6 +500,26 @@ describe('useRoomLiveRenderController, room view', () => {
 
     expect(markMainTimelineAsRead).toHaveBeenCalledTimes(2);
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
+  });
+
+  it('pins without animation for a live top-level edit while the reader is at the exact bottom edge', () => {
+    const view = renderController({ fromBottom: 0 });
+
+    view.arrive(makeEvent('$short'), true);
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
+
+    view.arrive(editOf('$edit-long', '$short'), true);
+    expect(view.ranges()).toEqual([{ start: 0, end: 11 }, UNCHANGED]);
+    expect(view.pin()).toEqual({ count: 2, smooth: false, followGrowth: true });
+  });
+
+  it('does not pin for a live top-level edit when the reader is 10 px above the bottom', () => {
+    const view = renderController({ fromBottom: 10 });
+
+    view.arrive(editOf('$edit-long', READ_UP_TO), true);
+
+    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.pin()).toEqual(NO_PIN);
   });
 
   it('repaints for a local echo and its status changes, and never pins', () => {
@@ -590,7 +610,7 @@ describe('useRoomLiveRenderController, thread open', () => {
 
     expect(view.setSupplementalThreadEvents).not.toHaveBeenCalled();
     expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(1);
-    expect(view.pin()).toEqual({ count: 1, smooth: false });
+    expect(view.pin()).toEqual({ count: 1, smooth: false, followGrowth: true });
   });
 
   it.each([30, 60, 85, 140])(
@@ -644,7 +664,7 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(view.setSupplementalThreadEvents).toHaveBeenLastCalledWith(THREAD_ID, [reply]);
     expect(view.observeLiveTail).toHaveBeenCalledTimes(1);
     expect(view.observeLiveTail).toHaveBeenCalledWith(THREAD_ID);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
 
     const reaction = reactionTo('$reaction', THREAD_ROW);
     view.arrive(reaction, true);
@@ -653,7 +673,7 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(view.observeLiveTail).toHaveBeenCalledTimes(1);
     expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(2);
     // Not a reply: the reader stays at the bottom without an animation.
-    expect(view.pin()).toEqual({ count: 2, smooth: false });
+    expect(view.pin()).toEqual({ count: 2, smooth: false, followGrowth: true });
   });
 
   it('does not observe the live tail while the window stops short of it', () => {

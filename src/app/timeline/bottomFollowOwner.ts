@@ -1,8 +1,16 @@
 import type { MutableRefObject } from 'react';
 import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
 
-/** The shared pin request. Only the footer producer supplies the hold deferral flag. */
-export type ScrollToBottomState = { count: number; smooth: boolean; footerPinDeferred?: boolean };
+/**
+ * The shared pin request. Footer producers set `footerPinDeferred`; live arrivals and edits set
+ * `followGrowth` so post-measurement height growth stays pinned until the reader takes ownership.
+ */
+export type ScrollToBottomState = {
+  count: number;
+  smooth: boolean;
+  footerPinDeferred?: boolean;
+  followGrowth?: boolean;
+};
 
 export const requestBottomPin = (
   ref: MutableRefObject<ScrollToBottomState>,
@@ -11,6 +19,15 @@ export const requestBottomPin = (
 ): number => {
   const count = ref.current.count + 1;
   ref.current = { count, smooth, footerPinDeferred };
+  return count;
+};
+
+export const requestLiveBottomPin = (
+  ref: MutableRefObject<ScrollToBottomState>,
+  smooth = false
+): number => {
+  const count = ref.current.count + 1;
+  ref.current = { count, smooth, followGrowth: true };
   return count;
 };
 
