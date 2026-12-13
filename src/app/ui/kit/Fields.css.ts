@@ -138,10 +138,10 @@ export const Quiet = style([
     },
   },
 ]);
-globalStyle(`${Quiet} > input::placeholder`, {
+globalStyle(`${Inset}::placeholder, ${Inset} > input::placeholder, ${Quiet} > input::placeholder`, {
   '@media': {
     '(prefers-contrast: more)': {
-      color: 'color-mix(in srgb, currentColor 86%, transparent)',
+      color: 'color-mix(in srgb, currentColor 90%, transparent)',
       opacity: 1,
     },
   },
