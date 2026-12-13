@@ -23,6 +23,7 @@ import {
 import { ReactEditor } from 'slate-react';
 import { callStartingAtom, isCallLive, useInCall } from '../../calls/callStore';
 import { computerOwnsKeyboardEvent, computerOwnsKeyboardFocus } from '../../computer/computerFocus';
+import { isDeepTraceRecording, recordDeepTraceEvent } from '../../diagnostics/deepTrace';
 import { restoreEditorContent } from '../../editor/utils';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
@@ -456,7 +457,7 @@ export const useRoomInputDictation = ({
   }, [callbacksRef, clearSelectionRef, consumeSelectionRef, editor, rootRef, sendKey, store]);
 
   const start = useCallback(
-    ({ fromShortcut = false }: { fromShortcut?: boolean } = {}): boolean => {
+    (source?: 'click' | 'shortcut'): boolean => {
       const pendingFocus = pendingButtonFocusRef.current;
       pendingButtonFocusRef.current = undefined;
       if (!provider) return false;
@@ -470,6 +471,9 @@ export const useRoomInputDictation = ({
       ) {
         return false;
       }
+      const traceStartup = source === 'click' && isDeepTraceRecording();
+      if (traceStartup) recordDeepTraceEvent('dictation.start.click');
+      const fromShortcut = source === 'shortcut';
       setLocalNotice(undefined);
       clearSelectionRef();
       if (fromShortcut) {
@@ -488,6 +492,7 @@ export const useRoomInputDictation = ({
         roomId,
         target: provider.target,
         sessionId,
+        traceStartup,
         createSession: callbacksRef.current.createSession,
       });
       provider.warmSpeech?.();
@@ -797,7 +802,7 @@ export const useRoomInputDictation = ({
     showingLive: () =>
       !store.get(detachedDictationSendsAtom).has(sendKey) &&
       store.get(liveCaptureAtom)?.kind === 'dictation',
-    startFromShortcut: () => start({ fromShortcut: true }),
+    startFromShortcut: () => start('shortcut'),
     finish: handleFinish,
   });
 
@@ -876,7 +881,7 @@ export const useRoomInputDictation = ({
             pendingButtonFocusRef.current = undefined;
           }}
           onClick={() => {
-            start();
+            start('click');
           }}
           onMouseDown={keepTextFocus}
           variant="SurfaceVariant"

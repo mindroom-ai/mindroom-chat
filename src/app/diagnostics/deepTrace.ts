@@ -310,6 +310,18 @@ const roundMetric = (value: number): number => Math.round(value * 10) / 10;
 
 const STATIC_EVENT_NAMES = new Set([
   ...Object.values(THREAD_TRACE_PHASES).map(([name]) => name),
+  'dictation.start.browser.mic_settled',
+  'dictation.start.browser.mic_start',
+  'dictation.start.browser.setup',
+  'dictation.start.browser.worklet_settled',
+  'dictation.start.browser.worklet_start',
+  'dictation.start.capture_request',
+  'dictation.start.click',
+  'dictation.start.failed',
+  'dictation.start.first_pcm_frame',
+  'dictation.start.native.bridge_ready',
+  'dictation.start.native.bridge_start',
+  'dictation.start.recording_ready',
   'error.global',
   'error.unhandled_rejection',
   'lifecycle.hidden',

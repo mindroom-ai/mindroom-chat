@@ -191,10 +191,12 @@ export const startNativeIOSDictationCapture = async ({
   onFrame,
   onInterrupted,
   signal,
+  onBridgeReady,
 }: {
   onFrame: (frame: Float32Array) => void;
   onInterrupted: () => void;
   signal?: AbortSignal;
+  onBridgeReady?: () => void;
 }) => {
   const events = new CaptureEvents();
   let capture: CaptureId | undefined;
@@ -239,6 +241,7 @@ export const startNativeIOSDictationCapture = async ({
     if (signal?.aborted) throw abortError();
     signal?.addEventListener('abort', dispose, { once: true });
     events.openAfterStart(id);
+    onBridgeReady?.();
   } catch (error) {
     dispose();
     throw microphoneError(error);

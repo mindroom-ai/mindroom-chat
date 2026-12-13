@@ -96,7 +96,7 @@ it('uses native capture only for iOS with the plugin and the built-in priority s
 
 describe('dictation capture', () => {
   it('defers startup frames, decodes s16le and flushes the padded tail exactly once', async () => {
-    const handlers = callbacks();
+    const handlers = { ...callbacks(), onBridgeReady: vi.fn() };
     native.startDictationCapture.mockImplementationOnce(async () => {
       frame('old', pcm(200));
       frame('current', pcm(-32_768, 16_384, 32_767));
@@ -106,6 +106,7 @@ describe('dictation capture', () => {
     const capture = await startNativeIOSDictationCapture(handlers);
     expect(hasActiveNativeIOSCapture()).toBe(true);
     expect(native.startDictationCapture).toHaveBeenCalledWith({ priority: 'builtIn' });
+    expect(handlers.onBridgeReady).toHaveBeenCalledOnce();
     expect(handlers.onFrame).not.toHaveBeenCalled();
     await vi.runAllTimersAsync();
     const first = handlers.onFrame.mock.calls[0]![0];
@@ -171,7 +172,12 @@ describe('dictation capture', () => {
       started.resolve();
       return result.promise;
     });
-    const capture = startNativeIOSDictationCapture({ ...callbacks(), signal: controller.signal });
+    const onBridgeReady = vi.fn();
+    const capture = startNativeIOSDictationCapture({
+      ...callbacks(),
+      signal: controller.signal,
+      onBridgeReady,
+    });
     await started.promise;
     controller.abort();
     await expect(capture).rejects.toMatchObject({ name: 'AbortError' });
@@ -180,6 +186,7 @@ describe('dictation capture', () => {
     result.resolve({ id: 'late' });
     await result.promise;
     expect(native.cancelDictationCapture).toHaveBeenCalledExactlyOnceWith({ id: 'late' });
+    expect(onBridgeReady).not.toHaveBeenCalled();
   });
 });
 

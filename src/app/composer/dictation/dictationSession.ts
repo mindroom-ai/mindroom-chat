@@ -1,4 +1,5 @@
 import { isMindroomAbort, MindroomServerError } from '../../computer/clientSessions';
+import { recordDeepTraceEvent } from '../../diagnostics/deepTrace';
 import { VOICE_WAVEFORM_SAMPLE_INTERVAL_MS } from '../../lib/audioWaveform';
 import { pauseAllMediaElements } from '../../lib/dom';
 import { NativeIOSAudioError } from '../../native/nativeAudio';
@@ -119,6 +120,8 @@ export type DictationSessionOptions = DictationAudioCaptureOptions & {
   maxRetainedWavBytes?: number;
   loadVad?: (signal?: AbortSignal) => Promise<SileroVadInstance>;
   captureFactory?: DictationCaptureFactory;
+  /** Trace only the initial capture of an opted-in composer Dictate click. */
+  traceStartup?: boolean;
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   finishPolishTimeoutMs?: number;
@@ -709,6 +712,10 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     const requestAbort = new AbortController();
     captureAbort = requestAbort;
     requestMode = mode;
+    const traceStartup =
+      mode === 'start' && options.traceStartup === true && generation === activeGen;
+    let awaitingFirstFrame = traceStartup;
+    if (traceStartup) recordDeepTraceEvent('dictation.start.capture_request');
 
     try {
       const handle = await captureFactory({
@@ -716,6 +723,16 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
           if (generation === activeGen && (snapshot.phase === 'recording' || flushingCapture)) {
             const pos = segmenter?.pushFrame(frame);
             if (pos !== null && pos !== undefined) {
+              if (
+                awaitingFirstFrame &&
+                captureGeneration === activeCaptureGen &&
+                snapshot.phase === 'recording' &&
+                !flushingCapture &&
+                frame.length > 0
+              ) {
+                awaitingFirstFrame = false;
+                recordDeepTraceEvent('dictation.start.first_pcm_frame');
+              }
               checkpointer.pushTailFrame(frame, pos);
             }
           }
@@ -726,6 +743,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
           }
         },
         signal: requestAbort.signal,
+        traceStartup,
       });
       if (generation !== activeGen || captureGeneration !== activeCaptureGen) {
         handle.dispose();
@@ -736,6 +754,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       activeCapture = handle;
       ensureVadLoading(activeGen);
       recordingStartedAt = now();
+      if (traceStartup) recordDeepTraceEvent('dictation.start.recording_ready');
       publish({
         phase: 'recording',
         ...(mode === 'start' ? { elapsedMs: 0 } : { recovered: false }),
@@ -745,6 +764,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       return true;
     } catch (error) {
       if (generation === activeGen && captureGeneration === activeCaptureGen) {
+        if (traceStartup) recordDeepTraceEvent('dictation.start.failed');
         requestMode = undefined;
         captureAbort = undefined;
         const message = describeCaptureError(error);
