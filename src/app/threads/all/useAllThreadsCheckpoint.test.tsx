@@ -34,6 +34,7 @@ import { roomThreadFilterAtomFamily } from '../overview/roomThreadFilterState';
 import {
   decrypted,
   enableEncryption,
+  listRoot,
   liveEntry,
   captureLive,
   reply,
@@ -421,6 +422,15 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     }
     const cold = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
     expect(cold(row).entry?.summaryText).toBe(title);
+    const visible = cold(row, undefined, { root: new MatrixEvent(file.event) });
+    expect.soft(visible.entry?.summaryText).toBe(title);
+    const listed = (count: number) => {
+      const room = setup().roomById.get(ORCHARD)!;
+      const live = listRoot(room, new MatrixEvent(file.event), new MatrixEvent(answer.event), count);
+      return checkpointModel.createCheckpointRoomReader(room, ME)(row, live);
+    };
+    expect.soft(cold(listed(2).next!.fact).entry?.summaryText).toBe(title);
+    expect(listed(1).entry?.summaryText).not.toContain('Lavender');
     await saveRoomEventsToCache(SESSION, ORCHARD, [
       {
         ...file.event,
