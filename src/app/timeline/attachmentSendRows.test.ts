@@ -171,3 +171,31 @@ it('resolves reactions for a room-level sibling borrowed into an open thread', (
   );
   expect(ownsRow()).toBe(true);
 });
+
+it('keeps attachment and gallery order when an earlier loaded file moves into the window', () => {
+  const key = 'org.example.source_id';
+  const event = (id: string, content: Record<string, unknown>) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: '!room:example.org',
+      sender: '@sender:example.org',
+      origin_server_ts: 7,
+      type: 'm.room.message',
+      content: { ...content, [key]: 'joint' },
+    });
+  const file = { msgtype: 'm.image', body: 'Photo', url: 'mxc://example.org/photo' };
+  const first = event('$first', file);
+  const anchor = event('$text', { msgtype: 'm.text', body: 'Text' });
+  const last = event('$last', file);
+  const loaded = [first, anchor, last];
+  const room = {
+    getUnfilteredTimelineSet: () => ({ getTimelines: () => [{ getEvents: () => [last, anchor] }] }),
+  } as unknown as Room;
+  const relatedContentKeys = [key];
+  for (const rows of [loaded.slice(1), loaded]) {
+    const extraEvents = loadedRoomAttachmentSiblings(room, rows, relatedContentKeys, false, loaded);
+    const sends = attachmentSendRows({ rows, extraEvents, relatedContentKeys });
+    expect(sends.byAnchor.get('$text')?.members).toEqual([anchor, first, last]);
+    expect(expandAttachmentSendRows(loaded, sends)).toEqual([anchor, first, last]);
+  }
+});

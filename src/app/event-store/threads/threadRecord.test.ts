@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { EventStatus, MatrixEvent, RelationType } from 'matrix-js-sdk';
-import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { createClient, EventStatus, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord, buildThreadRecordMap } from './threadRecord';
 import * as threadUtils from './threadUtils';
@@ -198,7 +197,7 @@ describe('buildThreadRecord', () => {
     expect(build().foldedAttachmentReplies).toBeUndefined();
   });
 
-  it('counts a text-anchored reply once without replacing its same-timestamp preview with a file', () => {
+  it('counts a text-anchored reply once unless a member owns a row, and updates the preview', () => {
     const key = 'org.example.source_id';
     const root = makeRootWithServerCount(5);
     const reply = (id: string, content: Record<string, unknown>) =>
@@ -220,6 +219,7 @@ describe('buildThreadRecord', () => {
     const replies = [first, text, tail];
     const thread = Object.assign(makeSdkThread(root, replies, 5), { replyToEvent: tail });
     const room = makeRoom({ rootEvent: root, thread });
+    vi.mocked(room.getThread).mockImplementation((id) => (id === '$root' ? thread : null));
     const options = {
       room,
       threadRootId: '$root',
@@ -247,6 +247,63 @@ describe('buildThreadRecord', () => {
     expect(
       buildThreadRecord({ ...options, relatedAttachmentKeys: [] }).foldedAttachmentReplies
     ).toBeUndefined();
+
+    const sdkRoom = new Room(
+      room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:server'
+    );
+    vi.mocked(room.getUnfilteredTimelineSet).mockReturnValue(sdkRoom.getUnfilteredTimelineSet());
+    const reaction = new MatrixEvent({
+      event_id: '$reaction',
+      type: 'm.reaction',
+      room_id: room.roomId,
+      sender: '@me:server',
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$tail', key: '👍' } },
+    });
+    sdkRoom.relations.aggregateChildEvent(reaction);
+    const unfolded = buildThreadRecord(options);
+    expect(unfolded.foldedAttachmentReplies).toBeUndefined();
+    expect(unfolded.presentation.latestReplyPreviewText).toBe('Last');
+    expect(unfolded.cache.expectedReplyCount).toBe(5);
+    reaction.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }), sdkRoom);
+    expect(buildThreadRecord(options)).toMatchObject({
+      foldedAttachmentReplies: 2,
+      presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
+    });
+  });
+
+  it('keeps the later native file as the reply preview with no plugin enabled', () => {
+    const root = makeRootWithServerCount(2);
+    const replies = [0, 1].map(
+      (index) =>
+        new MatrixEvent({
+          event_id: `$file${index}`,
+          sender: '@sender:server',
+          room_id: '!room:server',
+          type: 'm.room.message',
+          origin_server_ts: 2000 + index,
+          content: {
+            msgtype: 'm.file',
+            body: `File ${index}`,
+            url: `mxc://server/file${index}`,
+            'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+            'io.mindroom.submission': {
+              id: 'send',
+              more: index === 0,
+              version: 2,
+              index,
+              total: 2,
+              role: 'attachment',
+            },
+          },
+        })
+    );
+    const room = makeRoom({ rootEvent: root, thread: makeSdkThread(root, replies, 2) });
+    expect(buildThreadRecord({ room, threadRootId: '$root' })).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'File 1', messageCount: 2 },
+    });
   });
 
   it("shows a partly loaded thread's total count on the card and the badge", () => {

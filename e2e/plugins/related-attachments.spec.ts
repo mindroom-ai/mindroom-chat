@@ -217,6 +217,10 @@ test('related media stays on its text in the room and thread while the plugin is
     await expect(card.locator('[data-compact-card-preview]')).toContainText(
       'Survey answer with charts'
     );
+    const replyReaction = await sendReaction(HOMESERVER, user.accessToken, roomId, detail, '👍');
+    await expect(card.getByTitle('4 msgs')).toBeVisible();
+    await redactEvent(HOMESERVER, user.accessToken, roomId, replyReaction, 'Remove reaction');
+    await expect(card.getByTitle('2 msgs')).toBeVisible();
     const preferExample = (enabled: boolean) =>
       matrixFetch(
         HOMESERVER,
@@ -246,6 +250,9 @@ test('related media stays on its text in the room and thread while the plugin is
       row(answer).getByRole('button', { name: 'Copy Link: chart.png', exact: true })
     ).toBeVisible();
 
+    // Jump to Time stores Classic mode. Return to Threads for the badge baseline.
+    await setRoomCompact(page, true);
+    await setRoomCompact(page, false);
     await page.goto(`${path}?plugins=off`);
     await expect(row(east)).toBeVisible();
     await expect(copy('east.png')).toHaveCount(0);

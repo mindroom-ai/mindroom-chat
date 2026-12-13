@@ -496,11 +496,13 @@ export const useThreadIndex = ({
     if (skipBuild) return [] as MatrixEvent[];
     return getLinkedTimelineEvents(linkedTimelines);
   }, [skipBuild, linkedTimelines]);
-  const relatedAttachmentFallbackReplies = useMemo(
-    () =>
-      !skipBuild && relatedAttachmentKeys.length ? getHistoryReplies(linkedTimelines) : undefined,
-    [linkedTimelines, relatedAttachmentKeys, skipBuild]
-  );
+  const relatedAttachmentFallbackReplies = useMemo(() => {
+    // Retained replies can arrive on the same timeline chain and only repaint its row projection.
+    void renderableEventEntries;
+    return !skipBuild && relatedAttachmentKeys.length
+      ? getHistoryReplies(linkedTimelines)
+      : undefined;
+  }, [linkedTimelines, relatedAttachmentKeys, renderableEventEntries, skipBuild]);
   const threadReplyCountMap = useMemo(() => {
     void trustVersion;
     return skipBuild
@@ -651,6 +653,7 @@ export const useThreadIndex = ({
     trustVersion,
   ]);
   const pinnedEventIds = usePinnedEventIds(room);
+  const attachmentPins = relatedAttachmentKeys.length ? pinnedEventIds : undefined;
   const compactDiscovery = compactViewRequested && !threadId && !paused;
   const pinnedThreadEvents = usePinnedThreadEvents(room, compactDiscovery);
   const standalone = useRoomStandaloneRoots(room, compactDiscovery);
@@ -755,6 +758,7 @@ export const useThreadIndex = ({
   const baseRecordMaps = useMemo(() => {
     if (warmPeek) return EMPTY_RECORD_MAPS;
     // Hydration and trust changes can affect records without changing any input maps.
+    void attachmentPins;
     void overviewRefreshCounter;
     void trustVersion;
     const stats = isDeepTraceRecording()
@@ -815,6 +819,7 @@ export const useThreadIndex = ({
     scheduledStatusMap,
     relatedAttachmentKeys,
     relatedAttachmentFallbackReplies,
+    attachmentPins,
     overviewRefreshCounter,
     overviewChanges,
   ]);

@@ -5,10 +5,12 @@ import {
   type CompleteAttachmentSend,
 } from '../event-store/timeline/completeAttachmentSends';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
+import { hasAttachmentSendRowOwner } from '../event-store/timeline/attachmentSendRowOwners';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { SUBMISSION_CONTENT_KEY, readSubmissionPart } from '../matrix/protocol/submission';
-import { getEventReactions } from '../matrix/room';
+
+export { memberTimelineSet } from '../event-store/timeline/attachmentSendRowOwners';
 
 export type AttachmentSendRows = {
   byAnchor: ReadonlyMap<string, CompleteAttachmentSend>;
@@ -41,7 +43,8 @@ export const loadedRoomAttachmentSiblings = (
   room: Room,
   rows: readonly MatrixEvent[],
   relatedContentKeys: readonly string[],
-  includeThreads = false
+  includeThreads = false,
+  orderedRows?: readonly MatrixEvent[]
 ): MatrixEvent[] | undefined => {
   if (!relatedContentKeys.length) return undefined;
   const times = new Map<string, Set<number>>();
@@ -55,16 +58,15 @@ export const loadedRoomAttachmentSiblings = (
   if (!times.size) return undefined;
 
   const matches = (event: MatrixEvent) => times.get(event.getSender() ?? '')?.has(event.getTs());
-  const siblings = room
-    .getUnfilteredTimelineSet()
-    .getTimelines()
-    .flatMap((timeline) =>
-      timeline
-        .getEvents()
-        .filter(
-          (event) => !isThreadReplyEvent(event.getId() ?? '', event.threadRootId) && matches(event)
-        )
-    );
+  // Prefer the full history projection's order, including replies retained only by Classic.
+  const siblings = orderedRows?.filter(matches) ?? [];
+  for (const timeline of room.getUnfilteredTimelineSet().getTimelines()) {
+    for (const event of timeline.getEvents()) {
+      if (!isThreadReplyEvent(event.getId() ?? '', event.threadRootId) && matches(event)) {
+        siblings.push(event);
+      }
+    }
+  }
   if (includeThreads) {
     const roots = new Set(rows.flatMap((row) => row.threadRootId ?? []));
     for (const id of roots) {
@@ -76,13 +78,6 @@ export const loadedRoomAttachmentSiblings = (
     }
   }
   return siblings;
-};
-
-export const memberTimelineSet = (room: Room, event: MatrixEvent, fallback: EventTimelineSet) => {
-  const root = event.threadRootId;
-  return root && root !== event.getId()
-    ? (room.getThread(root)?.timelineSet ?? fallback)
-    : room.getUnfilteredTimelineSet();
 };
 
 export const attachmentSendRows = ({
@@ -105,10 +100,13 @@ export const attachmentSendRows = ({
   room?: Room;
 }): AttachmentSendRows => {
   const extra = loadedChildren && rows.flatMap((row) => loadedChildren(row) ?? []);
+  // Loaded candidates come first so moving the window cannot reorder a send's media.
   const events =
-    extra?.length || extraEvents?.length
-      ? [...rows, ...(extra ?? []), ...(extraEvents ?? [])]
-      : rows;
+    relatedContentKeys?.length && extraEvents?.length
+      ? [...new Set([...extraEvents, ...rows, ...(extra ?? [])])]
+      : extra?.length || extraEvents?.length
+        ? [...rows, ...(extra ?? []), ...(extraEvents ?? [])]
+        : rows;
   const groups = planCompleteAttachmentSends(events, {
     relatedContentKeys,
     getContent,
@@ -150,14 +148,5 @@ export const ownsAttachmentSendRow = (
   timelineSet: EventTimelineSet,
   pinned: ReadonlySet<string>,
   forks: ReadonlyMap<string, unknown>
-): boolean => {
-  const id = event.getId()!;
-  const memberSet = memberTimelineSet(room, event, timelineSet);
-  return (
-    pinned.has(id) ||
-    forks.has(id) ||
-    (room.getThread(id)?.length ?? 0) > 0 ||
-    !!getEventReactions(timelineSet, id)?.getRelations().length ||
-    (memberSet !== timelineSet && !!getEventReactions(memberSet, id)?.getRelations().length)
-  );
-};
+): boolean =>
+  forks.has(event.getId()!) || hasAttachmentSendRowOwner(room, event, timelineSet, pinned);

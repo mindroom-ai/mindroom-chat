@@ -119,6 +119,7 @@ export function RoomRowsTimeline({
 }) {
   const { room, eventId, viewMode } = props;
   const { env, threadIndex, windowState, latestAtTop, compactCards, trusted } = state;
+  const { renderableEvents } = state;
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
   const showThreadRepliesInRoom = viewMode === 'classic';
@@ -365,7 +366,8 @@ export function RoomRowsTimeline({
         room,
         state.loadedWindowRows,
         relatedContentKeys,
-        showThreadRepliesInRoom
+        showThreadRepliesInRoom,
+        renderableEvents
       ),
       loadedChildren: showThreadRepliesInRoom
         ? undefined
@@ -389,6 +391,7 @@ export function RoomRowsTimeline({
     pinnedEventIds,
     relatedContentKeys,
     relatedAttachmentsEnabled,
+    renderableEvents,
     room,
     rowDataRevision,
     rowTimelineSet,

@@ -53,6 +53,8 @@ import {
   planCompleteAttachmentSends,
   relatedAttachmentIdentity,
 } from '../timeline/completeAttachmentSends';
+import { hasAttachmentSendRowOwner, memberTimelineSet } from '../timeline/attachmentSendRowOwners';
+import { getRoomPinnedEventIds } from './threadPinning';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -197,7 +199,12 @@ export type ThreadRecordReuse = {
   pass?: symbol;
 };
 
-type RoomSources = readonly [listed: boolean, receiptVersion: number, trustVersion: number];
+type RoomSources = readonly [
+  listed: boolean,
+  receiptVersion: number,
+  trustVersion: number,
+  attachmentPins?: readonly string[],
+];
 
 type ThreadRecordSources = {
   options: BuildThreadRecordOptions;
@@ -212,6 +219,7 @@ type BuildThreadRecordContext = {
   room: Room;
   currentUserId: string | undefined;
   serverListed: boolean;
+  attachmentPins?: ReadonlySet<string>;
   mainTimelineReadTs?: number;
   hasMainTimelineReadTs?: boolean;
   pendingByThread?: ReadonlyMap<string, MatrixEvent[]> | null;
@@ -228,16 +236,21 @@ const recordSources = new WeakMap<ThreadRecord, ThreadRecordSources>();
 /**
  * What every record of a room reads that changes without an event of its thread: whether the
  * room's thread list is in (it decides whose reply count is used), the receipt events the room
- * holds, and which senders are trusted (which affects reply visibility and previews).
+ * holds, which senders are trusted (which affects reply visibility and previews), and pins
+ * when enabled external attachment groups need to keep pinned rows visible.
  */
-const getRoomSources = (room: Room): RoomSources => [
+const getRoomSources = (room: Room, relatedAttachmentKeys?: readonly string[]): RoomSources => [
   roomThreadListIsListed(room),
   receiptEventsVersion(room),
   getAgentTrustVersion(room.roomId),
+  relatedAttachmentKeys?.length ? getRoomPinnedEventIds(room) : undefined,
 ];
 
 const sameRoomSources = (left: RoomSources, right: RoomSources): boolean =>
-  left[0] === right[0] && left[1] === right[1] && left[2] === right[2];
+  left[0] === right[0] &&
+  left[1] === right[1] &&
+  left[2] === right[2] &&
+  sameOption(left[3], right[3]);
 
 /** The same value, or two lists or objects that hold the same values. */
 const sameOption = (left: unknown, right: unknown): boolean => {
@@ -508,15 +521,13 @@ export const buildThreadRecord = ({
         {
           relatedContentKeys: relatedAttachmentKeys,
           isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
-          getContent: (event) =>
-            getLatestMessageContent(
-              event,
-              getEditedEvent(
-                event.getId()!,
-                event,
-                thread?.timelineSet ?? room.getUnfilteredTimelineSet()
-              )
-            ),
+          getContent: (event) => {
+            const fallback = thread?.timelineSet ?? room.getUnfilteredTimelineSet();
+            const set = relatedAttachmentKeys?.length
+              ? memberTimelineSet(room, event, fallback)
+              : fallback;
+            return getLatestMessageContent(event, getEditedEvent(event.getId()!, event, set));
+          },
         }
       )
     : [];
@@ -524,16 +535,24 @@ export const buildThreadRecord = ({
   const foldedAttachmentIds = new Set<string>();
   const fallbackAnchorCandidates = fallbackReplies?.length ? new Set(fallbackReplies) : undefined;
   const classicPreviewAnchors: MatrixEvent[] = [];
+  let attachmentPins = context?.attachmentPins;
   let rootCaption: MatrixEvent | undefined;
   let rootMemberIds: ReadonlySet<string> | undefined;
   for (const send of completeSends) {
     const children = send.members.filter((event) => event !== send.anchor);
+    const textAnchored = send.anchor === send.caption;
+    if (textAnchored) {
+      attachmentPins ??= new Set(getRoomPinnedEventIds(room));
+      const roomSet = room.getUnfilteredTimelineSet();
+      if (
+        children.some((event) => hasAttachmentSendRowOwner(room, event, roomSet, attachmentPins!))
+      )
+        continue;
+      children.forEach((event) => foldedAttachmentIds.add(event.getId()!));
+      if (fallbackAnchorCandidates?.has(send.anchor)) classicPreviewAnchors.push(send.anchor);
+    }
     for (const child of children) {
       foldedReplyIds.add(child.getId()!);
-      if (child !== send.caption) foldedAttachmentIds.add(child.getId()!);
-    }
-    if (send.anchor === send.caption && fallbackAnchorCandidates?.has(send.anchor)) {
-      classicPreviewAnchors.push(send.anchor);
     }
     if (send.anchor.getId() === threadRootId) {
       rootCaption = send.caption;
@@ -744,7 +763,7 @@ export const buildThreadRecordMap = ({
     }
   }
   const records = new Map<string, ThreadRecord>();
-  const roomSources = getRoomSources(room);
+  const roomSources = getRoomSources(room, relatedAttachmentKeys);
   const builtAt = reuse?.changes.count ?? 0;
   const pass = reuse?.pass;
   const standing = (
@@ -781,6 +800,7 @@ export const buildThreadRecordMap = ({
     room,
     currentUserId,
     serverListed: roomSources[0],
+    attachmentPins: roomSources[3] && new Set(roomSources[3]),
     memberDisplayNames: new Map(),
     receiptLookup,
   };
