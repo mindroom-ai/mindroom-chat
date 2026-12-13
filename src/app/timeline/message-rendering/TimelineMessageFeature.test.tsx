@@ -1770,14 +1770,18 @@ describe('Fork from here', () => {
   ])('preserves the cutoff and member edit set (%j)', async ({ textAnchor, threadRootId }) => {
     const { Message } = await import('../../messages/Message');
     const room = makeRoom() as unknown as Room;
-    const anchor = makeEvent('$thread', {
+    const anchorId = threadRootId ? '$answer' : '$thread';
+    const fileId = '$z-file';
+    const anchor = makeEvent(anchorId, {
       ts: 1,
+      threadRootId,
       content: textAnchor
         ? { msgtype: 'm.text', body: 'Caption' }
         : { msgtype: 'm.file', body: 'First file', url: 'mxc://example.org/first' },
     }) as unknown as MatrixEvent;
-    const file = makeEvent('$file', {
-      ts: 3,
+    // Same timestamp as the text, but the file sorts after it in the thread.
+    const file = makeEvent(fileId, {
+      ts: 1,
       threadRootId,
       content: { msgtype: 'm.file', body: 'Old filename', url: 'mxc://example.org/file' },
     }) as unknown as MatrixEvent;
@@ -1788,7 +1792,7 @@ describe('Fork from here', () => {
       sender: file.getSender(),
       origin_server_ts: 4,
       content: {
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$file' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: fileId },
         'm.new_content': {
           msgtype: 'm.file',
           body: 'Updated filename',
@@ -1798,7 +1802,7 @@ describe('Fork from here', () => {
     });
     const relations = {
       getChildEventsForEvent: (id: string, relation: string) =>
-        id === '$file' && relation === 'm.replace' ? { getRelations: () => [edit] } : undefined,
+        id === fileId && relation === 'm.replace' ? { getRelations: () => [edit] } : undefined,
     };
     if (threadRootId) {
       vi.spyOn(room, 'getThread').mockReturnValue({
@@ -1816,22 +1820,24 @@ describe('Fork from here', () => {
       const { renderer } = await mountFeature([rowFor(anchor)], '$thread', undefined, {
         room,
         attachmentSends: {
-          byAnchor: new Map([['$thread', { anchor, caption, members: [anchor, file] }]]),
-          hiddenEventIds: new Set(['$file']),
+          byAnchor: new Map([[anchorId, { anchor, caption, members: [anchor, file] }]]),
+          hiddenEventIds: new Set([fileId]),
         },
       });
       const message = renderer.root.findByType(Message);
       expect(message.props.firstAttachmentName).toBe(textAnchor ? undefined : 'First file');
       expect(
         renderedContent(renderer)
-          .find(({ props }) => props.eventId === '$file')
+          .find(({ props }) => props.eventId === fileId)
           ?.props.getContent().body
       ).toBe('Updated filename');
       startFork.mockClear();
       act(() => {
-        message.props.onForkClick?.('$thread');
+        message.props.onForkClick?.(anchorId);
       });
-      expect(forkRefs()).toEqual([{ threadId: '$thread', eventId: '$thread' }]);
+      expect(forkRefs()).toEqual([
+        { threadId: '$thread', eventId: threadRootId ? fileId : anchorId },
+      ]);
     } finally {
       edited.mockRestore();
       content.mockRestore();

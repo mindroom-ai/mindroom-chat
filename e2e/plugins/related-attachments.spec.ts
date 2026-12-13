@@ -103,9 +103,10 @@ const seedRelatedAttachments = async (page: Page) => {
   };
   const sendReply = (content: Record<string, unknown>, offset: number) =>
     send({ ...content, 'm.relates_to': thread }, offset);
+  // Thread rows sort by time, not root first. Put this reply first regardless of its event ID.
   const quote = await send(
     { ...text('Quoted survey'), 'm.relates_to': { ...thread, is_falling_back: false } },
-    300
+    99
   );
   const chart = await sendReply({ ...image('chart.png'), [KEY]: 'answer' }, 400);
   const answer = await sendReply({ ...text('Survey answer with charts'), [KEY]: 'answer' }, 400);

@@ -105,6 +105,7 @@ import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
+import { eventBelongsToThread } from '../../event-store/threads/threadUtils';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPrefixTimelineSet';
 import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
@@ -931,14 +932,12 @@ export const useTimelineMessageFeature = ({
         eventRoom.roomId === forkDestRoom.roomId ||
         !eventEncrypted ||
         !!forkDestRoom.hasEncryptionStateEvent?.();
-      // A native send can extend the cutoff within its thread. External files belong to the
-      // text anchor and may have arrived after intervening replies; do not move its cutoff.
+      // Keep all of the send's in-thread members in the fork, but not borrowed room files.
       const forkPoint =
-        attachmentSend && attachmentSend.anchor !== attachmentSend.caption
+        threadId && attachmentSend
           ? attachmentSend.members.reduce(
               (last, member) =>
-                (member.threadRootId === threadId || member.getId() === threadId) &&
-                compareThreadRenderOrder(last, member) < 0
+                eventBelongsToThread(member, threadId) && compareThreadRenderOrder(last, member) < 0
                   ? member
                   : last,
               event

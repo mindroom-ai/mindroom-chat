@@ -386,11 +386,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // The feature revision includes trust changes in this room and cross-room fork prefixes.
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const relatedKeys = useRelatedAttachmentKeys();
-  const first = ownThreadEvents[0];
-  const roomRoot =
-    first?.getId() === threadId && (!first.threadRootId || first.threadRootId === threadId)
-      ? first
-      : undefined;
+  // A reply can sort before the root when their timestamps tie.
+  const roomRoot = relatedKeys.length
+    ? ownThreadEvents.find(
+        (event) =>
+          event.getId() === threadId && (!event.threadRootId || event.threadRootId === threadId)
+      )
+    : undefined;
   const rootPeers = useMemo(() => {
     void rowDataRevision;
     return roomRoot && loadedRoomAttachmentSiblings(room, [roomRoot], relatedKeys);
