@@ -65,6 +65,12 @@ import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimelin
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
+import {
+  attachmentSendRows,
+  EMPTY_ATTACHMENT_SEND_ROWS,
+  hiddenBeforeAttachmentSendFolding,
+  ownsAttachmentSendRow,
+} from './attachmentSendRows';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
@@ -80,8 +86,7 @@ import {
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
-import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { eventBelongsToThread } from '../event-store/threads/threadUtils';
+import { eventBelongsToThread, getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
@@ -658,7 +663,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (shownForkPoint) ids.add(shownForkPoint);
     return ids;
   }, [forkStartId, revealed, shownForkPoint]);
-  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
+  const { pasteAttachments, isHiddenBeforeFolding: isHiddenWithPastes } = usePasteAttachmentPlan({
     events: threadEvents,
     getContent: getRowContent,
     isHidden: isHiddenWithoutPastes,
@@ -668,6 +673,47 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       timelineSetFor: timelineSetForRow,
     }),
   });
+
+  const attachmentSends = useMemo(() => {
+    if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
+    const pinned = new Set(pinnedRowIds);
+    if (findResultId) pinned.add(findResultId);
+    return attachmentSendRows({
+      room,
+      rows: threadEvents,
+      getContent: getRowContent,
+      isHidden: (event) => {
+        const id = event.getId() ?? '';
+        return (
+          isHiddenWithoutPastes(event) ||
+          voiceTranscripts.byVoiceId.has(id) ||
+          voiceTranscripts.pendingVoiceIds.has(id) ||
+          replyCards.byReply.has(id) ||
+          secretRequestPlan.byReply.has(id) ||
+          forkPrefixEventIds.has(id)
+        );
+      },
+      keepsRow: (event) => ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, forksByPoint),
+    });
+  }, [
+    findResultId,
+    findSearching,
+    forkPrefixEventIds,
+    forksByPoint,
+    getRowContent,
+    isHiddenWithoutPastes,
+    pinnedRowIds,
+    replyCards,
+    room,
+    rowTimelineSet,
+    secretRequestPlan.byReply,
+    threadEvents,
+    voiceTranscripts,
+  ]);
+  const isHiddenBeforeFolding = useMemo(
+    () => hiddenBeforeAttachmentSendFolding(attachmentSends, isHiddenWithPastes),
+    [attachmentSends, isHiddenWithPastes]
+  );
 
   const isTitleRowHidden = useMemo(() => {
     const inlineCardIds = inlineSecretRequestCardIds(secretRequestPlan.byReply);
@@ -767,6 +813,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         approvalTimeline,
         voiceTranscripts,
         pasteAttachments,
+        attachmentSends,
         replyCards,
         secretRequestPlan,
         workflowRunShelves,
@@ -785,6 +832,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         approvalTimeline,
         voiceTranscripts,
         pasteAttachments,
+        attachmentSends,
         replyCards,
         secretRequestPlan,
         workflowRunShelves,
@@ -855,7 +903,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadHiddenIds = useMemo(() => {
     const extra = [
       voiceTranscripts.hiddenEventIds,
-      pasteAttachments.hiddenEventIds,
+      attachmentSends.hiddenEventIds,
+      attachmentSends.byAnchor.size
+        ? new Set(
+            [...pasteAttachments.hiddenEventIds].filter((id) => !attachmentSends.byAnchor.has(id))
+          )
+        : pasteAttachments.hiddenEventIds,
       replyCards.hiddenEventIds,
       modelChanges.hiddenEventIds,
       pluginHiddenThreadIds,
@@ -877,6 +930,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     secretRequestTimeline.hiddenEventIds,
     voiceTranscripts.hiddenEventIds,
     pasteAttachments.hiddenEventIds,
+    attachmentSends,
     replyCards.hiddenEventIds,
     modelChanges.hiddenEventIds,
     pluginHiddenThreadIds,
@@ -1302,6 +1356,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [handleOpenEvent, anchorByTail, scrollRef]);
   const minimap = useRoomTimelineMinimap({
     threadEvents,
+    attachmentSends,
     scrollRef,
     contentRef,
     handleOpenEvent: openMinimapEvent,
@@ -1367,6 +1422,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestTimeline,
       voiceTranscripts,
       pasteAttachments,
+      attachmentSends,
       replyCards,
       modelChanges,
       workflowRunShelves,
@@ -1380,6 +1436,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestTimeline,
       voiceTranscripts,
       pasteAttachments,
+      attachmentSends,
       replyCards,
       modelChanges,
       workflowRunShelves,

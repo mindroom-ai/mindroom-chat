@@ -1565,6 +1565,10 @@
       "forward": "إلى الأمام"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "حذف المرفق الأول",
+        "deleteFirstAttachmentDescription": "سيُحذف المرفق الأول فقط (⁨{{filename}}⁩). سيبقى باقي الرسالة. لا يمكن التراجع عن هذا الإجراء."
+      },
       "mindroomMessage": {
         "copySection": "النسخ",
         "copyAndForkSection": "النسخ والتفريع"

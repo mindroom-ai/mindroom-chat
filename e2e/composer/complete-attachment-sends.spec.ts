@@ -1,0 +1,625 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import {
+  createPrivateRoom,
+  createThreadFixture,
+  joinRoom,
+  matrixFetch,
+  redactEvent,
+  seedRoomOverviewState,
+  sendReaction,
+  sendRoomMessage,
+} from '../helpers/matrix';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+
+type RoomEvent = { event_id: string; type: string; content: Record<string, unknown> };
+
+const password = 'attachment-send-test-password';
+const run = Date.now().toString(36);
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'base64'
+);
+const textFile = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('Notes') });
+const imageFile = (name: string) => ({ name, mimeType: 'image/png', buffer: png });
+const editorOf = (footer: Locator) => footer.locator('[data-editable-name="RoomInput"]');
+const footerOf = (page: Page, surface: 'room' | 'thread') =>
+  page.locator(`[data-footer-of="${surface}"]`);
+const rowOf = (page: Page, eventId: string) => page.locator(`[data-message-id="${eventId}"]`);
+const copyFileLink = (row: Locator, filename: string) =>
+  row.getByRole('button', { name: `Copy Link: ${filename}`, exact: true });
+const closeThread = (page: Page) => page.getByRole('button', { name: 'Back', exact: true }).click();
+const cardOf = (page: Page, rootId: string) =>
+  page.locator(`[data-compact-room-view] button[data-thread-root-id="${rootId}"]`);
+const openDelete = async (page: Page, row: Locator, title: string) => {
+  await row.hover();
+  await row.getByRole('button', { name: 'More Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  return page.getByRole('dialog', { name: title, exact: true });
+};
+
+const findParts = async (page: Page, caption: RoomEvent, file: RoomEvent) => {
+  await page.keyboard.press('ControlOrMeta+f');
+  const bar = page.getByRole('search', { name: 'Find in conversation', exact: true });
+  const box = bar.getByRole('searchbox');
+  await expect(box).toBeFocused();
+  const find = async (event: RoomEvent) => {
+    const body = String(event.content.body);
+    await box.fill(body);
+    await expect(bar.getByText('1 of 1', { exact: true })).toBeVisible();
+    await expect
+      .poll(() =>
+        rowOf(page, event.event_id).evaluate(
+          (row, text) =>
+            [...(CSS.highlights.get('mindroom-find-active') ?? [])].some(
+              (range) => row.contains(range.startContainer) && range.toString() === text
+            ),
+          body
+        )
+      )
+      .toBe(true);
+  };
+  await find(caption);
+  await find(file);
+  await box.press('Escape');
+  await expect(bar).toHaveCount(0);
+};
+
+const setup = async (
+  page: Page,
+  label: string,
+  view: 'compact' | 'classic' | 'threaded',
+  existing = false,
+  invite?: string[]
+) => {
+  const user = await registerDisposableUser(`attach_${label}_${run}`, password);
+  const name = `Attachment sends: ${label}`;
+  const fixture = existing
+    ? await createThreadFixture(HOMESERVER, user.accessToken, {
+        name,
+        rootBody: 'Existing conversation',
+        replyBody: 'An earlier answer',
+      })
+    : {
+        roomId: await createPrivateRoom(HOMESERVER, user.accessToken, { name, invite }),
+        rootId: '',
+      };
+  await loginWithPassword(page, { homeserver: HOMESERVER, username: user.username, password });
+  await seedRoomOverviewState({
+    page,
+    roomId: fixture.roomId,
+    userId: user.userId,
+    viewMode: view,
+  });
+  const path = `/home/${encodeURIComponent(fixture.roomId)}`;
+  await page.goto(fixture.rootId ? `${path}?threadId=${encodeURIComponent(fixture.rootId)}` : path);
+  return { ...fixture, ...user, path };
+};
+
+const send = async (footer: Locator, caption?: string) => {
+  if (caption) await editorOf(footer).fill(caption);
+  await footer.getByRole('button', { name: 'Send message', exact: true }).click();
+};
+
+const sendThreadReply = (
+  { roomId, accessToken }: { roomId: string; accessToken: string },
+  rootId: string,
+  body: string
+) =>
+  sendRoomMessage(HOMESERVER, accessToken, roomId, {
+    msgtype: 'm.text',
+    body,
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: rootId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: rootId },
+    },
+  });
+
+const sendFiles = async (
+  page: Page,
+  footer: Locator,
+  files: ReturnType<typeof textFile>[],
+  caption?: string
+) => {
+  await expect(editorOf(footer)).toBeVisible({ timeout: 60_000 });
+  const chooser = page.waitForEvent('filechooser');
+  const more = footer.getByRole('button', { name: 'More actions', exact: true });
+  if (await more.isVisible()) {
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+  } else {
+    await footer.getByRole('button', { name: 'Attach files', exact: true }).click();
+  }
+  await (await chooser).setFiles(files);
+  await expect(footer.getByText(files[0]!.name, { exact: true })).toBeVisible();
+  await send(footer, caption);
+};
+
+const eventByBody = async (world: { roomId: string; accessToken: string }, body: string) => {
+  let event: RoomEvent | undefined;
+  await expect
+    .poll(
+      async () => {
+        const { chunk } = await matrixFetch<{ chunk: RoomEvent[] }>(
+          HOMESERVER,
+          `/rooms/${encodeURIComponent(world.roomId)}/messages?dir=b&limit=30`,
+          { accessToken: world.accessToken }
+        );
+        event = chunk.find((item) => item.type === 'm.room.message' && item.content.body === body);
+        return event?.event_id;
+      },
+      { timeout: 25_000, message: `server has ${body}` }
+    )
+    .toBeTruthy();
+  return event!;
+};
+
+test.use({
+  reducedMotion: 'reduce',
+  serviceWorkers: 'block',
+  viewport: { width: 1440, height: 900 },
+});
+test.beforeEach(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), `No Tuwunel at ${HOMESERVER}`);
+});
+
+test('a new upload-root thread shows its caption and ordered files, then counts only answers', async ({
+  page,
+}) => {
+  const world = await setup(page, 'root', 'compact');
+  const caption = 'Review this crossing plan';
+  await sendFiles(
+    page,
+    footerOf(page, 'room'),
+    [imageFile('route-map.png'), textFile('crossing.txt')],
+    caption
+  );
+  const root = await eventByBody(world, 'route-map.png');
+  const file = await eventByBody(world, 'crossing.txt');
+  const captionEvent = await eventByBody(world, caption);
+  const thread = footerOf(page, 'thread');
+  await expect(editorOf(thread)).toBeVisible({ timeout: 30_000 });
+  const row = rowOf(page, root.event_id);
+  await expect(row.getByText(caption, { exact: true })).toBeVisible();
+  await expect(row.getByRole('img', { name: 'route-map.png' })).toBeVisible();
+  await expect(row.getByRole('button', { name: /Copy link: /i })).toHaveCount(2);
+  expect(
+    await row
+      .getByRole('button', { name: /Copy link: /i })
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute('aria-label')?.split(': ')[1])
+      )
+  ).toEqual(['route-map.png', 'crossing.txt']);
+  const card = cardOf(page, root.event_id);
+  await closeThread(page);
+  await expect(card).toContainText(caption);
+  await expect(card.getByText('No replies yet', { exact: true })).toBeVisible();
+  await expect(card.getByTitle(/\d+ msgs?/i)).toHaveCount(0);
+  await card.click();
+
+  await send(thread, 'The crossing is approved');
+  const answer = await eventByBody(world, 'The crossing is approved');
+  expect(answer.content['m.relates_to']).toMatchObject({
+    rel_type: 'm.thread',
+    event_id: root.event_id,
+  });
+  await expect(rowOf(page, answer.event_id)).toContainText('The crossing is approved');
+  await closeThread(page);
+  await expect(card.getByTitle('1 msg')).toBeVisible();
+
+  await card.click();
+  await send(thread, 'The maps are ready');
+  const middle = await eventByBody(world, 'The maps are ready');
+  await expect(rowOf(page, middle.event_id)).toBeVisible();
+  const answerRow = rowOf(page, answer.event_id);
+  await answerRow.hover();
+  await answerRow.getByRole('button', { name: 'Reply', exact: true }).click();
+  await send(thread, 'Thanks for checking the crossing');
+  const quote = await eventByBody(world, 'Thanks for checking the crossing');
+  await expect(copyFileLink(row, 'crossing.txt')).toBeVisible();
+  await findParts(page, captionEvent, file);
+  await closeThread(page);
+  await seedRoomOverviewState({ page, ...world, viewMode: 'classic' });
+  const chip = rowOf(page, quote.event_id).locator(`[data-thread-root-id="${root.event_id}"]`);
+  await expect(chip).toHaveText('3 replies');
+  await expect(copyFileLink(row, 'crossing.txt')).toBeVisible();
+  await findParts(page, captionEvent, file);
+});
+
+test('media-only sends are one reply in an existing thread, with the member deep link still available', async ({
+  page,
+}) => {
+  const world = await setup(page, 'existing', 'compact', true);
+  await sendFiles(page, footerOf(page, 'thread'), [imageFile('north.png'), imageFile('south.png')]);
+  const first = await eventByBody(world, 'north.png');
+  const second = await eventByBody(world, 'south.png');
+  const row = rowOf(page, first.event_id);
+  await expect(row.getByRole('img', { name: 'north.png' })).toBeVisible();
+  await expect(row.getByRole('img', { name: 'south.png' })).toBeVisible();
+  await expect(rowOf(page, second.event_id)).toHaveCount(0);
+  await closeThread(page);
+  await expect(cardOf(page, world.rootId).getByTitle('2 msgs')).toBeVisible();
+
+  await page.goto(
+    `${world.path}/${encodeURIComponent(second.event_id)}?threadId=${encodeURIComponent(world.rootId)}`
+  );
+  await expect(rowOf(page, second.event_id).getByRole('img', { name: 'south.png' })).toBeVisible({
+    timeout: 30_000,
+  });
+  const ordinary = await openDelete(page, rowOf(page, second.event_id), 'Delete Message');
+  await expect(ordinary).toContainText('Are you sure that you want to delete this message?');
+});
+
+test('a grouped photo root in Threads pages through both images and counts only real replies', async ({
+  page,
+}) => {
+  const world = await setup(page, 'gallery', 'threaded');
+  await sendFiles(page, footerOf(page, 'room'), [imageFile('east.png'), imageFile('west.png')]);
+  const root = await eventByBody(world, 'east.png');
+
+  const row = rowOf(page, root.event_id);
+  const chip = row.locator(`[data-thread-root-id="${root.event_id}"]`);
+  await expect(row.getByRole('img', { name: 'west.png', exact: true })).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  await row.getByRole('img', { name: 'east.png', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Next image', exact: true }).click();
+  const next = page.getByRole('dialog', { name: 'west.png', exact: true });
+  await next.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const member = await eventByBody(world, 'west.png');
+  const reaction = await sendReaction(
+    HOMESERVER,
+    world.accessToken,
+    world.roomId,
+    member.event_id,
+    '👍'
+  );
+  await expect(row.getByRole('img', { name: 'west.png', exact: true })).toHaveCount(0);
+  await chip.click();
+  await expect(rowOf(page, member.event_id).getByRole('img', { name: 'west.png' })).toBeVisible();
+  await redactEvent(HOMESERVER, world.accessToken, world.roomId, reaction, 'Remove reaction');
+  await closeThread(page);
+
+  await sendThreadReply(world, root.event_id, 'The photos are ready');
+  await expect(chip.getByText('1 reply', { exact: true })).toBeVisible();
+
+  const dialog = await openDelete(page, row, 'Delete first attachment');
+  await expect(dialog).toContainText(
+    'Only the first attachment (east.png) will be deleted. The rest of the message will remain.'
+  );
+  const redacted = page.waitForResponse(
+    (response) =>
+      response.ok() && response.url().includes(`/redact/${encodeURIComponent(root.event_id)}/`)
+  );
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await redacted;
+  await expect(row.getByRole('img', { name: 'east.png', exact: true })).toHaveCount(0);
+  const remaining = await matrixFetch<RoomEvent>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(world.roomId)}/event/${encodeURIComponent(member.event_id)}`,
+    { accessToken: world.accessToken }
+  );
+  expect(remaining.content.body).toBe('west.png');
+});
+
+test('a recipient can open an unread grouped Threads root with zero real replies', async ({
+  baseURL,
+  browser,
+  page,
+}) => {
+  const reader = await registerDisposableUser(`attach_reader_${run}`, password);
+  const world = await setup(page, 'unread', 'threaded', false, [reader.userId]);
+  await joinRoom(HOMESERVER, reader.accessToken, world.roomId);
+  const recipient = await browser.newPage({
+    baseURL,
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  });
+  try {
+    await loginWithPassword(recipient, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password,
+    });
+    await seedRoomOverviewState({
+      page: recipient,
+      userId: reader.userId,
+      roomId: world.roomId,
+      viewMode: 'threaded',
+    });
+    await recipient.goto(world.path);
+    await expect(editorOf(footerOf(recipient, 'room'))).toBeVisible();
+
+    await sendFiles(page, footerOf(page, 'room'), [textFile('chart.txt'), textFile('notes.txt')]);
+    const root = await eventByBody(world, 'chart.txt');
+    const member = await eventByBody(world, 'notes.txt');
+    const row = rowOf(recipient, root.event_id);
+    const chip = row.locator(`[data-thread-root-id="${root.event_id}"]`);
+    await expect(copyFileLink(row, 'notes.txt')).toBeVisible();
+    await expect(chip).toHaveAccessibleName('Thread New · 0 replies');
+    await recipient.bringToFront();
+    const read = recipient.waitForResponse(
+      (response) =>
+        response.ok() &&
+        response.url().includes('/receipt/') &&
+        response.url().endsWith(`/${encodeURIComponent(member.event_id)}`)
+    );
+    await chip.click();
+    await expect(editorOf(footerOf(recipient, 'thread'))).toBeVisible();
+    await read;
+    await closeThread(recipient);
+    await expect(copyFileLink(row, 'notes.txt')).toBeVisible();
+    await expect(chip).toHaveCount(0);
+  } finally {
+    await recipient.close();
+  }
+});
+
+test('the thread minimap scrubs to one stop for a complete attachment send', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 640 });
+  const world = await setup(page, 'minimap', 'compact', true);
+  const thread = footerOf(page, 'thread');
+  const caption = 'Review the survey packet';
+  await sendFiles(page, thread, [textFile('survey.txt'), textFile('findings.txt')], caption);
+  const first = await eventByBody(world, 'survey.txt');
+  const captionEvent = await eventByBody(world, caption);
+  const anchor = rowOf(page, first.event_id);
+  await expect(anchor.getByText(caption, { exact: true })).toBeVisible();
+  for (let i = 0; i < 6; i += 1) {
+    const body = `Follow-up ${i + 1}\n\n${'Survey details. '.repeat(40)}`;
+    await sendThreadReply(world, world.rootId, body);
+  }
+
+  const rail = page.getByTestId('timeline-minimap').getByRole('slider');
+  // Root, existing reply, grouped send, then six later replies that fill the viewport.
+  await expect(rail).toHaveAttribute('aria-valuemax', '8');
+  // Selection can move the rail. Read the rendered stripe's position before each move.
+  const moveToStripe = async (index: number) => {
+    const box = (await rail.locator('[data-minimap-strip]').nth(index).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  await moveToStripe(7);
+  await page.mouse.down();
+  try {
+    await expect(anchor.getByText(caption, { exact: true })).not.toBeInViewport();
+    await moveToStripe(2);
+    await expect(rail).toHaveAttribute('aria-valuetext', caption);
+    await expect(anchor.getByText(caption, { exact: true })).toBeInViewport();
+    await expect(rowOf(page, captionEvent.event_id)).toHaveCount(0);
+  } finally {
+    await page.mouse.up();
+  }
+});
+
+test('Classic keeps grouped caption editing and falls back to separate rows after a file is redacted', async ({
+  page,
+}) => {
+  const world = await setup(page, 'classic', 'classic');
+  const footer = footerOf(page, 'room');
+  await sendFiles(
+    page,
+    footer,
+    [textFile('agenda.txt'), textFile('appendix.txt')],
+    'Meeting packet'
+  );
+  const first = await eventByBody(world, 'agenda.txt');
+  const second = await eventByBody(world, 'appendix.txt');
+  const caption = await eventByBody(world, 'Meeting packet');
+  const row = rowOf(page, first.event_id);
+  await expect(row.getByText('Meeting packet', { exact: true })).toBeVisible();
+  await expect(copyFileLink(row, 'appendix.txt')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Download agenda.txt', exact: true })).toBeVisible();
+
+  const updated = 'Updated meeting packet';
+  let rejectEdit = true;
+  await page.route('**/send/m.room.message/**', async (route) => {
+    const content = route.request().postDataJSON() as { 'm.new_content'?: { body?: string } };
+    if (!rejectEdit || content['m.new_content']?.body !== updated) return route.continue();
+    await route.fulfill({ status: 403, json: { errcode: 'M_FORBIDDEN', error: 'Edit refused' } });
+  });
+  await editorOf(footer).press('ArrowUp');
+  const editor = row.getByRole('textbox', { name: 'Edit Message', exact: true });
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveText('Meeting packet');
+  await editor.press('ControlOrMeta+A');
+  await page.keyboard.insertText(updated);
+  await row.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(row.getByRole('alert')).toBeVisible();
+  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(row).toContainText(updated);
+  await expect(row.locator('[data-failed-send-icon]')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+
+  rejectEdit = false;
+  await row.getByRole('button', { name: 'Retry', exact: true }).click();
+  const confirmedEdit = await eventByBody(world, `* ${updated}`);
+  expect(confirmedEdit.content['m.relates_to']).toMatchObject({
+    rel_type: 'm.replace',
+    event_id: caption.event_id,
+  });
+  await expect(row.locator('[data-failed-send-icon]')).toHaveCount(0);
+
+  const dialog = await openDelete(page, row, 'Delete first attachment');
+  await expect(dialog).toContainText(
+    'Only the first attachment (agenda.txt) will be deleted. The rest of the message will remain.'
+  );
+  await dialog.screenshot({ path: test.info().outputPath('delete-first-attachment.png') });
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await redactEvent(
+    HOMESERVER,
+    world.accessToken,
+    world.roomId,
+    second.event_id,
+    'Removed appendix'
+  );
+  await expect(rowOf(page, caption.event_id)).toContainText(updated);
+  await expect(row.getByText('agenda.txt', { exact: true })).toBeVisible();
+  await expect(row).not.toContainText(updated);
+});
+
+test('the grouped row copies the full long caption from its toolbar and menu', async ({
+  context,
+  page,
+  browserName,
+}) => {
+  await context.grantPermissions(
+    browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read']
+  );
+  const world = await setup(page, 'copy', 'classic');
+  const caption = `${'Long caption '.repeat(4000)}The end of the caption`;
+  await sendFiles(page, footerOf(page, 'room'), [textFile('report.txt')], caption);
+  const file = await eventByBody(world, 'report.txt');
+  const row = rowOf(page, file.event_id);
+  await expect(row).toContainText('Long caption');
+  await expect(row.getByRole('button', { name: 'Show full message', exact: true })).toBeVisible();
+
+  await row.hover();
+  await row.getByRole('button', { name: 'Copy Text', exact: true }).click();
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(clipboard).toBe(caption);
+  await page.evaluate(() => navigator.clipboard.writeText('Menu copy sentinel'));
+  await expect.poll(clipboard).toBe('Menu copy sentinel');
+  await row.getByRole('button', { name: 'More Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Copy Text', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Copy Text', exact: true })).toHaveCount(0);
+  await expect.poll(clipboard).toBe(caption);
+});
+
+test('two inline pastes keep a visible filename beside each event link', async ({
+  context,
+  page,
+  browserName,
+}) => {
+  await context.grantPermissions(
+    browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read']
+  );
+  const world = await setup(page, 'paste_links', 'classic');
+  const footer = footerOf(page, 'room');
+  const composer = editorOf(footer);
+  await composer.fill('Logs from the fictional harbor survey');
+  const markers = composer.locator('[data-editor-inline="paste-marker"]');
+  for (const [index, text] of [
+    'Day shift: checked the buoy.',
+    'Night shift: recorded the tide.',
+  ].entries()) {
+    await composer.press('End');
+    await composer.press('Shift+Enter');
+    await composer.evaluate((element, line) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', `${line}\n`.repeat(2_500));
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+      );
+    }, text);
+    await expect(markers).toHaveCount(index + 1);
+  }
+  const filenames = await markers.allTextContents();
+  await send(footer);
+  const files = await Promise.all(filenames.map((name) => eventByBody(world, name.trim())));
+  const row = rowOf(page, files[0]!.event_id);
+  await expect(row.locator('[data-paste-preview]')).toHaveCount(2);
+  for (const file of files) {
+    const filename = String(file.content.body);
+    const label = row.getByText(filename, { exact: true });
+    await expect(label).toBeVisible();
+    await expect(
+      row.getByRole('button', { name: `Download ${filename}`, exact: true })
+    ).toHaveCount(1);
+    await copyFileLink(label.locator('..'), filename).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toContain(file.event_id);
+  }
+  await row.screenshot({ path: test.info().outputPath('inline-paste-links.png') });
+});
+
+for (const surface of ['room', 'thread'] as const) {
+  test(`Find keeps an unsaved grouped caption edit in the ${surface} timeline`, async ({
+    page,
+  }) => {
+    const inThread = surface === 'thread';
+    const world = await setup(page, `edit_${surface}`, inThread ? 'compact' : 'classic', inThread);
+    const footer = footerOf(page, surface);
+    const caption = 'Draft agenda';
+    const file = 'agenda.txt';
+    await sendFiles(page, footer, [textFile(file)], caption);
+    const anchor = await eventByBody(world, file);
+    const captionEvent = await eventByBody(world, caption);
+    const row = rowOf(page, anchor.event_id);
+    await expect(row.getByText(caption, { exact: true })).toBeVisible();
+    await editorOf(footer).press('ArrowUp');
+    const editor = page.getByRole('textbox', { name: 'Edit Message', exact: true });
+    await expect(row.getByRole('textbox', { name: 'Edit Message', exact: true })).toBeFocused();
+    const updated = 'Revised draft agenda';
+    await editor.press('ControlOrMeta+A');
+    await page.keyboard.insertText(updated);
+
+    await editor.press('ControlOrMeta+f');
+    const find = page.getByRole('search', { name: 'Find in conversation', exact: true });
+    const box = find.getByRole('searchbox');
+    await expect(box).toBeFocused();
+    await box.fill(file);
+    await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
+    await expect(rowOf(page, captionEvent.event_id).getByRole('textbox')).toHaveText(updated);
+    await expect(box).toBeFocused();
+    await box.press('Escape');
+
+    await expect(find).toHaveCount(0);
+    await expect(row.getByRole('textbox', { name: 'Edit Message', exact: true })).toHaveText(
+      updated
+    );
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    const edit = await eventByBody(world, `* ${updated}`);
+    expect(edit.content['m.relates_to']).toMatchObject({
+      rel_type: 'm.replace',
+      event_id: captionEvent.event_id,
+    });
+  });
+}
+
+test('forking at a grouped send keeps all its parts but not the later reply', async ({ page }) => {
+  const world = await setup(page, 'fork', 'compact', true);
+  const thread = footerOf(page, 'thread');
+  const caption = 'Plans for the harbor';
+  await sendFiles(page, thread, [textFile('map.txt'), textFile('tides.txt')], caption);
+  const first = await eventByBody(world, 'map.txt');
+  const file = await eventByBody(world, 'tides.txt');
+  const captionEvent = await eventByBody(world, caption);
+  const anchor = rowOf(page, first.event_id);
+  await expect(anchor.getByText(caption, { exact: true })).toBeVisible();
+  await expect(copyFileLink(anchor, 'tides.txt')).toBeVisible();
+  await send(thread, 'Later harbor update');
+  const later = await eventByBody(world, 'Later harbor update');
+  await expect(rowOf(page, later.event_id)).toBeVisible();
+
+  await anchor.hover();
+  await anchor.getByRole('button', { name: 'More Options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Fork from here', exact: true }).click();
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get('forkAt'))
+    .toBe(captionEvent.event_id);
+  await expect(page.locator('[data-fork-divider-variant="forking"]')).toBeVisible();
+  await expect(anchor.getByText('map.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, file.event_id).getByText('tides.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, captionEvent.event_id)).toContainText(caption);
+  await expect(rowOf(page, later.event_id)).toHaveCount(0);
+
+  await send(thread, 'Continue the harbor discussion');
+  const fork = await eventByBody(world, 'Continue the harbor discussion');
+  expect(fork.content['io.mindroom.fork']).toEqual({
+    thread_id: world.rootId,
+    event_id: captionEvent.event_id,
+  });
+  await expect(rowOf(page, fork.event_id)).toBeVisible();
+  await expect(anchor.getByText('map.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, file.event_id).getByText('tides.txt', { exact: true })).toBeVisible();
+  await expect(rowOf(page, captionEvent.event_id)).toContainText(caption);
+  await expect(rowOf(page, later.event_id)).toHaveCount(0);
+});

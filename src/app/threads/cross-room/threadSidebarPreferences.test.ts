@@ -1,6 +1,6 @@
 import { createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getCrossRoomThreadIndexKey } from './crossRoomThreadIndex';
+import { getCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
 import {
   clearThreadSidebarPreferencesStore,
   getThreadSidebarPreferencesStoreKey,

@@ -1465,6 +1465,10 @@
       "forward": "आगे"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "पहला अटैचमेंट हटाएँ",
+        "deleteFirstAttachmentDescription": "सिर्फ़ पहला अटैचमेंट ({{filename}}) हटाया जाएगा। संदेश के बाकी हिस्से बने रहेंगे। इस कार्रवाई को वापस नहीं लिया जा सकता।"
+      },
       "mindroomMessage": {
         "copySection": "कॉपी करें",
         "copyAndForkSection": "कॉपी करें और शाखा बनाएँ"

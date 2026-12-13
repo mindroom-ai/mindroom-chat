@@ -444,9 +444,9 @@ const attachmentSubmission: Check = async (page, world, { form, tag, where }) =>
   const id = (markers[0] as { id?: unknown } | undefined)?.id;
   expect(typeof id, `${where}: the submission has an id`).toBe('string');
   expect(markers, `${where}: only the caption ends the submission`).toEqual([
-    { id, more: true },
-    { id, more: true },
-    { id, more: false },
+    { id, more: true, version: 2, total: 3, index: 0, role: 'attachment' },
+    { id, more: true, version: 2, total: 3, index: 1, role: 'attachment' },
+    { id, more: false, version: 2, total: 3, index: 2, role: 'caption' },
   ]);
 };
 

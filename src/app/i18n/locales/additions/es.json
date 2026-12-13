@@ -1490,6 +1490,10 @@
       "forward": "Adelante"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Eliminar el primer archivo adjunto",
+        "deleteFirstAttachmentDescription": "Solo se eliminará el primer archivo adjunto ({{filename}}). El resto del mensaje se conservará. Esta acción no se puede deshacer."
+      },
       "mindroomMessage": {
         "copySection": "Copiar",
         "copyAndForkSection": "Copiar y bifurcar"
