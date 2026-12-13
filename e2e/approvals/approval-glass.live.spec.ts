@@ -256,7 +256,10 @@ for (const viewport of [
         exact: true,
       });
       await expect(dialog).toBeVisible();
-      const tintAlpha = await dialog.evaluate((element) => {
+      const phone = viewport.width === 390;
+      // The dialog role lives on the focus layer, not the child that paints the sheet.
+      const surface = dialog.locator(':scope > :has(header)');
+      const tintAlpha = await surface.evaluate((element) => {
         const canvas = document.createElement('canvas');
         canvas.width = 1;
         canvas.height = 1;
@@ -266,17 +269,41 @@ for (const viewport of [
         return context.getImageData(0, 0, 1, 1).data[3]! / 255;
       });
       expect
-        .soft(tintAlpha, 'dark approval review uses the shared 90% dense tint')
-        .toBeCloseTo(0.9, 2);
+        .soft(tintAlpha, phone ? 'BottomSheet overlay tint' : 'shared desktop dense tint')
+        .toBeCloseTo(phone ? 0.88 : 0.9, 2);
       await page.screenshot({ path: testInfo.outputPath('approval-dialog.png') });
       await dialog.getByRole('button', { name: 'Show 4 calls', exact: true }).click();
       await page.setViewportSize({ ...viewport, height: 480 });
       const title = dialog.locator('header');
-      const dialogScroll = await expectFloatingNavHeader(title, { inheritsPanelTint: true });
+      const dialogScroll = phone
+        ? await expectFloatingNavHeader(title, { inheritsPanelTint: true })
+        : surface.locator('[data-y-scrollbar-width]');
+      // Read within one layout frame, relative to the sheet in case the resize recenters it.
+      const pinnedOffset = () =>
+        surface.evaluate((element) =>
+          Math.abs(
+            element.querySelector('header')!.getBoundingClientRect().top -
+              element.getBoundingClientRect().top
+          )
+        );
+      if (!phone) expect(await pinnedOffset()).toBeLessThanOrEqual(1);
       await dialogScroll.evaluate((element) => {
         element.scrollTop = 160;
       });
-      await expectFloatingNavHeader(title, { inheritsPanelTint: true });
+      await expect
+        .poll(() => dialogScroll.evaluate((element) => element.scrollTop))
+        .toBeGreaterThan(0);
+      if (phone) {
+        // Wait for the scroll listener and its tint transition, not an interpolated color.
+        await expect(title).toHaveAttribute('data-scrolled-beneath', '');
+        await title.evaluate(async (element) => {
+          await Promise.all(element.getAnimations().map((animation) => animation.finished));
+        });
+        await expectFloatingNavHeader(title, { inheritsPanelTint: true });
+      } else {
+        // FormSheet's heading sits above the scrolling viewport, not inside it.
+        expect(await pinnedOffset()).toBeLessThanOrEqual(1);
+      }
       await expectInsetScrollbar(page, dialogScroll, title);
       await page.screenshot({ path: testInfo.outputPath('approval-dialog-scrolled.png') });
 
