@@ -48,7 +48,7 @@ it.each([
   expect(input.nextElementSibling?.textContent).toBe(String(after));
 });
 
-it.each([undefined, null, false, ''])(
+it.each([undefined, null, false, true, ''])(
   'omits absent slots (%s) and a read-only clear button',
   (slot) => {
     render(
@@ -63,6 +63,8 @@ it.each([undefined, null, false, ''])(
     const input = screen.getByRole('textbox', { name: 'Title' });
     expect(input.previousSibling).toBeNull();
     expect(input.nextSibling).toBeNull();
+    expect(input.parentElement?.hasAttribute('data-ui-before')).toBe(false);
+    expect(input.parentElement?.hasAttribute('data-ui-after')).toBe(false);
   }
 );
 

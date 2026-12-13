@@ -12,7 +12,7 @@ export type TextFieldProps = Omit<ComponentPropsWithRef<'input'>, 'size'> &
   };
 
 function renderSlot(slot: ReactNode) {
-  if (slot === '') return undefined;
+  if (slot === '' || typeof slot === 'boolean') return undefined;
   return typeof slot === 'string' || typeof slot === 'number' ? <span>{slot}</span> : slot;
 }
 

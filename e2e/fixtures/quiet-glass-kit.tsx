@@ -31,6 +31,7 @@ import { TextAreaField } from '../../src/app/ui/kit/TextAreaField';
 import { TextField } from '../../src/app/ui/kit/TextField';
 
 const params = new URLSearchParams(location.search);
+const oppositeDir = params.get('dir') === 'rtl' ? 'ltr' : 'rtl';
 const theme = THEMES.find(({ name }) => name === params.get('theme')) ?? LightTheme;
 applyThemeToDom(theme);
 if (params.get('dir') === 'rtl') {
@@ -40,6 +41,8 @@ if (params.get('dir') === 'rtl') {
   applyRtl();
   i18n.on('languageChanged', applyRtl);
 }
+
+const TrailPrefix = () => '@';
 
 const stages = [
   {
@@ -267,6 +270,24 @@ function Gallery() {
               />
               <TextField label="Trail name" defaultValue="Old orchard" />
               <TextField label="Trail handle" before="@" defaultValue="orchard" />
+              <TextField
+                label="Trail alias"
+                before={<TrailPrefix />}
+                after={<>.net</>}
+                defaultValue="orchard"
+              />
+              <TextField
+                label="Trail code"
+                dir={oppositeDir}
+                defaultValue="ORC"
+                clear={{ label: 'Clear trail code', onClear: () => {} }}
+              />
+              <TextField
+                label="Trail marker"
+                before={<bdi dir={oppositeDir}>A</bdi>}
+                after={<bdi dir={oppositeDir}>B</bdi>}
+                defaultValue="12"
+              />
               <TextField
                 label="Distance"
                 before={<span aria-hidden>≈</span>}
