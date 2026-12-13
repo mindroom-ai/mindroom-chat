@@ -249,7 +249,7 @@ describe('ThreadActionsMenu', () => {
     const renderer = render();
     click(renderer, 'regenerate');
     expect(state.regenerate).not.toHaveBeenCalled();
-    const picker: SelectProps = renderer.root.findByType(Select).props;
+    const picker = renderer.root.findByType(Select).props as SelectProps;
     expect(picker.options.map(({ value }) => value)).toEqual([
       '@mindroom_helper:test',
       '@mindroom_reviewer:test',
