@@ -457,8 +457,21 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await expect(editor).toBeFocused();
   await shot(page, 'queued-row-phone-keyboard');
 
-  // At this height the staged header and file list need separate scroll positions.
-  await toggle.scrollIntoViewIfNeeded();
+  // At the end of the pending list, the next wheel gesture must scroll the outer stack.
+  const pendingList = row.locator(':scope > div');
+  await pendingList.evaluate((list) => {
+    list.scrollTop = list.scrollHeight;
+  });
+  await row.getByRole('progressbar').last().locator('..').hover();
+  await expect
+    .poll(() =>
+      pendingList.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop)
+    )
+    .toBeLessThanOrEqual(1);
+  await expect(toggle).not.toBeInViewport({ ratio: 1 });
+  const toggleBox = await toggle.boundingBox();
+  if (!toggleBox) throw new Error('Expected the staged files header');
+  await page.mouse.wheel(0, toggleBox.y - stack.y + (toggleBox.height - stack.height) / 2);
   await expect(toggle).toBeInViewport({ ratio: 1 });
   await expect(removeAll).toBeInViewport({ ratio: 1 });
   await removeAll.hover();

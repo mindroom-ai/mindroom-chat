@@ -55,6 +55,7 @@ export const ScrollableBody = style([
     flexDirection: 'column',
     gap: config.space.S200,
     padding: config.space.S400,
+    selectors: { [`${UploadBoardContainer} &`]: { overscrollBehaviorY: 'auto' } },
   },
 ]);
 globalStyle(`${ScrollableBody} > *`, { flexShrink: 0 });
