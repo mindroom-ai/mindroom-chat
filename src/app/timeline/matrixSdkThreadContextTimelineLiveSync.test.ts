@@ -300,6 +300,45 @@ it('uses a thread reply indexed while fetching relations without applying the st
   expect(set.getTimelineForEvent('$older')).toBeNull();
 });
 
+it('uses the live thread when sync retires the reply context during the root fetch', async () => {
+  const { mx, room, mockContext, sync } = await setup();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const thread = room.createThread('$old1', room.findEventById('$old1'), [], false);
+  const set = thread.getUnfilteredTimelineSet();
+  mockContext(reply('$target', 3));
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  let resolveRoot!: (event: Partial<IEvent>) => void;
+  const rootResponse = new Promise<Partial<IEvent>>((resolve) => {
+    resolveRoot = resolve;
+  });
+  const rootRequest = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(rootResponse);
+  const previousSupport = Thread.hasServerSideSupport;
+  const previousForward = Thread.hasServerSideFwdPaginationSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
+  try {
+    const opening = mx.getEventTimeline(set, '$target');
+    await vi.waitFor(() => expect(rootRequest).toHaveBeenCalledExactlyOnceWith(roomId, '$old1'));
+    const ctx = set.getTimelineForEvent('$target')!;
+    expect(set.isDetachedContextTimeline(ctx)).toBe(true);
+    await sync([reply('$target', 3)]);
+    const live = thread.liveTimeline;
+    expect(set.getTimelines()).toEqual([live]);
+    expect(ids(live)).toEqual(['$target']);
+
+    resolveRoot(old1().event);
+    expect.soft(await opening).toBe(live);
+    expect.soft(set.getTimelineForEvent('$old1')).toBeNull();
+
+    await mx.paginateEventTimeline(live, { backwards: true });
+    expect(live.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+    expect(ids(live)).toEqual(['$old1', '$target']);
+  } finally {
+    Thread.hasServerSideSupport = previousSupport;
+    Thread.hasServerSideFwdPaginationSupport = previousForward;
+  }
+});
+
 it.each(['older', undefined])(
   'keeps the backward barrier on a thread loaded around a reply (next batch: %s)',
   async (nextBatch) => {
