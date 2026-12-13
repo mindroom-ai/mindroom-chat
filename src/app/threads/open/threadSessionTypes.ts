@@ -66,6 +66,7 @@ export type ThreadOpenRuntime = {
   render: ThreadRenderPort;
   viewport: ThreadOpenViewportPort;
   debugTraceId?: string;
+  isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
 };
 export type ThreadPageCommit =

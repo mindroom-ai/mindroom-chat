@@ -3,7 +3,7 @@ import { Direction } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
-import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
+import { findThreadRoom, isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
   getLinkedTimelines,
@@ -16,7 +16,7 @@ import {
   reconcileCachedThreadBackwardToken,
   runThreadOpenSdkBootstrap,
 } from './threadOpenSdkBootstrap';
-import { runThreadOpenTargetEvent } from './threadOpenTargetEvent';
+import { fetchMissingRootTarget, runThreadOpenTargetEvent } from './threadOpenTargetEvent';
 import {
   createThreadContentWarmup,
   createThreadFirstPaintGate,
@@ -349,6 +349,33 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (cacheComplete) firstPaint.ready();
           });
 
+        const onThreadNotFound = async () => {
+          const isCurrentTargetOpen = () =>
+            isCurrentThreadOpen() && routeRef.current.eventId === eventId;
+          if (!isCurrentTargetOpen()) return;
+          const hasOtherJoinedRoom = () => {
+            const owner = findThreadRoom(mx.getRooms(), threadId);
+            return owner !== undefined && owner.roomId !== room.roomId;
+          };
+          if (!runtime.isForkDraft && eventId && eventId !== threadId && !hasOtherJoinedRoom()) {
+            const target = await fetchMissingRootTarget({
+              eventId,
+              isCurrentThreadOpen: isCurrentTargetOpen,
+              mx,
+              room,
+              threadId,
+            });
+            if (!isCurrentTargetOpen()) return;
+            if (target && !hasOtherJoinedRoom()) {
+              appendOpenRows(threadId, [target]);
+              notifyEventsChanged();
+              targets.queue({ threadId, eventId, highlight: true });
+              return;
+            }
+          }
+          if (isCurrentTargetOpen()) runtime.onThreadLoadError?.(threadId);
+        };
+
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
         const load = async () => {
@@ -361,7 +388,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               isMounted: isCurrentThreadOpen,
               pinThreadToBottomOnOpen,
-              onThreadLoadError: runtime.onThreadLoadError,
+              onThreadNotFound,
               persistThreadEventCache,
               setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {

@@ -150,6 +150,7 @@ const mountThreadState = ({
   ...options
 }: {
   columnsAvailable?: boolean;
+  eventId?: string;
   hasMindroomAgents?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
@@ -296,14 +297,14 @@ describe('useRoomViewThreadState', () => {
   it('opens a thread this room does not hold in the joined room that holds its root', () => {
     const other = roomHolding('!other:example.org', ['$elsewhere']);
     joinedRooms.list = [room, other];
-    const { current } = mountThreadState({ threadId: '$elsewhere' });
+    const { current } = mountThreadState({ threadId: '$elsewhere', eventId: '$reply' });
 
     act(() => current().handleThreadLoadError('$elsewhere'));
 
     expect(navigation.navigateRoomThreadDirect).toHaveBeenCalledWith(
       '!other:example.org',
       '$elsewhere',
-      undefined,
+      '$reply',
       { replace: true }
     );
     expect(current().threadNotFound).toBe(false);
