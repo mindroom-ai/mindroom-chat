@@ -51,7 +51,8 @@ vi.mock('./ThreadApprovalProvider', () => ({ useThreadApprovals: () => threadApp
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({ useMediaAuthentication: () => false }));
 let currentUserId = '@alice:example.org';
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({
     as: Tag = 'div',
     children,

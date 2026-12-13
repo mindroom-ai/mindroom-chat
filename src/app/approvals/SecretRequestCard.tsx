@@ -10,8 +10,10 @@ import {
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { Box, Button, Icon, IconButton, Icons, Input, Text, type IconSrc } from 'folds';
+import { Box, Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
+import { IconCircle, IconCircleDot } from '@tabler/icons-react';
 import { isRecord } from '../lib/isRecord';
+import { isComposingKey } from '../lib/keyboard';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useDetailsRevealOnOpen } from '../ui/disclosureReveal';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -30,6 +32,9 @@ import { SettingsPages } from '../navigation/settingsPages';
 import { clientSessions, MindroomServerError } from '../computer/clientSessions';
 import { useAgentMindroomServer } from '../computer/useAgentMindroomServer';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
+import { KitButton } from '../ui/kit/Button';
+import { Button as kitButton } from '../ui/kit/Button.css';
+import { TextField } from '../ui/kit/TextField';
 import { IsolatedText, isolateInSentence, ownDirectionBlock } from '../ui/directional';
 import { useApprovalRoom, userDisplayName } from './approvalPeople';
 import { formatTimeUntil } from './approvalScheduleText';
@@ -129,7 +134,7 @@ function SecretRequestAnswer({
   const keeps = temporary ? KEEPS.filter((name) => temporary.keep[name] !== undefined) : [];
   // Memory unless the person chooses the file, or the card offers only the file.
   const [keep, setKeep] = useState(keeps[0]);
-  const keepGroup = useId();
+  const keepLabelId = useId();
   const field = useRef<HTMLInputElement>(null);
   const [hasKey, setHasKey] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -172,12 +177,7 @@ function SecretRequestAnswer({
           })}
         </Text>
         <div className={sectionCss.Actions}>
-          <Button
-            type="button"
-            size="300"
-            variant="Secondary"
-            fill="Soft"
-            radii="300"
+          <KitButton
             onClick={() =>
               openSettings({
                 initialPage: SettingsPages.MindroomPage,
@@ -185,8 +185,8 @@ function SecretRequestAnswer({
               })
             }
           >
-            <Text size="B300">{t('commandPalette.actions.openSettings')}</Text>
-          </Button>
+            {t('commandPalette.actions.openSettings')}
+          </KitButton>
         </div>
       </>
     );
@@ -262,17 +262,11 @@ function SecretRequestAnswer({
     <div ref={area} className={css.Answer}>
       {request.url && !declineOnly && (
         // The agent chose the page, so the button names its host as the browser reads it.
-        <Button
-          as="a"
+        <a
           href={request.url}
           target="_blank"
           rel="noreferrer noopener"
-          className={css.Link}
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          after={<Icon size="100" src={Icons.External} />}
+          className={classNames(css.Link, kitButton({ tone: 'neutral', size: 'md', fill: 'Soft' }))}
         >
           <Text size="B300" className={css.LinkText}>
             <IsolatedText
@@ -281,30 +275,54 @@ function SecretRequestAnswer({
               })}
             />
           </Text>
-        </Button>
+          <Icon size="100" src={Icons.External} aria-hidden />
+        </a>
       )}
       {temporary && (
-        <fieldset className={css.Keep}>
-          <Text as="legend" size="T200" className={sectionCss.SectionMeta}>
+        <div role="radiogroup" aria-labelledby={keepLabelId} className={css.Keep}>
+          <Text id={keepLabelId} size="T200" className={sectionCss.SectionMeta}>
             {t('mindroomUi.messages.secretRequestCard.temporary.keepFor')}
           </Text>
-          {keeps.map((name) => (
-            <label key={name} className={css.KeepOption}>
-              <input
-                type="radio"
-                name={keepGroup}
-                value={name}
-                checked={keep === name}
-                onChange={() => setKeep(name)}
-              />
-              <Text as="span" size="T200">
+          {keeps.map((name, index) => {
+            const selected = keep === name;
+            const Marker = selected ? IconCircleDot : IconCircle;
+            return (
+              <KitButton
+                key={name}
+                size="sm"
+                fill={selected ? 'Soft' : 'None'}
+                role="radio"
+                aria-checked={selected}
+                data-keep={name}
+                tabIndex={selected ? 0 : -1}
+                className={css.KeepOption}
+                before={<Marker size={14} aria-hidden />}
+                onClick={() => setKeep(name)}
+                onKeyDown={(event) => {
+                  const { key } = event;
+                  const step =
+                    key === 'ArrowDown' || key === 'ArrowRight'
+                      ? 1
+                      : key === 'ArrowUp' || key === 'ArrowLeft'
+                        ? -1
+                        : 0;
+                  if (!step || isComposingKey(event)) return;
+                  const next = keeps[(index + step + keeps.length) % keeps.length]!;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setKeep(next);
+                  event.currentTarget.parentElement
+                    ?.querySelector<HTMLButtonElement>(`[data-keep="${next}"]`)
+                    ?.focus();
+                }}
+              >
                 {t(KEEP_KEYS[name], {
                   duration: formatLifetime(temporary.keep[name] ?? 0, language),
                 })}
-              </Text>
-            </label>
-          ))}
-        </fieldset>
+              </KitButton>
+            );
+          })}
+        </div>
       )}
       <form
         className={sectionCss.DenyRow}
@@ -314,21 +332,18 @@ function SecretRequestAnswer({
         }}
       >
         {!declineOnly && (
-          <Input
+          <TextField
             ref={field}
             className={visible ? undefined : css.Masked}
             type="text"
-            size="300"
-            variant="Background"
-            aria-label={
+            ariaLabel={
               request.kind === 'temporary'
                 ? t('mindroomUi.messages.secretRequestCard.temporary.field', {
                     variable: request.env,
                   })
                 : t('mindroomUi.messages.secretRequestCard.title', { name: request.displayName })
             }
-            aria-describedby={error ? errorId : undefined}
-            aria-invalid={error ? true : undefined}
+            error={error}
             placeholder={
               request.placeholder ??
               (temporary
@@ -362,13 +377,9 @@ function SecretRequestAnswer({
         )}
         <div className={sectionCss.Actions}>
           {!declineOnly && (
-            <Button
+            <KitButton
               type="submit"
-              size="300"
-              variant="Primary"
-              fill="Soft"
-              outlined
-              radii="300"
+              tone="primary"
               // Busy, not disabled, while the answer is on its way: a disabled button would drop its
               // keyboard focus to the page.
               className={css.Busy}
@@ -376,26 +387,22 @@ function SecretRequestAnswer({
               aria-disabled={sending || undefined}
               onClick={notePress}
             >
-              <Text size="B300">{saveLabel}</Text>
-            </Button>
+              {saveLabel}
+            </KitButton>
           )}
-          <Button
-            type="button"
-            size="300"
-            variant="Critical"
-            fill="Soft"
-            outlined
-            radii="300"
+          <KitButton
+            tone="critical"
             className={css.Busy}
             disabled={!ready}
             aria-disabled={sending || undefined}
-            onClick={(event: { detail: number }) => {
+            aria-describedby={declineOnly && error ? errorId : undefined}
+            onClick={(event) => {
               notePress(event);
               void send(true);
             }}
           >
-            <Text size="B300">{t('mindroomUi.messages.secretRequestCard.decline')}</Text>
-          </Button>
+            {t('mindroomUi.messages.secretRequestCard.decline')}
+          </KitButton>
         </div>
       </form>
       {apiUrl && (
@@ -403,7 +410,7 @@ function SecretRequestAnswer({
           {t('mindroomUi.messages.secretRequestCard.sentTo', { host: new URL(apiUrl).host })}
         </Text>
       )}
-      {error && (
+      {declineOnly && error && (
         <Text as="p" id={errorId} size="T200" role="alert">
           {error}
         </Text>

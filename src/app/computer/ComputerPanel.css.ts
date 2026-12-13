@@ -70,6 +70,9 @@ export const Body = style({
 });
 
 export const AgentField = style({
+  display: 'grid',
+  gap: config.space.S100,
+  minInlineSize: 0,
   '@container': {
     [sideBySide]: {
       gridArea: 'agent',
@@ -200,18 +203,4 @@ export const Actions = style({
   flexWrap: 'wrap',
   gap: config.space.S200,
   paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-});
-
-export const AgentSelect = style({
-  backgroundColor: color.SurfaceVariant.Container,
-  border: `solid ${color.SurfaceVariant.ContainerLine} ${config.borderWidth.B300}`,
-  borderRadius: config.radii.R300,
-  color: color.SurfaceVariant.OnContainer,
-  font: 'inherit',
-  maxWidth: '100%',
-  padding: `${config.space.S200} ${config.space.S300}`,
-  '@container': {
-    // A long agent name fills the column instead of widening it.
-    [sideBySide]: { width: '100%' },
-  },
 });

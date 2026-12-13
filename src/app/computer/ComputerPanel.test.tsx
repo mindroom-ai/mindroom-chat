@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
 import React, { act, lazy, useEffect, useImperativeHandle } from 'react';
+import { screen } from '@testing-library/react';
+import '../ui/__tests__/kitSetup';
 import { createRoot, Root } from 'react-dom/client';
 import { ConnectionError, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +17,10 @@ import {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock('folds', () => ({
+vi.unmock('../ui/glass/GlassPrimitives');
+
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
     <div className={className}>{children}</div>
   ),
@@ -35,6 +40,7 @@ vi.mock('folds', () => ({
     <button {...props}>{children}</button>
   ),
   Icons: {
+    ChevronBottom: 'ChevronBottom',
     Cross: 'Cross',
     Monitor: 'Monitor',
     ChevronLeft: 'ChevronLeft',
@@ -64,7 +70,6 @@ vi.mock('../ui/panels/PanelFrame.css', () => ({
 vi.mock('./ComputerPanel.css.ts', () => ({
   Actions: 'Actions',
   AgentField: 'AgentField',
-  AgentSelect: 'AgentSelect',
   Body: 'Body',
   Details: 'Details',
   Error: 'Error',
@@ -246,6 +251,12 @@ describe('ComputerPanel', () => {
     vi.useRealTimers();
   });
 
+  const agentPicker = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Agent' });
+  const pickAgent = async (name: string) => {
+    await click(agentPicker());
+    await click(screen.getByRole<HTMLButtonElement>('menuitemradio', { name }));
+  };
+
   const renderPanel = (overrides: Partial<ComputerPanelProps> = {}) => {
     const props: ComputerPanelProps = {
       agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
@@ -290,11 +301,7 @@ describe('ComputerPanel', () => {
     act(() => screenConnections[0]!.onPaste!('too-large'));
     expect(refusalAlert()).toBeDefined();
 
-    const select = container.querySelector('select')!;
-    await act(async () => {
-      select.value = agents[1]!.userId;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await pickAgent('Second');
     expect(refusalAlert()).toBeUndefined();
     await click(findButton(container, 'Watch computer'));
     await waitFor(() => expect(container.textContent).toContain('Watch mode'));
@@ -343,7 +350,7 @@ describe('ComputerPanel', () => {
     const [input, init] = vi.mocked(request).mock.calls[0]!;
     expect(input).toBe('https://computer.example.org/api/computers/sessions');
     expect(JSON.parse(init!.body as string).agent_user_id).toBe('@mindroom_second:example.org');
-    expect(container.querySelector('select')!.value).toBe('@mindroom_second:example.org');
+    expect(agentPicker().textContent).toBe('Second');
   });
 
   it('shows Expand computer as a pressed toggle only when given one', async () => {
@@ -422,13 +429,13 @@ describe('ComputerPanel', () => {
       expect(found?.parentElement).toBe(body);
       return found;
     };
-    regionOf(container.querySelector('select')!, 'AgentField');
+    regionOf(agentPicker(), 'AgentField');
     regionOf(container.querySelector('[data-testid="computer-screen"]')!, 'ScreenArea');
     const details = regionOf(container.querySelector('[role="status"]')!, 'Details');
     expect(details!.contains(findButton(container, 'Take control'))).toBe(true);
 
     const readingOrder = Array.from(
-      panel.querySelectorAll('button, select, [data-testid="computer-screen"], [role="status"]')
+      panel.querySelectorAll('button, [data-testid="computer-screen"], [role="status"]')
     ).map(
       (element) =>
         element.getAttribute('aria-label') ??
@@ -559,7 +566,7 @@ describe('ComputerPanel', () => {
     await click(findButton(container, 'Take control'));
     renderPanel({ ...props, requestedAgent: { userId: agents[1]!.userId } });
     expect(container.textContent).toContain('You have control');
-    expect(container.querySelector('select')!.value).toBe(agents[0]!.userId);
+    expect(agentPicker().textContent).toBe('First');
     expect(screenDisposals).not.toHaveBeenCalled();
     renderPanel({ ...props, requestedAgent: { userId: agents[0]!.userId } });
     expect(container.textContent).toContain('You have control');
@@ -825,12 +832,7 @@ describe('ComputerPanel', () => {
         ([url, init]) => url.toString().endsWith('/sessions') && init?.method === 'POST'
       );
     expect(sessions).toHaveLength(1);
-    const select = container.querySelector('select')!;
-    expect(select).not.toBeNull();
-    await act(async () => {
-      select.value = agents[1]!.userId;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await pickAgent('Second');
     await click(findButton(container, 'Watch computer'));
     await waitFor(() => expect(container.textContent).toContain('Watch mode'));
   });
@@ -1283,14 +1285,14 @@ describe('ComputerPanel', () => {
       request,
     });
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Agent"]');
-    expect(select).not.toBeNull();
-    await act(async () => {
-      if (select) {
-        select.value = '@mindroom_writer:example.org';
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    });
+    expect(agentPicker().textContent).toBe('Choose an agent');
+    await pickAgent('Writer');
+    expect(agentPicker().textContent).toBe('Writer');
+    await click(agentPicker());
+    await click(screen.getByRole<HTMLButtonElement>('menuitem', { name: 'Clear' }));
+    expect(agentPicker().textContent).toBe('Choose an agent');
+    expect(findButton(container, 'Watch computer').disabled).toBe(true);
+    await pickAgent('Writer');
 
     expect(vi.mocked(request)).not.toHaveBeenCalled();
     await click(findButton(container, 'Watch computer'));
