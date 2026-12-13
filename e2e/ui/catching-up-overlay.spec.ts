@@ -122,6 +122,9 @@ const check = async (
       await page.close();
       held = 0;
       const threads = await context.newPage();
+      const forcedColors = browser.browserType().name() === 'chromium';
+      if (forcedColors)
+        await threads.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
       await threads.route(sync, hold);
       await threads.goto('/threads/');
       const header = threads.locator('[data-all-threads-layer="threads"] header');
@@ -153,6 +156,15 @@ const check = async (
       await expect(header.locator('[data-space-rooms-badge]')).toContainText('26 rooms');
       await expect(lineStatus).toBeVisible();
       await expect(threads.locator('[data-sync-status-announcement]')).toHaveText('Catching up...');
+      await expect(lineStatus).toHaveCSS('opacity', '1');
+      if (forcedColors) {
+        const [track, indicator] = await lineStatus.evaluate((line) => [
+          getComputedStyle(line).backgroundColor,
+          getComputedStyle(line, '::after').backgroundColor,
+        ]);
+        expect(indicator, 'forced-colors indicator must differ from the track').not.toBe(track);
+        if (SHOTS) await threads.screenshot({ path: `${SHOTS}/${name}-forced-colors.png` });
+      }
       const during = await measure();
       const [x, y, width, height] = during.bar;
       const seam = y + height;

@@ -71,5 +71,12 @@ export const Progress = style({
     backgroundColor: color.Primary.Main,
     animation: `${sweep} 1.4s ${motion.easing.Linear} infinite`,
   },
-  '@media': { '(prefers-reduced-motion: reduce)': { '::after': { animation: 'none' } } },
+  '@media': {
+    '(prefers-reduced-motion: reduce)': { '::after': { animation: 'none' } },
+    '(forced-colors: active)': {
+      forcedColorAdjust: 'none',
+      backgroundColor: 'Canvas',
+      '::after': { backgroundColor: 'Highlight' },
+    },
+  },
 });
