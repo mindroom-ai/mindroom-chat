@@ -133,11 +133,20 @@ it.each([false, true])(
   }
 );
 
-it('keeps a newer approval unread when a late receipt names the detached preview', async () => {
+it.each([
+  ['threaded', false],
+  ['unthreaded', false],
+  ['threaded', true],
+  ['unthreaded', true],
+] as const)('late %s receipt keeps newer approval unread (partial: %s)', async (scope, partial) => {
   const fact = await captureApproval(true);
   const cold = setup();
+  const thread = partial ? cold.createThread('$root', ownRoot(), [], false) : undefined;
+  thread?.timelineSet.getLiveTimeline().setPaginationToken('limited', Direction.Backward);
+  const live = partial ? liveEntry(cold) : undefined;
   const local = { reply: text() };
-  const unread = () => createCheckpointRoomReader(cold, ME)(fact, undefined, local).entry?.isUnread;
+  const project = () => createCheckpointRoomReader(cold, ME)(fact, live, local);
+  const context = scope === 'threaded' ? { thread_id: '$root' } : {};
   const stop = keepUnthreadedReceiptEvents(cold.client);
   cold.client.reEmitter.reEmit(cold, [RoomEvent.Receipt]);
   const read = (id: string, ts: number) =>
@@ -145,16 +154,19 @@ it('keeps a newer approval unread when a late receipt names the detached preview
       new MatrixEvent({
         room_id: ROOM,
         type: 'm.receipt',
-        content: { [id]: { 'm.read': { [ME]: { thread_id: '$root', ts } } } },
+        content: { [id]: { 'm.read': { [ME]: { ...context, ts } } } },
       })
     );
   try {
     read('$text', 500);
-    expect.soft(unread()).toBe(true);
-    expect(cold.getThread('$root')).toBeFalsy();
+    const projected = project();
+    expect.soft(projected.entry?.isUnread).toBe(true);
+    if (partial) expect.soft(projected.next?.fact.unreadReply).toEqual(fact.unreadReply);
+    expect(!!cold.getThread('$root')).toBe(partial);
+    expect(thread?.findEventById('$text')).toBeUndefined();
     expect(cold.findEventById('$text')).toBeUndefined();
     read('$approval', 600);
-    expect(unread()).toBe(false);
+    expect(project().entry?.isUnread).toBe(false);
   } finally {
     stop();
   }

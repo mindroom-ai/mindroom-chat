@@ -10,12 +10,7 @@ import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
-import {
-  checkpointThreadReadTs,
-  contextReceiptReadTs,
-  unthreadedReceiptReadTs,
-  type RoomReceiptLookup,
-} from '../../matrix/receiptReadTs';
+import { contextReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getMemberDisplayName } from '../../matrix/room';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
@@ -251,7 +246,6 @@ export const createCheckpointRoomReader = (
   const fullyListed = hasCompleteServerThreadList(room);
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const mainReadTs = getMainTimelineReadTs(room, userId, receipts);
-  const unthreadedReadTs = unthreadedReceiptReadTs(room, userId, room, receipts);
   const gone = (id: string) => isKnownRedactedEventId(room, id);
   const now = Date.now();
   return (
@@ -384,10 +378,8 @@ export const createCheckpointRoomReader = (
       (!decreased || previousUnread.eventId === evidence.replyId) &&
       keepsPointer(previousUnread.eventId, previousUnread.ts, observed?.eventId, observed?.ts)
     ) {
-      const replyReadTs = thread
-        ? contextReceiptReadTs(room, userId, thread, receipts)
-        : checkpointThreadReadTs(room, userId, id, unthreadedReadTs, receipts, detached);
-      unreadReply = previousUnread.ts > (replyReadTs ?? -Infinity) ? previousUnread : undefined;
+      const readTs = contextReceiptReadTs(room, userId, thread ?? room, receipts, id, detached);
+      unreadReply = previousUnread.ts > (readTs ?? -Infinity) ? previousUnread : undefined;
     }
     const unread = !!unreadReply || rootUnread;
 

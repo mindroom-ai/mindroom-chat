@@ -224,13 +224,14 @@ export const unthreadedReceiptReadTs = (
   room: Room,
   userId: string,
   context: Room | Thread = room,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  detached?: MatrixEvent
 ): number | undefined => {
   const receipt = room?.getLastUnthreadedReceiptFor?.(userId);
+  const eventId = receipt && unthreadedReceiptEvents.get(receipt);
   return maxOf(
-    receipt &&
-      receiptReadTs(room, context, unthreadedReceiptEvents.get(receipt), receipt.ts, lookup),
-    seenReceiptReadTs(room, userId, context, '', lookup)
+    receipt && receiptReadTs(room, context, eventId, receipt.ts, lookup, detached),
+    seenReceiptReadTs(room, userId, context, '', lookup, detached)
   );
 };
 
@@ -239,31 +240,17 @@ export const unthreadedReceiptReadTs = (
  * their unthreaded receipts and their receipts in the context itself, public or private, each up to
  * the event it names. An older receipt never moves a newer one back, as on the server, where
  * counts only decrease. Undefined when the user has none of them.
+ * A checkpoint may know the thread ID and detached preview before the SDK holds either.
  */
 export const contextReceiptReadTs = (
   room: Room,
   userId: string,
   context: Room | Thread = room,
-  lookup?: RoomReceiptLookup
-): number | undefined =>
-  maxOf(
-    unthreadedReceiptReadTs(room, userId, context, lookup),
-    seenReceiptReadTs(
-      room,
-      userId,
-      context,
-      context === room ? MAIN_ROOM_TIMELINE : (context as Thread).id,
-      lookup
-    )
-  );
-
-/** The thread may be absent from saved sync even though its receipts are present. */
-export const checkpointThreadReadTs = (
-  room: Room,
-  userId: string,
-  rootId: string,
-  unthreadedReadTs: number | undefined,
-  lookup: RoomReceiptLookup,
+  lookup?: RoomReceiptLookup,
+  threadId = context === room ? MAIN_ROOM_TIMELINE : (context as Thread).id,
   detached?: MatrixEvent
 ): number | undefined =>
-  maxOf(unthreadedReadTs, seenReceiptReadTs(room, userId, room, rootId, lookup, detached));
+  maxOf(
+    unthreadedReceiptReadTs(room, userId, context, lookup, detached),
+    seenReceiptReadTs(room, userId, context, threadId, lookup, detached)
+  );
