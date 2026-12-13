@@ -268,6 +268,31 @@ describe('useMindroomDeploymentServer', () => {
     expect(answers.bearers()).toEqual(['Bearer session-1', 'Bearer session-1']);
   });
 
+  it.each([
+    ['https://matrix.example.org/', 'list'],
+    [`${BASE_URL}//`, 'client'],
+  ])(
+    'matches homeserver URLs with trailing slashes on either side (%s, %s)',
+    async (url, slashSide) => {
+      const session = putSession({
+        userId: '@ann:example.org',
+        baseUrl: url,
+        deviceId: 'DEVICE',
+        accessToken: 'access',
+      });
+      expect(session.baseUrl).not.toBe(url);
+      mx = account(session.userId, slashSide === 'client' ? url : session.baseUrl);
+      const listed = slashSide === 'list' ? url : session.baseUrl;
+      const answers = fakeFetch();
+      const { result } = renderHook(useMindroomDeploymentServer, {
+        wrapper: wrapper(() => configFor([listed])),
+      });
+      expect(result.current.server?.origin).toBe(DEPLOYMENT);
+      expect(answers.request).not.toHaveBeenCalled();
+      await expect(result.current.server?.token()).resolves.toBe('session-1');
+    }
+  );
+
   it.each(
     [
       undefined,
@@ -279,8 +304,7 @@ describe('useMindroomDeploymentServer', () => {
       ['https://matrix.example.org/matrix'],
       ['http://matrix.example.org:8448/matrix'],
       ['https://matrix.example.org:8448/other'],
-      [`${BASE_URL}/`],
-      [BASE_URL, `${BASE_URL}?`],
+      [BASE_URL, `${BASE_URL}/?`],
       [BASE_URL, `${BASE_URL}#fragment`],
       [BASE_URL, 'https://user:pass@matrix.example.org:8448/matrix'],
     ].map((list) => [list])

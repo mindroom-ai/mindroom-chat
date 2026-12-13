@@ -21,6 +21,7 @@ import {
   useOptionalClientConfig,
   type ClientConfig,
 } from '../app/config/useClientConfig';
+import { trimTrailingSlash } from '../app/lib/common';
 import { parseHttpUrl } from '../app/lib/httpUrl';
 import { isClientDeactivated } from '../app/matrix/client/closeClient';
 import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
@@ -142,19 +143,23 @@ const deploymentOrigin = (
   sessionId: string
 ): string | undefined => {
   const active = getActiveSession();
-  const homeservers: unknown = config?.homeserverList;
+  const list: unknown = config?.homeserverList;
+  const homeservers: unknown[] = Array.isArray(list) ? Array.from(list) : [];
+  const baseUrl = mx.getHomeserverUrl();
   if (
     isClientDeactivated(mx) ||
     active?.sessionId !== sessionId ||
     !active.deviceId ||
     active.deviceId !== mx.getDeviceId() ||
     !mx.getAccessToken() ||
-    !Array.isArray(homeservers) ||
-    !Array.from(homeservers).every(isHomeserverBaseUrl) ||
-    !homeservers.includes(mx.getHomeserverUrl())
+    !isHomeserverBaseUrl(baseUrl) ||
+    !homeservers.every(isHomeserverBaseUrl)
   ) {
     return undefined;
   }
+  const normalizedBaseUrl = trimTrailingSlash(baseUrl);
+  if (!homeservers.some((url) => trimTrailingSlash(url) === normalizedBaseUrl)) return undefined;
+
   const apiUrl: unknown = config?.mindroom?.computers?.apiUrl;
   const origin = isHomeserverBaseUrl(apiUrl) ? resolveComputerApiUrl(apiUrl) : undefined;
   return origin && isDirectOriginEligible(origin) ? origin : undefined;
