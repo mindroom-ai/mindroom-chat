@@ -543,6 +543,10 @@ test.describe('on a narrow touchscreen', () => {
       zipFile('charts.zip'),
     ]);
     const root = await eventByBody(world, filename);
+    await eventByBody(world, 'charts.zip');
+    // Read the completed send without the composer resizing and scrolling the timeline mid-hold.
+    await page.reload();
+
     const row = rowOf(page, root.event_id);
     const photo = row.getByRole('img', { name: filename, exact: true });
     const copy = copyFileLink(row, 'charts.zip');
