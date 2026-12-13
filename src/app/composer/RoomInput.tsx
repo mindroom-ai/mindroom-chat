@@ -135,6 +135,7 @@ import { getActiveSession, listSessions } from '../matrix/session/sessions';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { captureAccountGuard } from './capture/liveCapture';
+import * as uploadCss from './upload/UploadBoard.css';
 
 type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
 
@@ -1278,6 +1279,11 @@ export function RoomInput({
       </>
     ));
 
+  const showPendingRow = Boolean(pendingUpload && pendingThread?.selected !== pendingUpload);
+  const pendingRow =
+    showPendingRow && pendingUpload ? (
+      <PendingSubmissionPane pending={pendingUpload} inline={deferredDraft} />
+    ) : null;
   const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
@@ -1306,11 +1312,22 @@ export function RoomInput({
         </React.Suspense>
       )}
       {autocomplete}
-      {pendingUpload && pendingThread?.selected !== pendingUpload && (
-        <PendingSubmissionPane pending={pendingUpload} />
+      {deferredDraft ? (
+        <>
+          {pendingRow}
+          {attachments.board}
+        </>
+      ) : (
+        (pendingRow || attachments.board) && (
+          <Box className={uploadCss.UploadBoardBase}>
+            <Box className={uploadCss.UploadBoardContainer}>
+              {pendingRow}
+              {attachments.board}
+            </Box>
+          </Box>
+        )
       )}
-      {attachments.board}
-      {/* After the staged files anchor, so that panel floats above the drop hint, not over it. */}
+      {/* After the panels' anchor, so they float above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (
         <Box direction="Column" alignItems="Center" gap="100" role="status" style={dropZoneStyle()}>
           <Icon size="400" src={Icons.File} />
@@ -1380,7 +1397,7 @@ export function RoomInput({
         ai={aiEdit}
         phone={phone}
         floating
-        hasFloatingUploadBoard={stagedDraftKey === undefined && !!attachments.board}
+        hasFloatingUploadBoard={!deferredDraft && (!!attachments.board || showPendingRow)}
       />
       <CustomEditor
         editor={editor}

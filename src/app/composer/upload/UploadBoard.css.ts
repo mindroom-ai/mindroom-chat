@@ -2,8 +2,8 @@ import { style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 
-// The staged-uploads panel floats above the composer. Its anchor takes no clicks, so the
-// timeline under the empty area stays usable; only the panel itself (below) takes them.
+// Upload panels float above the composer. Their shared anchor takes no clicks, so the
+// timeline under the empty area stays usable; only the cards themselves take them.
 export const UploadBoardBase = style([
   DefaultReset,
   { pointerEvents: 'none', position: 'relative' },
@@ -11,18 +11,21 @@ export const UploadBoardBase = style([
 
 // In a room view the dock of the typing strip, background jobs and approvals floats between the
 // timeline and the composer; its height is the footer inset minus the composer's
-// (ConversationLayout). The panel rises above the dock, so neither covers the other's controls.
+// (ConversationLayout). The panels rise above the dock without covering its controls.
 const dockHeight = 'calc(var(--room-footer-height, 0px) - var(--room-composer-height, 0px))';
 
-/** Spans the anchor's width S200 above it (and above the dock) and pushes the panel to the end. */
+/** Stacks the panels at the inline end above the dock, clear of the room header. */
 export const UploadBoardContainer = style([
   DefaultReset,
   {
     display: 'flex',
-    justifyContent: 'flex-end',
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    gap: config.space.S200,
     position: 'absolute',
     insetInline: 0,
     bottom: `calc(${config.space.S200} + ${dockHeight})`,
+    maxHeight: `min(50dvh, calc(100dvh - var(--room-header-height, 0px) - var(--room-footer-height, 0px) - ${config.space.S400}))`,
   },
 ]);
 
@@ -36,6 +39,7 @@ export const UploadBoard = style([
     // so the newest messages stay visible above it while files upload.
     maxWidth: config.size.DialogWidth,
     maxHeight: '50vh',
+    minHeight: 0,
     display: 'flex',
     borderRadius: config.radii.R400,
     flexFlow: 'column',

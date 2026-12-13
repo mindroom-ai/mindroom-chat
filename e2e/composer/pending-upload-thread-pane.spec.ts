@@ -1,7 +1,15 @@
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { createThreadFixture, sendRoomMessage } from '../helpers/matrix';
+import {
+  allowBackgroundJobsState,
+  createThreadFixture,
+  joinRoom,
+  registerAgentAccount,
+  sendRoomMessage,
+  sendStateEvent,
+  sendThreadInRoom,
+} from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -32,13 +40,59 @@ test.beforeEach(async ({ browserName }) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-const start = async (page: Page, label: string, inThread = false) => {
+const openFixture = async (
+  page: Page,
+  label: string,
+  { inThread = false, populated = false } = {}
+) => {
   const user = await registerDisposableUser(`pending_${label}_${run}`, password);
+  const agent = populated
+    ? await registerAgentAccount(HOMESERVER, `example_helper_${label}`)
+    : undefined;
   const fixture = await createThreadFixture(HOMESERVER, user.accessToken, {
     name: 'Harbour office',
     rootBody: 'Weekend handover',
     replyBody: 'The pilot is ready.',
+    ...(agent ? { invite: [agent.userId] } : {}),
   });
+  if (agent) {
+    const { roomId, rootId } = fixture;
+    for (let i = 1; i <= 6; i += 1) {
+      await sendThreadInRoom(HOMESERVER, user.accessToken, roomId, {
+        rootBody: `Example thread ${i}`,
+        replyBody: `Example thread ${i} reply`,
+      });
+    }
+    for (let i = 1; i <= 10; i += 1) {
+      await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Example handover reply ${i}`,
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      });
+    }
+    await joinRoom(HOMESERVER, agent.accessToken, roomId);
+    await allowBackgroundJobsState(HOMESERVER, user.accessToken, roomId);
+    await sendStateEvent(
+      HOMESERVER,
+      agent.accessToken,
+      roomId,
+      'io.mindroom.background_jobs',
+      agent.userId,
+      {
+        jobs: [
+          {
+            job_id: 'example-job',
+            thread_id: rootId,
+            kind: 'tool',
+            tool: 'example_task',
+            status: 'running',
+            requester_id: user.userId,
+            started_at: new Date().toISOString(),
+          },
+        ],
+      }
+    );
+  }
   await loginWithPassword(page, { homeserver: HOMESERVER, username: user.username, password });
   await page.evaluate(
     (roomId) => localStorage.setItem(`roomViewMode:${roomId}`, '"compact"'),
@@ -51,7 +105,29 @@ const start = async (page: Page, label: string, inThread = false) => {
   const composer = page.locator(`[data-footer-of="${inThread ? 'thread' : 'room'}"]`);
   const editor = composer.locator('[data-editable-name="RoomInput"]');
   await expect(editor).toBeVisible({ timeout: 60_000 });
+  return { composer, editor, fixture, user };
+};
 
+const attachFile = async (page: Page, composer: Locator, name: string) => {
+  const chooser = page.waitForEvent('filechooser');
+  const more = composer.getByRole('button', { name: 'More actions', exact: true });
+  if (await more.isVisible()) {
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+  } else {
+    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
+  }
+  await (
+    await chooser
+  ).setFiles({
+    name,
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Example file contents.'),
+  });
+  await expect(composer.getByText(name, { exact: true })).toBeVisible();
+};
+
+const queueUpload = async (page: Page, composer: Locator, editor: Locator) => {
   let releaseUpload!: (outcome: 'ok' | 'error') => void;
   const upload = new Promise<'ok' | 'error'>((resolve) => {
     releaseUpload = resolve;
@@ -67,25 +143,15 @@ const start = async (page: Page, label: string, inThread = false) => {
     sends.push(body);
     await route.continue();
   });
-  const chooser = page.waitForEvent('filechooser');
-  const more = composer.getByRole('button', { name: 'More actions', exact: true });
-  if (await more.isVisible()) {
-    await more.click();
-    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
-  } else {
-    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
-  }
-  await (
-    await chooser
-  ).setFiles({
-    name: file,
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Pilot boarding at 06:15.'),
-  });
-  await expect(composer.getByText(file, { exact: true })).toBeVisible();
+  await attachFile(page, composer, file);
   await editor.fill(caption);
   await composer.getByRole('button', { name: 'Send message', exact: true }).click();
-  return { releaseUpload, sends, editor, composer, fixture, user };
+  return { releaseUpload, sends };
+};
+
+const start = async (page: Page, label: string, inThread = false) => {
+  const fixture = await openFixture(page, label, { inThread });
+  return { ...fixture, ...(await queueUpload(page, fixture.composer, fixture.editor)) };
 };
 
 for (const back of [false, true]) {
@@ -171,6 +237,86 @@ test('existing thread: Stay keeps the queued row alive, and Cancel restores the 
   await expect(composer.getByRole('progressbar')).toHaveCount(0);
   expect(sends).toEqual([]);
 });
+
+for (const phone of [false, true]) {
+  test(`queued row floats above the jobs dock on ${phone ? 'phone' : 'desktop'}`, async ({
+    page,
+  }) => {
+    if (phone) await page.setViewportSize({ width: 390, height: 844 });
+    const { composer, editor } = await openFixture(page, phone ? 'phone_dock' : 'desktop_dock', {
+      inThread: true,
+      populated: true,
+    });
+    const jobs = page.getByTestId('thread-column').locator('[data-jobs-bar]');
+    const composerRoot = composer.locator('[data-composer-expanded]');
+    const readLayout = () =>
+      jobs.evaluate((bar) => {
+        const style = getComputedStyle(bar);
+        return {
+          composerHeight: parseFloat(style.getPropertyValue('--room-composer-height')),
+          footerHeight: parseFloat(style.getPropertyValue('--room-footer-height')),
+          jobsY: bar.getBoundingClientRect().top,
+        };
+      });
+    await expect(jobs).toBeVisible();
+    await expect(composerRoot).toHaveAttribute('data-composer-expanded', String(!phone));
+    await expect
+      .poll(async () => {
+        const { composerHeight, footerHeight } = await readLayout();
+        return footerHeight - composerHeight;
+      })
+      .toBeGreaterThan(0);
+    const before = await readLayout();
+
+    const { releaseUpload, sends } = await queueUpload(page, composer, editor);
+    const row = composer.locator('[data-pending-submission="row"]');
+    await expect(row).toContainText(caption);
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await expect(composerRoot).toHaveAttribute('data-composer-expanded', String(!phone));
+    await expect.poll(readLayout).toEqual(before);
+
+    const surface = await row.evaluate((element) => {
+      const { backdropFilter, backgroundColor, borderRadius, maxBlockSize } =
+        getComputedStyle(element);
+      // Canvas resolves the alpha for rgb() and color() alike, independently of the palette.
+      const context = document.createElement('canvas').getContext('2d')!;
+      context.fillStyle = backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return {
+        backdropFilter,
+        alpha: context.getImageData(0, 0, 1, 1).data[3],
+        borderRadius,
+        maxBlockSize,
+      };
+    });
+    expect(surface.alpha).toBeGreaterThan(200);
+    expect(surface.backdropFilter).toContain('blur(');
+    expect(parseFloat(surface.borderRadius)).toBeGreaterThan(0);
+    expect(parseFloat(surface.maxBlockSize)).toBeCloseTo((phone ? 844 : 800) * 0.3, 0);
+
+    const staged = 'example-followup.txt';
+    await attachFile(page, composer, staged);
+    const board = row.locator('xpath=following-sibling::*[1]');
+    await expect(board.getByText(staged, { exact: true })).toBeVisible();
+    const [rowBox, boardBox, jobsBox] = await Promise.all([
+      row.boundingBox(),
+      board.boundingBox(),
+      jobs.boundingBox(),
+    ]);
+    if (!rowBox || !boardBox || !jobsBox) throw new Error('Expected both panels and the jobs dock');
+    expect(rowBox.y + rowBox.height).toBeLessThan(boardBox.y);
+    expect(boardBox.y + boardBox.height).toBeLessThan(jobsBox.y);
+
+    await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await expect(editor).toHaveText(caption);
+    await expect(composer.getByText(staged, { exact: true })).toBeVisible();
+    releaseUpload('ok');
+    expect(sends).toEqual([]);
+  });
+}
 
 test('leaving a thread destroys its board but the queued batch still sends', async ({ page }) => {
   const { releaseUpload, sends, composer } = await start(page, 'leave', true);
@@ -260,6 +406,19 @@ test('confirmation under the phone navigation drawer sends without changing the 
   const { releaseUpload, sends } = await start(page, 'drawer');
   const pane = page.locator('[data-pending-submission="pane"]');
   await expect(pane).toBeVisible();
+  const [paneBox, columnBox, cancelBox] = await Promise.all([
+    pane.boundingBox(),
+    page.getByTestId('thread-column').boundingBox(),
+    pane.getByRole('button', { name: 'Cancel', exact: true }).boundingBox(),
+  ]);
+  if (!paneBox || !columnBox || !cancelBox)
+    throw new Error('Expected a full-height pane and Cancel');
+  const paneBottom = paneBox.y + paneBox.height;
+  expect(paneBox.y).toBe(columnBox.y);
+  expect(paneBottom).toBeCloseTo(844, 0);
+  const cancelInset = paneBottom - (cancelBox.y + cancelBox.height);
+  expect(cancelInset).toBeGreaterThan(0);
+  expect(cancelInset).toBeLessThanOrEqual(24);
   const roomUrl = page.url();
   const drawer = page.locator('#phone-nav-menu-button');
   await drawer.click();

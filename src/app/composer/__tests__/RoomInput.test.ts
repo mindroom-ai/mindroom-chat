@@ -20,8 +20,10 @@ import * as idb from 'idb';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
 import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
-import { pendingUploadSendsAtom } from '../pendingUploadSend';
-import { UploadBoardHeader } from '../upload/UploadBoard';
+import { claimPendingUpload, pendingUploadSendsAtom } from '../pendingUploadSend';
+import { ComposerAiEdit } from '../aiEdit/ComposerAiEdit';
+import { UploadBoard, UploadBoardHeader } from '../upload/UploadBoard';
+import * as uploadCss from '../upload/UploadBoard.css';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
 import { useRoomMindroomCommands } from '../commands/useRoomMindroomCommands';
 import { useCommands } from '../commands/useCommands';
@@ -262,9 +264,10 @@ vi.mock('slate-react', () => ({
   },
 }));
 
-vi.mock('folds', () => {
-  const Wrapper = ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('div', null, children);
+vi.mock('folds', async (importOriginal) => {
+  const { DefaultReset, color, config } = await importOriginal<typeof import('folds')>();
+  const Wrapper = ({ children, className }: React.PropsWithChildren<{ className?: string }>) =>
+    React.createElement('div', { className }, children);
   const Button = ({
     children,
     onClick,
@@ -301,15 +304,9 @@ vi.mock('folds', () => {
     Tooltip: () => null,
     TooltipProvider: ({ children }: { children: (triggerRef: () => void) => React.ReactNode }) =>
       children(() => undefined),
-    color: { Critical: { Main: 'red' }, Warning: { Main: 'amber' } },
-    config: {
-      space: new Proxy(
-        {},
-        {
-          get: () => '0px',
-        }
-      ),
-    },
+    DefaultReset,
+    color,
+    config,
     toRem: () => '0px',
   };
 });
@@ -1032,6 +1029,9 @@ const getPrimarySendButton = (renderer: ReactTestRenderer) =>
     (node) => node.type === 'button' && node.props['aria-label'] === 'Send message'
   );
 
+const floatingAiEdit = (renderer: ReactTestRenderer) =>
+  renderer.root.findAllByType(ComposerAiEdit).find((edit) => edit.props.floating);
+
 // The next Send sends this recording. `context` stands for the one a parked draft keeps; a live
 // recording takes the composer's own, read as Send is pressed (the mocked recorder fills it in).
 const queuePrimaryVoiceSend = (
@@ -1250,6 +1250,69 @@ afterEach(() => {
 });
 
 describe('RoomInput', () => {
+  it.each([false, true])(
+    'keeps the staged board mounted beside a pending row (inline: %s)',
+    async (inline) => {
+      const stagedDraftKey = inline ? getHomeAskDraftKey(USER_ID) : undefined;
+      const room = createRoom();
+      const { renderer, store } = await renderRoomInput(createStore(), { room, stagedDraftKey });
+      const staged = createUploadItem(new File(['staged'], 'staged.txt'));
+      const queued = createUploadItem(new File(['queued'], 'queued.txt'));
+      act(() => {
+        store.set(composerUploadItemsAtom(stagedDraftKey ?? ROOM_ID, undefined), {
+          type: 'PUT',
+          item: [staged, queued],
+        });
+      });
+      const board = () => renderer.root.findByType(UploadBoard);
+      const originalBoard = board();
+      const stagedCard = () =>
+        renderer.root
+          .findAllByType(UploadCardRenderer)
+          .find((card) => card.props.fileItem === staged);
+      const originalCard = stagedCard();
+      expect(originalCard).toBeDefined();
+      const key = stagedDraftKey ?? getRoomInputDraftKey(USER_ID, ROOM_ID);
+      act(() => {
+        claimPendingUpload(
+          store,
+          key,
+          createClient({ baseUrl: 'https://example.org' }),
+          {
+            room,
+            items: [queued],
+          },
+          vi.fn()
+        );
+      });
+      const row = renderer.root.findByType(PendingSubmissionPane);
+      expect(row.props.inline).toBe(inline);
+      expect(renderer.root.findAllByType(UploadCardRenderer)).toHaveLength(1);
+      expect(stagedCard()).toBe(originalCard);
+      expect(floatingAiEdit(renderer)?.props.hasFloatingUploadBoard).toBe(!inline);
+
+      const stack = row.parent!;
+      expect(board()).toBe(originalBoard);
+      expect(board().props.inline).toBe(inline);
+      expect(originalBoard.parent).toBe(stack);
+      expect(stack.children.indexOf(row)).toBeLessThan(stack.children.indexOf(originalBoard));
+      if (inline) {
+        expect(stack.props.className).toBe('ai-edit-anchor');
+        expect(renderer.root.findAllByProps({ className: uploadCss.UploadBoardBase })).toHaveLength(
+          0
+        );
+      } else {
+        expect(stack.props.className).toBe(uploadCss.UploadBoardContainer);
+        expect(stack.parent?.parent?.props.className).toBe(uploadCss.UploadBoardBase);
+      }
+      act(() => store.get(pendingUploadSendsAtom).get(key)?.finish());
+      expect(renderer.root.findAllByType(PendingSubmissionPane)).toHaveLength(0);
+      expect(board()).toBe(originalBoard);
+      expect(stagedCard()).toBe(originalCard);
+      act(() => renderer.unmount());
+    }
+  );
+
   it.each(['Back', 'promotion'])(
     'keeps the undelivered file and caption together in the confirmed Compact thread after %s',
     async (action) => {
@@ -1276,6 +1339,7 @@ describe('RoomInput', () => {
       expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
       const pane = renderer.root.findByType(PendingSubmissionPane);
       expect(pane.props.back).toBeTypeOf('function');
+      expect(floatingAiEdit(renderer)?.props.hasFloatingUploadBoard).toBe(false);
       if (action === 'Back') {
         await act(async () => pane.findByType('button').props.onClick());
         expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
@@ -1326,6 +1390,8 @@ describe('RoomInput', () => {
     expect(pending).toBeDefined();
     expect(pending?.promote).toBeUndefined();
     expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
+    expect(renderer.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
+    expect(floatingAiEdit(renderer)?.props.hasFloatingUploadBoard).toBe(true);
     await act(async () => {
       delivery.resolve({ event_id: '$report' });
       await sending;

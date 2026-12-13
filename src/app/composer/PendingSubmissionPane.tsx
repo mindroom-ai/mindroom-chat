@@ -12,6 +12,7 @@ import { roomUploadAtomFamily } from './roomInputDrafts';
 import { UploadCard, UploadCardProgress } from './upload/UploadCard';
 import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
 import * as css from './PendingSubmissionPane.css';
+import * as uploadCss from './upload/UploadBoard.css';
 
 /** Selection belongs to the host, not to the send that can outlive it. */
 export function usePendingThread(context: string | undefined, open: (id: string) => boolean) {
@@ -69,10 +70,12 @@ export function PendingSubmissionPane({
   pending,
   back,
   docked,
+  inline,
 }: {
   pending: PendingUploadSend;
   back?: () => void;
   docked?: boolean;
+  inline?: boolean;
 }) {
   const { t } = useTranslation();
   const cancel = pending.cancellable && (
@@ -80,7 +83,12 @@ export function PendingSubmissionPane({
       {t('threadActions.cancel')}
     </Chip>
   );
-  const className = classNames(css.Pane, docked && css.DockedPane);
+  const className = classNames(
+    css.Pane,
+    back ? (docked ? css.DockedPane : css.FullPane) : css.RowPane,
+    !back && uploadCss.UploadBoard,
+    !back && inline && uploadCss.UploadBoardInline
+  );
   return (
     <section className={className} data-pending-submission={back ? 'pane' : 'row'}>
       {back && (
@@ -93,7 +101,13 @@ export function PendingSubmissionPane({
           </Text>
         </Header>
       )}
-      <div className={classNames(css.ScrollableBody, !back && css.Row)}>
+      <div
+        className={classNames(
+          css.ScrollableBody,
+          !back && css.Row,
+          back && !docked && css.FullPaneBody
+        )}
+      >
         <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
           <Text size="T200" role="status">
             {pending.cancellable
@@ -111,7 +125,9 @@ export function PendingSubmissionPane({
           <PendingCard key={index} item={item} />
         ))}
       </div>
-      {back && cancel && <Box className={SheetTitleBar}>{cancel}</Box>}
+      {back && cancel && (
+        <Box className={classNames(css.PaneFooter, !docked && css.FullPaneFooter)}>{cancel}</Box>
+      )}
     </section>
   );
 }
