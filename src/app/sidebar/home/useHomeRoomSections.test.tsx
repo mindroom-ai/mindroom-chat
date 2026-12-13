@@ -24,6 +24,7 @@ import { StateEvent, type RoomToParents } from '../../matrix/types/room';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import { HOME_ROOM_LIST } from '../room-nav/roomOrder';
+import { useSpaceRoomSections, type SpaceSortControl } from '../space/SpaceRoomSection';
 import { useHomeRoomSections } from './useHomeRoomSections';
 
 const ME = '@alice:example.org';
@@ -277,6 +278,65 @@ describe('useHomeRoomSections', () => {
     );
   });
 
+  it('keeps a Home activity-times edit visible and saved when sorting in Space before sync', async () => {
+    const { client, setAccountData } = makeRealClient({
+      '!work': { name: 'Work', space: true },
+      '!notes': { name: 'Notes' },
+    });
+    const store = makeStore(['!work', '!notes'], { '!notes': ['!work'] });
+    const closedAtom = makeClosedNavCategoriesAtom(ME);
+    let receiveEcho!: () => void;
+    const echo = new Promise<void>((resolve) => {
+      receiveEcho = resolve;
+    });
+    const syncAccountData = setAccountData.getMockImplementation()!;
+    setAccountData.mockImplementationOnce(async (type, content) => {
+      await echo;
+      return syncAccountData(type, content);
+    });
+
+    let sort!: SpaceSortControl;
+    const Home = () => {
+      sort = useHomeRoomSections(undefined).roomOrder;
+      return null;
+    };
+    const Space = () => {
+      sort = useSpaceRoomSections('!work', undefined).sort;
+      return null;
+    };
+    const sidebar = (focused: boolean) => (
+      <Provider store={store}>
+        <MatrixClientProvider value={client}>
+          <ClosedNavCategoriesProvider value={closedAtom}>
+            {focused ? <Space /> : <Home />}
+          </ClosedNavCategoriesProvider>
+        </MatrixClientProvider>
+      </Provider>
+    );
+    act(() => {
+      renderer = create(sidebar(false));
+    });
+    expect(sort.showTimes).toBe(false);
+    act(() => sort.setShowTimes(true));
+    expect(setAccountData).toHaveBeenNthCalledWith(1, AccountDataEvent.MindroomRoomOrder, {
+      showTimes: true,
+    });
+
+    act(() => renderer!.update(sidebar(true)));
+    expect(sort.showTimes).toBe(true);
+    act(() => sort.setMode('recent'));
+    expect(sort.mode).toBe('recent');
+    expect(setAccountData).toHaveBeenCalledTimes(1);
+
+    await act(async () => receiveEcho());
+    expect(setAccountData).toHaveBeenNthCalledWith(2, AccountDataEvent.MindroomRoomOrder, {
+      showTimes: true,
+      modes: { '!work': 'recent' },
+    });
+    expect(sort.showTimes).toBe(true);
+    expect(sort.mode).toBe('recent');
+  });
+
   it('moves rooms into, between, and out of spaces and appends in manual order', async () => {
     const rooms = {
       '!work': { name: 'Work', space: true },
@@ -345,7 +405,7 @@ describe('useHomeRoomSections', () => {
     expect(canMoveRoom('!work', HOME_ROOM_LIST, '!out')).toBe(false);
   });
 
-  it('keeps activity times global while inheriting and overriding sort modes per space', () => {
+  it('keeps activity times global while inheriting and overriding sort modes per space', async () => {
     const { client, setAccountData } = makeRealClient({
       '!work': { name: 'Work', space: true, createdAt: 100 },
       '!alpha': { name: 'Alpha', lastMessageTs: 1000 },
@@ -385,12 +445,12 @@ describe('useHomeRoomSections', () => {
       ...state.sections.sections.map((section) => section.showTimes),
     ];
     expect(activityPreferences()).toEqual([false, false, false]);
-    act(() => state.sections.roomOrder.setShowTimes(true));
+    await act(async () => state.sections.roomOrder.setShowTimes(true));
     expect(activityPreferences()).toEqual([true, true, true]);
     expect(sectionOf('!design').mode).toBe('name');
 
     // Switch Work to Recent activity: both Work and inheriting Design Team reorder.
-    act(() => sectionOf('!work').sort?.onModeChange('recent'));
+    await act(async () => sectionOf('!work').sort?.onModeChange('recent'));
     expect(sectionOf('!work').mode).toBe('recent');
     expect(sectionOf('!work').orderedTop).toEqual(['!zebra', '!alpha']);
     expect(sectionOf('!design').mode).toBe('recent');
@@ -399,7 +459,7 @@ describe('useHomeRoomSections', () => {
 
     // Switching Work to manual snapshots both Work and inheriting Design Team atomically.
     setAccountData.mockClear();
-    act(() => sectionOf('!work').sort?.onModeChange('manual'));
+    await act(async () => sectionOf('!work').sort?.onModeChange('manual'));
     expect(setAccountData).toHaveBeenCalledTimes(1);
     expect(sectionOf('!work').mode).toBe('manual');
     expect(sectionOf('!work').orderedTop).toEqual(['!zebra', '!alpha']);
@@ -407,16 +467,16 @@ describe('useHomeRoomSections', () => {
     expect(sectionOf('!design').sort?.inherit?.overridden).toBe(false);
     expect(sectionOf('!design').orderedTop).toEqual(['!yankee', '!beta']);
     // Overriding Design Team to A to Z applies only to Design Team, and resetting restores inheritance.
-    act(() => sectionOf('!design').sort?.onModeChange('name'));
+    await act(async () => sectionOf('!design').sort?.onModeChange('name'));
     expect(sectionOf('!design').sort?.inherit?.overridden).toBe(true);
     expect(sectionOf('!design').orderedTop).toEqual(['!beta', '!yankee']);
     expect(sectionOf('!work').orderedTop).toEqual(['!zebra', '!alpha']);
 
-    act(() => sectionOf('!design').sort?.inherit?.onReset());
+    await act(async () => sectionOf('!design').sort?.inherit?.onReset());
     expect(sectionOf('!design').sort?.inherit?.overridden).toBe(false);
     expect(sectionOf('!design').orderedTop).toEqual(['!yankee', '!beta']);
     expect(activityPreferences()).toEqual([true, true, true]);
-    act(() => state.sections.roomOrder.setShowTimes(false));
+    await act(async () => state.sections.roomOrder.setShowTimes(false));
     expect(activityPreferences()).toEqual([false, false, false]);
   });
 

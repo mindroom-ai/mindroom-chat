@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   appendRoomOrder,
@@ -9,7 +9,6 @@ import {
   moveRoom,
   parseRoomOrderData,
   parseRoomOrderLists,
-  saveRoomOrderChanges,
   useRoomOrders,
   withRoomOrderChanges,
   type RoomOrders,
@@ -97,126 +96,6 @@ describe('parseRoomOrderLists', () => {
   });
 });
 
-describe('saveRoomOrderChanges', () => {
-  const clientWith = (content: unknown) => {
-    const setAccountData = vi.fn(async () => ({}));
-    const client = {
-      getAccountData: vi.fn((type: string) =>
-        type === 'io.mindroom.room_order' && content !== undefined
-          ? { getContent: () => content }
-          : undefined
-      ),
-      setAccountData,
-    } as unknown as MatrixClient;
-    return { client, setAccountData };
-  };
-
-  it('writes changes into io.mindroom.room_order without mutating stored content and round-trips', async () => {
-    const stored = { lists: { '!space': ['!x', '!y'] }, future: true };
-    const { client, setAccountData } = clientWith(stored);
-    await saveRoomOrderChanges(client, {
-      lists: { home: ['!c', '!a', '!b'] },
-      modes: { home: 'manual' },
-    });
-    expect(setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
-      lists: { '!space': ['!x', '!y'], home: ['!c', '!a', '!b'] },
-      modes: { home: 'manual' },
-      future: true,
-    });
-    expect(stored).toEqual({ lists: { '!space': ['!x', '!y'] }, future: true });
-
-    const fresh = clientWith(undefined);
-    await saveRoomOrderChanges(fresh.client, { lists: { '!space': ['!b', '!a'] } });
-    const written = (fresh.setAccountData.mock.calls[0] as unknown[])[1];
-    expect(applyRoomOrder(['!a', '!b', '!c'], parseRoomOrderLists(written)['!space'])).toEqual([
-      '!b',
-      '!a',
-      '!c',
-    ]);
-  });
-});
-
-describe('useRoomOrders', () => {
-  let renderer: ReactTestRenderer | undefined;
-
-  afterEach(() => {
-    act(() => renderer?.unmount());
-    renderer = undefined;
-  });
-
-  it('reads all lists from one account-data subscription', () => {
-    const stored = {
-      lists: { '!root': ['!b', '!a'], '!sub': ['!d', '!c'] },
-    };
-    const event = { getContent: () => stored } as unknown as MatrixEvent;
-    const on = vi.fn();
-    const client = {
-      getAccountData: vi.fn((type: string) =>
-        type === 'io.mindroom.room_order' ? event : undefined
-      ),
-      setAccountData: vi.fn(async () => ({})),
-      on,
-      off: vi.fn(),
-    } as unknown as MatrixClient;
-
-    let orders: RoomOrders | undefined;
-    const Harness = () => {
-      orders = useRoomOrders();
-      return null;
-    };
-    act(() => {
-      renderer = create(
-        React.createElement(MatrixClientProvider, { value: client }, React.createElement(Harness))
-      );
-    });
-
-    expect(on).toHaveBeenCalledTimes(1);
-    expect(orders!.modeOf('!root')).toBe('manual');
-    expect(orders!.modeOf('!sub')).toBe('manual');
-    expect(orders!.modeOf('!none')).toBe('name');
-    expect(orders!.orderOf('!root', ['!a', '!b'])).toEqual(['!b', '!a']);
-    expect(orders!.orderOf('!sub', ['!c', '!d'])).toEqual(['!d', '!c']);
-  });
-
-  it('appendRoom writes only for manual lists and preserves archived saved room IDs', () => {
-    const stored = {
-      lists: { '!manual': ['!c', '!b', '!a'] },
-    };
-    const event = { getContent: () => stored } as unknown as MatrixEvent;
-    const setAccountData = vi.fn(async () => ({}));
-    const client = {
-      getAccountData: vi.fn((type: string) =>
-        type === 'io.mindroom.room_order' ? event : undefined
-      ),
-      setAccountData,
-      on: vi.fn(),
-      off: vi.fn(),
-    } as unknown as MatrixClient;
-
-    let orders: RoomOrders | undefined;
-    const Harness = () => {
-      orders = useRoomOrders();
-      return null;
-    };
-    act(() => {
-      renderer = create(
-        React.createElement(MatrixClientProvider, { value: client }, React.createElement(Harness))
-      );
-    });
-
-    // Non-manual lists stay in A to Z order without writing account data.
-    act(() => orders!.appendRoom('!auto', ['!x'], '!d'));
-    expect(setAccountData).not.toHaveBeenCalled();
-
-    // Manual lists keep archived `!b`, add unsaved visible `!e`, and append `!d`.
-    act(() => orders!.appendRoom('!manual', ['!a', '!c', '!e'], '!d'));
-    expect(setAccountData).toHaveBeenCalledTimes(1);
-    expect(setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
-      lists: { '!manual': ['!c', '!b', '!a', '!e', '!d'] },
-    });
-  });
-});
-
 describe('parseRoomOrderData & withRoomOrderChanges', () => {
   it('validates lists and modes and reads legacy activity times', () => {
     expect(
@@ -266,7 +145,7 @@ describe('parseRoomOrderData & withRoomOrderChanges', () => {
   });
 });
 
-describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () => {
+describe('useRoomOrders', () => {
   let renderer: ReactTestRenderer | undefined;
 
   afterEach(() => {
@@ -274,36 +153,74 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     renderer = undefined;
   });
 
-  const mount = (
-    stored: Record<string, unknown> | undefined,
-    setAccountData = vi.fn(async () => ({}))
-  ) => {
-    const event = stored ? ({ getContent: () => stored } as unknown as MatrixEvent) : undefined;
+  const mount = (stored?: Record<string, unknown>, consumerCount = 1) => {
+    const type = 'io.mindroom.room_order';
+    let event = stored && new MatrixEvent({ type, content: stored });
+    const setAccountData = vi.fn(async (eventType: string, content: Record<string, unknown>) => {
+      event = new MatrixEvent({ type: eventType, content });
+      return {};
+    });
+    const on = vi.fn<(eventType: string, listener: (event: MatrixEvent) => void) => void>();
+    const off = vi.fn();
     const client = {
-      getAccountData: vi.fn((type: string) =>
-        type === 'io.mindroom.room_order' ? event : undefined
-      ),
+      getAccountData: (eventType: string) => (eventType === type ? event : undefined),
       setAccountData,
-      on: vi.fn(),
-      off: vi.fn(),
+      on,
+      off,
     } as unknown as MatrixClient;
-    let current!: RoomOrders;
-    const Harness = () => {
-      current = useRoomOrders();
+    const orders: RoomOrders[] = [];
+    const Harness = ({ index }: { index: number }) => {
+      orders[index] = useRoomOrders();
       return null;
     };
     act(() => {
       renderer = create(
-        React.createElement(MatrixClientProvider, { value: client }, React.createElement(Harness))
+        React.createElement(
+          MatrixClientProvider,
+          { value: client },
+          Array.from({ length: consumerCount }, (_, index) =>
+            React.createElement(Harness, { index, key: index })
+          )
+        )
       );
     });
     return {
       get orders() {
-        return current;
+        return orders[0]!;
       },
+      consumers: orders,
       setAccountData,
+      on,
+      off,
     };
   };
+
+  it('shares one account-data subscription between consumers and releases it on unmount', async () => {
+    const harness = mount({ lists: { '!root': ['!b', '!a'], '!sub': ['!d', '!c'] } }, 2);
+    expect(harness.on).toHaveBeenCalledTimes(1);
+    expect(harness.orders.orderOf('!root', ['!a', '!b'])).toEqual(['!b', '!a']);
+    expect(harness.orders.orderOf('!sub', ['!c', '!d'])).toEqual(['!d', '!c']);
+
+    act(() => harness.orders.setShowTimes(true));
+    expect(harness.consumers.map((orders) => orders.showTimes)).toEqual([true, true]);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    expect(harness.off).toHaveBeenCalledExactlyOnceWith(...harness.on.mock.calls[0]!);
+  });
+
+  it('appendRoom writes only for manual lists and preserves archived saved room IDs', async () => {
+    const { orders, setAccountData } = mount({ lists: { '!manual': ['!c', '!b', '!a'] } });
+
+    // Non-manual lists stay in A to Z order without writing account data.
+    act(() => orders.appendRoom('!auto', ['!x'], '!d'));
+    expect(setAccountData).not.toHaveBeenCalled();
+
+    // Manual lists keep archived `!b`, add unsaved visible `!e`, and append `!d`.
+    await act(async () => orders.appendRoom('!manual', ['!a', '!c', '!e'], '!d'));
+    expect(setAccountData).toHaveBeenCalledExactlyOnceWith('io.mindroom.room_order', {
+      lists: { '!manual': ['!c', '!b', '!a', '!e', '!d'] },
+    });
+  });
 
   it('resolves legacy lists-only data as manual and defaults to A to Z with activity times off', () => {
     const harness = mount({ lists: { home: ['!b', '!a'] } });
@@ -315,15 +232,15 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     expect(harness.orders.showTimes).toBe(false);
   });
 
-  it('preserves saved custom lists across mode switches and freezes currentOrder on first Custom switch', () => {
+  it('preserves saved custom lists across mode switches and freezes currentOrder on first Custom switch', async () => {
     const harness = mount({});
 
     // Recent -> Custom with no saved order freezes currentOrder.
-    act(() => harness.orders.setMode('home', 'recent'));
+    await act(async () => harness.orders.setMode('home', 'recent'));
     expect(harness.orders.modeOf('home')).toBe('recent');
     expect(harness.orders.hasSavedOrder('home')).toBe(false);
 
-    act(() => harness.orders.setMode('home', 'manual', ['!c', '!a', '!b']));
+    await act(async () => harness.orders.setMode('home', 'manual', ['!c', '!a', '!b']));
     expect(harness.orders.modeOf('home')).toBe('manual');
     expect(harness.orders.hasSavedOrder('home')).toBe(true);
     expect(harness.orders.orderOf('home', ['!a', '!b', '!c'])).toEqual(['!c', '!a', '!b']);
@@ -333,7 +250,7 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     });
 
     // Switching to A to Z preserves lists.home untouched.
-    act(() => harness.orders.setMode('home', 'name'));
+    await act(async () => harness.orders.setMode('home', 'name'));
     expect(harness.orders.modeOf('home')).toBe('name');
     expect(harness.orders.hasSavedOrder('home')).toBe(true);
     expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
@@ -342,21 +259,25 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     });
 
     // Switching back to Custom restores saved list instead of overwriting with currentOrder.
-    act(() => harness.orders.setMode('home', 'manual', ['!a', '!b', '!c']));
+    await act(async () => harness.orders.setMode('home', 'manual', ['!a', '!b', '!c']));
     expect(harness.orders.orderOf('home', ['!a', '!b', '!c'])).toEqual(['!c', '!a', '!b']);
   });
 
-  it('save writes lists and manual mode atomically', () => {
-    const harness = mount({ modes: { '!space': 'name' } });
-    act(() => harness.orders.save('!space', ['!b', '!a']));
+  it('saves lists and manual mode atomically without changing unrelated data', async () => {
+    const stored = { lists: { home: ['!x'] }, modes: { '!space': 'name' }, future: true };
+    const harness = mount(stored);
+    await act(async () => harness.orders.save('!space', ['!b', '!a']));
     expect(harness.orders.modeOf('!space')).toBe('manual');
-    expect(harness.setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
-      lists: { '!space': ['!b', '!a'] },
+    expect(harness.orders.orderOf('!space', ['!a', '!b', '!c'])).toEqual(['!b', '!a', '!c']);
+    expect(harness.setAccountData).toHaveBeenCalledExactlyOnceWith('io.mindroom.room_order', {
+      lists: { home: ['!x'], '!space': ['!b', '!a'] },
       modes: { '!space': 'manual' },
+      future: true,
     });
+    expect(stored).toEqual({ lists: { home: ['!x'] }, modes: { '!space': 'name' }, future: true });
   });
 
-  it('inherits sort modes and resets sub-space overrides without touching legacy activity times', () => {
+  it('inherits sort modes and resets sub-space overrides without touching legacy activity times', async () => {
     const harness = mount({
       lists: { '!subWithList': ['!z', '!a'] },
       modes: { '!root': 'recent', '!subNoList': 'name' },
@@ -378,7 +299,7 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     expect(harness.orders.hasExplicitMode('!subWithList')).toBe(true);
 
     // Resetting sub-space with saved list writes "inherit" and keeps the saved list intact.
-    act(() => harness.orders.resetSubspaceOverride('!subWithList'));
+    await act(async () => harness.orders.resetSubspaceOverride('!subWithList'));
     expect(harness.orders.hasExplicitMode('!subWithList')).toBe(false);
     expect(harness.orders.modeOf('!subWithList', ['!root'])).toBe('recent');
     expect(harness.orders.hasSavedOrder('!subWithList')).toBe(true);
@@ -389,7 +310,7 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     });
 
     // Resetting a sub-space without a saved list deletes only its mode.
-    act(() => harness.orders.resetSubspaceOverride('!subNoList'));
+    await act(async () => harness.orders.resetSubspaceOverride('!subNoList'));
     expect(harness.orders.hasExplicitMode('!subNoList')).toBe(false);
     expect(harness.orders.modeOf('!subNoList', ['!root'])).toBe('recent');
     expect(harness.orders.showTimes).toBe(true);
@@ -400,21 +321,21 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     });
   });
 
-  it('optimistically clears legacy activity times, including during a subsequent sort change', () => {
+  it('clears legacy activity times and keeps them off during a subsequent sort change', async () => {
     const harness = mount({ showTimes: { '!space': true }, modes: { home: 'name' } });
     expect(harness.orders.showTimes).toBe(true);
 
-    act(() => harness.orders.setShowTimes(false));
+    await act(async () => harness.orders.setShowTimes(false));
     expect(harness.orders.showTimes).toBe(false);
     expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
       modes: { home: 'name' },
     });
-    act(() => harness.orders.setMode('home', 'recent'));
+    await act(async () => harness.orders.setMode('home', 'recent'));
     expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
       modes: { home: 'recent' },
     });
 
-    act(() => harness.orders.setShowTimes(true));
+    await act(async () => harness.orders.setShowTimes(true));
     expect(harness.orders.showTimes).toBe(true);
     expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
       modes: { home: 'recent' },
@@ -422,16 +343,32 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     });
   });
 
-  it('restores the saved activity times preference when the write rejects', async () => {
-    const setAccountData = vi.fn(async () => ({})).mockRejectedValueOnce(new Error('network'));
-    const harness = mount({ showTimes: true }, setAccountData);
+  it('rolls back a rejected activity-times edit without dropping a queued sort change', async () => {
+    const harness = mount({ showTimes: true });
+    let rejectWrite!: (error: Error) => void;
+    harness.setAccountData.mockImplementationOnce(
+      () =>
+        new Promise<never>((_, reject) => {
+          rejectWrite = reject;
+        })
+    );
+
     act(() => harness.orders.setShowTimes(false));
     expect(harness.orders.showTimes).toBe(false);
-    await act(() => Promise.resolve());
+    act(() => harness.orders.setMode('home', 'recent'));
+    expect(harness.orders.modeOf('home')).toBe('recent');
+    expect(harness.setAccountData).toHaveBeenCalledTimes(1);
+
+    await act(async () => rejectWrite(new Error('network')));
     expect(harness.orders.showTimes).toBe(true);
+    expect(harness.orders.modeOf('home')).toBe('recent');
+    expect(harness.setAccountData).toHaveBeenNthCalledWith(2, 'io.mindroom.room_order', {
+      modes: { home: 'recent' },
+      showTimes: true,
+    });
   });
 
-  it('snapshots inheriting sub-spaces on first switch to Custom without breaking inheritance', () => {
+  it('snapshots inheriting sub-spaces on first switch to Custom without breaking inheritance', async () => {
     const harness = mount({
       lists: { '!savedSub': ['!p', '!q'] },
       modes: { '!root': 'recent', '!overridden': 'name', '!savedSub': 'inherit' },
@@ -439,7 +376,7 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
 
     // Empty root + inheriting !sub with no saved list freezes !sub with mode "inherit" atomically,
     // leaving explicitly overridden and already-saved sub-spaces untouched.
-    act(() =>
+    await act(async () =>
       harness.orders.setMode('!root', 'manual', [], {
         '!sub': ['!zebra', '!alder'],
         '!overridden': ['!y', '!x'],
@@ -462,29 +399,20 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     expect(harness.orders.orderOf('!sub', ['!alder', '!zebra'])).toEqual(['!zebra', '!alder']);
 
     // Switching root back to A to Z / Recent still carries down to !sub.
-    act(() => harness.orders.setMode('!root', 'name'));
+    await act(async () => harness.orders.setMode('!root', 'name'));
     expect(harness.orders.modeOf('!sub', ['!root'])).toBe('name');
-    act(() => harness.orders.setMode('!root', 'recent'));
+    await act(async () => harness.orders.setMode('!root', 'recent'));
     expect(harness.orders.modeOf('!sub', ['!root'])).toBe('recent');
   });
 
   it('reverts optimistic pending state if setAccountData rejects', async () => {
-    let rejectSave!: (err: Error) => void;
-    const setAccountData = vi.fn(
-      () =>
-        new Promise<Record<string, never>>((_, reject) => {
-          rejectSave = reject;
-        })
-    );
-    const harness = mount({}, setAccountData);
+    const harness = mount({});
+    harness.setAccountData.mockRejectedValueOnce(new Error('network'));
 
     act(() => harness.orders.setMode('home', 'recent'));
     expect(harness.orders.modeOf('home')).toBe('recent');
 
-    await act(async () => {
-      rejectSave(new Error('network'));
-      await Promise.resolve();
-    });
+    await act(() => Promise.resolve());
     expect(harness.orders.modeOf('home')).toBe('name');
   });
 });

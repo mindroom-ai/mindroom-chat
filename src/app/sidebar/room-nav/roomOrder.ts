@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import { useMemo, useSyncExternalStore } from 'react';
+import { ClientEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { AccountDataEvent } from '../../matrix/types/accountData';
-import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
 /**
@@ -29,8 +29,6 @@ export type RoomOrderChanges = {
 };
 
 const VALID_MODES = new Set<string>(['recent', 'name', 'manual', 'inherit']);
-const hasOwn = (record: Record<string, unknown>, key: string): boolean =>
-  Object.prototype.hasOwnProperty.call(record, key);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isStoredMode = (value: unknown): value is StoredRoomSortMode =>
@@ -130,25 +128,6 @@ export const withRoomOrderChanges = (
   return next;
 };
 
-/** Applies `changes` to `io.mindroom.room_order` in one account-data write. */
-export const saveRoomOrderChanges = async (
-  client: MatrixClient,
-  changes: RoomOrderChanges
-): Promise<void> => {
-  const current = client.getAccountData(AccountDataEvent.MindroomRoomOrder as never)?.getContent();
-  await client.setAccountData(
-    AccountDataEvent.MindroomRoomOrder as never,
-    withRoomOrderChanges(current, changes) as never
-  );
-};
-
-type PendingChanges = {
-  event: MatrixEvent | undefined;
-  lists: Record<string, string[] | undefined>;
-  modes: Record<string, StoredRoomSortMode | undefined>;
-  showTimes: boolean | undefined;
-};
-
 export type RoomOrders = {
   orderOf: (listId: string, roomIds: readonly string[]) => string[];
   modeOf: (listId: string, inheritFrom?: readonly string[]) => RoomSortMode;
@@ -181,46 +160,82 @@ export type RoomOrder = {
   setShowTimes: (show: boolean) => void;
 };
 
-const mergeMap = <T, R>(
-  base: Record<string, R | undefined> | undefined,
-  patch: Readonly<Record<string, T | undefined>> | undefined,
-  map: (value: T) => R
-): Record<string, R | undefined> => {
-  const merged = { ...base };
-  if (patch) {
-    Object.entries(patch).forEach(([id, val]) => {
-      merged[id] = val !== undefined ? map(val) : undefined;
-    });
-  }
-  return merged;
+const createRoomOrderStore = (client: MatrixClient) => {
+  const type = AccountDataEvent.MindroomRoomOrder;
+  const getEvent = () => client.getAccountData(type as never);
+  let pending: readonly RoomOrderChanges[] = [];
+  let snapshot:
+    { event: MatrixEvent | undefined; pending: typeof pending; data: RoomOrderData } | undefined;
+
+  const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((listener) => listener());
+  const onAccountData = (event: MatrixEvent) => {
+    if (matchesEnum(event.getType(), type)) notify();
+  };
+
+  const flush = async () => {
+    const changes = pending[0];
+    if (!changes) return;
+    try {
+      // The started SDK client waits for the sync echo. Base each full-event write on that
+      // latest content, not the optimistic view (which may include other queued edits).
+      const content = withRoomOrderChanges(getEvent()?.getContent(), changes);
+      await client.setAccountData(type as never, content as never);
+    } catch {
+      // Drop a rejected edit but keep any later edits queued.
+    }
+    pending = pending.slice(1);
+    void flush();
+    notify();
+  };
+
+  return {
+    subscribe: (listener: () => void) => {
+      if (!listeners.size) client.on(ClientEvent.AccountData, onAccountData);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) client.off(ClientEvent.AccountData, onAccountData);
+      };
+    },
+    getSnapshot: () => {
+      const event = getEvent();
+      if (snapshot && snapshot.event === event && snapshot.pending === pending) {
+        return snapshot.data;
+      }
+      const content = pending.reduce<unknown>(withRoomOrderChanges, event?.getContent());
+      snapshot = { event, pending, data: parseRoomOrderData(content) };
+      return snapshot.data;
+    },
+    write: (changes: RoomOrderChanges) => {
+      pending = [...pending, changes];
+      if (pending.length === 1) void flush();
+      notify();
+    },
+  };
 };
 
-/**
- * All sidebar room sort preferences and hand-ordered lists from one `io.mindroom.room_order`
- * subscription, with optimistic updates that revert if `setAccountData` rejects.
- */
+// Home and focused Space can unmount independently while an edit is still waiting for sync.
+const roomOrderStores = new WeakMap<MatrixClient, ReturnType<typeof createRoomOrderStore>>();
+const getRoomOrderStore = (client: MatrixClient) => {
+  let store = roomOrderStores.get(client);
+  if (!store) {
+    store = createRoomOrderStore(client);
+    roomOrderStores.set(client, store);
+  }
+  return store;
+};
+
+/** Sidebar sorting and global activity times, including optimistic edits shared by every view. */
 export const useRoomOrders = (): RoomOrders => {
-  const client = useMatrixClient();
-  const event = useAccountData(AccountDataEvent.MindroomRoomOrder);
-  const [pending, setPending] = useState<PendingChanges>();
-  const saved = useMemo(() => parseRoomOrderData(event?.getContent()), [event]);
-  const active = pending && pending.event === event ? pending : undefined;
+  const { subscribe, getSnapshot, write } = getRoomOrderStore(useMatrixClient());
+  const { lists, modes, showTimes } = useSyncExternalStore(subscribe, getSnapshot);
 
   return useMemo(() => {
-    const read = <K extends 'lists' | 'modes'>(
-      field: K,
-      id: string
-    ): RoomOrderData[K][string] | undefined => {
-      const pendingMap = active?.[field] as
-        Record<string, RoomOrderData[K][string] | undefined> | undefined;
-      if (pendingMap && hasOwn(pendingMap, id)) return pendingMap[id];
-      return (saved[field] as Record<string, RoomOrderData[K][string] | undefined>)[id];
-    };
-
-    const hasSavedOrder = (id: string): boolean => (read('lists', id)?.length ?? 0) > 0;
+    const hasSavedOrder = (id: string): boolean => (lists[id]?.length ?? 0) > 0;
 
     const explicitModeOf = (id: string): RoomSortMode | undefined => {
-      const stored = read('modes', id);
+      const stored = modes[id];
       if (isConcreteMode(stored)) return stored;
       if (stored === 'inherit') return undefined;
       return hasSavedOrder(id) ? 'manual' : undefined;
@@ -234,27 +249,11 @@ export const useRoomOrders = (): RoomOrders => {
       return 'name';
     };
 
-    const write = (changes: RoomOrderChanges) => {
-      const lists = mergeMap(active?.lists, changes.lists, (order) => [...order]);
-      const modes = mergeMap(active?.modes, changes.modes, (mode) => mode);
-      const showTimes = changes.showTimes ?? active?.showTimes;
-      const nextChanges: RoomOrderChanges = {
-        ...(Object.keys(lists).length > 0 ? { lists } : undefined),
-        ...(Object.keys(modes).length > 0 ? { modes } : undefined),
-        showTimes,
-      };
-      const nextPending: PendingChanges = { event, lists, modes, showTimes };
-      setPending(nextPending);
-      saveRoomOrderChanges(client, nextChanges).catch(() => {
-        setPending((latest) => (latest === nextPending ? undefined : latest));
-      });
-    };
-
     return {
-      orderOf: (id, roomIds) => applyRoomOrder(roomIds, read('lists', id)),
+      orderOf: (id, roomIds) => applyRoomOrder(roomIds, lists[id]),
       modeOf,
       hasExplicitMode: (id) => explicitModeOf(id) !== undefined,
-      showTimes: active?.showTimes ?? saved.showTimes,
+      showTimes,
       hasSavedOrder,
       save: (id, order) => write({ lists: { [id]: order }, modes: { [id]: 'manual' } }),
       setMode: (id, mode, currentOrder, inheritedOrders) => {
@@ -281,15 +280,15 @@ export const useRoomOrders = (): RoomOrders => {
       setShowTimes: (show) => write({ showTimes: show }),
       resetSubspaceOverride: (id) => {
         const nextMode: StoredRoomSortMode | undefined = hasSavedOrder(id) ? 'inherit' : undefined;
-        if (read('modes', id) !== nextMode) write({ modes: { [id]: nextMode } });
+        if (modes[id] !== nextMode) write({ modes: { [id]: nextMode } });
       },
       appendRoom: (id, visibleRoomIds, roomId, inheritFrom) => {
         if (modeOf(id, inheritFrom) !== 'manual') return;
-        const savedList = read('lists', id);
+        const savedList = lists[id];
         if (savedList) {
           write({ lists: { [id]: appendRoomOrder(savedList, visibleRoomIds, roomId) } });
         }
       },
     };
-  }, [client, event, saved, active]);
+  }, [lists, modes, showTimes, write]);
 };
