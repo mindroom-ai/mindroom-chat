@@ -1194,6 +1194,7 @@ vi.mock('../useThreadRenderState', () => ({
   useThreadRenderState: () => ({
     ...threadRenderStateMock,
     ownThreadEvents: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
+    ownThreadRows: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEventIndexMapRef: threadRenderStateMock.ownThreadEvents
       ? {
           current: new Map(
