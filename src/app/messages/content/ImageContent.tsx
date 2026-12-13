@@ -255,6 +255,7 @@ export const ImageContent = as<'div', ImageContentProps>(
         </Text>
       </Button>
     );
+    const previewStyle = albumMore === undefined ? (style ?? { aspectRatio }) : undefined;
     const preview = (
       <Box
         className={classNames(
@@ -264,7 +265,8 @@ export const ImageContent = as<'div', ImageContentProps>(
           albumMore !== undefined && css.AlbumPhoto,
           className
         )}
-        style={albumMore === undefined ? (style ?? { aspectRatio }) : undefined}
+        // The frame clips the spoiler's filter output; the revealed action tray can overflow.
+        style={spoilerRevealed ? previewStyle : { ...previewStyle, overflow: 'hidden' }}
         {...props}
         {...(photoGesture && longPress)}
         tabIndex={photoGesture ? -1 : undefined}
