@@ -326,6 +326,39 @@ it.each([
   }
 );
 
+it.each([200, 404])(
+  'rechecks the menu backend first when Activity opens after the probes expire (response: %i)',
+  async (status) => {
+    vi.useFakeTimers();
+    const { client, earlier, sibling, wrapper, probeEarlier, probeDirect } = directProbeFixture();
+    probeEarlier.mockReturnValueOnce(new Response(null, { status: 503 }));
+    const candidates = [earlier, sibling];
+    const menu = renderHook(() => useRemindersRoute(candidates), { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(menu.result.current).toEqual({
+      route: sibling,
+      availability: 'available',
+      checking: false,
+    });
+    expect(probeEarlier).toHaveBeenCalledOnce();
+    menu.unmount();
+
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000 + 1));
+    expect(client.getQueryCache().findAll({ queryKey: ['reminders'] })).toEqual([]);
+    probeDirect.mockReturnValueOnce(new Response(null, { status }));
+
+    const activity = renderHook(() => useRemindersRoute(candidates), { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(activity.result.current).toEqual({
+      route: status === 200 ? sibling : earlier,
+      availability: 'available',
+      checking: false,
+    });
+    expect(probeDirect).toHaveBeenCalledTimes(2);
+    expect(probeEarlier).toHaveBeenCalledTimes(status === 200 ? 1 : 2);
+  }
+);
+
 it('keeps a confirmed origin on a transient refetch error without probing another origin', async () => {
   vi.useFakeTimers();
   const { client, earlier, sibling, wrapper, probeEarlier, probeDirect } = directProbeFixture();

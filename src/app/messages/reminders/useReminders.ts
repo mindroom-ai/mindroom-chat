@@ -53,6 +53,7 @@ const useReminderQueryContext = (route?: MindroomTransport) => {
 };
 
 const lifetimes = new WeakMap<MatrixClient, WeakMap<QueryClient, AbortController>>();
+const confirmedBackends = new WeakMap<MatrixClient, string>();
 function clientLifetime(mx: MatrixClient, client: QueryClient) {
   const controllers = lifetimes.get(mx) ?? new WeakMap<QueryClient, AbortController>();
   let lifetime = controllers.get(client);
@@ -62,6 +63,7 @@ function clientLifetime(mx: MatrixClient, client: QueryClient) {
     lifetimes.set(mx, controllers);
     onClientClose(mx, () => {
       // Also clean up cached lists and probes whose last observer has unmounted.
+      confirmedBackends.delete(mx);
       const filters = { queryKey: clientKey(mx) };
       void client.cancelQueries(filters);
       controller.abort();
@@ -122,15 +124,24 @@ const backendGroup = (route: MindroomTransport) => route.directOrigin ?? '';
 export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
-  const active = client !== fallbackClient && !isClientClosed(mx) ? candidates : [];
+  const eligible = client !== fallbackClient && !isClientClosed(mx) ? candidates : [];
+  const cachedProbe = (route: MindroomTransport) =>
+    client.getQueryState<ReminderAvailability>(probeKey(mx, route.key));
+  // The menu can unmount before a reminder is saved. Keep Activity on the same backend even
+  // after unused probes expire, but allow fallthrough if that backend is gone or unsupported.
+  const confirmedGroup = confirmedBackends.get(mx);
+  const confirmedRoutes = eligible.filter((route) => backendGroup(route) === confirmedGroup);
+  const confirmedUnsupported = confirmedRoutes.some((route) => {
+    const state = cachedProbe(route);
+    return state?.status === 'success' && state.data === 'unsupported';
+  });
+  const active = confirmedRoutes.length && !confirmedUnsupported ? confirmedRoutes : eligible;
   const hasCandidates = active.length > 0;
   useEffect(() => {
     if (hasCandidates) clientLifetime(mx, client);
   }, [mx, client, hasCandidates]);
 
-  const states = active.map((route) =>
-    client.getQueryState<ReminderAvailability>(probeKey(mx, route.key))
-  );
+  const states = active.map(cachedProbe);
   const seededOrigins = new Set<string>();
   const seeds = active.map(({ key, directOrigin }, index) => {
     if (!directOrigin || key === directOrigin || states[index] || seededOrigins.has(directOrigin))
@@ -238,7 +249,18 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
     hasCandidates &&
     availability === undefined &&
     results.some(({ isEnabled, isPending, isFetching }) => isEnabled && (isPending || isFetching));
-  return { route: active[selected], availability, checking };
+  const route = active[selected];
+  const selectedGroup = route && backendGroup(route);
+  const rejectedConfirmation =
+    confirmedGroup !== undefined && resultUnsupportedGroups.has(confirmedGroup);
+  useEffect(() => {
+    if (isClientClosed(mx)) return;
+    if (availability === 'available' && selectedGroup !== undefined)
+      confirmedBackends.set(mx, selectedGroup);
+    else if (rejectedConfirmation && confirmedBackends.get(mx) === confirmedGroup)
+      confirmedBackends.delete(mx);
+  }, [mx, availability, selectedGroup, rejectedConfirmation, confirmedGroup]);
+  return { route, availability, checking };
 }
 
 export function useRemindersAvailability(transport?: MindroomTransport) {
