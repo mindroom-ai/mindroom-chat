@@ -30,6 +30,8 @@ import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/eng
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
+import { displayThreadMessageCount } from '../overview/compactThreadCardViewModel';
+import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import { roomThreadFilterAtomFamily } from '../overview/roomThreadFilterState';
 import {
   decrypted,
@@ -412,6 +414,14 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     const live = liveEntry(room);
     const title = edited ? 'Lavender beds' : 'Lavender';
     expect(live.summaryText).toBe(title);
+    const counts = ({ threadRecord }: CrossRoomThreadIndexEntry) => ({
+      rawMessages: threadRecord.presentation.messageCount,
+      rawReplies: threadRecord.status.replyCount,
+      card: displayThreadMessageCount(threadRecord),
+      badge: displayThreadReplyCount(threadRecord),
+    });
+    const folded = { rawMessages: 2, rawReplies: 2, card: 1, badge: 1 };
+    expect(counts(live)).toEqual(folded);
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
       captureLive(room, live),
     ]);
@@ -421,9 +431,12 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
       return;
     }
     const cold = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
-    expect(cold(row).entry?.summaryText).toBe(title);
+    const offscreen = cold(row).entry!;
+    expect(offscreen.summaryText).toBe(title);
+    expect.soft(counts(offscreen), 'offscreen').toEqual(folded);
     const visible = cold(row, undefined, { root: new MatrixEvent(file.event) });
     expect.soft(visible.entry?.summaryText).toBe(title);
+    expect.soft(counts(visible.entry!), 'hydrated file').toEqual(folded);
     const listed = (count: number) => {
       const room = setup().roomById.get(ORCHARD)!;
       const live = listRoot(
@@ -434,8 +447,22 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
       );
       return checkpointModel.createCheckpointRoomReader(room, ME)(row, live);
     };
-    expect.soft(cold(listed(2).next!.fact).entry?.summaryText).toBe(title);
-    expect(listed(1).entry?.summaryText).not.toContain('Lavender');
+    const partial = listed(2);
+    expect.soft(counts(partial.entry!), 'partial listing').toEqual(folded);
+    const recaptured = cold(partial.next!.fact).entry!;
+    expect.soft(recaptured.summaryText).toBe(title);
+    expect.soft(counts(recaptured), 'recaptured').toEqual(folded);
+    const decreased = listed(1).entry!;
+    expect(decreased.summaryText).not.toContain('Lavender');
+    expect(counts(decreased)).toEqual({ rawMessages: 1, rawReplies: 1, card: 1, badge: 1 });
+    const thread = room.getThread('$root')!;
+    thread
+      .getUnfilteredTimelineSet()
+      .getLiveTimeline()
+      .setPaginationToken(null, Direction.Backward);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+    const complete = checkpointModel.createCheckpointRoomReader(room, ME)(row, live);
+    expect(counts(complete.entry!)).toEqual(folded);
     await saveRoomEventsToCache(SESSION, ORCHARD, [
       {
         ...file.event,
@@ -449,6 +476,7 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     expect.soft(after.summaryText).not.toContain('Lavender');
     expect.soft(after.searchableText).not.toContain('lavender');
     expect(after.threadRecord.presentation.latestReplyPreviewText).toBe('Bring a spade');
+    expect.soft(counts(after), 'after redaction').toMatchObject({ card: 1, badge: 1 });
   }
 );
 
