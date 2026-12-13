@@ -9,11 +9,13 @@ import { getEventReactions } from '../matrix/room';
 
 export type AttachmentSendRows = {
   byAnchor: ReadonlyMap<string, CompleteAttachmentSend>;
+  anchorByTail: ReadonlyMap<string, string>;
   hiddenEventIds: ReadonlySet<string>;
 };
 
 export const EMPTY_ATTACHMENT_SEND_ROWS: AttachmentSendRows = {
   byAnchor: new Map(),
+  anchorByTail: new Map(),
   hiddenEventIds: new Set(),
 };
 
@@ -58,15 +60,17 @@ export const attachmentSendRows = ({
 
   const rowIds = new Set(rows.map((event) => event.getId()));
   const byAnchor = new Map<string, CompleteAttachmentSend>();
-  const hiddenEventIds = new Set<string>();
+  const anchorByTail = new Map<string, string>();
   for (const group of groups) {
     const id = group.anchor.getId()!;
     const tail = group.members.slice(1);
     if (!rowIds.has(id) || tail.some((event) => keepsRow?.(event))) continue;
     byAnchor.set(id, group);
-    tail.forEach((event) => hiddenEventIds.add(event.getId()!));
+    tail.forEach((event) => anchorByTail.set(event.getId()!, id));
   }
-  return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY_ATTACHMENT_SEND_ROWS;
+  return byAnchor.size
+    ? { byAnchor, anchorByTail, hiddenEventIds: new Set(anchorByTail.keys()) }
+    : EMPTY_ATTACHMENT_SEND_ROWS;
 };
 
 /** A folded child still takes edits from the set that owns it. */
