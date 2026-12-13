@@ -1,6 +1,5 @@
-import React from 'react';
 import { createStore, Provider } from 'jotai';
-import { act, create } from 'react-test-renderer';
+import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RailButtons } from '../../settings/railButtons';
 import { accountSettingsAtom } from '../../matrix/hooks/useAccountSettings';
@@ -75,18 +74,6 @@ vi.mock('react-i18next', async (original) => {
     useTranslation: () => ({ t: translateFromEn, i18n: { exists: () => false } }),
   };
 });
-vi.mock('../../ui/MenuEntry', () => ({
-  MenuEntry: ({
-    label,
-    onSelect,
-    after,
-  }: {
-    label: string;
-    onSelect: () => void;
-    after?: React.ReactNode;
-  }) => React.createElement('button', { onClick: onSelect }, label, after),
-}));
-
 const entries = (onClose = vi.fn()) => {
   let renderer!: ReturnType<typeof create>;
   act(() => {
@@ -94,6 +81,11 @@ const entries = (onClose = vi.fn()) => {
   });
   return renderer.root.findAllByType('button');
 };
+const entryLabel = (entry: ReactTestInstance) =>
+  entry
+    .findAllByType('span')
+    .flatMap((span) => span.children.filter((child) => typeof child === 'string'))
+    .join('');
 
 describe('HiddenRailPages', () => {
   afterEach(() => {
@@ -124,8 +116,10 @@ describe('HiddenRailPages', () => {
       );
     });
     const entry = renderer.root.findByType('button');
-    expect(entry.children[0]).toBe('Reviews');
-    expect(entry.findByType('span').props['data-icon-active']).toBe(false);
+    expect(entryLabel(entry)).toBe('Reviews');
+    expect(entry.findByProps({ 'data-icon-active': false }).parent === entry.children[0]).toBe(
+      true
+    );
     act(() => {
       entry.props.onClick();
     });
@@ -161,13 +155,13 @@ describe('HiddenRailPages', () => {
     };
     const onClose = vi.fn();
     const buttons = entries(onClose);
-    expect(buttons.map((entry) => entry.children)).toEqual([
-      ['Direct Messages'],
-      ['Threads'],
-      ['Canvases'],
-      ['Usage'],
-      ['Explore Community'],
-      ['Create Space'],
+    expect(buttons.map(entryLabel)).toEqual([
+      'Direct Messages',
+      'Threads',
+      'Canvases',
+      'Usage',
+      'Explore Community',
+      'Create Space',
     ]);
     const [direct, threads, canvases, usage, explore, createSpace] = buttons;
 
@@ -204,7 +198,7 @@ describe('HiddenRailPages', () => {
   it('lists only the hidden buttons', () => {
     state.offered = ALL;
     state.shown = { ...ALL, canvases: false };
-    expect(entries().map((entry) => entry.children)).toEqual([['Canvases']]);
+    expect(entries().map(entryLabel)).toEqual(['Canvases']);
     // The search field stands in for a hidden search button.
     state.shown = { ...ALL, search: false };
     expect(entries()).toHaveLength(0);
@@ -216,7 +210,7 @@ describe('HiddenRailPages', () => {
     state.hasCanvases = false;
     expect(entries()).toHaveLength(0);
     state.hasCanvases = true;
-    expect(entries().map((entry) => entry.children)).toEqual([['Canvases']]);
+    expect(entries().map(entryLabel)).toEqual(['Canvases']);
   });
 
   it('lists Usage only once a runtime reports provider usage', () => {
@@ -225,7 +219,7 @@ describe('HiddenRailPages', () => {
     state.hasUsage = false;
     expect(entries()).toHaveLength(0);
     state.hasUsage = true;
-    expect(entries().map((entry) => entry.children)).toEqual([['Usage']]);
+    expect(entries().map(entryLabel)).toEqual(['Usage']);
   });
 
   it('offers nothing the deployment leaves out', () => {

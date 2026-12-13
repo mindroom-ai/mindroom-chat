@@ -522,7 +522,7 @@ export function ThreadActionsMenu({
   };
 
   // Open (card menu) and triage are unlabelled, followed by Details, Fork & Share / Share, and
-  // View. Each label has its icon at the end of the row.
+  // View. Each action starts with its icon.
   const openItems: ThreadActionMenuItem[] = [];
   if (onOpenThread) {
     openItems.push({

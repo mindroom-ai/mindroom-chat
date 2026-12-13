@@ -28,12 +28,17 @@ vi.mock('folds', () => ({
   Icon: ({ src }: { src: string }) => <i data-icon={src} />,
   Icons: { Flag: 'flag' },
   MenuItem: ({
+    before,
     children,
     after,
     ref,
     ...props
-  }: React.ComponentPropsWithRef<'button'> & { after?: React.ReactNode }) => (
+  }: React.ComponentPropsWithRef<'button'> & {
+    before?: React.ReactNode;
+    after?: React.ReactNode;
+  }) => (
     <button ref={ref} type="button" {...props}>
+      {before}
       {children}
       {after}
     </button>

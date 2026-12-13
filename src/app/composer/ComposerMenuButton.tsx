@@ -181,7 +181,6 @@ export function ComposerRadioMenuEntry({
       className={css.ComposerMenuItem}
       label={label}
       description={description}
-      icon={Icons.Check}
       before={before}
       after={
         <Box as="span" alignItems="Center" gap="200">

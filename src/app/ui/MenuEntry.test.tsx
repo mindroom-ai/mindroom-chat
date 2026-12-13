@@ -11,6 +11,100 @@ vi.unmock('./glass/GlassPrimitives');
 
 afterEach(cleanup);
 
+describe('MenuEntry', () => {
+  it('leads with the action icon in reading order and leaves the shortcut and selection at the end', () => {
+    render(
+      <Menu dir="rtl">
+        <MenuEntry
+          label="Open thread"
+          icon={Icons.ArrowRight}
+          directional
+          shortcut="resolveThread"
+          trailing={<span aria-hidden="true" data-selection />}
+          onSelect={() => undefined}
+        />
+      </Menu>
+    );
+    const row = screen.getByRole('menuitem', { name: 'Open thread' });
+    expect(row.firstElementChild?.hasAttribute('data-directional')).toBe(true);
+    const label = screen.getByText('Open thread');
+    expect(label.previousElementSibling).toBe(row.firstElementChild);
+    expect(label.nextElementSibling?.querySelector('kbd[data-keys]')).not.toBeNull();
+    expect(row.lastElementChild?.querySelector('[data-selection]')).not.toBeNull();
+  });
+
+  it('lets a non-nullish after replace the ordinary action icon even with a shortcut', () => {
+    render(
+      <Menu>
+        <MenuEntry
+          label="Count"
+          icon={Icons.Clock}
+          shortcut="resolveThread"
+          after={0}
+          onSelect={vi.fn()}
+        />
+      </Menu>
+    );
+    const row = screen.getByRole('menuitem');
+    expect(row.querySelector('svg')).toBeNull();
+    expect(row.lastElementChild?.textContent).toMatch(/0$/);
+  });
+
+  it.each([
+    ['icon', 'svg'],
+    ['trailing', '[data-trailing]'],
+    ['after', '[data-after]'],
+  ])('keeps custom leading content when the end uses %s', (end, selector) => {
+    render(
+      <Menu>
+        <MenuEntry
+          label="Take action"
+          before={<span aria-hidden="true" data-leading />}
+          icon={Icons.Clock}
+          trailing={end === 'icon' ? undefined : <span aria-hidden="true" data-trailing />}
+          after={end === 'after' ? <span aria-hidden="true" data-after /> : undefined}
+          onSelect={vi.fn()}
+        />
+      </Menu>
+    );
+    const row = screen.getByRole('menuitem', { name: 'Take action' });
+    expect(row.firstElementChild?.hasAttribute('data-leading')).toBe(true);
+    expect(row.lastElementChild?.matches(selector)).toBe(true);
+    expect(row.querySelectorAll('svg')).toHaveLength(end === 'icon' ? 1 : 0);
+  });
+
+  it('keeps the legacy radio check trailing and lets after replace it', () => {
+    render(
+      <Menu>
+        <MenuEntry
+          role="menuitemradio"
+          aria-checked={true}
+          label="Merge commit"
+          icon={Icons.Check}
+          onSelect={vi.fn()}
+        />
+        <MenuEntry
+          role="menuitemradio"
+          aria-checked={false}
+          label="Squash and merge"
+          icon={Icons.Check}
+          after={<span aria-hidden="true" data-check-placeholder />}
+          onSelect={vi.fn()}
+        />
+      </Menu>
+    );
+    const unselected = screen.getByRole('menuitemradio', {
+      name: 'Squash and merge',
+      checked: false,
+    });
+    expect(unselected.querySelector('svg')).toBeNull();
+    expect(unselected.lastElementChild?.hasAttribute('data-check-placeholder')).toBe(true);
+    const selected = screen.getByRole('menuitemradio', { name: 'Merge commit', checked: true });
+    expect(selected.querySelectorAll('svg')).toHaveLength(1);
+    expect(selected.lastElementChild).toBe(selected.querySelector('svg'));
+  });
+});
+
 describe('MenuGroup', () => {
   it('omits group role and heading when label is unset', () => {
     render(

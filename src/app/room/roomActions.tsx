@@ -129,7 +129,6 @@ function NotificationsEntry({ room, close, submenuSide }: RoomActionProps) {
       {(handleOpen, opened, changing) => (
         <MenuEntry
           label={t('mindroomUi.threads.mindroomRoomViewHeader.notifications')}
-          icon={getRoomNotificationModeIcon(mode)}
           after={
             changing ? (
               <Spinner size="100" variant="Secondary" />
@@ -138,7 +137,7 @@ function NotificationsEntry({ room, close, submenuSide }: RoomActionProps) {
                 <Text id={modeId} as="span" size="T200" priority="300" aria-hidden="true">
                   {modeLabel}
                 </Text>
-                <Icon size="100" src={getRoomNotificationModeIcon(mode)} />
+                <Icon size="100" src={getRoomNotificationModeIcon(mode)} aria-hidden="true" />
               </Box>
             )
           }

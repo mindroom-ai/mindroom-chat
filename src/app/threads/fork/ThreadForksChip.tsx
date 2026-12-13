@@ -22,7 +22,6 @@ function ForkEntry({ room, fork, onOpen }: { room: Room; fork: ThreadFork; onOpe
     <MenuEntry
       role="menuitem"
       label={title}
-      icon={ForkIcon}
       after={
         <Text
           as="span"

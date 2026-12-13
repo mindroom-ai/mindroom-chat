@@ -170,7 +170,7 @@ const menuLayout = () => {
 };
 
 describe('ThreadActionsMenu rows', () => {
-  it('lists the banner menu as triage, details, fork & share, view, each with its icon after the label', () => {
+  it('lists the banner menu as triage, details, fork & share, view, each with a leading icon', () => {
     const items = renderMenu({ onHideDetails: () => undefined });
 
     expect(rows(items)).toEqual([
@@ -191,12 +191,12 @@ describe('ThreadActionsMenu rows', () => {
     expect(rowOf(items, 'resolve')?.querySelector('[data-keys]')?.getAttribute('data-keys')).toBe(
       'Ctrl+Shift+Enter'
     );
-    // The icon follows the label, so the label starts the row and names it.
+    // In reading order the icon leads, and the label names the row.
     items.forEach((item) => {
       const label = item.querySelector('span');
       const icon = item.querySelector('svg');
       expect(label && icon && label.compareDocumentPosition(icon)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING
+        Node.DOCUMENT_POSITION_PRECEDING
       );
     });
   });
