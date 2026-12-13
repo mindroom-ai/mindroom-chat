@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, Checkbox, Text, color } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
@@ -117,6 +117,14 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
   const [chosen, setChosen] = useState(() => new Set(saved));
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const toggle = (id: string) =>
     setChosen((current) => {
@@ -135,16 +143,23 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
     });
     setSaving(true);
     setFailed(false);
-    client
-      .setAccountData(AccountDataEvent.PoniesEmoteRooms as never, { rooms } as never)
-      .then(requestClose, () => setFailed(true))
-      .finally(() => setSaving(false));
+    // The SDK waits for a sync echo; dismissal must not depend on it arriving.
+    void client.setAccountData(AccountDataEvent.PoniesEmoteRooms as never, { rooms } as never).then(
+      () => {
+        if (mounted.current) requestClose();
+      },
+      () => {
+        if (!mounted.current) return;
+        setFailed(true);
+        setSaving(false);
+      }
+    );
   };
 
   const title = t(`${GLOBAL}.roomPacks`);
   // Unlike FormSheet on phones, ModalLayer pauses the enclosing Settings dialog's focus trap.
   return (
-    <ModalLayer aria-label={title} onClose={requestClose} busy={saving}>
+    <ModalLayer aria-label={title} onClose={requestClose}>
       <Dialog className={classNames(sheetCss.Sheet, glassDenseOverBackdrop)}>
         <PageScroll
           header={
@@ -154,11 +169,7 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
                   {title}
                 </Text>
               </Box>
-              <DialogCloseButton
-                label={t(`${GLOBAL}.close`)}
-                onClick={requestClose}
-                disabled={saving}
-              />
+              <DialogCloseButton label={t(`${GLOBAL}.close`)} onClick={requestClose} />
             </Header>
           }
         >

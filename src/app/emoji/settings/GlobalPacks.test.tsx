@@ -38,6 +38,12 @@ const pressBackdrop = () => {
   fireEvent.mouseDown(backdrop);
 };
 
+const dismiss = (via: 'Close' | 'Escape' | 'backdrop') => {
+  if (via === 'Close') fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
+  else if (via === 'Escape') fireEvent.keyDown(dialog(), { key: 'Escape' });
+  else pressBackdrop();
+};
+
 it('keeps Settings open when a pack is tapped in the mobile chooser', () => {
   const requestClose = vi.fn();
   render(
@@ -74,9 +80,7 @@ it.each(['Close', 'Escape', 'backdrop'] as const)(
     fireEvent.click(dogs);
     expect(dogs.checked).toBe(true);
 
-    if (via === 'Close') fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
-    else if (via === 'Escape') fireEvent.keyDown(dialog(), { key: 'Escape' });
-    else pressBackdrop();
+    dismiss(via);
 
     expect(screen.queryByRole('dialog', options)).toBeNull();
     expect(setAccountData).not.toHaveBeenCalled();
@@ -86,39 +90,43 @@ it.each(['Close', 'Escape', 'backdrop'] as const)(
   }
 );
 
-it('writes the changed selection and locks controls and dismissal until the save completes', async () => {
-  let finish!: () => void;
-  setAccountData.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    })
-  );
-  render(<GlobalPacks onViewPack={vi.fn()} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Select' }));
-  const cats = within(dialog()).getByRole<HTMLInputElement>('checkbox', { name: 'Cats' });
-  const dogs = within(dialog()).getByRole<HTMLInputElement>('checkbox', { name: 'Dogs' });
-  expect(cats.checked).toBe(true);
-  expect(dogs.checked).toBe(false);
-  fireEvent.click(cats);
-  fireEvent.click(dogs);
+it.each(['Close', 'Escape', 'backdrop'] as const)(
+  'dismisses with %s while saving and ignores the old save after reopening',
+  async (via) => {
+    let finish!: () => void;
+    setAccountData.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+    );
+    render(<GlobalPacks onViewPack={vi.fn()} />);
+    const select = screen.getByRole('button', { name: 'Select' });
+    fireEvent.click(select);
+    const cats = within(dialog()).getByRole<HTMLInputElement>('checkbox', { name: 'Cats' });
+    const dogs = within(dialog()).getByRole<HTMLInputElement>('checkbox', { name: 'Dogs' });
+    expect(cats.checked).toBe(true);
+    expect(dogs.checked).toBe(false);
+    fireEvent.click(cats);
+    fireEvent.click(dogs);
 
-  const save = within(dialog()).getByRole<HTMLButtonElement>('button', { name: 'Save' });
-  const close = within(dialog()).getByRole<HTMLButtonElement>('button', { name: 'Close' });
-  fireEvent.click(save);
-  expect(setAccountData).toHaveBeenCalledExactlyOnceWith(AccountDataEvent.PoniesEmoteRooms, {
-    rooms: { [roomId]: { dogs: {} } },
-  });
-  expect([cats, dogs, save, close].every((control) => control.disabled)).toBe(true);
-  fireEvent.click(close);
-  fireEvent.keyDown(dialog(), { key: 'Escape' });
-  pressBackdrop();
-  expect(dialog()).toBeTruthy();
+    const save = within(dialog()).getByRole<HTMLButtonElement>('button', { name: 'Save' });
+    fireEvent.click(save);
+    expect([cats, dogs, save].every((control) => control.disabled)).toBe(true);
+    fireEvent.click(save);
+    expect(setAccountData).toHaveBeenCalledExactlyOnceWith(AccountDataEvent.PoniesEmoteRooms, {
+      rooms: { [roomId]: { dogs: {} } },
+    });
+    dismiss(via);
+    expect(screen.queryByRole('dialog', options)).toBeNull();
 
-  await act(async () => {
-    finish();
-  });
-  expect(screen.queryByRole('dialog', options)).toBeNull();
-});
+    fireEvent.click(select);
+    const reopened = dialog();
+    await act(async () => {
+      finish();
+    });
+    expect(dialog()).toBe(reopened);
+  }
+);
 
 it('keeps the selection in the chooser after a failed write and allows a retry', async () => {
   setAccountData.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
