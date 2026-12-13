@@ -72,13 +72,15 @@ export const getThreadReadState = (
   thread: Thread | null | undefined,
   userId: string | undefined,
   lookup?: RoomReceiptLookup,
-  knownEdits?: ReadonlyMap<string, MatrixEvent>
+  knownTargets?: ReadonlyMap<string, MatrixEvent>,
+  detached?: MatrixEvent
 ): { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined => {
   if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
 
   // The SDK validates receipt targets against its timeline, which omits replies
   // known only through the bundled summary. Resolve those receipt IDs here too.
-  const readUpToId = getThreadEventReadUpTo(thread, userId, lookup);
+  let readUpToTs = unthreadedReceiptReadTs(thread.room, userId, thread, lookup, detached);
+  const readUpToId = getThreadEventReadUpTo(thread, userId, readUpToTs);
   const readEventIds = new Set([readUpToId]);
   for (const receiptType of [ReceiptType.Read, ReceiptType.ReadPrivate]) {
     // A retained local echo can mask a newer server receipt outside the timeline.
@@ -87,12 +89,11 @@ export const getThreadReadState = (
       if (receipt && receipt.data.thread_id === thread.id) readEventIds.add(receipt.eventId);
     }
   }
-  let readUpToTs = unthreadedReceiptReadTs(thread.room, userId, thread, lookup);
   const validReadEventIds = new Set<string>();
   for (const eventId of readEventIds) {
     if (!eventId) continue;
-    // An edit bundled with a reply need not be in the thread's SDK timeline.
-    const event = knownEdits?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId);
+    // A detached reply or bundled edit need not be in the SDK timeline.
+    const event = knownTargets?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId);
     if (!event) continue;
     validReadEventIds.add(eventId);
     const eventTs = event.getTs();

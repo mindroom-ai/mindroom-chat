@@ -274,12 +274,14 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     if (!reply || !id || all.some((event) => event.getId() === id)) continue;
     if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);
   }
+  let detached: MatrixEvent | undefined;
   for (const event of [...(local?.waiting ?? []), local?.reply]) {
     if (!event || event.threadRootId !== rootId) continue;
     const id = event.getId();
     const at = all.findIndex((candidate) => candidate.getId() === id);
     const live = (id ? room.findEventById(id) : undefined) ?? all[at];
     if (newerLocal(event, live)) {
+      if (!live && event === local?.reply) detached = event;
       if (at === -1) all.push(event);
       else all[at] = event;
     } else if (live && !live.isRedacted() && at === -1) {
@@ -288,7 +290,7 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   }
   all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all.filter((event) => event.getId() !== rootId && isFirstOrder(event));
-  return { thread, all, root, replies };
+  return { thread, all, root, replies, detached };
 };
 
 const readQuestion = ({ event, content }: Shown): ThreadQuestion | undefined => {
@@ -354,7 +356,7 @@ export const readThreadSignals = (
   resolvedTs?: number,
   local?: LocalThreadSignalEvents & { repliesRead?: boolean }
 ): ThreadSignals => {
-  const { thread, all, root, replies } = threadEvents(room, rootId, local);
+  const { thread, all, root, replies, detached } = threadEvents(room, rootId, local);
   const isAgent = (senderId: string | undefined) => isTrustedMindroomAgent(senderId, userId, room);
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
   const isRelay = ({ event, content }: Shown) =>
@@ -363,7 +365,10 @@ export const readThreadSignals = (
   const shown = replies.map((event) => shownOf(event, thread));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
-  const readState = getThreadReadState(thread, userId, undefined, collectThreadReceiptEdits(shown));
+  const targets = collectThreadReceiptEdits(shown);
+  const id = detached?.getId();
+  if (id && detached) targets.set(id, detached);
+  const readState = getThreadReadState(thread, userId, undefined, targets, detached);
   const recent = shown.slice(-SIGNAL_EVENT_LIMIT);
   const floor = recent[0]?.event.getTs() ?? Infinity;
   const lateFinishes = shown
@@ -378,10 +383,13 @@ export const readThreadSignals = (
       )
     : undefined;
   const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
-  const isUnread = ({ event }: Shown) =>
-    thread
-      ? isReplyUnread(thread, userId, event, readState)
-      : local?.repliesRead !== true && event.getSender() !== userId;
+  const isUnread = ({ event, finish }: Shown) => {
+    // A partial replay may have neither the preview nor its receipt. Only that missing
+    // reply inherits the checkpoint read, never an SDK event or a later finish.
+    if (!thread || (event === detached && !finish && readState?.readUpToTs === undefined))
+      return local?.repliesRead !== true && event.getSender() !== userId;
+    return isReplyUnread(thread, userId, event, readState);
+  };
   const unread = counted.filter(isUnread);
   const newest = newestReply(counted);
   const otherCounted = counted.filter(({ event }) => {
