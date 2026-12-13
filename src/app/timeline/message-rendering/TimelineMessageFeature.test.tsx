@@ -1060,7 +1060,8 @@ describe('timeline message feature', () => {
           }),
         }
       );
-      const reply = (id: string) => renderer.root.findByProps({ 'data-message-id': id }).props.reply;
+      const reply = (id: string) =>
+        renderer.root.findByProps({ 'data-message-id': id }).props.reply;
       expect(renderer.root.findAllByProps({ 'data-message-id': '$part' })).toHaveLength(0);
       expect(reply('$later')?.props.replyEventId).toBe('$part');
       expect(reply('$first')).toBeUndefined();

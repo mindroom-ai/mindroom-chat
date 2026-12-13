@@ -31,12 +31,7 @@ export type BuildThreadIndexRecordMapsOptions = {
   fallbackReplyCountMap: ReadonlyMap<string, number>;
   cachedMetadata: Pick<
     ThreadOverviewCachedMetadataSnapshot,
-    | 'latestReplyPreviewMap'
-    | 'latestReplyTsMap'
-    | 'lastSenderIdMap'
-    | 'messageCountMap'
-    | 'lastActivityTsMap'
-    | 'coverageMap'
+    'replyMap' | 'messageCountMap' | 'lastActivityTsMap' | 'coverageMap'
   >;
   fallbackParticipantMap: ReadonlyMap<string, string[]>;
   threadResolutionMap: ReadonlyMap<string, ThreadResolutionLike>;
@@ -92,9 +87,7 @@ export const buildThreadIndexRecordMaps = ({
     fallbackSummaryMap,
     fallbackReplyCountMap,
     ignoreReplyFallback: (id: string) => isDeletedThreadStandaloneRoot(room, id),
-    fallbackLatestReplyPreviewMap: cachedMetadata.latestReplyPreviewMap,
-    fallbackLatestReplyTsMap: cachedMetadata.latestReplyTsMap,
-    fallbackLastSenderIdMap: cachedMetadata.lastSenderIdMap,
+    fallbackReplyMap: cachedMetadata.replyMap,
     fallbackMessageCountMap: cachedMetadata.messageCountMap,
     fallbackLastActivityTsMap: cachedMetadata.lastActivityTsMap,
     fallbackParticipantMap,

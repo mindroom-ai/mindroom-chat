@@ -23,7 +23,10 @@ import {
   loadLatestCachedThreadEventsBatch,
 } from '../../event-store/cache/eventRepository';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
-import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
+import {
+  resolveThreadPresentationSnapshot,
+  type ThreadPresentationSnapshot,
+} from '../../event-store/threads/threadPresentation';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import type {
   ThreadOverviewCachedMetadataController,
@@ -134,6 +137,17 @@ export const buildCachedOverviewCoverage = (
   });
 };
 
+const cacheReply = ({
+  replySource,
+  latestReplyPreviewText,
+  latestReplyTs,
+  lastSenderId,
+}: ThreadPresentationSnapshot) =>
+  replySource ??
+  (latestReplyPreviewText || lastSenderId
+    ? { text: latestReplyPreviewText, ts: latestReplyTs, senderId: lastSenderId }
+    : undefined);
+
 export const resolveFetchedRelationOverviewUpdate = ({
   rootId,
   room,
@@ -171,12 +185,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
     !currentPresentation?.latestReplyPreviewText;
   // Stored even when the card shows the same reply: it may show it from a bundle on its root event,
   // which another copy of the root does not carry. The metadata keeps an equal value as it is.
-  const nextReplyPreviewText = shouldUseFetchedReplyMetadata
-    ? cachedPresentation.latestReplyPreviewText || undefined
-    : undefined;
-  const nextLastSenderId = shouldUseFetchedReplyMetadata
-    ? cachedPresentation.lastSenderId || undefined
-    : undefined;
+  const nextReply = shouldUseFetchedReplyMetadata ? cacheReply(cachedPresentation) : undefined;
   const currentMessageCount =
     currentPresentation?.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =
@@ -200,8 +209,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
 
   if (
     nextActivityTs === undefined &&
-    nextReplyPreviewText === undefined &&
-    nextLastSenderId === undefined &&
+    nextReply === undefined &&
     nextMessageCount === undefined &&
     nextSummaryInfo === undefined
   ) {
@@ -214,9 +222,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
   return {
     rootId,
     nextActivityTs,
-    nextReplyPreviewText,
-    nextReplyTs: shouldUseFetchedReplyMetadata ? cachedPresentation.latestReplyTs : undefined,
-    nextLastSenderId,
+    nextReply,
     nextMessageCount,
     nextSummaryInfo,
     summaryCandidates: getThreadSummaryInfosFromEventSources(events),
@@ -291,12 +297,7 @@ export const resolveCachedOverviewUpdate = ({
     !currentPresentation?.latestReplyPreviewText;
   // Stored even when the card shows the same reply: it may show it from a bundle on its root event,
   // which another copy of the root does not carry. The metadata keeps an equal value as it is.
-  const nextReplyPreviewText = shouldUseCachedReplyMetadata
-    ? cachedPresentation.latestReplyPreviewText || undefined
-    : undefined;
-  const nextLastSenderId = shouldUseCachedReplyMetadata
-    ? cachedPresentation.lastSenderId || undefined
-    : undefined;
+  const nextReply = shouldUseCachedReplyMetadata ? cacheReply(cachedPresentation) : undefined;
   const currentMessageCount =
     currentPresentation?.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =
@@ -336,8 +337,7 @@ export const resolveCachedOverviewUpdate = ({
   if (
     nextActivityTs === undefined &&
     nextPreview === undefined &&
-    nextReplyPreviewText === undefined &&
-    nextLastSenderId === undefined &&
+    nextReply === undefined &&
     nextMessageCount === undefined &&
     nextSummaryInfo === undefined &&
     nextCacheCoverage === undefined
@@ -350,9 +350,7 @@ export const resolveCachedOverviewUpdate = ({
     nextActivityTs,
     nextPreview,
     nextPreviewSourceTs,
-    nextReplyPreviewText,
-    nextReplyTs: shouldUseCachedReplyMetadata ? cachedPresentation.latestReplyTs : undefined,
-    nextLastSenderId,
+    nextReply,
     nextMessageCount,
     nextSummaryInfo,
     summaryCandidates: getThreadSummaryInfosFromEventSources(cachedEvents),

@@ -309,8 +309,8 @@ describe('resolveCachedOverviewUpdate', () => {
       },
     });
     expect(update?.nextActivityTs).toBeUndefined();
-    expect(update?.nextReplyPreviewText).toBeUndefined();
-    expect(update?.nextLastSenderId).toBeUndefined();
+    expect(update?.nextReply?.text).toBeUndefined();
+    expect(update?.nextReply?.senderId).toBeUndefined();
     expect(update?.nextMessageCount).toBeUndefined();
   });
 
@@ -428,8 +428,7 @@ describe('resolveCachedOverviewUpdate', () => {
     expect(update).toMatchObject({
       rootId: threadRootId,
       nextActivityTs: 120,
-      nextReplyPreviewText: 'fresh fetched reply',
-      nextLastSenderId: '@fetched:example.org',
+      nextReply: { text: 'fresh fetched reply', senderId: '@fetched:example.org' },
       nextMessageCount: 1,
       nextCacheCoverage: {
         eventCount: 1,
@@ -478,8 +477,8 @@ describe('resolveCachedOverviewUpdate', () => {
         nextCacheCoverage: { eventCount: 2, oldestTs: 90, newestTs: 200, backwardToken: 'older' },
       });
       expect(update?.nextActivityTs).toBeUndefined();
-      expect(update?.nextReplyPreviewText).toBeUndefined();
-      expect(update?.nextLastSenderId).toBeUndefined();
+      expect(update?.nextReply?.text).toBeUndefined();
+      expect(update?.nextReply?.senderId).toBeUndefined();
     }
   );
 

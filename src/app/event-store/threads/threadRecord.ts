@@ -19,6 +19,7 @@ import {
   getThreadPrimarySummaryText,
   resolveThreadPresentationSnapshot,
   type ThreadPreviewEvidence,
+  type CachedThreadReply,
 } from './threadPresentation';
 import {
   buildVisibleThreadParticipantMap,
@@ -76,6 +77,7 @@ type BuildThreadRecordOptions = {
   ignoreReplyFallback?: boolean;
   fallbackReplyCount?: number;
   rootPreviewText?: string;
+  fallbackReply?: CachedThreadReply;
   fallbackLatestReplyPreviewText?: string;
   fallbackLatestReplyTs?: number;
   fallbackLastSenderId?: string;
@@ -123,9 +125,7 @@ type BuildThreadRecordMapOptions = {
   ignoreReplyFallback?: ((id: string) => boolean) | undefined;
   fallbackReplyCountMap?: ReadonlyMap<string, number>;
   rootPreviewTextMap?: ReadonlyMap<string, string>;
-  fallbackLatestReplyPreviewMap?: ReadonlyMap<string, string>;
-  fallbackLatestReplyTsMap?: ReadonlyMap<string, number>;
-  fallbackLastSenderIdMap?: ReadonlyMap<string, string>;
+  fallbackReplyMap?: ReadonlyMap<string, CachedThreadReply>;
   fallbackMessageCountMap?: ReadonlyMap<string, number>;
   fallbackLastActivityTsMap?: ReadonlyMap<string, number>;
   fallbackParticipantMap?: ReadonlyMap<string, string[]>;
@@ -294,6 +294,7 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   left.currentUserId === right.currentUserId &&
   left.ignoreReplyFallback === right.ignoreReplyFallback &&
   left.rootPreviewText === right.rootPreviewText &&
+  left.fallbackReply === right.fallbackReply &&
   left.fallbackLatestReplyPreviewText === right.fallbackLatestReplyPreviewText &&
   left.fallbackLastSenderId === right.fallbackLastSenderId &&
   Object.is(left.fallbackReplyCount, right.fallbackReplyCount) &&
@@ -465,6 +466,7 @@ export const buildThreadRecord = ({
   fallbackReplyCount,
   ignoreReplyFallback,
   rootPreviewText,
+  fallbackReply,
   fallbackLatestReplyPreviewText,
   fallbackLatestReplyTs,
   fallbackLastSenderId,
@@ -480,7 +482,7 @@ export const buildThreadRecord = ({
   absoluteIndex,
 }: BuildThreadRecordOptions): ThreadRecord => {
   if (ignoreReplyFallback) {
-    fallbackReplyCount = fallbackMessageCount = undefined;
+    fallbackReply = fallbackReplyCount = fallbackMessageCount = undefined;
     fallbackLatestReplyPreviewText = fallbackLatestReplyTs = undefined;
     fallbackLastSenderId = fallbackLastActivityTs = fallbackParticipantIds = undefined;
   }
@@ -610,6 +612,7 @@ export const buildThreadRecord = ({
     rootCaptionId,
     rootMemberIds,
     originalTextByFile,
+    fallbackReply,
     fallbackLatestReplyPreviewText,
     fallbackLatestReplyTs,
     fallbackLastActivityTs,
@@ -742,9 +745,7 @@ export const buildThreadRecordMap = ({
   fallbackReplyCountMap,
   ignoreReplyFallback,
   rootPreviewTextMap,
-  fallbackLatestReplyPreviewMap,
-  fallbackLatestReplyTsMap,
-  fallbackLastSenderIdMap,
+  fallbackReplyMap,
   fallbackMessageCountMap,
   fallbackLastActivityTsMap,
   fallbackParticipantMap,
@@ -822,9 +823,7 @@ export const buildThreadRecordMap = ({
           ignoreReplyFallback: ignoreReplyFallback?.(threadRootId),
           fallbackReplyCount: fallbackReplyCountMap?.get(threadRootId),
           rootPreviewText: rootPreviewTextMap?.get(threadRootId),
-          fallbackLatestReplyPreviewText: fallbackLatestReplyPreviewMap?.get(threadRootId),
-          fallbackLatestReplyTs: fallbackLatestReplyTsMap?.get(threadRootId),
-          fallbackLastSenderId: fallbackLastSenderIdMap?.get(threadRootId),
+          fallbackReply: fallbackReplyMap?.get(threadRootId),
           fallbackMessageCount: fallbackMessageCountMap?.get(threadRootId),
           fallbackLastActivityTs: fallbackLastActivityTsMap?.get(threadRootId),
           fallbackParticipantIds: fallbackParticipantMap?.get(threadRootId),

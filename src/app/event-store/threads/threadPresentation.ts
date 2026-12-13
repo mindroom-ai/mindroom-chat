@@ -41,6 +41,14 @@ import {
   type VisibleThreadEventCollectionLike,
 } from './threadUtils';
 
+/** Overview cache text can lack a source, for example a decryption placeholder. */
+export type CachedThreadReply = Partial<
+  Pick<ThreadSource, 'eventId' | 'ts' | 'edit' | 'text' | 'senderId'>
+>;
+
+const replyRevisionTs = (source?: CachedThreadReply) =>
+  source?.edit ? Math.max(source.ts ?? 0, source.edit.ts) : source?.ts;
+
 export type ThreadPresentationSnapshot = {
   summaryInfo: ThreadSummaryInfo | undefined;
   summaryText: string | undefined;
@@ -161,6 +169,7 @@ export type ThreadPreviewEvidence = {
 
 type ResolveThreadPresentationSnapshotOptions = {
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
+  fallbackReply?: CachedThreadReply;
   fallbackLatestReplyTs?: number;
   /** Stands in for the cached reply's time when only the thread's activity is known. */
   fallbackLastActivityTs?: number;
@@ -195,6 +204,7 @@ export const resolveThreadPresentationSnapshot = ({
   originalTextByFile,
   preferredSummaryInfo,
   preferredRootPreviewText,
+  fallbackReply,
   fallbackLatestReplyPreviewText,
   fallbackLastSenderId,
   fallbackMessageCount,
@@ -208,6 +218,9 @@ export const resolveThreadPresentationSnapshot = ({
   memberDisplayNameCache,
   evidence,
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
+  fallbackLatestReplyPreviewText = fallbackReply?.text ?? fallbackLatestReplyPreviewText;
+  fallbackLastSenderId = fallbackReply?.senderId ?? fallbackLastSenderId;
+  fallbackLatestReplyTs = replyRevisionTs(fallbackReply) ?? fallbackLatestReplyTs;
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
   const isSendPart = (id = '') => rootMemberIds?.has(id) || originalTextByFile?.has(id);
@@ -345,18 +358,28 @@ export const resolveThreadPresentationSnapshot = ({
       ? owner.getId()
       : undefined;
   };
-  const revisionTs = reply?.edit ? Math.max(reply.ts ?? 0, reply.edit.ts) : reply?.ts;
-  const allowFallback = !onlyRootParts && !cachedSupersededByFoldedSecret;
+  const revisionTs = replyRevisionTs(reply);
+  const cachedId = fallbackReply?.eventId;
+  const cachedEditId = fallbackReply?.edit?.eventId;
+  const allowFallback =
+    !onlyRootParts &&
+    !cachedSupersededByFoldedSecret &&
+    (!cachedId ||
+      !originalTextByFile?.size ||
+      (!originalTextByFile.has(cachedId) &&
+        !isKnownRedactedEventId(room, cachedId) &&
+        (!cachedEditId || !isKnownRedactedEventId(room, cachedEditId))));
   const datedRetainedOwner = retainedOwner && fallbackLatestReplyTs !== undefined;
-  // Only a known different sender rules out an older edit of the retained owner.
-  const distinctSender =
-    reply?.senderId && fallbackLastSenderId && reply.senderId !== fallbackLastSenderId;
-  const comparisonTs = datedRetainedOwner && distinctSender ? reply?.ts : revisionTs;
+  // Only revisions of the same reply compete by revision time. An ID-less fallback retains
+  // the legacy ordering against a retained owner, without guessing it is an edit of that owner.
+  const compareActivity = datedRetainedOwner && cachedId !== reply?.eventId;
+  const comparisonTs = compareActivity ? reply?.ts : revisionTs;
+  const cacheTs = compareActivity ? (fallbackReply?.ts ?? cachedReplyTs) : cachedReplyTs;
   if (
     allowFallback &&
     fallbackLatestReplyPreviewText &&
     reply &&
-    (cachedReplyTs === undefined ? !replyEvents.length : cachedReplyTs > (comparisonTs ?? 0)) &&
+    (cacheTs === undefined ? !replyEvents.length : cacheTs > (comparisonTs ?? 0)) &&
     (datedRetainedOwner ||
       reply.eventId === cacheAnchorId(summaryReply) ||
       (cacheAnchorId(bundledReply) &&
