@@ -372,8 +372,8 @@ export const resolveThreadPresentationSnapshot = ({
   });
   return {
     ...primary,
-    ...(caption && {
-      captionSource: caption,
+    ...(caption && { captionSource: caption }),
+    ...(caption?.text && {
       rootPreviewText: caption.text,
       rootPreviewLocalization: caption.localization,
     }),

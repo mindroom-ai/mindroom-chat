@@ -270,17 +270,24 @@ export function useScrollAnchorMemory({
     };
   }, [contentRef, getRowId, memory, memoryKey, passive, progress, ready, restarts, scrollRef]);
 
+  const scheduleViewport = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     const view = scrollRef.current;
     if (!onViewport || !view || !ready || passive) return undefined;
-    return watchScrollViewport(
+    const { schedule, stop } = watchScrollViewport(
       view,
       () => {
         if (view.clientHeight > 0) onViewport(captureScrollAnchors(view, getRowId));
       },
       contentRef.current
-    ).stop;
-  }, [contentRef, getRowId, onViewport, passive, ready, scrollRef, viewportRevision]);
+    );
+    scheduleViewport.current = schedule;
+    return () => {
+      scheduleViewport.current = undefined;
+      stop();
+    };
+  }, [contentRef, getRowId, onViewport, passive, ready, scrollRef]);
+  useLayoutEffect(() => scheduleViewport.current?.(), [viewportRevision]);
 
   const saveAndReset = useCallback(
     (view: HTMLElement | null, report?: ReportScrollViewport) => {

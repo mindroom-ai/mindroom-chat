@@ -278,7 +278,7 @@ export const reportCheckpointViewport = async (
   snapshot: ScrollAnchorSnapshot,
   departing?: boolean
 ) => {
-  if (!engine.isStarted() || (!snapshot.anchors.length && !snapshot.columns)) return false;
+  if (!engine.isStarted()) return false;
   const location = checkpointLocation(snapshot);
   const previous = visit.viewport;
   // The in-memory viewport is not a write acknowledgement. Retry once on departure.

@@ -100,6 +100,17 @@ it('keeps a read detached reply in Quiet across a partial thread replay', async 
   thread.timelineSet.getLiveTimeline().setPaginationToken('limited', Direction.Backward);
   expect(thread.findEventById('$reply')).toBeUndefined();
   expectQuiet();
+  thread.initialEventsFetched = false;
+  local.root.setUnsigned({
+    'm.relations': {
+      'm.thread': {
+        count: 2,
+        latest_event: title.event,
+        'io.mindroom.latest_reply': cachedReply.event,
+      },
+    },
+  });
+  expectQuiet();
   const stop = keepUnthreadedReceiptEvents(cold.client);
   cold.client.reEmitter.reEmit(cold, [RoomEvent.Receipt]);
   try {

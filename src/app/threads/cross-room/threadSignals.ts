@@ -291,7 +291,8 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
   const thread = room.getThread(rootId);
-  const all = [...(thread?.events ?? [])];
+  const loaded = thread?.events ?? [];
+  const all = [...loaded];
   const permitted = (event?: MatrixEvent) =>
     !event || event.isEncrypted() || !room.hasEncryptionStateEvent() ? event : undefined;
   const rootRevision = threadRootForDisplay(room, rootId, local?.root);
@@ -307,21 +308,17 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   const bundled = getBundledThreadPreviews(room, root, selected).reply;
   let detached: MatrixEvent | undefined;
   const summary = selected ? selected.sdkReply : thread?.replyToEvent;
-  for (const event of [
-    summary,
-    bundled,
-    ...(local?.waiting ?? []).map(permitted),
-    permitted(local?.reply),
-  ]) {
+  const reply = permitted(local?.reply);
+  for (const event of [summary, bundled, ...(local?.waiting ?? []).map(permitted), reply]) {
     const id = event?.getId();
     if (!event || !id || event.threadRootId !== rootId) continue;
     const at = all.findIndex((candidate) => candidate.getId() === id);
     // Once opened, a bundle may upgrade a loaded copy but not add missing history.
     if (at === -1 && event === bundled && thread && hasLoadedFirstThreadPage(thread)) continue;
-    const live = all[at] ?? room.findEventById(id);
-    const winner = resolveThreadRevision(room, id, [live, event])?.event;
+    const live = loaded[at] ?? room.findEventById(id);
+    const winner = resolveThreadRevision(room, id, [all[at] ?? live, event])?.event;
     if (!winner) continue;
-    if (!live && winner === local?.reply) detached = winner;
+    if (!live && event === reply) detached = winner;
     if (at === -1) all.push(winner);
     else all[at] = winner;
   }

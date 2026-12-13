@@ -426,13 +426,17 @@ export function useAllThreadsCheckpoint({
   const onViewport = useCallback(
     (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
       const { paused, roomById, catalogue } = current.current;
-      if (!engine?.isStarted() || (paused && !departing)) return;
+      const { anchors, columns } = snapshot;
+      if (!engine?.isStarted() || (paused && !departing) || (!anchors.length && !columns)) return;
       if (catalogue && catalogue.length > THREAD_CATALOGUE_LIMIT) {
         const previous = visit.viewport?.anchors;
-        if (snapshot.anchors.some(({ key }, i) => !previous?.[i] || keyOf(previous[i]) !== key))
+        if (
+          previous?.length !== anchors.length ||
+          previous.some((anchor, i) => keyOf(anchor) !== anchors[i]?.key)
+        )
           commit(
             catalogue,
-            snapshot.anchors.map(({ key }) => key)
+            anchors.map(({ key }) => key)
           );
       }
       void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing)

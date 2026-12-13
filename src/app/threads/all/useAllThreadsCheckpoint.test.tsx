@@ -406,6 +406,22 @@ const editCaption = (id: string, ts: number, body: string) =>
     'm.new_content': { msgtype: 'm.text', body },
   });
 
+it('keeps the file preview when a folded caption has no display text', async () => {
+  const { file, text } = foldedSend();
+  const room = setup().roomById.get(ORCHARD)!;
+  await room.addLiveEvents([file, text], { addToState: false, fromCache: true });
+  text.makeReplaced(editCaption('$edit', 300, '---'));
+  const live = liveEntry(room);
+  expect(displayThreadReplyCount(live.threadRecord)).toBe(0);
+  const fact = captureLive(room, live);
+  expect(fact.presentation?.caption?.eventId).toBe('$caption');
+  expect(fact.presentation?.root).toBeUndefined();
+  expect(live.rootPreviewText).toBe('notes.txt');
+  const cold = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
+  const reopened = cold(fact, undefined, { root: new MatrixEvent(file.event) });
+  expect(reopened.entry?.rootPreviewText).toBe('notes.txt');
+});
+
 it('updates an offscreen folded caption from sync without replacing its answer', async () => {
   const { file, text } = foldedSend();
   const answer = reply('$answer', 300, 'Bring a spade', { 'm.mentions': { user_ids: [ME] } });
@@ -1260,14 +1276,16 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   }));
   const view = render(warm.page(false, live));
   await waitFor(() => expect(warm.entries()).toHaveLength(5001));
-  const position = (i: number) => ({
+  const position = (...indices: number[]) => ({
     scrollTop: 600,
-    anchors: [{ key: live[i]!.key, offset: 12 }],
+    anchors: indices.map((i) => ({ key: live[i]!.key, offset: 12 })),
   });
   act(() => warm.reportViewport(position(1)));
   view.rerender(warm.page(false, [...live]));
   expect(warm.entries()).toHaveLength(5001);
+  act(() => warm.reportViewport(position(0, 1)));
   act(() => warm.reportViewport(position(0), true));
+  act(() => warm.reportViewport(position(), true));
   view.unmount();
   const ids = await savedIds(ORCHARD);
   expect(ids).toHaveLength(5000);

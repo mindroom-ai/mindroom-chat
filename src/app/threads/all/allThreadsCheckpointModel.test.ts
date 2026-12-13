@@ -178,14 +178,12 @@ it('takes the surviving server preview instead of a detached reply after a count
   const emptyRoom = setup();
   const emptyRoot = root();
   const empty = listRoot(emptyRoom, emptyRoot);
-  const afterLastReply = createCheckpointRoomReader(emptyRoom, ME)(saved, empty, {
-    root: emptyRoot,
-    reply: detached,
-  }).entry!;
-  expect(
-    createCheckpointRoomReader(emptyRoom, ME)(saved, empty).next?.fact.replyId
-  ).toBeUndefined();
-  expect(matchesThreadPeopleFilter(afterLastReply.threadRecord, [ME])).toBe(false);
+  const readEmpty = createCheckpointRoomReader(emptyRoom, ME);
+  for (const local of [undefined, { root: emptyRoot, reply: detached }]) {
+    const { entry, next } = readEmpty(saved, empty, local);
+    expect(next!.fact.replyId).toBeUndefined();
+    expect(matchesThreadPeopleFilter(entry!.threadRecord, [ME])).toBe(false);
+  }
 });
 
 it('keeps the saved name until a member profile supplies a current one', () => {

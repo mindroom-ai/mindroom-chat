@@ -62,6 +62,7 @@ function AnchoredList({
   passive,
   progress,
   onViewport,
+  viewportRevision,
 }: {
   memory: ScrollAnchorMemory;
   memoryKey: string;
@@ -70,6 +71,7 @@ function AnchoredList({
   passive?: boolean;
   progress?: { placed: boolean; left: boolean };
   onViewport?: ReportScrollViewport;
+  viewportRevision?: number;
 }) {
   useScrollAnchorMemory({
     memory,
@@ -80,6 +82,7 @@ function AnchoredList({
     passive,
     progress,
     onViewport,
+    viewportRevision,
   });
   return null;
 }
@@ -112,6 +115,7 @@ describe('useScrollAnchorMemory', () => {
     observers.clear();
     document.body.replaceChildren();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   const refsOf = (layout: Layout) => ({
@@ -441,13 +445,14 @@ describe('useScrollAnchorMemory', () => {
     expect(progress).toEqual({ placed: true, left: false });
   });
 
-  it('reports the final visible location on departure before the next sample', () => {
+  it('samples through fixed-height revisions and reports departure before the next sample', () => {
+    vi.useFakeTimers();
     const memory: ScrollAnchorMemory = new Map();
     const layout = createLayout(rowKeys(20));
+    Object.defineProperty(layout.view, 'clientHeight', { value: VIEWPORT_HEIGHT });
     const refs = refsOf(layout);
-    const samples: number[] = [];
-    const onViewport: ReportScrollViewport = ({ scrollTop }) => samples.push(scrollTop);
-    const list = (passive: boolean) =>
+    const onViewport = vi.fn<ReportScrollViewport>();
+    const list = (passive: boolean, viewportRevision = 0) =>
       React.createElement(AnchoredList, {
         memory,
         memoryKey: 'list',
@@ -455,13 +460,26 @@ describe('useScrollAnchorMemory', () => {
         ready: true,
         passive,
         onViewport: passive ? undefined : onViewport,
+        viewportRevision,
       });
     act(() => {
       renderer = create(list(false));
     });
+    scrollReaderTo(layout, 200);
+    vi.advanceTimersByTime(100);
+    act(() => renderer?.update(list(false, 1)));
+    vi.advanceTimersByTime(100);
+    layout.setRows(rowKeys(20).reverse());
+    act(() => renderer?.update(list(false, 2)));
+    vi.advanceTimersByTime(150);
+    expect(onViewport.mock.calls.map(([s]) => s.anchors[0]?.key)).toEqual(['row-5', 'row-14']);
+    onViewport.mockClear();
     scrollReaderTo(layout, 280);
     act(() => renderer?.update(list(true)));
-    expect(samples).toEqual([280]);
+    expect(onViewport).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ scrollTop: 280 }),
+      true
+    );
   });
 
   it('keeps the previous position when it unmounts before its rows render', () => {
