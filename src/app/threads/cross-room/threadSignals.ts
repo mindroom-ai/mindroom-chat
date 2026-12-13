@@ -19,6 +19,8 @@ import {
 } from '../../event-store/threads/streamFinish';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { AllThreadsLocalEvents } from '../all/allThreadsRoomSnapshot';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
@@ -261,6 +263,12 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   const permitted = (event?: MatrixEvent) =>
     !event || event.isEncrypted() || !room.hasEncryptionStateEvent() ? event : undefined;
   const root = resolveThreadRevision(room, rootId, [liveRoot, permitted(local?.root)])?.event;
+  // The wire sender still identifies an automation while the root awaits its key.
+  const rootSender =
+    root?.getSender() ??
+    (liveRoot && isUnreadableYet(liveRoot) && !isKnownRedactedEventId(room, rootId)
+      ? liveRoot.getSender()
+      : undefined);
   const selected = local?.threadBundle;
   const bundled = getBundledThreadPreviews(room, root, selected).reply;
   let detached: MatrixEvent | undefined;
@@ -285,7 +293,7 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   }
   all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all.filter((event) => event.getId() !== rootId && isFirstOrder(event));
-  return { thread, all, root, replies, detached };
+  return { thread, all, root, rootSender, replies, detached };
 };
 
 const readQuestion = ({ event, content }: Shown): ThreadQuestion | undefined => {
@@ -351,7 +359,7 @@ export const readThreadSignals = (
   resolvedTs?: number,
   local?: LocalThreadSignalEvents & { repliesRead?: boolean }
 ): ThreadSignals => {
-  const { thread, all, root, replies, detached } = threadEvents(room, rootId, local);
+  const { thread, all, root, rootSender, replies, detached } = threadEvents(room, rootId, local);
   const isAgent = (senderId: string | undefined) => isTrustedMindroomAgent(senderId, userId, room);
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
   const isRelay = ({ event, content }: Shown) =>
@@ -479,7 +487,7 @@ export const readThreadSignals = (
   const mentionedBy = mention?.event.getSender();
 
   const automation =
-    isAgent(root?.getSender()) && !conversation.some(({ event }) => !isAgent(event.getSender()));
+    isAgent(rootSender) && !conversation.some(({ event }) => !isAgent(event.getSender()));
 
   // A summary notice or an edit of an approval card is no news; a new message or card is.
   const approvalTs = pendingApproval
