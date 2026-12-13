@@ -145,7 +145,7 @@ afterEach(() => {
 });
 
 describe('AccountMenu', () => {
-  it('renders the header card, Other accounts well with Manage, and split footer with multiple accounts', () => {
+  it('renders the centered identity, Other accounts section with Manage, and split footer with multiple accounts', () => {
     open([BOB, CAROL]);
     const menu = screen.getByRole('menu');
     expect(menu.getAttribute('aria-labelledby')).toBeTruthy();
@@ -157,8 +157,8 @@ describe('AccountMenu', () => {
       'Manage',
       'Switch to account Bob (@bob:matrix.org)',
       'Switch to account Carol (@carol:example.org)',
-      'Add Account',
-      'Logout',
+      'Add account',
+      'Log out',
     ]);
     // Each account shows its picture, name and Matrix ID.
     const bob = screen.getByRole('menuitem', { name: 'Switch to account Bob (@bob:matrix.org)' });
@@ -191,11 +191,12 @@ describe('AccountMenu', () => {
     expect(description?.textContent).toBe('Other accounts');
   });
 
-  it('omits the Other accounts well and Manage with a single account', () => {
+  it('omits the Other accounts section and Manage with a single account', () => {
     open([]);
     expect(screen.queryByText('Other accounts')).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Manage' })).toBeNull();
-    expect(entryNames()).toEqual(['Settings', 'Add Account', 'Logout']);
+    expect(screen.queryByRole('menuitem', { name: 'Profiles' })).toBeNull();
+    expect(entryNames()).toEqual(['Settings', 'Add account', 'Log out']);
     // Settings shows its shortcut beside its name, not in it, and names it for assistive technology.
     const settings = screen.getByRole('menuitem', { name: 'Settings' });
     expect(settings.textContent).toBe('Settings');
@@ -223,8 +224,8 @@ describe('AccountMenu', () => {
     onSignOut.mockImplementation(record('logout'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Manage' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Add Account' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Logout' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add account' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }));
     // Each press closes the menu first, then acts, so what opens next finds the menu gone.
     expect(calls).toEqual([
       'close',
@@ -249,7 +250,7 @@ describe('AccountMenu', () => {
     expect(document.activeElement).toBe(anchor);
     const arrow = (key: 'ArrowDown' | 'ArrowUp', keyCode: number) =>
       fireEvent.keyDown(document.activeElement ?? document.body, { key, keyCode, which: keyCode });
-    // Settings -> Manage -> Bob -> Carol -> Add Account -> Logout -> wraps to Settings
+    // Settings -> Manage -> Bob -> Carol -> Add account -> Log out -> wraps to Settings
     for (const item of items) {
       arrow('ArrowDown', 40);
       expect(document.activeElement).toBe(item);
@@ -328,14 +329,15 @@ describe('AccountMenu', () => {
 
     // The footer stays pinned below the scrolling body, always in view.
     scrollIntoView.mockClear();
-    screen.getByRole('menuitem', { name: 'Logout' }).focus();
+    screen.getByRole('menuitem', { name: 'Log out' }).focus();
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });
 
 it('offers the optional Profiles entry even with only one signed-in account', () => {
   const { onOpenProfiles, onClose } = open([], { withProfiles: true });
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Profiles…' }));
+  expect(entryNames()).toEqual(['Settings', 'Profiles', 'Add account', 'Log out']);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Profiles' }));
   expect(onClose).toHaveBeenCalledOnce();
   expect(onOpenProfiles).toHaveBeenCalledOnce();
 });

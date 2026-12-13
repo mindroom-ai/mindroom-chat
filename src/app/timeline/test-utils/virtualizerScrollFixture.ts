@@ -58,3 +58,68 @@ export const stubUserAgent = (userAgent: string, platform: string, maxTouchPoint
   });
   _resetIOSDetectionForTests();
 };
+
+export const domRect = (top: number, height: number, width = 390): DOMRect => ({
+  top,
+  bottom: top + height,
+  left: 0,
+  right: width,
+  width,
+  height,
+  x: 0,
+  y: top,
+  toJSON: () => ({}),
+});
+
+type ObservedResize = {
+  callback: ResizeObserverCallback;
+  targets: Set<Element>;
+};
+
+export const installControllableResizeObserver = () => {
+  const instances: ObservedResize[] = [];
+  class StubResizeObserver {
+    private readonly record: ObservedResize;
+    constructor(callback: ResizeObserverCallback) {
+      this.record = { callback, targets: new Set() };
+      instances.push(this.record);
+    }
+    observe(target: Element) {
+      this.record.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.record.targets.delete(target);
+    }
+    disconnect() {
+      this.record.targets.clear();
+    }
+  }
+  vi.stubGlobal('ResizeObserver', StubResizeObserver);
+  const fireRowBatch = (entries: { target: Element; height: number }[]) => {
+    const observer = instances.find((inst) => entries.every((e) => inst.targets.has(e.target)));
+    if (!observer) throw new Error('No ResizeObserver observing batch targets');
+    const roEntries = entries.map(({ target, height }) => {
+      Object.defineProperty(target, 'offsetHeight', { value: height, configurable: true });
+      target.getBoundingClientRect = () => domRect(0, height);
+      return {
+        target,
+        borderBoxSize: [{ blockSize: height, inlineSize: 390 }],
+        contentRect: { height, width: 390 },
+      } as unknown as ResizeObserverEntry;
+    });
+    observer.callback(roEntries, observer as unknown as ResizeObserver);
+  };
+  const fireElementResize = (target: Element, width: number, height: number) => {
+    const matching = instances.filter((inst) => inst.targets.has(target));
+    if (matching.length === 0) throw new Error('No ResizeObserver observing target');
+    const entry = {
+      target,
+      borderBoxSize: [{ blockSize: height, inlineSize: width }],
+      contentRect: { height, width },
+    } as unknown as ResizeObserverEntry;
+    matching.forEach((observer) =>
+      observer.callback([entry], observer as unknown as ResizeObserver)
+    );
+  };
+  return { instances, fireRowBatch, fireElementResize };
+};

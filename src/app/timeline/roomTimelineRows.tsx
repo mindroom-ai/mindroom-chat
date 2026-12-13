@@ -411,7 +411,7 @@ function DividerLabel({
 }) {
   const lineColor = unread ? color.Success.ContainerLine : color.SurfaceVariant.ContainerLine;
   const rule = <span style={{ height: 1, background: lineColor }} />;
-  const labelColor = unread ? color.Success.Main : color.SurfaceVariant.OnContainer;
+  const labelColor = unread ? color.Success.OnContainer : color.SurfaceVariant.OnContainer;
   return (
     <div ref={separatorRef} role="separator" style={{ ...dividerStyle, color: labelColor }}>
       {rule}

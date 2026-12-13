@@ -223,7 +223,9 @@ test.describe('Invite directory sheet surfaces', () => {
     });
 
     await test.step('lobby header menu', async () => {
-      await page.getByRole('link', { name: 'Space overview', exact: true }).click();
+      await page
+        .getByRole('link', { name: `Overview of ${fixture.spaceName}`, exact: true })
+        .click();
       const lobbyMembers = page.getByRole('button', { name: /Members/ });
       await expect(lobbyMembers).toBeVisible();
       const lobbyHeader = lobbyMembers.locator('xpath=ancestor::header[1]');

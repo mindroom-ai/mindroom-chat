@@ -27,6 +27,7 @@ type VirtualizerInternals = {
   _wheelTimer?: number | null;
   observer?: { observe: (el: Element) => void; unobserve: (el: Element) => void };
   _noteClampMax?: () => void;
+  _clampedAdjustment?: { target: number; maxAtWrite: number } | null;
   _flushHoldIfReady?: (sync: boolean) => void;
   _retryClampedAdjustment?: () => void;
   shouldMeasureDuringScroll?: (index: number) => boolean;
@@ -130,6 +131,23 @@ export const readVirtualizerMeasurements = (
   virtualizer: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache'>
 ): VirtualItem[] =>
   readInternals(virtualizer)?.getMeasurements?.() ?? virtualizer.measurementsCache;
+
+export const readVirtualizerClampedDeficit = (virtualizer: unknown): number => {
+  const clamp = readInternals(virtualizer)?._clampedAdjustment;
+  if (
+    !clamp ||
+    readVirtualizerHoldOffset(virtualizer) !== 0 ||
+    hasPendingVirtualizerAnchor(virtualizer) ||
+    !canWriteScroll(virtualizer)
+  ) {
+    return 0;
+  }
+  return Math.max(0, Math.ceil(clamp.target - clamp.maxAtWrite));
+};
+
+export const retryVirtualizerClampedAdjustment = (virtualizer: unknown): void => {
+  readInternals(virtualizer)?._retryClampedAdjustment?.();
+};
 
 export const shouldMeasureVirtualizerIndex = (virtualizer: unknown, index: number): boolean =>
   readInternals(virtualizer)?.shouldMeasureDuringScroll?.(index) !== false;

@@ -1,5 +1,5 @@
 import { Fragment, ReactNode, useRef } from 'react';
-import { Box, Button, Text, color } from 'folds';
+import { Box, Button, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { Page } from '../ui/page/Page';
@@ -57,22 +57,19 @@ function FooterLink({ children, ...target }: FooterLinkProps) {
   );
 }
 
-/** Credit links in the theme's primary colour, without underlines. */
-const CREDIT_LINK_STYLE = { color: color.Primary.Main, textDecoration: 'none' } as const;
-
 /** "Powered by A • B": the credited projects, each linked. */
 function PoweredByLine({ links }: { links: readonly PoweredByLink[] }) {
   if (links.length === 0) return null;
   const linked = links.map((link, index) => (
     <Fragment key={link.url}>
       {index > 0 && ' • '}
-      <a href={link.url} target="_blank" rel="noreferrer noopener" style={CREDIT_LINK_STYLE}>
+      <a href={link.url} target="_blank" rel="noreferrer noopener">
         {link.label}
       </a>
     </Fragment>
   ));
   return (
-    <Text size="T200" priority="300" align="Center" style={{ width: '100%' }}>
+    <Text size="T200" align="Center" style={{ width: '100%' }}>
       <Trans i18nKey="sharedUi.welcomePage.poweredBy" components={{ links: <>{linked}</> }} />
     </Text>
   );

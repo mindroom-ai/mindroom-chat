@@ -193,7 +193,8 @@ const openMainWindowSurface = (type: 'open-desktop-access-settings' | 'open-prof
   const send = () => {
     if (!win.isDestroyed()) win.webContents.send('desktop:shell-event', { type });
   };
-  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  // Same-document navigation can report loading without emitting did-finish-load.
+  if (win.webContents.isLoadingMainFrame()) win.webContents.once('did-finish-load', send);
   else send();
 };
 

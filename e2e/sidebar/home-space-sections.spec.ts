@@ -32,6 +32,14 @@ test.beforeEach(async () => {
 
 const homeNav = (page: Page) => page.getByRole('navigation', { name: 'Home', exact: true });
 
+const expectNoHomeSort = async (page: Page) => {
+  await homeNav(page).getByRole('button', { name: 'Home Options', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Home Options', exact: true });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+};
+
 /** Rendered room rows inside a page navigation, top to bottom. */
 const navRowOrder = (page: Page, navName: string) =>
   page
@@ -263,7 +271,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // 6. Move Personal Notes into Garden Club: zero unspaced rooms keeps an empty drop target and hides Home Sort, never shows No Rooms.
+  // 6. With no unspaced rooms, Home keeps an empty drop target and offers no Home sort.
   await page.goto('/home');
   await expect(homeNav(page)).toBeVisible({ timeout: 30_000 });
   await addRoomToSpace(HOMESERVER, account.accessToken, gardenClub, personalNotes);
@@ -273,7 +281,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect(
     homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
   ).toHaveCount(0);
-  await expect(homeNav(page).getByRole('button', { name: 'Sort rooms' })).toHaveCount(0);
+  await expectNoHomeSort(page);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
   await gardenCategory.click();
   await expect
@@ -313,7 +321,7 @@ test('opens a single-space all-spaced Home expanded by default with an empty Roo
   await expect(
     homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
   ).toHaveCount(0);
-  await expect(homeNav(page).getByRole('button', { name: 'Sort rooms' })).toHaveCount(0);
+  await expectNoHomeSort(page);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
 
   const studioCategory = homeNav(page).locator(`button[data-category-id="home|space|${studio}"]`);

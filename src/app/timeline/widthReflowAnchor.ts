@@ -13,15 +13,24 @@ export const widthChangedFrom = (previous: number, next: number) =>
 export const bottomOffset = ({ scrollHeight, clientHeight }: Omit<ScrollGeometry, 'scrollTop'>) =>
   Math.max(0, scrollHeight - clientHeight);
 
+export const unshiftedListHeight = (
+  options: { paddingStart: number; paddingEnd: number; scrollMargin: number },
+  measurements: readonly Pick<RowMeasurement, 'end'>[]
+) => {
+  const last = measurements.at(-1);
+  return Math.max(
+    0,
+    (last ? last.end - options.scrollMargin : options.paddingStart) + options.paddingEnd
+  );
+};
+
 export const measureUnshiftedListLayout = (
   v: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache' | 'options'>,
   scroll: HTMLElement,
   inner: HTMLElement
 ) => {
   // Mirror virtual-core's single-lane layout size without its rendered hold or sizer clamp.
-  const { paddingStart, paddingEnd, scrollMargin } = v.options;
-  const last = v.measurementsCache.at(-1);
-  const listHeight = Math.max(0, (last ? last.end - scrollMargin : paddingStart) + paddingEnd);
+  const listHeight = unshiftedListHeight(v.options, v.measurementsCache);
   const { clientHeight } = scroll;
   const content = inner.parentElement;
   if (!content) return { listTop: 0, maxScroll: Math.max(0, listHeight - clientHeight) };

@@ -63,7 +63,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { MessageLayout, settingsAtom, type MessageSpacing } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
-import { canEditEvent, getMemberAvatarMxc, getMemberDisplayName } from '../matrix/room';
+import { getMemberAvatarMxc, getMemberDisplayName } from '../matrix/room';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
@@ -71,6 +71,7 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
+import { canEditMessageEvent } from './edit/canEditMessageEvent';
 import { MessageEditor } from './edit/MessageEditor';
 import type { MessageEditDraft } from './edit/useMessageEditDraft';
 import { MessageBugReportItem, useCanReportMessageBug } from '../bug-reports/MessageBugReportItem';
@@ -1160,8 +1161,7 @@ export function Message({
     !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
       ? (midTurnStatusEventIds ?? groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
-  // The sender edits their own confirmed text messages, long texts included.
-  const canEdit = !!onEditId && confirmed && canEditEvent(client, textEvent);
+  const canEdit = !!onEditId && confirmed && canEditMessageEvent(client, textEvent);
   const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
   const dismissMenu = () => setMenuAnchor(undefined);
   const restoreMenuOpener = () => {

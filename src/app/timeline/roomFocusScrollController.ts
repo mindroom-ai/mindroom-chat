@@ -6,6 +6,7 @@ import {
   useState,
   type Dispatch,
   type MutableRefObject,
+  type RefObject,
   type SetStateAction,
 } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -19,6 +20,7 @@ import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
 import { isAtHeldListEnd, useThreadOpeningPin } from './timelineLiveEnd';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
+import type { TimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
@@ -60,6 +62,12 @@ export type RoomFocusScrollControllerOptions = {
   listHeightHeld?: boolean;
   /** Unrendered row shrink still included in the held list height (`listShrinkNotRendered`). */
   pendingListShrinkPx?: () => number;
+  /** Registers an active opening bottom pin for direct ResizeObserver placement. */
+  registerLiveEndPin?: TimelineScrollLedgerController['registerLiveEndPin'];
+  /** Scroll content container used to subtract short-list slack when sizing the held spacer. */
+  contentRef?: RefObject<HTMLElement | null>;
+  /** Whether the list is start-aligned inside `contentRef`. */
+  startAligned?: boolean;
   cancelThreadBottomSettle?: () => void;
   alive: () => boolean;
   atBottomAnchorRef: MutableRefObject<HTMLElement | null>;

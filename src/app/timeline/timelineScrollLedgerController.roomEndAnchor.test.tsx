@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
-import { useTimelineLiveEnd } from './timelineLiveEnd';
-import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
-import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
+import { useHeldRowsLayout, useThreadOpeningPin, useTimelineLiveEnd } from './timelineLiveEnd';
+import {
+  type WidthReflowControl,
+  useTimelineScrollLedgerController,
+} from './timelineScrollLedgerController';
+import { domRect, installControllableResizeObserver } from './test-utils/virtualizerScrollFixture';
+import {
+  canWriteScroll,
+  markItemSizeCacheInvalidated,
+  readVirtualizerHoldOffset,
+} from './virtualizerPort';
 
 const ROW_HEIGHT = 100;
 const INTRO_ESTIMATE_PX = 160.5;
@@ -28,57 +36,6 @@ const stubUserAgent = (userAgent: string, platform = 'MacIntel', maxTouchPoints 
     configurable: true,
   });
   _resetIOSDetectionForTests();
-};
-
-type ObservedResize = {
-  callback: ResizeObserverCallback;
-  targets: Set<Element>;
-};
-
-const installControllableResizeObserver = () => {
-  const instances: ObservedResize[] = [];
-  class StubResizeObserver {
-    private readonly record: ObservedResize;
-    constructor(callback: ResizeObserverCallback) {
-      this.record = { callback, targets: new Set() };
-      instances.push(this.record);
-    }
-    observe(target: Element) {
-      this.record.targets.add(target);
-    }
-    unobserve(target: Element) {
-      this.record.targets.delete(target);
-    }
-    disconnect() {
-      this.record.targets.clear();
-    }
-  }
-  vi.stubGlobal('ResizeObserver', StubResizeObserver);
-  const fireRowBatch = (entries: { target: Element; height: number }[]) => {
-    const observer = instances.find((inst) => entries.every((e) => inst.targets.has(e.target)));
-    if (!observer) throw new Error('No ResizeObserver observing batch targets');
-    const roEntries = entries.map(({ target, height }) => {
-      Object.defineProperty(target, 'offsetHeight', { value: height, configurable: true });
-      target.getBoundingClientRect = () => ({
-        top: 0,
-        bottom: height,
-        left: 0,
-        right: 390,
-        width: 390,
-        height,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      });
-      return {
-        target,
-        borderBoxSize: [{ blockSize: height, inlineSize: 390 }],
-        contentRect: { height, width: 390 },
-      } as unknown as ResizeObserverEntry;
-    });
-    observer.callback(roEntries, observer as unknown as ResizeObserver);
-  };
-  return { fireRowBatch };
 };
 
 describe('oldest-first room anchoring with real virtualizer', () => {
@@ -108,43 +65,69 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     initialScrollTop = 1200,
     withRowJumps = false,
     canLoadOlder = false,
+    withHeldEndSpacer = false,
+    clampScrollTop = false,
+    opensAtLatest = false,
+    withThreadOpeningPin = false,
   }: {
     initialKeys?: string[];
     initialScrollTop?: number;
     withRowJumps?: boolean;
     canLoadOlder?: boolean;
+    withHeldEndSpacer?: boolean;
+    clampScrollTop?: boolean;
+    opensAtLatest?: boolean;
+    withThreadOpeningPin?: boolean;
   } = {}) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
     reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
 
-    const { fireRowBatch } = installControllableResizeObserver();
+    const { fireRowBatch, fireElementResize } = installControllableResizeObserver();
+    let scrollWidth = 390;
     let totalHeight = initialKeys.length * ROW_HEIGHT;
+    let renderCount = 0;
+    let clampedScrollTop = initialScrollTop;
     const scrollWrites: number[] = [];
+    const widthReflowRef = { current: {} as WidthReflowControl };
+    let threadOpenSuppressed = false;
+    const mounted: {
+      virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
+      jumps?: ReturnType<typeof useTimelineRowJumps>;
+      spacerRef?: ReturnType<typeof useTimelineScrollLedgerController>['heldEndSpacerRef'];
+      innerRef?: ReturnType<typeof useTimelineScrollLedgerController>['virtualInnerRef'];
+      queuePendingState?: () => void;
+      committedPending?: number;
+    } = {};
 
     const scrollElement = document.createElement('div');
-    scrollElement.scrollTop = initialScrollTop;
+    if (clampScrollTop) {
+      Object.defineProperty(scrollElement, 'scrollTop', {
+        get: () => clampedScrollTop,
+        set: (value: number) => {
+          const max = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+          clampedScrollTop = Math.min(Math.max(0, value), max);
+        },
+        configurable: true,
+      });
+    } else {
+      scrollElement.scrollTop = initialScrollTop;
+    }
     Object.defineProperties(scrollElement, {
-      clientWidth: { value: 390, configurable: true },
+      clientWidth: { get: () => Math.round(scrollWidth), configurable: true },
       clientHeight: { value: VIEWPORT_HEIGHT, configurable: true },
-      offsetWidth: { value: 390, configurable: true },
+      offsetWidth: { get: () => Math.round(scrollWidth), configurable: true },
       offsetHeight: { value: VIEWPORT_HEIGHT, configurable: true },
       scrollHeight: {
-        get: () => totalHeight,
+        get: () =>
+          totalHeight +
+          (withHeldEndSpacer
+            ? Number.parseFloat(mounted.spacerRef?.current?.style.height ?? '') || 0
+            : 0),
         configurable: true,
       },
     });
-    scrollElement.getBoundingClientRect = () => ({
-      top: 0,
-      bottom: VIEWPORT_HEIGHT,
-      left: 0,
-      right: 390,
-      width: 390,
-      height: VIEWPORT_HEIGHT,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    scrollElement.getBoundingClientRect = () => domRect(0, VIEWPORT_HEIGHT, scrollWidth);
     scrollElement.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
       if (typeof options === 'object' && options.top !== undefined) {
         const max = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
@@ -161,14 +144,16 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       reactGlobal.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
     };
 
-    const mounted: {
-      virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
-      jumps?: ReturnType<typeof useTimelineRowJumps>;
-    } = {};
     const pins = { current: { count: 0, smooth: false } };
 
     function RoomHarness({ keys, tick }: { keys: string[]; tick: number }) {
       void tick;
+      renderCount += 1;
+      const [pending, setPending] = useState(0);
+      const [, setHeldTick] = useState(0);
+      const forceRender = useCallback(() => setHeldTick((n) => n + 1), []);
+      mounted.queuePendingState = () => setPending((n) => n + 1);
+      mounted.committedPending = pending;
       const getScrollElement = useCallback(() => scrollElement, []);
       const controller = useTimelineScrollLedgerController({
         estimateSize: (index = 0) =>
@@ -178,9 +163,22 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         itemCount: keys.length,
         canLoadOlder,
         roomId: '!room:example.org',
+        widthReflowRef,
       });
       mounted.virtualizer = controller.virtualizer;
-      totalHeight = controller.virtualizer.getTotalSize();
+      mounted.spacerRef = controller.heldEndSpacerRef;
+      mounted.innerRef = controller.virtualInnerRef;
+      const heldLayout = useHeldRowsLayout({
+        ledger: controller,
+        itemCount: keys.length,
+        contentRef: controller.virtualInnerRef,
+        latestAtTop: false,
+        startAligned: false,
+        forceRender,
+      });
+      totalHeight = withHeldEndSpacer
+        ? heldLayout.listHeight
+        : controller.virtualizer.getTotalSize();
 
       const activeRangeRef = useRef({ start: 0, end: keys.length });
       activeRangeRef.current = { start: 0, end: keys.length };
@@ -207,42 +205,85 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       });
       if (withRowJumps) mounted.jumps = jumps;
 
+      const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
+      useThreadOpeningPin({
+        scrollRef,
+        setAtBottom: () => undefined,
+        threadId: withThreadOpeningPin ? '$thread-1' : undefined,
+        threadEventsLength: keys.length,
+        threadInitialRenderMode: 'live',
+        threadLatestOpenPending: false,
+        threadOpenedAtLatest: true,
+        threadUserScrolled: false,
+        isThreadOpenBottomPinSuppressed: () => threadOpenSuppressed,
+        requestThreadOpenBottomPin: () => !threadOpenSuppressed,
+        readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
+        listHeightHeld: heldLayout.listHeightHeld,
+        pendingListShrinkPx: heldLayout.pendingListShrinkPx,
+        registerLiveEndPin: controller.registerLiveEndPin,
+      });
+
       useTimelineLiveEnd({
-        surface: 'room',
+        surface: withThreadOpeningPin ? undefined : 'room',
         itemCount: keys.length,
         virtualizer: controller.virtualizer,
-        opensAtLatest: false,
+        listHeightHeld: heldLayout.listHeightHeld,
+        opensAtLatest,
         roomId: '!room:example.org',
         scrollElement,
         scrollToBottomRef: pins,
+        registerLiveEndPin: controller.registerLiveEndPin,
+        pendingListShrinkPx: heldLayout.pendingListShrinkPx,
         committedView: '!room:example.org|classic',
         focusItem: undefined,
         onReaderGesture: () => undefined,
       });
 
-      const items = controller.virtualizer.getVirtualItems();
+      const items = withHeldEndSpacer
+        ? heldLayout.virtualItems
+        : controller.virtualizer.getVirtualItems();
       return (
-        <div ref={controller.virtualInnerRef} style={{ position: 'relative', height: totalHeight }}>
-          {items.map((item) => (
+        <>
+          <div
+            ref={(node) => {
+              controller.virtualInnerRef.current = node;
+              if (node) {
+                node.getBoundingClientRect = () =>
+                  domRect(-scrollElement.scrollTop, totalHeight, scrollWidth);
+              }
+            }}
+            style={{ position: 'relative', height: totalHeight }}
+          >
+            {items.map((item) => (
+              <div
+                key={String(item.key)}
+                data-index={item.index}
+                data-key={String(item.key)}
+                ref={(node) => {
+                  if (node && !Object.prototype.hasOwnProperty.call(node, 'offsetHeight')) {
+                    const rowHeight = item.key === ROOM_INTRO_KEY ? 160 : ROW_HEIGHT;
+                    Object.defineProperty(node, 'offsetHeight', {
+                      value: rowHeight,
+                      configurable: true,
+                    });
+                    node.getBoundingClientRect = () => domRect(0, rowHeight, scrollWidth);
+                  }
+                  controller.measureElement(node);
+                }}
+                style={{ position: 'absolute', top: item.start }}
+              >
+                {String(item.key)}
+              </div>
+            ))}
+          </div>
+          {withHeldEndSpacer && (
             <div
-              key={String(item.key)}
-              data-index={item.index}
-              data-key={String(item.key)}
-              ref={(node) => {
-                if (node && !Object.prototype.hasOwnProperty.call(node, 'offsetHeight')) {
-                  Object.defineProperty(node, 'offsetHeight', {
-                    value: item.key === ROOM_INTRO_KEY ? 160 : ROW_HEIGHT,
-                    configurable: true,
-                  });
-                }
-                controller.measureElement(node);
-              }}
-              style={{ position: 'absolute', top: item.start }}
-            >
-              {String(item.key)}
-            </div>
-          ))}
-        </div>
+              ref={controller.heldEndSpacerRef}
+              data-held-end-spacer={heldLayout.heldEndSpacer > 0 ? '' : undefined}
+              style={{ height: heldLayout.heldEndSpacer }}
+            />
+          )}
+        </>
       );
     }
 
@@ -266,10 +307,23 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       scrollElement,
       scrollWrites,
       pins,
+      widthReflowRef,
       fireRowBatch,
+      fireScrollResize: (width: number) => {
+        scrollWidth = width;
+        fireElementResize(scrollElement, width, VIEWPORT_HEIGHT);
+      },
       render,
       getVirtualizer: () => mounted.virtualizer!,
       getJumps: () => mounted.jumps!,
+      getRenderCount: () => renderCount,
+      getInnerHeight: () => mounted.innerRef?.current?.style.height ?? '',
+      getSpacer: () => mounted.spacerRef?.current ?? null,
+      suppressThreadOpeningPin: () => {
+        threadOpenSuppressed = true;
+      },
+      queuePendingState: () => mounted.queuePendingState?.(),
+      getCommittedPending: () => mounted.committedPending ?? 0,
       getTileTop: (key: string) => {
         const el = scrollElement.querySelector<HTMLElement>(`[data-key="${key}"]`);
         return el ? Number.parseFloat(el.style.top) : undefined;
@@ -523,8 +577,380 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(scrollElement.scrollTop).toBe(3400);
 
     await Promise.resolve();
+    expect(scrollElement.scrollTop).toBe(3400);
+    expect(getTileTop('$ev-38')! - scrollElement.scrollTop).toBe(400);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(scrollElement.scrollHeight).toBe(4000);
     expect(scrollElement.scrollTop).toBe(3400);
     expect(getTileTop('$ev-38')! - scrollElement.scrollTop).toBe(400);
+  });
+
+  it('places non-rewrap RO row moves without flushing pending React state and reconciles equal-prop tiles on release', async () => {
+    const {
+      scrollElement,
+      fireRowBatch,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      queuePendingState,
+      getCommittedPending,
+    } = await mountRoom({ initialScrollTop: 1200 });
+    const v = getVirtualizer();
+    const row8 = scrollElement.querySelector('[data-index="8"]')!;
+    v.itemSizeCache.set('$ev-8', ROW_HEIGHT);
+    v.itemSizeCache.set('$ev-9', ROW_HEIGHT);
+    const topBefore = getTileTop('$ev-12')!;
+    const visualBefore = topBefore - scrollElement.scrollTop;
+    const rendersBefore = getRenderCount();
+
+    // Queue an unrelated async React update right before a non-rewrap RO batch.
+    queuePendingState();
+    fireRowBatch([{ target: row8, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    // No flushSync ran inside RO or its microtask: pending state stays uncommitted while the
+    // sibling tile is already placed directly in the DOM before paint.
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getCommittedPending()).toBe(0);
+    expect(getTileTop('$ev-12')).toBe(topBefore + 60);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
+
+    // Offset row 9 by -60 before the release commit so React computes the exact pre-RO `top`
+    // prop for $ev-12 (prop equality -> React skips DOM write; reconciliation must still reset it).
+    v.itemSizeCache.set('$ev-9', ROW_HEIGHT - 60);
+    markItemSizeCacheInvalidated(v);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getCommittedPending()).toBe(1);
+    expect(getTileTop('$ev-12')).toBe(topBefore);
+  });
+
+  it('grows heldEndSpacer imperatively on clamped RO growth, retries scrollTop before paint, and resets spacer on release', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { scrollElement, fireRowBatch, getVirtualizer, getTileTop, getRenderCount, getSpacer } =
+      await mountRoom({ initialScrollTop: 3400, withHeldEndSpacer: true });
+    const v = getVirtualizer();
+    const row24 = scrollElement.querySelector('[data-index="24"]')!;
+    v.itemSizeCache.set('$ev-24', ROW_HEIGHT);
+    const visualBefore = getTileTop('$ev-34')! - scrollElement.scrollTop;
+    const rendersBefore = getRenderCount();
+
+    fireRowBatch([{ target: row24, height: ROW_HEIGHT + 80 }]);
+    await Promise.resolve();
+
+    // Still zero React commits inside RO/microtask, yet spacer grew, scrollTop retried to target,
+    // and the visible row kept its exact on-screen position before paint.
+    const spacer = getSpacer()!;
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(spacer.style.height).toBe('80px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(true);
+    expect(scrollElement.scrollTop).toBe(3480);
+    expect(getTileTop('$ev-34')! - scrollElement.scrollTop).toBe(visualBefore);
+
+    // Fire the release timer before React's async commit so React commits once with
+    // heldEndSpacer=0 (0 -> 0 prop equality); reconciliation must still reset spacer to 0px.
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getRenderCount()).toBe(rendersBefore + 1);
+    expect(scrollElement.scrollHeight).toBe(4080);
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(3480);
+    expect(getTileTop('$ev-34')! - scrollElement.scrollTop).toBe(visualBefore);
+  });
+
+  it('applies active width-session anchor correction before the release task when a row above grows in a same-width RO pass', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const {
+      scrollElement,
+      widthReflowRef,
+      fireRowBatch,
+      fireScrollResize,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      getInnerHeight,
+    } = await mountRoom({ initialScrollTop: 1200, withHeldEndSpacer: true });
+    const v = getVirtualizer();
+    const row8 = scrollElement.querySelector('[data-index="8"]')!;
+    v.itemSizeCache.set('$ev-8', ROW_HEIGHT);
+    const visualBefore = getTileTop('$ev-12')! - scrollElement.scrollTop;
+
+    // Narrow the viewport so a row-anchored width-reflow session owns the offset.
+    fireScrollResize(340);
+    await Promise.resolve();
+    expect(widthReflowRef.current.isActive?.()).toBe(true);
+    const rendersBefore = getRenderCount();
+    expect(getInnerHeight()).toBe('4000px');
+
+    // In a later observer pass at the same width, a row above the anchor grows by +60px.
+    fireRowBatch([{ target: row8, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    // Before the release task: no React flush, sizer remains held, yet both the tile and
+    // scrollTop moved together so the reader's anchor row never shifts for a frame.
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(widthReflowRef.current.isActive?.()).toBe(true);
+    expect(getTileTop('$ev-12')).toBe(1260);
+    expect(scrollElement.scrollTop).toBe(1260);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
+
+    // Programmatic scrollTop write must not cause the async scroll event to reset the session.
+    scrollElement.dispatchEvent(new Event('scroll'));
+    expect(widthReflowRef.current.isActive?.()).toBe(true);
+
+    // Release task commits React and grows the sizer while preserving the exact anchor position.
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(getInnerHeight()).toBe('4060px'));
+    expect(getRenderCount()).toBe(rendersBefore + 1);
+    expect(scrollElement.scrollTop).toBe(1260);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
+  });
+
+  it('grows heldEndSpacer and retries scrollTop when a same-width RO width-session correction clamps near the bottom', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const {
+      scrollElement,
+      widthReflowRef,
+      fireRowBatch,
+      fireScrollResize,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      getInnerHeight,
+      getSpacer,
+    } = await mountRoom({ initialScrollTop: 3300, withHeldEndSpacer: true, clampScrollTop: true });
+    const v = getVirtualizer();
+    const row24 = scrollElement.querySelector('[data-index="24"]')!;
+    v.itemSizeCache.set('$ev-24', ROW_HEIGHT);
+    const visualBefore = getTileTop('$ev-33')! - scrollElement.scrollTop;
+
+    // 100px above bottom (> 96px live-end threshold) captures a row-anchored width-reflow session.
+    fireScrollResize(340);
+    await Promise.resolve();
+    expect(widthReflowRef.current.isActive?.()).toBe(true);
+    const rendersBefore = getRenderCount();
+
+    // Growing row 24 by +160px needs scrollTop=3460, which clamps at held max=3400 (60px deficit).
+    fireRowBatch([{ target: row24, height: ROW_HEIGHT + 160 }]);
+    await Promise.resolve();
+
+    const spacer = getSpacer()!;
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('60px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(true);
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-33')! - scrollElement.scrollTop).toBe(visualBefore);
+
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getInnerHeight()).toBe('4160px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-33')! - scrollElement.scrollTop).toBe(visualBefore);
+  });
+
+  it('banks the width-session hold offset before the release task when scroll writes are held during inertia', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const {
+      scrollElement,
+      widthReflowRef,
+      fireRowBatch,
+      fireScrollResize,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      getInnerHeight,
+    } = await mountRoom({ initialScrollTop: 1200, withHeldEndSpacer: true });
+    const v = getVirtualizer();
+    const row8 = scrollElement.querySelector('[data-index="8"]')!;
+    v.itemSizeCache.set('$ev-8', ROW_HEIGHT);
+    const visualBefore = getTileTop('$ev-12')! - scrollElement.scrollTop;
+
+    fireScrollResize(340);
+    await Promise.resolve();
+    expect(widthReflowRef.current.isActive?.()).toBe(true);
+
+    // Simulate inertia holding DOM scrollTop writes without resetting the width session.
+    Object.defineProperty(v, '_canWriteScroll', { value: () => false, configurable: true });
+    expect(canWriteScroll(v)).toBe(false);
+    const rendersBefore = getRenderCount();
+
+    fireRowBatch([{ target: row8, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    // No React flush, scrollTop untouched during touch/inertia, holdOffset banked, and tiles
+    // shifted by -holdOffset so the anchor row stays visually stationary before paint.
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(scrollElement.scrollTop).toBe(1200);
+    expect(readVirtualizerHoldOffset(v)).toBe(60);
+    expect(getTileTop('$ev-12')).toBe(1200);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
+
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(getRenderCount()).toBe(rendersBefore + 1));
+    expect(v.measurementsCache.at(-1)?.end).toBe(4060);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(scrollElement.scrollTop).toBe(1200);
+    expect(readVirtualizerHoldOffset(v)).toBe(60);
+    expect(getTileTop('$ev-12')).toBe(1200);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
+  });
+
+  it('keeps the pinned newest row stationary before the release task when a visible non-final row grows in RO', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const {
+      scrollElement,
+      fireRowBatch,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      getInnerHeight,
+      getSpacer,
+    } = await mountRoom({
+      initialScrollTop: 3400,
+      opensAtLatest: true,
+      withHeldEndSpacer: true,
+      clampScrollTop: true,
+    });
+    const v = getVirtualizer();
+    const row38 = scrollElement.querySelector('[data-index="38"]')!;
+    v.itemSizeCache.set('$ev-38', ROW_HEIGHT);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+    const rendersBefore = getRenderCount();
+
+    // Penultimate visible row grows +60px in a non-rewrap RO pass.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    // Before the release task: no RO flushSync, sizer still held, spacer exposes growth, and
+    // scrollTop follows the new bottom so newest row stays at viewport Y 500 (never 560).
+    const spacer = getSpacer()!;
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('60px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(true);
+    expect(getTileTop('$ev-39')).toBe(3960);
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // Release task grows the sizer, resets the spacer, and keeps newest row at viewport Y 500.
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getRenderCount()).toBe(rendersBefore + 1);
+    expect(getInnerHeight()).toBe('4060px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+  });
+
+  it('does not infer live-end pin ownership from proximity after reader takeover', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const takenOver = await mountRoom({
+      initialScrollTop: 3400,
+      opensAtLatest: true,
+      withHeldEndSpacer: true,
+      clampScrollTop: true,
+    });
+    const row38 = takenOver.scrollElement.querySelector('[data-index="38"]')!;
+    takenOver.getVirtualizer().itemSizeCache.set('$ev-38', ROW_HEIGHT);
+    takenOver.scrollElement.dispatchEvent(new Event('wheel'));
+    const rendersBefore = takenOver.getRenderCount();
+
+    takenOver.fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    expect(takenOver.getRenderCount()).toBe(rendersBefore);
+    expect(takenOver.getSpacer()!.style.height).toBe('0px');
+    expect(takenOver.scrollElement.scrollTop).toBe(3400);
+    expect(takenOver.getTileTop('$ev-39')).toBe(3960);
+  });
+
+  it('does not apply direct live-end pin follow while scroll writes are held during inertia', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const inertia = await mountRoom({
+      initialScrollTop: 3400,
+      opensAtLatest: true,
+      withHeldEndSpacer: true,
+      clampScrollTop: true,
+    });
+    const v = inertia.getVirtualizer();
+    const row38 = inertia.scrollElement.querySelector('[data-index="38"]')!;
+    v.itemSizeCache.set('$ev-38', ROW_HEIGHT);
+    Object.defineProperty(v, '_canWriteScroll', { value: () => false, configurable: true });
+    const rendersBefore = inertia.getRenderCount();
+
+    inertia.fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    expect(inertia.getRenderCount()).toBe(rendersBefore);
+    expect(inertia.getSpacer()!.style.height).toBe('0px');
+    expect(inertia.scrollElement.scrollTop).toBe(3400);
+    expect(inertia.getTileTop('$ev-39')).toBe(3960);
+  });
+
+  it('keeps an opening thread bottom pin stationary on direct RO growth and stops after suppression', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const {
+      scrollElement,
+      fireRowBatch,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      getInnerHeight,
+      getSpacer,
+      suppressThreadOpeningPin,
+    } = await mountRoom({
+      initialScrollTop: 3400,
+      withHeldEndSpacer: true,
+      clampScrollTop: true,
+      withThreadOpeningPin: true,
+    });
+    const v = getVirtualizer();
+    const row38 = scrollElement.querySelector('[data-index="38"]')!;
+    const row37 = scrollElement.querySelector('[data-index="37"]')!;
+    v.itemSizeCache.set('$ev-38', ROW_HEIGHT);
+    v.itemSizeCache.set('$ev-37', ROW_HEIGHT);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+    const rendersBefore = getRenderCount();
+
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+
+    const spacer = getSpacer()!;
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('60px');
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getInnerHeight()).toBe('4060px');
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // After reader gesture suppresses the opening pin, further RO growth does not pull to bottom.
+    suppressThreadOpeningPin();
+    fireRowBatch([{ target: row37, height: ROW_HEIGHT + 40 }]);
+    await Promise.resolve();
+    expect(spacer.style.height).toBe('0px');
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-39')).toBe(4000);
   });
 });

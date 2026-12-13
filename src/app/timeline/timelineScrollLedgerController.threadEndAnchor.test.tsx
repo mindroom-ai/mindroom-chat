@@ -204,6 +204,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         threadTimelineTick: 0,
         timelineAtLiveEnd: true,
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
+        registerLiveEndPin: controller.registerLiveEndPin,
       });
 
       useTimelineLiveEnd({
@@ -218,6 +219,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
         onReaderGesture: gesturePins.onRoomGesture,
+        registerLiveEndPin: controller.registerLiveEndPin,
       });
 
       return (
