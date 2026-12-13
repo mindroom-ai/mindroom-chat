@@ -223,9 +223,8 @@ export const positionThreadForPrepend = async (page: Page) => {
         tileIndexes[0] === 0 &&
         secondIndex !== undefined &&
         secondIndex > 1 &&
-        (allTiles
-          .find((tile) => Number(tile.dataset.index) === 0)
-          ?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY) <= scrollerTop;
+        (allTiles.find((tile) => Number(tile.dataset.index) === 0)?.getBoundingClientRect()
+          .bottom ?? Number.POSITIVE_INFINITY) <= scrollerTop;
       const rows = allTiles.filter(
         (row) =>
           row.querySelector('[data-message-id]') !== null &&
