@@ -1,23 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FocusTrap } from 'focus-trap-react';
-import classNames from 'classnames';
 import { EventType, type Room } from 'matrix-js-sdk';
-import {
-  Box,
-  Button,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Text,
-  color,
-  config,
-  toRem,
-} from 'folds';
+import { Box, Button, Spinner, Text, color, config, toRem } from 'folds';
 import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Chip, Dialog, Header } from '../../ui/glass/GlassPrimitives';
-import { viewerTrapOptions } from '../../messages/content/viewerFrame';
+import { ModalLayer } from '../../ui/ModalLayer';
+import { NativeSelect } from '../../ui/kit/NativeSelect';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -84,23 +72,26 @@ type PickerProps = {
   options: Array<[value: number, text: string]>;
   onPick: (value: number) => void;
   className?: string;
+  disabled: boolean;
 };
 
-function Picker({ label, value, options, onPick, className }: PickerProps) {
+function Picker({ label, value, options, onPick, className, disabled }: PickerProps) {
   const { i18n } = useTranslation();
   return (
-    <select
-      className={classNames(css.Picker, className)}
-      aria-label={label}
-      value={value}
-      onChange={(event) => onPick(Number(event.target.value))}
-    >
-      {options.map(([optionValue, text]) => (
-        <option key={optionValue} value={optionValue}>
-          {localDigits(text, i18n.language)}
-        </option>
-      ))}
-    </select>
+    <div className={className} style={className ? undefined : { flexGrow: 1, minInlineSize: 0 }}>
+      <NativeSelect
+        ariaLabel={label}
+        disabled={disabled}
+        value={value}
+        onChange={(event) => onPick(Number(event.target.value))}
+      >
+        {options.map(([optionValue, text]) => (
+          <option key={optionValue} value={optionValue}>
+            {localDigits(text, i18n.language)}
+          </option>
+        ))}
+      </NativeSelect>
+    </div>
   );
 }
 
@@ -135,6 +126,7 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
   const [preset, setPreset] = useState<Preset | undefined>('today');
   const [lookup, setLookup] = useState<Lookup>({ kind: 'idle' });
   const looking = lookup.kind === 'looking';
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const createdAt = room.currentState.getStateEvents(EventType.RoomCreate, '')?.getTs();
   const thisYear = new Date().getFullYear();
@@ -252,114 +244,122 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
   }[lookup.kind];
 
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <FocusTrap focusTrapOptions={viewerTrapOptions(requestClose)}>
-          <Dialog
-            role="dialog"
-            aria-labelledby={HEADING_ID}
-            style={{ width: '100%', maxWidth: dialogWidth }}
-          >
-            <Header
-              size="500"
-              style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}
-            >
-              <Text id={HEADING_ID} size="H4" style={{ flexGrow: 1 }}>
-                {t('featureUi.room.jumpToTime.jumpToTime')}
-              </Text>
-              <DialogCloseButton
-                label={t('featureUi.room.jumpToTime.close')}
-                onClick={() => requestClose()}
-              />
-            </Header>
-            <Box direction="Column" gap="400" style={{ padding: bodyPadding }}>
-              <Section title={t('featureUi.room.jumpToTime.preset')}>
-                {presets.map(([value, label]) => (
-                  <Chip
-                    key={value}
-                    radii="Pill"
-                    variant={preset === value ? 'Primary' : 'SurfaceVariant'}
-                    aria-pressed={preset === value}
-                    onClick={() => choosePreset(value)}
-                  >
-                    <Text size="T300">{label}</Text>
-                  </Chip>
-                ))}
-              </Section>
-              <Section title={t('featureUi.room.jumpToTime.date')}>
-                <Picker
-                  label={t('sharedUi.datePicker.day')}
-                  value={Math.min(moment.day, lastDayOf(moment.year, moment.month))}
-                  options={numbers(1, lastDayOf(moment.year, moment.month)).map((day) => [
-                    day,
-                    String(day),
-                  ])}
-                  onPick={(day) => change({ day })}
-                />
-                <Picker
-                  label={t('sharedUi.datePicker.month')}
-                  value={moment.month}
-                  options={monthNames}
-                  onPick={(month) => change({ month })}
-                />
-                <Picker
-                  label={t('sharedUi.datePicker.year')}
-                  value={moment.year}
-                  options={numbers(firstYear, thisYear).map((year) => [year, String(year)])}
-                  onPick={(year) => change({ year })}
-                />
-              </Section>
-              <Section title={t('featureUi.room.jumpToTime.time')}>
-                <Picker
-                  className={css.TimePicker}
-                  label={t('sharedUi.timePicker.hour')}
-                  value={hour24Clock ? moment.hour : moment.hour % 12}
-                  options={hourOptions}
-                  onPick={pickHour}
-                />
-                <Text as="span" size="T300" aria-hidden>
-                  :
-                </Text>
-                <Picker
-                  className={css.TimePicker}
-                  label={t('sharedUi.timePicker.minutes')}
-                  value={moment.minute}
-                  options={numbers(0, 59).map((minute) => [minute, twoDigits(minute)])}
-                  onPick={(minute) => change({ minute })}
-                />
-                {!hour24Clock && (
-                  <Picker
-                    className={css.TimePicker}
-                    label={t('sharedUi.timePicker.period')}
-                    value={pm ? 1 : 0}
-                    options={[
-                      [0, t('sharedUi.timePicker.am')],
-                      [1, t('sharedUi.timePicker.pm')],
-                    ]}
-                    onPick={(period) => change({ hour: (moment.hour % 12) + period * 12 })}
-                  />
-                )}
-              </Section>
-              {problem && (
-                <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
-                  {problem}
-                </Text>
-              )}
-              <Button
-                variant="Primary"
-                size="500"
+    <ModalLayer
+      onClose={requestClose}
+      busy={looking}
+      focus={{ initialFocus: false, fallbackFocus: () => dialogRef.current ?? document.body }}
+    >
+      <Dialog
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={HEADING_ID}
+        style={{ inlineSize: dialogWidth, maxBlockSize: 'calc(100dvb - 2rem)', overflowY: 'auto' }}
+      >
+        <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
+          <Text id={HEADING_ID} size="H4" style={{ flexGrow: 1 }}>
+            {t('featureUi.room.jumpToTime.jumpToTime')}
+          </Text>
+          <DialogCloseButton
+            label={t('featureUi.room.jumpToTime.close')}
+            onClick={requestClose}
+            disabled={looking}
+          />
+        </Header>
+        <Box direction="Column" gap="400" style={{ padding: bodyPadding }}>
+          <Section title={t('featureUi.room.jumpToTime.preset')}>
+            {presets.map(([value, label]) => (
+              <Chip
+                key={value}
+                radii="Pill"
+                variant={preset === value ? 'Primary' : 'SurfaceVariant'}
+                aria-pressed={preset === value}
                 disabled={looking}
-                onClick={() => {
-                  void openTimeline();
-                }}
-                before={looking ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
+                onClick={() => choosePreset(value)}
               >
-                <Text size="B500">{t('featureUi.room.jumpToTime.openTimeline')}</Text>
-              </Button>
-            </Box>
-          </Dialog>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+                <Text size="T300">{label}</Text>
+              </Chip>
+            ))}
+          </Section>
+          <Section title={t('featureUi.room.jumpToTime.date')}>
+            <Picker
+              disabled={looking}
+              label={t('sharedUi.datePicker.day')}
+              value={Math.min(moment.day, lastDayOf(moment.year, moment.month))}
+              options={numbers(1, lastDayOf(moment.year, moment.month)).map((day) => [
+                day,
+                String(day),
+              ])}
+              onPick={(day) => change({ day })}
+            />
+            <Picker
+              disabled={looking}
+              label={t('sharedUi.datePicker.month')}
+              value={moment.month}
+              options={monthNames}
+              onPick={(month) => change({ month })}
+            />
+            <Picker
+              disabled={looking}
+              label={t('sharedUi.datePicker.year')}
+              value={moment.year}
+              options={numbers(firstYear, thisYear).map((year) => [year, String(year)])}
+              onPick={(year) => change({ year })}
+            />
+          </Section>
+          <Section title={t('featureUi.room.jumpToTime.time')}>
+            <Picker
+              disabled={looking}
+              className={css.TimePicker}
+              label={t('sharedUi.timePicker.hour')}
+              value={hour24Clock ? moment.hour : moment.hour % 12}
+              options={hourOptions}
+              onPick={pickHour}
+            />
+            <Text as="span" size="T300" aria-hidden>
+              :
+            </Text>
+            <Picker
+              disabled={looking}
+              className={css.TimePicker}
+              label={t('sharedUi.timePicker.minutes')}
+              value={moment.minute}
+              options={numbers(0, 59).map((minute) => [minute, twoDigits(minute)])}
+              onPick={(minute) => change({ minute })}
+            />
+            {!hour24Clock && (
+              <Picker
+                disabled={looking}
+                className={css.TimePicker}
+                label={t('sharedUi.timePicker.period')}
+                value={pm ? 1 : 0}
+                options={[
+                  [0, t('sharedUi.timePicker.am')],
+                  [1, t('sharedUi.timePicker.pm')],
+                ]}
+                onPick={(period) => change({ hour: (moment.hour % 12) + period * 12 })}
+              />
+            )}
+          </Section>
+          {problem && (
+            <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
+              {problem}
+            </Text>
+          )}
+          <Button
+            variant="Primary"
+            size="500"
+            disabled={looking}
+            onClick={() => {
+              void openTimeline();
+            }}
+            before={looking ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
+          >
+            <Text size="B500">{t('featureUi.room.jumpToTime.openTimeline')}</Text>
+          </Button>
+        </Box>
+      </Dialog>
+    </ModalLayer>
   );
 }

@@ -103,9 +103,6 @@ import {
   Icon,
   IconButton as FoldsIconButton,
   Icons,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
   Text,
   color,
   config,
@@ -176,10 +173,12 @@ import {
   Menu,
   MenuEntry,
   MenuGroup,
+  ModalLayer,
   NavButton,
   NavItem,
   NavItemContent,
   PopOut,
+  TextField,
   pdfFrameUrl,
   replaceMatrixUserIdsWithDisplayNames,
   useMarkdownHtml,
@@ -492,8 +491,8 @@ function ServerGreeting({ roomId }: { roomId: string }) {
       {hello !== undefined && <p>Hello: {hello}</p>}
       <p>Socket: {socketOpen ? 'open' : 'closed'}</p>
       {lastClose !== undefined && <p>Last close: {lastClose}</p>}
-      <input
-        aria-label="Echo text"
+      <TextField
+        ariaLabel="Echo text"
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
@@ -1167,7 +1166,7 @@ function ExampleCover({ room }: { room: Room }) {
   return (
     <div data-example-plugin-cover style={{ padding: 16 }}>
       <h2>Example cover of {room.name}</h2>
-      <input aria-label="Example cover note" />
+      <TextField ariaLabel="Example cover note" />
       <button type="button" onClick={() => setCovered(room.roomId, false)}>
         Close example cover
       </button>
@@ -1177,23 +1176,21 @@ function ExampleCover({ room }: { room: Room }) {
 
 function RoomDialog({ room, close }: { room: Room; close: () => void }) {
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <Dialog role="dialog" aria-label="Example dialog">
-          <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
-            <Text size="H4" style={{ flexGrow: 1 }}>
-              Example dialog
-            </Text>
-            <IconButton aria-label="Close example dialog" size="300" radii="300" onClick={close}>
-              <Icon src={Icons.Cross} size="200" />
-            </IconButton>
-          </Header>
-          <Text size="T300" style={{ padding: config.space.S400 }}>
-            Example dialog of {room.name}
+    <ModalLayer onClose={close}>
+      <Dialog role="dialog" aria-label="Example dialog">
+        <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
+          <Text size="H4" style={{ flexGrow: 1 }}>
+            Example dialog
           </Text>
-        </Dialog>
-      </OverlayCenter>
-    </Overlay>
+          <IconButton aria-label="Close example dialog" size="300" radii="300" onClick={close}>
+            <Icon src={Icons.Cross} size="200" />
+          </IconButton>
+        </Header>
+        <Text size="T300" style={{ padding: config.space.S400 }}>
+          Example dialog of {room.name}
+        </Text>
+      </Dialog>
+    </ModalLayer>
   );
 }
 

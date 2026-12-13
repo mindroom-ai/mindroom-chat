@@ -37,6 +37,10 @@ import {
   type ThreadActionMenuItem,
   type ThreadSidebarPinAction,
 } from './ThreadActionsMenuContent';
+import { KitButton } from '../ui/kit/Button';
+import { SheetActions } from '../ui/kit/PropertyList';
+import { Select } from '../ui/kit/Select';
+import { TextAreaField } from '../ui/kit/TextAreaField';
 import { ActionDialog } from '../ui/ActionDialog';
 import { describeError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
@@ -89,17 +93,6 @@ export type ThreadActionsMenuProps = {
 };
 
 type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom';
-
-const fieldStyle: React.CSSProperties = {
-  width: '100%',
-  boxSizing: 'border-box',
-  font: 'inherit',
-  padding: '0.5rem',
-  borderRadius: '0.5rem',
-  border: '1px solid currentColor',
-  background: 'transparent',
-  color: 'inherit',
-};
 
 /**
  * Thread options, grouped as open (card menu), triage (resolve, snooze, pin, ignore), details (tags,
@@ -375,48 +368,38 @@ export function ThreadActionsMenu({
       <ActionDialog label={t('threadActions.editSummary')} onClose={closeDialog} busy={busy}>
         <form onSubmit={(evt) => void handleSaveSummary(evt)}>
           <Box direction="Column" gap="300">
-            <textarea
-              aria-label={t('threadActions.summary')}
-              style={{ ...fieldStyle, minHeight: '5rem', resize: 'vertical' }}
+            <TextAreaField
+              ariaLabel={t('threadActions.summary')}
               value={draft}
               disabled={busy}
               onChange={(evt) => setDraft(evt.target.value)}
+              hint={t('threadActions.summaryHint')}
+              count={{
+                text: t('threadActions.length', { count: length, max: SUMMARY_MAX_LENGTH }),
+                overLimit: length > SUMMARY_MAX_LENGTH,
+              }}
+              error={
+                requestError && (
+                  <>
+                    {describeError(t, requestError.error)}
+                    <ErrorDetail error={requestError.error} />
+                  </>
+                )
+              }
             />
-            <Box justifyContent="SpaceBetween" gap="300">
-              <Text size="T200" priority="300">
-                {t('threadActions.summaryHint')}
-              </Text>
-              <Text size="T200" priority="300" style={{ flexShrink: 0 }}>
-                {t('threadActions.length', { count: length, max: SUMMARY_MAX_LENGTH })}
-              </Text>
-            </Box>
-            {requestError && (
-              <Text role="alert" size="T200">
-                {describeError(t, requestError.error)}
-                <ErrorDetail error={requestError.error} />
-              </Text>
-            )}
-            <Box justifyContent="End" gap="200">
-              <Button
-                type="button"
-                size="300"
-                variant="Secondary"
-                disabled={busy}
-                onClick={closeDialog}
-              >
-                <Text size="B300">{t('threadActions.cancel')}</Text>
-              </Button>
-              <Button
+            <SheetActions>
+              <KitButton size="sm" disabled={busy} onClick={closeDialog}>
+                {t('threadActions.cancel')}
+              </KitButton>
+              <KitButton
                 type="submit"
-                size="300"
-                variant="Primary"
+                size="sm"
+                tone="primary"
                 disabled={busy || length === 0 || length > SUMMARY_MAX_LENGTH}
               >
-                <Text size="B300">
-                  {busy ? t('threadActions.saving') : t('threadActions.save')}
-                </Text>
-              </Button>
-            </Box>
+                {busy ? t('threadActions.saving') : t('threadActions.save')}
+              </KitButton>
+            </SheetActions>
           </Box>
         </form>
       </ActionDialog>
@@ -463,19 +446,16 @@ export function ThreadActionsMenu({
               {t('threadActions.regenerateHint')}
             </Text>
             {agents.length > 0 ? (
-              <select
-                aria-label={t('threadActions.agent')}
-                style={fieldStyle}
+              <Select
+                ariaLabel={t('threadActions.agent')}
                 value={selectedAgentId}
                 disabled={busy}
-                onChange={(evt) => setAgentId(evt.target.value)}
-              >
-                {agents.map((agent) => (
-                  <option key={agent.userId} value={agent.userId}>
-                    {agent.name || agent.userId}
-                  </option>
-                ))}
-              </select>
+                onChange={setAgentId}
+                options={agents.map((agent) => ({
+                  value: agent.userId,
+                  label: agent.name || agent.userId,
+                }))}
+              />
             ) : (
               <Text size="T300">{t('threadActions.noAgents')}</Text>
             )}
@@ -485,27 +465,14 @@ export function ThreadActionsMenu({
                 <ErrorDetail error={requestError.error} />
               </Text>
             )}
-            <Box justifyContent="End" gap="200">
-              <Button
-                type="button"
-                size="300"
-                variant="Secondary"
-                disabled={busy}
-                onClick={closeDialog}
-              >
-                <Text size="B300">{t('threadActions.cancel')}</Text>
-              </Button>
-              <Button
-                type="submit"
-                size="300"
-                variant="Primary"
-                disabled={busy || !selectedAgentId}
-              >
-                <Text size="B300">
-                  {busy ? t('threadActions.saving') : t('threadActions.sendRequest')}
-                </Text>
-              </Button>
-            </Box>
+            <SheetActions>
+              <KitButton size="sm" disabled={busy} onClick={closeDialog}>
+                {t('threadActions.cancel')}
+              </KitButton>
+              <KitButton type="submit" size="sm" tone="primary" disabled={busy || !selectedAgentId}>
+                {busy ? t('threadActions.saving') : t('threadActions.sendRequest')}
+              </KitButton>
+            </SheetActions>
           </Box>
         </form>
       </ActionDialog>
