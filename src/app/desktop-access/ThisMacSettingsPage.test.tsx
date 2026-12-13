@@ -1260,6 +1260,9 @@ describe('ThisMacSettingsPage', () => {
       );
       const connect = account.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
       const install = account.getByRole('button', { name: STORE_INSTALL });
+      const installHint =
+        'Install MindRoom Browser Control from the Chrome Web Store in Brave, Chrome, or another Chromium browser.';
+      expect(screen.getByText(installHint)).toBe(account.getByText(installHint));
       expect(screen.getAllByRole('button', { name: STORE_INSTALL })).toEqual([install]);
       expect(install.getAttribute('data-open-external')).toBe(CHROME_WEB_STORE_URL);
       expect(connect.disabled).toBe(false);
@@ -1289,6 +1292,7 @@ describe('ThisMacSettingsPage', () => {
       expect((await account.findByRole('alert')).textContent).toBe(
         'Open your browser and check that the extension is connected, then click Connect.'
       );
+      expect(screen.queryByText(installHint)).toBeNull();
       expect(
         account.queryByText(/mindroom desktop install-browser-extension|example\.org\/old-store/)
       ).toBeNull();

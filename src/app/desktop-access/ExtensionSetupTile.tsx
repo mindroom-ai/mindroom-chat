@@ -243,9 +243,11 @@ export function ExtensionSetupTile({
         extensionPeer={extensionPeer}
         title={title}
       />
-      <Text priority="300" size="T200">
-        {description}
-      </Text>
+      {(!installed || !hideStoreInstall) && (
+        <Text priority="300" size="T200">
+          {description}
+        </Text>
+      )}
       <Text priority="300" size="T200">
         {dt(
           'featureUi.desktopAccess.settings.extensionOnThisMacDescription',

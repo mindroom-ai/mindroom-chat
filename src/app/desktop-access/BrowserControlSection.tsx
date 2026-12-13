@@ -480,7 +480,7 @@ export function BrowserControlSection({
           showNoPeerError
             ? undefined
             : showExtensionInstall
-              ? extensionSetupHint
+              ? t('featureUi.desktopAccess.browserControl.extensionDescription')
               : connectionDescription
         }
         after={showExtensionInstall ? undefined : connectionActions}
