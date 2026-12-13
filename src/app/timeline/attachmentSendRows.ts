@@ -122,26 +122,28 @@ export const attachmentSendRows = ({
   for (const send of sends) {
     const id = send.anchor.getId()!;
     if (!rowIds.has(id) || send.members.some((event) => isHidden?.(event))) continue;
+    const isRelated = send.anchor === send.caption;
     const tail = send.members.slice(1);
     if (
+      !isRelated &&
       tail.some((event) => {
         const memberId = event.getId()!;
         return (
           keepIds?.has(memberId) ||
-          (send.anchor !== send.caption &&
-            (forksByPoint?.has(memberId) ||
-              hasAttachmentSendRowOwner(
-                room,
-                event,
-                timelineSet,
-                room.getThread(memberId)?.length ?? 0
-              )))
+          forksByPoint?.has(memberId) ||
+          hasAttachmentSendRowOwner(room, event, timelineSet, room.getThread(memberId)?.length ?? 0)
         );
       })
     )
       continue;
-    byAnchor.set(id, send);
-    tail.forEach((event) => hiddenEventIds.add(event.getId()!));
+    const attached =
+      isRelated && keepIds?.size ? tail.filter((event) => !keepIds.has(event.getId()!)) : tail;
+    if (!attached.length) continue;
+    byAnchor.set(
+      id,
+      attached.length === tail.length ? send : { ...send, members: [send.anchor, ...attached] }
+    );
+    attached.forEach((event) => hiddenEventIds.add(event.getId()!));
   }
   return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY_ATTACHMENT_SEND_ROWS;
 };

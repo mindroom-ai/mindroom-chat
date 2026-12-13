@@ -298,7 +298,16 @@ it('keeps loaded media in order across windows, including disconnected room hist
       loadedPeers: loadedRoomAttachmentSiblings(room, rows, [KEY], orderedRows),
     });
   expect(plan([last]).hiddenEventIds.size).toBe(0);
-  expect(plan([anchor], undefined, new Set(['$detached'])).hiddenEventIds.size).toBe(0);
+  const reveal = new Set(['$detached']);
+  expect(plan([anchor], undefined, reveal).byAnchor.get('$text')?.members).toEqual([
+    anchor,
+    first,
+    last,
+  ]);
+  const revealedRows = [...loaded, detached];
+  const revealed = plan(revealedRows, loaded, reveal);
+  expect([...revealed.hiddenEventIds]).toEqual(['$first', '$last']);
+  expect(expandAttachmentSendRows(revealedRows, revealed)).toEqual([anchor, first, last, detached]);
   for (const rows of [[anchor], loaded.slice(1), loaded]) {
     expect(expandAttachmentSendRows(rows, plan(rows, loaded))).toEqual([
       anchor,
