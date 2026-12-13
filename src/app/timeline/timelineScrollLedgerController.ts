@@ -22,6 +22,7 @@ import {
 } from '@tanstack/react-virtual';
 import { createThreadScrollProjector, threadScrollRange } from './threadScrollRange';
 import { useTimelineSelectionRange } from './timelineSelection';
+import { useViewScopedState } from './roomTimelineViewScope';
 import type { ItemRange } from './useVirtualPaginator';
 import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 import {
@@ -122,6 +123,9 @@ export type TimelineScrollLedgerController = {
   rowReportHoldActive: () => boolean;
   /** An external scroll advanced the window during this row report. */
   rowReportWindowMoved: () => boolean;
+  /** Keep the timeline's active editor mounted outside the normal virtual range. */
+  retainRow: (key: VirtualItemKey) => () => void;
+  /** Bounds to keep during room window pagination, including any retained editor row. */
   getPinnedSelectionRange: () => ItemRange | undefined;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
@@ -331,7 +335,11 @@ export const useTimelineScrollLedgerController = ({
     },
     [reflow, renderRowMoveBeforePaint]
   );
-  const { mergeRange, getPinnedSelectionRange, isSelectionDragging } = useTimelineSelectionRange({
+  const {
+    mergeRange,
+    getPinnedSelectionRange: readSelectionRange,
+    isSelectionDragging,
+  } = useTimelineSelectionRange({
     innerRef: virtualInnerRef,
     getScrollElement,
     viewKey,
@@ -340,6 +348,34 @@ export const useTimelineScrollLedgerController = ({
     minSelectableIndex,
     canLoadOlder,
   });
+  const [retainedRow, setRetainedRow] = useViewScopedState<{ key: VirtualItemKey } | undefined>(
+    viewKey,
+    () => undefined
+  );
+  const retainRow = useCallback(
+    (key: VirtualItemKey) => {
+      const row = { key };
+      setRetainedRow(row);
+      return () => setRetainedRow((current) => (current === row ? undefined : current));
+    },
+    [setRetainedRow]
+  );
+  const retainedIndex = useMemo(() => {
+    if (retainedRow) {
+      for (let index = 0; index < itemCount; index += 1) {
+        if (getItemKey(index) === retainedRow.key) return index;
+      }
+    }
+    return undefined;
+  }, [retainedRow, itemCount, getItemKey]);
+  const getPinnedSelectionRange = useCallback(() => {
+    const selection = readSelectionRange();
+    if (retainedIndex === undefined) return selection;
+    return {
+      start: Math.min(selection?.start ?? retainedIndex, retainedIndex),
+      end: Math.max(selection?.end ?? retainedIndex + 1, retainedIndex + 1),
+    };
+  }, [readSelectionRange, retainedIndex]);
   const holdExternalScrollFirstMeasurement = useCallback(
     () => !!threadId && !isSelectionDragging(),
     [threadId, isSelectionDragging]
@@ -361,9 +397,20 @@ export const useTimelineScrollLedgerController = ({
               projector.distance()
             )
           : defaultRangeExtractor(range);
-      return mergeRange(base, range);
+      const indexes = mergeRange(base, range);
+      return retainedIndex === undefined || indexes.includes(retainedIndex)
+        ? indexes
+        : [...indexes, retainedIndex].sort((a, b) => a - b);
     },
-    [mergeRange, pinThreadLeadingItem, projector, threadId, threadResizeTick, threadSizeVersion]
+    [
+      mergeRange,
+      pinThreadLeadingItem,
+      projector,
+      retainedIndex,
+      threadId,
+      threadResizeTick,
+      threadSizeVersion,
+    ]
   );
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
@@ -733,6 +780,7 @@ export const useTimelineScrollLedgerController = ({
     unrenderedInRowReport,
     rowReportHoldActive,
     rowReportWindowMoved,
+    retainRow,
     getPinnedSelectionRange,
     virtualInnerRef,
     virtualizer,

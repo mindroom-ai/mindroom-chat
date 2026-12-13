@@ -52,6 +52,7 @@ import {
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
+import { MediaEditScope, useMediaEditScope } from '../messages/edit/mediaEditScope';
 import {
   buildImageSlides,
   ImageSlidesContext,
@@ -526,11 +527,14 @@ export type TimelineViewportProps = {
 
 export function TimelineViewport(p: TimelineViewportProps) {
   const { t } = useTranslation();
+  const mx = useMatrixClient();
   useLayoutEffect(() => {
     notifyTimelineRowsChanged();
   }, []);
   useEffect(() => () => notifyTimelineRowsChanged(), []);
   const { env, scroll, list, feature, find, minimap, latestAtTop = false } = p;
+  const { threadId, timelineSet } = p.tiles;
+  const mediaEditScope = useMediaEditScope(mx, timelineSet.room, threadId, list.ledger.retainRow);
   const hasStickyTop = Boolean(p.stickyTop);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
@@ -640,7 +644,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   <InlineSecretRequestsContext.Provider
                     value={p.secretRequestPlan ?? NO_INLINE_SECRET_REQUESTS}
                   >
-                    <FindRevealContext value={reveal}>{tiles}</FindRevealContext>
+                    <FindRevealContext value={reveal}>
+                      <MediaEditScope value={mediaEditScope}>{tiles}</MediaEditScope>
+                    </FindRevealContext>
                   </InlineSecretRequestsContext.Provider>
                 </div>
               )}
