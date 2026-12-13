@@ -68,6 +68,8 @@ export const Body = style({
   flex: '1 1 auto',
   minBlockSize: 0,
   overflowY: 'auto',
+  // Reserve the kit's 4px button focus ring at the scroll edge (fields need 3px).
+  padding: '4px',
   gap: config.space.S100,
   gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
   '@container': {

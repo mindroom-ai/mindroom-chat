@@ -106,7 +106,7 @@ export const Day = style([
     fontVariantNumeric: 'tabular-nums',
     cursor: 'pointer',
     selectors: {
-      '&[data-outside-month]': {
+      '&[data-outside-month]:where(:not(:disabled))': {
         color: `color-mix(in srgb, ${color.Surface.OnContainer} 65%, transparent)`,
       },
       '&[aria-current="date"]': {
