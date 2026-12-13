@@ -8,6 +8,7 @@ import { DialogCloseButton } from './DialogChrome';
 import { PageScroll } from './page/PageScroll';
 import { Header, Modal } from './glass/GlassPrimitives';
 import { useNestedMenuHost } from './useNestedMenuHost';
+import { useRevealFocusedEditorOnResize } from './useRevealFocusedEditorOnResize';
 import * as css from './BottomSheet.css';
 
 export type BottomSheetProps = {
@@ -80,23 +81,7 @@ export function BottomSheet({
   const { dialogProps } = useDialog({ 'aria-label': title }, dialogRef);
   // Global shortcuts wait while it is open: a layer they opened over it would be inert.
   useEffect(() => holdModalSheet(), []);
-  // Keep the active field above the pinned footer when the keyboard shrinks the scroll viewport.
-  useEffect(() => {
-    const viewport = scrollRef.current;
-    if (!viewport || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => {
-      const focused = document.activeElement;
-      if (
-        focused instanceof HTMLElement &&
-        bodyRef.current?.contains(focused) &&
-        (focused.matches('input, textarea') || focused.isContentEditable)
-      ) {
-        focused.scrollIntoView({ block: 'nearest' });
-      }
-    });
-    observer.observe(viewport);
-    return () => observer.disconnect();
-  }, []);
+  useRevealFocusedEditorOnResize(scrollRef, bodyRef);
 
   return (
     <Overlay open backdrop={<OverlayBackdrop />}>

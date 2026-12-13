@@ -92,20 +92,26 @@ describe('BottomSheet', () => {
         title="Helper"
         closeLabel="Close"
         requestClose={vi.fn()}
+        headerContent={<input aria-label="Title" />}
         footer={<input aria-label="Footer" />}
       >
         <input aria-label="Name" />
         <textarea aria-label="Notes" />
+        <div role="textbox" aria-label="Draft" contentEditable tabIndex={0} />
+        <input type="checkbox" aria-label="Reminder" />
         <button type="button">Action</button>
       </BottomSheet>
     );
-    for (const [label, shouldScroll] of [
-      ['Name', true],
-      ['Notes', true],
-      ['Action', false],
-      ['Footer', false],
+    for (const [role, name, shouldScroll] of [
+      ['textbox', 'Name', true],
+      ['textbox', 'Notes', true],
+      ['textbox', 'Draft', true],
+      ['checkbox', 'Reminder', false],
+      ['button', 'Action', false],
+      ['textbox', 'Title', false],
+      ['textbox', 'Footer', false],
     ] as const) {
-      const target = screen.getByRole(label === 'Action' ? 'button' : 'textbox', { name: label });
+      const target = screen.getByRole(role, { name });
       const scrollIntoView = vi.fn();
       target.scrollIntoView = scrollIntoView;
       act(() => {

@@ -33,6 +33,7 @@ import { TextField } from '../../src/app/ui/kit/TextField';
 
 const params = new URLSearchParams(location.search);
 const defaultTitle = params.get('title');
+const longForm = params.has('longForm');
 const theme = THEMES.find(({ name }) => name === params.get('theme')) ?? LightTheme;
 applyThemeToDom(theme);
 if (params.get('dir') === 'rtl') {
@@ -142,6 +143,7 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
             <MultiSelect ariaLabel="Trail tags" value={tags} options={labels} onChange={setTags} />
           </PropertyRow>
         </PropertyList>
+        {longForm && <div aria-hidden="true" style={{ blockSize: 224 }} />}
         <TextAreaField
           label="Notes"
           defaultValue="Start beside the old pear trees."

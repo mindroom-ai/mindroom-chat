@@ -347,21 +347,28 @@ for (const [width, height, placement] of [
 }
 
 for (const placement of ['modal', 'side'] as const) {
-  test(`keeps the tablet ${placement} inspector in the keyboard-panned viewport @webkit`, async ({
+  test(`keeps focused notes and the footer visible in the keyboard-panned tablet ${placement} inspector @webkit`, async ({
     context,
     page,
   }) => {
     await page.setViewportSize({ width: 820, height: 900 });
     await standInVisualViewport(context);
-    await page.goto(path);
+    await page.goto(`${path}?longForm`);
     const sheet = await openInspector(page, placement);
-    await sheet.getByRole('textbox', { name: 'Notes' }).focus();
+    const notes = sheet.getByRole('textbox', { name: 'Notes' });
+    await expect(notes).toBeInViewport({ ratio: 1 });
+    await notes.focus();
     await keyboardViewport(page, 480, 120);
+    await expect(notes).toBeFocused();
+    await expect(notes).toBeInViewport({ ratio: 1 });
     const dialog = await bounds(sheet);
     const save = await bounds(sheet.getByRole('button', { name: 'Save changes' }));
+    const field = await bounds(notes);
     expect(dialog.top).toBeGreaterThanOrEqual(120);
     expect(dialog.bottom).toBeLessThanOrEqual(600);
     expect(save.top).toBeGreaterThan(120);
     expect(save.bottom).toBeLessThan(600);
+    expect(field.top).toBeGreaterThan(120);
+    expect(field.bottom).toBeLessThan(save.top);
   });
 }

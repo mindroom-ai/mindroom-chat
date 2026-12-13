@@ -11,6 +11,7 @@ import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { ModalLayer } from '../ModalLayer';
 import { BottomSheet } from '../BottomSheet';
 import { useNestedMenuHost } from '../useNestedMenuHost';
+import { useRevealFocusedEditorOnResize } from '../useRevealFocusedEditorOnResize';
 import * as css from './FormSheet.css';
 
 export type FormSheetProps = {
@@ -88,6 +89,8 @@ export function FormSheet({
   const screenSize = useScreenSizeContext();
   // Choose the shell on open so resizing cannot remount fields and lose unsaved edits.
   const [phone] = useState(screenSize === ScreenSize.Mobile);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useRevealFocusedEditorOnResize(scrollRef);
   const heading = headerContent ?? (
     <Text as="h2" size="H4" truncate>
       {title}
@@ -115,7 +118,7 @@ export function FormSheet({
         <Box grow="Yes">{heading}</Box>
         <DialogCloseButton label={closeLabel} onClick={onClose} disabled={busy} />
       </Header>
-      <SheetScrollArea>{body}</SheetScrollArea>
+      <SheetScrollArea scrollRef={scrollRef}>{body}</SheetScrollArea>
       {foot}
     </>
   );
