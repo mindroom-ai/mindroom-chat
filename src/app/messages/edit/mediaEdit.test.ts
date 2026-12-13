@@ -200,7 +200,7 @@ const setupUpload = (encrypted: boolean, type = 'application/pdf') => {
   const getCrypto = vi.fn();
   const client = { getCrypto, uploadContent } as unknown as MatrixClient;
   const hasEncryptionStateEvent = vi.fn(() => encrypted);
-  const room = { roomId, hasEncryptionStateEvent } as Room;
+  const room = { roomId, hasEncryptionStateEvent } as unknown as Room;
   vi.mocked(createRoomUploadItems).mockImplementation(async (_files, _room, metadata) => [
     { ...prepared, metadata: metadata?.(file, 0) ?? { markedAsSpoiler: false } },
   ]);
