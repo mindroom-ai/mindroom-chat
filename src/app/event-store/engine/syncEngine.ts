@@ -372,6 +372,7 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
+    void discardAllThreadsRoom(sessionId, roomId);
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);
   };
