@@ -706,6 +706,10 @@
     },
     "imageContent": {
       "view": "Ver",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_one": "Ver {{count}} foto más",
+      "viewMorePhotos_other": "Ver {{count}} fotos más",
+      "viewMorePhotos_many": "Ver {{count}} fotos más",
       "spoiler": "Spoiler",
       "failedToLoadImage": "No se pudo cargar la imagen.",
       "retry": "Reintentar"

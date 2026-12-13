@@ -703,6 +703,8 @@
     },
     "imageContent": {
       "view": "보기",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_other": "사진 {{count}}장 더 보기",
       "spoiler": "스포일러",
       "failedToLoadImage": "이미지를 불러오지 못했습니다!",
       "retry": "다시 시도"

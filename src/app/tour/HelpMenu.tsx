@@ -9,7 +9,7 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Button, Icon, IconButton, Icons, Line, Text, type IconSrc } from 'folds';
+import { Button, Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
 import { IconKeyboard } from '@tabler/icons-react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +18,7 @@ import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom, type TourLevel } from '../navigation/tourState';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { PopOut } from '../ui/directional';
-import { Menu, MenuItem } from '../ui/glass/GlassPrimitives';
+import { Line, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../ui/glass/menuBehaviour';
 import { useContextualTip } from './useContextualTip';
 import * as css from './HelpMenu.css';

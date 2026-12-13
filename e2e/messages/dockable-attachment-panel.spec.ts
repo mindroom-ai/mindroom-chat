@@ -144,17 +144,30 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
       await expect(panel.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
     }
     await splitter.press('Enter');
+    await expect(splitter).toHaveAttribute('aria-valuenow', '560');
+    await expect(panel).toHaveCSS('width', '560px');
+    // Let the timeline's resize observer see the reset before scrolling.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        })
+    );
   });
 
   // The original rows must really leave the DOM; visibility alone does not exercise ownership.
-  const scrollTimeline = (toEnd: boolean) =>
-    page.locator('[data-timeline-rows]').evaluate((rows, end) => {
+  const scrollTimeline = async (toEnd: boolean) => {
+    const { x, y, scrollHeight } = await page.locator('[data-timeline-rows]').evaluate((rows) => {
       let scroller = rows.parentElement;
       while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY))
         scroller = scroller.parentElement;
       if (!scroller) throw new Error('Timeline scroll viewport not found');
-      scroller.scrollTop = end ? scroller.scrollHeight : 0;
-    }, toEnd);
+      const { left, top, width, height } = scroller.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2, scrollHeight: scroller.scrollHeight };
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, toEnd ? scrollHeight : -scrollHeight);
+  };
   await scrollTimeline(false);
   await expect(open(HTML)).toHaveCount(0);
   await tab(HTML).click();

@@ -193,6 +193,7 @@ export type RenderImageContentArgs = {
   encInfo?: EncryptedAttachmentInfo;
   /** Switches the timeline tile to a file row when the picture cannot be decoded. */
   onFallbackToFile?: () => void;
+  fallback?: ReactNode;
 };
 
 /**
@@ -249,7 +250,8 @@ export function visibleAttachmentFilename(content: MessageContent): string | und
 type MImageProps = {
   content: MessageContent;
   renderAsFile: () => ReactNode;
-  renderImageContent: (args: RenderImageContentArgs) => ReactNode;
+  keepViewerOnFallback?: boolean;
+  renderImageContent: (args: RenderImageContentArgs, style: CSSProperties) => ReactNode;
   outlined?: boolean;
 };
 
@@ -281,16 +283,31 @@ export const readImageAttachment = (
 };
 
 /** An image, or a file row for types a browser should not render (SVG) or fails to decode. */
-export function MImage({ content, renderAsFile, renderImageContent, outlined }: MImageProps) {
+export function MImage({
+  content,
+  renderAsFile,
+  renderImageContent,
+  outlined,
+  keepViewerOnFallback,
+}: MImageProps) {
   const image = readImageAttachment(content);
   const [failedKey, setFailedKey] = useState<string>();
   if (!image) return <BrokenContent />;
   const sourceKey = image === 'file' ? undefined : `${image.url}|${image.mimeType}`;
-  if (image === 'file' || failedKey === sourceKey) return <>{renderAsFile()}</>;
-  return (
-    <Box style={{ ...mediaBoxStyle(image.info), ...outlineStyle(outlined, toRem(12)) }}>
-      {renderImageContent({ ...image, onFallbackToFile: () => setFailedKey(sourceKey) })}
-    </Box>
+  if (image === 'file' || (failedKey === sourceKey && !keepViewerOnFallback))
+    return <>{renderAsFile()}</>;
+  return renderImageContent(
+    {
+      ...image,
+      onFallbackToFile: () => setFailedKey(sourceKey),
+      ...(failedKey === sourceKey && { fallback: renderAsFile() }),
+    },
+    {
+      height: 'auto',
+      ...mediaBoxStyle(image.info),
+      overflow: 'visible',
+      ...outlineStyle(outlined, toRem(12)),
+    }
   );
 }
 
@@ -306,11 +323,18 @@ type MVideoProps = {
   content: MessageContent;
   renderAsFile: () => ReactNode;
   renderVideoContent: (args: RenderVideoContentArgs) => ReactNode;
+  renderActions?: (args: RenderVideoContentArgs) => ReactNode;
   outlined?: boolean;
 };
 
 /** A video, or a file row for types the browser should not play from a blob. */
-export function MVideo({ content, outlined, renderAsFile, renderVideoContent }: MVideoProps) {
+export function MVideo({
+  content,
+  outlined,
+  renderAsFile,
+  renderVideoContent,
+  renderActions,
+}: MVideoProps) {
   const { t } = useTranslation();
   const source = readMediaSource(content);
   if (!source) return <BrokenContent />;
@@ -319,19 +343,17 @@ export function MVideo({ content, outlined, renderAsFile, renderVideoContent }: 
   if (getBlobSafeMimeType(mimeType) === FALLBACK_MIMETYPE) return <>{renderAsFile()}</>;
   const fileName =
     readFileName(content) ?? t('mindroomUi.message-search.searchResultPreview.video');
+  const video = { body: fileName, info, mimeType, ...source };
   return (
-    <Box
-      style={{ ...mediaBoxStyle(info), ...outlineStyle(outlined, toRem(12)) }}
-      title={revealDirectionControls(fileName)}
-    >
-      {renderVideoContent({
-        body: fileName,
-        info,
-        mimeType,
-        url: source.url,
-        encInfo: source.encInfo,
-      })}
-    </Box>
+    <>
+      <Box
+        style={{ ...mediaBoxStyle(info), ...outlineStyle(outlined, toRem(12)) }}
+        title={revealDirectionControls(fileName)}
+      >
+        {renderVideoContent(video)}
+      </Box>
+      {renderActions?.(video)}
+    </>
   );
 }
 
@@ -351,10 +373,17 @@ type MAudioProps = {
   renderAsFile: () => ReactNode;
   owner?: EventAttachmentOwner;
   outlined?: boolean;
+  showAttachmentLink?: boolean;
 };
 
 /** Voice messages and audio files share the voice player; unplayable types become a file row. */
-export function MAudio({ content, renderAsFile, owner, outlined }: MAudioProps) {
+export function MAudio({
+  content,
+  renderAsFile,
+  owner,
+  outlined,
+  showAttachmentLink,
+}: MAudioProps) {
   const { t } = useTranslation();
   const source = readMediaSource(content);
   if (!source) return <BrokenContent />;
@@ -362,6 +391,8 @@ export function MAudio({ content, renderAsFile, owner, outlined }: MAudioProps) 
   const mimeType = readMimeType(info);
   if (getBlobSafeMimeType(mimeType) === FALLBACK_MIMETYPE) return <>{renderAsFile()}</>;
   const voice = isVoiceMessageContent(content);
+  const filename =
+    readFileName(content) ?? t('mindroomUi.message-search.searchResultPreview.audio');
   const player = (
     <VoiceAudioContent
       mimeType={mimeType}
@@ -369,7 +400,8 @@ export function MAudio({ content, renderAsFile, owner, outlined }: MAudioProps) 
       info={info}
       encInfo={source.encInfo}
       owner={owner}
-      filename={readFileName(content) ?? t('mindroomUi.message-search.searchResultPreview.audio')}
+      filename={filename}
+      showAttachmentLink={showAttachmentLink}
       waveform={readWaveform(content)}
       isVoiceMessage={voice}
       label={
@@ -442,23 +474,25 @@ export function MFile(props: MFileProps) {
 
   const renderRow = (actions: ReactNode) => (
     <div className={fileCss.FileRow}>
-      <div className={fileCss.FileTile} aria-hidden="true">
-        {extension || <Icon size="100" src={Icons.File} />}
-      </div>
-      <div className={fileCss.FileInfo}>
-        <Text
-          as="span"
-          size="T300"
-          className={fileCss.FileName}
-          truncate
-          title={shownName}
-          data-find-searchable="body"
-        >
-          {shownName}
-        </Text>
-        <Text as="span" size="T200" priority="300" truncate>
-          {detail}
-        </Text>
+      <div className={fileCss.FileIdentity}>
+        <div className={fileCss.FileTile} aria-hidden="true">
+          {extension || <Icon size="100" src={Icons.File} />}
+        </div>
+        <div className={fileCss.FileInfo}>
+          <Text
+            as="span"
+            size="T300"
+            className={fileCss.FileName}
+            truncate
+            title={shownName}
+            data-find-searchable="body"
+          >
+            {shownName}
+          </Text>
+          <Text as="span" size="T200" priority="300" truncate>
+            {detail}
+          </Text>
+        </div>
       </div>
       {actions}
     </div>

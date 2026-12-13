@@ -105,11 +105,15 @@ export function useLongPress(
     // Any scroll during the press, the timeline's included, means the finger is scrolling.
     const onScroll = () => cancel();
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    const preventReleaseClick = (event: Event) => event.preventDefault();
     const timer = setTimeout(() => {
       const current = press.current;
       if (!current) return;
       current.fired = true;
       current.stopWatchingScroll();
+      // React's delegated touchend can be passive. Suppress the browser click on the element
+      // itself, but only after a hold has fired, so ordinary taps and scrolling are unaffected.
+      element.addEventListener('touchend', preventReleaseClick, { passive: false, once: true });
       // A caret (the composer's, say) stays; selected text would keep its bar over the menu.
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed) selection.removeAllRanges();
@@ -130,6 +134,7 @@ export function useLongPress(
       fired: false,
       stopWatchingScroll: () => window.removeEventListener('scroll', onScroll, { capture: true }),
       releaseSelection: () => {
+        element.removeEventListener('touchend', preventReleaseClick);
         clearTimeout(holdTimer);
         releaseHeldSelection?.();
       },
@@ -151,7 +156,7 @@ export function useLongPress(
 
   const onTouchEnd = (evt: TouchEvent<HTMLElement>) => {
     // The menu is open under the finger: lifting it must not click what lies there.
-    if (press.current?.fired && evt.cancelable) evt.preventDefault();
+    if (press.current?.fired && evt.cancelable && !evt.defaultPrevented) evt.preventDefault();
     cancel();
   };
 

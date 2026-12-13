@@ -703,6 +703,8 @@
     },
     "imageContent": {
       "view": "檢視",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_other": "再檢視 {{count}} 張照片",
       "spoiler": "劇透",
       "failedToLoadImage": "載入圖片失敗！",
       "retry": "重試"

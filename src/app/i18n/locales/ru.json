@@ -709,6 +709,11 @@
     },
     "imageContent": {
       "view": "Просмотреть",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_one": "Посмотреть ещё {{count}} фотографию",
+      "viewMorePhotos_other": "Посмотреть ещё {{count}} фотографии",
+      "viewMorePhotos_few": "Посмотреть ещё {{count}} фотографии",
+      "viewMorePhotos_many": "Посмотреть ещё {{count}} фотографий",
       "spoiler": "Спойлер",
       "failedToLoadImage": "Не удалось загрузить изображение!",
       "retry": "Повторить"

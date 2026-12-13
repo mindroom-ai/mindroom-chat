@@ -1,4 +1,5 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { resolveThreadRevision, threadEditRevision } from './threadRevision';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
@@ -16,7 +17,7 @@ type CachedBundledEvent = {
   redactedBecause: unknown;
   replacement: unknown;
   replacementContent: unknown;
-  appliedReplacement: boolean;
+  redactedEdit: boolean;
   event: MatrixEvent | undefined;
 };
 
@@ -24,22 +25,35 @@ type CachedBundledEvent = {
 // redaction, room encryption, and viewer-scoped folding are still checked live on every read.
 const bundledEventCache = new WeakMap<object, CachedBundledEvent>();
 
+export const getRootThreadBundle = (root?: MatrixEvent) => {
+  const relations: unknown = root?.getUnsigned?.()?.['m.relations'];
+  return object(relations) ? relations['m.thread'] : undefined;
+};
+
+/** Detached summaries must not outlive a lower, confirmed reply boundary. */
+export type ThreadBundleEvidence = {
+  bundle: unknown;
+  through?: number;
+  sdkReply?: MatrixEvent;
+};
+
 /** Detached presentation events: reading a bundle must not load a thread or advance receipts. */
 export const getBundledThreadPreviews = (
   room: Room,
-  root: MatrixEvent | undefined
+  root: MatrixEvent | undefined,
+  evidence?: ThreadBundleEvidence
 ): {
   title?: MatrixEvent;
   reply?: MatrixEvent;
+  source?: ThreadBundleEvidence;
   /** The bundle's own latest thread event and its revision time: when the server sorted it. */
   latest?: { id: string; ts: number };
 } => {
   if (!root || root.getType?.() === 'm.room.encrypted' || room.hasEncryptionStateEvent?.())
-    return {};
+    return { source: evidence };
   const rootId = root.getId();
-  const relations: unknown = root.getUnsigned?.()?.['m.relations'];
-  const bundle = object(relations) ? relations['m.thread'] : undefined;
-  if (!rootId || !object(bundle)) return {};
+  const bundle = evidence ? evidence.bundle : getRootThreadBundle(root);
+  if (!rootId || !object(bundle)) return { source: evidence };
 
   const read = (key: string, title: boolean): MatrixEvent | undefined => {
     const raw = bundle[key];
@@ -49,6 +63,8 @@ export const getBundledThreadPreviews = (
       typeof raw.event_id !== 'string' ||
       typeof raw.sender !== 'string' ||
       typeof raw.type !== 'string' ||
+      raw.type === 'm.room.encrypted' ||
+      (raw.room_id !== undefined && raw.room_id !== room.roomId) ||
       typeof raw.origin_server_ts !== 'number' ||
       !Number.isFinite(raw.origin_server_ts) ||
       raw.state_key !== undefined
@@ -63,34 +79,17 @@ export const getBundledThreadPreviews = (
       raw.content.msgtype === 'm.notice' && !!raw.content['io.mindroom.thread_summary'];
     if (marked !== title) return undefined;
     const known = room.getThread(rootId)?.findEventById(raw.event_id);
-    if (known?.isRedacted()) return undefined;
+    if (known?.isRedacted() || (evidence && isKnownRedactedEventId(room, raw.event_id)))
+      return undefined;
     const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
     const rawRelations =
       rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
     const replacement: unknown = rawRelations?.['m.replace'];
-    let validReplacement: Record<string, unknown> | undefined;
-    // A root's summary keeps the edits of its events as the server sent them: the room may hold
-    // one as an event and have redacted it since, and a copy of the root the room does not hold
-    // keeps every edit (eventRevision.ts).
-    if (object(replacement) && object(replacement.content)) {
-      const target = replacement.content['m.relates_to'];
-      if (
-        replacement.sender === raw.sender &&
-        replacement.type === raw.type &&
-        typeof replacement.event_id === 'string' &&
-        !isKnownRedactedEventId(room, replacement.event_id) &&
-        typeof replacement.origin_server_ts === 'number' &&
-        Number.isFinite(replacement.origin_server_ts) &&
-        object(replacement.content['m.new_content']) &&
-        object(target) &&
-        target.rel_type === 'm.replace' &&
-        target.event_id === raw.event_id
-      ) {
-        validReplacement = replacement;
-      }
-    }
-    const appliedReplacement = !!validReplacement;
-    const replacementContent = validReplacement?.content;
+    const replacementContent = object(replacement) ? replacement.content : undefined;
+    const redactedEdit =
+      object(replacement) &&
+      typeof replacement.event_id === 'string' &&
+      isKnownRedactedEventId(room, replacement.event_id);
     const redactedBecause = rawUnsigned?.redacted_because;
     const cached = bundledEventCache.get(raw);
     let event: MatrixEvent | undefined;
@@ -104,14 +103,16 @@ export const getBundledThreadPreviews = (
       cached.redactedBecause === redactedBecause &&
       cached.replacement === replacement &&
       cached.replacementContent === replacementContent &&
-      cached.appliedReplacement === appliedReplacement
+      cached.redactedEdit === redactedEdit
     ) {
       event = cached.event;
     } else {
       const built = new MatrixEvent({ ...raw, room_id: room.roomId });
       if (!built.isRedacted()) {
-        if (validReplacement) {
-          built.makeReplaced(new MatrixEvent({ ...validReplacement, room_id: room.roomId }));
+        if (object(replacement) && object(replacementContent) && !redactedEdit) {
+          const edit = new MatrixEvent({ room_id: room.roomId, ...replacement });
+          if (threadEditRevision(room, raw.event_id, raw.sender, edit, raw.type))
+            built.makeReplaced(edit);
         }
         // The client's own title rule reads the edited content, as it does for loaded events.
         if (isThreadSummaryEvent(built) === title) {
@@ -127,12 +128,10 @@ export const getBundledThreadPreviews = (
         redactedBecause,
         replacement,
         replacementContent,
-        appliedReplacement,
+        redactedEdit,
         event,
       });
     }
-    if (!event) return undefined;
-    if (!title && isFoldedSecretRequestEvent(event, room.myUserId, room)) return undefined;
     return event;
   };
   const latest = bundle.latest_event;
@@ -141,9 +140,17 @@ export const getBundledThreadPreviews = (
     object(latest) && typeof latest.origin_server_ts === 'number'
       ? Math.max(latest.origin_server_ts, typeof editTs === 'number' ? editTs : -Infinity)
       : undefined;
+  const extended = read('io.mindroom.latest_reply', false);
+  const id = extended?.getId();
+  // The extension chooses the conversational reply. Either slot can carry its newest edit.
+  const reply =
+    id && object(latest) && latest.event_id === id
+      ? resolveThreadRevision(room, id, [extended, read('latest_event', false)])?.event
+      : (extended ?? (evidence && read('latest_event', false)));
   return {
+    source: evidence,
     title: read('io.mindroom.title', true),
-    reply: read('io.mindroom.latest_reply', false),
+    reply: isFoldedSecretRequestEvent(reply, room.myUserId, room) ? undefined : reply,
     ...(object(latest) && typeof latest.event_id === 'string' && latestTs !== undefined
       ? { latest: { id: latest.event_id, ts: latestTs } }
       : {}),

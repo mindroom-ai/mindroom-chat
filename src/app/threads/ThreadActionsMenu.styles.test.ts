@@ -3,6 +3,8 @@ import { config } from 'folds';
 import { expect, it, vi } from 'vitest';
 import {
   floatingCardSurface,
+  menuDividerInset,
+  menuDividerSurface,
   menuItemRadius,
   menuItemSurface,
   menuRadius,
@@ -32,26 +34,36 @@ vi.mock('@vanilla-extract/css', async (original) => ({
   },
 }));
 
-it('shares concentric rem corners across menus and toolbar popovers', () => {
+it('shares concentric rem corners and divider insets across menus and toolbar popovers', () => {
   expect(menuRadius).toBe('0.875rem');
   expect(menuItemRadius).toBe('0.625rem');
   expect(parseFloat(menuRadius) - parseFloat(menuItemRadius)).toBe(0.25); // S100, 4px
+  expect(menuDividerInset).toBe(config.space.S300);
   const rule = rules.get(menuSurface) as StyleRule;
   const surface = rule.selectors?.['&&'];
   expect(surface?.borderRadius).toBe(menuRadius);
   const vars = Object.entries(surface?.vars ?? {});
-  expect(vars).toHaveLength(1);
-  const [rowRadius, value] = vars[0]!;
+  expect(vars).toHaveLength(2);
+  const [rowRadius] = vars.find(([, value]) => value === menuItemRadius)!;
+  const [dividerMargin] = vars.find(([, value]) => value === menuDividerInset)!;
   expect(rowRadius).not.toBe(config.radii.R300);
-  expect(value).toBe(menuItemRadius);
+  expect(dividerMargin).not.toBe(config.space.S0);
   expect(rules.get(menuItemSurface)).toMatchObject({
     selectors: {
       '&&': { borderRadius: fallbackVar(rowRadius, config.radii.R300) },
     },
   });
+  expect(rules.get(menuDividerSurface)).toMatchObject({
+    selectors: {
+      '&&': { marginInline: fallbackVar(dividerMargin, config.space.S0) },
+    },
+  });
   expect(rules.get(floatingCardSurface)).toMatchObject({
     selectors: {
-      '&&&': { borderRadius: config.radii.R400, vars: { [rowRadius]: config.radii.R300 } },
+      '&&&': {
+        borderRadius: config.radii.R400,
+        vars: { [rowRadius]: config.radii.R300, [dividerMargin]: config.space.S0 },
+      },
     },
   });
   expect(rules.get(FilterDropdown)).toEqual([

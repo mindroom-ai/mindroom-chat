@@ -42,8 +42,6 @@ import { ALL_THREADS_SCOPE } from './roomCatalog';
 import * as standaloneThreadEntries from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 
-vi.mock('../page/useJoinedRoomThreadLists', () => ({ useJoinedRoomThreadLists: () => true }));
-
 const scanStandalone = standaloneThreadEntries.scanStandaloneThreadEntries;
 
 afterEach(() => {
@@ -157,6 +155,8 @@ it('rescans only dirty visible rooms, coalesces bursts, and keeps other cache en
 it('skips scan work in index-only mode but refreshes metadata and resumes scans in normal mode', () => {
   vi.useFakeTimers();
   const { result, emitter, rerender, rooms, scans } = harness({ indexOnly: true });
+  expect(emitter.listenerCount(RoomEvent.Receipt)).toBe(0);
+  expect(emitter.listenerCount(RoomStateEvent.Events)).toBe(1);
   const room = rooms[0]!;
   const event = new MatrixEvent({ room_id: room.roomId, type: EventType.RoomMessage });
   const getRelation = vi.spyOn(event, 'getRelation');
@@ -179,7 +179,12 @@ it('skips scan work in index-only mode but refreshes metadata and resumes scans 
   expect(result.current.metaVersion).toBe(metaVersion + 1);
   expect(scans).not.toHaveBeenCalled();
 
+  rerender({ passive: true, indexOnly: true });
+  expect(emitter.listenerCount(RoomEvent.Receipt)).toBe(0);
+  expect(emitter.listenerCount(RoomStateEvent.Events)).toBe(0);
   rerender({ passive: false, indexOnly: false });
+  expect(emitter.listenerCount(RoomEvent.Receipt)).toBe(1);
+  expect(emitter.listenerCount(RoomStateEvent.Events)).toBe(1);
   expect(result.current.standalone.has(room.roomId)).toBe(true);
   scans.mockClear();
   act(() => {

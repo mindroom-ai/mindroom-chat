@@ -9,10 +9,11 @@ import {
   useState,
 } from 'react';
 import classNames from 'classnames';
-import { Icon, IconButton, Icons, Line, Text, type IconSrc, type RectCords } from 'folds';
+import { Icon, IconButton, Icons, Text, type IconSrc, type RectCords } from 'folds';
 import { atom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
@@ -236,10 +237,8 @@ const isTouchOrNoHover = (event: MouseEvent): boolean =>
 export type SubspaceSortOptions = {
   mode: RoomSortMode;
   inherit?: RoomSortInheritOption;
-  showTimes: boolean;
   hasSavedOrder: boolean;
   onModeChange: (mode: RoomSortMode) => void;
-  onShowTimesChange: (show: boolean) => void;
 };
 
 export type SpaceSectionHeaderProps = {
@@ -435,11 +434,9 @@ export function SpaceSectionHeader({
                 <>
                   <RoomSortMenuContent
                     mode={sort.mode}
-                    showTimes={sort.showTimes}
                     hasSavedOrder={sort.hasSavedOrder}
                     inherit={sort.inherit}
                     onModeChange={sort.onModeChange}
-                    onShowTimesChange={sort.onShowTimesChange}
                     onClose={closeMenu}
                   />
                   <Line size="300" />

@@ -69,12 +69,22 @@ it('hides only sort and freeze while grouped, and keeps the rest of the toolbar'
 });
 
 it('opens statistics from the count and returns focus on Escape', () => {
-  const { container, rerender } = render(<RoomThreadOverview {...props} ignoredCount={2} />);
+  const { container, rerender } = render(
+    <RoomThreadOverview {...props} totalThreadCount={4} ignoredCount={2} />
+  );
   const count = screen.getByRole('button', { name: 'Thread statistics: 3 threads' });
   expect(count).toBe(container.querySelector('[data-thread-count][data-info-button]'));
+  expect(within(count).getByText('3').getAttribute('data-reserve')).toBe('4');
+  const bubbles = count.querySelectorAll('svg[data-icon-motion="messages"] > g > path');
+  expect(bubbles).toHaveLength(2);
+  for (const bubble of bubbles) expect(bubble.getAttribute('d')).toMatch(/[zZ]$/);
+  fireEvent.pointerOver(count, { pointerType: 'mouse' });
+  expect(count.hasAttribute('data-icon-gesture')).toBe(true);
+  fireEvent.animationEnd(bubbles[0]!);
+  expect(count.hasAttribute('data-icon-gesture')).toBe(false);
   fireEvent.click(count);
   expect(count.hasAttribute('data-icon-gesture')).toBe(true);
-  fireEvent.animationEnd(count.querySelector('svg path')!);
+  fireEvent.animationEnd(bubbles[1]!);
   const stats = screen.getByRole('dialog');
   expect(stats.hasAttribute('data-owns-focus')).toBe(true);
   expect(document.activeElement).toBe(stats);

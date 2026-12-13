@@ -4,11 +4,16 @@ import { config, toRem } from 'folds';
 export const menuRadius = toRem(14);
 // Concentric with the surface at the S100 (4px) row inset.
 export const menuItemRadius = toRem(10);
+export const menuDividerInset = config.space.S300;
 const menuRowRadius = createVar();
+const menuDividerMargin = createVar();
 
 export const menuSurface = style({
   selectors: {
-    '&&': { borderRadius: menuRadius, vars: { [menuRowRadius]: menuItemRadius } },
+    '&&': {
+      borderRadius: menuRadius,
+      vars: { [menuRowRadius]: menuItemRadius, [menuDividerMargin]: menuDividerInset },
+    },
   },
 });
 
@@ -19,10 +24,20 @@ export const menuItemSurface = style({
   },
 });
 
-// Preview cards reuse Menu for its material and interaction, but keep their non-menu corners.
+// Horizontal dividers inside menus get a subtle inset aligned with row content.
+export const menuDividerSurface = style({
+  selectors: {
+    '&&': { marginInline: fallbackVar(menuDividerMargin, config.space.S0) },
+  },
+});
+
+// Preview cards reuse Menu for its material and interaction, but keep their own shape and spacing.
 export const floatingCardSurface = style({
   selectors: {
-    '&&&': { borderRadius: config.radii.R400, vars: { [menuRowRadius]: config.radii.R300 } },
+    '&&&': {
+      borderRadius: config.radii.R400,
+      vars: { [menuRowRadius]: config.radii.R300, [menuDividerMargin]: config.space.S0 },
+    },
   },
 });
 

@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { createClient, MatrixEvent, MemoryStore, MsgType } from 'matrix-js-sdk';
 import { Provider, createStore } from 'jotai';
 import { AvatarFallback, Text, color, config } from 'folds';
-import { Header, Menu, MenuItem, Modal } from '../../src/app/ui/glass/GlassPrimitives';
+import { Header, Line, Menu, MenuItem, Modal } from '../../src/app/ui/glass/GlassPrimitives';
+import { floatingCardSurface } from '../../src/app/ui/glass/Surface.css';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
@@ -42,6 +43,7 @@ import { showToolCalls } from '../../src/test/utils/showToolCalls';
 showToolCalls();
 
 const themeName = new URLSearchParams(window.location.search).get('theme');
+const showDividerCases = new URLSearchParams(window.location.search).has('dividers');
 const theme = THEMES.find(({ name }) => name === themeName) ?? LightTheme;
 applyThemeToDom(theme);
 
@@ -115,6 +117,7 @@ function Fixture() {
             <Text data-testid="modal-copy" size="T300">
               Message tools
             </Text>
+            {showDividerCases && <Line data-testid="modal-divider" size="300" />}
             <SidebarAvatar as="button" aria-label="Open workspace" outlined>
               <AvatarFallback>MR</AvatarFallback>
             </SidebarAvatar>
@@ -137,8 +140,23 @@ function Fixture() {
               Reply
             </Text>
           </MenuItem>
+          {showDividerCases && <Line data-testid="menu-divider" size="300" />}
           <MenuItem>Copy link</MenuItem>
+          {showDividerCases && (
+            <Line
+              data-testid="menu-vertical-divider"
+              direction="Vertical"
+              size="300"
+              style={{ height: 12 }}
+            />
+          )}
         </Menu>
+
+        {showDividerCases && (
+          <Menu className={floatingCardSurface} role="presentation">
+            <Line data-testid="floating-card-divider" size="300" />
+          </Menu>
+        )}
 
         <ScreenSizeProvider value={screenSize}>
           <Modal
