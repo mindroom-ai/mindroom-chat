@@ -50,7 +50,7 @@ export function HomeTab({ onSelect }: HomeTabProps) {
           <MenuGroup>
             <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />
           </MenuGroup>
-          <HiddenRailPages onClose={close} />
+          <HiddenRailPages onClose={close} onOpenSection={() => onSelect?.(false)} />
         </>
       )}
       onSelect={onSelect}

@@ -73,11 +73,16 @@ function HiddenPluginPage({ tab, onClose }: HiddenPluginPageProps) {
   );
 }
 
+type HiddenRailPagesProps = {
+  onClose: () => void;
+  onOpenSection?: () => void;
+};
+
 /**
  * The rail pages the person hides (Settings > Sidebar), in rail order. The command palette
  * needs no entry: Mod+K opens it on any page, as does Home's search field or a phone's top bar.
  */
-export function HiddenRailPages({ onClose }: { onClose: () => void }) {
+export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const offered = useOfferedRailButtons();
@@ -110,13 +115,18 @@ export function HiddenRailPages({ onClose }: { onClose: () => void }) {
     onClose();
     open();
   };
+  const openSection = (open: () => void) =>
+    closeThen(() => {
+      onOpenSection?.();
+      open();
+    });
   return (
     <>
       {direct && (
         <HiddenPageEntry
           icon={Icons.User}
           label={t('nav.directMessages')}
-          onSelect={closeThen(() => void navigate(getDirectPath()))}
+          onSelect={openSection(() => void navigate(getDirectPath()))}
         />
       )}
       {threads && (
@@ -147,7 +157,7 @@ export function HiddenRailPages({ onClose }: { onClose: () => void }) {
         <HiddenPageEntry
           icon={Icons.Explore}
           label={t('nav.exploreCommunity')}
-          onSelect={closeThen(openExplore)}
+          onSelect={openSection(openExplore)}
         />
       )}
       {createSpace && (
