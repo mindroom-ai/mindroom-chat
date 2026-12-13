@@ -190,7 +190,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         suppressFocusPaginationRef: { current: false },
         isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
         requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
-        cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
         shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
         threadEventIndexMapRef: { current: new Map(keys.map((id, i) => [id, i])) },
         threadEventsLength: keys.length,
@@ -218,7 +217,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         scrollToBottomRef: pins,
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
-        onReaderGesture: gesturePins.onRoomGesture,
+        onReaderGesture: gesturePins.onThreadGesture,
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 

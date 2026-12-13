@@ -450,6 +450,86 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     liveReplies.clear();
   });
 
+  it('avoids matchesReply scans on gesture resets and ignores unrelated retained replies during growth checks', () => {
+    const ro = stubResizeObserver();
+    const { scroller } = createTrackedScroller(() => scroller.dispatch('scroll'));
+    const content = {} as HTMLElement;
+    const liveReplies = new LiveReplyStore();
+    const atLiveEndRef = { current: true };
+    const bottomFollow = createBottomFollowOwner();
+
+    // Retained finished unrelated reply whose watermark survives drop() until expiry.
+    ingestLiveFrame(liveReplies, ROOM, 0, '$unrelated-finished');
+    liveReplies.drop(ROOM, '$unrelated-finished');
+
+    const matchesReply = vi.fn((id: string) => id === '$thread-reply');
+
+    function Harness() {
+      useTimelineLiveEnd({
+        surface: 'thread',
+        itemCount: 5,
+        virtualizer: { scrollToIndex: vi.fn(), cancelScroll: vi.fn() },
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef: { current: { count: 0, smooth: false } },
+        committedView: '!room|$thread|threaded',
+        contentRef: { current: content },
+        atLiveEndRef,
+        bottomFollow,
+        liveReplies,
+        matchesReply,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<Harness />);
+    });
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+    expect(matchesReply).not.toHaveBeenCalled();
+
+    // Reader gestures and scroll-away watermark resets must not scan retained replies.
+    act(() => scroller.dispatch('wheel'));
+    act(() => scroller.dispatch('pointerdown'));
+    act(() => scroller.dispatch('touchstart'));
+    act(() => scroller.dispatch('touchmove'));
+    expect(matchesReply).not.toHaveBeenCalled();
+
+    // Growth with no newer live frame short-circuits in O(1) without calling matchesReply.
+    scroller.scrollHeight = 1080;
+    act(() => ro.resize?.(contentResizeEntries(content, 1080)));
+    expect(matchesReply).not.toHaveBeenCalled();
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+
+    // Re-settle at bottom edge before streaming frames arrive.
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+    act(() => scroller.dispatch('scroll'));
+    expect(matchesReply).not.toHaveBeenCalled();
+
+    // A new unrelated frame only evaluates the newer unrelated reply, never the older retained one.
+    ingestLiveFrame(liveReplies, ROOM, 0, '$unrelated-live');
+    scroller.scrollHeight = 1160;
+    act(() => ro.resize?.(contentResizeEntries(content, 1160)));
+    expect(matchesReply.mock.calls).toEqual([['$unrelated-live']]);
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+
+    // Re-settle at bottom edge, then a matching reply frame arrives and growth follows to the end.
+    matchesReply.mockClear();
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+    act(() => scroller.dispatch('scroll'));
+    ingestLiveFrame(liveReplies, ROOM, 0, '$thread-reply');
+    scroller.scrollHeight = 1280;
+    act(() => ro.resize?.(contentResizeEntries(content, 1280)));
+    expect(matchesReply).not.toHaveBeenCalledWith('$unrelated-finished');
+    expect(matchesReply).toHaveBeenCalledWith('$thread-reply');
+    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 880, behavior: 'instant' });
+
+    act(() => renderer?.unmount());
+    liveReplies.clear();
+  });
+
   it('follows post-measurement growth of a live edit after manual scroll to the exact bottom edge without live frames', () => {
     const ro = stubResizeObserver();
     const { scroller } = createTrackedScroller(() => scroller.dispatch('scroll'));

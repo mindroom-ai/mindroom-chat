@@ -1142,7 +1142,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     setFocusItem,
     isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
     requestThreadOpenBottomPin,
-    cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
     threadEventIndexMapRef,
     threadEventsLength: threadEvents.length,
     threadId,

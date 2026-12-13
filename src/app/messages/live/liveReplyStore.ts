@@ -140,6 +140,23 @@ export class LiveReplyStore {
     return newest;
   }
 
+  /** Whether an applied frame in `roomId` is newer than `since`, optionally filtered by reply. */
+  public hasFrameSince(
+    roomId: string,
+    since: number,
+    matchesReply?: (replyId: string) => boolean
+  ): boolean {
+    if ((this.roomFrames.get(roomId) ?? 0) <= since) return false;
+    if (!matchesReply) return true;
+    const prefix = entryKey(roomId, '');
+    for (const [key, frame] of this.replyFrames) {
+      if (frame > since && key.startsWith(prefix) && matchesReply(key.slice(prefix.length))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public get(roomId: string, replyId: string): LiveReplyEntry | undefined {
     return this.entries.get(entryKey(roomId, replyId));
   }

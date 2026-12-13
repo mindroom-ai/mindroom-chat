@@ -703,7 +703,12 @@ export const useTimelineLiveEnd = ({
     const content = contentRef?.current ?? null;
     const probe = footerProbeRef?.current ?? null;
     const follow = content && liveReplies && atLiveEndRef && roomId !== undefined;
-    const frames = () => liveReplies?.frameCountFor(roomId!, latestRef.current.matchesReply) ?? 0;
+    const roomFrameCount = () =>
+      roomId !== undefined ? (liveReplies?.frameCountFor(roomId) ?? 0) : 0;
+    const hasNewFrame = () =>
+      roomId !== undefined &&
+      (liveReplies?.hasFrameSince(roomId, framesAtGesture, latestRef.current.matchesReply) ??
+        false);
     const followsNow = () => bottomFollow.isFollowing(scrollElement, latestRef.current.latestAtTop);
     const hasLivePin = () => {
       const cur = latestRef.current;
@@ -734,7 +739,7 @@ export const useTimelineLiveEnd = ({
     };
     let pinned = followsNow();
     let contentHeight: number | undefined;
-    let framesAtGesture = frames();
+    let framesAtGesture = roomFrameCount();
     let followRevision = bottomFollow.readRevision();
     let seenScrollHeight = scrollElement.scrollHeight;
     let lastTop = scrollElement.scrollTop;
@@ -748,7 +753,7 @@ export const useTimelineLiveEnd = ({
       followRevision = bottomFollow.readRevision();
       pinned = false;
       atObservedEdge = atEdge;
-      framesAtGesture = frames();
+      framesAtGesture = roomFrameCount();
     };
     const release = () => {
       const cur = latestRef.current;
@@ -769,8 +774,7 @@ export const useTimelineLiveEnd = ({
       const { latestAtTop: atTop } = latestRef.current;
       const atEdge = isAtLatestEdge({ scrollHeight, scrollTop: top, clientHeight }, atTop);
       const grew = scrollElement.scrollHeight > seenScrollHeight;
-      const clampedInGrowth =
-        !atTop && pinned && grew && (frames() > framesAtGesture || hasLivePin());
+      const clampedInGrowth = !atTop && pinned && grew && (hasNewFrame() || hasLivePin());
       const away = atTop ? top > lastTop : top < lastTop;
       const max = scrollHeight - clientHeight;
       // A list/footer shrink or core's correction can move scrollTop away from its previous
@@ -809,33 +813,33 @@ export const useTimelineLiveEnd = ({
           if (entry) {
             const grew = contentHeight !== undefined && entry.contentRect.height > contentHeight;
             const shrank = contentHeight !== undefined && entry.contentRect.height < contentHeight;
-            const framed = frames() > framesAtGesture;
             contentHeight = entry.contentRect.height;
             recordScrollGeometry();
             if (isDisclosureRevealActive(scrollElement)) {
-              framesAtGesture = frames();
+              framesAtGesture = roomFrameCount();
               pinRef.current = undefined;
               pinned = followsNow();
-            } else if (
-              grew &&
-              (bottomFollow.isArmed() || hasLivePin() || (framed && (pinned || atObservedEdge))) &&
-              atLiveEndRef.current &&
-              !held
-            ) {
-              scrollElement.scrollTo({
-                top: latestRef.current.latestAtTop ? 0 : listEnd(),
-                behavior: 'instant',
-              });
-              recordPinPosition(
-                pinRef.current,
-                scrollElement,
-                latestRef.current.readMeasurementCorrectionPx
-              );
-              if (framed) {
-                bottomFollow.onSettledAtEnd();
-                openingRef.current = false;
+            } else if (grew && atLiveEndRef.current && !held) {
+              const explicitPin = bottomFollow.isArmed() || hasLivePin();
+              const framed = (explicitPin || pinned || atObservedEdge) && hasNewFrame();
+              if (explicitPin || framed) {
+                scrollElement.scrollTo({
+                  top: latestRef.current.latestAtTop ? 0 : listEnd(),
+                  behavior: 'instant',
+                });
+                recordPinPosition(
+                  pinRef.current,
+                  scrollElement,
+                  latestRef.current.readMeasurementCorrectionPx
+                );
+                if (framed) {
+                  bottomFollow.onSettledAtEnd();
+                  openingRef.current = false;
+                }
+                pinned = true;
+              } else {
+                pinned = followsNow();
               }
-              pinned = true;
             } else if (shrank || grew) {
               pinned = followsNow();
             }
@@ -886,6 +890,7 @@ export const useTimelineLiveEnd = ({
       doc?.addEventListener(name, onDocumentReaderIntent, { passive: true, capture: true });
       scrollElement.addEventListener(name, onReaderIntent, { passive: true, capture: true });
     });
+    scrollElement.addEventListener('touchmove', onReaderIntent, { passive: true, capture: true });
     scrollElement.addEventListener('scroll', followScroll, { capture: true, passive: true });
     if (follow) {
       scrollElement.addEventListener('scroll', onPassiveScroll, { passive: true });
@@ -896,6 +901,7 @@ export const useTimelineLiveEnd = ({
         doc?.removeEventListener(name, onDocumentReaderIntent, true);
         scrollElement.removeEventListener(name, onReaderIntent, true);
       });
+      scrollElement.removeEventListener('touchmove', onReaderIntent, true);
       scrollElement.removeEventListener('scroll', followScroll, { capture: true });
       if (follow) scrollElement.removeEventListener('scroll', onPassiveScroll);
     };

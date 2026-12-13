@@ -20,24 +20,41 @@ import {
 } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 
-/** A scroll area at its bottom: listeners by event type (no capture) and a recorded `scrollTo`. */
+/** A scroll area at its bottom: capture-before-bubble listeners and a recorded `scrollTo`. */
 const fakeScroller = () => {
-  const handlers = new Map<string, Set<() => void>>();
+  const captureHandlers = new Map<string, Set<() => void>>();
+  const bubbleHandlers = new Map<string, Set<() => void>>();
+  const mapFor = (options?: boolean | AddEventListenerOptions) =>
+    (typeof options === 'boolean' ? options : !!options?.capture)
+      ? captureHandlers
+      : bubbleHandlers;
   const element = {
     scrollHeight: 3000,
     clientHeight: 600,
     scrollTop: 2400,
     scrollTo: vi.fn(),
-    addEventListener: (type: string, handler: () => void) => {
-      const forType = handlers.get(type) ?? new Set<() => void>();
+    addEventListener: (
+      type: string,
+      handler: () => void,
+      options?: boolean | AddEventListenerOptions
+    ) => {
+      const map = mapFor(options);
+      const forType = map.get(type) ?? new Set<() => void>();
       forType.add(handler);
-      handlers.set(type, forType);
+      map.set(type, forType);
     },
-    removeEventListener: (type: string, handler: () => void) => {
-      handlers.get(type)?.delete(handler);
+    removeEventListener: (
+      type: string,
+      handler: () => void,
+      options?: boolean | EventListenerOptions
+    ) => {
+      mapFor(options).get(type)?.delete(handler);
     },
   };
-  const fire = (type: string) => handlers.get(type)?.forEach((handler) => handler());
+  const fire = (type: string) => {
+    captureHandlers.get(type)?.forEach((handler) => handler());
+    bubbleHandlers.get(type)?.forEach((handler) => handler());
+  };
   return { element, fire };
 };
 
@@ -97,7 +114,6 @@ function OpenThread({
     setFocusItem: () => undefined,
     isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
     requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
-    cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
     shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
     bottomFollow,
     threadEventsLength: rows,

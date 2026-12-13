@@ -12,7 +12,11 @@ import {
   type RoomFocusScrollControllerOptions,
   type RoomTimelineFocusItem,
 } from './roomFocusScrollController';
-import { useTimelineRowJumps } from './roomTimelineScroll';
+import { LiveReplyStore } from '../messages/live/liveReplyStore';
+import { useGestureBottomPins, useTimelineRowJumps } from './roomTimelineScroll';
+import { useViewScopedFlag } from './roomTimelineViewScope';
+import { useThreadBackPaginationController } from './threadBackPaginationController';
+import { contentResizeEntries, ingestLiveFrame } from './test-utils/liveEndFixture';
 import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
@@ -68,7 +72,7 @@ const setup = (scrollArea: HTMLDivElement | null, overrides: Partial<Options> = 
     scrollToItem: vi.fn<Options['scrollToItem']>(() => true),
     setAtBottom: vi.fn<Options['setAtBottom']>(),
     setFocusItem: vi.fn<Options['setFocusItem']>(),
-    cancelThreadOpenBottomPin: vi.fn<Options['cancelThreadOpenBottomPin']>(),
+    cancelThreadOpenBottomPin: vi.fn<NonNullable<Options['cancelThreadOpenBottomPin']>>(),
   };
   const rows = overrides.threadFilteredEvents ?? [];
   const options: Options = {
@@ -497,6 +501,148 @@ describe('reader gestures', () => {
     actInDom(() => root.unmount());
     gesture('keydown');
     expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps streaming follow after a no-op wheel or touchmove at the thread bottom when mounted with useTimelineLiveEnd', () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    type ResizeCallback = (entries: ResizeObserverEntry[]) => void;
+    let resize: ResizeCallback | undefined;
+    const previousResizeObserver = globalThis.ResizeObserver;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: ResizeCallback) {
+          resize = callback;
+        }
+        observe = vi.fn();
+        disconnect = vi.fn();
+      }
+    );
+
+    const area = makeScrollArea('$reply');
+    const content = document.createElement('div');
+    area.appendChild(content);
+    let scrollHeight = 1000;
+    const clientHeight = 400;
+    let scrollTop = 600;
+    Object.defineProperties(area, {
+      scrollHeight: { configurable: true, get: () => scrollHeight },
+      clientHeight: { configurable: true, get: () => clientHeight },
+      scrollTop: {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value: number) => {
+          scrollTop = value;
+        },
+      },
+    });
+    area.scrollTo = vi.fn((arg?: ScrollToOptions | number, y?: number) => {
+      scrollTop = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+      area.dispatchEvent(new Event('scroll'));
+    });
+
+    const liveReplies = new LiveReplyStore();
+    const scrollRef = { current: area };
+    const contentRef = { current: content };
+    const atLiveEndRef = { current: true };
+    const pins = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const onThreadTakeover = vi.fn();
+    const { options: baseFocusOptions } = setup(area, {
+      threadId: '$thread',
+      bottomFollow,
+      scrollToBottomRef: pins,
+      cancelThreadOpenBottomPin: undefined,
+    });
+    baseFocusOptions.scrollRef = scrollRef;
+    let backControllerRef: ReturnType<typeof useThreadBackPaginationController> | undefined;
+
+    function ThreadBothHooks() {
+      const backController = useThreadBackPaginationController();
+      backControllerRef = backController;
+      const readerScrolledRef = useViewScopedFlag(`${ROOM}|$thread`);
+      const [, setTick] = useState(0);
+      const gesturePins = useGestureBottomPins({
+        backController,
+        scrollToBottomRef: pins,
+        readerScrolledRef,
+        onFirstGesture: () => setTick((n) => n + 1),
+        onThreadTakeover,
+        bottomFollow,
+      });
+      useRoomFocusScrollController({
+        ...baseFocusOptions,
+        isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
+        requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
+        shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
+      });
+      useTimelineLiveEnd({
+        surface: readerScrolledRef.current.value ? 'thread' : undefined,
+        itemCount: 1,
+        virtualizer: { scrollToIndex: vi.fn(), cancelScroll: vi.fn() },
+        opensAtLatest: true,
+        roomId: ROOM,
+        scrollElement: area,
+        contentRef,
+        atLiveEndRef,
+        scrollToBottomRef: pins,
+        committedView: `${ROOM}|$thread|threaded`,
+        bottomFollow,
+        shouldApplyBottomPin: gesturePins.shouldApplyBottomPin,
+        onReaderGesture: gesturePins.onThreadGesture,
+        liveReplies,
+        matchesReply: (id) => id === '$reply',
+      });
+      return null;
+    }
+
+    const root = createRoot(document.createElement('div'));
+    try {
+      actInDom(() => root.render(<ThreadBothHooks />));
+      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
+      bottomFollow.arm();
+      backControllerRef?.requestOpenBottomPin(pins);
+
+      // No-op downward wheel clamped at the bottom (emits no scroll event).
+      const row = firstRow(area);
+      actInDom(() => {
+        row.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+      });
+      expect(bottomFollow.isArmed()).toBe(false);
+      expect(backControllerRef?.isOpenBottomPinSuppressed()).toBe(true);
+      expect(onThreadTakeover).toHaveBeenCalledTimes(1);
+
+      // Next streaming frame grows content by 120 px: must follow with 0 px gap.
+      ingestLiveFrame(liveReplies, ROOM, 0, '$reply');
+      scrollHeight = 1120;
+      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
+      expect(scrollTop).toBe(720);
+
+      // No-op touchmove clamped at the bottom: cancels pins via the single owner and keeps following.
+      actInDom(() => {
+        row.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      });
+      expect(onThreadTakeover).toHaveBeenCalledTimes(2);
+      ingestLiveFrame(liveReplies, ROOM, 1, '$reply');
+      scrollHeight = 1200;
+      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
+      expect(scrollTop).toBe(800);
+
+      // Scrolling up away from the bottom still hands ownership to the reader.
+      actInDom(() => {
+        row.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }));
+        scrollTop = 500;
+        area.dispatchEvent(new Event('scroll'));
+      });
+      ingestLiveFrame(liveReplies, ROOM, 2, '$reply');
+      scrollHeight = 1300;
+      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
+      expect(scrollTop).toBe(500);
+    } finally {
+      actInDom(() => root.unmount());
+      liveReplies.clear();
+      vi.stubGlobal('ResizeObserver', previousResizeObserver);
+    }
   });
 });
 

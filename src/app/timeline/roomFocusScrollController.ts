@@ -102,7 +102,8 @@ export type RoomFocusScrollControllerOptions = {
   suppressFocusPaginationRef: MutableRefObject<boolean>;
   isThreadOpenBottomPinSuppressed: () => boolean;
   requestThreadOpenBottomPin: () => boolean;
-  cancelThreadOpenBottomPin: () => void;
+  /** Ends the thread's opening pin on reader gestures when `useTimelineLiveEnd` does not own them. */
+  cancelThreadOpenBottomPin?: () => void;
   shouldApplyThreadBottomPin: (count: number) => boolean;
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   threadEventsLength: number;
@@ -141,7 +142,6 @@ const DEFAULT_BRANCH_OPTIONS = {
   suppressFocusPaginationRef: { current: false } as MutableRefObject<boolean>,
   isThreadOpenBottomPinSuppressed: ALWAYS_FALSE,
   requestThreadOpenBottomPin: ALWAYS_FALSE,
-  cancelThreadOpenBottomPin: NOOP,
   threadEventIndexMapRef: { current: new Map<string, number>() },
   threadEventsLength: 0,
   threadFilteredEvents: EMPTY_EVENTS,
@@ -627,7 +627,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
 type GestureListeners = {
   scrollArea: HTMLElement;
   threadId?: string;
-  cancelThreadOpenBottomPin: () => void;
+  cancelThreadOpenBottomPin?: () => void;
   detach: () => void;
 };
 
@@ -653,8 +653,12 @@ const useReaderGestures = (
     }
     attached?.detach();
     listening.listeners = undefined;
-    if (!scrollArea) return;
-    const onGesture = threadId ? () => cancelThreadOpenBottomPin() : endMarkerOpening;
+    const onGesture = threadId
+      ? cancelThreadOpenBottomPin
+        ? () => cancelThreadOpenBottomPin()
+        : undefined
+      : endMarkerOpening;
+    if (!scrollArea || !onGesture) return;
     READER_GESTURES.forEach((type) =>
       scrollArea.addEventListener(type, onGesture, { passive: true })
     );
