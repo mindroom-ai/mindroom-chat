@@ -382,6 +382,61 @@ it.each(['visible', 'parked'] as const)(
   }
 );
 
+it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
+  'keeps only safe folded caption text on cold reopen (%s)',
+  async (source) => {
+    const room = setup().roomById.get(ORCHARD)!;
+    const send = { id: 'send', version: 2, total: 2 };
+    const file = root();
+    file.event.content = {
+      msgtype: 'm.file',
+      body: 'notes.txt',
+      url: 'mxc://example.org/notes',
+      'io.mindroom.submission': { ...send, index: 0, role: 'attachment', more: true },
+    };
+    const text = reply('$caption', 200, 'Lavender', {
+      'io.mindroom.submission': { ...send, index: 1, role: 'caption', more: false },
+    });
+    const caption = source === 'encrypted caption' ? decrypted(text) : text;
+    const answer = reply('$answer', 300, 'Bring a spade');
+    await room.addLiveEvents([file, caption, answer], { addToState: false, fromCache: true });
+    const edited = source.endsWith('edit');
+    if (edited) {
+      const edit = reply('$edit', 400, '* Lavender beds', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+        'm.new_content': { msgtype: 'm.text', body: 'Lavender beds' },
+      });
+      caption.makeReplaced(source === 'encrypted edit' ? decrypted(edit) : edit);
+    }
+    const live = liveEntry(room);
+    const title = edited ? 'Lavender beds' : 'Lavender';
+    expect(live.summaryText).toBe(title);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      captureLive(room, live),
+    ]);
+    const row = await savedRow();
+    if (source.startsWith('encrypted')) {
+      expect(JSON.stringify(row)).not.toContain('Lavender');
+      return;
+    }
+    const cold = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
+    expect(cold(row).entry?.summaryText).toBe(title);
+    await saveRoomEventsToCache(SESSION, ORCHARD, [
+      {
+        ...file.event,
+        event_id: '$redaction',
+        type: 'm.room.redaction',
+        redacts: source,
+        content: {},
+      },
+    ]);
+    const after = cold(await savedRow()).entry!;
+    expect.soft(after.summaryText).not.toContain('Lavender');
+    expect.soft(after.searchableText).not.toContain('lavender');
+    expect(after.threadRecord.presentation.latestReplyPreviewText).toBe('Bring a spade');
+  }
+);
+
 it('keeps a checkpoint-only thread after its preview reply is redacted before listing', async () => {
   const older = reply('$older', 200, 'Use the clay pot');
   const latest = reply('$latest', 300, 'Use the wooden planter');
