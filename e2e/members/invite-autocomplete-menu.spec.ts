@@ -122,6 +122,7 @@ const openInvite = async (page: Page, seeded: Seed) => {
   await page.getByRole('menuitem', { name: 'Invite', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: new RegExp(`Invite to .*${seeded.roomName}`) });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('searchbox')).toBeFocused();
   return dialog;
 };
 
@@ -213,8 +214,15 @@ const checkDesktopFraming = async (dialog: Locator) => {
     })
     .toBeLessThan(2);
   const bounds = await box(dialog);
+  expect(bounds.width).toBeCloseTo(520, 0);
   expect(bounds.height).toBeGreaterThan(300);
   expect(bounds.height).toBeLessThanOrEqual(640 + 1);
+  const row = rowByName(dialog, 'Alice Adams');
+  const action = row.getByRole('button');
+  const background = () => action.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const idle = await background();
+  await row.getByText('Alice Adams', { exact: true }).hover();
+  await expect.poll(background).not.toBe(idle);
   const modSwitch = dialog.getByRole('switch');
   await expect(modSwitch).toBeChecked();
   const modBox = await box(modSwitch);

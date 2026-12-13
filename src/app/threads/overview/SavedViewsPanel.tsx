@@ -1,6 +1,6 @@
 import { IconCheck, IconPencil, IconStar, IconTrash, IconX } from '@tabler/icons-react';
-import { Button, Text } from 'folds';
-import { useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
+import { Text } from 'folds';
+import { useId, useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   createDefaultThreadFilterState,
@@ -18,6 +18,8 @@ import {
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
 import * as shared from './ThreadFilterDropdown.css';
 import type { SavedViewsFacet } from './useSavedViewsFacet';
 import * as css from './UnifiedFiltersPopover.css';
@@ -46,7 +48,6 @@ const errors = {
 
 const focusRename = (input: HTMLInputElement | null) => input?.focus({ preventScroll: true });
 const nameInput = {
-  className: css.SavedViewInput,
   maxLength: MAX_SAVED_THREAD_VIEW_NAME_LENGTH,
   autoComplete: 'off',
   ...ownDirectionLine,
@@ -67,6 +68,7 @@ export function SavedViewsPanel({
   const [editingId, setEditingId] = useState<string>();
   const [error, setError] = useState<ViewError>();
   const saveInput = useRef<HTMLInputElement>(null);
+  const saveHintId = useId();
   const firstPreset = useRef<HTMLButtonElement>(null);
   const clearError = () => setError(undefined);
   const editView = (id?: string) => {
@@ -134,13 +136,15 @@ export function SavedViewsPanel({
         onSubmit={(event) => submitName(event, view.id)}
       >
         {editing ? (
-          <input
-            {...nameInput}
-            ref={focusRename}
-            aria-label={renameLabel}
-            onKeyDown={cancelOnEscape}
-            defaultValue={view.name}
-          />
+          <div className={css.SavedViewField}>
+            <TextField
+              {...nameInput}
+              ref={focusRename}
+              ariaLabel={renameLabel}
+              onKeyDown={cancelOnEscape}
+              defaultValue={view.name}
+            />
+          </div>
         ) : (
           applyButton(name, view.state, view.id)
         )}
@@ -196,26 +200,32 @@ export function SavedViewsPanel({
       }}
     >
       <form className={shared.OptionRow} onSubmit={submitName}>
-        <input
-          {...nameInput}
-          ref={saveInput}
-          disabled={!canSave}
-          aria-label={t('allThreads.views.name')}
-          placeholder={
-            canSave ? t('allThreads.views.saveCurrent') : t('threadFilter.saveCurrentHint')
-          }
-          data-initial-focus={autoFocusSave ? '' : undefined}
-        />
-        <Button
+        <div className={css.SavedViewField}>
+          <TextField
+            {...nameInput}
+            ref={saveInput}
+            disabled={!canSave}
+            ariaLabel={t('allThreads.views.name')}
+            placeholder={canSave ? t('allThreads.views.saveCurrent') : undefined}
+            aria-describedby={canSave ? undefined : saveHintId}
+            data-initial-focus={autoFocusSave ? '' : undefined}
+          />
+        </div>
+        <KitButton
           type="submit"
-          size="300"
-          variant="Primary"
-          className={css.SavedViewAction}
+          size="sm"
+          tone="primary"
+          className={css.SavedViewSave}
           disabled={!canSave}
         >
-          <Text size="B300">{saveLabel}</Text>
-        </Button>
+          {saveLabel}
+        </KitButton>
       </form>
+      {!canSave && (
+        <Text as="div" id={saveHintId} size="T200">
+          {t('threadFilter.saveCurrentHint')}
+        </Text>
+      )}
       {error && (
         <Text as="p" size="T200" role="alert">
           {t(errors[error], {

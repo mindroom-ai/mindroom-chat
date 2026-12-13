@@ -1,19 +1,11 @@
 import { useId, useMemo, useState, useSyncExternalStore } from 'react';
-import {
-  Box,
-  Button,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Switch,
-  Text,
-  color,
-  config,
-} from 'folds';
-import { FocusTrap } from 'focus-trap-react';
+import { Box, Spinner, Switch, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from '../../../ui/DialogChrome';
+import { SheetTitleBar } from '../../../ui/DialogChrome.css';
+import { ModalLayer } from '../../../ui/ModalLayer';
+import { KitButton } from '../../../ui/kit/Button';
+import { SheetActions } from '../../../ui/kit/PropertyList';
 import { Dialog, Header } from '../../../ui/glass/GlassPrimitives';
 import { useSyncEngine } from '../../../event-store/engine/engineContext';
 import type { OfflineRoomSnapshot } from '../../../event-store/engine/roomOffline';
@@ -67,77 +59,65 @@ type ClearContentDialogProps = {
   failed: boolean;
 };
 
-const DIALOG_HEADER_STYLE = {
-  paddingBlock: 0,
-  paddingInlineStart: config.space.S400,
-  paddingInlineEnd: config.space.S200,
-};
-
 function ClearContentDialog({ onCancel, onConfirm, clearing, failed }: ClearContentDialogProps) {
   const { t } = useTranslation();
   const titleId = useId();
   const descriptionId = useId();
   const cancelLabel = t(`${OFFLINE_KEY}.cancel`);
-  const trapOptions = {
-    initialFocus: false as const,
-    clickOutsideDeactivates: true,
-    onDeactivate: onCancel,
-  };
-
-  const header = (
-    <Header variant="Surface" size="500" style={DIALOG_HEADER_STYLE}>
-      <Box grow="Yes">
-        <Text id={titleId} size="H4">
-          {t(`${OFFLINE_KEY}.clearTitle`)}
-        </Text>
-      </Box>
-      <DialogCloseButton label={cancelLabel} onClick={onCancel} />
-    </Header>
-  );
-
-  const actions = (
-    <Box direction="Column" gap="200">
-      <Button
-        variant="Critical"
-        disabled={clearing}
-        before={clearing ? <Spinner variant="Critical" fill="Solid" size="100" /> : undefined}
-        onClick={onConfirm}
-      >
-        <Text size="B400">{t(`${OFFLINE_KEY}.clearConfirm`)}</Text>
-      </Button>
-      <Button variant="Secondary" fill="Soft" disabled={clearing} onClick={onCancel}>
-        <Text size="B400">{cancelLabel}</Text>
-      </Button>
-    </Box>
-  );
 
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <FocusTrap focusTrapOptions={trapOptions}>
-          <Dialog
-            variant="Surface"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            aria-describedby={descriptionId}
-          >
-            {header}
-            <Box direction="Column" gap="400" style={{ padding: config.space.S400 }}>
-              <Text id={descriptionId} priority="400">
-                {t(`${OFFLINE_KEY}.clearDescription`)}
-              </Text>
-              {failed ? (
-                <Text style={{ color: color.Critical.Main }}>
-                  {t(`${OFFLINE_KEY}.clearFailed`)}
-                </Text>
-              ) : null}
-              {actions}
-            </Box>
-          </Dialog>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <ModalLayer
+      role="alertdialog"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      busy={clearing}
+      onClose={onCancel}
+      focus={{ initialFocus: false }}
+    >
+      <Dialog
+        style={{
+          inlineSize: 'min(26rem, calc(100vi - 2rem))',
+          maxInlineSize: 'none',
+          maxBlockSize: 'calc(100dvb - 2rem)',
+          overflow: 'auto',
+        }}
+      >
+        <Header size="500" className={SheetTitleBar}>
+          <Text id={titleId} as="h2" size="H4" style={{ flexGrow: 1 }}>
+            {t(`${OFFLINE_KEY}.clearTitle`)}
+          </Text>
+          <DialogCloseButton
+            label={t('sharedUi.textViewer.close')}
+            disabled={clearing}
+            onClick={onCancel}
+          />
+        </Header>
+        <Box direction="Column" gap="400" style={{ padding: config.space.S400 }}>
+          <Text id={descriptionId} priority="400">
+            {t(`${OFFLINE_KEY}.clearDescription`)}
+          </Text>
+          {failed && (
+            <Text role="alert" style={{ color: color.Critical.Main }}>
+              {t(`${OFFLINE_KEY}.clearFailed`)}
+            </Text>
+          )}
+          <SheetActions>
+            <KitButton tone="neutral" disabled={clearing} onClick={onCancel}>
+              {cancelLabel}
+            </KitButton>
+            <KitButton
+              tone="critical"
+              fill="Solid"
+              disabled={clearing}
+              before={clearing ? <Spinner variant="Critical" fill="Solid" size="100" /> : undefined}
+              onClick={onConfirm}
+            >
+              {t(`${OFFLINE_KEY}.clearConfirm`)}
+            </KitButton>
+          </SheetActions>
+        </Box>
+      </Dialog>
+    </ModalLayer>
   );
 }
 
@@ -257,40 +237,31 @@ export function OfflineRoomSettings({ roomId }: OfflineRoomSettingsProps) {
       </Box>
       <Box gap="200" wrap="Wrap">
         {snapshot.downloading ? (
-          <Button
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
+          <KitButton
+            size="sm"
             before={<Spinner size="100" variant="Secondary" fill="Soft" />}
             onClick={() => offline.cancel(roomId)}
           >
-            <Text size="B300">{t('featureUi.roomSettings.general.offline.cancelDownload')}</Text>
-          </Button>
+            {t(`${OFFLINE_KEY}.cancelDownload`)}
+          </KitButton>
         ) : (
-          <Button
-            size="300"
-            radii="300"
-            variant="Primary"
+          <KitButton
+            size="sm"
+            tone="primary"
             fill="Soft"
             onClick={() => offline.download(roomId, { includeAllMedia })}
           >
-            <Text size="B300">
-              {t('featureUi.roomSettings.general.offline.downloadEntireRoom')}
-            </Text>
-          </Button>
+            {t(`${OFFLINE_KEY}.downloadEntireRoom`)}
+          </KitButton>
         )}
-        <Button
-          variant="Critical"
+        <KitButton
+          tone="critical"
           fill="None"
-          size="300"
-          radii="300"
+          size="sm"
           onClick={() => setClearPhase('confirming')}
         >
-          <Text size="B300">
-            {t('featureUi.roomSettings.general.offline.clearDownloadedContent')}
-          </Text>
-        </Button>
+          {t(`${OFFLINE_KEY}.clearDownloadedContent`)}
+        </KitButton>
       </Box>
       <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
         <Box direction="Column">

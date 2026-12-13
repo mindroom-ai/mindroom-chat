@@ -1,98 +1,64 @@
 // @vitest-environment jsdom
 
-import React, { act } from 'react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { JoinRule, type MatrixClient } from 'matrix-js-sdk';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomAccessControl } from './RoomAccessControl';
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-vi.mock('folds', async () => {
-  const actual = await vi.importActual<typeof import('folds')>('folds');
-  const Wrapper = ({ children }: { children?: React.ReactNode }) =>
-    React.createElement(React.Fragment, null, children);
-  return {
-    ...actual,
-    Overlay: ({ open, children }: { open?: boolean; children?: React.ReactNode }) =>
-      open ? children : null,
-    OverlayBackdrop: Wrapper,
-    OverlayCenter: Wrapper,
-  };
-});
 
 const mx = {
   getRoom: vi.fn(() => null),
   getRooms: vi.fn(() => []),
   getUserId: vi.fn(() => '@me:example.org'),
-  joinRoom: vi.fn(async () => ({})),
-  knockRoom: vi.fn(async () => ({ room_id: '!private:example.org' })),
   on: vi.fn(),
   removeListener: vi.fn(),
 } as unknown as MatrixClient;
 
-const tab = (shiftKey = false) => {
-  const target = document.activeElement ?? document.body;
-  const event = new KeyboardEvent('keydown', {
-    key: 'Tab',
-    shiftKey,
-    bubbles: true,
-    cancelable: true,
-  });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-  return event;
-};
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
+});
 
-describe('RoomAccessControl request dialog focus', () => {
-  let container: HTMLDivElement;
-  let root: Root;
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
-  beforeEach(() => {
-    container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-          >
-            {(access) => <button onClick={access.activate}>Request to join</button>}
-          </RoomAccessControl>
-          <button type="button">Outside</button>
-        </MatrixClientProvider>
-      );
-    });
-    const trigger = Array.from(container.querySelectorAll('button')).find(
-      (button) => button.textContent === 'Request to join'
-    );
-    act(() => trigger?.click());
-  });
+it('focuses the request message, wraps Tab inside the dialog, and restores focus on close', async () => {
+  render(
+    <MatrixClientProvider value={mx}>
+      <RoomAccessControl
+        roomIdOrAlias="!private:example.org"
+        roomName="Private room"
+        joinRule={JoinRule.Knock}
+      >
+        {(access) => (
+          <button type="button" onClick={access.activate}>
+            Request to join
+          </button>
+        )}
+      </RoomAccessControl>
+      <button type="button">Outside</button>
+    </MatrixClientProvider>
+  );
+  const trigger = screen.getByRole('button', { name: 'Request to join' });
+  trigger.focus();
+  fireEvent.click(trigger);
 
-  afterEach(() => {
-    act(() => root.unmount());
-    container.remove();
-  });
+  const dialog = within(screen.getByRole('dialog', { name: 'Request to join Private room' }));
+  const message = dialog.getByRole('textbox', { name: 'Message (optional)' });
+  const first = dialog.getByRole('button', { name: 'Close' });
+  const last = dialog.getByRole('button', { name: 'Send request' });
+  await waitFor(() => expect(document.activeElement).toBe(message));
 
-  it('wraps Tab and Shift+Tab inside the dialog', () => {
-    const dialog = container.querySelector<HTMLElement>('[role="dialog"]');
-    const message = container.querySelector<HTMLTextAreaElement>('textarea[name="reasonInput"]');
-    const buttons = Array.from(dialog?.querySelectorAll('button') ?? []);
-    const last = buttons.at(-1);
-    expect(document.activeElement).toBe(message);
+  last.focus();
+  expect(fireEvent.keyDown(last, { key: 'Tab' })).toBe(false);
+  expect(document.activeElement).toBe(first);
+  expect(fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(last);
 
-    act(() => last?.focus());
-    expect(tab().defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(message);
-
-    expect(tab(true).defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(last);
-    expect(dialog?.contains(document.activeElement)).toBe(true);
-  });
+  fireEvent.click(first);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
 });

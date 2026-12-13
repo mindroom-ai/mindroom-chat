@@ -176,6 +176,8 @@ Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `Fo
 
 `Button`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, and `InlineEditableText` cover the common controls. `PropertyList`, `PropertyRow`, `SectionLabel`, and `SheetActions` compose their layout. `Chip`, `Surface`, `MenuItem`, `MenuSwitchEntry`, and `ChoiceMenu` are also available, along with the kit's prop and option types. `MemberPicker` takes display data, not Matrix objects.
 
+For an anchored dialog popover, compose `PopOut` with `<Menu role="dialog" aria-label="...">` and the shared `FocusTrap` from `focus-trap-react`. For a custom floating card or panel, use `Surface`, whose default `level="overlay"` has an overridable 14px radius. See [anchored dialog popovers and floating surfaces](design/components.md#anchored-dialog-popovers-and-floating-surfaces) for focus and dismissal guidance.
+
 When migrating a plugin, replace raw `folds` surface and overlay imports and raw JSX `<input>`, `<select>`, `<textarea>`, and `<dialog>` elements with their SDK equivalents. `eslint.config.plugin.mjs` rejects these imports and elements, except `<input type="file">`. See the [component cookbook](design/components.md) for recipes.
 
 #### Text as the app shows it

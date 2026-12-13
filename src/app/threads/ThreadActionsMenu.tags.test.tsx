@@ -9,10 +9,6 @@ import { ThreadActionsMenu } from './ThreadActionsMenu';
 // A phone's thread menu holds the tags at its top. A tag write there does not hold the menu open,
 // and removing a tag with its focused ✕ leaves the focus on the tags section.
 
-vi.mock('./ThreadContextBanner.css', () => ({
-  TagPickerInput: 'input',
-  TagPickerInputContainer: 'container',
-}));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
@@ -68,8 +64,12 @@ vi.mock('focus-trap-react', async (original) => {
 });
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content, anchor }: { content: React.ReactNode; anchor: unknown }) =>
-    anchor ? content : null,
+  PopOut: ({ children, content, anchor }: React.ComponentProps<typeof import('folds').PopOut>) => (
+    <>
+      {children}
+      {anchor ? content : null}
+    </>
+  ),
   Overlay: ({ children }: { children: React.ReactNode }) => children,
 }));
 
@@ -173,6 +173,7 @@ describe('ThreadActionsMenu tags at its top', () => {
     removeFocused('uploads');
     expect(document.activeElement).toBe(tagSection());
     expect(tagSection()!.getAttribute('role')).toBe('group');
+    expect(tagSection()!.querySelector('button[aria-label="Add tag"]')).not.toBeNull();
     expect(tagSection()!.tabIndex).toBe(-1);
     // The client shows the pending removal at once.
     state.displayTags = ['flaky', 'networking'];

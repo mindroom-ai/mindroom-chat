@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixError } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
@@ -19,17 +20,15 @@ const getRoom = (roomId: string) => ({
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ leave, forget, getRoom }),
 }));
-// jsdom has no layout, so focus-trap finds nothing tabbable; the trap itself is not under test.
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
-}));
-
 describe('LeaveRoomPrompt', () => {
   let host: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      new DOMRect(),
+    ] as unknown as DOMRectList);
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -41,6 +40,7 @@ describe('LeaveRoomPrompt', () => {
     leave.mockReset();
     forget.mockReset();
     roomNames.clear();
+    vi.restoreAllMocks();
   });
 
   const show = (store = createStore(), roomId = '!r:test') => {
@@ -148,6 +148,50 @@ describe('LeaveRoomPrompt', () => {
     act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click());
     expect(requestClose).toHaveBeenCalledOnce();
     expect(leave).not.toHaveBeenCalled();
+  });
+
+  it('starts on the alertdialog so Enter and Space do not leave the room', async () => {
+    show();
+    const dialog = screen.getByRole('alertdialog', { name: 'Leave Room' });
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+    fireEvent.keyDown(dialog, { key: 'Enter' });
+    fireEvent.keyDown(dialog, { key: ' ' });
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  const pressBackdrop = () => {
+    const backdrop = document.querySelector('[data-modal-layer]')?.firstElementChild;
+    if (!backdrop) throw new Error('Missing backdrop');
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+  };
+
+  it.each(['Escape', 'backdrop'] as const)('dismisses an idle prompt via %s', (method) => {
+    const { requestClose } = show();
+    if (method === 'Escape') fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+    else pressBackdrop();
+    expect(requestClose).toHaveBeenCalledOnce();
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it('locks dismissal and the Forget toggle while leaving', () => {
+    leave.mockImplementationOnce(() => new Promise(() => undefined));
+    const { requestClose, leaveButton } = show();
+    fireEvent.click(leaveButton);
+
+    const dialog = screen.getByRole('alertdialog');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    pressBackdrop();
+    for (const button of [
+      screen.getByRole('button', { name: 'Close' }),
+      screen.getByRole('button', { name: 'Cancel' }),
+      screen.getByRole('switch', { name: 'Forget this room' }),
+      leaveButton,
+    ]) {
+      expect(button).toHaveProperty('disabled', true);
+    }
+    expect(requestClose).not.toHaveBeenCalled();
+    expect(leave).toHaveBeenCalledOnce();
   });
 
   it("asks in a space's words, offers no forgetting, and leaves", async () => {

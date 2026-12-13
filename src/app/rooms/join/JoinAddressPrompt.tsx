@@ -1,25 +1,16 @@
 import { ChangeEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { FocusTrap } from 'focus-trap-react';
 import { useAtomValue } from 'jotai';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { JoinRule, MatrixError } from 'matrix-js-sdk';
-import {
-  Box,
-  Button,
-  Icon,
-  Icons,
-  Input,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Text,
-} from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import classNames from 'classnames';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
-import { Dialog, Header, IconButton } from '../../ui/glass/GlassPrimitives';
+import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
+import { ModalLayer } from '../../ui/ModalLayer';
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
 import { RoomSummaryLoader } from '../RoomSummaryLoader';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -28,7 +19,6 @@ import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { stopPropagation } from '../../lib/keyboard';
 import { getExplorePath } from '../../routes/pathUtils';
 import { JoinRoomRow, ROW_ACTION_ATTRIBUTE } from './JoinRoomRow';
 import {
@@ -177,32 +167,23 @@ function DirectoryRooms({ search, term, onOpen }: DirectoryRoomsProps) {
       )}
       {directory.isError && !hidden && (
         <Box justifyContent="Center" className={css.Status}>
-          <Button
-            variant="Secondary"
-            fill="Soft"
-            size="300"
-            radii="300"
-            onClick={() => void directory.refetch()}
-          >
-            <Text size="B300">{t('sharedUi.roomCard.retry')}</Text>
-          </Button>
+          <KitButton size="sm" onClick={() => void directory.refetch()}>
+            {t('sharedUi.roomCard.retry')}
+          </KitButton>
         </Box>
       )}
       {directory.hasNextPage && (
         <Box justifyContent="Center" className={css.Status}>
-          <Button
-            variant="Secondary"
-            fill="Soft"
-            size="300"
-            radii="300"
+          <KitButton
+            size="sm"
             disabled={directory.isFetchingNextPage}
             onClick={() => void directory.fetchNextPage()}
             before={
               directory.isFetchingNextPage ? <Spinner variant="Secondary" size="100" /> : undefined
             }
           >
-            <Text size="B300">{t('mindroomUi.notices.showMore')}</Text>
-          </Button>
+            {t('mindroomUi.notices.showMore')}
+          </KitButton>
         </Box>
       )}
     </>
@@ -268,36 +249,23 @@ export function JoinRoomPanel({ onOpen, onExplore }: JoinRoomPanelProps) {
   return (
     <div className={css.Panel}>
       <div className={css.Field}>
-        <Input
+        <TextField
           ref={fieldRef}
-          className={dialogCss.InsetField}
           type="search"
           value={search}
           onChange={(event: ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)}
           onKeyDown={handleFieldKeys}
           placeholder={t('sharedUi.joinAddressPrompt.searchOrPaste')}
-          aria-label={t('sharedUi.joinAddressPrompt.searchOrPaste')}
-          before={<Icon size="200" src={Icons.Search} />}
-          after={
-            search ? (
-              <IconButton
-                type="button"
-                size="300"
-                radii="Pill"
-                className={dialogCss.TouchIcon}
-                aria-label={t('mindroomUi.message-search.searchInput.clear')}
-                onClick={() => {
-                  setSearch('');
-                  fieldRef.current?.focus();
-                }}
-              >
-                <Icon size="50" src={Icons.Cross} />
-              </IconButton>
-            ) : undefined
+          ariaLabel={t('sharedUi.joinAddressPrompt.searchOrPaste')}
+          before={<Icon size="100" src={Icons.Search} />}
+          clear={
+            search
+              ? {
+                  label: t('mindroomUi.message-search.searchInput.clear'),
+                  onClear: () => setSearch(''),
+                }
+              : undefined
           }
-          variant="Background"
-          size="400"
-          radii="400"
           // Not a sign-in field: password managers leave it alone.
           autoComplete="off"
           data-1p-ignore
@@ -348,42 +316,31 @@ type JoinAddressPromptProps = {
 
 const TITLE_ID = 'join-address-prompt-title';
 
-// Clicking outside or pressing Escape closes the dialog. The search field focuses itself.
-const TRAP_DISMISSAL = { clickOutsideDeactivates: true, escapeDeactivates: stopPropagation };
-
 /** The Join a Room dialog: public rooms of the user's server, and any address pasted in. */
 export function JoinAddressPrompt({ onOpen, onCancel, returnFocusTo }: JoinAddressPromptProps) {
   const { t } = useTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
 
   return (
-    <Overlay backdrop={<OverlayBackdrop />} open>
-      <OverlayCenter className={phone ? modalCss.PhoneOverlayCenter : modalCss.SafeOverlayCenter}>
-        <FocusTrap
-          focusTrapOptions={{
-            ...TRAP_DISMISSAL,
-            initialFocus: false,
-            setReturnFocus: (previous) => (returnFocusTo?.isConnected ? returnFocusTo : previous),
-            onDeactivate: onCancel,
-          }}
-        >
-          <Dialog
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={TITLE_ID}
-            variant="Surface"
-            className={classNames(css.Dialog, phone && modalCss.PhoneModal)}
-          >
-            <Header size="500" className={dialogCss.SheetTitleBar}>
-              <Text id={TITLE_ID} as="h2" size="H4" style={{ flexGrow: 1 }}>
-                {t('sharedUi.joinAddressPrompt.joinARoom')}
-              </Text>
-              <DialogCloseButton onClick={onCancel} label={t('sharedUi.joinAddressPrompt.close')} />
-            </Header>
-            <JoinRoomPanel onOpen={onOpen} onExplore={onCancel} />
-          </Dialog>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <ModalLayer
+      aria-labelledby={TITLE_ID}
+      onClose={onCancel}
+      centerClassName={phone ? modalCss.PhoneOverlayCenter : modalCss.SafeOverlayCenter}
+      fillFrame={phone}
+      focus={{
+        initialFocus: false,
+        setReturnFocus: (previous) => (returnFocusTo?.isConnected ? returnFocusTo : previous),
+      }}
+    >
+      <Dialog variant="Surface" className={classNames(css.Dialog, phone && modalCss.PhoneModal)}>
+        <Header size="500" className={dialogCss.SheetTitleBar}>
+          <Text id={TITLE_ID} as="h2" size="H4" style={{ flexGrow: 1 }}>
+            {t('sharedUi.joinAddressPrompt.joinARoom')}
+          </Text>
+          <DialogCloseButton onClick={onCancel} label={t('sharedUi.joinAddressPrompt.close')} />
+        </Header>
+        <JoinRoomPanel onOpen={onOpen} onExplore={onCancel} />
+      </Dialog>
+    </ModalLayer>
   );
 }

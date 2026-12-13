@@ -6,6 +6,7 @@ import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { describeError } from '../lib/describeError';
 import { ownDirectionLine } from '../ui/directional';
+import { TextField } from '../ui/kit/TextField';
 import { isComposingKey } from '../shortcuts/shortcuts';
 import {
   getThreadSummaryActionError,
@@ -125,40 +126,47 @@ export function InlineThreadTitleEditor({
   };
 
   const length = titleLength(shown.draft);
+  const tooLong = shown.tooLong && length > SUMMARY_MAX_LENGTH;
   return (
     <>
-      <input
-        ref={inputRef}
-        className={css.TitleInput}
-        aria-label={t('threadActions.summary')}
-        aria-invalid={shown.tooLong && length > SUMMARY_MAX_LENGTH ? true : undefined}
-        value={shown.draft}
-        disabled={shown.saving}
-        onChange={(event) => update({ ...shown, draft: event.target.value })}
-        onBlur={save}
-        // The banner's own menu waits: right-click and the menu keys keep the field's native menu.
+      <div
+        className={css.TitleEditor}
+        // A right-click anywhere in the editor belongs to the field, not the banner's menu.
         onContextMenu={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-            event.stopPropagation();
-            return;
-          }
-          // An input method's Enter and Escape confirm or drop its candidate, not the title.
-          const composing = isComposingKey(event.nativeEvent);
-          if (event.key === 'Enter' && !composing) {
-            event.preventDefault();
-            save();
-          } else if (event.key === 'Escape') {
-            // The thread's own Escape (back to the composer, read) waits for the field to close.
-            event.stopPropagation();
-            if (composing) return;
-            event.preventDefault();
-            update(undefined);
-          }
-        }}
-        {...ownDirectionLine}
-      />
-      {shown.tooLong && length > SUMMARY_MAX_LENGTH && (
+      >
+        <TextField
+          ref={inputRef}
+          appearance="quiet"
+          className={css.TitleInput}
+          ariaLabel={t('threadActions.summary')}
+          aria-invalid={tooLong ? true : undefined}
+          data-invalid={tooLong ? '' : undefined}
+          value={shown.draft}
+          disabled={shown.saving}
+          onChange={(event) => update({ ...shown, draft: event.target.value })}
+          onBlur={save}
+          onKeyDown={(event) => {
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+              event.stopPropagation();
+              return;
+            }
+            // An input method's Enter and Escape confirm or drop its candidate, not the title.
+            const composing = isComposingKey(event.nativeEvent);
+            if (event.key === 'Enter' && !composing) {
+              event.preventDefault();
+              save();
+            } else if (event.key === 'Escape') {
+              // The thread's own Escape (back to the composer, read) waits for the field to close.
+              event.stopPropagation();
+              if (composing) return;
+              event.preventDefault();
+              update(undefined);
+            }
+          }}
+          {...ownDirectionLine}
+        />
+      </div>
+      {tooLong && (
         <Text as="span" role="alert" size="T200">
           {t('threadActions.length', { count: length, max: SUMMARY_MAX_LENGTH })}
         </Text>

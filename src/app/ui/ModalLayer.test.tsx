@@ -5,6 +5,7 @@ import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stopPropagation } from '../lib/keyboard';
 import { DialogOpenerContext, ModalLayer } from './ModalLayer';
+import { ViewportCenter } from './ModalLayer.css';
 
 import { ActionDialog } from './ActionDialog';
 import { BottomSheet } from './BottomSheet';
@@ -59,6 +60,20 @@ describe('ModalLayer in a pop-out that opened it', () => {
     expect(hide).toHaveBeenCalledTimes(2);
     expect(show).toHaveBeenCalledTimes(2);
   });
+});
+
+it('can fill a custom overlay center instead of sizing to its children', () => {
+  render(
+    <ModalLayer aria-label="Details" onClose={vi.fn()} centerClassName="phone-center" fillFrame>
+      <div>Details</div>
+    </ModalLayer>
+  );
+
+  const dialog = screen.getByRole('dialog', { name: 'Details' });
+  expect(dialog.parentElement?.classList.contains(ViewportCenter)).toBe(true);
+  expect(dialog.parentElement?.classList.contains('phone-center')).toBe(true);
+  expect(dialog.parentElement?.hasAttribute('data-fill-frame')).toBe(true);
+  expect(dialog.style).toMatchObject({ display: 'flex', width: '100%', height: '100%' });
 });
 
 it.each([

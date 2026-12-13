@@ -29,11 +29,13 @@ import {
   useSurfaceContext,
 } from './SurfaceContext';
 import {
+  chipSurface,
   iconButtonSurface,
   inheritSurface,
   menuDividerSurface,
   menuItemSurface,
   menuSurface,
+  overlaySurface,
 } from './Surface.css';
 import { DialogNoticeSlot } from '../noticeSlots';
 import { MenuRoleProvider, useMenuBehaviour, useMenuItemRole } from './menuBehaviour';
@@ -90,15 +92,17 @@ type ChipProps = Pick<
 >;
 
 export const Chip = as<'button', ChipProps>(
-  ({ className, variant = 'SurfaceVariant', ...props }, ref) => (
+  ({ className, size, variant = 'SurfaceVariant', ...props }, ref) => (
     <FoldsChip
       {...props}
       ref={ref}
       variant={variant}
+      size={size}
       className={classNames(
         glassSurface({ level: 'control', variant }),
         glassFloating,
         glassOutline,
+        chipSurface({ size }),
         className
       )}
     />
@@ -130,6 +134,7 @@ export const Surface = as<'div', SurfaceProps>(
               surface.className,
               appearance === 'glass' && level === 'overlay' && glassScrollPanel,
               appearance === 'glass' && level === 'overlay' && glassFloating,
+              level === 'overlay' && overlaySurface,
               className
             )}
           />

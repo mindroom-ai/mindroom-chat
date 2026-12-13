@@ -15,6 +15,8 @@ export const Surface = style([
   },
 ]);
 
+export const HeaderHoverBackground = `color-mix(in srgb, ${color.SurfaceVariant.ContainerHover} 40%, transparent)`;
+
 export const Header = style([
   DefaultReset,
   {
@@ -35,9 +37,7 @@ export const Header = style([
     lineHeight: 1.4,
     listStyle: 'none',
     selectors: {
-      '&:hover': {
-        background: `color-mix(in srgb, ${color.SurfaceVariant.ContainerHover} 40%, transparent)`,
-      },
+      '&:hover': { background: HeaderHoverBackground },
       '&:focus-visible': {
         outline: `2px solid ${color.Primary.Main}`,
         outlineOffset: '-2px',

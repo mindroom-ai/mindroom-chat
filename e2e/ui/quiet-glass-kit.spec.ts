@@ -16,6 +16,139 @@ const openInspector = async (
   return sheet;
 };
 
+const fieldCases = [
+  [
+    'uses its full inset hit area',
+    [
+      ['Trail name', false, false],
+      ['Board name', false, true],
+      ['Trail handle', true, false],
+      ['Distance', true, true],
+    ],
+  ],
+  [
+    'keeps text and mixed-direction slot insets',
+    [
+      ['Trail alias', true, true],
+      ['Trail code', false, true, 'input'],
+      ['Trail marker', true, true, 'slots'],
+    ],
+  ],
+  [
+    'keeps quiet edges flush with and without slots',
+    [
+      ['Quiet trail name', false, false],
+      ['Quiet trail code', true, true, 'input'],
+    ],
+    true,
+  ],
+] as const;
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone fields' : 'desktop fields', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+    });
+
+    for (const dir of ['ltr', 'rtl']) {
+      for (const [coverage, fields, quiet] of fieldCases) {
+        test(`TextField ${coverage} (${dir}) @webkit`, async ({ page }) => {
+          await page.goto(`${path}?dir=${dir}`);
+          expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+
+          for (const [name, before, after, opposite] of fields) {
+            await test.step(name, async () => {
+              const input = page.getByRole('textbox', { name, exact: true });
+              await input.scrollIntoViewIfNeeded();
+              const layout = await input.evaluate((node) => {
+                const wrapper = node.parentElement!;
+                const box = wrapper.getBoundingClientRect();
+                const rect = node.getBoundingClientRect();
+                const style = getComputedStyle(wrapper);
+                const inputStyle = getComputedStyle(node);
+                const { paddingLeft, paddingRight } = inputStyle;
+                const rtl = style.direction === 'rtl';
+                const start = (bounds: DOMRect) => (rtl ? -bounds.right : bounds.left);
+                const end = (bounds: DOMRect) => (rtl ? -bounds.left : bounds.right);
+                const children = [...wrapper.childNodes].map((child) => {
+                  if (child instanceof Element) return child.getBoundingClientRect();
+                  const range = document.createRange();
+                  range.selectNodeContents(child);
+                  return range.getBoundingClientRect();
+                });
+                // Hit-test just inside the painted wrapper, not relative to the native input.
+                const y = box.top + box.height / 2;
+                const point = (x: number) => ({
+                  x,
+                  y,
+                  hit: document.elementFromPoint(x, y)?.tagName,
+                });
+                return {
+                  dir: style.direction,
+                  height: box.height,
+                  blockGaps: [rect.top - box.top, box.bottom - rect.bottom],
+                  startInset: start(children[0]!) - start(box),
+                  endInset: end(box) - end(children.at(-1)!),
+                  inputDir: inputStyle.direction,
+                  slotDirs: [...wrapper.querySelectorAll('bdi')].map(
+                    (slot) => getComputedStyle(slot).direction
+                  ),
+                  paddingInlineStart: rtl ? paddingRight : paddingLeft,
+                  paddingInlineEnd: rtl ? paddingLeft : paddingRight,
+                  gaps: children.slice(1).map((child, i) => start(child) - end(children[i]!)),
+                  gap: parseFloat(style.columnGap),
+                  start: point(rtl ? box.right - 3 : box.left + 3),
+                  end: point(rtl ? box.left + 3 : box.right - 3),
+                };
+              });
+
+              for (const edge of ['start', 'end'] as const) {
+                if (edge === 'start' ? before : after) continue;
+                const { x, y, hit } = layout[edge];
+                expect.soft(hit, `${name}: ${edge} edge hit target`).toBe('INPUT');
+                await input.evaluate((node) => node.blur());
+                const press = () => (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+                await press();
+                await expect
+                  .soft(input, `${name}: focus at ${edge} edge`)
+                  .toBeFocused({ timeout: 1000 });
+                if (!before && !after) {
+                  await input.focus();
+                  await press();
+                  await expect
+                    .soft(input, `${name}: keeps focus at ${edge} edge`)
+                    .toBeFocused({ timeout: 1000 });
+                }
+              }
+
+              const oppositeDir = dir === 'rtl' ? 'ltr' : 'rtl';
+              expect(layout.dir).toBe(dir);
+              expect(layout.inputDir).toBe(opposite === 'input' ? oppositeDir : dir);
+              if (opposite === 'slots') expect(layout.slotDirs).toEqual([oppositeDir, oppositeDir]);
+              expect(layout.height).toBeGreaterThanOrEqual(phone ? 44 : quiet ? 30 : 34);
+              const inset = quiet ? 0 : 10;
+              for (const gap of layout.blockGaps) expect(gap).toBeCloseTo(0, 1);
+              expect
+                .soft(layout.startInset, `${name}: start inset`)
+                .toBeCloseTo(before ? inset : 0, 1);
+              expect.soft(layout.endInset, `${name}: end inset`).toBeCloseTo(after ? inset : 0, 1);
+              for (const gap of layout.gaps)
+                expect.soft(gap, `${name}: slot gap`).toBeCloseTo(layout.gap, 1);
+              expect
+                .soft(layout.paddingInlineStart, `${name}: start padding`)
+                .toBe(`${before ? 0 : inset}px`);
+              expect
+                .soft(layout.paddingInlineEnd, `${name}: end padding`)
+                .toBe(`${after ? 0 : inset}px`);
+            });
+          }
+        });
+      }
+    }
+  });
+}
+
 for (const phone of [false, true]) {
   test.describe(phone ? 'phone bottom sheet' : 'desktop modal', () => {
     test.use({
@@ -177,6 +310,7 @@ test('scrolls to the date input and actions past wrapped presets in a short view
   await openInspector(page);
   await inspector(page).getByRole('button', { name: 'Due date' }).click();
   const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+  await expect(popup).toHaveCSS('border-radius', '14px');
   const apply = popup.getByRole('button', { name: 'Apply', exact: true });
   await expect(apply).not.toBeInViewport({ ratio: 1 });
 
@@ -273,6 +407,61 @@ const bounds = (target: Locator) =>
     const { top, bottom, left, right, height } = element.getBoundingClientRect();
     return { top, bottom, left, right, height };
   });
+
+test('aligns the sort trigger with its toolbar buttons and changes the order @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await page.goto(path);
+  const trigger = page.getByRole('button', { name: /^(Latest|Oldest) changes$/ });
+  await expect(trigger).toHaveText('Latest changes');
+  const { top, height } = await bounds(trigger);
+  for (const name of ['Open modal inspector', 'Open side inspector', 'Archive trail']) {
+    expect(await bounds(page.getByRole('button', { name, exact: true }))).toMatchObject({
+      top,
+      height,
+    });
+  }
+
+  await trigger.click();
+  const menu = page.getByRole('menu', { name: 'Sort order' });
+  await expect(menu).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await menu.getByRole('menuitemradio', { name: /^Oldest changes/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(trigger).toHaveText('Oldest changes');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('gives bare chip labels size-specific typography that scales with chip height @webkit', async ({
+  page,
+}) => {
+  await page.goto(path);
+  await expect(page.getByRole('heading', { name: 'Chip samples' })).toBeVisible();
+  const chips = [
+    { chip: page.getByRole('button', { name: 'Trail filter' }), font: 12, line: 16, height: 24 },
+    { chip: page.getByRole('button', { name: 'Large filter' }), font: 14, line: 18, height: 32 },
+  ];
+  for (const { chip, font, line, height } of chips) {
+    await expect(chip).toHaveCSS('font-size', `${font}px`);
+    await expect(chip).toHaveCSS('line-height', `${line}px`);
+    await expect(chip).toHaveCSS('font-weight', '500');
+    await expect(chip).toHaveCSS('white-space', 'nowrap');
+    await expect(chip).toHaveCSS('height', `${height}px`);
+  }
+  const explicitLabel = page.getByRole('button', { name: 'Export GPX' }).getByText('Export GPX');
+  await expect(explicitLabel).toHaveCSS('font-size', '12px');
+  await expect(explicitLabel).toHaveCSS('line-height', '16px');
+  await expect(explicitLabel).toHaveCSS('font-weight', '500');
+
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '150%';
+  });
+  for (const { chip, font, height } of chips) {
+    await expect(chip).toHaveCSS('font-size', `${font * 1.5}px`);
+    await expect(chip).toHaveCSS('height', `${height * 1.5}px`);
+  }
+});
 
 test.describe('full-bleed phone inspector', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });

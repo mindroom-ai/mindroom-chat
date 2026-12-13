@@ -60,8 +60,15 @@ const clampLines = (lines: number) =>
 // The topic is a bare button that opens the full text; on the card it is cut at three lines.
 export const RoomCardTopic = style([plainButton, clampLines(3)]);
 
-// Join, View and retry keep a readable width next to the member count.
+// Constrain long actions to the space available beside the member count.
 export const ActionButton = style({
-  flexShrink: 0,
+  flexShrink: 1,
   minWidth: toRem(96),
+  maxInlineSize: '100%',
+});
+
+export const ActionButtonLabel = style({
+  minInlineSize: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
 });

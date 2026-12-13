@@ -12,6 +12,7 @@ Native paths in the table are relative to `src/app/ui/`. Plugins import the same
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Action menu                        | `directional` `PopOut`, `glass/GlassPrimitives` `Menu`, `MenuEntry` `MenuGroup`, `MenuEntry`, `MenuSwitchEntry`                                                             | Same names. Use `ScrollableMenu` and `ScrollableMenuRows` classes natively for long menus.                   |
 | One choice                         | `directional` `PopOut`, `ChoiceMenu` `ChoiceMenu`                                                                                                                           | `PopOut`, `ChoiceMenu`, `Choice`; supports detail and a checkmark.                                           |
+| Anchored dialog popover            | `directional` `PopOut`, `glass/GlassPrimitives` `Menu` with `role="dialog"`                                                                                                 | `PopOut`, `Menu`; use `Surface` for a custom floating panel.                                                 |
 | Confirmation or quick form         | `ActionDialog` `ActionDialog`                                                                                                                                               | `ActionDialog`; owns dimming, focus and Escape.                                                              |
 | Custom or large dialog             | `ModalLayer` `ModalLayer`, `glass/GlassPrimitives` `Dialog` or `Modal`, `DialogChrome` `DialogCloseButton`, `SheetScrollArea`; native `Modal500` for app-wide large dialogs | `ModalLayer`, `Dialog`, `Modal`, `DialogCloseButton`, `SheetScrollArea`.                                     |
 | Phone-only sheet                   | `BottomSheet` `BottomSheet`                                                                                                                                                 | `BottomSheet`; title, optional custom header/footer and busy lock.                                           |
@@ -24,6 +25,8 @@ Native paths in the table are relative to `src/app/ui/`. Plugins import the same
 | Date or date and time              | `kit/DateField` `DateField`                                                                                                                                                 | `DateField`; use the native field in a form or a popover with presets in a property row.                     |
 | Actions, chips and custom surfaces | `kit/Button` `KitButton`, `glass/GlassPrimitives` `Chip`, `IconButton`, `Surface`                                                                                           | `Button`, `Chip`, `IconButton`, `Surface`.                                                                   |
 
+`<Surface>` defaults to `level="overlay"`, with a 14px (`0.875rem`) radius in all appearances. The radius has zero specificity, so any single class can override it, including with `border-radius: 0`. The `panel` and `control` levels have no default radius.
+
 ## Recipes
 
 ### Action and choice menus
@@ -32,7 +35,7 @@ Take the anchor from the trigger. Use `MenuEntry` for actions and `ChoiceMenu` f
 
 ```tsx
 import { useState } from 'react';
-import type { RectCords } from 'folds';
+import { Icon, Icons, type RectCords } from 'folds';
 import { ChoiceMenu } from './app/ui/ChoiceMenu';
 import { PopOut } from './app/ui/directional';
 import { KitButton } from './app/ui/kit/Button';
@@ -64,6 +67,7 @@ export function SortPicker() {
       <KitButton
         aria-haspopup="menu"
         aria-expanded={!!anchor}
+        after={<Icon src={Icons.ChevronBottom} size="50" aria-hidden />}
         onClick={(event) => setAnchor(event.currentTarget.getBoundingClientRect())}
       >
         Sort: {choices[sort]?.name}
@@ -109,6 +113,12 @@ export function BoardActions({ onArchive, close }: { onArchive: () => void; clos
   );
 }
 ```
+
+### Anchored dialog popovers and floating surfaces
+
+- **Anchored dialog:** Put a rounded `<Menu role="dialog" aria-label="...">` in `PopOut` for interactive content that is not a list of menu actions. `menuBehaviour.ts` disables arrow-key menuitem navigation for this role, and `useButtonPressCloses` keeps the same press from closing the popover and toggling it open again. Wrap the panel in `FocusTrap` from the shared `focus-trap-react` package and return focus to the opener on close. For `escapeDeactivates`, use the native `stopPropagation` helper from `src/app/lib/keyboard.ts`. In a plugin, check `!(event.defaultPrevented || event.isComposing)` inline and call `event.stopPropagation()` when accepting Escape so it does not dismiss a parent overlay too. Deactivating `FocusTrap` does not unmount the `PopOut` panel, so clear the popover's open state when accepting Escape or an outside press. Do this in `onDeactivate` or, as `kit/PickerPopover.tsx` does, when returning `true` from `escapeDeactivates` or `clickOutsideDeactivates`.
+- **Custom floating surface:** Use `Surface` for cards, notices, or custom panels. If a button toggles a trapped popover, have `FocusTrap`'s `clickOutsideDeactivates` return false for the opener and `allowOutsideClick` return true for it, so the button handles the toggle once. Scroll an inner container, not the surface itself, to keep the specular `::before` glass rim in place. `kit/PickerPopover.tsx` is an internal in-app pattern for anchoring a dialog on a `Surface`, not an SDK import.
+- **Modals and sheets:** Use `ActionDialog` for a quick form or confirmation, `FormSheet` for a responsive inspector or sheet, and `ModalLayer` for a custom modal.
 
 ### Quick form in an ActionDialog
 
@@ -252,4 +262,4 @@ These are the current exceptions, not patterns for new code. A migration removes
 | Raw fields in messaging and models                            | `messages/Message.tsx`, `messages/content/PollEditorDialog.tsx`, `messages/content/voice/VoiceWaveform.tsx`, `messages/forward/ForwardMessageDialog.tsx`, `messages/viewers/EventSourceViewer.tsx`, `models/ModelPicker.tsx`, `rich-text/TaskList.tsx`                                                                                                                                                                                                                                                         | Use the matching field; keep range and checkbox semantics when extracting specialized controls.  |
 | Raw fields in capture, sidebar and threads                    | `quick-capture/CaptureInput.tsx`, `quick-capture/CaptureList.tsx`, `quick-capture/CaptureRoomPicker.tsx`, `sidebar/home/HomeListControls.tsx`, `threads/InlineThreadTitleEditor.tsx`, `threads/all/AllThreadsComposer.tsx`, `threads/fork/ForkToRoomDialog.tsx`, `threads/overview/SavedViewsPanel.tsx`, `threads/overview/ThreadFilterDropdown.tsx`, `threads/overview/ThreadSearchBar.tsx`, `threads/overview/ThreadTimeFilter.tsx`, `threads/tags/ThreadTagPicker.tsx`, `timeline/find/TimelineFindBar.tsx` | Use inset fields or inline editing; retain combobox and editor behaviors specific to the screen. |
 | Raw overlays in account, approvals, command palette and media | `account/verification/SecurityOverlay.tsx`, `approvals/ApprovalReviewDialog.tsx`, `command-palette/CommandPaletteRenderer.tsx`, `composer/voice/VoiceRecorderDialog.tsx`, `messages/content/FileContent.tsx`, `messages/content/ImageOverlay.tsx`                                                                                                                                                                                                                                                              | Use a shared overlay and preserve the surface's focus and dismissal policy.                      |
-| Raw overlays in directory, rooms and settings                 | `emoji/settings/GlobalPacks.tsx`, `members/ResizableMembersPanel.tsx`, `members/invite/InviteUserPrompt.tsx`, `room/RoomTopicViewer.tsx`, `rooms/LeaveRoomPrompt.tsx`, `rooms/RoomAccessControl.tsx`, `rooms/RoomCard.tsx`, `rooms/join/JoinAddressPrompt.tsx`, `rooms/settings/general/OfflineRoomSettings.tsx`, `settings/Settings.tsx`, `sidebar/rail/SettingsTab.tsx`                                                                                                                                      | Use `ActionDialog`, `ModalLayer`, `BottomSheet` or `FormSheet` according to the surface.         |
+| Raw overlays in directory, rooms and settings                 | `emoji/settings/GlobalPacks.tsx`, `members/ResizableMembersPanel.tsx`, `room/RoomTopicViewer.tsx`, `settings/Settings.tsx`, `sidebar/rail/SettingsTab.tsx`                                                                                                                                      | Use `ActionDialog`, `ModalLayer`, `BottomSheet` or `FormSheet` according to the surface.         |

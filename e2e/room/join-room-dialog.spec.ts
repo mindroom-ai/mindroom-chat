@@ -114,6 +114,7 @@ test('lists public rooms, searches them, joins one and offers a pasted address',
   const { viewer, listed, unlisted } = await seed();
   await page.setViewportSize({ width: 1280, height: 800 });
   const dialog = await openDialog(page, viewer);
+  expect((await dialog.boundingBox())?.width).toBeCloseTo(480, 0);
 
   // The field is a search, and no password manager takes it for a sign-in field.
   const field = dialog.getByRole('searchbox', { name: 'Search rooms or paste an address' });
