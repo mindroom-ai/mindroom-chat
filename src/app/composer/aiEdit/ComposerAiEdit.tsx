@@ -441,32 +441,34 @@ export function ComposerAiEdit({
                 }
               />
             </div>
-            {ai.showVoice && (
+            <div className={css.CommandActions}>
+              {ai.showVoice && (
+                <IconButton
+                  type="button"
+                  size="300"
+                  radii="Pill"
+                  variant="SurfaceVariant"
+                  title={voiceLabel}
+                  aria-label={voiceLabel}
+                  onClick={ai.speak}
+                >
+                  <Icon size="100" src={Icons.Mic} aria-hidden />
+                </IconButton>
+              )}
+              <KitButton tone="primary" size="sm" className={css.ActionButton} onClick={run}>
+                {t('composer.aiEdit.run')}
+              </KitButton>
               <IconButton
                 type="button"
                 size="300"
                 radii="Pill"
                 variant="SurfaceVariant"
-                title={voiceLabel}
-                aria-label={voiceLabel}
-                onClick={ai.speak}
+                aria-label={t('composer.aiEdit.close')}
+                onClick={ai.close}
               >
-                <Icon size="100" src={Icons.Mic} aria-hidden />
+                <Icon size="100" src={Icons.Cross} aria-hidden />
               </IconButton>
-            )}
-            <KitButton tone="primary" size="sm" className={css.ActionButton} onClick={run}>
-              {t('composer.aiEdit.run')}
-            </KitButton>
-            <IconButton
-              type="button"
-              size="300"
-              radii="Pill"
-              variant="SurfaceVariant"
-              aria-label={t('composer.aiEdit.close')}
-              onClick={ai.close}
-            >
-              <Icon size="100" src={Icons.Cross} aria-hidden />
-            </IconButton>
+            </div>
           </div>
           <div className={css.Presets}>
             <KitButton

@@ -282,6 +282,17 @@ export const SendButton = style([
   EntryButton,
   { selectors: { '&&': { borderRadius: config.radii.Pill } } },
 ]);
+export const IdleSendButton = style([
+  SendButton,
+  {
+    // The kit's Soft highlight follows the app theme, not the system appearance of this panel.
+    '@media': {
+      '(prefers-color-scheme: dark)': {
+        selectors: { '&:not(:focus-visible)': { boxShadow: 'none' } },
+      },
+    },
+  },
+]);
 
 /** Sending, a failed send or a failed screenshot, under the field. */
 export const Status = style({

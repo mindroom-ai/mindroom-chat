@@ -25,7 +25,9 @@ export const FloatingPill = style([
     display: 'inline-flex',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 2,
+    columnGap: toRem(2),
+    // Wrapped rows need room for both buttons' 8px vertical touch extensions.
+    rowGap: toRem(16),
     padding: 4,
     borderRadius: config.radii.Pill,
     userSelect: 'none',
@@ -78,11 +80,19 @@ export const Prompt = style({
 });
 export const Command = style({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: toRem(8),
   selectors: { [`${Phone} &`]: { gap: toRem(6) } },
 });
-export const InputWrap = style({ flex: 1, minInlineSize: 0 });
+export const InputWrap = style({ flex: '1 1 10rem', minInlineSize: 'min(100%, 10rem)' });
+export const CommandActions = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: toRem(6),
+  flexShrink: 0,
+  marginInlineStart: 'auto',
+});
 export const Presets = style({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 });
 export const Scope = style({
   marginInlineStart: 'auto',

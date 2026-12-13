@@ -287,7 +287,7 @@ export function CaptureInput({
               size="sm"
               tone={ready ? 'primary' : 'neutral'}
               fill={ready ? 'Solid' : 'Soft'}
-              className={css.SendButton}
+              className={ready ? css.SendButton : css.IdleSendButton}
               aria-label={t('featureUi.quickCapture.input.send')}
               title={t('featureUi.quickCapture.input.send')}
               disabled={sending}
