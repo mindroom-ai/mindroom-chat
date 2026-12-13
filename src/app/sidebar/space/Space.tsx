@@ -261,7 +261,7 @@ function SpacePageLink({ icon, label, scopedLabel, to, selected }: SpacePageLink
     <NavItem aria-selected={selected} radii="300" className={spaceHeaderCss.ShortcutItem}>
       <NavLink to={to} aria-label={scopedLabel} title={scopedLabel}>
         <NavItemContent as="span" className={spaceHeaderCss.ShortcutContent}>
-          <Icon size="50" src={icon} aria-hidden />
+          <Icon className={spaceHeaderCss.ShortcutIcon} size="50" src={icon} aria-hidden />
           <Text as="span" size="Inherit">
             {label}
           </Text>

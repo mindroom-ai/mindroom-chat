@@ -506,7 +506,12 @@ test.describe.serial('Space Threads overview', () => {
   });
 
   test('renders cleanly in phone layout', async ({ browser }) => {
-    const phone = await openInContext(browser, PHONE, 'dark-theme', workspace.user);
+    const phone = await openInContext(
+      browser,
+      { ...PHONE, viewport: { width: 320, height: 700 } },
+      'dark-theme',
+      workspace.user
+    );
     try {
       await phone.page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
       const threadsPage = phone.page.locator('[data-space-threads-page]');
@@ -529,6 +534,18 @@ test.describe.serial('Space Threads overview', () => {
       ]);
       expect(threadsBox!.y).toBeCloseTo(overviewBox!.y);
       expect(Math.min(threadsBox!.height, overviewBox!.height)).toBeGreaterThanOrEqual(44);
+      await phone.page.evaluate(() => document.fonts.ready.then(() => undefined));
+      for (const [link, label] of [
+        [allThreads, 'All threads'],
+        [overview, 'Overview'],
+      ] as const) {
+        const lines = await link.getByText(label, { exact: true }).evaluate((text) => {
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          return new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size;
+        });
+        expect.soft(lines, `"${label}" fits on one line at 320px`).toBe(1);
+      }
       await overview.tap();
       await expect(phone.page).toHaveURL(/\/lobby\/?$/);
     } finally {

@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { BackTarget } from '../../ui/page/PhoneBackButton.css';
@@ -23,7 +23,13 @@ export const ShortcutRow = style({
   },
 });
 
+const shortcut = createContainer();
+// A 70px label, 14px icon, 4px gap and two 6px insets need a 100px cell at default zoom.
+const narrowShortcut = `${shortcut} (inline-size < ${toRem(100)})`;
+
 export const ShortcutItem = style({
+  containerName: shortcut,
+  containerType: 'inline-size',
   // Let each link fill its target even if the neighbouring label wraps.
   selectors: { '&&': { alignItems: 'stretch', minBlockSize: toRem(32) } },
   '@media': {
@@ -34,6 +40,8 @@ export const ShortcutItem = style({
 });
 
 export const ShortcutContent = style({
+  justifyContent: 'center',
+  textAlign: 'center',
   overflowWrap: 'anywhere',
   selectors: {
     '&&': {
@@ -43,6 +51,13 @@ export const ShortcutContent = style({
       paddingInline: toRem(6),
     },
   },
+  '@container': {
+    [narrowShortcut]: { selectors: { '&&': { paddingInline: config.space.S100 } } },
+  },
+});
+
+export const ShortcutIcon = style({
+  '@container': { [narrowShortcut]: { display: 'none' } },
 });
 
 /** Make room for the space title without shrinking the back button's touch target. */
