@@ -12,6 +12,8 @@ import { createNodeResolver } from 'eslint-plugin-import-x';
 import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
+  RAW_FOLDS_SURFACES,
+  RAW_FOLDS_OVERLAYS,
   RESOLVER_EXTENSIONS,
   RUNTIME_GLOBALS,
   TYPE_AWARE_RULES,
@@ -22,7 +24,7 @@ import {
 const ROOT_DIR = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
 
 // The plugin's end-to-end specs in its e2e/ count as tests, as the app's own do.
-const TESTS = ['**/*.test.{ts,tsx}', '**/__tests__/**', 'e2e/**'];
+const TESTS = ['**/*.test.{ts,tsx,js,jsx,mjs,cjs}', '**/__tests__/**', 'e2e/**'];
 
 const PLUGIN_NODE_JS = [
   'scripts/**/*.{js,mjs,cjs}',
@@ -80,7 +82,22 @@ export default [
       'no-restricted-imports': [
         'error',
         {
+          paths: [
+            {
+              name: 'folds',
+              importNames: [...RAW_FOLDS_SURFACES, ...RAW_FOLDS_OVERLAYS],
+              message: 'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.',
+            },
+            {
+              name: 'folds/dist',
+              message: 'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.',
+            },
+          ],
           patterns: [
+            {
+              group: ['folds/*', '!folds/dist', 'folds/dist/*', '!folds/dist/style.css'],
+              message: 'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.',
+            },
             {
               group: ['folds'],
               importNames: DIRECTIONAL_COMPONENTS,
@@ -137,5 +154,10 @@ export default [
     },
     rules: TYPE_AWARE_RULES,
   },
-  ...logicalSidesOverrides('', TESTS),
+  ...logicalSidesOverrides('', TESTS, {
+    controls: {
+      ignores: [],
+      message: 'Use Quiet Glass form controls from @mindroom/client-sdk/ui.',
+    },
+  }),
 ];
