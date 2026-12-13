@@ -24,6 +24,7 @@ import { Icon, Icons, Text } from 'folds';
 import * as css from '../../rich-text/CustomHtml.css';
 import * as footnoteCss from '../../rich-text/Footnote.css';
 import * as taskListCss from '../../rich-text/TaskList.css';
+import * as disclosureCss from './RevealDetails.css';
 import { renderCustomHtmlElement } from './customHtmlRenderers';
 import { InlineImage } from './InlineImage';
 import { MermaidBlock } from './MermaidBlock';
@@ -480,9 +481,18 @@ export function CodeBlock({ children = [], opts, highlightRegex }: CodeBlockProp
 }
 
 /** Native `<details>` disclosure with clamped scroll reveal when opened by the reader. */
-function RevealDetails(props: ComponentPropsWithoutRef<'details'>) {
+function RevealDetails({ children, className, ...props }: ComponentPropsWithoutRef<'details'>) {
   const revealRef = useDetailsRevealOnOpen();
-  return <details {...props} ref={revealRef} />;
+  const nodes = React.Children.toArray(children);
+  const summaryEnd =
+    nodes.findIndex((child) => React.isValidElement(child) && child.type === 'summary') + 1;
+  const body = nodes.slice(summaryEnd);
+  return (
+    <details {...props} className={classNames(disclosureCss.Disclosure, className)} ref={revealRef}>
+      {nodes.slice(0, summaryEnd)}
+      {body.length > 0 && <div className={disclosureCss.Body}>{body}</div>}
+    </details>
+  );
 }
 
 /**
