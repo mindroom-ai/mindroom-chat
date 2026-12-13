@@ -324,7 +324,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     rootSenderId: evidence?.rootSender,
     rootContent: evidence?.preview?.root?.content,
     userId: currentUserId,
-    visibleReplies: withDetachedReply(visibleReplies, evidence?.preview?.detachedReply),
+    visibleReplies: withDetachedReply(visibleReplies, evidence?.preview),
     bundledPreviews,
     // The badge can already include the pending first reply we're checking for.
     replyCount: evidence?.exactReplyCount ?? record.status.replyCount,

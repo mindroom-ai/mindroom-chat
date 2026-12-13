@@ -18,6 +18,7 @@ import {
   getVisibleThreadMessageCount,
 } from './threadUtils';
 import { getThreadReplyCount } from './threadRecord';
+import type { ThreadPreviewEvidence } from './threadPresentation';
 import { roomThreadListIsListed } from './roomThreadList';
 
 export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
@@ -203,5 +204,10 @@ export const createThreadForMeMatcher = (
   };
 };
 
-export const withDetachedReply = (replies: MatrixEvent[], detached?: MatrixEvent) =>
-  detached ? [...replies.filter((event) => event.getId() !== detached.getId()), detached] : replies;
+/** A newer saved revision can displace a replayed mention even without a hydrated event. */
+export const withDetachedReply = (replies: MatrixEvent[], preview?: ThreadPreviewEvidence) => {
+  const detached = preview?.detachedReply;
+  const id = detached?.getId() ?? preview?.reply?.eventId;
+  if (!id) return replies;
+  return replies.filter((event) => event.getId() !== id).concat(detached ?? []);
+};
