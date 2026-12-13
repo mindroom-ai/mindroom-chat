@@ -25,10 +25,10 @@ export const DIAGNOSTICS_EXPORT_SCHEMA_VERSION = 4;
 const COLLECTOR_TIMEOUT_MS = 5_000;
 
 const emptyDeepTraceSnapshot = (
-  status: Extract<DeepTraceSnapshot['status'], 'unavailable' | 'timeout'>
+  status: Extract<DeepTraceSnapshot['status'], 'disabled' | 'unavailable' | 'timeout'>
 ): DeepTraceSnapshot => ({
   schemaVersion: DEEP_TRACE_SCHEMA_VERSION,
-  enabled: getDeepTraceEnabled(),
+  enabled: status === 'disabled' ? false : getDeepTraceEnabled(),
   status,
   stats: {
     eventCount: 0,
@@ -81,7 +81,10 @@ const collectNativeDiagnostics = () =>
     createEmptyNativeDiagnosticsSnapshot('timeout')
   );
 
-export const buildDiagnosticsPayload = async (exportedAt: number) => {
+export const buildDiagnosticsPayload = async (
+  exportedAt: number,
+  { includeDeepTrace = true }: { includeDeepTrace?: boolean } = {}
+) => {
   let flightRecorderPayload: ReturnType<typeof buildFlightRecorderPayload>;
   let flightRecorderStatus: 'available' | 'unavailable' = 'available';
 
@@ -103,15 +106,25 @@ export const buildDiagnosticsPayload = async (exportedAt: number) => {
 
   // Freeze the incident tail before a slow collector can let newer activity
   // evict it. This collector does not touch persistent storage.
-  const deepTraceMemory = readDeepTraceMemorySnapshot();
+  const deepTraceMemory = includeDeepTrace
+    ? readDeepTraceMemorySnapshot()
+    : { ...emptyDeepTraceSnapshot('disabled'), storage: 'memory' as const };
   const startupTimeline = readStartupTimeline();
   const abnormalSessionId = flightRecorderPayload.abnormalSession?.sessionId;
   const [deepTrace, deepTraceAbnormal, nativeDiagnostics] = await Promise.all([
-    collectDeepTrace(),
-    abnormalSessionId ? collectAbnormalDeepTrace(abnormalSessionId) : null,
+    includeDeepTrace ? collectDeepTrace() : emptyDeepTraceSnapshot('disabled'),
+    includeDeepTrace && abnormalSessionId ? collectAbnormalDeepTrace(abnormalSessionId) : null,
     collectNativeDiagnostics(),
   ]);
-  const deepTraceHealth = getDeepTraceHealthSnapshot();
+  const deepTraceHealth = includeDeepTrace
+    ? getDeepTraceHealthSnapshot()
+    : {
+        status: 'disabled' as const,
+        pendingEventCount: 0,
+        pendingBytes: 0,
+        flushing: false,
+        lastFailure: null,
+      };
 
   return {
     ...flightRecorderPayload,

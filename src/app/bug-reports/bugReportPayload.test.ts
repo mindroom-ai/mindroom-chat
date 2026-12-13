@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import { describe, expect, it, vi } from 'vitest';
+import { DEBUG_MODE_KEY } from '../diagnostics/debugMode';
+import { buildDiagnosticsPayload } from '../diagnostics/diagnosticsExport';
 
 vi.mock('../diagnostics/diagnosticsExport', () => ({
   buildDiagnosticsPayload: vi.fn(async (exportedAt: number) => ({ metadata: { exportedAt } })),
@@ -269,7 +272,43 @@ describe('buildBugReport', () => {
     expect(getBugReportFileName(report)).toBe('mindroom-bug-report-2026-10-03T12-00-00-000Z.json');
   });
 
-  it('reports platform as desktop when the desktop bridge is present', async () => {
+  it.each([false, true])(
+    'includes browser deep trace only with Debug Mode on (%s)',
+    async (enabled) => {
+      if (enabled) window.localStorage.setItem(DEBUG_MODE_KEY, '1');
+      else window.localStorage.removeItem(DEBUG_MODE_KEY);
+      try {
+        const event = fakeEvent('$e1', 1);
+        const room = fakeRoom({ live: [event] });
+        const now = new Date(20_000);
+        await buildBugReport(mx as never, room as never, event as never, now);
+        expect(buildDiagnosticsPayload).toHaveBeenLastCalledWith(now.getTime(), {
+          includeDeepTrace: enabled,
+        });
+      } finally {
+        window.localStorage.removeItem(DEBUG_MODE_KEY);
+      }
+    }
+  );
+
+  it('includes deep trace on native with Debug Mode off', async () => {
+    window.localStorage.removeItem(DEBUG_MODE_KEY);
+    const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    try {
+      const event = fakeEvent('$e1', 1);
+      const room = fakeRoom({ live: [event] });
+      const now = new Date(20_000);
+      await buildBugReport(mx as never, room as never, event as never, now);
+      expect(buildDiagnosticsPayload).toHaveBeenLastCalledWith(now.getTime(), {
+        includeDeepTrace: true,
+      });
+    } finally {
+      native.mockRestore();
+    }
+  });
+
+  it('reports the desktop platform and includes deep trace with Debug Mode off', async () => {
+    window.localStorage.removeItem(DEBUG_MODE_KEY);
     Object.defineProperty(window, 'mindroomDesktop', {
       configurable: true,
       value: { onShellEvent: vi.fn(() => vi.fn()) },
@@ -277,8 +316,12 @@ describe('buildBugReport', () => {
     try {
       const event = fakeEvent('$e1', 1);
       const room = fakeRoom({ live: [event] });
-      const report = await buildBugReport(mx as never, room as never, event as never);
+      const now = new Date(20_000);
+      const report = await buildBugReport(mx as never, room as never, event as never, now);
       expect(report.client.platform).toBe('desktop');
+      expect(buildDiagnosticsPayload).toHaveBeenLastCalledWith(now.getTime(), {
+        includeDeepTrace: true,
+      });
     } finally {
       Reflect.deleteProperty(window, 'mindroomDesktop');
     }

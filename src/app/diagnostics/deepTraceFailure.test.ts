@@ -1098,6 +1098,54 @@ describe('deep diagnostic trace storage failure', () => {
       }
     });
 
+    it('excludes retained browser traces from bug reports after Debug Mode off times out', async () => {
+      const { buildBugReport } = await import('../bug-reports/bugReportPayload');
+      const { MatrixEvent } = await import('matrix-js-sdk');
+      const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
+      const db = await seedLiveRing();
+      db.close();
+      const tracked = await trackLiveDatabase();
+      tracked.openLive.mockReturnValueOnce(deferred<IDBPDatabase>().promise);
+      window.localStorage.setItem(DEBUG_MODE_KEY, '1');
+      expect(trace.getDeepTraceEnabled()).toBe(false);
+      const disabling = expect(setDebugModeEnabled(false)).rejects.toMatchObject({
+        name: 'TimeoutError',
+      });
+      await nextTurn();
+      expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await disabling;
+      expect(window.localStorage.getItem(DEBUG_MODE_KEY)).toBeNull();
+
+      const mx = {
+        getSafeUserId: () => '@alice:example.com',
+        getDeviceId: () => 'DEVICE',
+        getHomeserverUrl: () => 'https://example.com',
+        getSyncState: () => 'SYNCING',
+      };
+      const event = new MatrixEvent({
+        event_id: '$reported',
+        type: 'm.room.message',
+        content: { body: 'Reported message' },
+      });
+      const room = {
+        roomId: '!room:example.com',
+        name: 'Lobby',
+        getTimelineForEvent: () => null,
+        getLiveTimeline: () => ({ getEvents: () => [event], getState: () => undefined }),
+        getMembers: () => [],
+      };
+      const report = await buildBugReport(mx as never, room as never, event);
+      expect(report.client.platform).toBe('web');
+      expect(report.diagnostics.deepTrace).toMatchObject({ status: 'disabled', events: [] });
+      expect(tracked.openLive).toHaveBeenCalledOnce();
+      // IndexedDB now works on a fresh connection, and the old data is still on disk.
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.seeded' })
+      );
+      expect(tracked.openLive).toHaveBeenCalledTimes(2);
+    });
+
     it('does not wipe a post-clear write when the old live opener resolves late', async () => {
       vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
       const tracked = await trackLiveDatabase();
