@@ -1,7 +1,8 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, RoomEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
+import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
 import {
@@ -114,6 +115,23 @@ it.each([false, true])(
     }
   }
 );
+
+it('promotes a checkpointed standalone to For Me on my pending first reply', () => {
+  const room = setup();
+  room.getUnfilteredTimelineSet().addLiveEvent(root(), { addToState: false });
+  const standalone = captureLive(room, liveEntry(room));
+  const pending = new MatrixEvent({ ...reply('~first', 200, 'Water it').event, sender: ME });
+  pending.setStatus(EventStatus.SENDING);
+  pending.setTxnId('first');
+  room.on(RoomEvent.LocalEchoUpdated, trackPendingThreadEvent);
+  room.addPendingEvent(pending, 'first');
+  const live = liveEntry(room);
+  expect(live).toMatchObject({ isForUser: true, lastActivityTs: 200 });
+  const read = createCheckpointRoomReader(room, ME);
+  const { entry } = read({ ...standalone, confirmedCount: true }, live);
+  expect(entry?.threadRecord.status).toMatchObject({ replyCount: 1, hasPendingSend: true });
+  expect(entry).toMatchObject({ isForUser: true, isInvolved: true, lastActivityTs: 200 });
+});
 
 it('takes a server-listed decrease and replaces a promoted standalone under the same key', () => {
   const room = setup();
