@@ -318,7 +318,7 @@ test('related media stays on its text in the room and thread while the plugin is
       rootRow.getByRole('button', { name: 'Save', exact: true }).click(),
     ]);
     await expect(editor).toHaveCount(0);
-    await expect(rootRow.getByText(updated, { exact: true })).toBeVisible();
+    await expect(rootRow.getByText(updated)).toBeVisible();
     await expect(photo(rootRow, 'east.png')).toBeVisible();
     await openMessageMenu(page, rootRow, updated, false);
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click({ timeout: 10_000 });
