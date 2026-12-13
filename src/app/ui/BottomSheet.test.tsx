@@ -117,7 +117,7 @@ describe('BottomSheet', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Moderator' }));
     const option = within(dialog).getByRole('button', { name: 'Power' });
     tapAt(option, 40, 5);
-    expect(option).not.toBeInTheDocument();
+    expect(option.isConnected).toBe(false);
     expect(close).not.toHaveBeenCalled();
   });
 
