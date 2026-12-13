@@ -353,11 +353,12 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         : THREAD_ONE_LINE_ESTIMATE_PX.comfortable;
     }
     const id = event.getId() ?? '';
+    const boundaryPx = eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0;
     const silentFold = o.silentRuns?.breaks.has(id);
-    if (o.hiddenIds?.has(id)) return 0;
+    if (o.hiddenIds?.has(id)) return boundaryPx;
     const open = o.turnFolds?.breaks.get(id)?.open;
     if (open === false) return TURN_BREAK_ESTIMATE_PX;
-    if (!silentFold && isRowlessTimelineEvent(event)) return 0;
+    if (!silentFold && isRowlessTimelineEvent(event)) return boundaryPx;
     const above = previousVisible(
       (i) => o.threadEvents[i],
       eventIndex ?? 0,
@@ -375,7 +376,6 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       ...estimateOpts,
       timelineSet: o.getRowTimelineSet?.(event),
     });
-    const boundaryPx = eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0;
     return (
       row +
       inlinePastePx(o.inlinePastesByCaption, id) +

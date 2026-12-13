@@ -63,7 +63,9 @@ export const setPendingVirtualizerAnchor = (
   anchor: { kind: 'anchor'; delta: number }
 ): void => {
   const internal = readInternals(virtualizer);
-  if (internal) internal.pendingScrollAnchor = anchor;
+  if (!internal) return;
+  internal._clampedAdjustment = null;
+  internal.pendingScrollAnchor = anchor;
 };
 
 export const clearPendingVirtualizerAnchor = (virtualizer: unknown): void => {

@@ -24,6 +24,7 @@ import {
   readVirtualizerHoldOffset,
 } from './virtualizerPort';
 import { useVirtualPaginator } from './useVirtualPaginator';
+import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 
 const ROW_HEIGHT = 100;
 const THREAD_LOAD_OLDER_PX = 40;
@@ -196,6 +197,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     vi.stubGlobal('ResizeObserver', Observer);
     let totalHeight = initialKeys.length * ROW_HEIGHT;
     const scrollElement = createScrollElement(() => headerHeight + totalHeight, initialScrollTop);
+    scrollElement.style.scrollPaddingTop = `${headerHeight}px`;
     const root = mountRoot(scrollElement);
 
     let folded = new Set<string>();
@@ -264,7 +266,13 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
             />
           )}
           <div
-            ref={controller.virtualInnerRef}
+            ref={(node) => {
+              controller.virtualInnerRef.current = node;
+              if (node && headerHeight > 0) {
+                node.getBoundingClientRect = () =>
+                  makeRect(headerHeight - scrollElement.scrollTop, totalHeight);
+              }
+            }}
             style={{ position: 'relative', height: totalHeight }}
           >
             {renderTiles(virtualizer.getVirtualItems(), measureTile, tileHeight)}
@@ -547,6 +555,32 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       },
     });
     readAnchor.mockRestore();
+  });
+
+  it('keeps a reply visible through the sticky header gap anchored when progress below it folds', async () => {
+    const keys = [
+      '$thread-root',
+      '$human-reply',
+      '$progress-1',
+      '$progress-2',
+      '$answer',
+      ...rangeKeys('$tail-', 20),
+    ];
+    const view = await mountTimeline({
+      initialKeys: keys,
+      initialScrollTop: 220,
+      headerHeight: 100,
+      thread: true,
+    });
+    view.scrollElement.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, '60');
+    const replyY = view.getTileY('$human-reply');
+    // The reply ends at y=80, below the painted header (40) but within its wrapper (100).
+    expect(replyY + ROW_HEIGHT).toBe(80);
+
+    await view.flushKeys(keys, { fold: ['$progress-1', '$progress-2'] });
+
+    expect(view.scrollElement.scrollTop).toBe(220);
+    expect(view.getTileY('$human-reply')).toBe(replyY);
   });
 
   it('keeps the reheadered final answer as the fallback anchor', async () => {

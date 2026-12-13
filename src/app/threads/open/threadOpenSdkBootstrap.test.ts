@@ -1,4 +1,4 @@
-import { Direction, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import { Direction, MatrixError, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -479,6 +479,51 @@ describe('runThreadOpenSdkBootstrap', () => {
         root,
         next_batch ?? null
       );
+    }
+  );
+
+  it.each(['reply page', 'request failure', 'missing chunk'] as const)(
+    'falls back for an empty cursorless window with known replies (%s)',
+    async (outcome) => {
+      const root = makeEvent('$root', {
+        isThreadRoot: true,
+        unsigned: { 'm.relations': { 'm.thread': { count: 3 } } },
+      });
+      const reply = makeEvent('$reply', {
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+        threadRootId: '$root',
+      });
+      const room = makeRoom({ liveEvents: [root] });
+      const thread = room.createThread('$root', root);
+      const success = outcome === 'reply page';
+      const unavailable = outcome === 'missing chunk';
+      const offline = new Error('Offline');
+      const mx = {
+        paginateEventTimeline: vi
+          .fn()
+          .mockRejectedValue(
+            unavailable ? new MatrixError({ errcode: 'M_FORBIDDEN' }, 403) : offline
+          ),
+        fetchRelations:
+          success || unavailable
+            ? vi.fn().mockResolvedValue(success ? { chunk: [reply.event] } : {})
+            : vi.fn().mockRejectedValue(offline),
+        getEventMapper: () => () => reply,
+      };
+      const onHistoryUnavailable = vi.fn();
+      const onBootstrap = vi.fn();
+
+      expect(
+        await runThreadOpenSdkBootstrap(
+          makeOptions(mx, room, { onBootstrap, onHistoryUnavailable })
+        )
+      ).toBe(success);
+      expect(mx.fetchRelations).toHaveBeenCalledOnce();
+      expect(thread.events).toEqual(success ? [reply] : []);
+      if (success) expect(onBootstrap).not.toHaveBeenCalledWith({ kind: 'load-error' });
+      else expect(onBootstrap).toHaveBeenCalledExactlyOnceWith({ kind: 'load-error' });
+      if (unavailable) expect(onHistoryUnavailable).toHaveBeenCalledExactlyOnceWith(false);
+      else expect(onHistoryUnavailable).not.toHaveBeenCalled();
     }
   );
 

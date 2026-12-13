@@ -231,7 +231,7 @@ export const runThreadOpenSdkBootstrap = async ({
         !firstPageLoaded &&
         !hasCompleteCache() &&
         missingKnownReplies()));
-  let firstPageFailed = false;
+  let firstPageError: Error | undefined;
   let paginated = false;
   if (firstPageRequested) {
     const signal = mx.getBackgroundAbortSignal?.();
@@ -242,17 +242,20 @@ export const runThreadOpenSdkBootstrap = async ({
       return false;
     }
     if (err) {
-      firstPageFailed = true;
+      firstPageError = err;
       logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-get-thread-timeline-error', {
         threadId,
       });
+      const currentWindow = live === loadedThreadTimelineSet.getLiveTimeline();
       const retryableCursor =
-        live === loadedThreadTimelineSet.getLiveTimeline() &&
+        currentWindow &&
         firstPageLoaded &&
         typeof first?.getPaginationToken(Direction.Backward) === 'string';
-      // The relations fallback can still deliver a page for a standalone model or a permalink
-      // with a hidden root. Keep an existing retry cursor rather than restarting it unanchored.
-      if (!usableOfflineRoot() && (root || shouldScrollToLatestOnOpen || retryableCursor)) {
+      const hasReplies = getThreadTimelineEvents(threadModel).some(
+        (event) => event.getId() !== threadId
+      );
+      // Do not restart a retryable, replaced or populated window with an unanchored page.
+      if (retryableCursor || !currentWindow || (hasReplies && !usableOfflineRoot())) {
         onBootstrap(
           retryableCursor ? { kind: 'load-error', retryableCursor } : { kind: 'load-error' }
         );
@@ -272,18 +275,18 @@ export const runThreadOpenSdkBootstrap = async ({
   // A root is a renderable placeholder, not evidence that reply history loaded.
   if (
     !knownEmptyRoot() &&
-    (firstPageFailed ||
+    (firstPageError ||
       getThreadTimelineEvents(threadModel).every((event) => event.getId() === threadId))
   ) {
     const [relErr, relData] = await to(fetchThreadBootstrapRelations(mx, room.roomId, threadId));
     if (!isMounted()) {
       return false;
     }
-    if (relErr || (firstPageFailed && !relData?.chunk)) {
+    if (relErr || (firstPageError && !relData?.chunk)) {
       if (usableOfflineRoot()) {
         if (!publishedRootReady) onBootstrap({ kind: 'root-ready' });
       } else onBootstrap({ kind: 'load-error' });
-      if (isThreadHistoryUnavailable(relErr)) await onHistoryUnavailable?.(false);
+      if (isThreadHistoryUnavailable(relErr ?? firstPageError)) await onHistoryUnavailable?.(false);
       return false;
     }
     if (relData?.chunk) {

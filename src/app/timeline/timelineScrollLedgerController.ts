@@ -606,6 +606,9 @@ export const useTimelineScrollLedgerController = ({
   ) {
     const el = prev.scrollElement;
     const baseOffset = readUnseenLiveOffset(prev) ?? prev.scrollOffset ?? el?.scrollTop ?? 0;
+    const listTop = el && reflow.readCommittedListTop(el, virtualInnerRef.current);
+    const lookupOffset =
+      el && listTop != null ? baseOffset + readVisibleTopInset(el) - listTop : baseOffset;
     historyPlan = planThreadHistoryAnchor({
       before,
       after: currentFolds,
@@ -614,7 +617,7 @@ export const useTimelineScrollLedgerController = ({
       itemCount,
       getItemKey,
       estimateSize,
-      firstIndex: prev.getVirtualItemForOffset(baseOffset)?.index ?? 0,
+      firstIndex: prev.getVirtualItemForOffset(Math.max(0, lookupOffset))?.index ?? 0,
       baseOffset,
       viewportHeight: el?.clientHeight ?? 0,
       scrollHeight: el?.scrollHeight ?? 0,

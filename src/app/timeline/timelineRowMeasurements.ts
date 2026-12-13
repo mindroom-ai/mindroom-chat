@@ -31,7 +31,7 @@ export type TimelineRowMeasurementResetOptions = {
 
 /**
  * Keeps virtualizer item sizes aligned with row visibility and offscreen fold/group transitions.
- * Hidden rows resize to 0 immediately and take a fresh estimate when revealed.
+ * Hidden and revealed rows take a fresh estimate, including any inline Load Older control.
  * Offscreen turn-break and plugin-group anchors reset to their fresh estimate after visibility
  * transitions complete; mounted rows measure themselves.
  */
@@ -62,8 +62,7 @@ export const useTimelineRowMeasurementResets = ({
         const id = event.getId();
         if (!id) return;
         const itemIndex = index + indexOffset;
-        if (hiddenIds.has(id)) virtualizer.resizeItem(itemIndex, 0);
-        else if (prev.hiddenIds.has(id))
+        if (hiddenIds.has(id) || prev.hiddenIds.has(id))
           virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
       });
     }
