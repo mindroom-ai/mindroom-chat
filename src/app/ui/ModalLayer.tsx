@@ -6,11 +6,13 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
+import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { stopPropagation } from '../lib/keyboard';
 import { useNestedMenuHost } from './useNestedMenuHost';
+import { ViewportCenter } from './ModalLayer.css';
 
 type TrapOptions = NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOptions']>;
 
@@ -89,7 +91,10 @@ export function ModalLayer({
       data-modal-layer=""
       data-react-aria-top-layer
     >
-      <OverlayCenter className={centerClassName}>
+      <OverlayCenter
+        className={classNames(ViewportCenter, centerClassName)}
+        data-fill-frame={fillFrame ? '' : undefined}
+      >
         <FocusTrap
           focusTrapOptions={{
             ...focus,

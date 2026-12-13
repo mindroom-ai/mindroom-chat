@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room, type RoomMember } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import '../../ui/__tests__/kitSetup';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { clearRecentRoomsStore, getRecentRoomsAtom } from '../../navigation/recentRooms';
@@ -14,36 +16,7 @@ import {
   targetHasUnsharedAgents,
 } from './ForkToRoomDialog';
 
-vi.mock('../../ui/ActionDialog', () => ({
-  ActionDialog: ({
-    label,
-    children,
-  }: {
-    label: string;
-    onClose: () => void;
-    busy: boolean;
-    children: React.ReactNode;
-  }) => (
-    <div role="dialog" aria-label={label}>
-      <h2>{label}</h2>
-      {children}
-    </div>
-  ),
-}));
-
-vi.mock('../../avatars/RoomAvatar', () => ({
-  RoomIcon: () => <span data-testid="room-icon" />,
-}));
-
-vi.mock('./ForkToRoomDialog.css', () => ({
-  SearchInput: 'SearchInput',
-  List: 'List',
-  RoomRow: 'RoomRow',
-  RoomRowActive: 'RoomRowActive',
-  RoomTitle: 'RoomTitle',
-  AgentWarning: 'AgentWarning',
-  EmptyState: 'EmptyState',
-}));
+vi.unmock('../../ui/glass/GlassPrimitives');
 
 const MY_USER = '@alice:example.org';
 
@@ -121,7 +94,6 @@ const makeRoom = ({
 };
 
 afterEach(() => {
-  cleanup();
   clearRecentRoomsStore(MY_USER);
   localStorage.clear();
 });
@@ -169,12 +141,14 @@ describe('ForkToRoomDialog', () => {
     recentRoomIds = [],
     onSelect = vi.fn(),
     onClose = vi.fn(),
+    size = ScreenSize.Desktop,
   }: {
     sourceRoom: Room;
     rooms: Room[];
     recentRoomIds?: string[];
     onSelect?: (roomId: string) => void;
     onClose?: () => void;
+    size?: ScreenSize;
   }) => {
     const byId = new Map(rooms.map((r) => [r.roomId, r]));
     const mx = {
@@ -197,7 +171,9 @@ describe('ForkToRoomDialog', () => {
     const rendered = render(
       <Provider store={store}>
         <MatrixClientProvider value={mx}>
-          <ForkToRoomDialog sourceRoom={sourceRoom} onSelect={onSelect} onClose={onClose} />
+          <ScreenSizeProvider value={size}>
+            <ForkToRoomDialog sourceRoom={sourceRoom} onSelect={onSelect} onClose={onClose} />
+          </ScreenSizeProvider>
         </MatrixClientProvider>
       </Provider>
     );
@@ -276,10 +252,25 @@ describe('ForkToRoomDialog', () => {
       ['!beta:example.org', '!delta:example.org', '!gamma:example.org']
     );
 
-    const search = screen.getByRole('combobox');
+    const dialog = screen.getByRole('dialog', { name: 'Fork to room' });
+    const search = within(dialog).getByRole('combobox');
+    const list = within(dialog).getByRole('listbox');
+    expect(dialog.closest('[data-modal-layer]')).not.toBeNull();
+    expect(document.activeElement).toBe(search);
+    expect(search.getAttribute('aria-controls')).toBe(list.id);
+    const activeName = () => within(list).getByRole('option', { selected: true }).textContent;
+    expect(activeName()).toBe('Project Beta');
     fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(activeName()).toBe('Project Delta');
+    expect(search.getAttribute('aria-activedescendant')).toBe(
+      within(list).getByRole('option', { name: 'Project Delta' }).id
+    );
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith('!delta:example.org');
+    fireEvent.keyDown(search, { key: 'Home' });
+    expect(activeName()).toBe('Project Beta');
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    expect(activeName()).toBe('Project Gamma');
 
     fireEvent.change(search, { target: { value: 'gamma' } });
     expect(screen.getAllByRole('option').map((el) => el.getAttribute('data-fork-room-id'))).toEqual(
@@ -289,6 +280,27 @@ describe('ForkToRoomDialog', () => {
     fireEvent.change(search, { target: { value: 'does-not-exist' } });
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     expect(screen.getByText('No matching rooms')).toBeDefined();
+    expect(search.hasAttribute('aria-activedescendant')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(document.activeElement).toBe(search);
+    expect(activeName()).toBe('Project Beta');
+  });
+
+  it('opens as a bottom sheet without focusing the search on mobile', () => {
+    const source = makeRoom({ roomId: '!alpha:example.org', name: 'Project Alpha' });
+    const beta = makeRoom({ roomId: '!beta:example.org', name: 'Project Beta' });
+    const { onClose, onSelect } = renderDialog({
+      sourceRoom: source,
+      rooms: [source, beta],
+      size: ScreenSize.Mobile,
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Fork to room' });
+    expect(dialog.closest('[data-modal-layer]')).toBeNull();
+    expect(document.activeElement).not.toBe(within(dialog).getByRole('combobox'));
+    fireEvent.click(within(dialog).getByRole('option', { name: 'Project Beta' }));
+    expect(onSelect).toHaveBeenCalledWith(beta.roomId);
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Close' }), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('shows an inline warning only when target has MindRoom agents and none are joined to source', () => {

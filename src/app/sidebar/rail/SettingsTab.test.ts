@@ -13,6 +13,7 @@ import {
 import { settingsModalAtom } from '../../navigation/settingsModal';
 import { withAddAccountSearch } from '../../navigation/addAccount';
 import { useUserProfile } from '../../members/useUserProfile';
+import { ModalLayer, type ModalLayerProps } from '../../ui/ModalLayer';
 
 const navigate = vi.fn();
 const mediaAuthState = vi.hoisted(() => ({ value: false }));
@@ -31,11 +32,6 @@ vi.mock('folds', async () => {
     Icons: {
       Plus: 'Plus',
     },
-    Overlay: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    OverlayBackdrop: () => null,
-    OverlayCenter: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
     Text: ({ children, ...props }: { children: React.ReactNode; role?: string }) =>
       reactModule.createElement('span', props, children),
   };
@@ -131,15 +127,24 @@ vi.mock('../../matrix/session/sessions', () => ({
   updateSessionProfile: vi.fn(),
 }));
 
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
+vi.mock('../../ui/ModalLayer', () => ({
+  ModalLayer: ({ open, children }: ModalLayerProps) => (open ? children : null),
 }));
 
 vi.mock('../../account/LogoutDialog', () => ({
-  LogoutDialog: ({ session, handleClose }: { session?: StoredSession; handleClose: () => void }) =>
+  LOGOUT_DIALOG_TITLE_ID: 'logout-dialog-title',
+  LogoutDialog: ({
+    session,
+    inModalLayer,
+    handleClose,
+  }: React.ComponentProps<typeof import('../../account/LogoutDialog').LogoutDialog>) =>
     React.createElement(
       'div',
-      { 'data-testid': 'logout-dialog', 'data-user-id': session?.userId },
+      {
+        'data-testid': 'logout-dialog',
+        'data-user-id': session?.userId,
+        'data-in-modal-layer': inModalLayer,
+      },
       React.createElement('button', { 'data-testid': 'cancel-logout', onClick: handleClose })
     ),
 }));
@@ -326,6 +331,11 @@ describe('SettingsTab', () => {
     });
 
     expect(dialogs()).toHaveLength(1);
+    expect(renderer.root.findByType(ModalLayer).props).toMatchObject({
+      open: true,
+      'aria-labelledby': 'logout-dialog-title',
+    });
+    expect(dialogs()[0]?.props['data-in-modal-layer']).toBe(true);
     // Active-account sign out uses LogoutDialog without an inactive session prop.
     expect(dialogs()[0]?.props['data-user-id']).toBeUndefined();
     await act(async () => {
@@ -381,7 +391,7 @@ describe('SettingsTab', () => {
     );
   });
 
-  it('asks to log an inactive account out before removing it, and keeps it on cancel', async () => {
+  it('asks to log an inactive account out before removing it, and keeps it on dismiss', async () => {
     const { renderer } = renderSettingsTab();
     openAccountMenu(renderer);
     await act(async () => {
@@ -399,7 +409,7 @@ describe('SettingsTab', () => {
     expect(dialogs()).toHaveLength(1);
     expect(dialogs()[0]?.props['data-user-id']).toBe(inactiveSession.userId);
     await act(async () => {
-      renderer.root.findByProps({ 'data-testid': 'cancel-logout' }).props.onClick();
+      renderer.root.findByType(ModalLayer).props.onClose();
     });
     expect(dialogs()).toHaveLength(0);
     expect(

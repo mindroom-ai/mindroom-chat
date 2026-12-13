@@ -240,7 +240,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 83), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 84), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -327,6 +327,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 81 optional `icon` and `trailing` on `ui`'s `MenuEntry`
 - version 82 `callTranscriptActions`, `CallTranscriptActionProps` and `CallTranscript` in `core`, `saveFile` in `ui`, and `useMindroomDeploymentServer()` in `server`
 - version 83 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
+- version 84 `ClientPlugin.relatedAttachmentKeys`
 
 ## Page zoom
 
@@ -417,6 +418,12 @@ Automation prompts that start a turn stay separate, and even a hidden wake-up br
 `Component` receives `{ events: readonly PluginEvent[] }`, including the head, in chronological order. The row uses the head's identity, avatar, sender and timestamp under the normal author-collapse and layout rules. It has no single-message toolbar, context menu or reply details, and the host does not clip the group or add an originals toggle. Grouped human messages retain per-member mid-turn status chips. If the group component crashes, the host logs and reports the plugin failure and displays every member through its normal individual row, retrying the group when its component, members or content change.
 Individual message actions are available when a member is revealed by a permalink or jump.
 In Classic view, a group of thread replies quotes the thread root once, and the quote opens the thread.
+
+## Related attachments (API v84)
+
+Declare `relatedAttachmentKeys?: readonly string[]` for original Matrix message content fields such as `org.example.source_id`. The host validates and deduplicates the names: they must contain a dot and no whitespace, and cannot use `m.*` or `io.mindroom.submission`.
+
+The first enabled key with a non-blank string value identifies a send only among loaded events from the same room, sender, timestamp, and thread scope. An eligible group has exactly one original text anchor and at least one compatible media sibling. Native `io.mindroom.submission` markers always take precedence. Edits can change what is displayed but cannot add group membership. The host owns rendering, actions, and whether a sibling needs its own row; the plugin supplies no rendering callbacks for this capability.
 
 ## Message body formatters
 

@@ -3,12 +3,12 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { SheetFooter, SheetRow, SheetRowAction } from '../../ui/DialogChrome.css';
 
 // Wide enough for a room name, its topic and the Join button on one row; as tall as the list
-// needs, up to 640 px or the window less a margin, with only the list scrolling.
+// needs, up to 640 px or the visible viewport less a margin, with only the list scrolling.
 export const Dialog = style({
   selectors: {
     '&&': { inlineSize: `min(${toRem(480)}, calc(100vi - 2rem))`, maxInlineSize: 'none' },
   },
-  maxHeight: `min(${toRem(640)}, calc(100dvh - ${toRem(48)}))`,
+  maxHeight: `min(${toRem(640)}, calc(var(--app-height, 100dvh) - ${toRem(48)}))`,
   display: 'flex',
   flexDirection: 'column',
 });

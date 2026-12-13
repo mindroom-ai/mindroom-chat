@@ -22,7 +22,7 @@ export type DatePreset = { label: string; value: string };
 type DateFieldCommonProps = FieldFeedback &
   Pick<
     ComponentPropsWithRef<'input'>,
-    'min' | 'max' | 'required' | 'disabled' | 'id' | 'onFocus'
+    'min' | 'max' | 'required' | 'disabled' | 'id' | 'onFocus' | 'aria-invalid' | 'aria-describedby'
   > & {
     ariaLabel: string;
     /** ISO local date or date and time, in the native input's format. */
@@ -57,15 +57,19 @@ function DateInput({
   label,
   hint,
   error,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': describedBy,
   onChange,
   ...props
 }: DateInputProps) {
   return (
-    <FieldChrome {...{ id, ariaLabel, label, hint, error }}>
+    <FieldChrome {...{ id, ariaLabel, label, hint, error, describedBy }}>
       {(a11y) => (
         <input
           {...a11y}
           {...props}
+          aria-invalid={a11y['aria-invalid'] ?? ariaInvalid}
+          data-invalid={ariaInvalid && ariaInvalid !== 'false' ? '' : a11y['data-invalid']}
           type={mode === 'datetime' ? 'datetime-local' : 'date'}
           onChange={(event) => onChange(event.currentTarget.value)}
           className={classNames(fields.Inset, fields.NativeScheme, css.Input)}
@@ -336,6 +340,8 @@ function DatePopover({
   label,
   hint,
   error,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': describedBy,
   ...inputProps
 }: PopoverDateProps) {
   const { t, i18n } = useTranslation();
@@ -379,7 +385,7 @@ function DatePopover({
     if (input.reportValidity()) commit(input.value);
   };
   const hasFeedback = (label != null && label !== false) || !!hint || !!error;
-  const renderPicker = (triggerId: string, describedBy = valueId) => (
+  const renderPicker = (triggerId: string, descriptionIds = valueId) => (
     <PickerPopover
       {...popoverProps}
       label={ariaLabel}
@@ -390,8 +396,8 @@ function DatePopover({
           id={triggerId}
           className={classNames(picker.Trigger, picker.Medium, css.Trigger)}
           aria-label={ariaLabel}
-          aria-describedby={describedBy}
-          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={descriptionIds}
+          aria-invalid={error ? true : ariaInvalid}
           onClick={() => {
             if (!open) {
               setDraft(value);
@@ -447,6 +453,8 @@ function DatePopover({
             mode={mode}
             required={required}
             ariaLabel={ariaLabel}
+            aria-invalid={ariaInvalid}
+            aria-describedby={describedBy}
             value={draft}
             onChange={changeDraft}
             onKeyDown={(event) => {
@@ -475,7 +483,7 @@ function DatePopover({
       label={label}
       hint={hint}
       error={error}
-      describedBy={valueId}
+      describedBy={describedBy ? `${valueId} ${describedBy}` : valueId}
       compact={!hasFeedback}
     >
       {(a11y) => renderPicker(a11y.id, a11y['aria-describedby'])}

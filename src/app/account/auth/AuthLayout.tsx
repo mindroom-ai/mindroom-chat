@@ -7,8 +7,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Box, Button, Input, Scroll, Spinner, Text, color } from 'folds';
+import { Box, Scroll, Spinner, Text, color } from 'folds';
 import { Header, Surface } from '../../ui/glass/GlassPrimitives';
+import { KitButton } from '../../ui/kit/Button';
+import { Select } from '../../ui/kit/Select';
+import { TextField } from '../../ui/kit/TextField';
 import { glassOverBackdrop } from '../../ui/styles/Glass.css';
 import {
   ParticleBackgroundSurface,
@@ -30,6 +33,7 @@ import { resolveAuthRouteRedirect } from '../../navigation/routeSessionGuards';
 import { resolveAddAccountReturnPath } from '../../navigation/addAccount';
 import { useRouteParam } from '../../navigation/useRoomRouteParams';
 import { buildAuthRoutePath, isServerChoiceLocked, resolveAuthServer } from './authRouteUtils';
+import { AuthField } from './AuthField';
 import { AuthFooter } from './AuthFooter';
 import { deploymentDefaultServer } from './unlistedServer';
 import { UnlistedServerCheck } from './UnlistedServerCheck';
@@ -88,11 +92,9 @@ function DiscoveryFailure(props: DiscoveryFailureProps) {
           : t('sharedUi.authLayout.failedToConnectEitherServerIsUnavailableAtThisMomentOrDoes')}
       </Text>
       {!insecure && (
-        <Button variant="Secondary" fill="Soft" size="300" radii="300" onClick={props.retry}>
-          <Text as="span" size="B300">
-            {t('sharedUi.authFlowsLoader.retry')}
-          </Text>
-        </Button>
+        <KitButton size="sm" onClick={props.retry}>
+          {t('sharedUi.authFlowsLoader.retry')}
+        </KitButton>
       )}
     </Box>
   );
@@ -107,61 +109,58 @@ function ServerPicker({
 }) {
   const { t } = useTranslation();
   const { homeserverList } = useClientConfig();
+  const choices = homeserverList && homeserverList.length > 1 ? homeserverList : undefined;
   const locked = useServerLocked();
+  const label = t('sharedUi.serverPicker.server');
 
-  const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
-    event.preventDefault();
-    const target = event.target as HTMLFormElement & { serverInput: HTMLInputElement };
-    const value = target.serverInput.value.trim();
+  if (locked) {
+    if (!choices) return null;
+    return (
+      <Box direction="Column" gap="100">
+        <Text as="span" size="L400" priority="300">
+          {label}
+        </Text>
+        <Select
+          ariaLabel={label}
+          value={server}
+          onChange={onChange}
+          options={choices.map((s) => ({ value: s, label: s }))}
+          searchable={choices.length > 6}
+        />
+      </Box>
+    );
+  }
+
+  const commit = (raw: string) => {
+    const value = raw.trim();
     if (value && value !== server) onChange(value);
   };
-
-  if (locked && (homeserverList?.length ?? 0) <= 1) return null;
+  const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
+    event.preventDefault();
+    const input = event.currentTarget.elements.namedItem('serverInput');
+    if (input instanceof HTMLInputElement) commit(input.value);
+  };
 
   return (
-    <Box as="form" onSubmit={handleSubmit} direction="Column" gap="100">
-      <Text as="label" size="L400" priority="300">
-        {t('sharedUi.serverPicker.server')}
-      </Text>
-      {locked && homeserverList && homeserverList.length > 0 ? (
-        <select
-          aria-label={t('sharedUi.serverPicker.server')}
-          value={server}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          {homeserverList.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
+    <form onSubmit={handleSubmit}>
+      <AuthField caption={label}>
+        <TextField
+          key={server}
+          name="serverInput"
+          defaultValue={server}
+          list={choices && SERVER_LIST_ID}
+          autoComplete="off"
+          onBlur={(event) => commit(event.currentTarget.value)}
+        />
+      </AuthField>
+      {choices && (
+        <datalist id={SERVER_LIST_ID} aria-label={t('sharedUi.serverPicker.serverList')}>
+          {choices.map((item) => (
+            <option key={item} value={item} />
           ))}
-        </select>
-      ) : (
-        <>
-          <Input
-            key={server}
-            name="serverInput"
-            defaultValue={server}
-            aria-label={t('sharedUi.serverPicker.server')}
-            list={homeserverList && homeserverList.length > 1 ? SERVER_LIST_ID : undefined}
-            autoComplete="off"
-            variant="Background"
-            size="500"
-            outlined
-            onBlur={(event) => {
-              const value = event.currentTarget.value.trim();
-              if (value && value !== server) onChange(value);
-            }}
-          />
-          {homeserverList && homeserverList.length > 1 && (
-            <datalist id={SERVER_LIST_ID} aria-label={t('sharedUi.serverPicker.serverList')}>
-              {homeserverList.map((item) => (
-                <option key={item} value={item} />
-              ))}
-            </datalist>
-          )}
-        </>
+        </datalist>
       )}
-    </Box>
+    </form>
   );
 }
 

@@ -91,7 +91,9 @@ const playwrightConfig = defineConfig({
     baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    // Recording passing local runs adds overhead and puts pressure on macOS WebKit window capture.
+    // Local runs record only the first retry with --retries; CI keeps 'retain-on-failure'.
+    video: process.env.CI ? 'retain-on-failure' : 'on-first-retry',
     launchOptions: {
       executablePath: process.env.CHROMIUM_PATH || undefined,
       // Chromium runs sandboxed frames in their own process. Playwright then misses a frame that

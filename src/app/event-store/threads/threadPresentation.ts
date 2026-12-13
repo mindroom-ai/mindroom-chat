@@ -36,9 +36,28 @@ import {
   getPreferredVisibleThreadReplyEvents,
   getThreadParticipantSenderId,
   getVisibleThreadMessageCount,
+  hasLoadedEveryThreadReply,
   isVisibleThreadReplyEvent,
   type VisibleThreadEventCollectionLike,
 } from './threadUtils';
+
+/** Overview cache text can lack a source, for example a decryption placeholder. */
+export type CachedThreadReply = Partial<
+  Pick<ThreadSource, 'eventId' | 'ts' | 'edit' | 'text' | 'senderId'>
+>;
+
+const replyRevisionTs = (source?: CachedThreadReply) =>
+  source?.edit ? Math.max(source.ts ?? 0, source.edit.ts) : source?.ts;
+
+/** Only activity can put one identified reply ahead of another. */
+export const replyOrderTimestamps = (candidate?: CachedThreadReply, current?: CachedThreadReply) =>
+  candidate?.eventId &&
+  current?.eventId &&
+  candidate.eventId !== current.eventId &&
+  candidate.ts !== undefined &&
+  current.ts !== undefined
+    ? ([candidate.ts, current.ts] as const)
+    : ([replyRevisionTs(candidate), replyRevisionTs(current)] as const);
 
 export type ThreadPresentationSnapshot = {
   summaryInfo: ThreadSummaryInfo | undefined;
@@ -160,6 +179,7 @@ export type ThreadPreviewEvidence = {
 
 type ResolveThreadPresentationSnapshotOptions = {
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
+  fallbackReply?: CachedThreadReply;
   fallbackLatestReplyTs?: number;
   /** Stands in for the cached reply's time when only the thread's activity is known. */
   fallbackLastActivityTs?: number;
@@ -175,6 +195,7 @@ type ResolveThreadPresentationSnapshotOptions = {
   rootEvent?: MatrixEvent;
   rootCaptionId?: string;
   rootMemberIds?: ReadonlySet<string>;
+  originalTextByFile?: ReadonlyMap<string, MatrixEvent>;
   thread?: VisibleThreadEventCollectionLike | null;
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
@@ -190,8 +211,10 @@ export const resolveThreadPresentationSnapshot = ({
   rootEvent,
   rootCaptionId,
   rootMemberIds,
+  originalTextByFile,
   preferredSummaryInfo,
   preferredRootPreviewText,
+  fallbackReply,
   fallbackLatestReplyPreviewText,
   fallbackLastSenderId,
   fallbackMessageCount,
@@ -205,9 +228,12 @@ export const resolveThreadPresentationSnapshot = ({
   memberDisplayNameCache,
   evidence,
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
+  fallbackLatestReplyPreviewText = fallbackReply?.text ?? fallbackLatestReplyPreviewText;
+  fallbackLastSenderId = fallbackReply?.senderId ?? fallbackLastSenderId;
+  fallbackLatestReplyTs = replyRevisionTs(fallbackReply) ?? fallbackLatestReplyTs;
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
-  const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
+  const isSendPart = (id = '') => rootMemberIds?.has(id) || originalTextByFile?.has(id);
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
@@ -254,22 +280,29 @@ export const resolveThreadPresentationSnapshot = ({
   // copies of each ID together before deciding whether it is a caption, title or reply.
   const selected = evidence?.reply;
   const extras = [summaryReply, bundledReply, evidence?.detachedCaption];
+  // An attachment owner can live in an older SDK segment or a retained Classic page.
+  const owners = originalTextByFile?.size
+    ? new Map([...originalTextByFile.values()].map((event) => [event.getId()!, event]))
+    : undefined;
   const remaining = new Set([
     selected?.source.eventId,
     rootCaptionId,
     ...extras.map((e) => e?.getId()),
+    ...(owners?.keys() ?? []),
   ]);
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
   let failedReply: MatrixEvent | undefined;
+  let retainedOwner = false;
   const consider = (id: string, loaded?: MatrixEvent) => {
     const extra = remaining.delete(id);
     const isCaption = id === rootCaptionId;
-    if (!isCaption && rootMemberIds?.has(id)) return;
+    if (!isCaption && (id === threadRootId || isSendPart(id))) return;
     // An ordinary edit cannot move an older loaded event ahead of the displayed reply.
     const activity = loaded && getThreadReplyActivityTs(loaded, finishOf(loaded));
     if (!extra && reply && activity !== undefined && activity <= (reply.ts ?? 0)) return;
-    const copies = extra ? [loaded, ...extras] : [loaded];
+    const owner = owners?.get(id);
+    const copies = extra ? [loaded, ...extras, owner] : [loaded];
     const revision =
       selected?.source.eventId === id
         ? selected
@@ -310,7 +343,10 @@ export const resolveThreadPresentationSnapshot = ({
       : revision.source.ts;
     if (reply && (ts ?? 0) <= (reply.ts ?? 0)) return;
     const preview = threadPreviewSource(revision);
-    if (preview.text) reply = { ...preview, ts };
+    if (preview.text) {
+      reply = { ...preview, ts };
+      retainedOwner = !loaded && !!owner && event === owner;
+    }
   };
   for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
     const event = replyEvents[i]!;
@@ -318,18 +354,49 @@ export const resolveThreadPresentationSnapshot = ({
   }
   for (const id of remaining) if (id) consider(id);
 
-  // Legacy overview text carries no ID. It can outrank a bundle by time, never a loaded
-  // reply just because an undated cache entry exists.
-  const revisionTs = reply?.edit ? Math.max(reply.ts ?? 0, reply.edit.ts) : reply?.ts;
-  const allowFallback = !onlyRootParts && !cachedSupersededByFoldedSecret;
-  if (
-    allowFallback &&
-    fallbackLatestReplyPreviewText &&
-    reply &&
-    (bundledReply || reply.eventId === summaryReply?.getId()) &&
-    (cachedReplyTs === undefined ? !replyEvents.length : cachedReplyTs > (revisionTs ?? 0))
-  )
-    reply = undefined;
+  // Project current summary files to their owner; without a bundle require cache identity.
+  const cachedId = fallbackReply?.eventId;
+  const cacheAnchorId = (event?: MatrixEvent) => {
+    if (!event) return undefined;
+    const id = event.getId()!;
+    const owner = originalTextByFile?.get(id);
+    if (!owner) return id;
+    return !outgrown &&
+      (event === bundledReply ||
+        id === bundleLatest?.id ||
+        (cachedId && event === thread?.replyToEvent)) &&
+      cachedReplyTs !== undefined &&
+      isVisibleThreadReplyEvent(event, room) &&
+      !hasLoadedEveryThreadReply(thread)
+      ? owner.getId()
+      : undefined;
+  };
+  const cachedEditId = fallbackReply?.edit?.eventId;
+  const allowFallback =
+    !onlyRootParts &&
+    !cachedSupersededByFoldedSecret &&
+    (!cachedId ||
+      !originalTextByFile?.size ||
+      (!originalTextByFile.has(cachedId) &&
+        !isKnownRedactedEventId(room, cachedId) &&
+        (!cachedEditId || !isKnownRedactedEventId(room, cachedEditId))));
+  if (allowFallback && fallbackLatestReplyPreviewText && reply) {
+    const datedRetainedOwner = retainedOwner && fallbackLatestReplyTs !== undefined;
+    const [cacheTs, comparisonTs] = replyOrderTimestamps(
+      fallbackReply?.ts !== undefined ? fallbackReply : { ts: cachedReplyTs },
+      datedRetainedOwner && !cachedId ? { ts: reply.ts } : reply
+    );
+    if (
+      (cacheTs === undefined ? !replyEvents.length : cacheTs > (comparisonTs ?? 0)) &&
+      (datedRetainedOwner ||
+        reply.eventId === cacheAnchorId(summaryReply) ||
+        (cacheAnchorId(bundledReply) &&
+          !knownReplies.some(
+            (event) => event && event.getId() === bundledReply?.getId() && isFolded(event)
+          )))
+    )
+      reply = undefined;
+  }
   const fallback = !reply && allowFallback;
   const text = reply?.text ?? (fallback ? fallbackLatestReplyPreviewText : undefined);
   const placeholder = text ? undefined : failedReply;
@@ -337,7 +404,8 @@ export const resolveThreadPresentationSnapshot = ({
     !text &&
     !placeholder &&
     replyEvents.findLast(
-      (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
+      (event) =>
+        !!getThreadParticipantSenderId(event) && !isFolded(event) && !isSendPart(event.getId())
     );
   const display = reply ?? decryptionPlaceholder(placeholder);
   const lastSenderId =
@@ -379,7 +447,7 @@ export const resolveThreadPresentationSnapshot = ({
     }),
     latestReplyPreviewText: text ?? display?.text,
     ...(reply && { replySource: reply }),
-    latestReplyTs: reply ? revisionTs : fallback ? fallbackLatestReplyTs : undefined,
+    latestReplyTs: reply ? replyRevisionTs(reply) : fallback ? fallbackLatestReplyTs : undefined,
     ...(display?.localization && { latestReplyPreviewLocalization: display.localization }),
     lastSenderId,
     lastSenderDisplayName,

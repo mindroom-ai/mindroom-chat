@@ -80,11 +80,11 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
   const subscribers = new Set<() => void>();
   const parents = new Map<string, Map<string, MatrixEvent>>();
   const forks = new Map<string, NonNullable<ReturnType<typeof readFork>>>();
-  const snapshots = new Map<string, Map<string, ThreadFork[]>>();
-  const publish = (parent: string) => {
+  let snapshots = new Map<string, Map<string, ThreadFork[]>>();
+  const writeSnapshot = (target: typeof snapshots, parent: string) => {
     const roots = parents.get(parent);
-    if (roots?.size) snapshots.set(parent, groupThreadForks(roots.values(), parent, room.roomId));
-    else snapshots.delete(parent);
+    if (roots?.size) target.set(parent, groupThreadForks(roots.values(), parent, room.roomId));
+    else target.delete(parent);
   };
   const remove = (id: string) => {
     const before = forks.get(id);
@@ -104,7 +104,6 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
   const rebuild = () => {
     parents.clear();
     forks.clear();
-    snapshots.clear();
     const seen = new Set<string>();
     for (const event of knownRoots(room)) {
       const id = event.getId();
@@ -113,9 +112,19 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
       const fork = readFork(room, event);
       if (fork) add(event, fork);
     }
-    parents.forEach((_roots, parent) => publish(parent));
+    const next = new Map<string, Map<string, ThreadFork[]>>();
+    parents.forEach((_roots, parent) => writeSnapshot(next, parent));
+    snapshots = next;
   };
   const notify = () => subscribers.forEach((listener) => listener());
+  const publishChanges = (...changedParents: (string | undefined)[]) => {
+    const next = new Map(snapshots);
+    for (const parent of new Set(changedParents)) {
+      if (parent) writeSnapshot(next, parent);
+    }
+    snapshots = next;
+    notify();
+  };
   const update = (event: MatrixEvent, oldEventId?: string) => {
     const id = event.getId();
     if (!id) return;
@@ -130,14 +139,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
     )
       return;
     const oldParent = remove(id);
-    if (next) {
-      add(event, next);
-      publish(next.parent);
-    }
-    if (oldParent && oldParent !== next?.parent) publish(oldParent);
-    if (replacedParent && replacedParent !== oldParent && replacedParent !== next?.parent)
-      publish(replacedParent);
-    notify();
+    if (next) add(event, next);
+    publishChanges(oldParent, replacedParent, next?.parent);
   };
   const onTimeline = (
     event: MatrixEvent,
@@ -169,10 +172,7 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
   };
   const removeFork = (id?: string) => {
     const parent = id && remove(id);
-    if (parent) {
-      publish(parent);
-      notify();
-    }
+    if (parent) publishChanges(parent);
   };
   const onRedaction = (event: MatrixEvent, eventRoom: Room) => {
     if (eventRoom === room) removeFork(event.getAssociatedId());
@@ -190,6 +190,7 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
   let unsubscribeStandaloneRoots: (() => void) | undefined;
   return {
     get: (id: string) => snapshots.get(id) ?? NO_FORKS,
+    getAll: () => (snapshots.size ? snapshots : undefined),
     subscribe: (listener: () => void) => {
       if (!subscribers.size) {
         mx.on(RoomEvent.Timeline, onTimeline);
@@ -266,6 +267,23 @@ export const useThreadForks = (
   const snapshot = useCallback(
     () => (threadId && forkIndexes.get(room)?.get(threadId)) || NO_FORKS,
     [room, threadId]
+  );
+  return useSyncExternalStore(subscribe, snapshot);
+};
+
+/** Allow room overviews to reuse the open thread's index without fetching or scanning again. */
+export const useRoomThreadForks = (
+  room: Room,
+  mx: MatrixClient,
+  enabled: boolean
+): ReadonlyMap<string, ReadonlyMap<string, readonly ThreadFork[]>> | undefined => {
+  const subscribe = useCallback(
+    (listener: () => void) => (enabled ? subscribeToForks(room, mx, listener) : noop),
+    [enabled, mx, room]
+  );
+  const snapshot = useCallback(
+    () => (enabled ? forkIndexes.get(room)?.getAll() : undefined),
+    [enabled, room]
   );
   return useSyncExternalStore(subscribe, snapshot);
 };

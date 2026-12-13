@@ -32,6 +32,29 @@ it('preserves local datetime values and constraints and submits the named native
   expect(onChange).toHaveBeenCalledWith('2030-05-04T10:00');
 });
 
+it('adds an external validation message to the native field description without another alert', () => {
+  render(
+    <>
+      <p id="range-error" role="alert">
+        Choose an earlier date.
+      </p>
+      <DateField
+        ariaLabel="Since"
+        aria-invalid
+        aria-describedby="range-error"
+        hint="Use your local time."
+        value="2030-05-04"
+        onChange={vi.fn()}
+      />
+    </>
+  );
+  const field = screen.getByLabelText('Since');
+  expect(field.getAttribute('aria-describedby')).toBe(`range-error ${field.id}-hint`);
+  expect(field.getAttribute('aria-invalid')).toBe('true');
+  expect(field.getAttribute('data-invalid')).toBe('');
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+});
+
 it('discards changes on Escape, commits on Enter, and offers preset and Clear shortcuts', () => {
   const onChange = vi.fn();
   render(

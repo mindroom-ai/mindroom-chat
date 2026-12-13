@@ -105,6 +105,7 @@ import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
+import { eventBelongsToThread } from '../../event-store/threads/threadUtils';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPrefixTimelineSet';
 import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
@@ -674,6 +675,7 @@ export const useTimelineMessageFeature = ({
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
+      const rowThreadId = prefixThreadId ?? threadId;
       const readOnly = prefixThreadId !== undefined;
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
       const isCrossRoomRow = eventRoom.roomId !== room.roomId;
@@ -787,9 +789,13 @@ export const useTimelineMessageFeature = ({
       const sendState = getSendStateEvent(event, editedEvent);
       const failedSend = sendState.status === EventStatus.NOT_SENT;
       const pendingSend = PENDING_SEND_STATUSES.has(sendState.status);
-      // The footer of an open thread offers the actions for its own failed root. A read-only row
-      // offers none: its failed send is the parent thread's.
-      const showFailedActions = failedSend && !readOnly && !(threadId && eventId === threadId);
+      // Grouped captions show their own actions, including edits of an already sent thread root.
+      // The thread footer handles failed root sends; read-only rows offer no actions.
+      const showFailedActions =
+        failedSend &&
+        !readOnly &&
+        eventId !== threadId &&
+        eventId !== attachmentSend?.caption?.getId();
       // In Bubble layout the reader's own messages, the only ones that fail to send, sit at the end.
       const bubbles = messageLayout === MessageLayout.Bubble;
       const editable = kind === 'message' && !readOnly;
@@ -848,7 +854,7 @@ export const useTimelineMessageFeature = ({
         eventId,
         // Approval cards send their responses to this room and thread.
         roomId: eventRoom.roomId,
-        threadId: prefixThreadId ?? threadId ?? event.threadRootId,
+        threadId: rowThreadId ?? event.threadRootId,
         readOnly,
         displayName:
           eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
@@ -868,13 +874,16 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
       };
+      const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const attachmentContent =
         attachmentSend &&
         renderAttachmentSendContent({
           group: attachmentSend,
           room: eventRoom,
           timelineSet,
+          openThreadId: threadId,
           template: contentProps,
+          CaptionContent: Content,
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
           editDraft: editing ? editDraft : undefined,
@@ -882,7 +891,6 @@ export const useTimelineMessageFeature = ({
           consumeLiveExpansion,
           isAgentReply,
         });
-      const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (
         <PasteAttachmentsContext
           value={
@@ -938,12 +946,18 @@ export const useTimelineMessageFeature = ({
         eventRoom.roomId === forkDestRoom.roomId ||
         !eventEncrypted ||
         !!forkDestRoom.hasEncryptionStateEvent?.();
-      // Both fork actions include the whole send, in the same order as the history cutoff.
+      // Related files only change display. Extend a native send's cutoff within the thread only.
       const forkPoint =
-        attachmentSend?.members.reduce(
-          (last, member) => (compareThreadRenderOrder(last, member) < 0 ? member : last),
-          event
-        ) ?? event;
+        threadId && attachmentSend && attachmentSend.anchor !== attachmentSend.caption
+          ? attachmentSend.members.reduce(
+              (last, member) =>
+                eventBelongsToThread(member, threadId) &&
+                compareThreadRenderOrder(last, member, threadId) < 0
+                  ? member
+                  : last,
+              event
+            )
+          : event;
       const messageForkTarget = threadId ? forkTargetFor(forkPoint, room.roomId) : undefined;
       const forkTarget =
         messageForkTarget && forksAnswered && canForkIntoDestRoom ? messageForkTarget : undefined;
@@ -953,6 +967,10 @@ export const useTimelineMessageFeature = ({
       // Keep the native thread reachable when unread, even if the only replies are folded parts.
       // An unfolded send keeps its native thread link; Classic already shows the replies.
       const threadRecord = data.threadRecordMap.get(eventId);
+      const sourceIsThreadRoot =
+        rowThreadId !== undefined
+          ? rowThreadId === eventId
+          : threadRecord?.status.isKnownThreadRoot === true && hasThreadReplies(threadRecord);
       const showThreadBadge =
         threadRecord &&
         threadRecord.status.replyCount > 0 &&
@@ -1055,6 +1073,7 @@ export const useTimelineMessageFeature = ({
             messageSpacing={messageSpacing}
             onReplyClick={readOnly ? undefined : handleReplyClick}
             canReplyInThread={!threadId}
+            sourceIsThreadRoot={sourceIsThreadRoot}
             onOpenInOriginalThread={
               prefixThreadId
                 ? () => navigateRoomThread(eventRoom.roomId, prefixThreadId, eventId)

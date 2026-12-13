@@ -58,7 +58,6 @@ vi.mock('focus-trap-react', () => ({
 }));
 
 vi.mock('./InviteUserPrompt.css', () => ({
-  ViewportCenter: 'InviteViewportCenter',
   Dialog: 'InviteDialog',
   Controls: 'InviteControls',
   FilterSegments: 'InviteFilterSegments',
@@ -616,7 +615,6 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
 
     const center = renderer.root.find((n) => n.props['data-overlay-center']);
     expect(center.props.className).toContain('PhoneOverlayCenter');
-    expect(center.props.className).toContain('InviteViewportCenter');
     expect(
       getDialog(renderer).findAll(
         (node) => node.type === 'div' && String(node.props.className).includes('PhoneModal')

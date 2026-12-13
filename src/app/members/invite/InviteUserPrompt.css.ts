@@ -14,16 +14,6 @@ const ghostHover = {
   color: color.Surface.OnContainer,
 };
 
-// Track visual viewport variables set by useMobileKeyboardViewportFix so mobile keyboards never cover the sheet.
-export const ViewportCenter = style({
-  selectors: {
-    '&&': {
-      height: 'var(--app-height, 100%)',
-      marginBlockStart: 'var(--app-viewport-offset-top, 0px)',
-    },
-  },
-});
-
 export const Dialog = style({
   selectors: {
     '&&': { inlineSize: `min(${toRem(520)}, calc(100vi - 2rem))`, maxInlineSize: 'none' },
