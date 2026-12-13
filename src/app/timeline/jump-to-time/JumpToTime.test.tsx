@@ -35,7 +35,7 @@ vi.mock('../../navigation/useRoomViewMode', () => ({
 }));
 vi.mock('../../preferences/useSetting', () => ({ useSetting: () => [state.hour24Clock] }));
 // Unit tests do not compile style sheets.
-vi.mock('./JumpToTime.css', () => ({ Picker: 'picker', TimePicker: 'time-picker' }));
+vi.mock('./JumpToTime.css', () => ({ TimePicker: 'time-picker' }));
 // jsdom has no layout, so focus-trap finds nothing tabbable; the trap itself is not under test.
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) => children,
@@ -351,6 +351,24 @@ describe('JumpToTime', () => {
       expect.objectContaining({ replace: true })
     );
 
+    expect(button('Today').disabled).toBe(true);
+    expect(document.querySelector<HTMLSelectElement>('select[aria-label="Hour"]')?.disabled).toBe(
+      true
+    );
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.disabled).toBe(
+      true
+    );
+    // A successful jump closes the layer in the app. Start a fresh lookup.
+    act(() =>
+      root.render(
+        <JumpToTime
+          key="second-jump"
+          room={threadRoom}
+          threadId="$root"
+          requestClose={requestClose}
+        />
+      )
+    );
     act(() => button('Today').click());
     pick('Hour', 23);
     pick('Minutes', 59);

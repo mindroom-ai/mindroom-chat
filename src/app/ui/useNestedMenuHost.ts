@@ -12,7 +12,7 @@ export function useNestedMenuHost(active = true) {
   }, []);
   const hadMenuOnPress = useRef(false);
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active || typeof window === 'undefined') return undefined;
     let pointerPress = false;
     const reset = () => {
       pointerPress = false;

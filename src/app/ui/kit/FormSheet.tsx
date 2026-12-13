@@ -71,7 +71,7 @@ function SideSheet({
       </Surface>
       <div ref={mountMenus} />
     </div>,
-    document.getElementById('portalContainer') ?? document.body
+    document.body
   );
 }
 
