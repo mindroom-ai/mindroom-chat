@@ -172,4 +172,43 @@ describe('threadCacheSnapshot', () => {
       })
     ).toBe(true);
   });
+
+  it('rejects stale caches against live SDK confirmed reply counts by default and allows opting out', () => {
+    const rootEvent = makeEvent('$root', { isThreadRoot: true });
+    const threadRelation = { rel_type: THREAD_RELATION_TYPE.name, event_id: '$root' };
+    const r1 = makeEvent('$reply-1', { threadRootId: '$root', ts: 200, relation: threadRelation });
+    const r2 = makeEvent('$reply-2', { threadRootId: '$root', ts: 300, relation: threadRelation });
+    const r3 = makeEvent('$reply-3', { threadRootId: '$root', ts: 400, relation: threadRelation });
+    const room = {
+      ...makeRoom(),
+      getThread: (threadId: string) =>
+        threadId === '$root'
+          ? ({
+              id: '$root',
+              length: 3,
+              events: [rootEvent, r1, r2, r3],
+            } as unknown as Thread)
+          : null,
+    } as unknown as Room;
+
+    const baseArgs = {
+      room,
+      threadId: '$root',
+      rootEvent,
+      cachedEvents: [rootEvent, r1, r2],
+      beforeToken: null,
+      hasMoreBefore: false,
+      expectedReplyCount: 2,
+      snapshotComplete: true,
+      tailLoaded: true,
+    };
+
+    expect(isCompleteCachedThreadSnapshot(baseArgs)).toBe(false);
+    expect(
+      isCompleteCachedThreadSnapshot({
+        ...baseArgs,
+        checkLiveSdkReplyCount: false,
+      })
+    ).toBe(true);
+  });
 });

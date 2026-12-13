@@ -445,6 +445,44 @@ describe('useThreadForkPrefix', () => {
       Thread.hasServerSideSupport = prevSupport;
     }
   });
+
+  it('keeps the complete cached parent prefix offline when the SDK thread has a newer confirmed reply after the fork point', async () => {
+    snapshotMock.useReal = true;
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = 2;
+    let view: Awaited<ReturnType<typeof renderPrefix>> | undefined;
+    try {
+      const mx = newClient();
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const relations = vi
+        .spyOn(mx, 'relations')
+        .mockRejectedValue(new Error('offline: no network'));
+      const fetchRelations = vi
+        .spyOn(mx, 'fetchRelations')
+        .mockRejectedValue(new Error('offline: no network'));
+      const room = new Room(roomId, mx, '@me:example.org');
+      const parentRoot = message('$p', 1);
+      const r1 = message('$a', 2, '$p');
+      const r2 = message('$b', 3, '$p');
+      const r3 = message('$c', 4, '$p');
+      const thread = room.createThread('$p', parentRoot, [r1, r2, r3], false);
+      expect(thread.length).toBe(3);
+
+      const fork = forkRoot();
+      await room.addLiveEvents([fork], { addToState: false });
+      cacheParent([parentRoot, r1, r2]);
+      cache.load.mockClear();
+
+      const scheduler = createBackfillScheduler();
+      view = await renderPrefix(room, mx, scheduler, fork);
+      expect(ids(view.results.at(-1)!.events)).toEqual(['$p', '$a', '$b']);
+      expect(relations).not.toHaveBeenCalled();
+      expect(fetchRelations).not.toHaveBeenCalled();
+    } finally {
+      await view?.unmount();
+      Thread.hasServerSideSupport = prevSupport;
+    }
+  });
 });
 
 describe('useThreadForkPrefix and a redaction of a prefix message', () => {

@@ -91,6 +91,9 @@ const cachedThreadEvents = async (
     expectedReplyCount: snapshot.expectedReplyCount,
     snapshotComplete: snapshot.snapshotComplete === true,
     tailLoaded: snapshot.tailLoaded === true,
+    // Fork prefixes only need the root through `forkPointId`; a newer confirmed SDK reply after
+    // the fork point must not disqualify a cached parent prefix that already holds it.
+    checkLiveSdkReplyCount: false,
   });
   return whole ? snapshot.events : undefined;
 };
