@@ -6,7 +6,6 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
-import { createCheckpointRoomReader } from '../all/allThreadsCheckpointModel';
 import { applyThreadOverviewCachedMetadataUpdates } from './threadOverviewCacheMetadata';
 import {
   buildCachedOverviewCoverage,
@@ -218,11 +217,7 @@ describe('resolveCachedOverviewUpdate', () => {
         const history = readCache();
         if (live === newer) expect.soft(history.root?.edit?.eventId).toBe(editId);
         const record = buildThreadRecord({ room, threadRootId: rootId, history });
-        const read = createCheckpointRoomReader(room, room.myUserId);
-        const { next } = read(undefined, undefined, undefined, undefined, { record, history });
         expect.soft(record.presentation.rootPreviewText).toBe(expected);
-        expect.soft(next?.fact.presentation?.root).toBe(expected);
-        expect.soft(next?.fact.rootEdit?.eventId).toBe(editId);
 
         const paired = buildThreadRecord({
           room,

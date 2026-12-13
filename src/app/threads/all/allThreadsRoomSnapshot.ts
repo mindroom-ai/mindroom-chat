@@ -251,7 +251,12 @@ export const createAllThreadsRoomSnapshot = (
         lastChild = undefined;
       if (next) rows.set(id, next);
       else rows.delete(id);
-      if (previous?.fact !== next?.fact) mark(id, previous?.fact);
+      if (previous?.fact === next?.fact) return false;
+      mark(id, previous?.fact);
+      return (
+        next?.fact.indexed &&
+        (!previous?.fact.indexed || (!previous.fact.confirmedCount && !!next.fact.confirmedCount))
+      );
     },
     hydrate(id: string, local: AllThreadsLocalEvents) {
       const row = read().get(id);

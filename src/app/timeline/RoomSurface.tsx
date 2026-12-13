@@ -174,7 +174,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const threadIndex = useThreadIndex({
     ...filters,
     roomOverviewReuse: props.roomOverviewReuse,
-    scrollMemory: props.compactRoomScrollStateRef?.current,
     room,
     isAgentDm,
     uncommittedBackPeek,
@@ -635,8 +634,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { staleCleanup, staleDialog } = useStaleCleanupDialog({
     room,
     records: overviewRecords,
-    rootIndex: compactCards ? threadIndex.compactThreadRootData.indexMap : undefined,
-    projected: compactCards ? threadIndex.compactSignals : undefined,
     pinnedEventIds: threadIndex.pinnedEventIds,
     enabled:
       canToggle &&

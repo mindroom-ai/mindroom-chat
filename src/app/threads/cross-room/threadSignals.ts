@@ -286,8 +286,7 @@ const toReply = (roomId: string, { event, content, edit }: Shown): ThreadReply =
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
   const thread = room.getThread(rootId);
   const selected = local?.threadBundle;
-  const events = thread?.events ?? [];
-  const loaded = selected?.eligible ? events.filter(selected.eligible) : events;
+  const loaded = thread?.events ?? [];
   const all = [...loaded];
   const permitted = (event?: MatrixEvent) =>
     !event || event.isEncrypted() || !room.hasEncryptionStateEvent() ? event : undefined;

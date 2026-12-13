@@ -1,6 +1,3 @@
-import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
-import { useAllThreadsCheckpoint } from '../all/useAllThreadsCheckpoint';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { RelatedAttachmentContext } from '../../event-store/timeline/attachmentSendPresentation';
 import { useRelatedAttachmentKeys } from '../../plugins/relatedAttachments';
 import { useRoomThreadForks } from '../fork/useThreadForks';
@@ -12,9 +9,28 @@ import {
   indexThreadBackgroundJobs,
   type ThreadBackgroundState,
 } from '../../matrix/protocol/threadBackgroundJobs';
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
-import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
+import {
+  KnownMembership,
+  type EventTimeline,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+  type Thread,
+} from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
+import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
+import {
+  captureAllThreadsWriteLease,
+  saveAllThreadsFacts,
+  type ThreadFactChange,
+} from '../../event-store/cache/eventRepository';
+import {
+  hasNoKnownReplies,
+  isRoomStandaloneRootCached,
+} from '../../event-store/threads/roomStandaloneRoots';
+import { createThreadDiscoveryReader, promoteDiscovery } from '../all/allThreadsCheckpointModel';
 import { buildThreadSummaryMap, type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { getRoomEventThreadOpenTarget } from '../../routes/roomDeepLink';
 import {
@@ -29,7 +45,6 @@ import {
   collectAvailableRoomTags,
   effectiveIgnoredFilter,
   isRoomThreadOverviewActive,
-  needsEncryptedThreadEvidence,
   type StatusCounts,
   type ThreadFilterState,
   type ThreadSortFreezeState,
@@ -85,14 +100,11 @@ import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './thread
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useThreadTimeNow } from './useThreadTimeNow';
 import { useRoomTriggers } from '../../triggers/useRoomTriggers';
-import type { RoomSignalProjection } from '../cross-room/useWaitingSignals';
 import { useRoomWorkflowOverlay } from '../cross-room/useRoomWorkflowOverlay';
 import {
   useRoomIgnoredThreads,
   type IgnoredThreadEntry,
 } from '../../preferences/roamingIgnoredThreads';
-
-const EMPTY_MEMORY: ScrollAnchorMemory = new Map();
 
 type ThreadResolutionLike = {
   isResolved: boolean;
@@ -123,7 +135,6 @@ type WarmThreadIndexEntry = {
   relatedAttachmentForksByThread: ReturnType<typeof useRoomThreadForks>;
   result: Omit<
     UseThreadIndexResult,
-    | 'onViewport'
     | 'standaloneRoots'
     | 'threadListLoading'
     | 'threadListReady'
@@ -168,13 +179,10 @@ export type ThreadIndexSnapshot = {
 };
 
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
-  /** Frozen with the records so paused sections read the same visit’s detached events. */
-  compactSignals?: RoomSignalProjection;
   relatedAttachments?: RelatedAttachmentContext;
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: CompactThreadRootData;
   compactThreadRootData: CompactThreadRootData;
-  onViewport?: ReturnType<typeof useAllThreadsCheckpoint>['onViewport'];
   standaloneRoots: ReturnType<typeof useRoomStandaloneRoots>;
   threadReplyCountMap: Map<string, number>;
   threadParticipantMap: Map<string, string[]>;
@@ -213,8 +221,6 @@ export type ResolveThreadIndexSnapshotOptions = {
   compactViewRequested: boolean;
   visibleThreadRootIds: string[];
   compactThreadRootIds: string[];
-  canPageCheckpoint?: boolean;
-  projectedEntries?: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   compactThreadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
   normalThreadRecordMap: Map<string, ThreadRecord>;
   compactThreadRecordMap: Map<string, ThreadRecord>;
@@ -308,9 +314,7 @@ export const resolveThreadIndexSnapshot = ({
   compactViewRequested,
   visibleThreadRootIds,
   compactThreadRootIds,
-  canPageCheckpoint = false,
   compactThreadRootEventMap,
-  projectedEntries,
   normalThreadRecordMap,
   compactThreadRecordMap,
   threadFilterState,
@@ -337,9 +341,7 @@ export const resolveThreadIndexSnapshot = ({
     threadSortControlSignature,
     now,
   };
-  // The first saved page can contain only ignored senders. Keep the end gesture available.
-  const showCompactRoomView =
-    compactViewRequested && (compactThreadRootIds.length > 0 || canPageCheckpoint);
+  const showCompactRoomView = compactViewRequested && compactThreadRootIds.length > 0;
   const threadRecordMap = showCompactRoomView ? compactThreadRecordMap : normalThreadRecordMap;
   const normalOverviewOrdering = threadId
     ? EMPTY_ORDERING
@@ -364,8 +366,6 @@ export const resolveThreadIndexSnapshot = ({
       ? normalOverviewOrdering
       : resolveThreadRecordOverviewRootIds({
           ...overviewOptions,
-          isForUser:
-            isForUser && ((id: string) => projectedEntries?.get(id)?.isForUser ?? isForUser(id)),
           threadRootIds: compactThreadRootIds,
           pinnedThreadRootIds,
           recordMap: compactThreadRecordMap,
@@ -412,7 +412,6 @@ export type UseThreadIndexOptions = {
   room: Room;
   isAgentDm?: boolean;
   roomOverviewReuse?: RoomOverviewReuse;
-  scrollMemory?: ScrollAnchorMemory;
   uncommittedBackPeek?: boolean;
   threadId: string | undefined;
   eventId: string | undefined;
@@ -443,7 +442,6 @@ export const useThreadIndex = ({
   room,
   isAgentDm = false,
   roomOverviewReuse,
-  scrollMemory = EMPTY_MEMORY,
   uncommittedBackPeek = false,
   threadId,
   eventId,
@@ -737,6 +735,48 @@ export const useThreadIndex = ({
   ]);
 
   const compactThreadRootEventMap = compactThreadRootData.eventMap;
+  // Publish discoveries, never the rendered record or the page it was hydrated from.
+  const engine = useOptionalSyncEngine();
+  const published = useRef(new WeakSet<object>());
+  useEffect(() => {
+    const current = () =>
+      !!engine?.isStarted?.() &&
+      mx.getRoom(room.roomId) === room &&
+      matchesEnum(room.getMyMembership(), KnownMembership.Join);
+    if (!compactDiscovery || !engine || !current()) return;
+    const changes = new Map<string, ThreadFactChange>();
+    let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
+    for (const [id, event] of compactThreadRootEventMap) {
+      const thread = room.getThread(id);
+      const source = thread?.serverThreadSummary ?? event;
+      if (published.current.has(source)) continue;
+      if (
+        thread
+          ? !thread.serverThreadSummary
+          : isRoomStandaloneRootCached(room, id) ||
+            threadReplyCountMap.has(id) ||
+            !hasNoKnownReplies(room, thread, event)
+      )
+        continue;
+      const next = (discover ??= createThreadDiscoveryReader(room))(event, thread ?? undefined);
+      if (!next) continue;
+      published.current.add(source);
+      changes.set(id, { next });
+    }
+    if (!changes.size) return;
+    const lease = captureAllThreadsWriteLease(engine.sessionId, room.roomId);
+    // Try insert-only first. Only a standalone can be promoted, and only if it is
+    // still the exact row we saw on conflict. Never retry over another winner.
+    void saveAllThreadsFacts(lease, changes, current).then((conflicts) => {
+      if (!conflicts || !conflicts.size) return;
+      const promotions = new Map<string, ThreadFactChange>();
+      for (const [id, before] of conflicts) {
+        const next = before && promoteDiscovery(before, changes.get(id)!.next!);
+        if (next) promotions.set(id, { before, next });
+      }
+      if (promotions.size) void saveAllThreadsFacts(lease, promotions, current);
+    });
+  }, [compactDiscovery, engine, mx, room, compactThreadRootEventMap, threadReplyCountMap]);
   const { jobs } = useRoomBackgroundJobs(room);
   const { triggers: roomTriggers, triggersReady, triggersFetching } = useRoomTriggers(room);
   const jobStates = useMemo(
@@ -813,58 +853,12 @@ export const useThreadIndex = ({
     if (reuseCacheRef && !paused && !threadId)
       reuseCacheRef.current.baseRecordMaps = baseRecordMaps;
   }, [reuseCacheRef, paused, threadId, baseRecordMaps]);
-  // Keep reusable room inputs separate. Saved cards neither manufacture timeline events
-  // nor count as real roots for cleanup, metadata adoption or downloaded coverage.
-  const roomById = useMemo(() => new Map([[room.roomId, room]]), [room]);
-  const { rows: history } = cachedMetadata;
-  const { threads: revisions } = overviewChanges;
-  const compact = useMemo(
-    () => ({
-      records: baseRecordMaps.compactThreadRecordMap,
-      history,
-      summaries: summaryMap,
-      revisions,
-      resolutions: threadResolutionMap,
-      schedules: scheduledStatusMap,
-    }),
-    [baseRecordMaps, history, summaryMap, revisions, threadResolutionMap, scheduledStatusMap]
-  );
-  const needsEvidence = needsEncryptedThreadEvidence(requestedThreadFilterState);
-  const searchRoomIds = useMemo(
-    () => (needsEvidence ? new Set([room.roomId]) : undefined),
-    [needsEvidence, room]
-  );
-  const checkpoint = useAllThreadsCheckpoint({
-    mx,
-    roomById,
-    compact,
-    paused,
-    global: compactViewRequested && !threadId ? false : undefined,
-    scopeKey: room.roomId,
-    scrollMemory,
-    searchRoomIds,
-    roomsVersion: { metadata: trustVersion + overviewChanges.room },
-  });
-  const projected = useMemo(() => {
-    const base = compact.records;
-    if (!checkpoint.entries.length) return { records: base, ids: compactThreadRootData.ids };
-    const records = new Map(base);
-    const entries = new Map<string, CrossRoomThreadIndexEntry>();
-    for (const entry of checkpoint.entries) {
-      const { threadRootId: id, rootSenderId } = entry;
-      if (rootSenderId && ignoredUsersSet.has(rootSenderId)) continue;
-      records.set(id, entry.threadRecord);
-      entries.set(id, entry);
-    }
-    return { records, ids: [...records.keys()], signals: { entries, roots: checkpoint.roots } };
-  }, [compact, compactThreadRootData, checkpoint.entries, checkpoint.roots, ignoredUsersSet]);
   const { records, compactRecords, snoozeNow } = useRoomWorkflowOverlay({
     room,
     mx,
     userId: currentUserId,
     records: baseRecordMaps.normalThreadRecordMap,
-    compactRecords: projected.records,
-    projected: projected.signals,
+    compactRecords: baseRecordMaps.compactThreadRecordMap,
     triggers: roomTriggers,
     roomIgnored,
     activeRunThreads,
@@ -898,7 +892,7 @@ export const useThreadIndex = ({
   const time = requestedThreadFilterState.time;
   const hasTime = time !== undefined;
   const timeRecordMap =
-    compactViewRequested && projected.ids.length > 0
+    compactViewRequested && compactThreadRootData.ids.length > 0
       ? compactThreadRecordMap
       : normalThreadRecordMap;
   const timeActivity = useMemo(
@@ -907,7 +901,6 @@ export const useThreadIndex = ({
   );
   const timeNow = useThreadTimeNow(time, timeActivity, paused);
 
-  const canPageCheckpoint = !paused && !eventId && checkpoint.hasMore;
   const snapshot = useMemo<ThreadIndexSnapshot>(() => {
     void trustVersion;
     return (
@@ -919,9 +912,7 @@ export const useThreadIndex = ({
         threadId,
         compactViewRequested,
         visibleThreadRootIds: visibleThreadRootData.ids,
-        compactThreadRootIds: projected.ids,
-        canPageCheckpoint,
-        projectedEntries: projected.signals?.entries,
+        compactThreadRootIds: compactThreadRootData.ids,
         compactThreadRootEventMap,
         normalThreadRecordMap,
         compactThreadRecordMap,
@@ -943,8 +934,7 @@ export const useThreadIndex = ({
     threadId,
     compactViewRequested,
     visibleThreadRootData.ids,
-    canPageCheckpoint,
-    projected,
+    compactThreadRootData.ids,
     compactThreadRootEventMap,
     normalThreadRecordMap,
     compactThreadRecordMap,
@@ -959,7 +949,6 @@ export const useThreadIndex = ({
 
   const data: WarmThreadIndexEntry['result'] = warmPeek ?? {
     ...snapshot,
-    compactSignals: projected.signals,
     roomSurfaceEventEntries,
     visibleThreadRootData,
     compactThreadRootData,
@@ -983,13 +972,11 @@ export const useThreadIndex = ({
     mx,
     showCompactRoomView: data.showCompactRoomView,
     threadRecordMap: data.threadRecordMap,
-    projected: projected.signals,
     cachedMetadata,
     onStoreThreadSummary,
   });
 
   const applyThreadOverviewRelationEvents = useThreadOverviewRelationUpdates({
-    projected: projected.signals,
     sessionId,
     threadId,
     cachedMetadata,
@@ -1021,16 +1008,6 @@ export const useThreadIndex = ({
     triggersFetching,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,
-    onViewport: checkpoint.onViewport,
-    standaloneRoots: checkpoint.hasMore
-      ? {
-          ...standalone,
-          hasMore: true,
-          loadMore: async () => {
-            // Each end approach can advance both cursors, even if the saved page is all duplicates.
-            await Promise.allSettled([standalone.loadMore(), checkpoint.loadMore()]);
-          },
-        }
-      : standalone,
+    standaloneRoots: standalone,
   };
 };

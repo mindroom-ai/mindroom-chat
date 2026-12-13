@@ -7,14 +7,6 @@ import { useWorkflowDeadline } from './useWorkflowDeadline';
 import { noEntriesAtom, roomEntriesAtom } from './roomThreadEntries';
 import { getThreadSignalsReader, subscribeRoomSignals } from './threadSignalsReader';
 
-import type { LocalThreadSignalEvents } from './threadSignals';
-import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
-
-export type RoomSignalProjection = {
-  entries: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
-  roots?: ReadonlyMap<string, LocalThreadSignalEvents>;
-};
-
 const COALESCE_MS = 150;
 const EMPTY: ReadonlySet<string> = new Set();
 const NO_WAITING = { waiting: EMPTY, expiry: undefined };
@@ -65,8 +57,7 @@ export const useWaitingThreadIds = (
   room: Room,
   mx: MatrixClient,
   userId: string | undefined,
-  candidateRootIds: readonly string[],
-  projected?: RoomSignalProjection
+  candidateRootIds: readonly string[]
 ): ReadonlySet<string> => {
   const active = candidateRootIds.length > 0 && !!userId && typeof mx?.on === 'function';
   const roomIds = useMemo(() => [room.roomId], [room.roomId]);
@@ -83,9 +74,9 @@ export const useWaitingThreadIds = (
     let expiry: number | undefined;
     const reader = getThreadSignalsReader(mx);
     for (const id of candidateRootIds) {
-      const entry = projected?.entries.get(id) ?? entries.get(id);
+      const entry = entries.get(id);
       if (!entry) continue;
-      const signals = reader.read(room, entry, userId, now, projected?.roots?.get(entry.key));
+      const signals = reader.read(room, entry, userId, now);
       if (!hasForegroundWaitingSignal(signals)) continue;
       next.add(id);
       const { waitsUntil } = signals;
@@ -93,7 +84,7 @@ export const useWaitingThreadIds = (
         expiry = Math.min(expiry ?? Infinity, waitsUntil);
     }
     return { waiting: next, expiry };
-  }, [active, candidateRootIds, entries, mx, room, userId, version, projected]);
+  }, [active, candidateRootIds, entries, mx, room, userId, version]);
   useWorkflowDeadline(refresh, expiry);
 
   const previous = useRef(EMPTY);

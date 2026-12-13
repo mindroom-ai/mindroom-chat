@@ -14,7 +14,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ThreadBackgroundState } from '../../matrix/protocol/threadBackgroundJobs';
 import type { IgnoredThreadEntry } from '../../preferences/roamingIgnoredThreads';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
-import { useWaitingThreadIds, type RoomSignalProjection } from './useWaitingSignals';
+import { useWaitingThreadIds } from './useWaitingSignals';
 
 const NO_CANDIDATES: readonly string[] = [];
 const NO_WAKE_TIMES: readonly number[] = [];
@@ -41,7 +41,6 @@ export function useRoomWorkflowOverlay({
   userId,
   records,
   compactRecords = records,
-  projected,
   triggers,
   roomIgnored,
   activeRunThreads,
@@ -54,7 +53,6 @@ export function useRoomWorkflowOverlay({
   userId: string | undefined;
   records: RecordMap;
   compactRecords?: RecordMap;
-  projected?: RoomSignalProjection;
   triggers: readonly ThreadTrigger[];
   roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
   activeRunThreads?: ReadonlySet<string>;
@@ -114,7 +112,7 @@ export function useRoomWorkflowOverlay({
     userId,
     refreshVersion,
   ]);
-  const waitingIds = useWaitingThreadIds(room, mx, userId, unpromoted.candidates, projected);
+  const waitingIds = useWaitingThreadIds(room, mx, userId, unpromoted.candidates);
   return useMemo(() => {
     const { records, compactRecords } = unpromoted;
     if (disabled || !waitingIds.size) return { records, compactRecords, snoozeNow };

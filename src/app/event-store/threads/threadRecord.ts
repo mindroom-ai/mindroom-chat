@@ -50,7 +50,7 @@ import {
 } from '../timeline/attachmentSendPresentation';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { getRoomPinnedEventIds } from './threadPinning';
-import { mergeThreadSources, resolveThreadRevision, type ThreadSource } from './threadRevision';
+import { resolveThreadRevision, type ThreadSource } from './threadRevision';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -94,7 +94,6 @@ type BuildThreadRecordOptions = {
 };
 
 export type ThreadCardEvidence = {
-  visibleReplies?: MatrixEvent[];
   preview?: ThreadPreviewEvidence;
   rootSender?: string;
   indexed?: boolean;
@@ -240,9 +239,6 @@ let activeBuildContext: BuildThreadRecordContext | undefined;
 /** What each kept record was built from. */
 const recordSources = new WeakMap<ThreadRecord, ThreadRecordSources>();
 
-/** Reproject a Compact record with the same raw inputs, never its formatted text. */
-export const threadRecordInputs = (record: ThreadRecord) => recordSources.get(record)?.options;
-
 /**
  * What every record of a room reads that changes without an event of its thread: whether the
  * room's thread list is in (it decides whose reply count is used), the receipt events the room
@@ -379,12 +375,11 @@ export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent
 export const getThreadReplyParticipantIds = (
   room: Room,
   mEvent: MatrixEvent | undefined,
-  fallbackParticipantIds?: string[],
-  replies?: MatrixEvent[]
+  fallbackParticipantIds?: string[]
 ): string[] => {
   const eventId = mEvent?.getId();
   if (eventId) {
-    const loadedThreadEvents = replies ?? getLoadedThreadEvents(room.getThread(eventId));
+    const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
     if (loadedThreadEvents && loadedThreadEvents.length > 0) {
       const participants =
         buildVisibleThreadParticipantMap(loadedThreadEvents, THREAD_PARTICIPANT_LIMIT, room).get(
@@ -493,7 +488,7 @@ export const buildThreadRecord = ({
   const thread = room.getThread(threadRootId);
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
-  const loaded = evidence?.visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread);
+  const loaded = getPreferredVisibleThreadReplyEvents(thread);
   const removed = history?.removed;
   const visibleReplyEvents = removed
     ? loaded.filter((event) => !removed.includes(event.getId()!))
@@ -504,19 +499,16 @@ export const buildThreadRecord = ({
       : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   const selected = evidence?.preview?.root;
   const rootRevision =
-    selected && ((!history?.root && !removed) || threadRootEvent === null)
-      ? selected
-      : threadRootEvent === null
-        ? undefined
-        : resolveThreadRootRevision(
-            room,
-            threadRootId,
-            selected?.event ?? resolvedThreadRootEvent,
-            selected && !selected.event
-              ? mergeThreadSources(room, selected.source, history?.root, history)
-              : history?.root,
-            history
-          );
+    selected ??
+    (threadRootEvent === null
+      ? undefined
+      : resolveThreadRootRevision(
+          room,
+          threadRootId,
+          resolvedThreadRootEvent,
+          history?.root,
+          history
+        ));
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
     : false;
@@ -573,8 +565,7 @@ export const buildThreadRecord = ({
   const replyParticipantIds = getThreadReplyParticipantIds(
     room,
     resolvedThreadRootEvent,
-    fallbackParticipantIds,
-    evidence?.visibleReplies
+    fallbackParticipantIds
   );
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;

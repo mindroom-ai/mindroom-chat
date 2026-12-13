@@ -10,9 +10,11 @@ Space and All read the shared summaries for their eligible rooms. Compact publis
 
 Share reply details from a server listing, real sync or complete history. Honor observed removals. A partial page, backfilled writers, the displayed card and an SDK root's merged unsigned bundle do not establish new reply facts. Publish a standalone discovery as a root only, never as proof that a stored thread has lost its replies. A lower count does not identify a deleted event. Do not compare a finish timestamp with an original event timestamp to choose a survivor.
 
+Compact and listings outside the live multi-room index contribute discoveries, not refreshes. Insert a missing key or promote a standalone on the first confirmed listing without losing its newer root revision. A later listing in Compact alone does not replace that shared thread. Its next live Space or All observation can update it. Durable deletion remains independent of these visits.
+
 ## Bound the work, not the history
 
-Replace the global checkpoint's per-room arrays with one summary per session, room and root in the existing event database. Keep view position separate. Use a room-ordered activity lookup (with root ID to break ties) and an indexed reverse lookup from a referenced event to its rows. A sparse multi-entry index on reserved metadata rows can serve both. Keep title notices and raw history in their own stores: a summary proves neither title ownership nor timeline coverage.
+Replace the global checkpoint's per-room arrays with one summary per session, room and root in the existing event database. Keep view position separate. Start saving a newly discovered thread batch immediately rather than relying on the next timer or page exit. Use a room-ordered activity lookup (with root ID to break ties) and an indexed reverse lookup from a referenced event to its rows. A sparse multi-entry index on reserved metadata rows can serve both. Keep title notices and raw history in their own stores: a summary proves neither title ownership nor timeline coverage.
 
 A single changed thread must not require serializing, reading or writing its whole room. Track dirty roots, compare only those rows, and commit them under the existing lease and removal checks. A partial observation cannot erase an unseen root or overwrite newer evidence. Treat a conflicting stored version as an input, not a successful save of the losing version. Do not introduce a parallel cache or writer service.
 

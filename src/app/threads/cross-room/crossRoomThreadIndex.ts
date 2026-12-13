@@ -22,8 +22,6 @@ import {
   buildThreadRecord,
   resolveThreadRootRevision,
   type ThreadCardEvidence,
-  type ThreadHistory,
-  type threadRecordInputs,
 } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
@@ -267,7 +265,6 @@ export const buildCrossRoomThreadIndexEntry = ({
   activeRunThreads,
   bundledPreviews: previews,
   evidence,
-  compact,
 }: {
   room: Room;
   threadRootId: string;
@@ -279,11 +276,6 @@ export const buildCrossRoomThreadIndexEntry = ({
   scheduledStatus?: ThreadScheduledStatus;
   activeRunThreads?: ReadonlySet<string>;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
-  compact?: {
-    inputs?: ReturnType<typeof threadRecordInputs>;
-    record?: ThreadRecord;
-    history?: ThreadHistory;
-  };
   evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
@@ -305,9 +297,7 @@ export const buildCrossRoomThreadIndexEntry = ({
       ? undefined
       : resolveThreadRootRevision(room, threadRootId, resolvedRootEvent));
   const record = buildThreadRecord({
-    ...compact?.inputs,
     room,
-    history: compact?.history,
     threadRootId,
     threadRootEvent: resolvedRootEvent ?? (evidence ? null : undefined),
     evidence: root ? { ...evidence, preview: { ...evidence?.preview, root } } : evidence,
@@ -316,26 +306,23 @@ export const buildCrossRoomThreadIndexEntry = ({
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
     ...(evidence && {
-      cacheCoverage: compact?.history?.coverage ??
-        compact?.record?.cache ?? {
-          eventCount: 0,
-          tailLoaded: false,
-          relationSnapshotComplete: false,
-        },
-      absoluteIndex: compact?.record?.absoluteIndex,
+      cacheCoverage: {
+        eventCount: 0,
+        tailLoaded: false,
+        relationSnapshotComplete: false,
+      },
     }),
     threadResolution:
-      compact?.inputs?.threadResolution ??
-      (evidence || resolvedTagSnapshot || tagContent !== liveTagContent
+      evidence || resolvedTagSnapshot || tagContent !== liveTagContent
         ? {
             isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)),
             tags: tagContent.tags,
           }
-        : undefined),
+        : undefined,
     currentUserId,
   });
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
-  const visibleReplies = evidence?.visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread);
+  const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
   // Checkpoint evidence is only used in view-local projections, never in the shared reverse index.
   // Authorship is on the wire even when no readable revision can supply mentions.
   const rootSenderId = resolvedRootEvent?.getSender?.() ?? evidence?.rootSender;

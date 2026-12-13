@@ -43,14 +43,15 @@ import {
 } from './allThreadsRoomSnapshot';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 
-export const checkpointLocation = (
-  { scrollTop, anchors, columns }: ScrollAnchorSnapshot,
-  roomId?: string
-): AllThreadsLocation => ({
+export const checkpointLocation = ({
+  scrollTop,
+  anchors,
+  columns,
+}: ScrollAnchorSnapshot): AllThreadsLocation => ({
   scrollTop,
   ...(columns && { columns }),
   anchors: anchors.flatMap(({ key, offset }) => {
-    const entry = roomId ? { roomId, threadRootId: key } : parseCrossRoomThreadIndexKey(key);
+    const entry = parseCrossRoomThreadIndexKey(key);
     return entry && entry.threadRootId.startsWith('$')
       ? [{ roomId: entry.roomId, rootId: entry.threadRootId, offset }]
       : [];
@@ -274,11 +275,10 @@ export const reportCheckpointViewport = async (
   rooms: ReadonlyMap<string, Room>,
   snapshot: ScrollAnchorSnapshot,
   departing?: boolean,
-  global = true,
-  compactRoomId?: string
+  global = true
 ) => {
   if (!engine.isStarted()) return false;
-  const location = checkpointLocation(snapshot, compactRoomId);
+  const location = checkpointLocation(snapshot);
   const previous = visit.viewport;
   // The in-memory viewport is not a write acknowledgement. Retry once on departure.
   if (departing || JSON.stringify(previous) !== JSON.stringify(location)) {
@@ -303,7 +303,6 @@ export const reportCheckpointViewport = async (
     const key = keyOf(anchor);
     const encrypted = room.hasEncryptionStateEvent();
     if (
-      !compactRoomId &&
       root &&
       !root.isRedacted() &&
       !root.isSending() &&

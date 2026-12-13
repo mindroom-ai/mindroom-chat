@@ -41,7 +41,11 @@ import {
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
-import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import {
+  createCheckpointRoomReader,
+  createThreadDiscoveryReader,
+  promoteDiscovery,
+} from './allThreadsCheckpointModel';
 import {
   checkpointLocation,
   type RoomSnapshot,
@@ -58,39 +62,16 @@ import {
   type AllThreadsRow,
 } from './allThreadsRoomSnapshot';
 
-import type { ThreadRecord } from '../../event-store/threads/types';
-import type { ThreadHistory, threadRecordInputs } from '../../event-store/threads/threadRecord';
-import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
-import {
-  hasCompleteServerThreadList,
-  roomThreadListHasFirstPage,
-} from '../../event-store/threads/roomThreadList';
+import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
 const CHECKPOINT_INTERVAL_MS = 250;
-const EMPTY_LIVE: readonly CrossRoomThreadIndexEntry[] = [];
 const NO_PRIORITY: readonly string[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
-type RecordInputs = NonNullable<ReturnType<typeof threadRecordInputs>>;
-type Compact = {
-  resolutions: ReadonlyMap<string, RecordInputs['threadResolution']>;
-  schedules: ReadonlyMap<string, RecordInputs['scheduledStatus']>;
-  revisions: ReadonlyMap<string, number>;
-  records: ReadonlyMap<string, ThreadRecord>;
-  history: ReadonlyMap<string, ThreadHistory>;
-  summaries: ReadonlyMap<string, ThreadSummaryInfo>;
-};
 type Projection = {
-  resolution?: RecordInputs['threadResolution'];
-  schedule?: RecordInputs['scheduledStatus'];
-  threadVersion?: number;
   listed?: boolean;
   live?: CrossRoomThreadIndexEntry;
-  record?: ThreadRecord;
-  history?: ThreadHistory;
-  title?: ThreadSummaryInfo;
   restored?: AllThreadsLocalEvents;
   summary?: IThreadBundledRelationship;
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
@@ -124,8 +105,7 @@ const checkpoints = new WeakMap<MatrixClient, ReturnType<typeof createCheckpoint
 export function useAllThreadsCheckpoint({
   mx,
   roomById,
-  live = EMPTY_LIVE,
-  compact,
+  live,
   paused,
   global,
   scrollMemory,
@@ -137,8 +117,7 @@ export function useAllThreadsCheckpoint({
 }: {
   mx: MatrixClient;
   roomById: ReadonlyMap<string, Room>;
-  live?: readonly CrossRoomThreadIndexEntry[];
-  compact?: Compact;
+  live: readonly CrossRoomThreadIndexEntry[];
   paused: boolean;
   global?: boolean;
   scrollMemory: ScrollAnchorMemory;
@@ -149,12 +128,7 @@ export function useAllThreadsCheckpoint({
   searchRoomIds?: ReadonlySet<string>;
 }) {
   const providedEngine = useOptionalSyncEngine();
-  const compactRoom = compact && roomById.get(scopeKey);
-  const engine =
-    global !== undefined && providedEngine?.isStarted?.() && (!compact || joined(mx, compactRoom))
-      ? providedEngine
-      : undefined;
-  const compactRoomId = compact && scopeKey;
+  const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
   const sessionId = engine?.sessionId;
   const visit = useMemo(() => {
     const warm = global ? checkpoints.get(mx) : undefined;
@@ -165,7 +139,7 @@ export function useAllThreadsCheckpoint({
       isCacheStoreWriteLeaseCurrent(warm.locationLease)
     )
       return warm;
-    void scopeKey; // Space and Compact visits belong to a single scope.
+    void scopeKey; // Space visits belong to a single scope.
     return createCheckpointVisit(engine);
   }, [mx, engine, global, scopeKey]);
   useLayoutEffect(() => {
@@ -229,7 +203,7 @@ export function useAllThreadsCheckpoint({
       if (!current()) return;
       const leases = [...roomById.keys()].map((id) => captureAllThreadsWriteLease(sessionId, id));
       const saved = scrollMemory.get(scopeKey);
-      const memory = saved?.anchors.length ? checkpointLocation(saved, compactRoomId) : undefined;
+      const memory = saved?.anchors.length ? checkpointLocation(saved) : undefined;
       const page = await loadAllThreadsCheckpoint(sessionId, [...roomById.keys()], {
         global,
         after,
@@ -297,14 +271,12 @@ export function useAllThreadsCheckpoint({
       onSearch.current = undefined;
       more.current = undefined;
     };
-  }, [mx, paused, roomById, scopeKey, scrollMemory, sessionId, visit, global, compactRoomId]);
+  }, [mx, paused, roomById, scopeKey, scrollMemory, sessionId, visit, global]);
 
-  // Completing a server listing can disprove saved roots without any event for those roots.
-  const fullyListed = !!engine && !!compactRoom && hasCompleteServerThreadList(compactRoom);
   const projections = useMemo(() => {
-    void [invalidation, revision, roomById, metadata, pinnedByRoom, fullyListed];
+    void [invalidation, revision, roomById, metadata, pinnedByRoom];
     return new WeakMap<Room, RoomProjections>();
-  }, [invalidation, revision, roomById, metadata, pinnedByRoom, fullyListed]);
+  }, [invalidation, revision, roomById, metadata, pinnedByRoom]);
   const currentProjections = useLatestRef(projections);
   const invalidateRoom = useCallback(
     (room: Room) => {
@@ -337,11 +309,10 @@ export function useAllThreadsCheckpoint({
       const inputs = byRoom.get(roomId) ?? new Map<string, Input>();
       // The sidebar index is bounded. A real listing can contain older threads that
       // never get a turn there, including when discovery stops after a partial page.
-      if (!compact && roomThreadListHasFirstPage(room)) {
+      if (roomThreadListHasFirstPage(room)) {
         for (const { id } of listedThreadRoots(room, room.getThreads(), new Set(inputs.keys())))
-          inputs.set(id, 'listed');
+          if (room.getThread(id)?.serverThreadSummary) inputs.set(id, 'listed');
       }
-      compact?.records.forEach((_record, id) => inputs.set(id, undefined));
       rows.forEach((_row, id) => {
         if (!inputs.has(id)) inputs.set(id, undefined);
       });
@@ -360,6 +331,7 @@ export function useAllThreadsCheckpoint({
         projections.set(room, bucket);
       }
       const cachedRows = bucket.rows;
+      let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
       let read: ReturnType<typeof createCheckpointRoomReader> | undefined;
       inputs.forEach((input, id) => {
         const listed = input === 'listed';
@@ -368,49 +340,23 @@ export function useAllThreadsCheckpoint({
         const row = rows.get(id);
         const { fact, local, replies } = row ?? {};
         const summary = room.getThread(id)?.serverThreadSummary;
-        // Saved-only roots have no base record to replace on receipts, tags, pins or schedules.
-        const threadVersion = compact?.revisions.get(id);
-        const resolution = compact?.resolutions.get(id);
-        const schedule = compact?.schedules.get(id);
-        const record = compact?.records.get(id);
-        const history = compact?.history.get(id);
-        const title = compact?.summaries.get(id);
         let cached = fact && cachedRows.get(fact);
         if (
           !cached ||
           cached.live !== live ||
           cached.listed !== listed ||
-          cached.threadVersion !== threadVersion ||
-          cached.resolution !== resolution ||
-          cached.schedule !== schedule ||
-          cached.record !== record ||
-          cached.history !== history ||
-          cached.title !== title ||
           cached.restored !== local ||
           cached.summary !== summary
         ) {
           read ??= createCheckpointRoomReader(room, userId, statusMap, snapshot.removed);
-          const result = read(
-            fact,
-            live,
-            local,
-            replies,
-            compact && { record, history, summary: title },
-            listed ? id : undefined
-          );
-          cached = {
-            live,
-            listed,
-            threadVersion,
-            resolution,
-            schedule,
-            record,
-            history,
-            title,
-            restored: local,
-            summary,
-            result,
-          };
+          const thread = listed && !fact?.indexed ? room.getThread(id) : undefined;
+          const listing =
+            thread?.rootEvent &&
+            (discover ??= createThreadDiscoveryReader(room))(thread.rootEvent, thread);
+          const discovery = listing && promoteDiscovery(fact, listing);
+          const result = read(discovery ?? fact, live, local, replies);
+          if (discovery && !result.removed) result.next = { fact: discovery };
+          cached = { live, listed, restored: local, summary, result };
           const key = result.next?.fact ?? fact;
           if (key) cachedRows.set(key, cached);
         }
@@ -423,7 +369,6 @@ export function useAllThreadsCheckpoint({
     });
     return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
   }, [
-    compact,
     live,
     memberVersion,
     ready,
@@ -499,10 +444,15 @@ export function useAllThreadsCheckpoint({
       visit.placement ??= { priority: NO_PRIORITY, coldPosition: false };
     }
     if (!visit.placement) return;
+    // Start the whole discovery batch before a fast close can strand its saved anchors.
+    // Keep coalescing edits, receipt changes and subsequent updates as usual.
+    let discovered = false;
     for (const { snapshot, id, row } of merged.catalogue ?? []) {
-      if (visit.rooms.get(snapshot.room.roomId) === snapshot) snapshot.commit(id, row);
+      if (visit.rooms.get(snapshot.room.roomId) === snapshot && snapshot.commit(id, row))
+        discovered = true;
     }
-    if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
+    if (discovered) flush();
+    else if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
     visit.rooms.forEach((held, id) => {
       if (!held.current())
         visit.rooms.set(
@@ -526,22 +476,13 @@ export function useAllThreadsCheckpoint({
       const { paused, roomById } = current.current;
       const { anchors, columns } = snapshot;
       if (!engine?.isStarted() || (paused && !departing) || (!anchors.length && !columns)) return;
-      void reportCheckpointViewport(
-        visit,
-        mx,
-        engine,
-        roomById,
-        snapshot,
-        departing,
-        global,
-        compactRoomId
-      )
+      void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing, global)
         .then((changed) => {
           if (changed) refreshWindow();
         })
         .catch(() => {});
     },
-    [current, engine, mx, visit, global, compactRoomId]
+    [current, engine, mx, visit, global]
   );
 
   return {

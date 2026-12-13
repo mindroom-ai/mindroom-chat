@@ -155,19 +155,16 @@ export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup,
-  detached?: MatrixEvent,
-  candidates?: (MatrixEvent | undefined)[]
+  detached?: MatrixEvent
 ): MatrixEvent | undefined => {
-  let latest = candidates ? undefined : getLatestReply(thread, isUnreadWorthyReply);
+  let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
-  for (const reply of candidates ?? [...(thread.events ?? []), ...extraReplies(thread)]) {
+  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
     if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
     const finish = getFinishingEdit(reply, thread);
-    if (!candidates && !finish) continue;
-    const activity = getThreadReplyActivityTs(reply, finish);
-    if (activity <= ts) continue;
+    if (!finish || finish.getTs() <= ts) continue;
     latest = reply;
-    ts = activity;
+    ts = getThreadReplyActivityTs(reply, finish);
   }
   if (!latest) return undefined;
   return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;

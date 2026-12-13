@@ -171,20 +171,10 @@ it('takes the surviving server preview instead of a detached reply after a count
   const merged = read(saved, live, { root: event, reply: detached });
   expect(merged.entry!.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
   expect(merged.next?.fact).toMatchObject({
-    displacedReplyId: '$reply',
     replyId: '$survivor',
     replyCount: 1,
     presentation: { preview: 'Use the clay pot' },
   });
-  const relisted = setup();
-  const confirmed = listRoot(relisted, root(), detached, 3);
-  const reread = createCheckpointRoomReader(relisted, ME);
-  const renewed = reread(merged.next!.fact, confirmed).next!.fact;
-  expect(renewed.displacedReplyId).toBeUndefined();
-  expect(renewed.replyId).toBe('$reply');
-  // A lower count with a newer latest event does not disprove an earlier reply.
-  const earlier = { ...saved, replyId: '$earlier', replyTs: 150 };
-  expect(reread(earlier, confirmed).next?.fact.displacedReplyId).toBeUndefined();
   const emptyRoom = setup();
   const emptyRoot = root();
   const empty = listRoot(emptyRoom, emptyRoot);

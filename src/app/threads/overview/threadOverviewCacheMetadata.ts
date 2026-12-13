@@ -98,7 +98,7 @@ export const useThreadOverviewCachedMetadata = (
         };
   };
   const [entry, setEntry] = useState(snapshotOf);
-  // Never lend revoked history to a fresh checkpoint writer, even for the same SDK room.
+  // A new lease cannot reuse revoked history, even for the same SDK room.
   const current = matches(entry) ? entry : snapshotOf();
   if (entry !== current) setEntry(current);
   const { rows, lease } = current;

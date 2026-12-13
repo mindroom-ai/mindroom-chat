@@ -20,7 +20,6 @@ import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachabi
 import { useShortcut } from '../../shortcuts/useShortcut';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
-import type { RoomSignalProjection } from '../cross-room/useWaitingSignals';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
 import { focusCardBeside, focusedCompactCard, navigationIn } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
@@ -40,7 +39,6 @@ export type CompactRoomViewProps = {
   room: Room;
   threadRootIds: string[];
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
-  projected?: RoomSignalProjection;
   onThreadClick: (threadRootId: string, summaryText?: string) => void;
   compactRoomScrollStateRef: MutableRefObject<ScrollAnchorMemory>;
   /** The card the address asks to show, when it asks for one. */
@@ -55,7 +53,6 @@ export type CompactRoomViewProps = {
   effectiveFilterState?: ThreadFilterState;
   ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
-  onViewport?: ComponentProps<typeof CompactThreadListShell>['onViewport'];
   findListRef?: ComponentProps<typeof CompactThreadListShell>['findListRef'];
   staleCleanup?: ComponentProps<typeof CompactThreadListShell>['staleCleanup'];
   scopeStaleCleanup?: boolean;
@@ -79,7 +76,6 @@ export function CompactRoomView({
   room,
   threadRootIds,
   threadRecordMap,
-  projected,
   onThreadClick,
   compactRoomScrollStateRef,
   indexPending,
@@ -106,7 +102,6 @@ export function CompactRoomView({
     now: sectionsNow,
     threadRootIds,
     threadRecordMap,
-    projected,
     pinnedRootIds,
     sectionOrder: sectionsChoice.order,
     keepEmptyNeedsYou: shouldKeepEmptyNeedsYou(effectiveFilterState),

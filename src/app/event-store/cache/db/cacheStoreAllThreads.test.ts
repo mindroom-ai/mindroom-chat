@@ -326,15 +326,13 @@ describe('All threads checkpoint', () => {
       expect(JSON.stringify(await stored())).not.toContain(GATE);
       expect(await saveAllThreadsFacts(stale, changes(fact('$late')))).toBe(false);
       const point = { eventId: '$approval', ts: 50 };
-      const displacedReplyId = '$old';
-      const row = { ...fact('$branch'), displacedReplyId, unreadReply: { ...point, text: GATE } };
+      const row = { ...fact('$branch'), unreadReply: { ...point, text: GATE } };
       await save(ORCHARD, row);
       expect(await stored('$branch')).toEqual({
         ...pointerFact('$branch'),
-        displacedReplyId,
         unreadReply: point,
       });
-      await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$approval', displacedReplyId]);
+      await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$approval']);
       expect(await stored('$branch')).toEqual(pointerFact('$branch'));
       reportCacheWriteError('test', new DOMException('quota', 'QuotaExceededError'));
       expect(await save(ORCHARD, fact())).toBe(false);
