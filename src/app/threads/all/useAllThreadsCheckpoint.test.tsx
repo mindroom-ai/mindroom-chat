@@ -824,6 +824,21 @@ const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench') => {
   return liveEntry(room, event);
 };
 
+it('retries an unchanged viewport on departure after a failed save', async () => {
+  const { page, roomById, reportViewport } = setup();
+  const live = liveBench(roomById.get(ORCHARD)!);
+  render(page(false, [live]));
+  await screen.findByText('Orchard bench');
+  const position = { scrollTop: 950, anchors: [{ key: live.key, offset: 12 }] };
+  const write = vi.spyOn(eventRepository, 'saveAllThreadsLocation').mockResolvedValueOnce(false);
+  act(() => reportViewport(position));
+  expect(write).toHaveBeenCalledTimes(1);
+  expect((await loadAllThreadsCheckpoint(SESSION, [])).location).toBeUndefined();
+  act(() => reportViewport(position, true));
+  expect(write).toHaveBeenCalledTimes(2);
+  expect((await loadAllThreadsCheckpoint(SESSION, [])).location?.scrollTop).toBe(950);
+});
+
 it.each(['catalogue', 'viewport'])(
   'keeps the last good checkpoint through a failed %s read and another offline restart',
   async (failure) => {

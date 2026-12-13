@@ -281,7 +281,8 @@ export const reportCheckpointViewport = async (
   if (!engine.isStarted() || (!snapshot.anchors.length && !snapshot.columns)) return false;
   const location = checkpointLocation(snapshot);
   const previous = visit.viewport;
-  if (JSON.stringify(previous) !== JSON.stringify(location)) {
+  // The in-memory viewport is not a write acknowledgement. Retry once on departure.
+  if (departing || JSON.stringify(previous) !== JSON.stringify(location)) {
     visit.viewport = location;
     if (visit.locationLease) void saveAllThreadsLocation(visit.locationLease, location);
   }
