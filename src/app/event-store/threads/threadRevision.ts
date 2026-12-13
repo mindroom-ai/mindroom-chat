@@ -35,16 +35,16 @@ export const threadEditRevision = (
     target?.rel_type === 'm.replace' &&
     target.event_id === id &&
     edit.getType() === type &&
-    (!edit.getRoomId() || edit.getRoomId() === room.roomId) &&
+    (!room.roomId || !edit.getRoomId() || edit.getRoomId() === room.roomId) &&
     !edit.isRedacted() &&
-    (!room.findEventById || !isKnownRedactedEventId(room, revision.eventId)) &&
+    !isKnownRedactedEventId(room, revision.eventId) &&
     isReadableEdit(edit)
   )
     return revision;
   return undefined;
 };
 
-type ThreadRevision = {
+export type ThreadRevision = {
   source: ThreadSource;
   event?: MatrixEvent;
   shown?: MatrixEvent;
@@ -60,11 +60,14 @@ export const resolveThreadRevision = (
   saved?: ThreadSource,
   timeline?: EventTimelineSet
 ): ThreadRevision | undefined => {
+  if (isKnownRedactedEventId(room, id)) return undefined;
   let best: ThreadRevision | undefined;
   for (const event of copies) {
     if (event?.getId?.() !== id || event === best?.event || isUnreadableYet(event)) continue;
     if (event.isRedacted?.()) return undefined;
-    if (best && event.getSender() !== best.source.senderId) continue;
+    if (room.roomId && event.getRoomId?.() && event.getRoomId() !== room.roomId) continue;
+    const sender = best?.source.senderId ?? saved?.senderId;
+    if (sender && event.getSender?.() !== sender) continue;
     const edits = event instanceof MatrixEvent
       ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client)).filter((edit) =>
           threadEditRevision(room, id, event.getSender(), edit, event.getType())
@@ -72,7 +75,7 @@ export const resolveThreadRevision = (
       : [];
     const { shown, content } = edits.length
       ? resolveMessageEdits(event, edits)
-      : { shown: undefined, content: event.replacingEvent?.()?.getId() ? event.getOriginalContent() : event.getContent?.() };
+      : { shown: undefined, content: event.getOriginalContent?.() ?? event.getContent?.() };
     const edit = getReplacementRevision(event.getSender(), shown?.event);
     if (best && compareReplacementRevision(edit, best.source.edit) <= 0) continue;
     best = {

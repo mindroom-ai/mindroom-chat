@@ -14,8 +14,8 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
-import { isKnownRedactedEventId, type ReplacementRevision } from '../../matrix/eventRevision';
-import { resolveThreadRevision, threadPreviewSource, type ThreadSource } from './threadRevision';
+import type { ReplacementRevision } from '../../matrix/eventRevision';
+import { resolveThreadRevision, threadPreviewSource, type ThreadRevision, type ThreadSource } from './threadRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
@@ -79,7 +79,7 @@ type ResolveThreadRootPreviewTextOptions = {
   preferredPreviewText?: string;
   room: Room;
   rootEvent?: MatrixEvent;
-  savedRoot?: ThreadSource;
+  rootRevision?: ThreadRevision;
   threadRootId: string;
 };
 
@@ -88,14 +88,14 @@ const resolveRootPreview = ({
   threadRootId,
   rootEvent,
   preferredPreviewText,
-  savedRoot,
+  rootRevision,
 }: ResolveThreadRootPreviewTextOptions) => {
   if (preferredPreviewText && !hasLikelyIncompleteStreamingBody(preferredPreviewText)) {
     return { rootPreviewText: preferredPreviewText };
   }
-  const revision = resolveThreadRevision(
-    room, threadRootId, [rootEvent], savedRoot, room.getUnfilteredTimelineSet?.()
-  );
+  const revision = rootRevision ?? (rootEvent && resolveThreadRevision(
+    room, threadRootId, [rootEvent], undefined, room.getUnfilteredTimelineSet?.()
+  ));
   const source = revision && threadPreviewSource(revision);
   const rootPreviewText = pickPreferredThreadRootPreviewText({
     preferredPreviewText,
@@ -142,7 +142,7 @@ export const resolveThreadPrimaryPresentation = (
 /** Last usable evidence for a card, not an alternate rendered record. */
 export type ThreadPreviewEvidence = {
   threadBundle?: ThreadBundleEvidence;
-  root?: ThreadSource;
+  root?: ThreadRevision;
   caption?: ThreadSource;
   reply?: ThreadSource;
   detachedCaption?: MatrixEvent;
@@ -279,7 +279,7 @@ export const resolveThreadPresentationSnapshot = ({
     const event = replyEvents[i]!;
     consider(event.getId()!, event);
   }
-  for (const id of remaining) if (id && (!room.findEventById || !isKnownRedactedEventId(room, id))) consider(id);
+  for (const id of remaining) if (id) consider(id);
 
   // Legacy overview text carries no ID. It can outrank a bundle by time, never a loaded
   // reply just because an undated cache entry exists.
@@ -315,7 +315,7 @@ export const resolveThreadPresentationSnapshot = ({
     room,
     threadRootId,
     rootEvent,
-    savedRoot: evidence?.root,
+    rootRevision: evidence?.root,
     thread,
     preferredSummaryInfo,
     preferredPreviewText: preferredRootPreviewText,

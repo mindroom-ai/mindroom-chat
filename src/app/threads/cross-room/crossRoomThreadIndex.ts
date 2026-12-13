@@ -322,6 +322,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     thread,
     rootEvent: threadRootEvent === null ? null : resolvedRootEvent,
     rootSenderId: evidence?.rootSender,
+    rootContent: evidence?.preview?.root?.content,
     userId: currentUserId,
     visibleReplies: withDetachedReply(visibleReplies, evidence?.preview?.detachedReply),
     bundledPreviews,

@@ -389,7 +389,7 @@ export const createCheckpointRoomReader = (
           participants: retained?.participants,
           preview: {
             threadBundle,
-            root: savedRoot,
+            root: selectedRoot,
             caption,
             detachedCaption: caption ? permitted(restored?.caption) : undefined,
             detachedReply: detached,
@@ -476,6 +476,7 @@ export const createCheckpointRoomReader = (
         room,
         userId,
         rootEvent,
+        rootContent: selectedRoot?.content,
         thread: undefined,
         visibleReplies: [],
         bundledPreviews: {},

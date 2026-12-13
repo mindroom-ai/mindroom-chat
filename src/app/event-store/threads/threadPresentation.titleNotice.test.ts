@@ -123,7 +123,11 @@ describe('a thread title notice as the reply preview', () => {
       notice.makeReplaced(
         new MatrixEvent({
           sender,
+          event_id: '$edit',
+          type: 'm.room.message',
+          origin_server_ts: 4,
           content: {
+            'm.relates_to': { event_id: '$notice', rel_type: RelationType.Replace },
             'm.new_content': {
               msgtype: 'm.notice',
               body: 'Edited notice',

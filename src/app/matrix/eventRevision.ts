@@ -192,7 +192,7 @@ export const collectEmbeddedRelationEventIds = (
  */
 export const isKnownRedactedEventId = (room: Room, eventId: string): boolean =>
   // Optional: room stand-ins in tests have no record.
-  !!room.redactedBundledEdits?.has(eventId) || room.findEventById(eventId)?.isRedacted() === true;
+  !!room.redactedBundledEdits?.has(eventId) || room.findEventById?.(eventId)?.isRedacted() === true;
 
 /**
  * Union of every event id known to be redacted from the given raw batch: the

@@ -139,6 +139,28 @@ const setup = async (
   return { mx, room, thread };
 };
 
+/** A MindRoom edit: the whole new content at the top level and in m.new_content. */
+const edit = (
+  id: string,
+  targetId: string,
+  ts: number,
+  content: Record<string, unknown>,
+  sender = AGENT
+) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: ROOM_ID,
+    sender,
+    type: 'm.room.message',
+    origin_server_ts: ts,
+    content: {
+      msgtype: 'm.text',
+      body: `* ${String(content.body ?? '')}`,
+      ...content,
+      'm.new_content': { msgtype: 'm.text', ...content },
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: targetId },
+    },
+  });
 describe('readThreadSignals', () => {
   let previousThreadSupport: FeatureSupport;
 
@@ -627,17 +649,9 @@ describe('readThreadSignals', () => {
 
     const long = event({ id: '$long', ts: 2000, sender: AGENT });
     long.makeReplaced(
-      event({
-        id: '$long-edit',
-        ts: 2000 + FINISHED_AFTER_MS + 30_000,
-        sender: AGENT,
-        content: {
-          'm.new_content': {
-            msgtype: 'm.text',
-            body: 'Done',
-            'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
-          },
-        },
+      edit('$long-edit', '$long', 2000 + FINISHED_AFTER_MS + 30_000, {
+        body: 'Done',
+        'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
       })
     );
     const { room: finished } = await setup(ME, [long]);
@@ -649,17 +663,9 @@ describe('readThreadSignals', () => {
 
     const quick = event({ id: '$quick', ts: 2000, sender: AGENT });
     quick.makeReplaced(
-      event({
-        id: '$quick-edit',
-        ts: 12_000,
-        sender: AGENT,
-        content: {
-          'm.new_content': {
-            msgtype: 'm.text',
-            body: 'Done',
-            'io.mindroom.ai_run': { version: 1, status: 'completed' },
-          },
-        },
+      edit('$quick-edit', '$quick', 12_000, {
+        body: 'Done',
+        'io.mindroom.ai_run': { version: 1, status: 'completed' },
       })
     );
     const { room: fast } = await setup(ME, [quick]);
@@ -703,18 +709,10 @@ describe('readThreadSignals', () => {
 
     const finishedWithPendingRun = event({ id: '$finish-pending-run', ts: 2000, sender: AGENT });
     finishedWithPendingRun.makeReplaced(
-      event({
-        id: '$finish-pending-run-edit',
-        ts: 2000 + FINISHED_AFTER_MS + 10_000,
-        sender: AGENT,
-        content: {
-          'm.new_content': {
-            msgtype: 'm.text',
-            body: 'Done',
-            'io.mindroom.ai_run': { ...earlyRun, status: 'pending' },
-            'io.mindroom.stream_status': 'completed',
-          },
-        },
+      edit('$finish-pending-run-edit', '$finish-pending-run', 2000 + FINISHED_AFTER_MS + 10_000, {
+        body: 'Done',
+        'io.mindroom.ai_run': { ...earlyRun, status: 'pending' },
+        'io.mindroom.stream_status': 'completed',
       })
     );
     const { room: r3 } = await setup(ME, [finishedWithPendingRun]);
@@ -879,29 +877,6 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });
-
-  /** A MindRoom edit: the whole new content at the top level and in m.new_content. */
-  const edit = (
-    id: string,
-    targetId: string,
-    ts: number,
-    content: Record<string, unknown>,
-    sender = AGENT
-  ) =>
-    new MatrixEvent({
-      event_id: id,
-      room_id: ROOM_ID,
-      sender,
-      type: 'm.room.message',
-      origin_server_ts: ts,
-      content: {
-        msgtype: 'm.text',
-        body: `* ${String(content.body ?? '')}`,
-        ...content,
-        'm.new_content': { msgtype: 'm.text', ...content },
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: targetId },
-      },
-    });
 
   it('previews the finish of an older reply without changing what counts as news', async () => {
     const reply = event({ id: '$stream', ts: 2000, sender: AGENT });

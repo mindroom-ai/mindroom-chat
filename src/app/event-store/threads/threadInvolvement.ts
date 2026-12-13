@@ -23,8 +23,11 @@ import { roomThreadListIsListed } from './roomThreadList';
 export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
   const replacement: unknown = event?.replacingEvent?.()?.getContent?.();
   const content: unknown = isRecord(replacement) ? replacement : event?.getContent?.();
-  if (!isRecord(content)) return false;
+  return mentions(content, userId);
+};
 
+const mentions = (content: unknown, userId: string): boolean => {
+  if (!isRecord(content)) return false;
   const edited = content['m.new_content'];
   const mentions = (isRecord(edited) ? edited : content)['m.mentions'];
   return (
@@ -57,6 +60,7 @@ const getPendingOwnThreadReply = (
 
 type ThreadInvolvementInput = {
   rootEvent?: MatrixEvent;
+  rootContent?: Record<string, unknown>;
   thread: Thread | null | undefined;
   userId: string | undefined;
   visibleReplies?: MatrixEvent[];
@@ -64,13 +68,14 @@ type ThreadInvolvementInput = {
 
 export const isUserInvolvedInThread = ({
   rootEvent,
+  rootContent,
   thread,
   userId,
   visibleReplies,
 }: ThreadInvolvementInput): boolean => {
   if (!userId) return false;
   if (rootEvent?.getSender?.() === userId) return true;
-  if (directlyMentions(rootEvent, userId)) return true;
+  if (rootContent ? mentions(rootContent, userId) : directlyMentions(rootEvent, userId)) return true;
 
   return (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
     (event) => event.getSender?.() === userId || directlyMentions(event, userId)
@@ -135,6 +140,7 @@ export const resolveThreadInvolvement = ({
     room.findEventById(threadRootId) ??
     fallbackRootEvent,
   rootSenderId,
+  rootContent,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   replyCount,
@@ -158,7 +164,7 @@ export const resolveThreadInvolvement = ({
     liveReplyCount === 0
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
-  const input = { room, rootEvent, thread, userId, visibleReplies, bundledPreviews };
+  const input = { room, rootEvent, rootContent, thread, userId, visibleReplies, bundledPreviews };
   const isInvolved =
     (!!userId && rootSenderId === userId) ||
     pendingOwnFirstReplyTs !== undefined ||
