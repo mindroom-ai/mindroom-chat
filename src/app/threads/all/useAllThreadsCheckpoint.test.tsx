@@ -401,8 +401,7 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
       'io.mindroom.submission': { ...send, index: 1, role: 'caption', more: false },
     });
     const caption = source === 'encrypted caption' ? decrypted(text) : text;
-    const answer = reply('$answer', 300, 'Bring a spade');
-    await room.addLiveEvents([file, caption, answer], { addToState: false, fromCache: true });
+    await room.addLiveEvents([file, caption], { addToState: false, fromCache: true });
     const edited = source.endsWith('edit');
     if (edited) {
       const edit = reply('$edit', 400, '* Lavender beds', {
@@ -411,8 +410,25 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
       });
       caption.makeReplaced(source === 'encrypted edit' ? decrypted(edit) : edit);
     }
-    const live = liveEntry(room);
     const title = edited ? 'Lavender beds' : 'Lavender';
+    if (!source.startsWith('encrypted')) {
+      const initial = captureLive(room, liveEntry(room));
+      const reopened = setup().roomById.get(ORCHARD)!;
+      const listedFile = new MatrixEvent({ ...file.event });
+      listedFile.setUnsigned({
+        'm.relations': { 'm.thread': { count: 1, latest_event: caption.event } },
+      });
+      reopened.processListedThreadRoots([listedFile], true, [listedFile.event]);
+      const read = checkpointModel.createCheckpointRoomReader(reopened, ME);
+      const { entry, next } = read(initial, liveEntry(reopened, listedFile));
+      expect(entry?.summaryText).toBe(title);
+      expect(entry?.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
+      expect(displayThreadReplyCount(entry!.threadRecord)).toBe(0);
+      expect(next!.fact.replyId).toBeUndefined();
+    }
+    const answer = reply('$answer', 300, 'Bring a spade');
+    await room.addLiveEvents([answer], { addToState: false, fromCache: true });
+    const live = liveEntry(room);
     expect(live.summaryText).toBe(title);
     const counts = ({ threadRecord }: CrossRoomThreadIndexEntry) => ({
       rawMessages: threadRecord.presentation.messageCount,

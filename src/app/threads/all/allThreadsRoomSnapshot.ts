@@ -131,7 +131,9 @@ export const createAllThreadsRoomSnapshot = (
       !isReadableEdit(edit)
     )
       return;
-    const root = getThreadMessagePreviewText(edit.getContent());
+    const root = presentation.caption
+      ? presentation.root
+      : getThreadMessagePreviewText(edit.getContent());
     const involved = senderId === room.myUserId || directlyMentions(edit, room.myUserId);
     row.fact = { ...fact, rootEdit, presentation: { ...presentation, root, involved } };
     dirtyRooms.add(roomId);

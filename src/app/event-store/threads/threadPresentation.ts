@@ -230,7 +230,7 @@ export const resolveThreadPresentationSnapshot = ({
   thread,
   rootEvent,
   rootCaption,
-  rootMemberIds,
+  rootMemberIds: liveRootMemberIds,
   preferredSummaryInfo,
   preferredRootPreviewText,
   fallbackLatestReplyPreviewText,
@@ -248,6 +248,10 @@ export const resolveThreadPresentationSnapshot = ({
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
+  const storedRoot = evidence?.root;
+  // The listing can bundle the caption before the timeline can group the send.
+  const rootMemberIds =
+    liveRootMemberIds ?? (storedRoot?.caption ? new Set([storedRoot.caption.eventId]) : undefined);
   const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
   const bundle =
     bundledPreviews ??
@@ -446,13 +450,12 @@ export const resolveThreadPresentationSnapshot = ({
     preferredPreviewText: preferredRootPreviewText,
     bundledPreviews: bundle,
   });
-  const storedRoot = evidence?.root;
   let captionSource =
     rootCaption && primary.rootPreviewText === preferredRootPreviewText
       ? previewSource(rootCaption, rootCaption.replacingEvent() ?? undefined)
       : undefined;
   const useStoredRoot = storedRoot?.caption
-    ? (!rootCaption && storedRoot.caption.eventId !== latestPreviewEvent?.getId()) ||
+    ? !rootCaption ||
       (storedRoot.caption.eventId === captionSource?.eventId &&
         compareReplacementRevision(storedRoot.caption.edit, captionSource.edit) > 0)
     : !rootCaption &&
