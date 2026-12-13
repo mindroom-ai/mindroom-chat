@@ -90,7 +90,9 @@ export const Swatch = style({
   cursor: 'pointer',
   borderRadius: config.radii.R400,
   selectors: {
-    '&[aria-checked="true"]': { outline: `${config.borderWidth.B400} solid ${color.Primary.Main}` },
+    '&[aria-checked="true"]': {
+      boxShadow: `0 0 0 ${config.borderWidth.B400} ${color.Primary.Main}`,
+    },
     '&:focus-visible': {
       outline: `${config.borderWidth.B400} solid ${color.Other.FocusRing}`,
       outlineOffset: toRem(3),

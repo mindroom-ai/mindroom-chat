@@ -107,7 +107,12 @@ export default function ProfilesDialog({
   const title = t(`${PREFIX}.title`);
   // Unlike FormSheet at narrow widths, ModalLayer pauses any underlying Settings focus trap.
   return (
-    <ModalLayer aria-label={title} onClose={onClose} busy={busy}>
+    <ModalLayer
+      aria-label={title}
+      onClose={onClose}
+      busy={busy}
+      focus={opener ? { returnFocusOnDeactivate: false } : undefined}
+    >
       <Dialog className={classNames(sheetCss.Sheet, glassDenseOverBackdrop)}>
         <Header size="500" className={classNames(sheetCss.Header, SheetTitleBar)}>
           <Box grow="Yes">

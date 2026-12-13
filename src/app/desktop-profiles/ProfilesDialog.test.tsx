@@ -14,6 +14,7 @@ import { installOverlayFocus } from '../lib/overlayFocus';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { Modal500 } from '../ui/Modal500';
 import { desktopProfilesModalAtom, openDesktopProfiles } from './desktopProfilesModal';
+import profileStyles from './ProfilesDialog.css.ts?raw';
 import ProfilesHost from './ProfilesHost';
 
 vi.mock('react-i18next', async () => {
@@ -180,6 +181,17 @@ it('selects and moves focus between presets with wrapping and RTL arrow keys', a
   move('End', 5);
 });
 
+it('uses separate rings for a selected preset and keyboard focus', () => {
+  // Vitest does not emit vanilla-extract CSS, so check that the two states style different properties.
+  const swatch = profileStyles.split('export const Swatch = style(')[1];
+  const checked = swatch?.match(/&\[aria-checked="true"\]'\s*:\s*\{([\s\S]*?)\},/)?.[1];
+  const focused = swatch?.match(/&:focus-visible'\s*:\s*\{([\s\S]*?)\},/)?.[1];
+  expect(checked).toContain('boxShadow:');
+  expect(checked).not.toContain('outline:');
+  expect(focused).toContain('outline:');
+  expect(focused).toContain('outlineOffset:');
+});
+
 it('keeps Settings open when using Profiles in a narrow desktop window', async () => {
   vi.stubGlobal('innerWidth', 700);
   const requestClose = vi.fn();
@@ -208,16 +220,17 @@ it('keeps Settings open when using Profiles in a narrow desktop window', async (
   expect(screen.getByRole('textbox', { name: 'Profile name' })).toBeTruthy();
 });
 
-it('returns focus to the explicit opener when the lazy sheet closes', async () => {
-  setup();
+it('returns focus to the explicit opener rather than the control focused on lazy mount', async () => {
+  setup(<button type="button">Another control</button>);
   const stop = installOverlayFocus();
   const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue({
     length: 1,
   } as DOMRectList);
   try {
     const opener = button('Manage profiles');
-    // The account menu that opened the sheet can already be gone when it mounts.
-    expect(document.activeElement).toBe(document.body);
+    const other = button('Another control');
+    other.focus();
+    expect(document.activeElement).toBe(other);
     await act(async () => openDesktopProfiles(opener));
     await waitFor(() => expect(document.activeElement).toBe(button('Close')));
     fireEvent.click(button('Close'));
