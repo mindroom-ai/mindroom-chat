@@ -68,7 +68,8 @@ it('reads relation-only edits for both a Classic thread-reply anchor and its fol
       }),
     { initialProps: new Set<string>() }
   );
-  expect(result.current.getSlides().map((slide) => [slide.body, slide.owner?.revisionId])).toEqual([
+  const slides = result.current.getSlides();
+  expect(slides.map((slide) => [slide.body, slide.owner?.revisionId])).toEqual([
     ['edited0.png', '$edit0'],
     ['edited1.png', '$edit1'],
   ]);

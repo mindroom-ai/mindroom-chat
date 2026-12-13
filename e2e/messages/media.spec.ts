@@ -250,9 +250,8 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
   await expect.poll(() => naturalWidth(viewerImage)).toBe(96);
   const beaconOriginal = await viewerImage.getAttribute('src');
 
-  const beaconId = await rows
-    .filter({ has: reader.locator(beaconSelector) })
-    .getAttribute('data-message-id');
+  const beaconRow = rows.filter({ has: reader.locator(beaconSelector) });
+  const beaconId = await beaconRow.getAttribute('data-message-id');
   const senderRow = sender.locator(`[data-message-id="${beaconId}"]`);
   const editBeacon = async () => {
     await senderRow.hover();
@@ -262,7 +261,9 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
   await editBeacon();
   await senderRow.locator('[data-editable-name="MediaMessageEditor"]').fill('Beacon at dusk');
   await save.click();
-  await expect(reader.getByText('Beacon at dusk', { exact: true })).toBeVisible();
+  await expect(beaconRow.locator('[data-find-searchable="caption"]')).toContainText(
+    'Beacon at dusk'
+  );
   await expect(viewerImage).toHaveAttribute('src', beaconOriginal!);
 
   await editBeacon();

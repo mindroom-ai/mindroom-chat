@@ -20,7 +20,6 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  MsgType,
   RoomMemberEvent,
   type EventTimelineSet,
   type MatrixClient,
@@ -43,7 +42,7 @@ import { MessageLayout, settingsAtom } from '../preferences/settings';
 import { prefetchSettingsAtom } from '../event-store/engine/prefetchSettings';
 import { sanitizePrefetchDepth } from '../event-store/engine/prefetchPolicy';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
-import { MessageEvent, StateEvent } from '../matrix/types/room';
+import { StateEvent } from '../matrix/types/room';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
@@ -280,8 +279,8 @@ export const useTimelineImageSlides = (opts: TimelineImageSlideOptions) => {
           getEditedEvent(id, event, imageTimelineSet(s, event))
         );
         // Revealed spoilers and stickers can open viewers without joining the gallery list.
-        if (event.getType() !== MessageEvent.Sticker) {
-          if (event.getType() !== MessageEvent.RoomMessage || content.msgtype !== MsgType.Image)
+        if (event.getType() !== 'm.sticker') {
+          if (event.getType() !== 'm.room.message' || content.msgtype !== 'm.image')
             return undefined;
           const image = readImageAttachment(content);
           if (!image || image === 'file') return undefined;
