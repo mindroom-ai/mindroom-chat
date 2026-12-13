@@ -108,7 +108,7 @@ const setupSupportedRecorder = () => {
   vi.stubGlobal('MediaRecorder', MockMediaRecorder);
 };
 
-vi.mock('folds', () => {
+vi.mock('folds', async (original) => {
   const Wrapper = ({ children, ...props }: { children?: React.ReactNode }) =>
     React.createElement('div', props, children);
   const Button = ({
@@ -121,6 +121,7 @@ vi.mock('folds', () => {
   }) => React.createElement('button', { ...props, onClick, ref }, children);
 
   return {
+    ...(await original<typeof import('folds')>()),
     Box: Wrapper,
     Button,
     Dialog: Wrapper,
@@ -144,14 +145,6 @@ vi.mock('folds', () => {
     Tooltip: () => null,
     TooltipProvider: ({ children }: { children: (triggerRef: () => void) => React.ReactNode }) =>
       children(() => undefined),
-    config: {
-      space: new Proxy(
-        {},
-        {
-          get: () => '0px',
-        }
-      ),
-    },
   };
 });
 
