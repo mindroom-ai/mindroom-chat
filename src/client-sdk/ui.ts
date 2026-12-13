@@ -19,10 +19,48 @@ import { ThemeKind } from '../app/theme/useTheme';
 
 export type { ThemeName } from '../app/preferences/themeNames';
 export type { ThemePalette } from '../app/theme/colors.css';
-export { Dialog, Header, IconButton, Menu } from '../app/ui/glass/GlassPrimitives';
+export {
+  Chip,
+  Dialog,
+  Header,
+  IconButton,
+  Menu,
+  MenuItem,
+  Modal,
+  Surface,
+} from '../app/ui/glass/GlassPrimitives';
 export { PopOut } from '../app/ui/directional';
 export { IconTooltip } from '../app/ui/IconTooltip';
-export { MenuEntry, MenuGroup } from '../app/ui/MenuEntry';
+export { MenuEntry, MenuGroup, MenuSwitchEntry } from '../app/ui/MenuEntry';
+export { ChoiceMenu, type Choice } from '../app/ui/ChoiceMenu';
+export { DialogCloseButton, SheetScrollArea } from '../app/ui/DialogChrome';
+export { ActionDialog } from '../app/ui/ActionDialog';
+export { BottomSheet, type BottomSheetProps } from '../app/ui/BottomSheet';
+export { ModalLayer, type ModalLayerProps, type ModalLayerFocus } from '../app/ui/ModalLayer';
+export { KitButton as Button, type KitButtonProps as ButtonProps } from '../app/ui/kit/Button';
+export { DateField, type DateFieldProps, type DatePreset } from '../app/ui/kit/DateField';
+export { FormSheet, type FormSheetProps } from '../app/ui/kit/FormSheet';
+export { InlineEditableText, type InlineEditableTextProps } from '../app/ui/kit/InlineEditableText';
+export {
+  MemberPicker,
+  type MemberPickerProps,
+  type MemberOption,
+} from '../app/ui/kit/MemberPicker';
+export { MultiSelect, type MultiSelectProps } from '../app/ui/kit/MultiSelect';
+export { NativeSelect, type NativeSelectProps } from '../app/ui/kit/NativeSelect';
+export {
+  PropertyList,
+  PropertyRow,
+  SectionLabel,
+  SheetActions,
+  type PropertyListProps,
+  type PropertyRowProps,
+  type SectionLabelProps,
+  type SheetActionsProps,
+} from '../app/ui/kit/PropertyList';
+export { Select, type SelectProps, type SelectOption } from '../app/ui/kit/Select';
+export { TextAreaField, type TextAreaFieldProps } from '../app/ui/kit/TextAreaField';
+export { TextField, type TextFieldProps } from '../app/ui/kit/TextField';
 export { NavButton, NavItem, NavItemContent } from '../app/ui/nav/NavItem';
 // The app's `Mobile`, `Tablet` or `Desktop`, as it lays out, rendered again when that changes.
 export { useScreenSizeContext as useScreenSize } from '../app/lib/hooks/useScreenSize';

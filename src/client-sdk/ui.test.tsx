@@ -36,16 +36,41 @@ import {
   MidnightTheme,
   SilverTheme,
 } from '../app/theme/useTheme';
-import { Dialog, Header, IconButton, Menu } from '../app/ui/glass/GlassPrimitives';
+import {
+  Chip,
+  Dialog,
+  Header,
+  IconButton,
+  Menu,
+  MenuItem,
+  Modal,
+  Surface,
+} from '../app/ui/glass/GlassPrimitives';
 import { PopOut } from '../app/ui/directional';
 import { IconTooltip } from '../app/ui/IconTooltip';
-import { MenuEntry, MenuGroup } from '../app/ui/MenuEntry';
+import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../app/ui/MenuEntry';
 import { NavButton, NavItem, NavItemContent } from '../app/ui/nav/NavItem';
 import {
   animatePanel as appAnimatePanel,
   usePanelPresence as appUsePanelPresence,
   usePanelSlot,
 } from '../app/ui/panels/panelPresence';
+import { ChoiceMenu } from '../app/ui/ChoiceMenu';
+import { DialogCloseButton, SheetScrollArea } from '../app/ui/DialogChrome';
+import { ActionDialog } from '../app/ui/ActionDialog';
+import { BottomSheet } from '../app/ui/BottomSheet';
+import { ModalLayer } from '../app/ui/ModalLayer';
+import { KitButton as Button } from '../app/ui/kit/Button';
+import { DateField } from '../app/ui/kit/DateField';
+import { FormSheet } from '../app/ui/kit/FormSheet';
+import { InlineEditableText } from '../app/ui/kit/InlineEditableText';
+import { MemberPicker } from '../app/ui/kit/MemberPicker';
+import { MultiSelect } from '../app/ui/kit/MultiSelect';
+import { NativeSelect } from '../app/ui/kit/NativeSelect';
+import { PropertyList, PropertyRow, SectionLabel, SheetActions } from '../app/ui/kit/PropertyList';
+import { Select } from '../app/ui/kit/Select';
+import { TextAreaField } from '../app/ui/kit/TextAreaField';
+import { TextField } from '../app/ui/kit/TextField';
 import * as ui from './ui';
 import {
   MarkdownContent,
@@ -79,6 +104,31 @@ afterEach(() => {
 describe('@mindroom/client-sdk/ui', () => {
   it("is the app's own components, not copies, so a plugin's menus, dialogs and rows look like the app's", () => {
     const app = {
+      ActionDialog,
+      BottomSheet,
+      Button,
+      Chip,
+      ChoiceMenu,
+      DateField,
+      DialogCloseButton,
+      FormSheet,
+      InlineEditableText,
+      MemberPicker,
+      MenuItem,
+      MenuSwitchEntry,
+      Modal,
+      ModalLayer,
+      MultiSelect,
+      NativeSelect,
+      PropertyList,
+      PropertyRow,
+      SectionLabel,
+      Select,
+      SheetActions,
+      SheetScrollArea,
+      Surface,
+      TextAreaField,
+      TextField,
       Dialog,
       Header,
       IconButton,

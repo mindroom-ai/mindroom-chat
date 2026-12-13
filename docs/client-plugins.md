@@ -158,6 +158,14 @@ a handshake it refused shows only as a socket that closes before it opens, so th
 `PopOut`, folds' pop-out placed in reading order, so on a right-to-left page its `position` `Left` and `Right` trade places, and so do its `align` `Start` and `End` along the anchor's top or bottom;
 and `IconTooltip`, an icon button's tooltip, placed so too.
 
+#### Quiet Glass forms and pickers (version 81)
+
+Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `FormSheet` uses `BottomSheet` on phones and opens as a centered modal or a non-modal side inspector on desktop. `ModalLayer` supplies modal focus and dismissal for custom surfaces; build the contents with `Dialog` or `Modal`, `DialogCloseButton`, and `SheetScrollArea`. Menus opened inside these layers dismiss before their parent.
+
+`Button`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, and `InlineEditableText` cover the common controls. `PropertyList`, `PropertyRow`, `SectionLabel`, and `SheetActions` compose their layout. `Chip`, `Surface`, `MenuItem`, `MenuSwitchEntry`, and `ChoiceMenu` are also available, along with the kit's prop and option types. `MemberPicker` takes display data, not Matrix objects.
+
+The plugin ESLint config directs raw Folds menus and overlays, and raw JSX form controls except file inputs, to this SDK surface. See the [component cookbook](design/components.md) for recipes.
+
 #### Text as the app shows it
 
 For text, such as an agent's, that a plugin shows as the app does, `ui` also has `useMarkdownHtml(markdown)`, the HTML of `markdown` as the app renders an agent's reply while it streams: sanitized, with the link schemes `messageRendering.additionalAllowedUriSchemes` in `config.json` adds;
@@ -220,7 +228,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 80), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 81), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -304,6 +312,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 78 `ui`'s `useThemeName` and `ThemeName`
 - version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 - version 80 `ui`'s `useThemePalette` and `ThemePalette`
+- version 81 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
 
 ## Page zoom
 
