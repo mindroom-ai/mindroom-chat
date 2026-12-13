@@ -11,16 +11,23 @@ import {
 import type { ReactNode } from 'react';
 import { Editor, Transforms } from 'slate';
 import { afterEach, beforeEach, vi } from 'vitest';
+import { MatrixClientProvider, useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { MediaConfigProvider, type MediaConfig } from '../../../matrix/hooks/useMediaConfig';
 import { MessageEditor } from '../MessageEditor';
 import { uploadReplacementMedia } from '../mediaEdit';
 import { MediaEditScope, useMediaEditScope } from '../mediaEditScope';
 import { mediaEditStrings as strings } from '../strings';
 
-const mocks = vi.hoisted(() => ({
-  client: { getUserId: () => '@me:example.org', makeTxnId: vi.fn(), sendMessage: vi.fn() },
-  editor: undefined as Editor | undefined,
-}));
+const mocks = vi.hoisted(() => ({ editor: undefined as Editor | undefined }));
+
+export const makeMockClient = () => ({
+  getUserId: () => '@me:example.org',
+  getCrypto: vi.fn(),
+  makeTxnId: vi.fn().mockReturnValue('txn-edit'),
+  sendMessage: vi.fn().mockResolvedValue({ event_id: '$edit' }),
+  stopClient: vi.fn(),
+});
+export const mockClient = makeMockClient();
 vi.mock('../../../editor/Editor', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../editor/Editor')>();
   return {
@@ -32,10 +39,6 @@ vi.mock('../../../editor/Editor', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => mocks.client,
-  useOptionalMatrixClient: () => mocks.client,
-}));
 vi.mock('../../../emoji/useImagePackRooms', () => ({ useImagePackRooms: () => [] }));
 vi.mock('../../../config/useClientConfig', () => ({ useOptionalClientConfig: () => undefined }));
 vi.mock('../../../preferences/useSettingValue', () => ({ useSettingValue: () => false }));
@@ -72,8 +75,8 @@ export const replacement = {
 };
 
 beforeEach(() => {
-  mocks.client.makeTxnId.mockReturnValue('txn-edit');
-  mocks.client.sendMessage.mockResolvedValue({ event_id: '$edit' });
+  mockClient.makeTxnId.mockReturnValue('txn-edit');
+  mockClient.sendMessage.mockResolvedValue({ event_id: '$edit' });
   vi.mocked(uploadReplacementMedia).mockResolvedValue(replacement);
   vi.stubGlobal(
     'URL',
@@ -111,12 +114,7 @@ function ViewScope({
   retainRow: RetainRow;
   children: ReactNode;
 }) {
-  const scope = useMediaEditScope(
-    mocks.client as unknown as MatrixClient,
-    room,
-    '$thread',
-    retainRow
-  );
+  const scope = useMediaEditScope(useMatrixClient(), room, '$thread', retainRow);
   return <MediaEditScope value={scope}>{children}</MediaEditScope>;
 }
 
@@ -125,7 +123,7 @@ export const makeMessage = (content: IContent, event_id = '$target') =>
     type: EventType.RoomMessage,
     event_id,
     room_id: roomId,
-    sender: mocks.client.getUserId(),
+    sender: mockClient.getUserId(),
     content: { ...content, 'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' } },
   });
 
@@ -135,13 +133,16 @@ export const setup = async ({
   edit,
   encrypted = false,
   mediaConfig,
+  client = mockClient,
 }: {
   content?: IContent;
   retainRow?: RetainRow;
   edit?: MatrixEvent;
   encrypted?: boolean;
   mediaConfig?: MediaConfig;
+  client?: ReturnType<typeof makeMockClient>;
 } = {}) => {
+  const matrixClient = client as unknown as MatrixClient;
   const onDone = vi.fn();
   const paneKey = vi.fn();
   const event = makeMessage(content);
@@ -166,16 +167,22 @@ export const setup = async ({
         )}
       </div>
     );
-    return mediaConfig ? (
-      <MediaConfigProvider value={mediaConfig}>{scopedEditor}</MediaConfigProvider>
-    ) : (
-      scopedEditor
+    return (
+      <MatrixClientProvider value={matrixClient}>
+        {mediaConfig ? (
+          <MediaConfigProvider value={mediaConfig}>{scopedEditor}</MediaConfigProvider>
+        ) : (
+          scopedEditor
+        )}
+      </MatrixClientProvider>
     );
   };
-  const view = render(editor('first'));
+  // Let the async content load and Slate's initial focus effect settle before typing.
+  const view = await act(async () => render(editor('first')));
   const caption = await screen.findByLabelText(strings.caption);
   return {
     ...view,
+    matrixClient,
     onDone,
     paneKey,
     caption,
@@ -188,7 +195,6 @@ export const setup = async ({
   };
 };
 
-export const mockClient = mocks.client;
 export const currentEditor = () => mocks.editor!;
 export const typeCaption = async (text: string) =>
   act(async () => {
@@ -207,7 +213,7 @@ export const makeEdit = (content: IContent, event_id = '$otherEdit', transaction
     type: EventType.RoomMessage,
     event_id,
     room_id: roomId,
-    sender: mocks.client.getUserId(),
+    sender: mockClient.getUserId(),
     content: {
       'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
       'm.new_content': content,

@@ -53,7 +53,7 @@ it.each([
   ['Before', 'Edited'],
 ])('saves caption %j -> %j to the original event in the thread', async (initial, text) => {
   const { caption, onDone } = await setup({ content: { ...original, body: initial || filename } });
-  expect(caption.textContent?.trim()).toBe(initial);
+  expect(caption.querySelector('[data-slate-string]')?.textContent ?? '').toBe(initial);
   await typeCaption(text);
   press(caption, 'Enter', 13, { shiftKey: true });
   expect(mockClient.sendMessage).not.toHaveBeenCalled();
@@ -198,7 +198,7 @@ it('disables all actions during upload and send, then keeps the staging and capt
   };
   assertBusy();
   save();
-  expect(uploadReplacement).toHaveBeenCalledOnce();
+  await waitFor(() => expect(uploadReplacement).toHaveBeenCalledOnce());
   expect(mockClient.sendMessage).not.toHaveBeenCalled();
   await act(async () => resolve(replacement));
   assertBusy();
@@ -264,11 +264,31 @@ describe.each(['replacement', 'caption-only'])('%s media edit', (kind) => {
     else await typeCaption('New caption');
     save();
 
-    expect(screen.getByRole('alert').textContent).toBe(strings.encryptionUnavailable);
+    expect((await screen.findByRole('alert')).textContent).toBe(strings.encryptionUnavailable);
     expect(uploadReplacement).not.toHaveBeenCalled();
     expect(mockClient.sendMessage).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();
   });
+
+  it.each(['encrypted', 'unavailable'])(
+    'fails closed when the SDK reports room crypto state as %s',
+    async (cryptoState) => {
+      const isEncryptionEnabledInRoom = vi.fn();
+      if (cryptoState === 'encrypted') isEncryptionEnabledInRoom.mockResolvedValue(true);
+      else isEncryptionEnabledInRoom.mockRejectedValue(new Error('Crypto store unavailable'));
+      mockClient.getCrypto.mockReturnValue({ isEncryptionEnabledInRoom });
+      const { stage, onDone } = await setup();
+      if (kind === 'replacement') stage(file());
+      else await typeCaption('New caption');
+      save();
+
+      expect((await screen.findByRole('alert')).textContent).toBe(strings.encryptionUnavailable);
+      expect(isEncryptionEnabledInRoom).toHaveBeenCalledExactlyOnceWith(roomId);
+      expect(uploadReplacement).not.toHaveBeenCalled();
+      expect(mockClient.sendMessage).not.toHaveBeenCalled();
+      expect(onDone).not.toHaveBeenCalled();
+    }
+  );
 });
 
 it('rechecks encryption when the latest revision is acknowledged during upload', async () => {
@@ -276,7 +296,7 @@ it('rechecks encryption when the latest revision is acknowledged during upload',
   const { promise, resolve } = deferred<IContent>();
   uploadReplacement.mockReturnValueOnce(promise);
   stage(file());
-  save();
+  await act(async () => save());
   expect(uploadReplacement).toHaveBeenCalledOnce();
 
   const latestEdit = makeEdit(original, '$serverId', 'm1');
@@ -284,7 +304,29 @@ it('rechecks encryption when the latest revision is acknowledged during upload',
   event.makeReplaced(latestEdit);
   await act(async () => resolve(replacement));
 
-  expect(screen.getByRole('alert').textContent).toBe(strings.encryptionUnavailable);
+  expect((await screen.findByRole('alert')).textContent).toBe(strings.encryptionUnavailable);
+  expect(mockClient.sendMessage).not.toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+it('does not dispatch a replacement if the SDK learns the room is encrypted during upload', async () => {
+  const { stage, onDone } = await setup();
+  const { promise, resolve } = deferred<IContent>();
+  const isEncryptionEnabledInRoom = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  mockClient.getCrypto.mockReturnValue({ isEncryptionEnabledInRoom });
+  uploadReplacement.mockReturnValueOnce(promise);
+  stage(file());
+  await act(async () => save());
+  expect(uploadReplacement).toHaveBeenCalledOnce();
+  expect(isEncryptionEnabledInRoom).toHaveBeenCalledOnce();
+
+  await act(async () => resolve(replacement));
+
+  expect((await screen.findByRole('alert')).textContent).toBe(strings.encryptionUnavailable);
+  expect(isEncryptionEnabledInRoom).toHaveBeenCalledTimes(2);
   expect(mockClient.sendMessage).not.toHaveBeenCalled();
   expect(onDone).not.toHaveBeenCalled();
 });

@@ -16,6 +16,7 @@ import { bytesToSize } from '../../lib/common';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { isRecord } from '../../lib/isRecord';
 import { mobileOrTablet } from '../../lib/user-agent';
+import { isClientClosed } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
@@ -33,6 +34,7 @@ import {
   MediaEditError,
   applyCaptionToMediaContent,
   assertMediaEditEncryptionSafe,
+  assertMediaEditEventEncryptionSafe,
   buildCaptionOnlyMediaContent,
   buildMediaEditEnvelope,
   getMediaFilename,
@@ -125,10 +127,28 @@ export function MediaMessageEditor({
   }, [editor]);
 
   const save = async () => {
-    if (submitInFlight.current || !mounted.current) return;
+    if (submitInFlight.current || !mounted.current || isClientClosed(client)) return;
     const eventId = mEvent.getId();
     let saveHandle: ReturnType<NonNullable<typeof editScope>['beginSave']> | undefined;
-    const editorIsActive = () => mounted.current && !saveHandle?.signal.aborted;
+    const saveIsActive = () =>
+      !isClientClosed(client) && (saveHandle ? !saveHandle.signal.aborted : mounted.current);
+    const editorIsActive = () => mounted.current && saveIsActive();
+    const beginActiveSave = () => {
+      if (isClientClosed(client)) return false;
+      saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
+      return saveIsActive();
+    };
+    const requireRevision = (expected: EditableRevision) => {
+      const latest = resolveEditableRevisionState(room, mEvent);
+      if (
+        !latest ||
+        !isSameEditableRevision(expected, latest.revision) ||
+        !isEditableMediaContent(latest.content)
+      ) {
+        throw new MediaEditError(strings.targetUnavailable);
+      }
+      return { revision: latest.revision, content: latest.content };
+    };
     submitInFlight.current = true;
     try {
       const sameDocument = JSON.stringify(editor.children) === startSnapshot;
@@ -163,65 +183,80 @@ export function MediaMessageEditor({
             mentions: edited?.['m.mentions'],
           };
       const originalContent = mEvent.getOriginalContent();
-      const startRevision = resolveEditableRevisionState(room, mEvent);
-      if (
-        !startRevision ||
-        !isSameEditableRevision(openedRevision, startRevision.revision) ||
-        !isEditableMediaContent(startRevision.content)
-      ) {
-        throw new MediaEditError(strings.targetUnavailable);
+      const startRevision = requireRevision(openedRevision);
+      const change = stagedFile
+        ? { kind: 'replacement' as const, file: stagedFile }
+        : {
+            kind: 'caption' as const,
+            content: buildCaptionOnlyMediaContent(startRevision.content, originalContent, caption),
+          };
+      // A caption equal to the filename is the same as no caption.
+      if (change.kind === 'caption' && !original.plain && !getMediaCaption(change.content)) {
+        onDone();
+        return;
       }
-      const revisionContent = startRevision.content;
-      assertMediaEditEncryptionSafe(room, mEvent, startRevision.revision.event, revisionContent);
+      if (!beginActiveSave()) return;
+      setStatus('saving');
+      emoticons.close();
 
-      const beginActiveSave = () => {
-        saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
-        return editorIsActive();
-      };
-      let activeRevisionEvent = startRevision.revision.event;
+      await assertMediaEditEncryptionSafe(
+        client,
+        room,
+        mEvent,
+        startRevision.revision.event,
+        startRevision.content,
+        saveHandle?.signal
+      );
+      if (!saveIsActive()) return;
+      let activeRevision = requireRevision(startRevision.revision);
+      assertMediaEditEventEncryptionSafe(
+        room,
+        mEvent,
+        activeRevision.revision.event,
+        activeRevision.content
+      );
+
       let newContent;
-      if (stagedFile) {
-        if (!beginActiveSave()) return;
-        setStatus('saving');
-        const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
-          preserveSpoiler: revisionContent[MEDIA_SPOILER_PROPERTY] === true,
+      if (change.kind === 'replacement') {
+        const uploaded = await uploadReplacementMedia(client, room, change.file, {
+          preserveSpoiler: activeRevision.content[MEDIA_SPOILER_PROPERTY] === true,
           signal: saveHandle?.signal,
           uploadLimit,
         });
-        if (saveHandle ? saveHandle.signal.aborted : !mounted.current) return;
-        const latestRevision = resolveEditableRevisionState(room, mEvent);
-        if (
-          !latestRevision ||
-          !isSameEditableRevision(startRevision.revision, latestRevision.revision)
-        ) {
-          if (!editorIsActive()) return;
-          throw new MediaEditError(strings.targetUnavailable);
-        }
-        activeRevisionEvent = latestRevision.revision.event;
-        if (room.hasEncryptionStateEvent() && !uploaded.file)
-          throw new MediaEditError(strings.encryptionFailed);
+        if (!saveIsActive()) return;
+        activeRevision = requireRevision(activeRevision.revision);
         newContent = applyCaptionToMediaContent(
           uploaded,
-          stagedFile.name,
+          change.file.name,
           caption,
           originalContent
         );
       } else {
-        newContent = buildCaptionOnlyMediaContent(revisionContent, originalContent, caption);
-        // A caption equal to the filename is the same as no caption.
-        if (!original.plain && !getMediaCaption(newContent)) {
-          onDone();
-          return;
-        }
-        if (!beginActiveSave()) return;
+        newContent = change.content;
       }
-      if (editorIsActive()) {
-        setStatus('saving');
-        emoticons.close();
-      }
-      const envelope = buildMediaEditEnvelope(mEvent, newContent, revisionContent);
+
+      await assertMediaEditEncryptionSafe(
+        client,
+        room,
+        mEvent,
+        activeRevision.revision.event,
+        newContent,
+        saveHandle?.signal
+      );
+      if (!saveIsActive()) return;
+      const sendRevision = requireRevision(activeRevision.revision);
+      assertMediaEditEventEncryptionSafe(
+        room,
+        mEvent,
+        sendRevision.revision.event,
+        sendRevision.content,
+        newContent
+      );
+      if (change.kind === 'replacement' && room.hasEncryptionStateEvent() && !newContent.file)
+        throw new MediaEditError(strings.encryptionFailed);
+      const envelope = buildMediaEditEnvelope(mEvent, newContent, sendRevision.content);
       const txnId = client.makeTxnId();
-      assertMediaEditEncryptionSafe(room, mEvent, activeRevisionEvent, newContent);
+      if (!saveIsActive()) return;
       try {
         await client.sendMessage(
           room.roomId,
@@ -231,7 +266,7 @@ export function MediaMessageEditor({
         );
       } catch (cause) {
         // The editor owns retries; a failed edit must not stay applied to the message.
-        discardFailedLocalEcho(client, room.getEventForTxnId(txnId));
+        if (!isClientClosed(client)) discardFailedLocalEcho(client, room.getEventForTxnId(txnId));
         throw cause;
       }
       if (editorIsActive()) onDone();

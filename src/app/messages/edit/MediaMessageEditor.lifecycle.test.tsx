@@ -9,6 +9,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { closeClient } from '../../matrix/client/closeClient';
 import { mediaEditStrings as strings } from './strings';
 import {
   deferred,
@@ -16,6 +17,7 @@ import {
   filename,
   makeEdit,
   makeMessage,
+  makeMockClient,
   mockClient,
   original,
   replacement,
@@ -74,7 +76,7 @@ it.each([false, true])(
     const { promise, resolve } = deferred<IContent>();
     uploadReplacement.mockReturnValueOnce(promise);
     stage(file());
-    save();
+    await act(async () => save());
     const signal = uploadReplacement.mock.calls[0]?.[3].signal;
     expect(signal?.aborted).toBe(false);
     showEditor();
@@ -91,12 +93,12 @@ it('does not dispatch a detached replacement after a newer caption saves on the 
   const { promise, resolve } = deferred<IContent>();
   uploadReplacement.mockReturnValueOnce(promise);
   stage(file());
-  save();
+  await act(async () => save());
   expect(uploadReplacement).toHaveBeenCalledOnce();
 
   showEditor();
   expect(screen.queryByLabelText(strings.caption)).toBeNull();
-  showEditor('second');
+  await act(async () => showEditor('second'));
   await screen.findByLabelText(strings.caption);
   await typeCaption('Newer caption');
   save();
@@ -125,7 +127,7 @@ it.each([
     const { promise, resolve } = deferred<IContent>();
     uploadReplacement.mockReturnValueOnce(promise);
     stage(file());
-    save();
+    await act(async () => save());
     expect(uploadReplacement).toHaveBeenCalledOnce();
     showEditor();
     await act(async () => showEditor('second'));
@@ -198,7 +200,7 @@ it('saves a replacement when the pending edit is acknowledged during upload', as
   const { promise, resolve } = deferred<IContent>();
   uploadReplacement.mockReturnValueOnce(promise);
   stage(file('next.pdf'));
-  save();
+  await act(async () => save());
   expect(uploadReplacement).toHaveBeenCalledOnce();
   expect(mockClient.sendMessage).not.toHaveBeenCalled();
 
@@ -237,7 +239,7 @@ it.each([false, true])(
     const { promise, resolve } = deferred<IContent>();
     uploadReplacement.mockReturnValueOnce(promise);
     stage(file());
-    save();
+    await act(async () => save());
     if (detached) showEditor();
     replaceExternally(event, { ...original, body: 'Edited from another device' });
     await act(async () => resolve(replacement));
@@ -254,7 +256,7 @@ it.each(['unmounted', 'redacted', 'undecrypted'])(
     const { promise, resolve } = deferred<IContent>();
     uploadReplacement.mockReturnValueOnce(promise);
     stage(file());
-    save();
+    await act(async () => save());
     if (state === 'unmounted') unmount();
     else if (state === 'redacted') {
       event.makeRedacted(
@@ -280,3 +282,84 @@ it.each(['unmounted', 'redacted', 'undecrypted'])(
       expect(screen.getByRole('alert').textContent).toBe(strings.targetUnavailable);
   }
 );
+
+it('aborts a replacement upload when the client closes with the editor still mounted', async () => {
+  const client = makeMockClient();
+  const { matrixClient, stage, onDone } = await setup({ client, retainRow: retainNoop });
+  const { promise, resolve } = deferred<IContent>();
+  uploadReplacement.mockReturnValueOnce(promise);
+  stage(file());
+  await act(async () => save());
+  expect(uploadReplacement).toHaveBeenCalledOnce();
+  const signal = uploadReplacement.mock.calls[0]?.[3].signal;
+  expect(signal?.aborted).toBe(false);
+
+  closeClient(matrixClient);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolve(replacement));
+
+  expect(screen.getByLabelText(strings.caption)).toBeDefined();
+  expect(client.sendMessage).not.toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+it.each(['replacement', 'caption-only'])(
+  'does not start a %s save on a closed client',
+  async (kind) => {
+    const client = makeMockClient();
+    const { matrixClient, stage, onDone } = await setup({ client, retainRow: retainNoop });
+    if (kind === 'replacement') stage(file());
+    else await typeCaption('New caption');
+    closeClient(matrixClient);
+    await act(async () => save());
+
+    expect(client.getCrypto).not.toHaveBeenCalled();
+    expect(uploadReplacement).not.toHaveBeenCalled();
+    expect(client.sendMessage).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['before upload', 'before send'])(
+  'rejects a newer revision arriving during the crypto check %s',
+  async (phase) => {
+    const { promise, resolve } = deferred<boolean>();
+    const isEncryptionEnabledInRoom = vi.fn().mockResolvedValue(false);
+    if (phase === 'before send') isEncryptionEnabledInRoom.mockResolvedValueOnce(false);
+    isEncryptionEnabledInRoom.mockReturnValueOnce(promise);
+    mockClient.getCrypto.mockReturnValue({ isEncryptionEnabledInRoom });
+    const { stage, event, onDone } = await setup();
+    stage(file());
+    await act(async () => save());
+    expect(uploadReplacement).toHaveBeenCalledTimes(phase === 'before upload' ? 0 : 1);
+
+    replaceExternally(event, { ...original, body: 'Newer caption' });
+    await act(async () => resolve(false));
+
+    expect((await screen.findByRole('alert')).textContent).toBe(strings.targetUnavailable);
+    expect(uploadReplacement).toHaveBeenCalledTimes(phase === 'before upload' ? 0 : 1);
+    expect(mockClient.sendMessage).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+  }
+);
+
+it('does not send when the client closes during the final crypto check', async () => {
+  const client = makeMockClient();
+  const { matrixClient, onDone } = await setup({ client, retainRow: retainNoop });
+  const { promise, resolve } = deferred<boolean>();
+  const isEncryptionEnabledInRoom = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockReturnValueOnce(promise);
+  client.getCrypto.mockReturnValue({ isEncryptionEnabledInRoom });
+  await typeCaption('New caption');
+  await act(async () => save());
+  expect(isEncryptionEnabledInRoom).toHaveBeenCalledTimes(2);
+  expect(client.sendMessage).not.toHaveBeenCalled();
+
+  closeClient(matrixClient);
+  await act(async () => resolve(false));
+
+  expect(client.sendMessage).not.toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+});

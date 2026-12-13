@@ -7,6 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { markClientClosed } from '../../matrix/client/closeClient';
 import { MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
 import { THREAD_FORK_KEY } from '../../matrix/protocol/threadFork';
 import {
@@ -19,6 +20,7 @@ import type { TUploadItem } from '../../matrix/state/upload';
 import {
   MediaEditError,
   applyCaptionToMediaContent,
+  assertMediaEditEncryptionSafe,
   buildCaptionOnlyMediaContent,
   buildMediaEditEnvelope,
   getMediaFilename,
@@ -27,6 +29,7 @@ import {
 import { mediaEditStrings } from './strings';
 
 const mxc = 'mxc://example.org/attachment';
+const roomId = '!room:example.org';
 const media = { msgtype: MsgType.Image as const, body: 'lake.jpg', url: mxc };
 
 it('uses the legacy body as filename, and keeps only safe media and fork fields', () => {
@@ -146,6 +149,32 @@ it('only notifies newly mentioned users and the newly mentioned room on a captio
   expect(envelope['m.mentions']).toEqual({ user_ids: [ben], room: true });
 });
 
+describe('media edit encryption guard', () => {
+  const room = { roomId, hasEncryptionStateEvent: () => false } as Room;
+  const target = new MatrixEvent({ type: EventType.RoomMessage, content: media });
+
+  it.each(['encrypted', 'unavailable', 'unencrypted'])(
+    'checks SDK crypto state when the room state is missing (%s)',
+    async (status) => {
+      const isEncryptionEnabledInRoom = vi.fn();
+      if (status === 'unavailable')
+        isEncryptionEnabledInRoom.mockRejectedValue(new Error('Crypto store unavailable'));
+      else isEncryptionEnabledInRoom.mockResolvedValue(status === 'encrypted');
+      const client = {
+        getCrypto: () => ({ isEncryptionEnabledInRoom }),
+      } as unknown as MatrixClient;
+
+      const result = assertMediaEditEncryptionSafe(client, room, target, target, media);
+      if (status === 'unencrypted') await expect(result).resolves.toBeUndefined();
+      else {
+        await expect(result).rejects.toBeInstanceOf(MediaEditError);
+        await expect(result).rejects.toThrow(mediaEditStrings.encryptionUnavailable);
+      }
+      expect(isEncryptionEnabledInRoom).toHaveBeenCalledExactlyOnceWith(roomId);
+    }
+  );
+});
+
 vi.mock('../../matrix/send/roomInputUploadPreparation', () => ({ createRoomUploadItems: vi.fn() }));
 vi.mock('../../matrix/send/msgContent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../matrix/send/msgContent')>();
@@ -168,9 +197,10 @@ const setupUpload = (encrypted: boolean, type = 'application/pdf') => {
     : undefined;
   const prepared = { file: encrypted ? encryptedFile : file, originalFile: file, encInfo };
   const uploadContent = vi.fn().mockResolvedValue({ content_uri: mxc });
-  const client = { uploadContent } as unknown as MatrixClient;
+  const getCrypto = vi.fn();
+  const client = { getCrypto, uploadContent } as unknown as MatrixClient;
   const hasEncryptionStateEvent = vi.fn(() => encrypted);
-  const room = { hasEncryptionStateEvent } as unknown as Room;
+  const room = { roomId, hasEncryptionStateEvent } as Room;
   vi.mocked(createRoomUploadItems).mockImplementation(async (_files, _room, metadata) => [
     { ...prepared, metadata: metadata?.(file, 0) ?? { markedAsSpoiler: false } },
   ]);
@@ -178,6 +208,8 @@ const setupUpload = (encrypted: boolean, type = 'application/pdf') => {
     file,
     prepared,
     hasEncryptionStateEvent,
+    client,
+    getCrypto,
     uploadContent,
     upload: (signal?: AbortSignal, uploadLimit?: number) =>
       uploadReplacementMedia(client, room, file, { preserveSpoiler: true, signal, uploadLimit }),
@@ -190,6 +222,52 @@ describe('replacement upload', () => {
   it('does not prepare an upload if already aborted', async () => {
     const { upload, uploadContent } = setupUpload(false);
     await expect(upload(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(createRoomUploadItems).not.toHaveBeenCalled();
+    expect(uploadContent).not.toHaveBeenCalled();
+  });
+
+  it.each(['encrypted', 'unavailable'])(
+    'does not prepare or upload plaintext when SDK crypto state is %s',
+    async (status) => {
+      const { getCrypto, upload, uploadContent } = setupUpload(false);
+      const isEncryptionEnabledInRoom = vi.fn();
+      if (status === 'encrypted') isEncryptionEnabledInRoom.mockResolvedValue(true);
+      else isEncryptionEnabledInRoom.mockRejectedValue(new Error('Crypto store unavailable'));
+      getCrypto.mockReturnValue({ isEncryptionEnabledInRoom });
+
+      const result = upload();
+      await expect(result).rejects.toBeInstanceOf(MediaEditError);
+      await expect(result).rejects.toThrow(mediaEditStrings.encryptionUnavailable);
+      expect(isEncryptionEnabledInRoom).toHaveBeenCalledExactlyOnceWith(roomId);
+      expect(createRoomUploadItems).not.toHaveBeenCalled();
+      expect(uploadContent).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not prepare a replacement if room encryption changes during the SDK crypto check', async () => {
+    const { getCrypto, hasEncryptionStateEvent, upload, uploadContent } = setupUpload(false);
+    getCrypto.mockReturnValue({
+      isEncryptionEnabledInRoom: async () => {
+        hasEncryptionStateEvent.mockReturnValue(true);
+        return false;
+      },
+    });
+
+    await expect(upload()).rejects.toThrow(mediaEditStrings.encryptionFailed);
+    expect(createRoomUploadItems).not.toHaveBeenCalled();
+    expect(uploadContent).not.toHaveBeenCalled();
+  });
+
+  it('does not prepare a replacement if the client closes during the SDK crypto check', async () => {
+    const { client, getCrypto, upload, uploadContent } = setupUpload(false);
+    getCrypto.mockReturnValue({
+      isEncryptionEnabledInRoom: async () => {
+        markClientClosed(client);
+        return false;
+      },
+    });
+
+    await expect(upload()).rejects.toMatchObject({ name: 'AbortError' });
     expect(createRoomUploadItems).not.toHaveBeenCalled();
     expect(uploadContent).not.toHaveBeenCalled();
   });

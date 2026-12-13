@@ -10,6 +10,7 @@ import { bytesToSize } from '../../lib/common';
 import { isRecord } from '../../lib/isRecord';
 import { customHtmlEqualsPlainText } from '../../editor/output';
 import { keepThreadForkRef } from '../../event-store/threads/threadFork';
+import { isClientClosed } from '../../matrix/client/closeClient';
 import { uploadContent } from '../../matrix/matrix';
 import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
 import {
@@ -32,11 +33,12 @@ export const getMediaFilename = (content: Record<string, unknown>): string => {
   return typeof body === 'string' && body ? body : mediaEditStrings.defaultFilename;
 };
 
-export const assertMediaEditEncryptionSafe = (
+/** Recheck event evidence after an await, when the latest revision or room state may have changed. */
+export const assertMediaEditEventEncryptionSafe = (
   room: Room,
   mEvent: MatrixEvent,
   revisionEvent: MatrixEvent,
-  content: Record<string, unknown>
+  ...contents: Record<string, unknown>[]
 ): void => {
   if (room.hasEncryptionStateEvent()) return;
   const originalContent: unknown = mEvent.getOriginalContent();
@@ -44,11 +46,43 @@ export const assertMediaEditEncryptionSafe = (
   if (
     mEvent.isEncrypted() ||
     revisionEvent.isEncrypted() ||
-    content.file !== undefined ||
+    contents.some((content) => content.file !== undefined) ||
     (isRecord(originalContent) && originalContent.file !== undefined)
   ) {
     throw new MediaEditError(mediaEditStrings.encryptionUnavailable);
   }
+};
+
+const assertCryptoAllowsPlaintext = async (
+  client: MatrixClient,
+  room: Room,
+  signal?: AbortSignal
+): Promise<void> => {
+  // The SDK can remember encryption even when the current sync snapshot lacks the state event.
+  const crypto = client.getCrypto?.();
+  if (!crypto) return;
+  let cryptoEncrypted: boolean;
+  try {
+    cryptoEncrypted = await crypto.isEncryptionEnabledInRoom(room.roomId);
+  } catch {
+    throw new MediaEditError(mediaEditStrings.encryptionUnavailable);
+  }
+  signal?.throwIfAborted();
+  if (cryptoEncrypted) throw new MediaEditError(mediaEditStrings.encryptionUnavailable);
+};
+
+export const assertMediaEditEncryptionSafe = async (
+  client: MatrixClient,
+  room: Room,
+  mEvent: MatrixEvent,
+  revisionEvent: MatrixEvent,
+  content: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<void> => {
+  signal?.throwIfAborted();
+  if (room.hasEncryptionStateEvent()) return;
+  assertMediaEditEventEncryptionSafe(room, mEvent, revisionEvent, content);
+  await assertCryptoAllowsPlaintext(client, room, signal);
 };
 
 export type MediaCaption = {
@@ -134,7 +168,11 @@ export const uploadReplacementMedia = async (
     uploadLimit,
   }: { preserveSpoiler: boolean; signal?: AbortSignal; uploadLimit?: number }
 ): Promise<IContent> => {
-  signal?.throwIfAborted();
+  const assertUploadActive = () => {
+    signal?.throwIfAborted();
+    if (isClientClosed(client)) throw new DOMException('Client closed', 'AbortError');
+  };
+  assertUploadActive();
   if (
     typeof uploadLimit === 'number' &&
     Number.isFinite(uploadLimit) &&
@@ -144,11 +182,18 @@ export const uploadReplacementMedia = async (
     throw new MediaEditError(mediaEditStrings.fileTooLarge(bytesToSize(uploadLimit)));
   }
   const encrypted = room.hasEncryptionStateEvent();
+  if (!encrypted) {
+    await assertCryptoAllowsPlaintext(client, room, signal);
+    assertUploadActive();
+    if (room.hasEncryptionStateEvent() !== encrypted) {
+      throw new MediaEditError(mediaEditStrings.encryptionFailed);
+    }
+  }
   const isImage = isImageFile(file);
   const [item] = await createRoomUploadItems([file], room, () => ({
     markedAsSpoiler: isImage && preserveSpoiler,
   }));
-  signal?.throwIfAborted();
+  assertUploadActive();
   if (!item || item.prepError) throw new MediaEditError(mediaEditStrings.preparationFailed);
   if (Boolean(item.encInfo) !== encrypted || room.hasEncryptionStateEvent() !== encrypted) {
     throw new MediaEditError(mediaEditStrings.encryptionFailed);
@@ -162,7 +207,7 @@ export const uploadReplacementMedia = async (
       onError: reject,
     }).catch(reject);
   });
-  signal?.throwIfAborted();
+  assertUploadActive();
   if (!isMxc(mxc)) throw new MediaEditError(mediaEditStrings.invalidUpload);
   if (room.hasEncryptionStateEvent() !== encrypted) {
     throw new MediaEditError(mediaEditStrings.encryptionFailed);
@@ -171,6 +216,7 @@ export const uploadReplacementMedia = async (
   const content = isImage
     ? await getImageMsgContent(client, item, mxc)
     : getFileMsgContent(item, mxc);
+  assertUploadActive();
   if (room.hasEncryptionStateEvent() !== encrypted) {
     throw new MediaEditError(mediaEditStrings.encryptionFailed);
   }
