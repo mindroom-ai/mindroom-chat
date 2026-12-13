@@ -1,3 +1,4 @@
+import type { ContextType } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import { ClientConfigProvider, type ClientConfig } from '../../config/useClientC
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import { RenderMessageContent } from './RenderMessageContent';
 import { FileDownloadButton } from './FileHeader';
+import { PasteAttachmentsContext } from '../pasteAttachments';
 
 const mocks = vi.hoisted(() => ({ reportBoundaryError: vi.fn(), chartRenders: vi.fn() }));
 vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
@@ -114,11 +116,13 @@ describe('RenderMessageContent with client plugins', () => {
       original = content,
       groupedAttachment,
       attachmentEdit,
+      pasteContext,
     }: {
       config?: ClientConfig;
       original?: IContent;
       groupedAttachment?: boolean;
       attachmentEdit?: MatrixEvent;
+      pasteContext?: ContextType<typeof PasteAttachmentsContext>;
     } = {}
   ) => {
     const mEvent = new MatrixEvent({
@@ -131,24 +135,26 @@ describe('RenderMessageContent with client plugins', () => {
     });
     const mx = { getUserId: () => VIEWER } as unknown as MatrixClient;
     return (
-      <MatrixClientProvider value={mx}>
-        <ClientConfigProvider value={config}>
-          <RenderMessageContent
-            mEvent={mEvent}
-            displayName="Sender"
-            msgType={String(content.msgtype)}
-            groupedAttachment={groupedAttachment}
-            attachmentEdit={attachmentEdit}
-            mediaAutoLoad={false}
-            eventType="m.room.message"
-            ts={1}
-            getContent={(() => content) as never}
-            urlPreview={false}
-            htmlReactParserOptions={{}}
-            linkifyOpts={{}}
-          />
-        </ClientConfigProvider>
-      </MatrixClientProvider>
+      <PasteAttachmentsContext value={pasteContext}>
+        <MatrixClientProvider value={mx}>
+          <ClientConfigProvider value={config}>
+            <RenderMessageContent
+              mEvent={mEvent}
+              displayName="Sender"
+              msgType={String(content.msgtype)}
+              groupedAttachment={groupedAttachment}
+              attachmentEdit={attachmentEdit}
+              mediaAutoLoad={false}
+              eventType="m.room.message"
+              ts={1}
+              getContent={(() => content) as never}
+              urlPreview={false}
+              htmlReactParserOptions={{}}
+              linkifyOpts={{}}
+            />
+          </ClientConfigProvider>
+        </MatrixClientProvider>
+      </PasteAttachmentsContext>
     );
   };
 
@@ -215,6 +221,38 @@ describe('RenderMessageContent with client plugins', () => {
     const recovered = update(AGENT, { ...media, explode: true }, { groupedAttachment: true });
     expect(recovered.split(`"aria-label":"Copy Link: ${body}"`)).toHaveLength(2);
     expect(recovered.split(`"aria-label":"Download ${body}"`)).toHaveLength(2);
+  });
+
+  it('keeps links to folded pastes when a plugin replaces their caption', () => {
+    const ids = ['111111', '222222', '333333'];
+    const pasteContext = {
+      autoPreview: false,
+      hiddenEventIds: new Set(['$111111', '$222222']),
+      pastes: new Map(ids.map((hex) => {
+        const id = `paste-${hex}`;
+        const event = new MatrixEvent({
+          room_id: '!room:example.org',
+          event_id: `$${hex}`,
+          type: 'm.room.message',
+          sender: AGENT,
+          content: { msgtype: 'm.file' },
+        });
+        return [id, { event, attachment: {
+          id, fileName: `mindroom-${id}.txt`, mxcUri: `mxc://example.org/${id}`, mimeType: 'text/plain',
+        } }];
+      })),
+    };
+    const shown = render(AGENT, text({ 'com.example.greeting': 'Different caption' }), { pasteContext });
+    expect(shown).toContain('plugin:Different caption');
+    expect(shown.split('"aria-label":"Copy Link: mindroom-paste-111111.txt"')).toHaveLength(2);
+    expect(shown.split('"aria-label":"Copy Link: mindroom-paste-222222.txt"')).toHaveLength(2);
+    expect(shown).not.toContain('mindroom-paste-333333.txt');
+
+    // If the plugin throws, core alone renders the caption and can show its own inline previews.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const recovered = update(AGENT, text({ explode: true }), { pasteContext });
+    expect(recovered).toContain('Fallback body');
+    expect(recovered).not.toContain('Copy Link: mindroom-paste-');
   });
 
   it('uses the shown attachment revision for grouped plugin downloads', () => {
