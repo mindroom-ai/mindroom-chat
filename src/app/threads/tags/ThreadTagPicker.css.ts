@@ -1,4 +1,5 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
+import { toRem } from 'folds';
 import { globalTouchTarget, touchTarget } from '../../ui/styles/touchTarget';
 
 // The thread banner's tag controls are small: to a finger each is 44 px tall and 44 px wide, but
@@ -26,6 +27,9 @@ export const AddTag = style([
 export const Popover = style({
   selectors: { '&&': { inlineSize: 'min(16rem, calc(100vi - 2rem))' } },
 });
+export const SearchField = style({ selectors: { '&&&': { padding: 0 } } });
+globalStyle(`${SearchField} > input`, { paddingInline: toRem(10) });
+
 globalTouchTarget('[data-thread-context-banner] .thread-tag-pill-remove', '22px');
 globalTouchTarget(
   '[data-thread-context-banner] .thread-tag-pill:has(+ button) .thread-tag-pill-remove',

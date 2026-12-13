@@ -305,17 +305,17 @@ export const SummaryTextChanged = style({
 export const TitleEditor = style({ flex: '1 1 0px', minInlineSize: 'min(8rem, 100%)' });
 export const TitleInput = style({
   selectors: {
-    '&&': {
+    '&&&': {
       fontSize: config.fontSize.T300,
       lineHeight: config.lineHeight.T300,
       fontWeight: config.fontWeight.W500,
+      padding: 0,
     },
-    '&&&': { padding: 0 },
   },
   // Keep the sticky banner at its resting height while the title is being edited.
   '@media': {
     'not all and (pointer: coarse)': {
-      selectors: { '&&': { minBlockSize: config.lineHeight.T300 } },
+      selectors: { '&&&': { minBlockSize: config.lineHeight.T300 } },
     },
   },
 });

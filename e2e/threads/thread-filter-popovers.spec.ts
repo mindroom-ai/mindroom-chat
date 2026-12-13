@@ -132,12 +132,12 @@ const check = async (browser: Browser, engine: string, phone: boolean, baseURL?:
     username: world.reader.username,
     password: PASSWORD,
   });
+  const bar = page.getByRole('toolbar').filter({ has: page.locator('[data-thread-count]') });
   for (const language of ['en', 'ar']) {
     // eslint-disable-next-line no-await-in-loop
     await page.evaluate((code) => localStorage.setItem('i18nextLng', code), language);
     // eslint-disable-next-line no-await-in-loop
     await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
-    const bar = page.getByRole('toolbar').filter({ has: page.locator('[data-thread-count]') });
     // eslint-disable-next-line no-await-in-loop
     await expect(bar).toBeVisible({ timeout: 30_000 });
     for (const [trigger, panel] of toolbarPopovers) {
@@ -156,6 +156,18 @@ const check = async (browser: Browser, engine: string, phone: boolean, baseURL?:
     // eslint-disable-next-line no-await-in-loop
     if (language === 'en') await checkFieldInsets(page, bar, phone);
   }
+
+  // Do the search last; it changes room filter state used by the layout checks above.
+  await bar.locator('[data-search-toggle]').click();
+  const threadSearch = bar.locator('[data-search-input]');
+  await threadSearch.fill('Login');
+  await pressFieldEdge(page, threadSearch, phone, true, true);
+  await expect(threadSearch).toBeFocused();
+  await pressFieldEdge(page, threadSearch, phone, false, true);
+  await expect(threadSearch).toBeFocused();
+  await expect(threadSearch).toHaveValue('Login');
+  await page.keyboard.insertText('!');
+  await expect(threadSearch).toHaveValue(/!/);
   await context.close();
 };
 

@@ -76,6 +76,7 @@ export function ThreadTagPicker({ availableTags, onAddTag, disabled }: ThreadTag
     >
       <div className={pickerCss.Search}>
         <TextField
+          className={css.SearchField}
           ref={inputRef}
           ariaLabel={t('mindroomUi.threads.threadTagPicker.filterOrCreateTag')}
           placeholder={t('mindroomUi.threads.threadTagPicker.filterNew')}

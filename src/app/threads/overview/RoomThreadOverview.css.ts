@@ -456,12 +456,14 @@ export const SearchContainer = style({
   maxInlineSize: '100%',
 });
 export const SearchInput = style({
+  selectors: { '&&&': { padding: 0 } },
   '@media': {
     'not all and (pointer: coarse)': {
       selectors: { '&&': { minBlockSize: TOOLBAR_CONTROL_SIZE } },
     },
   },
 });
+globalStyle(`${SearchInput} > input`, { paddingInline: toRem(10) });
 // Size the FieldChrome wrapper, not the input inside it.
 globalStyle(`${SearchContainer} > :has(> ${SearchInput})`, {
   flex: `1 1 ${toRem(140)}`,
