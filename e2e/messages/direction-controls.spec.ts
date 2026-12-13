@@ -103,6 +103,7 @@ const seed = async (engine: string): Promise<World> => {
   const plainId = await sendRoomMessage(HOMESERVER, member.accessToken, roomId, {
     msgtype: 'm.text',
     body: PLAIN,
+    'org.example.detail': Array.from({ length: 60 }, (_, index) => `Detail ${index + 1}`),
   });
   const formattedId = await sendRoomMessage(HOMESERVER, member.accessToken, roomId, {
     msgtype: 'm.text',
@@ -180,8 +181,10 @@ const check = async (page: Page, world: World, label: string, canRead: boolean) 
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
 
-  // View Source of the plain message.
-  await openMessageMenu(page, row(page, world.plainId), 'Rename', label.endsWith('phone'));
+  // View Source of the plain message also fits and scrolls on a short phone viewport.
+  const phone = label.endsWith('phone');
+  if (phone) await page.setViewportSize({ width: 390, height: 600 });
+  await openMessageMenu(page, row(page, world.plainId), 'Rename', phone);
   await page.getByRole('menuitem', { name: 'View Source' }).click({ timeout: 30_000 });
   const sourceDialog = page.getByRole('dialog', { name: 'Source Code' });
   await expect(sourceDialog).toBeVisible({ timeout: 30_000 });
@@ -192,6 +195,16 @@ const check = async (page: Page, world: World, label: string, canRead: boolean) 
   const rawPre = sourceDialog.locator('pre.language-json');
   await expect(rawPre).toBeVisible({ timeout: 30_000 });
   await expectShown(rawPre, `"body": "${PLAIN_SHOWN}"`);
+  if (phone) {
+    await expect(sourceDialog).toBeInViewport({ ratio: 0.99 });
+    const scroll = sourceDialog.locator('[data-y-scrollbar-width]');
+    await expect(scroll).toBeInViewport({ ratio: 0.99 });
+    const scrolledTo = await scroll.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    expect(scrolledTo).toBeGreaterThan(0);
+  }
   await page.keyboard.press('Escape');
   await expect(sourceDialog).toBeHidden();
 };

@@ -48,6 +48,11 @@ function MenuDialogItem({
           role="dialog"
           aria-modal="true"
           aria-label={dialogLabel}
+          style={{
+            // Keep the Folds size caps, but size against the viewport, not the focus wrapper.
+            inlineSize: '100dvi',
+            blockSize: '100dvb',
+          }}
         >
           {open && renderDialog(close)}
         </Modal>

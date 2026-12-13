@@ -250,7 +250,7 @@ export function ReactionsDialog({ open, onDismiss, initialKey, ...props }: React
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        style={{ maxHeight: 'min(75vh, 32rem)' }}
+        style={{ inlineSize: '100dvi', maxBlockSize: 'min(75vh, 32rem)' }}
       >
         <Header
           size="500"
