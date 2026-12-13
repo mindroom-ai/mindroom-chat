@@ -32,6 +32,7 @@ export const showThreadLoadOlderMessages = (o: {
   token: string | null;
   history: ThreadSessionSnapshot['history'];
   thread: Thread | null;
+  confirmedSdkReplyCount?: number;
   liveRoot?: MatrixEvent;
   cachedRoot?: MatrixEvent;
   loadedReplyCount: number;
@@ -49,7 +50,9 @@ export const showThreadLoadOlderMessages = (o: {
   });
   const expectedReplyCount = resolveExpectedThreadReplyCount(
     knownReplyCount,
-    confirmedSdkThreadReplyCount(o.thread)
+    o.confirmedSdkReplyCount ??
+      o.history.confirmedSdkReplyCount ??
+      confirmedSdkThreadReplyCount(o.thread)
   );
   if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
   return (

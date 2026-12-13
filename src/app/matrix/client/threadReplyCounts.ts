@@ -47,29 +47,41 @@ const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): 
 export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
   (thread as unknown as ThreadReplyCounter | undefined | null)?.pendingReplyCount ?? 0;
 
+export type ConfirmedSdkThreadReplyCountSnapshot = {
+  count: number;
+  pendingEvents: MatrixEvent[];
+};
+
 /**
  * Confirmed server reply count reported by an SDK Thread, excluding pending/unsent/failed
  * local echoes from both `pendingReplyCount` (Detached / SDK counter) and `thread.events`
  * (Chronological timelines and test mocks that place `status != null` echoes in `thread.events`).
  */
-export const confirmedSdkThreadReplyCount = (
+export const readConfirmedSdkThreadReplyCount = (
   thread: Thread | null | undefined
-): number | undefined => {
+): ConfirmedSdkThreadReplyCountSnapshot | undefined => {
   if (!thread || typeof thread.length !== 'number') return undefined;
   const pendingCounter = pendingThreadReplyCount(thread);
   const events = Array.isArray(thread.events) ? thread.events : [];
   let confirmedInEvents = 0;
-  let pendingInEvents = 0;
+  const pendingEvents: MatrixEvent[] = [];
   for (const event of events) {
     if (!isReplyOf(thread, event) || event.isRedacted()) continue;
     if (event.status != null) {
-      pendingInEvents += 1;
+      pendingEvents.push(event);
     } else {
       confirmedInEvents += 1;
     }
   }
-  return Math.max(confirmedInEvents, thread.length - pendingCounter - pendingInEvents);
+  return {
+    count: Math.max(confirmedInEvents, thread.length - pendingCounter - pendingEvents.length),
+    pendingEvents,
+  };
 };
+
+export const confirmedSdkThreadReplyCount = (
+  thread: Thread | null | undefined
+): number | undefined => readConfirmedSdkThreadReplyCount(thread)?.count;
 
 /** A confirmed count covers this time even when its last reply was removed. */
 export type ThreadReplyBoundary = { ts: number; eventId?: string };

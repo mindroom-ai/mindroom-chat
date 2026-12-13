@@ -1,6 +1,15 @@
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
-import { startTransition, useLayoutEffect, useRef, useState } from 'react';
-import { Direction, type EventTimeline, type Thread } from 'matrix-js-sdk';
+import { startTransition, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import {
+  Direction,
+  type EventTimeline,
+  type IRoomTimelineData,
+  type MatrixEvent,
+  MatrixEventEvent,
+  type Room,
+  RoomEvent,
+  type Thread,
+} from 'matrix-js-sdk';
 import { ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
@@ -18,7 +27,10 @@ import {
   isCompleteThreadCacheCoverage,
 } from '../../event-store/cache/threadCacheCoverage';
 import { buildThreadReplyCountMap } from '../../event-store/threads/threadUtils';
-import { confirmedSdkThreadReplyCount } from '../../matrix/client/threadReplyCounts';
+import {
+  pendingThreadReplyCount,
+  readConfirmedSdkThreadReplyCount,
+} from '../../matrix/client/threadReplyCounts';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
 import {
@@ -109,6 +121,176 @@ const resolveConfirmedBackwardStart = (
 ) => (reported === currentStart ? currentStart : previous);
 
 /** State initializes before indexes and viewport consumers; opening installs separately. */
+type EventEmitterLike = {
+  on?: (...args: never[]) => unknown;
+  removeListener?: (...args: never[]) => unknown;
+};
+
+const isEmitter = (target: EventEmitterLike | null | undefined): boolean =>
+  typeof target?.on === 'function' && typeof target.removeListener === 'function';
+
+type ConfirmedSdkReplyCountCache = {
+  thread: Thread;
+  timelineRevision: number;
+  sdkVersion: number;
+  eventsRef: readonly MatrixEvent[] | undefined;
+  eventsLength: number;
+  rawLength: number;
+  pendingCounter: number;
+  pendingEvents: MatrixEvent[];
+  count: number;
+};
+
+/**
+ * Memoizes the confirmed SDK reply count across scroll-only re-renders while invalidating
+ * on thread/room SDK mutations and pending-to-confirmed local echo status changes.
+ */
+const useConfirmedSdkThreadReplyCount = ({
+  room,
+  thread,
+  threadId,
+  timelineRevision,
+  enabled,
+}: {
+  room: Room | undefined;
+  thread: Thread | null | undefined;
+  threadId: string | undefined;
+  timelineRevision: number;
+  enabled: boolean;
+}): number | undefined => {
+  const sdkVersionRef = useRef(0);
+  const cacheRef = useRef<ConfirmedSdkReplyCountCache | undefined>(undefined);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const timelineRevisionRef = useRef(timelineRevision);
+  timelineRevisionRef.current = timelineRevision;
+  const [, bumpRevision] = useReducer((revision: number) => revision + 1, 0);
+
+  const read = (target: Thread | null | undefined): number | undefined => {
+    if (!target || typeof target.length !== 'number') return undefined;
+    const events = Array.isArray(target.events) ? target.events : undefined;
+    const eventsLength = events?.length ?? 0;
+    const rawLength = target.length;
+    const pendingCounter = pendingThreadReplyCount(target);
+    const currentTimelineRevision = timelineRevisionRef.current;
+    const cached = cacheRef.current;
+    if (
+      cached &&
+      cached.thread === target &&
+      cached.timelineRevision === currentTimelineRevision &&
+      cached.sdkVersion === sdkVersionRef.current &&
+      cached.eventsRef === events &&
+      cached.eventsLength === eventsLength &&
+      cached.rawLength === rawLength &&
+      cached.pendingCounter === pendingCounter &&
+      cached.pendingEvents.every((event) => event.status != null)
+    ) {
+      return cached.count;
+    }
+    const snapshot = readConfirmedSdkThreadReplyCount(target);
+    if (!snapshot) return undefined;
+    cacheRef.current = {
+      thread: target,
+      timelineRevision: currentTimelineRevision,
+      sdkVersion: sdkVersionRef.current,
+      eventsRef: events,
+      eventsLength,
+      rawLength,
+      pendingCounter,
+      pendingEvents: snapshot.pendingEvents,
+      count: snapshot.count,
+    };
+    return snapshot.count;
+  };
+
+  const count = enabled ? read(thread) : undefined;
+  const pendingEvents =
+    enabled && thread && cacheRef.current?.thread === thread ? cacheRef.current.pendingEvents : [];
+  const pendingEventsKey =
+    pendingEvents.length === 0
+      ? ''
+      : pendingEvents.map((event, index) => event.getId() ?? `pending:${index}`).join('|');
+
+  useLayoutEffect(() => {
+    if (!threadId) return undefined;
+    const invalidate = () => {
+      sdkVersionRef.current += 1;
+      cacheRef.current = undefined;
+      if (enabledRef.current) bumpRevision();
+    };
+    const onLocalEchoUpdated = (event?: MatrixEvent) => {
+      if (!event || event.threadRootId === threadId) invalidate();
+    };
+    const onRedaction = (_event?: MatrixEvent, _room?: Room, redactionThreadId?: string) => {
+      if (!redactionThreadId || redactionThreadId === threadId) invalidate();
+    };
+    const onTimeline = (
+      event?: MatrixEvent,
+      _room?: Room,
+      _toStart?: boolean,
+      _removed?: boolean,
+      data?: IRoomTimelineData
+    ) => {
+      if (
+        !event ||
+        event.threadRootId === threadId ||
+        data?.timeline?.getTimelineSet().thread?.id === threadId
+      ) {
+        invalidate();
+      }
+    };
+    const hasThreadEmitter = isEmitter(thread);
+    const hasRoomEmitter = isEmitter(room);
+    if (hasThreadEmitter && thread) {
+      thread.on(ThreadEvent.Update, invalidate);
+      thread.on(ThreadEvent.NewReply, invalidate);
+    }
+    if (hasRoomEmitter && room) {
+      room.on(RoomEvent.LocalEchoUpdated, onLocalEchoUpdated);
+      room.on(RoomEvent.Redaction, onRedaction);
+      room.on(RoomEvent.RedactionCancelled, invalidate);
+      room.on(RoomEvent.TimelineReset, invalidate);
+      room.on(RoomEvent.Timeline, onTimeline);
+    }
+    return () => {
+      if (hasThreadEmitter && thread) {
+        thread.removeListener(ThreadEvent.Update, invalidate);
+        thread.removeListener(ThreadEvent.NewReply, invalidate);
+      }
+      if (hasRoomEmitter && room) {
+        room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEchoUpdated);
+        room.removeListener(RoomEvent.Redaction, onRedaction);
+        room.removeListener(RoomEvent.RedactionCancelled, invalidate);
+        room.removeListener(RoomEvent.TimelineReset, invalidate);
+        room.removeListener(RoomEvent.Timeline, onTimeline);
+      }
+    };
+  }, [room, thread, threadId]);
+
+  useLayoutEffect(() => {
+    if (!pendingEventsKey) return undefined;
+    const subscribed = (cacheRef.current?.pendingEvents ?? []).filter((event) =>
+      isEmitter(event as unknown as EventEmitterLike)
+    );
+    if (subscribed.length === 0) return undefined;
+    const onStatus = () => {
+      sdkVersionRef.current += 1;
+      cacheRef.current = undefined;
+      if (enabledRef.current) bumpRevision();
+    };
+    for (const event of subscribed) {
+      event.on(MatrixEventEvent.Status, onStatus);
+    }
+    return () => {
+      for (const event of subscribed) {
+        event.removeListener(MatrixEventEvent.Status, onStatus);
+      }
+    };
+  }, [pendingEventsKey, thread]);
+
+  return count;
+};
+
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const [state, publish] = useState<ThreadSessionState>(initialState);
   const routeRef = useRef(route);
@@ -406,7 +588,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         let cacheComplete = false;
         let cacheReplyCount = 0;
         const cacheCoversThreadLength = () => {
-          const confirmedReplyCount = confirmedSdkThreadReplyCount(room.getThread(threadId));
+          const confirmedReplyCount = readConfirmedSdkThreadReplyCount(
+            room.getThread(threadId)
+          )?.count;
           return confirmedReplyCount === undefined || cacheReplyCount >= confirmedReplyCount;
         };
         const cacheCompleteForWindow = () =>
@@ -760,17 +944,27 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     !!failedBackward?.retryableCursor &&
     failedBackward.start === backwardStart &&
     hasSdkBackwardCursor;
-  const confirmedSdkReplyCount = confirmedSdkThreadReplyCount(thread);
+  const room = runtimeRef.current?.room;
+  const hasMatchingCompleteCache =
+    !!completeCacheProof && completeCacheProof.roomWindow === room?.getLiveTimeline();
+  const confirmedByBoundary =
+    !hasSdkBackwardCursor &&
+    (confirmedBackwardStart === null || confirmedBackwardStart === backwardStart);
+  const needsConfirmedSdkReplyCount =
+    !hasSdkBackwardCursor && !confirmedByBoundary && (hasMatchingCompleteCache || !loadError);
+  const confirmedSdkReplyCount = useConfirmedSdkThreadReplyCount({
+    room,
+    thread,
+    threadId: route.threadId,
+    timelineRevision: rest.timelineRevision,
+    enabled: needsConfirmedSdkReplyCount,
+  });
   const completeCacheValid =
-    !!completeCacheProof &&
-    completeCacheProof.roomWindow === runtimeRef.current?.room.getLiveTimeline() &&
+    !hasSdkBackwardCursor &&
+    hasMatchingCompleteCache &&
     (confirmedSdkReplyCount === undefined ||
       completeCacheProof.replyCount >= confirmedSdkReplyCount);
-  const backwardBoundaryConfirmed =
-    !hasSdkBackwardCursor &&
-    (confirmedBackwardStart === null ||
-      confirmedBackwardStart === backwardStart ||
-      completeCacheValid);
+  const backwardBoundaryConfirmed = confirmedByBoundary || completeCacheValid;
   return {
     snapshot: {
       ...rest,
@@ -781,6 +975,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         backwardBoundaryConfirmed,
         loadError,
         retryableLoadError,
+        ...(confirmedSdkReplyCount !== undefined ? { confirmedSdkReplyCount } : {}),
         initialBackwardLoading:
           openInFlight &&
           !backwardBoundaryConfirmed &&

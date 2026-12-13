@@ -1,13 +1,17 @@
+import { EventEmitter } from 'events';
 import { useLayoutEffect } from 'react';
 import {
   createClient,
   Direction,
+  EventTimeline,
   EventTimelineSet,
   EventStatus,
   type IEvent,
   MatrixEvent,
   Room,
+  RoomEvent,
 } from 'matrix-js-sdk';
+import { ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useThreadSession } from './useThreadSession';
@@ -1296,6 +1300,192 @@ describe('thread session first paint', () => {
     } finally {
       view.unmount();
       vi.useRealTimers();
+    }
+  });
+
+  it('avoids scanning thread.events on unchanged scroll re-renders while recomputing on SDK mutations', async () => {
+    const makeReply = (id: string, ts: number) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: '!room:example.org',
+        sender: '@user:example.org',
+        origin_server_ts: ts,
+        type: 'm.room.message',
+        content: {
+          body: id,
+          msgtype: 'm.text',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$a' },
+        },
+      });
+
+    // 1. Live backward cursor: scroll-only re-renders must perform 0 scans.
+    const cursorFixture = openFixture();
+    const cursorReplies = Array.from({ length: 50 }, (_, i) => makeReply(`$cr-${i}`, 10 + i));
+    Object.assign(cursorFixture.thread, { id: '$a', length: 50, events: cursorReplies });
+    cursorFixture.timeline.setPaginationToken('server-older', Direction.Backward);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
+    const cursorView = renderOpen(cursorFixture.runtime);
+    try {
+      await act(async () => undefined);
+      const relationSpies = cursorReplies.map((event) => vi.spyOn(event, 'isRelation'));
+      const redactedSpies = cursorReplies.map((event) => vi.spyOn(event, 'isRedacted'));
+      for (let i = 0; i < 20; i += 1) {
+        cursorView.rerender({ roomId: cursorFixture.runtime.room.roomId, threadId: '$a' });
+        expect(
+          showThreadLoadOlderMessages({
+            token: 'server-older',
+            history: cursorView.session.snapshot.history,
+            thread: cursorFixture.runtime.room.getThread('$a'),
+            liveRoot: cursorFixture.root,
+            loadedReplyCount: 50,
+            targetedOpen: false,
+          })
+        ).toBe(true);
+      }
+      expect(relationSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0);
+      expect(redactedSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0);
+    } finally {
+      cursorView.unmount();
+    }
+
+    // 2. Active completeCacheProof + no backward cursor (and direct showThreadLoadOlderMessages):
+    // 20 unchanged scroll re-renders must perform 0 additional thread.events scans, while
+    // pending->confirmed transitions, redactions, ThreadEvent.Update, and TimelineReset recompute.
+    const cacheFixture = openFixture();
+    const emitter = new EventEmitter();
+    const r1 = makeReply('$r1', 10);
+    const r2 = makeReply('$r2', 11);
+    const pendingEcho = makeReply('~pending', 12);
+    pendingEcho.setStatus(EventStatus.NOT_SENT);
+    const threadEvents = [r1, r2, pendingEcho];
+    // Replace segment so confirmedBackwardStart !== backwardStart and completeCacheProof is consulted.
+    const secondSegment = new EventTimeline(cacheFixture.runtime.room.getUnfilteredTimelineSet());
+    secondSegment.setPaginationToken(null, Direction.Backward);
+    let currentTimeline = cacheFixture.timeline;
+    Object.assign(cacheFixture.thread, {
+      id: '$a',
+      length: 3,
+      events: threadEvents,
+      on: emitter.on.bind(emitter),
+      removeListener: emitter.removeListener.bind(emitter),
+      getUnfilteredTimelineSet: () => ({
+        ...cacheFixture.runtime.room.getUnfilteredTimelineSet(),
+        getLiveTimeline: () => currentTimeline,
+      }),
+    });
+    cacheFixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce({
+      events: [cacheFixture.root, r1, r2],
+      cachedPage: {
+        events: [r1.event, r2.event],
+        rootEvent: cacheFixture.root.event,
+        hasMoreBefore: false,
+        beforeToken: null,
+        tailLoaded: true,
+        snapshotComplete: true,
+        relationSnapshotComplete: true,
+        expectedReplyCount: 2,
+      },
+    } as unknown as ThreadCachedSnapshot);
+    const cacheView = renderOpen(cacheFixture.runtime);
+    try {
+      await act(async () => undefined);
+      // Move to a fresh segment without backward cursor so completeCacheProof drives confirmation.
+      currentTimeline = secondSegment;
+      cacheView.rerender({ roomId: cacheFixture.runtime.room.roomId, threadId: '$a' });
+      expect(cacheView.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+
+      const relationSpies = threadEvents.map((event) => vi.spyOn(event, 'isRelation'));
+      const redactedSpies = threadEvents.map((event) => vi.spyOn(event, 'isRedacted'));
+      for (let i = 0; i < 20; i += 1) {
+        cacheView.rerender({ roomId: cacheFixture.runtime.room.roomId, threadId: '$a' });
+        expect(
+          showThreadLoadOlderMessages({
+            token: null,
+            history: cacheView.session.snapshot.history,
+            thread: cacheFixture.runtime.room.getThread('$a'),
+            liveRoot: cacheFixture.root,
+            loadedReplyCount: 2,
+            targetedOpen: false,
+          })
+        ).toBe(false);
+      }
+      expect(relationSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0);
+      expect(redactedSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0);
+
+      // Pending -> confirmed transition recomputes confirmed count from 2 to 3 (> cached 2).
+      act(() => {
+        pendingEcho.setStatus(null);
+      });
+      expect(cacheView.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+
+      // Redaction via RoomEvent.Redaction recomputes confirmed count back to 2 (<= cached 2).
+      act(() => {
+        pendingEcho.makeRedacted(
+          new MatrixEvent({
+            event_id: '$redaction',
+            room_id: cacheFixture.runtime.room.roomId,
+            sender: '@user:example.org',
+            origin_server_ts: 20,
+            type: 'm.room.redaction',
+            redacts: pendingEcho.getId(),
+            content: {},
+          }),
+          cacheFixture.runtime.room
+        );
+        Object.assign(cacheFixture.thread, { length: 2 });
+        cacheFixture.runtime.room.emit(
+          RoomEvent.Redaction,
+          new MatrixEvent({ event_id: '$redaction', type: 'm.room.redaction', content: {} }),
+          cacheFixture.runtime.room,
+          '$a'
+        );
+      });
+      expect(cacheView.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+
+      // ThreadEvent.Update with a new confirmed reply recomputes to 3 -> unconfirmed, and
+      // subsequent scroll-only showThreadLoadOlderMessages reuses cached confirmedSdkReplyCount.
+      const r3 = makeReply('$r3', 30);
+      act(() => {
+        threadEvents.push(r3);
+        Object.assign(cacheFixture.thread, { length: 3 });
+        emitter.emit(ThreadEvent.Update);
+      });
+      expect(cacheView.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+
+      const postRelationSpies = threadEvents.map((event) => vi.spyOn(event, 'isRelation'));
+      const postRedactedSpies = threadEvents.map((event) => vi.spyOn(event, 'isRedacted'));
+      expect(relationSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBeGreaterThan(0);
+      for (const spy of [...postRelationSpies, ...postRedactedSpies]) spy.mockClear();
+      for (let i = 0; i < 20; i += 1) {
+        cacheView.rerender({ roomId: cacheFixture.runtime.room.roomId, threadId: '$a' });
+        expect(
+          showThreadLoadOlderMessages({
+            token: null,
+            history: cacheView.session.snapshot.history,
+            thread: cacheFixture.runtime.room.getThread('$a'),
+            liveRoot: cacheFixture.root,
+            loadedReplyCount: 2,
+            targetedOpen: false,
+          })
+        ).toBe(true);
+      }
+      expect(postRelationSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0);
+      expect(postRedactedSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(0);
+
+      // TimelineReset invalidates and recomputes against the reset thread slice.
+      act(() => {
+        Object.assign(cacheFixture.thread, { length: 2, events: [r1, r2] });
+        cacheFixture.runtime.room.emit(
+          RoomEvent.TimelineReset,
+          cacheFixture.runtime.room,
+          cacheFixture.runtime.room.getUnfilteredTimelineSet(),
+          false
+        );
+      });
+      expect(cacheView.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+    } finally {
+      cacheView.unmount();
     }
   });
 });

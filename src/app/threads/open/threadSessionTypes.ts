@@ -33,6 +33,7 @@ export type ThreadSessionSnapshot = Readonly<{
     retryableLoadError?: boolean;
     initialBackwardLoading: boolean;
     cacheCoverage?: ThreadCacheCoverage;
+    confirmedSdkReplyCount?: number;
   }>;
   timelineRevision: number;
   targetRevision: number;
