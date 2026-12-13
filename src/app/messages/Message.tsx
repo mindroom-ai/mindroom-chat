@@ -1221,7 +1221,6 @@ export function Message({
         return;
       setPointerInside(false);
       if (!phoneTap) {
-        row.focus({ preventScroll: true });
         setFocusInside(false);
         setPhoneTap(pointRect(evt.clientX, evt.clientY));
         return;
@@ -1764,15 +1763,6 @@ export function Message({
         onPointerCancelCapture={() => {
           tapIntent.current = undefined;
           clearRowPress();
-        }}
-        onMouseDownCapture={(evt) => {
-          // Suppress the compatibility mouse event's focusing, not the touch or selection gesture.
-          if (
-            typeof tapIntent.current === 'object' &&
-            pressedPointer.current?.pointerType === 'touch'
-          ) {
-            evt.preventDefault();
-          }
         }}
         onFocusCapture={noteRowFocus}
         onClickCapture={clearRowPress}

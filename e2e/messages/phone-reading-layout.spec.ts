@@ -379,6 +379,7 @@ test('timed replies keep their details and require a new tap after scrolling out
   const toolbar = reply.locator('[data-message-toolbar]');
   await expect(toolbar).toBeVisible();
   await expect(time).toBeHidden();
+  await expect(reply).toHaveCSS('box-shadow', 'none');
   expect(await stableGeometry(reply)).toEqual(before);
 
   const details = page.getByRole('dialog', { name: 'Reply details' });
@@ -399,6 +400,7 @@ test('timed replies keep their details and require a new tap after scrolling out
   await expect.poll(() => shiftHeader(reply, -25)).toBe(-25);
   await expect(toolbar).toHaveCount(0);
   await expect(time).toBeVisible();
+  await expect(reply).toHaveCSS('box-shadow', 'none');
   const menu = page.getByRole('menu');
   await expect(menu).toHaveCount(0);
   const partial = await stableGeometry(reply);
@@ -406,9 +408,11 @@ test('timed replies keep their details and require a new tap after scrolling out
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await expect(menu).toBeVisible();
   await expect(toolbar).toHaveCount(0);
+  await expect(reply).toHaveCSS('box-shadow', 'none');
   expect(await stableGeometry(reply)).toEqual(partial);
   await menu.getByRole('menuitem', { name: 'Reply details' }).tap();
   await closeDetails(() => page.keyboard.press('Escape'));
+  await expect(reply).not.toHaveCSS('box-shadow', 'none');
 });
 
 test('a headerless follow-up opens the full message menu at phone zoom', async ({ page }) => {
