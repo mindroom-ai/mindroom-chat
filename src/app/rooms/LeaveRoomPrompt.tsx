@@ -132,10 +132,7 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
               <ErrorDetail error={leaveState.reason} />
             </Text>
           )}
-          <SheetActions>
-            <KitButton tone="neutral" disabled={leaving} onClick={requestClose}>
-              {t('sharedUi.roomCard.cancel')}
-            </KitButton>
+          <SheetActions layout="stacked">
             <KitButton
               tone="critical"
               fill="Solid"
@@ -144,6 +141,9 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
               before={leaving ? <Spinner variant="Critical" fill="Solid" size="200" /> : undefined}
             >
               {t(leaving ? `${strings}.leaving` : `${strings}.leave`)}
+            </KitButton>
+            <KitButton tone="neutral" disabled={leaving} onClick={requestClose}>
+              {t('sharedUi.roomCard.cancel')}
             </KitButton>
           </SheetActions>
         </Box>

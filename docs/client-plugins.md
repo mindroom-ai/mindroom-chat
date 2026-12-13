@@ -242,7 +242,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 84), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 85), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -330,6 +330,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 82 `callTranscriptActions`, `CallTranscriptActionProps` and `CallTranscript` in `core`, `saveFile` in `ui`, and `useMindroomDeploymentServer()` in `server`
 - version 83 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
 - version 84 `ClientPlugin.relatedAttachmentKeys`
+- version 85 `ui`'s `SheetActions` adds `layout="stacked"` for full-width confirmation buttons
 
 ## Page zoom
 

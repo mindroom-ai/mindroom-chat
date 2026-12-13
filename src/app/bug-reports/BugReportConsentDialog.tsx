@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Checkbox, Text, color } from 'folds';
+import { Box, Checkbox, Text, color } from 'folds';
 import { ActionDialog } from '../ui/ActionDialog';
+import { KitButton } from '../ui/kit/Button';
+import { SheetActions } from '../ui/kit/PropertyList';
 
 const CONTENTS = [
   'mindroomUi.messages.bugReport.contentsMessages',
@@ -26,11 +28,13 @@ export function BugReportConsentDialog({
 }) {
   const { t } = useTranslation();
   const [includeText, setIncludeText] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   return (
     <ActionDialog
       label={t('mindroomUi.messages.bugReport.consentTitle')}
       onClose={onClose}
       busy={false}
+      initialFocus={() => cancelRef.current ?? false}
     >
       <Text size="T300">{t('mindroomUi.messages.bugReport.consentIntro')}</Text>
       <Box
@@ -66,14 +70,14 @@ export function BugReportConsentDialog({
           )}
         </>
       )}
-      <Box justifyContent="End" gap="200">
-        <Button type="button" size="300" variant="Secondary" fill="Soft" onClick={onClose}>
-          <Text size="B300">{t('threadActions.cancel')}</Text>
-        </Button>
-        <Button type="button" size="300" variant="Primary" onClick={() => onSend(includeText)}>
-          <Text size="B300">{t('mindroomUi.messages.bugReport.send')}</Text>
-        </Button>
-      </Box>
+      <SheetActions layout="stacked">
+        <KitButton tone="primary" onClick={() => onSend(includeText)}>
+          {t('mindroomUi.messages.bugReport.send')}
+        </KitButton>
+        <KitButton ref={cancelRef} tone="neutral" onClick={onClose}>
+          {t('threadActions.cancel')}
+        </KitButton>
+      </SheetActions>
     </ActionDialog>
   );
 }

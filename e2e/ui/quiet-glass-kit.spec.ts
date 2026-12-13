@@ -407,6 +407,52 @@ const bounds = (target: Locator) =>
     return { top, bottom, left, right, height };
   });
 
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone confirmation' : 'desktop confirmation', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+      reducedMotion: 'reduce',
+    });
+
+    test('stacks full-width actions in focus order with room for the focus ring @webkit', async ({
+      page,
+    }) => {
+      await page.goto(path);
+      await page.getByRole('button', { name: 'Archive trail' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Archive this trail?' });
+      const archive = dialog.getByRole('button', { name: 'Archive', exact: true });
+      const cancel = dialog.getByRole('button', { name: 'Cancel' });
+      await expect(cancel).toBeFocused();
+      await expect(dialog.getByRole('button')).toHaveText(['Archive', 'Cancel']);
+
+      const [top, bottom] = await Promise.all([bounds(archive), bounds(cancel)]);
+      expect(bottom.top - top.bottom).toBeCloseTo(8);
+      expect(top.left).toBeCloseTo(bottom.left);
+      expect(top.right).toBeCloseTo(bottom.right);
+      if (!phone) {
+        expect(top.height).toBeGreaterThanOrEqual(36);
+        expect(bottom.height).toBeGreaterThanOrEqual(36);
+      }
+      const clip = await cancel.evaluate((button) => {
+        const body = button.parentElement!.parentElement!;
+        const { left, right, bottom } = body.getBoundingClientRect();
+        return { left, right, bottom };
+      });
+      expect(bottom.left - clip.left).toBeCloseTo(4);
+      expect(clip.right - bottom.right).toBeCloseTo(4);
+      expect(clip.bottom - bottom.bottom).toBeCloseTo(4);
+
+      await pressTab(page, true);
+      await expect(archive).toBeFocused();
+      await pressTab(page);
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeHidden();
+    });
+  });
+}
+
 const keyboardViewport = async (page: Page, height: number, top: number, eventName = 'resize') => {
   const root = page.locator('html');
   await page.evaluate(

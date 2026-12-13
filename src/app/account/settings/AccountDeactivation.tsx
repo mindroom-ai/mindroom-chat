@@ -3,6 +3,8 @@ import { Box, Button, Spinner, Switch, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
+import { KitButton } from '../../ui/kit/Button';
+import { SheetActions } from '../../ui/kit/PropertyList';
 import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -71,20 +73,20 @@ function ConfirmDeactivation({ busy, error, onCancel, onConfirm }: ConfirmProps)
             <ErrorDetail error={error.failure} />
           </Text>
         )}
-        <Box gap="200" justifyContent="End">
-          <Button variant="Secondary" fill="Soft" size="400" disabled={busy} onClick={onCancel}>
-            <Text size="B400">{t(`${KEY}.cancel`)}</Text>
-          </Button>
-          <Button
-            variant="Critical"
-            size="400"
+        <SheetActions layout="stacked">
+          <KitButton
+            tone="critical"
+            fill="Solid"
             disabled={busy}
             before={busy ? <Spinner size="100" variant="Critical" fill="Solid" /> : undefined}
             onClick={() => onConfirm(erase)}
           >
-            <Text size="B400">{t(`${KEY}.deleteDeactivate`)}</Text>
-          </Button>
-        </Box>
+            {t(`${KEY}.deleteDeactivate`)}
+          </KitButton>
+          <KitButton tone="neutral" disabled={busy} onClick={onCancel}>
+            {t(`${KEY}.cancel`)}
+          </KitButton>
+        </SheetActions>
       </Box>
     </Dialog>
   );

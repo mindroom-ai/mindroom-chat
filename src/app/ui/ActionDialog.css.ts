@@ -17,7 +17,13 @@ export const DialogShell = style({
 });
 
 /** The dialog's content: it scrolls when the window is too low for it. */
-export const Body = style({ minBlockSize: 0, overflowY: 'auto' });
+export const Body = style({
+  minBlockSize: 0,
+  overflowY: 'auto',
+  // Give focus rings room inside the scroll area without changing the content inset.
+  padding: toRem(4),
+  margin: toRem(-4),
+});
 
 // A part of the content keeps its height rather than being squeezed; one that scrolls on its own
 // asks to shrink (`flexShrink: 1`), and then gives way before the whole content scrolls.

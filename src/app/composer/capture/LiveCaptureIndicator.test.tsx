@@ -207,6 +207,11 @@ describe('LiveCaptureIndicator', () => {
     const discardButton = screen.getByRole('button', { name: 'Discard voice recording' });
     fireEvent.click(discardButton);
     await expectFocusOnCancel();
+    expect(
+      within(question()!)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['Discard', 'Cancel']);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape', keyCode: 27 });
     expect(question()).toBeNull();
     fireEvent.click(discardButton);
@@ -229,6 +234,14 @@ describe('LiveCaptureIndicator', () => {
     expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
     expect(voicePill()).toBeNull();
     await act(async () => undefined);
+    const pending = within(question()!);
+    const cancelPending = pending.getByRole<HTMLButtonElement>('button', { name: 'Cancel' });
+    const discardPending = pending.getByRole<HTMLButtonElement>('button', { name: 'Discard' });
+    expect(cancelPending.disabled).toBe(false);
+    expect(discardPending.disabled).toBe(false);
+    fireEvent.click(cancelPending);
+    fireEvent.click(discardPending);
+    expect(discard).toHaveBeenCalledOnce();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape', keyCode: 27 });
     expect(question()).not.toBeNull();
     await act(async () => removed());
