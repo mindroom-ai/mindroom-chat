@@ -1,15 +1,5 @@
-import { createContext, useEffect, useMemo } from 'react';
-import {
-  EventStatus,
-  EventType,
-  MatrixEventEvent,
-  MsgType,
-  RelationType,
-  type MatrixClient,
-  type MatrixEvent,
-} from 'matrix-js-sdk';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { matchesEnum } from '../../lib/matchesEnum';
+import { createContext, useMemo } from 'react';
+import { EventStatus, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   RUN_ERROR_ACTION_KEY,
   readRunErrorAction,
@@ -27,54 +17,31 @@ export const runErrorReceiptKey = (
   runId?: string
 ): string => JSON.stringify([roomId, threadId, sourceEventId, action, runId]);
 
-/** Index the loaded conversation once per timeline revision, not once per error card. */
+/** Only placed conversation history supplies receipts; the SDK lookup can only veto stale copies. */
 export const useRunErrorReceipts = (
-  mx: MatrixClient,
-  roomId: string,
-  events: readonly MatrixEvent[] | undefined,
+  room: Room,
+  viewerId: string | null,
+  events: readonly MatrixEvent[],
   revision: unknown
-): ReadonlySet<string> => {
-  const viewerId = mx.getUserId();
-  const hasEvents = events !== undefined;
-  const [decrypted, repaint] = useForceUpdate();
-  useEffect(() => {
-    if (!viewerId || !hasEvents) return undefined;
-    const onDecrypted = (event: MatrixEvent) => {
-      if (
-        event.getRoomId() === roomId &&
-        event.getSender() === viewerId &&
-        event.getOriginalContent()[RUN_ERROR_ACTION_KEY] !== undefined
-      )
-        repaint();
-    };
-    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
-    return () => {
-      mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
-    };
-  }, [hasEvents, mx, repaint, roomId, viewerId]);
-
-  return useMemo(() => {
-    void [revision, decrypted]; // SDK events can change status/content in place.
-    if (!viewerId || !events?.length) return EMPTY_RECEIPTS;
-    const receipts = new Set<string>();
+): ReadonlySet<string> =>
+  useMemo(() => {
+    void revision; // The SDK mutates loaded events in place.
+    if (!viewerId) return EMPTY_RECEIPTS;
+    const { roomId } = room;
+    const candidates = new Map<string, string>();
     for (const event of events) {
-      if (
-        event.getSender() !== viewerId ||
-        event.getRoomId() !== roomId ||
-        !matchesEnum(event.getType(), EventType.RoomMessage) ||
-        event.isState() ||
-        event.isRedacted() ||
-        (event.status !== null && event.status !== EventStatus.SENT)
-      )
-        continue;
-      // An edit cannot mint provenance, and the original button send survives ordinary edits.
-      const content = event.getOriginalContent();
+      if (event.getSender() !== viewerId || event.getType() !== 'm.room.message') continue;
+      const content = event.getOriginalContent<Record<string, unknown>>();
       const receipt = readRunErrorAction(content[RUN_ERROR_ACTION_KEY]);
-      if (!matchesEnum(content.msgtype, MsgType.Text) || !receipt) continue;
+      if (!receipt || content.msgtype !== 'm.text' || event.getRoomId() !== roomId) continue;
+      const id = event.getId();
+      if (!id?.startsWith('$') || event.isState() || event.isRedacted()) continue;
+      if (event.status !== null && event.status !== EventStatus.SENT) continue;
       const relation = event.getRelation();
-      if (relation && (!matchesEnum(relation.rel_type, RelationType.Thread) || !relation.event_id))
-        continue;
-      receipts.add(
+      if (relation && (relation.rel_type !== 'm.thread' || !relation.event_id)) continue;
+      if (room.findEventById(id)?.isRedacted()) continue;
+      candidates.set(
+        id,
         runErrorReceiptKey(
           roomId,
           relation?.event_id,
@@ -84,6 +51,20 @@ export const useRunErrorReceipts = (
         )
       );
     }
-    return receipts.size ? receipts : EMPTY_RECEIPTS;
-  }, [decrypted, events, revision, roomId, viewerId]);
-};
+    if (!candidates.size) return EMPTY_RECEIPTS;
+    for (const event of events) {
+      const id = event.getId();
+      // A redacted copy no longer has the marker. Classic history can also hold its redaction.
+      if (id && candidates.has(id) && event.getRoomId() === roomId && event.isRedacted())
+        candidates.delete(id);
+      if (
+        event.getType() === 'm.room.redaction' &&
+        event.status === null &&
+        event.getRoomId() === roomId
+      ) {
+        const target = event.getAssociatedId();
+        if (target) candidates.delete(target);
+      }
+    }
+    return candidates.size ? new Set(candidates.values()) : EMPTY_RECEIPTS;
+  }, [events, revision, room, viewerId]);

@@ -371,10 +371,10 @@ describe('a fork draft', () => {
       typeof makeEvent
     > & { __editedEvent?: unknown };
     // An edit of `$a` in the parent that failed to send: Retry would send it into the parent.
-    const failedEdit = makeEvent('$failed-edit', {
-      content: { body: 'edited' },
-      status: EventStatus.NOT_SENT,
-    });
+    const failedEdit = makeEvent('$failed-edit', { content: { body: 'edited' } }) as ReturnType<
+      typeof makeEvent
+    > & { status?: EventStatus };
+    failedEdit.status = EventStatus.NOT_SENT;
     a.__editedEvent = failedEdit;
     forkPrefix.value = { events: [], parent: undefined };
     const rows = [root, a];

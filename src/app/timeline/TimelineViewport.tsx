@@ -510,7 +510,7 @@ export type TimelineViewportProps = {
     | 'forkToRoomDialog'
   >;
   secretRequestPlan?: InlineSecretRequestPlan;
-  runErrorReceiptEvents?: readonly MatrixEvent[];
+  runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
   replyAbove?: ReactNode;
@@ -546,8 +546,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
   const { env, room, scroll, list, feature, find, minimap, latestAtTop = false } = p;
   const { threadId } = p.tiles;
   const runErrorReceipts = useRunErrorReceipts(
-    mx,
-    room.roomId,
+    room,
+    mx.getUserId(),
     p.runErrorReceiptEvents,
     p.tiles.rowDataRevision
   );

@@ -18,26 +18,26 @@ describe('RoomTimeline pending-send wiring', () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { FailedSendActions } = await import('../../messages/FailedSendActions');
     const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const pendingEvent = makeEvent('$pending', {
-      content: { body: 'pending' },
-      status: EventStatus.SENDING,
-    });
+    const pendingEvent = makeEvent('$pending', { content: { body: 'pending' } }) as ReturnType<
+      typeof makeEvent
+    > & { status?: EventStatus };
+    pendingEvent.status = EventStatus.SENDING;
     const pendingEdit = makeEvent('$pending-edit', {
       content: { body: 'pending edit' },
-      status: EventStatus.SENDING,
-    });
+    }) as ReturnType<typeof makeEvent> & { status?: EventStatus };
+    pendingEdit.status = EventStatus.SENDING;
     const editedBaseEvent = makeEvent('$edited-base', {
       content: { body: 'original' },
     }) as ReturnType<typeof makeEvent> & { __editedEvent?: typeof pendingEdit };
     editedBaseEvent.__editedEvent = pendingEdit;
-    const failedEvent = makeEvent('$failed', {
-      content: { body: 'failed' },
-      status: EventStatus.NOT_SENT,
-    });
+    const failedEvent = makeEvent('$failed', { content: { body: 'failed' } }) as ReturnType<
+      typeof makeEvent
+    > & { status?: EventStatus };
+    failedEvent.status = EventStatus.NOT_SENT;
     const failedEdit = makeEvent('$failed-edit', {
       content: { body: 'failed edit' },
-      status: EventStatus.NOT_SENT,
-    });
+    }) as ReturnType<typeof makeEvent> & { status?: EventStatus };
+    failedEdit.status = EventStatus.NOT_SENT;
     const failedEditBase = makeEvent('$failed-edit-base', {
       content: { body: 'original' },
     }) as ReturnType<typeof makeEvent> & { __editedEvent?: typeof failedEdit };

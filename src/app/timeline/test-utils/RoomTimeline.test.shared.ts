@@ -9,7 +9,6 @@ import {
   Direction,
   RoomEvent,
   ThreadEvent,
-  type EventStatus,
   type MatrixEvent,
   type SyncStateData,
 } from 'matrix-js-sdk';
@@ -110,14 +109,12 @@ const {
     getSyncStateData: vi.fn<() => SyncStateData | null>(() => null),
     getThreadTimeline: vi.fn(),
     getUserId: vi.fn(() => '@alice:example.org'),
-    makeTxnId: vi.fn(() => 'txn-1'),
     on: vi.fn(),
     off: vi.fn(),
     paginateEventTimeline: vi.fn(),
     processAggregatedTimelineEvents: vi.fn(),
     removeListener: vi.fn(),
     relations: vi.fn(),
-    sendMessage: vi.fn(),
   },
   mentionClickMock: vi.fn(),
   navigatePathMock: vi.fn(),
@@ -727,7 +724,6 @@ vi.mock('../../matrix/matrix', () => ({
 }));
 
 vi.mock('../../matrix/room', async (importOriginal) => ({
-  collectMessageEdits: () => [],
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
   getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
     .getReadableContent,
@@ -1421,7 +1417,6 @@ const makeEvent = (
     isRedacted?: boolean;
     isRedaction?: boolean;
     isSending?: boolean;
-    status?: EventStatus | null;
     txnId?: string;
   } = {}
 ) => {
@@ -1447,8 +1442,6 @@ const makeEvent = (
     getSender: () => opts.sender ?? '@alice:example.org',
     getServerAggregatedRelation: () => undefined,
     getStateKey: () => opts.stateKey,
-    isState: () => opts.stateKey !== undefined,
-    status: opts.status ?? null,
     getTs: () => opts.ts ?? 0,
     localTimestamp,
     getLocalAge: () => Date.now() - localTimestamp,
@@ -1760,7 +1753,6 @@ beforeEach(() => {
   matrixClientMock.on.mockReset();
   matrixClientMock.paginateEventTimeline.mockResolvedValue(false);
   matrixClientMock.removeListener.mockReset();
-  matrixClientMock.sendMessage.mockReset();
 });
 
 afterEach(() => {

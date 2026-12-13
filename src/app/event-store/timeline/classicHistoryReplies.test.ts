@@ -1,7 +1,6 @@
 import { Direction, MatrixClient, MatrixEvent, Room, type IRoomEvent } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { describe, expect, it, vi } from 'vitest';
-import { RUN_ERROR_ACTION_KEY } from '../../matrix/protocol/aiRun';
 import { getEditedEvent } from '../../matrix/room';
 import {
   getHistoryReplies,
@@ -121,41 +120,6 @@ describe('paginateRoomHistory', () => {
     const [reply] = getHistoryReplies([edge]) as [MatrixEvent];
     await vi.waitFor(() => expect(reply.replacingEvent()?.getId()).toBe('$edit'));
     expect(edge.getPaginationToken(Direction.Backward)).toBeNull();
-  });
-
-  it('applies a synced deletion to a recovery message held only by the Classic history', async () => {
-    const sender = '@alice:example.org';
-    const { mx, room, edge } = setup([
-      {
-        ...raw('$recovery', 2, {
-          ...inThread,
-          [RUN_ERROR_ACTION_KEY]: { action: 'retry', source_event_id: '$root' },
-        }),
-        sender,
-      },
-      raw('$root', 1),
-    ]);
-    await paginateRoomHistory(mx, room, edge, true, 50, true);
-    const [recovery] = getHistoryReplies([edge]) as [MatrixEvent];
-    expect(recovery.isRedacted()).toBe(false);
-    expect(room.findTimelineEventById('$recovery')).toBeUndefined();
-
-    await room.addLiveEvents(
-      [
-        new MatrixEvent({
-          ...raw('$delete', 3),
-          sender,
-          type: 'm.room.redaction',
-          redacts: '$recovery',
-          content: { redacts: '$recovery' },
-        }),
-      ],
-      { addToState: false }
-    );
-
-    expect(recovery.isRedacted()).toBe(true);
-    expect(recovery.getOriginalContent()[RUN_ERROR_ACTION_KEY]).toBeUndefined();
-    expect(getShownHistoryReplies(room, [edge], FILTERS)).toEqual([]);
   });
 });
 

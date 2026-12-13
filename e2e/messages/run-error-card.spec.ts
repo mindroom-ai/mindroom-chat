@@ -96,7 +96,7 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
 
   // Thread 1: warning card with prior streamed text, 2x service restarts, and fallback error text.
   const stalledThread = await makeThread('Please check the sample build configuration.');
-  await stalledThread.reply({
+  const failedId = await stalledThread.reply({
     msgtype: 'm.text',
     body:
       `${PROGRESS}\n\n` +
@@ -183,7 +183,8 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
 
   // 2. Inspect the warning card + collapsed restart seam in Thread 1 across themes & viewports.
   await page.goto(stalledThread.url);
-  const warnCard = page.locator('[data-run-error-card="open"][data-tone="warning"]');
+  const failedReply = page.locator(`[data-message-id="${failedId}"]`);
+  const warnCard = failedReply.locator('[data-run-error-card="open"][data-tone="warning"]');
   await expect(warnCard).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(PROGRESS)).toBeVisible();
   const restartSeam = page.locator('[data-restart-seam="2"]');
@@ -225,7 +226,7 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
   expect(sent.ok()).toBe(true);
   const { event_id: sentId } = (await sent.json()) as { event_id: string };
 
-  const receipt = page.locator('[data-run-error-card="resumed"]');
+  const receipt = failedReply.locator('[data-run-error-card="resumed"]');
   await expect(receipt).toBeVisible({ timeout: 30_000 });
   await expect(receipt).toContainText('Resumed');
   await expect(receipt).toContainText('Sample Model stopped responding');
@@ -238,7 +239,7 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
   // A confirmed send restores the collapsed receipt without the prior component state.
   await page.reload();
   await expect(receipt).toContainText('Resumed', { timeout: 60_000 });
-  await expect(continueBtn).toHaveCount(0);
+  await expect(failedReply.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
 
   // Expanding the restored receipt reveals the original summary and technical details.
   const receiptToggle = receipt.getByRole('button');
