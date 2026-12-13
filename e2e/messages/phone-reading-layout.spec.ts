@@ -159,7 +159,19 @@ const openSample = async (page: Page, sticky = false) => {
   const room = `/home/${encodeURIComponent(roomId)}`;
   const row = (eventId: string) => page.locator(`[data-message-id="${eventId}"]`).last();
   const thread = `${room}?threadId=${encodeURIComponent(root)}`;
-  return { room, thread, row, root, followUp, roomReply, shortReply, threadReply, threadHuman };
+  const send = (body: string) => say(reader, roomId, body);
+  return {
+    room,
+    thread,
+    row,
+    root,
+    followUp,
+    roomReply,
+    shortReply,
+    threadReply,
+    threadHuman,
+    send,
+  };
 };
 
 test('normal phone messages give readers the full row under the header', async ({ page }) => {
@@ -428,4 +440,32 @@ test('a headerless follow-up opens the full message menu at phone zoom', async (
   await expect(menu.locator('time')).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Reply', exact: true })).toBeInViewport();
   await expect(menu.getByRole('menuitem', { name: 'Copy Text', exact: true })).toBeVisible();
+});
+
+test('tapping the faded lines of a folded follow-up only expands it', async ({ page }) => {
+  const { room, row, send } = await openSample(page);
+  await send('Notes from the walk:');
+  const folded = row(
+    await send(Array.from({ length: 24 }, (_, n) => `Trail note ${n + 1}`).join('\n'))
+  );
+  await page.goto(room);
+  const expand = folded.getByRole('button', { name: 'Show full message', exact: true });
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expect(folded.locator('[data-message-sender-line]')).toHaveCount(0);
+  await expand.scrollIntoViewIfNeeded();
+  const point = await expand.evaluate((button) => {
+    const content = document.getElementById(button.getAttribute('aria-controls') ?? '');
+    if (!content) throw new Error('Missing folded content');
+    const box = content.getBoundingClientRect();
+    const x = box.left + 16;
+    const y = box.bottom - parseFloat(getComputedStyle(content).fontSize) * 2;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !content.contains(hit) || !hit.closest('[data-reading-body]')) {
+      throw new Error('Expected a tap on the faded reading body');
+    }
+    return { x, y };
+  });
+  await page.touchscreen.tap(point.x, point.y);
+  await expect(folded.getByRole('button', { name: 'Show less', exact: true })).toBeVisible();
+  await expect(page.getByRole('menu')).toHaveCount(0);
 });

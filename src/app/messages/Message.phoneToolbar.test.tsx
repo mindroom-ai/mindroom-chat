@@ -76,7 +76,12 @@ const mountMessage = async (
   appearance?: Partial<
     Pick<
       MessageProps,
-      'collapse' | 'embedded' | 'messageLayout' | 'canSendReaction' | 'canReplyInThread'
+      | 'collapse'
+      | 'embedded'
+      | 'groupedEventIds'
+      | 'messageLayout'
+      | 'canSendReaction'
+      | 'canReplyInThread'
     >
   >,
   eventFields?: Record<string, unknown>,
@@ -207,6 +212,25 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it('reveals the compact timestamp of a grouped follow-up on keyboard focus and touch', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    const { text } = await mountMessage(false, undefined, undefined, {
+      collapse: true,
+      groupedEventIds: ['$event', '$other'],
+    });
+    const message = row();
+    expect(message.querySelector('time')).toBeNull();
+    act(() => message.focus());
+    expect(message.querySelector('time')).not.toBeNull();
+    act(() => message.blur());
+    expect(message.querySelector('time')).toBeNull();
+
+    mockPointerFocus(message);
+    await press(text, 'touch', message);
+    expect(message.querySelector('time')).not.toBeNull();
+    expect(toolbarShown()).toBe(false);
+  });
+
   it('keeps keyboard focus on the legacy path and uses the menu for a pen tap without a visible header', async () => {
     vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
     allowMenuFocus();

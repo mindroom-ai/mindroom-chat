@@ -1157,7 +1157,7 @@ export function Message({
     // A nested control tap can move focus from Reply back to the row on WebKit. Keep a toolbar
     // that focus was already showing in this row, without opening one that was closed.
     const keepOpen = focusInside && row.contains(evt.relatedTarget);
-    if (reading && isDirectPointer(pointer)) {
+    if (reading && !grouped && isDirectPointer(pointer)) {
       // Touch focus precedes click. Do not briefly apply the legacy toolbar's body clearance.
       setFocusInside(keepOpen);
       return;
@@ -1237,7 +1237,6 @@ export function Message({
       focusInside ||
       (!(reading && menuOpener.current?.fromTap) &&
         (!!menuAnchor || !!emojiAnchor || forwardOpen || !!remindOpen)));
-  const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
   const setBaseRef = useCallback(
@@ -1250,6 +1249,7 @@ export function Message({
   );
 
   const readingToolbar = reading && !edit && !grouped && !!phoneTap;
+  const floatingToolbar = !readingToolbar && !grouped && rowActive && !hasInlineCanvas;
   const identityWidth =
     readingToolbar && !hasInlineCanvas && typeof phoneTap === 'number' ? phoneTap : undefined;
   const fitReadingToolbar = useCallback(
@@ -1262,7 +1262,7 @@ export function Message({
     [phoneTap, openMenu]
   );
   useReadingToolbarFit(baseRef, toolbarRef, readingToolbar ? fitReadingToolbar : undefined);
-  const clearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible && !readingToolbar);
+  const clearance = useToolbarClearance(baseRef, toolbarRef, floatingToolbar);
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
@@ -1631,8 +1631,7 @@ export function Message({
             {canSendReaction &&
               confirmed &&
               onReactionToggle &&
-              toolbarVisible &&
-              !readingToolbar &&
+              floatingToolbar &&
               canHover() &&
               !isCoarsePointer() && (
                 <MessageToolbarQuickReactions
@@ -1737,7 +1736,7 @@ export function Message({
     ) : (
       <ModernLayout
         reading={reading}
-        bodyInset={toolbarVisible && !readingToolbar ? clearance?.bodyInset : undefined}
+        bodyInset={floatingToolbar ? clearance?.bodyInset : undefined}
         before={showHeader ? renderAvatar() : !reading && collapsedTime}
         header={showHeader && renderHeader()}
       >
@@ -1771,7 +1770,7 @@ export function Message({
         {...focusWithinProps}
         {...props}
       >
-        {toolbarVisible && !readingToolbar && options}
+        {floatingToolbar && options}
         {menuPopOut}
         {emojiBoard}
         {forwardOpen && (
