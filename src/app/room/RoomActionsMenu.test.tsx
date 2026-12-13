@@ -741,6 +741,7 @@ describe("plugins' entries", () => {
       slashCommands: [],
       roomActions,
       messageLinks: [],
+      callTranscriptActions: [],
       threadCardBadges: [],
       threadDetails: [],
     });

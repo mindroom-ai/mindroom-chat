@@ -134,6 +134,7 @@ it('returns focus to the trigger when a thread detail calls onClose', async () =
     slashCommands: [],
     roomActions: [],
     messageLinks: [],
+    callTranscriptActions: [],
     threadCardBadges: [],
     threadDetails: [{ Component: InteractiveDetail }],
   };

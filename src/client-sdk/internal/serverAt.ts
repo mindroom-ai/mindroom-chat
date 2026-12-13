@@ -2,6 +2,7 @@
 // that `/fixtures` gives fixture pages. Not a subpath: only the SDK's own modules import it.
 import { Kind, OperationTypeNode, parse } from 'graphql';
 import type { MatrixClient } from 'matrix-js-sdk';
+import type { DispatchAuthority } from '../../app/computer/clientSessions';
 import { mindroomTransport, type MindroomTransport } from '../../app/computer/mindroomTransport';
 import { isRecord } from '../../app/lib/isRecord';
 import type { MindroomHttp, MindroomServer } from '../server';
@@ -59,15 +60,37 @@ const pluginRequestInit = (path: string, init?: RequestInit) => {
   };
 };
 
+const transportHttp = (
+  transport: MindroomTransport,
+  authorize?: DispatchAuthority
+): MindroomHttp => ({
+  key: transport.key,
+  request: <T>(path: string, init?: RequestInit) =>
+    transport.request<T>(path, pluginRequestInit(path, init), authorize),
+  send: (path, init) => transport.send(path, pluginRequestInit(path, init), authorize),
+});
+
 export const httpForTransport = (transport: MindroomTransport): MindroomHttp => {
-  const http: MindroomHttp = knownHttp.get(transport) ?? {
-    key: transport.key,
-    request: <T>(path: string, init?: RequestInit) =>
-      transport.request<T>(path, pluginRequestInit(path, init)),
-    send: (path, init) => transport.send(path, pluginRequestInit(path, init)),
-  };
+  const http = knownHttp.get(transport) ?? transportHttp(transport);
   knownHttp.set(transport, http);
   return http;
+};
+
+const transportServer = (
+  transport: MindroomTransport,
+  origin: string,
+  authorize?: DispatchAuthority
+): MindroomServer => {
+  const { request, send } = authorize
+    ? transportHttp(transport, authorize)
+    : httpForTransport(transport);
+  return {
+    origin,
+    request,
+    send,
+    openSocket: (path) => transport.openSocket(path, authorize),
+    token: (options) => transport.token(options, authorize),
+  };
 };
 
 export const serverForTransport = (
@@ -81,18 +104,19 @@ export const serverForTransport = (
   }
   const known = servers.get(origin);
   if (known) return known;
-  const { request, send } = httpForTransport(transport);
-  const server: MindroomServer = {
-    origin,
-    request,
-    send,
-    openSocket: (path) => transport.openSocket(path),
-    token: (options) => transport.token(options),
-  };
+  const server = transportServer(transport, origin);
   servers.set(origin, server);
   return server;
 };
 
-/** Fixture pages and per-agent computer servers stay direct. */
-export const serverAt = (mx: MatrixClient, apiUrl: string): MindroomServer =>
-  serverForTransport(mindroomTransport(mx, { directOrigin: apiUrl }), apiUrl);
+/** Account-level deployment routes, fixture pages and per-agent computer servers stay direct. */
+export const serverAt = (
+  mx: MatrixClient,
+  apiUrl: string,
+  authorize?: DispatchAuthority
+): MindroomServer => {
+  const transport = mindroomTransport(mx, { directOrigin: apiUrl });
+  return authorize
+    ? transportServer(transport, apiUrl, authorize)
+    : serverForTransport(transport, apiUrl);
+};

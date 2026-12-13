@@ -24,7 +24,8 @@ vi.mock('../computer/useComputerApiUrl', () => ({
     unavailable: false,
   }),
 }));
-vi.mock('../computer/clientSessions', () => ({
+vi.mock('../computer/clientSessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../computer/clientSessions')>()),
   clientSessions: (_mx: unknown, origin: string) => ({
     send: (path: string) => mocks.send(path, origin),
   }),

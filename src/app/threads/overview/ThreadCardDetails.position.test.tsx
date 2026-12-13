@@ -90,6 +90,7 @@ it('repositions inside the viewport when a lazy-only detail grows after opening 
       slashCommands: [],
       roomActions: [],
       messageLinks: [],
+      callTranscriptActions: [],
       threadCardBadges: [],
       threadDetails: [{ Component: LazyDetail }],
     },

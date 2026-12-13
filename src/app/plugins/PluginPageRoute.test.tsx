@@ -30,6 +30,7 @@ const plugin = (id: string, ...pages: PluginPage[]): RegisteredPlugin => ({
   slashCommands: [],
   roomActions: [],
   messageLinks: [],
+  callTranscriptActions: [],
   threadCardBadges: [],
   threadDetails: [],
 });

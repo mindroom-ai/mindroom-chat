@@ -33,6 +33,7 @@ const plugin = (id: string, threadDetails: ThreadDetail[]): RegisteredPlugin => 
   slashCommands: [],
   roomActions: [],
   messageLinks: [],
+  callTranscriptActions: [],
   threadCardBadges: [],
   threadDetails,
 });

@@ -33,6 +33,8 @@ afterEach(() => {
 
 /** The stand-in's homeserver. */
 const HOMESERVER = 'https://example.org';
+const DEVICE_ID = 'PLUGINTEST';
+const ACCESS_TOKEN = 'plugin-test';
 
 /**
  * The client of the account a plugin's components see signed in, unless the test gives one. It
@@ -42,6 +44,8 @@ const HOMESERVER = 'https://example.org';
 const standIn = {
   getSafeUserId: () => '@plugin-tester:example.org',
   getUserId: () => '@plugin-tester:example.org',
+  getDeviceId: () => DEVICE_ID,
+  getAccessToken: () => ACCESS_TOKEN,
   getRoom: () => null,
   getRooms: () => [],
   getHomeserverUrl: () => HOMESERVER,
@@ -104,8 +108,8 @@ export const renderPluginComponent = async (
   putSession({
     baseUrl: 'https://example.org',
     userId: client.getSafeUserId(),
-    deviceId: 'PLUGINTEST',
-    accessToken: 'plugin-test',
+    deviceId: DEVICE_ID,
+    accessToken: ACCESS_TOKEN,
   });
   if (themeKind) {
     const { dataset } = document.documentElement;

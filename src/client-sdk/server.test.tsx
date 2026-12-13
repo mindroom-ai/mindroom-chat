@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
 import {
   ConnectionError,
   KnownMembership,
@@ -7,21 +7,27 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import { Suspense, useEffect, type ReactNode } from 'react';
+import { Suspense, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TranscriptionClient } from '../app/calls/transcription/api';
 import type { AgentServer } from '../app/computer/agentServer';
 import { clientSessions } from '../app/computer/clientSessions';
-import { MindroomTransport } from '../app/computer/mindroomTransport';
-import { disposeMindroomTransports } from '../app/computer/mindroomTransportLifecycle';
-import { ClientConfigProvider } from '../app/config/useClientConfig';
+import { directMindroomTransport, MindroomTransport } from '../app/computer/mindroomTransport';
+import {
+  disposeMindroomTransports,
+  flushMindroomBeforeRevoke,
+} from '../app/computer/mindroomTransportLifecycle';
+import { ClientConfigProvider, type ClientConfig } from '../app/config/useClientConfig';
 import { DEFAULT_TIMEOUT_MS } from '../app/lib/mindroomHttp';
+import { isClientClosed, markClientClosed } from '../app/matrix/client/closeClient';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { setup as setupMatrixHttp } from '../app/matrix/matrixHttpTransport.testHarness';
+import { putSession, SESSION_STORE_KEY } from '../app/matrix/session/sessions';
 import { httpForTransport, serverAt } from './internal/serverAt';
 import {
   ComputerApiError,
   MindroomServerError,
+  useMindroomDeploymentServer,
   useMindroomServer,
   useMindroomServerStatus,
   useRoomComputers,
@@ -203,6 +209,348 @@ it('serverAt uses the configured HTTP loopback origin directly from an HTTPS web
   expect(answers.bearers()).toEqual(['Bearer session-1']);
   expect(openId.requestToken).toHaveBeenCalledExactlyOnceWith(mx, origin, {
     requireBinding: false,
+  });
+});
+
+describe('useMindroomDeploymentServer', () => {
+  const BASE_URL = 'https://matrix.example.org:8448/matrix';
+  const PATH = '/api/plugins/example/account';
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
+  const account = (userId: string, baseUrl = BASE_URL, deviceId = 'DEVICE') => {
+    const accessToken = 'access';
+    putSession({ userId, baseUrl, deviceId, accessToken });
+    return {
+      getUserId: () => userId,
+      getAccessToken: () => accessToken,
+      getDeviceId: () => deviceId,
+      getHomeserverUrl: () => baseUrl,
+      getRoom: vi.fn(),
+    } as unknown as MatrixClient;
+  };
+  const configFor = (homeserverList: unknown, apiUrl: unknown = DEPLOYMENT): ClientConfig => ({
+    homeserverList: homeserverList as string[],
+    mindroom: { computers: { apiUrl: apiUrl as string } },
+  });
+  const wrapper = (read: () => ClientConfig = () => configFor([BASE_URL])) =>
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <MatrixClientProvider value={mx}>
+          <ClientConfigProvider value={read()}>{children}</ClientConfigProvider>
+        </MatrixClientProvider>
+      );
+    };
+
+  beforeEach(() => {
+    mx = account('@ann:example.org');
+  });
+  afterEach(() => localStorage.removeItem(SESSION_STORE_KEY));
+
+  it('uses the explicit URL synchronously without room or homeserver discovery and shares its direct session', async () => {
+    state.published = PUBLISHED;
+    const answers = fakeFetch();
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, { wrapper: wrapper() });
+    const found = result.current.server!;
+    expect(found.origin).toBe(DEPLOYMENT);
+    expect(result.current.pending).toBe(false);
+    rerender();
+    expect(result.current.server).toBe(found);
+    expect(mx.getRoom).not.toHaveBeenCalled();
+    expect(answers.request).not.toHaveBeenCalled();
+    await expect(found.request(PATH, { redirect: 'follow' })).resolves.toEqual({});
+    expect(answers.request).toHaveBeenNthCalledWith(
+      1,
+      `${DEPLOYMENT}/api/client-sessions`,
+      expect.objectContaining({ method: 'POST', redirect: 'error' })
+    );
+    expect(answers.last()?.init.redirect).toBe('error');
+    await found.send(PATH);
+    expect(answers.last()?.init.redirect).toBe('error');
+    await serverAt(mx, DEPLOYMENT).request(PATH, { redirect: 'follow' });
+    expect(answers.last()?.init.redirect).toBe('follow');
+    expect(answers.signInOrigins()).toEqual([DEPLOYMENT]);
+    expect(answers.bearers()).toEqual(Array(3).fill('Bearer session-1'));
+  });
+
+  it.each([
+    ['https://matrix.example.org/', 'list'],
+    [`${BASE_URL}//`, 'client'],
+  ])(
+    'matches homeserver URLs with trailing slashes on either side (%s, %s)',
+    async (url, slashSide) => {
+      const session = putSession({
+        userId: '@ann:example.org',
+        baseUrl: url,
+        deviceId: 'DEVICE',
+        accessToken: 'access',
+      });
+      expect(session.baseUrl).not.toBe(url);
+      mx = account(session.userId, slashSide === 'client' ? url : session.baseUrl);
+      const listed = slashSide === 'list' ? url : session.baseUrl;
+      const answers = fakeFetch();
+      const { result } = renderHook(useMindroomDeploymentServer, {
+        wrapper: wrapper(() => configFor([listed])),
+      });
+      expect(result.current.server?.origin).toBe(DEPLOYMENT);
+      expect(answers.request).not.toHaveBeenCalled();
+      await expect(result.current.server?.token()).resolves.toBe('session-1');
+    }
+  );
+
+  it.each(
+    [
+      undefined,
+      [],
+      'https://matrix.example.org:8448/matrix',
+      {},
+      [null, BASE_URL],
+      ['example.org'],
+      ['https://matrix.example.org/matrix'],
+      ['http://matrix.example.org:8448/matrix'],
+      ['https://matrix.example.org:8448/other'],
+      [BASE_URL, `${BASE_URL}/?`],
+      [BASE_URL, `${BASE_URL}#fragment`],
+      [BASE_URL, 'https://user:pass@matrix.example.org:8448/matrix'],
+    ].map((list) => [list])
+  )('fails closed without a valid, exact allowlist (%j)', (list) => {
+    const answers = fakeFetch();
+    const { result } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(() => configFor(list)),
+    });
+    expect(result.current).toEqual({ server: undefined, pending: false });
+    expect(answers.request).not.toHaveBeenCalled();
+    expect(openId.requestToken).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null,
+    '',
+    42,
+    `${DEPLOYMENT}/path`,
+    `${DEPLOYMENT}?x=1`,
+    'https://name@deployment.example.org',
+  ])('fails closed without a valid explicit deployment origin (%s)', (origin) => {
+    const { result } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(() => configFor([BASE_URL], origin)),
+    });
+    expect(result.current).toEqual({ server: undefined, pending: false });
+  });
+
+  it('is unavailable outside a Matrix client and deployment config', () => {
+    expect(renderHook(useMindroomDeploymentServer).result.current).toEqual({
+      server: undefined,
+      pending: false,
+    });
+  });
+
+  it('keeps a handle after route unmount and rechecks committed config on every operation', async () => {
+    const answers = fakeFetch();
+    let retained: MindroomServer | undefined;
+    const Page = () => {
+      const { server } = useMindroomDeploymentServer();
+      useEffect(() => {
+        retained = server;
+      }, [server]);
+      return null;
+    };
+    const initial = configFor([BASE_URL]);
+    const app = (config: ClientConfig, showPage = false) => (
+      <MatrixClientProvider value={mx}>
+        <ClientConfigProvider value={config}>{showPage && <Page />}</ClientConfigProvider>
+      </MatrixClientProvider>
+    );
+    const view = render(app(initial, true));
+    const server = retained!;
+    view.rerender(app(initial));
+    await expect(server.token()).resolves.toBe('session-1');
+
+    view.rerender(app(configFor([null, BASE_URL])));
+    await expect(server.request(PATH)).rejects.toMatchObject({ status: 0 });
+    await expect(server.send(PATH)).rejects.toMatchObject({ status: 0 });
+    await expect(server.openSocket(PATH)).rejects.toMatchObject({ status: 0 });
+    await expect(server.token()).rejects.toMatchObject({ status: 0 });
+    view.rerender(app(configFor([BASE_URL], 'https://new.example.org')));
+    await expect(server.token()).rejects.toMatchObject({ status: 0 });
+    expect(answers.routes()).toEqual([]);
+
+    view.rerender(app(initial));
+    await expect(server.token()).resolves.toBe('session-1');
+    expect(answers.signInOrigins()).toEqual([DEPLOYMENT]);
+    view.unmount();
+    await expect(server.token()).rejects.toMatchObject({ status: 0 });
+  });
+
+  it('uses the committed config when a child layout effect requests on mount and origin change', async () => {
+    const answers = fakeFetch();
+    let config = configFor([BASE_URL]);
+    const requests: Promise<unknown>[] = [];
+    const Page = () => {
+      const { server } = useMindroomDeploymentServer();
+      useLayoutEffect(() => {
+        if (server) requests.push(server.request(PATH).catch((error: unknown) => error));
+      }, [server]);
+      return null;
+    };
+    const Wrapper = wrapper(() => config);
+    const view = render(
+      <Wrapper>
+        <Page />
+      </Wrapper>
+    );
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]).toEqual({});
+    config = configFor([BASE_URL], 'https://new.example.org');
+    view.rerender(
+      <Wrapper>
+        <Page />
+      </Wrapper>
+    );
+    expect(requests).toHaveLength(2);
+    expect(await requests[1]).toEqual({});
+    expect(answers.signInOrigins()).toEqual([DEPLOYMENT, 'https://new.example.org']);
+  });
+
+  it.each(['openid', 'exchange'])(
+    'does not dispatch account operations revoked during %s',
+    async (stage) => {
+      const answers = fakeFetch();
+      const openid = deferred<IOpenIDToken>();
+      const exchange = deferred<Response>();
+      if (stage === 'openid') openId.requestToken.mockReturnValueOnce(openid.promise);
+      else answers.request.mockReturnValueOnce(exchange.promise);
+      const opened = vi.fn();
+      vi.stubGlobal(
+        'WebSocket',
+        class {
+          constructor() {
+            opened();
+          }
+          addEventListener() {}
+          close() {}
+        }
+      );
+      let config = configFor([BASE_URL]);
+      const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+        wrapper: wrapper(() => config),
+      });
+      const server = result.current.server!;
+      const operations = Promise.allSettled([
+        server.request(PATH),
+        server.send(PATH),
+        server.token(),
+        server.openSocket(PATH),
+      ]);
+      await vi.waitFor(() =>
+        expect(stage === 'openid' ? openId.requestToken : answers.request).toHaveBeenCalledOnce()
+      );
+      config = configFor([]);
+      rerender();
+      openid.resolve(OPENID_TOKEN);
+      exchange.resolve(json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 }));
+      const outcomes = await operations;
+      expect(answers.request).toHaveBeenCalledTimes(stage === 'openid' ? 0 : 1);
+      expect(opened).not.toHaveBeenCalled();
+      expect(outcomes).toEqual(
+        Array.from({ length: 4 }, () => ({
+          status: 'rejected',
+          reason: expect.objectContaining({ status: 0 }),
+        }))
+      );
+    }
+  );
+
+  it('does not retry an old origin after a 401 arrives following revocation', async () => {
+    const answers = fakeFetch();
+    const refusal = deferred<Response>();
+    answers.route.mockReturnValueOnce(refusal.promise);
+    let config = configFor([BASE_URL]);
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(() => config),
+    });
+    const pending = Promise.allSettled([result.current.server!.send(PATH)]);
+    await vi.waitFor(() => expect(answers.routes()).toEqual([`${DEPLOYMENT}${PATH}`]));
+    config = configFor([BASE_URL], 'https://new.example.org');
+    rerender();
+    refusal.resolve(json({}, 401));
+    const [outcome] = await pending;
+    expect(answers.signIns()).toBe(1);
+    expect(answers.routes()).toEqual([`${DEPLOYMENT}${PATH}`]);
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { status: 0 } });
+  });
+
+  it('keeps a shared sign-in for an ordinary caller, but not the revoked deployment request', async () => {
+    const answers = fakeFetch();
+    const openid = deferred<IOpenIDToken>();
+    openId.requestToken.mockReturnValueOnce(openid.promise);
+    let config = configFor([BASE_URL]);
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+      wrapper: wrapper(() => config),
+    });
+    const ordinary = '/api/plugins/example/ordinary';
+    const pending = Promise.allSettled([
+      result.current.server!.request(PATH),
+      serverAt(mx, DEPLOYMENT).request(ordinary),
+    ]);
+    await vi.waitFor(() => expect(openId.requestToken).toHaveBeenCalledOnce());
+    config = configFor([]);
+    rerender();
+    openid.resolve(OPENID_TOKEN);
+    const outcomes = await pending;
+    expect(answers.routes()).toEqual([`${DEPLOYMENT}${ordinary}`]);
+    expect(outcomes).toMatchObject([
+      { status: 'rejected', reason: { status: 0 } },
+      { status: 'fulfilled', value: {} },
+    ]);
+    expect(answers.signIns()).toBe(1);
+  });
+
+  it('never uses the old account or device session after switching', async () => {
+    const answers = fakeFetch();
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, { wrapper: wrapper() });
+    const old = result.current.server!;
+    await expect(old.token()).resolves.toBe('session-1');
+    const outgoing = mx;
+    mx = account('@ben:example.org');
+    await expect(old.token()).rejects.toMatchObject({ status: 0 });
+    rerender();
+    await expect(result.current.server?.token()).resolves.toBe('session-2');
+    expect(openId.requestToken.mock.lastCall?.[0]).toBe(mx);
+    putSession({
+      userId: '@ben:example.org',
+      baseUrl: BASE_URL,
+      deviceId: 'OTHER',
+      accessToken: 'other',
+    });
+    await expect(result.current.server?.token()).rejects.toMatchObject({ status: 0 });
+    disposeMindroomTransports(outgoing);
+    expect(answers.signIns()).toBe(2);
+  });
+
+  it('deactivates even the still-active client before its outstanding requests finish draining', async () => {
+    const answers = fakeFetch();
+    const { result, rerender } = renderHook(useMindroomDeploymentServer, { wrapper: wrapper() });
+    const retained = result.current.server!;
+    const transport = directMindroomTransport(mx, DEPLOYMENT)!;
+    const waiting = deferred<Response>();
+    answers.route.mockReturnValueOnce(waiting.promise);
+    transport.beforeRevoke(() => transport.request('/api/calls/leave', { method: 'POST' }));
+    const draining = flushMindroomBeforeRevoke(mx);
+    try {
+      expect(isClientClosed(mx)).toBe(false);
+      await expect(retained.token()).rejects.toMatchObject({ status: 0 });
+      rerender();
+      expect(result.current.server).toBeUndefined();
+      await vi.waitFor(() => expect(answers.routes()).toEqual([`${DEPLOYMENT}/api/calls/leave`]));
+    } finally {
+      waiting.resolve(json({}));
+      await draining;
+      markClientClosed(mx);
+    }
   });
 });
 

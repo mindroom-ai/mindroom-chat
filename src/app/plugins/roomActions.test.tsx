@@ -36,6 +36,7 @@ const plugin = (id: string, roomActions: PluginRoomAction[]): RegisteredPlugin =
   slashCommands: [],
   roomActions,
   messageLinks: [],
+  callTranscriptActions: [],
   threadCardBadges: [],
   threadDetails: [],
 });
