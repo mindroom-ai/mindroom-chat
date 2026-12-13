@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import React, { act } from 'react';
+import { within } from '@testing-library/react';
 import {
   EventType,
   JoinRule,
@@ -139,10 +140,12 @@ describe('RoomAccessControl request dialog', () => {
       await Promise.resolve();
     });
 
-    const alerts = container.querySelectorAll('[role="alert"]');
+    const alerts = within(dialog!).getAllByRole('alert');
     expect(alerts).toHaveLength(1);
     expect(alerts[0]?.textContent).toBe('Requests are paused');
-    expect(message?.getAttribute('aria-describedby')).toBe(alerts[0]?.id);
+    expect(alerts[0]?.parentElement).toBe(message?.form);
+    expect(message?.getAttribute('aria-invalid')).toBeNull();
+    expect(message?.hasAttribute('data-invalid')).toBe(false);
   });
 
   it('starts a fresh access session when the target room changes', async () => {

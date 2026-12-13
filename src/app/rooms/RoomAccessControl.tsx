@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EventType, JoinRule, MatrixEvent, Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
-import { Box, Spinner, Text, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
@@ -335,15 +335,13 @@ function RoomAccessRequestDialog({
             rows={3}
             maxLength={500}
             readOnly={loading}
-            error={
-              shownError && (
-                <>
-                  {shownError}
-                  {knownError !== undefined && <ErrorDetail error={error} />}
-                </>
-              )
-            }
           />
+          {shownError && (
+            <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
+              {shownError}
+              {knownError !== undefined && <ErrorDetail error={error} />}
+            </Text>
+          )}
           <SheetActions>
             <KitButton tone="neutral" disabled={loading} onClick={requestClose}>
               {t('sharedUi.roomAccessControl.cancel')}
