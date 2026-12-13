@@ -945,9 +945,9 @@ export const useTimelineMessageFeature = ({
         eventRoom.roomId === forkDestRoom.roomId ||
         !eventEncrypted ||
         !!forkDestRoom.hasEncryptionStateEvent?.();
-      // Keep all of the send's in-thread members in the fork, but not borrowed room files.
+      // Related files only change display. Extend a native send's cutoff within the thread only.
       const forkPoint =
-        threadId && attachmentSend
+        threadId && attachmentSend && attachmentSend.anchor !== attachmentSend.caption
           ? attachmentSend.members.reduce(
               (last, member) =>
                 eventBelongsToThread(member, threadId) && compareThreadRenderOrder(last, member) < 0

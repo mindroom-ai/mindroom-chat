@@ -1915,6 +1915,7 @@ describe('Fork from here', () => {
   it.each([
     { textAnchor: true, threadRootId: '$thread' },
     { textAnchor: true, threadRootId: undefined },
+    { textAnchor: false, threadRootId: '$thread' },
     { textAnchor: false, threadRootId: undefined },
   ])('preserves the cutoff and member edit set (%j)', async ({ textAnchor, threadRootId }) => {
     const { Message } = await import('../../messages/Message');
@@ -1928,7 +1929,7 @@ describe('Fork from here', () => {
         ? { msgtype: 'm.text', body: 'Caption' }
         : { msgtype: 'm.file', body: 'First file', url: 'mxc://example.org/first' },
     }) as unknown as MatrixEvent;
-    // Same timestamp as the text, but the file sorts after it in the thread.
+    // At the same timestamp, the file sorts after both the anchor and an unrelated reply.
     const file = makeEvent(fileId, {
       ts: 1,
       threadRootId,
@@ -1966,7 +1967,16 @@ describe('Fork from here', () => {
       .spyOn(roomEdits, 'getLatestMessageContent')
       .mockImplementation(actual.getLatestMessageContent);
     try {
-      const { renderer } = await mountFeature([rowFor(anchor)], '$thread', undefined, {
+      const rows = [rowFor(anchor)];
+      if (threadRootId) {
+        const middle = makeEvent('$middle', {
+          ts: 1,
+          threadRootId,
+          content: { msgtype: 'm.text', body: 'Unrelated reply' },
+        }) as unknown as MatrixEvent;
+        rows.push(rowFor(middle, 1));
+      }
+      const { renderer, feature } = await mountFeature(rows, '$thread', undefined, {
         room,
         attachmentSends: {
           byAnchor: new Map([[anchorId, { anchor, caption, members: [anchor, file] }]]),
@@ -1974,7 +1984,7 @@ describe('Fork from here', () => {
           hiddenEventIds: new Set([fileId]),
         },
       });
-      const message = renderer.root.findByType(Message);
+      const message = renderer.root.findAllByType(Message)[0]!;
       expect(message.props.firstAttachmentName).toBe(textAnchor ? undefined : 'First file');
       expect(
         renderedContent(renderer)
@@ -1984,10 +1994,14 @@ describe('Fork from here', () => {
       startFork.mockClear();
       act(() => {
         message.props.onForkClick?.(anchorId);
+        message.props.onForkToRoomClick?.(anchorId);
       });
-      expect(forkRefs()).toEqual([
-        { threadId: '$thread', eventId: threadRootId ? fileId : anchorId },
-      ]);
+      const targetRoomId = '!destination:example.org';
+      const dialogProps = feature().forkToRoomDialog?.props as
+        { onSelect: (roomId: string) => void } | undefined;
+      act(() => dialogProps?.onSelect(targetRoomId));
+      const ref = { threadId: '$thread', eventId: !textAnchor && threadRootId ? fileId : anchorId };
+      expect(startFork.mock.calls).toEqual([[ref], [ref, targetRoomId]]);
     } finally {
       edited.mockRestore();
       content.mockRestore();
