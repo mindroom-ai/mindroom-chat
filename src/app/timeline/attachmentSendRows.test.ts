@@ -68,13 +68,24 @@ describe('attachmentSendRows', () => {
     expect(attachmentSendRows({ room, rows: [next, reply] }).hiddenEventIds.size).toBe(0);
   });
 
+  it('keeps a native room file standalone once it has its own thread replies', () => {
+    const [anchor, file] = makeSend(false);
+    const room = makeRoom();
+    const plan = () => attachmentSendRows({ room, rows: [anchor, file] });
+    expect([...plan().hiddenEventIds]).toEqual(['$part1']);
+
+    const thread = { length: 2 } as ReturnType<Room['getThread']>;
+    vi.spyOn(room, 'getThread').mockImplementation((id) => (id === '$part1' ? thread : null));
+
+    expect(plan()).toEqual({ byAnchor: new Map(), hiddenEventIds: new Set() });
+  });
+
   it('borrows loaded native thread children but keeps a revealed member standalone', () => {
     const room = makeRoom();
     const [anchor, next] = makeSend(true);
     const rows = [anchor];
-    vi.spyOn(room, 'getThread').mockReturnValue({ events: [next] } as ReturnType<
-      Room['getThread']
-    >);
+    const thread = { events: [next] } as ReturnType<Room['getThread']>;
+    vi.spyOn(room, 'getThread').mockImplementation((id) => (id === '$part0' ? thread : null));
     expect(attachmentSendRows({ room, rows }).byAnchor.size).toBe(0);
     const plan = (id: string) =>
       attachmentSendRows({

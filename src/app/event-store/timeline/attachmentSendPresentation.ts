@@ -25,14 +25,19 @@ export const memberTimelineSet = (room: Room, event: MatrixEvent, fallback: Even
     : room.getUnfilteredTimelineSet();
 };
 
-export const hasAttachmentSendReactions = (
+export const hasAttachmentSendRowOwner = (
   room: Room,
   event: MatrixEvent,
-  timelineSet: EventTimelineSet
+  timelineSet: EventTimelineSet,
+  resolvedReplyCount?: number
 ): boolean => {
   const id = event.getId()!;
   const memberSet = memberTimelineSet(room, event, timelineSet);
+  const replyCount =
+    resolvedReplyCount ??
+    getVisibleThreadMessageCount(room.getThread(id), getKnownThreadReplyCount(event));
   return (
+    replyCount > 0 ||
     !!getEventReactions(timelineSet, id)?.getRelations().length ||
     (memberSet !== timelineSet && !!getEventReactions(memberSet, id)?.getRelations().length)
   );
@@ -82,14 +87,15 @@ export const projectAttachmentSends = (
     pins ??= new Set(getRoomPinnedEventIds(room));
     for (const file of files) {
       const id = file.getId()!;
-      const replyCount =
-        related?.threadRecords?.get(id)?.status.replyCount ??
-        getVisibleThreadMessageCount(room.getThread(id), getKnownThreadReplyCount(file));
       if (
         pins.has(id) ||
         related?.forksByThread?.get(file.threadRootId ?? id)?.has(id) ||
-        replyCount > 0 ||
-        hasAttachmentSendReactions(room, file, roomSet) ||
+        hasAttachmentSendRowOwner(
+          room,
+          file,
+          roomSet,
+          related?.threadRecords?.get(id)?.status.replyCount
+        ) ||
         isSilentScheduledEvent(file, room)
       )
         return false;
