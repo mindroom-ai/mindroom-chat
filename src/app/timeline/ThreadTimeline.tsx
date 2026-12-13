@@ -386,7 +386,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // The feature revision includes trust changes in this room and cross-room fork prefixes.
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const relatedKeys = useRelatedAttachmentKeys();
-  // A reply can sort before the root when their timestamps tie.
+  // Find the root by ID rather than assuming it is the first own event.
   const roomRoot = relatedKeys.length
     ? ownThreadEvents.find(
         (event) =>
@@ -845,7 +845,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       (event) => {
         const roomId = event.getRoomId();
         return roomId && roomId !== room.roomId ? (mx.getRoom(roomId) ?? undefined) : room;
-      }
+      },
+      threadId
     );
   }, [
     forkPrefix.events,

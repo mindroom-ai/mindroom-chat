@@ -231,7 +231,8 @@ export const collectThreadSilentWakeBreaks = (
   visibleEvents: readonly MatrixEvent[],
   silentWakes: Iterable<MatrixEvent>,
   room: Room,
-  roomForPrefix: (event: MatrixEvent) => Room | undefined
+  roomForPrefix: (event: MatrixEvent) => Room | undefined,
+  threadId?: string
 ): ReadonlySet<string> | undefined => {
   const breaks = new Set<string>();
   // Prefix segments stay in their resolved order, even if their clocks disagree.
@@ -260,14 +261,14 @@ export const collectThreadSilentWakeBreaks = (
       if (id && event.status !== EventStatus.CANCELLED && isSilentScheduledWake(event, room))
         wakesById.set(id, event);
     }
-    const sortedWakes = [...wakesById.values()].sort(compareThreadRenderOrder);
+    const compare = (a: MatrixEvent, b: MatrixEvent) => compareThreadRenderOrder(a, b, threadId);
+    const sortedWakes = [...wakesById.values()].sort(compare);
     let w = 0;
-    // Own rows already use this order. Consume each wake just once, including ties by event ID.
+    // Match the own rows, including the root on ties, and consume each wake just once.
     for (let i = 0; i < ownEvents.length && w < sortedWakes.length; i += 1) {
       const event = ownEvents[i]!;
       const before = w;
-      while (w < sortedWakes.length && compareThreadRenderOrder(sortedWakes[w]!, event) <= 0)
-        w += 1;
+      while (w < sortedWakes.length && compare(sortedWakes[w]!, event) <= 0) w += 1;
       if (i > 0 && w > before) {
         const id = event.getId();
         if (id) breaks.add(id);
