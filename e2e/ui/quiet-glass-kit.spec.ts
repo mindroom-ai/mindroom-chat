@@ -125,6 +125,27 @@ for (const phone of [false, true]) {
   });
 }
 
+test('scrolls to the date input and actions past wrapped presets in a short viewport @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 320 });
+  await page.goto(path);
+  await openInspector(page);
+  await inspector(page).getByRole('button', { name: 'Due date' }).click();
+  const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+  const apply = popup.getByRole('button', { name: 'Apply', exact: true });
+  await expect(apply).not.toBeInViewport({ ratio: 1 });
+
+  await popup.getByRole('button', { name: 'Tomorrow after the trail walk' }).hover();
+  await page.mouse.wheel(0, 600);
+  await expect(popup.getByLabel('Due date')).toBeInViewport({ ratio: 1 });
+  await expect(popup.getByRole('button', { name: 'Clear', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(apply).toBeInViewport({ ratio: 1 });
+  await apply.click();
+  await expect(popup).toBeHidden();
+  await expect(inspector(page)).toBeVisible();
+});
+
 test('the end-docked inspector closes child pickers first, while the page stays interactive @webkit', async ({
   page,
 }) => {

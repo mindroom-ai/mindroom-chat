@@ -122,7 +122,16 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
               value={due}
               onChange={setDue}
               clearable
-              presets={[{ label: 'End of week', value: '2030-06-14' }]}
+              presets={[
+                { label: 'Tomorrow after the trail walk', value: '2030-06-13' },
+                { label: 'End of this work week', value: '2030-06-14' },
+                { label: 'After the Saturday survey', value: '2030-06-15' },
+                { label: 'Monday planning session', value: '2030-06-17' },
+                { label: 'Next equipment check', value: '2030-06-19' },
+                { label: 'End of next work week', value: '2030-06-21' },
+                { label: 'Next volunteer meeting', value: '2030-06-26' },
+                { label: 'End of the current month', value: '2030-06-30' },
+              ]}
             />
           </PropertyRow>
           <PropertyRow label="Tags">
