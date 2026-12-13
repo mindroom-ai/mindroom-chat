@@ -305,40 +305,43 @@ it.each([false, true])('follows a reply mention edited only in a listing (now %s
   }
 });
 
-it.each([false, true])('follows a detached reply mention edited only in sync (now %s)', async (now) => {
-  const mentions = { 'm.mentions': { user_ids: [ME] } };
-  const original = reply('$reply', 200, 'Lavender', now ? {} : mentions);
-  const warm = setup();
-  await warm.addLiveEvents([root(), original], { addToState: false, fromCache: true });
-  const initial = captureLive(warm, liveEntry(warm));
-  const room = setup();
-  await room.addLiveEvents([root()], { addToState: false, fromCache: true });
-  const local = { reply: new MatrixEvent(original.event) };
-  const project = () => createCheckpointRoomReader(room, ME)(initial, liveEntry(room), local);
-  expect(project().entry?.isForUser).toBe(!now);
-  const edit = reply('$edit', 300, '* Rosemary', {
-    'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
-    'm.new_content': { msgtype: 'm.text', body: 'Rosemary', ...(now && mentions) },
-  });
-  const stop = keepSyncedEdits(room.client);
-  try {
-    await room.addLiveEvents([edit], { addToState: false });
-    room.client.emit(ClientEvent.Event, edit);
-    const fresh = project();
-    expect(room.findEventById('$reply')).toBeFalsy();
-    expect(local.reply.replacingEvent()).toBeFalsy();
-    const saved = fresh.next!.fact;
-    expect(saved.replyEdit?.eventId).toBe('$edit');
-    expect.soft(saved.presentation?.replyParticipation?.eventId).toBe(now ? '$reply' : undefined);
-    for (const row of [fresh, createCheckpointRoomReader(setup(), ME)(saved)]) {
-      expect(row.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Rosemary');
-      expect(row.entry?.searchableText).toContain('rosemary');
-      expect.soft(row.entry).toMatchObject({ isInvolved: now, isForUser: now });
+it.each([false, true])(
+  'follows a detached reply mention edited only in sync (now %s)',
+  async (now) => {
+    const mentions = { 'm.mentions': { user_ids: [ME] } };
+    const original = reply('$reply', 200, 'Lavender', now ? {} : mentions);
+    const warm = setup();
+    await warm.addLiveEvents([root(), original], { addToState: false, fromCache: true });
+    const initial = captureLive(warm, liveEntry(warm));
+    const room = setup();
+    await room.addLiveEvents([root()], { addToState: false, fromCache: true });
+    const local = { reply: new MatrixEvent(original.event) };
+    const project = () => createCheckpointRoomReader(room, ME)(initial, liveEntry(room), local);
+    expect(project().entry?.isForUser).toBe(!now);
+    const edit = reply('$edit', 300, '* Rosemary', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { msgtype: 'm.text', body: 'Rosemary', ...(now && mentions) },
+    });
+    const stop = keepSyncedEdits(room.client);
+    try {
+      await room.addLiveEvents([edit], { addToState: false });
+      room.client.emit(ClientEvent.Event, edit);
+      const fresh = project();
+      expect(room.findEventById('$reply')).toBeFalsy();
+      expect(local.reply.replacingEvent()).toBeFalsy();
+      const saved = fresh.next!.fact;
+      expect(saved.replyEdit?.eventId).toBe('$edit');
+      expect.soft(saved.presentation?.replyParticipation?.eventId).toBe(now ? '$reply' : undefined);
+      for (const row of [fresh, createCheckpointRoomReader(setup(), ME)(saved)]) {
+        expect(row.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Rosemary');
+        expect(row.entry?.searchableText).toContain('rosemary');
+        expect.soft(row.entry).toMatchObject({ isInvolved: now, isForUser: now });
+      }
+    } finally {
+      stop();
     }
-  } finally {
-    stop();
   }
-});
+);
 
 it('drops a standalone mention when a readable root edit removes it', () => {
   const room = setup();

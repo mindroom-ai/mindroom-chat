@@ -150,8 +150,7 @@ export const createAllThreadsRoomSnapshot = (
       if (!row) {
         // A detached reply has no SDK parent to invalidate. Let the normal projection
         // resolve its edit and recapture the proof, just as on a later hydration.
-        for (const { local, fact } of rows.values())
-          if (local?.reply?.getId() === id) return fact;
+        for (const { local, fact } of rows.values()) if (local?.reply?.getId() === id) return fact;
         return undefined;
       }
       const previous = row.fact;

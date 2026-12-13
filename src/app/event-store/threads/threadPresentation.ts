@@ -28,10 +28,7 @@ import {
   getRetainedThreadSummaryReply,
   getThreadSummaryReply,
 } from '../../matrix/client/unopenedThreadEdits';
-import {
-  getBundledThreadPreviews,
-  getThreadPreviewRevisionTs,
-} from './threadBundledPreviews';
+import { getBundledThreadPreviews, getThreadPreviewRevisionTs } from './threadBundledPreviews';
 import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import { pickPreferredThreadRootPreviewText } from './compactThreadRootData';
 import {
@@ -211,9 +208,7 @@ export const resolveThreadPresentationSnapshot = ({
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
   const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
-  const bundle =
-    bundledPreviews ??
-    getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
+  const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
   const summaryReply = bundle.source ? bundle.source.sdkReply : getThreadSummaryReply(thread);
@@ -259,7 +254,11 @@ export const resolveThreadPresentationSnapshot = ({
   // copies of each ID together before deciding whether it is a caption, title or reply.
   const selected = evidence?.reply;
   const extras = [summaryReply, bundledReply, evidence?.detachedCaption];
-  const remaining = new Set([selected?.source.eventId, rootCaptionId, ...extras.map((e) => e?.getId())]);
+  const remaining = new Set([
+    selected?.source.eventId,
+    rootCaptionId,
+    ...extras.map((e) => e?.getId()),
+  ]);
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
   let failedReply: MatrixEvent | undefined;
@@ -274,7 +273,13 @@ export const resolveThreadPresentationSnapshot = ({
     const revision =
       selected?.source.eventId === id
         ? selected
-        : resolveThreadRevision(room, id, copies, isCaption ? evidence?.caption : undefined, thread?.timelineSet);
+        : resolveThreadRevision(
+            room,
+            id,
+            copies,
+            isCaption ? evidence?.caption : undefined,
+            thread?.timelineSet
+          );
     if (isCaption) {
       if (revision) caption = threadPreviewSource(revision);
       return;

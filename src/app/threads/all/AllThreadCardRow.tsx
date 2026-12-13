@@ -8,7 +8,11 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
-import { threadRootForDisplay, threadRootPluginEvent, type LocalThreadSignalEvents } from '../cross-room/threadSignals';
+import {
+  threadRootForDisplay,
+  threadRootPluginEvent,
+  type LocalThreadSignalEvents,
+} from '../cross-room/threadSignals';
 import { getThreadSignalsReader, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
 import {
   CompactThreadCardRow,

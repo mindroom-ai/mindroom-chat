@@ -51,7 +51,10 @@ import {
   MINDROOM_TOOL_APPROVAL_EVENT,
   parseToolApprovalExpiryTimestamp,
 } from '../../matrix/protocol/toolApproval';
-import { resolveThreadRevision, type ThreadRevision } from '../../event-store/threads/threadRevision';
+import {
+  resolveThreadRevision,
+  type ThreadRevision,
+} from '../../event-store/threads/threadRevision';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 
@@ -187,12 +190,28 @@ export type LocalThreadSignalEvents = {
   threadBundle?: ThreadBundleEvidence;
 };
 
-export const threadRootForDisplay = (room: Room, id: string, selected?: LocalThreadSignalEvents['root']) => {
+export const threadRootForDisplay = (
+  room: Room,
+  id: string,
+  selected?: LocalThreadSignalEvents['root']
+) => {
   if (!selected)
-    return resolveThreadRevision(room, id, [getThreadRootCandidate(room, id)], undefined, room.getUnfilteredTimelineSet?.());
+    return resolveThreadRevision(
+      room,
+      id,
+      [getThreadRootCandidate(room, id)],
+      undefined,
+      room.getUnfilteredTimelineSet?.()
+    );
   const { event, source } = selected;
-  if (!event || event.isRedacted() || (!event.isEncrypted() && room.hasEncryptionStateEvent()) ||
-    isKnownRedactedEventId(room, id) || (source.edit && isKnownRedactedEventId(room, source.edit.eventId))) return undefined;
+  if (
+    !event ||
+    event.isRedacted() ||
+    (!event.isEncrypted() && room.hasEncryptionStateEvent()) ||
+    isKnownRedactedEventId(room, id) ||
+    (source.edit && isKnownRedactedEventId(room, source.edit.eventId))
+  )
+    return undefined;
   return selected;
 };
 
@@ -210,7 +229,9 @@ export const threadRootPluginEvent = (
     return undefined;
   }
   const selected = root === undefined ? threadRootForDisplay(room, entry.threadRootId) : root;
-  return selected?.event ? threadMessagePluginEvent(room.roomId, selected.event, selected.content ?? {}) : undefined;
+  return selected?.event
+    ? threadMessagePluginEvent(room.roomId, selected.event, selected.content ?? {})
+    : undefined;
 };
 
 const countsAsNews = (
@@ -372,7 +393,11 @@ export const readThreadSignals = (
   resolvedTs?: number,
   local?: LocalThreadSignalEvents & { repliesRead?: boolean }
 ): ThreadSignals => {
-  const { thread, all, rootRevision, rootSender, replies, detached } = threadEvents(room, rootId, local);
+  const { thread, all, rootRevision, rootSender, replies, detached } = threadEvents(
+    room,
+    rootId,
+    local
+  );
   const root = rootRevision?.event;
   const isAgent = (senderId: string | undefined) => isTrustedMindroomAgent(senderId, userId, room);
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
@@ -480,9 +505,11 @@ export const readThreadSignals = (
     // The message it answers, or the router's relay of it, names whom the agent asks.
     // The first turn of a thread answers its root, which the thread's events need not hold.
     const sourceId = questionSourceId(newestAgentReply);
-    const source = sourceId === rootId ? root :
-      all.find((event) => event.getId() === sourceId) ??
-      (local && sourceId ? room.findEventById(sourceId) : undefined);
+    const source =
+      sourceId === rootId
+        ? root
+        : (all.find((event) => event.getId() === sourceId) ??
+          (local && sourceId ? room.findEventById(sourceId) : undefined));
     const content = sourceId === rootId ? rootRevision?.content : source?.getContent();
     const asker = content?.[ORIGINAL_SENDER_KEY] ?? source?.getSender();
     const askedSomeoneElse = typeof asker === 'string' && asker !== userId && !isAgent(asker);
@@ -493,8 +520,13 @@ export const readThreadSignals = (
 
   // A root that names the user, unread, mentions them too. The root is a main-timeline message:
   // the main timeline's receipts read it, as the room's unread state reads it.
-  const mention = unread.findLast(({ content }) => namesUser(content, userId))?.event ??
-    (root && namesUser(rootRevision?.content ?? {}, userId) && isMainTimelineMessageUnread(room, root, userId) ? root : undefined);
+  const mention =
+    unread.findLast(({ content }) => namesUser(content, userId))?.event ??
+    (root &&
+    namesUser(rootRevision?.content ?? {}, userId) &&
+    isMainTimelineMessageUnread(room, root, userId)
+      ? root
+      : undefined);
   const mentionedMe =
     !!mention || room.getThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight) > 0;
   const mentionedBy = mention?.getSender();

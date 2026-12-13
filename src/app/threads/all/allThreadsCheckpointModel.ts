@@ -19,7 +19,11 @@ import {
   getThreadSummaryReply,
   getThreadSummaryReplyThrough,
 } from '../../matrix/client/unopenedThreadEdits';
-import { resolveThreadRevision, type ThreadRevision, type ThreadSource } from '../../event-store/threads/threadRevision';
+import {
+  resolveThreadRevision,
+  type ThreadRevision,
+  type ThreadSource,
+} from '../../event-store/threads/threadRevision';
 import { hasCheckpointThreadEvidence } from './allThreadsCheckpointWindow';
 import {
   scrubAllThreadsLocalEvents,
@@ -182,8 +186,11 @@ const plaintextReplySource = (
   const input = { room, userId: room.myUserId, thread: undefined, bundledPreviews: {} };
   const direct = findInvolvedReply(visible, room.myUserId, selected);
   if (direct) return { eventId: direct.getId()!, senderId: direct.getSender() };
-  const relay = [ ...visible, selected?.event, summary, bundle ].findLast((event) =>
-    event && isVisibleThreadReplyEvent(event, room) && hasAgentPostForUser({ ...input, visibleReplies: [event] })
+  const relay = [...visible, selected?.event, summary, bundle].findLast(
+    (event) =>
+      event &&
+      isVisibleThreadReplyEvent(event, room) &&
+      hasAgentPostForUser({ ...input, visibleReplies: [event] })
   );
   if (relay)
     return { eventId: relay.getId()!, senderId: relay.getSender(), agentId: relay.getSender() };
@@ -364,9 +371,10 @@ export const createCheckpointRoomReader = (
 
     const localTitle = omissionProvesZero ? undefined : permitted(restored?.title);
     // Only a non-live choice needs to accompany the card. Never retain the edit event.
-    const detachedRoot = selectedRoot && selectedRoot.event !== sdkRoot
-      ? { event: selectedRoot.event, content: selectedRoot.content, source: selectedRoot.source }
-      : undefined;
+    const detachedRoot =
+      selectedRoot && selectedRoot.event !== sdkRoot
+        ? { event: selectedRoot.event, content: selectedRoot.content, source: selectedRoot.source }
+        : undefined;
     const local =
       detachedRoot || detached || localTitle || waiting?.length
         ? { root: detachedRoot, reply: detached, waiting }

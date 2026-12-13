@@ -534,9 +534,13 @@ export const buildThreadRecord = ({
         {
           getContent: (event) => {
             const id = event.getId()!;
-            const selected = id === threadRootId ? evidence?.preview?.root : evidence?.preview?.reply;
+            const selected =
+              id === threadRootId ? evidence?.preview?.root : evidence?.preview?.reply;
             if (selected?.source.eventId === id) return selected.content ?? {};
-            return resolveThreadRevision(room, id, [event], undefined, thread?.timelineSet)?.content ?? {};
+            return (
+              resolveThreadRevision(room, id, [event], undefined, thread?.timelineSet)?.content ??
+              {}
+            );
           },
         }
       )
@@ -650,12 +654,7 @@ export const buildThreadRecord = ({
   );
   const currentUserParticipated =
     !!currentUserId &&
-    currentUserTookPart(
-      currentUserId,
-      thread,
-      resolvedThreadRootEvent,
-      bundledPreviews?.source
-    );
+    currentUserTookPart(currentUserId, thread, resolvedThreadRootEvent, bundledPreviews?.source);
 
   return {
     roomId: room.roomId,

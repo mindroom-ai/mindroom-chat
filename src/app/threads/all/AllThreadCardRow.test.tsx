@@ -30,6 +30,7 @@ vi.mock('../../plugins/pluginEntries', () => ({
       plugin: {
         messageRenderers: [
           {
+            trust: 'server',
             match: ({ content }) => 'com.example.preview' in content,
             Component: () => null,
             preview: ({ content }) => {

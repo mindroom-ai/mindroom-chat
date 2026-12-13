@@ -68,14 +68,25 @@ type ThreadInvolvementInput = {
   selectedReply?: ThreadRevision;
 };
 
-const involvesUser = (event: MatrixEvent | undefined, userId: string, content?: Record<string, unknown>) =>
-  event?.getSender?.() === userId || (content ? mentions(content, userId) : directlyMentions(event, userId));
+const involvesUser = (
+  event: MatrixEvent | undefined,
+  userId: string,
+  content?: Record<string, unknown>
+) =>
+  event?.getSender?.() === userId ||
+  (content ? mentions(content, userId) : directlyMentions(event, userId));
 
 /** A saved revision with no event also displaces an older loaded mention. */
-export const findInvolvedReply = (replies: MatrixEvent[], userId: string, selected?: ThreadRevision) => {
-  if (selected?.event && involvesUser(selected.event, userId, selected.content)) return selected.event;
-  return replies.findLast((event) =>
-    (!selected || event.getId() !== selected.source.eventId) && involvesUser(event, userId)
+export const findInvolvedReply = (
+  replies: MatrixEvent[],
+  userId: string,
+  selected?: ThreadRevision
+) => {
+  if (selected?.event && involvesUser(selected.event, userId, selected.content))
+    return selected.event;
+  return replies.findLast(
+    (event) =>
+      (!selected || event.getId() !== selected.source.eventId) && involvesUser(event, userId)
   );
 };
 
@@ -89,7 +100,11 @@ export const isUserInvolvedInThread = ({
 }: ThreadInvolvementInput): boolean =>
   !!userId &&
   (involvesUser(rootEvent, userId, rootContent) ||
-    !!findInvolvedReply(visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread), userId, selectedReply));
+    !!findInvolvedReply(
+      visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread),
+      userId,
+      selectedReply
+    ));
 
 /**
  * Attribution uses the root and loaded visible replies, plus detached replies only when incomplete.
@@ -115,7 +130,9 @@ export const hasAgentPostForUser = ({
 
   if (
     postedForUser(rootEvent) ||
-    (selectedReply?.event && postedForUser(selectedReply.event) && !isThreadSummaryEvent(selectedReply.event)) ||
+    (selectedReply?.event &&
+      postedForUser(selectedReply.event) &&
+      !isThreadSummaryEvent(selectedReply.event)) ||
     (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
       (event) => postedForUser(event) && !isThreadSummaryEvent(event)
     )
@@ -176,7 +193,16 @@ export const resolveThreadInvolvement = ({
     liveReplyCount === 0
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
-  const input = { room, rootEvent, rootContent, thread, userId, visibleReplies, selectedReply, bundledPreviews };
+  const input = {
+    room,
+    rootEvent,
+    rootContent,
+    thread,
+    userId,
+    visibleReplies,
+    selectedReply,
+    bundledPreviews,
+  };
   const isInvolved =
     (!!userId && rootSenderId === userId) ||
     pendingOwnFirstReplyTs !== undefined ||
