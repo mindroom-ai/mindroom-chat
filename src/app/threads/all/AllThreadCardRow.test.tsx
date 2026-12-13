@@ -177,6 +177,7 @@ it('uses the listed root edit even when the SDK keeps a more recent reply', asyn
     const row = createCheckpointRoomReader(room, userId)(undefined, liveEntry(room));
     expect(row.entry).toMatchObject({ rootPreviewText: 'Rosemary', isInvolved: true });
     expect(row.next?.fact.rootEdit?.eventId).toBe('$edit');
+    expect(row.next?.fact.replyId).toBe('$new');
     const signals = getThreadSignalsReader(mx).read(room, row.entry!, userId, NOW, row.local);
     expect.soft(signals.mentionedMe).toBe(true);
     render(card(row.entry!, {}, row.local));

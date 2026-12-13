@@ -9,6 +9,7 @@ import {
   EventTimelineSet,
   KnownMembership,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   RoomStateEvent,
@@ -58,6 +59,7 @@ import {
   loadAllThreadsCheckpoint,
   loadCachedEventsAcrossRoomScopes,
   loadCachedRoomEvent,
+  loadCachedThreadEvent,
   loadCachedThreadRootsForRoom,
   deleteRoomEventsFromCache,
   saveRoomEventsToCache,
@@ -2399,6 +2401,46 @@ it('refreshes a mounted detached reply on sync before the thread loads', async (
   }
 });
 
+it.each([
+  [350, '$bundled'],
+  [450, '$live'],
+] as const)(
+  'saves the newest viewport edit without changing the SDK reply (live edit at %i)',
+  async (ts, newest) => {
+    const { page, roomById, reportViewport } = setup();
+    const room = roomById.get(ORCHARD)!;
+    const event = root();
+    const held = reply('$reply', 300, 'Original');
+    const edit = (id: string, time: number) =>
+      reply(id, time, `* ${id}`, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', body: id },
+      });
+    await room.addLiveEvents([event, held], { addToState: false, fromCache: true });
+    const applied = edit('$live', ts);
+    held.makeReplaced(applied);
+    const latest = {
+      ...held.event,
+      unsigned: { 'm.relations': { 'm.replace': edit('$bundled', 400).event } },
+    };
+    event.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: latest } } });
+    const live = liveEntry(room);
+    render(page(false, [live]));
+    await screen.findByText('Plant the lavender');
+    expect(room.findEventById('$reply')).toBe(held);
+    const replaced = vi.fn();
+    held.on(MatrixEventEvent.Replaced, replaced);
+    act(() => reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] }));
+    await waitFor(async () => {
+      const cached = await loadCachedThreadEvent(SESSION, ORCHARD, '$root', '$reply');
+      expect(cached?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(newest);
+    });
+    expect(replaced).not.toHaveBeenCalled();
+    expect(held.replacingEvent()).toBe(applied);
+    expect(held.getUnsigned()['m.relations']?.['m.replace']).toBeUndefined();
+  }
+);
+
 it('keeps a newer bundled root edit and its mention after the cached event scrolls away', async () => {
   const warm = setup().roomById.get(ORCHARD)!;
   await warm.addLiveEvents([root(), reply('$answer', 200, 'Bring a spade')], {
@@ -2886,7 +2928,7 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
 });
 
-it('discards the checkpoint when a room is forgotten elsewhere without a leave', async () => {
+it.each([false, true])('drops forgotten room checkpoints (immediate stop: %s)', async (stop) => {
   const { mx } = setup();
   const engine = createSyncEngine({ mx });
   const lease = captureAllThreadsWriteLease(engine.sessionId, ORCHARD);
@@ -2898,6 +2940,7 @@ it('discards the checkpoint when a room is forgotten elsewhere without a leave',
     expect((await load()).get(ORCHARD)).toEqual(facts);
     mx.store.removeRoom(ORCHARD);
     mx.emit(ClientEvent.DeleteRoom, ORCHARD);
+    if (stop) engine.stop(); // Revoking pending writes must not cancel the queued removal.
     expect.soft((await load()).has(ORCHARD)).toBe(false);
     expect(await saveAllThreadsFacts(lease, facts)).toBe(false);
   } finally {

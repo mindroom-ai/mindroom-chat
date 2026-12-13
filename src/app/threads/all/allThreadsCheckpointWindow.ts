@@ -1,10 +1,9 @@
-import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
   captureCacheStoreWriteLease,
-  createPreferLiveEventMapper,
   decryptDetachedEvents,
   isCacheStoreWriteLeaseCurrent,
   loadCachedEventsAcrossRoomScopes,
@@ -14,7 +13,6 @@ import {
   yieldMacrotask,
   type AllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
-import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import type { SyncEngine } from '../../event-store/engine/types';
 import {
   getKnownThreadReplyCount,
@@ -23,7 +21,7 @@ import {
 } from '../../event-store/threads/threadUtils';
 import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { isKnownRedactedEventId, mergeRawEventRevisions } from '../../matrix/eventRevision';
 import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
 import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import {
@@ -293,7 +291,6 @@ export const reportCheckpointViewport = async (
     if (held?.room.hasEncryptionStateEvent() && visit.searchRooms?.has(anchor.roomId)) continue;
     held?.releaseLocal(anchor.rootId, 'viewport');
   }
-  const readers = new Map<Room, (raw: IEvent) => MatrixEvent>();
   const requested = new Map<string, RoomSnapshot>();
   const missing = location.anchors.filter((anchor) => {
     const { roomId, rootId } = anchor;
@@ -315,17 +312,15 @@ export const reportCheckpointViewport = async (
       // A standalone is room history, not a thread to recreate from cache.
       if (!hasCheckpointThreadEvidence(room, rootId, row?.fact))
         persist.persistRoomEventCache([root]);
-      else {
-        let mapper = readers.get(room);
-        if (!mapper) {
-          mapper = readOnlyEventMapper(
-            room,
-            createPreferLiveEventMapper(room, mx.getEventMapper())
-          );
-          readers.set(room, mapper);
-        }
-        persistThreadListRoot(room, persist, rootId, root, mapper);
-      }
+      else
+        persistThreadListRoot(room, persist, rootId, root, (raw) => {
+          // Serialize both revisions without mapping the bundle onto an SDK-owned reply.
+          const held = room.findEventById(raw.event_id);
+          const copy = new MatrixEvent(mergeRawEventRevisions(held?.event, raw));
+          const edit = held?.replacingEvent();
+          if (edit) copy.makeReplaced(edit);
+          return copy;
+        });
     }
     if (departing || !row || snapshot.pending.has(rootId)) return false;
     const thread = room.getThread(rootId);

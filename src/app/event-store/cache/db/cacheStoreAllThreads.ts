@@ -421,13 +421,16 @@ const notifyRemoval = (sessionId: string) => {
 
 /** Leaving a room invalidates its reopen facts, not the user's other offline data. */
 export const discardAllThreadsRoom = async (sessionId: string, roomId: string) => {
-  const fence = roomFence(captureCacheStoreWriteLease(sessionId, roomId), roomId);
-  fence.discarded = true;
-  const removal = updateMetaRecord(sessionId, roomId, SCOPE, (_row, store) => {
-    store.delete(buildMetaKey(roomId, SCOPE));
+  roomFence(captureCacheStoreWriteLease(sessionId, roomId), roomId).discarded = true;
+  // Queue before notifying readers. Unlike a save, a removal must survive engine shutdown.
+  const removal = openCacheStore(sessionId).then((db) => {
+    if (!db) return undefined;
+    const txn = db.transaction(META_STORE, 'readwrite');
+    txn.objectStore(META_STORE).delete(buildMetaKey(roomId, SCOPE));
+    return transactionComplete(txn);
   });
   notifyRemoval(sessionId);
-  await removal.catch(() => undefined);
+  await removal.catch((error) => reportCacheWriteError('allThreadsCheckpoint.discard', error));
 };
 
 /** Part of the existing event removal transaction, including removal of bundled relations. */
@@ -557,8 +560,10 @@ const write = async (
         } satisfies CachedMetaRecord);
       saved = true;
     };
-    if ('scrollTop' in value) put({ v: 2, location: normalizeLocation(value) });
-    else if (fence) {
+    if ('scrollTop' in value) {
+      const location = normalizeLocation(value);
+      if (location) put({ v: 2, location });
+    } else if (fence) {
       readFacts(store, { sessionId, roomId, fence }, value, (facts) => {
         if (isEncryptedRoom(sessionId, roomId)) facts = facts.map(pointerOnly);
         put({ v: 2, facts });

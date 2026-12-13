@@ -184,14 +184,23 @@ describe('readThreadSignals', () => {
   it('restores an offscreen unanswered question without masking a live answer or expiration', async () => {
     const { room, thread } = await setup(ME, []);
     const pending = question('$pending', NOW - 1000);
-    const local = { waiting: [pending] };
+    const local = { waiting: [pending], repliesRead: true };
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
-    expect(readThreadSignals(room, ROOT, ME, NOW, undefined, local).pendingQuestion?.eventId).toBe(
-      '$pending'
-    );
+    expect(readThreadSignals(room, ROOT, ME, NOW, undefined, local)).toMatchObject({
+      pendingQuestion: { eventId: '$pending' },
+      newCount: 0,
+    });
     expect(
       readThreadSignals(room, ROOT, ME, NOW + QUESTION_WAITS_MS, undefined, local).pendingQuestion
     ).toBeUndefined();
+    const finish = event({ id: '$done', ts: NOW, sender: AGENT, editOf: '$pending' });
+    finish.getContent()['io.mindroom.stream_status'] = 'completed';
+    finish.getContent()['m.new_content'] = pending.getContent();
+    pending.makeReplaced(finish);
+    expect(readThreadSignals(room, ROOT, ME, NOW, undefined, local).newCount).toBe(1);
+    pending.makeReplaced();
+    thread.addEvents([pending], false);
+    expect(readThreadSignals(room, ROOT, ME, NOW, undefined, local).newCount).toBe(1);
     thread.addEvents([event({ id: '$answer', ts: NOW, sender: ME })], false);
     await vi.waitFor(() =>
       expect(thread.events.some((event) => event.getId() === '$answer')).toBe(true)
@@ -467,6 +476,9 @@ describe('readThreadSignals', () => {
     // The first turn of Bob's thread answers its root, which the thread's events need not hold.
     const { room: bobsRoot } = await setup(BOB, [asks('$q', ROOT)]);
     expect(readThreadSignals(bobsRoot, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    const opaque = event({ id: ROOT, ts: 1000, sender: BOB, type: 'm.room.encrypted' });
+    const { room: locked } = await setup(opaque, [asks('$q', ROOT)]);
+    expect(readThreadSignals(locked, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
 
     // The router relays the user's message; the agent answers the relay.
     const relay = event({

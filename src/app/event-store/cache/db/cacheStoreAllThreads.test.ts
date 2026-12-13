@@ -79,10 +79,9 @@ describe('All threads checkpoint', () => {
       scrollTop: 527,
       anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -12 }],
     };
-    await saveAllThreadsLocation(
-      captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM),
-      location
-    );
+    const lease = captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM);
+    await saveAllThreadsLocation(lease, location);
+    expect(await saveAllThreadsLocation(lease, { ...location, scrollTop: -1 })).toBe(false);
     const { facts, location: loaded } = await load(GARDEN, '!absent:example.org');
     expect([...facts]).toEqual([[GARDEN, [fact('$bench', false)]]]);
     expect(loaded).toEqual(location);

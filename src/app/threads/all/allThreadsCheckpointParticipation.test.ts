@@ -1,6 +1,7 @@
 import { ClientEvent, Direction, MatrixEvent, RoomEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
+import { scanStandaloneThreadEntries } from './standaloneThreadEntries';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -51,11 +52,11 @@ it.each(['$reply', '$finish'])('keeps %s read in Quiet across a partial replay',
   if (id === '$finish')
     cachedReply.setUnsigned({ 'm.relations': { 'm.replace': edit(id, 350, true).event } });
   listRoot(warm, event, cachedReply);
-  const receipt = (scope: { thread_id?: string } = {}) =>
+  const receipt = (scope: { thread_id?: string } = {}, target = id) =>
     new MatrixEvent({
       room_id: ROOM,
       type: 'm.receipt',
-      content: { [id]: { 'm.read': { [ME]: { ...scope, ts: 500 } } } },
+      content: { [target]: { 'm.read': { [ME]: { ...scope, ts: 500 } } } },
     });
   warm.addReceipt(receipt({ thread_id: '$root' }));
   const now = 10 * 86400000;
@@ -106,6 +107,36 @@ it.each(['$reply', '$finish'])('keeps %s read in Quiet across a partial replay',
     msgtype: 'm.notice',
     'io.mindroom.thread_summary': true,
   });
+  if (id === '$finish') {
+    // A standalone can advance the saved preview before the SDK discovers the thread.
+    const early = setup();
+    const retry = new MatrixEvent(cachedReply.event);
+    retry.makeReplaced(edit('$retry', 420, true));
+    const restored = { ...local, reply: retry };
+    const offline = createCheckpointRoomReader(early, ME)(fact, undefined, restored);
+    expect(offline.entry?.isUnread).toBe(true);
+    expect(reader.read(early, offline.entry!, ME, now, offline.local).newCount).toBe(1);
+    await early.addLiveEvents([new MatrixEvent({ ...root().event, sender: ME })], replay);
+    const [standalone] = scanStandaloneThreadEntries(early, ME).entries;
+    expect(early.getThread('$root')).toBeFalsy();
+    const fresh = createCheckpointRoomReader(early, ME)(fact, standalone, restored);
+    expect(fresh.next?.fact).toMatchObject({
+      replyTs: 420,
+      unreadReply: { eventId: '$reply', ts: 420 },
+    });
+    const stop = keepUnthreadedReceiptEvents(early.client);
+    early.client.reEmitter.reEmit(early, [RoomEvent.Receipt]);
+    try {
+      await early.addLiveEvents([new MatrixEvent(title.event)], replay);
+      const projectRetry = () =>
+        createCheckpointRoomReader(early, ME)(fresh.next!.fact, liveEntry(early), restored);
+      expect(projectRetry().entry?.isUnread).toBe(true);
+      early.addReceipt(receipt({ thread_id: '$root' }, '$retry'));
+      expect(projectRetry().entry?.isUnread).toBe(false);
+    } finally {
+      stop();
+    }
+  }
   await cold.addLiveEvents([title], replay);
   const thread = cold.getThread('$root')!;
   thread.timelineSet.getLiveTimeline().setPaginationToken('limited', Direction.Backward);
@@ -133,6 +164,8 @@ it.each(['$reply', '$finish'])('keeps %s read in Quiet across a partial replay',
       expect(row.entry?.isUnread).toBe(true);
       expect(reader.read(cold, row.entry!, ME, now, row.local).newCount).toBe(1);
     }
+    cold.addReceipt(receipt({ thread_id: '$root' }, '$retry'));
+    expect(project(corrected).entry?.isUnread).toBe(false);
     return;
   }
   const stop = keepUnthreadedReceiptEvents(cold.client);

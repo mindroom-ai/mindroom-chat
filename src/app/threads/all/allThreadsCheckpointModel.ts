@@ -13,6 +13,7 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import {
   getThreadSummaryEventInfo,
+  isThreadSummaryEvent,
   pickLatestThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import {
@@ -62,6 +63,7 @@ import {
   getUnreadThreadReply,
   getThreadListRoot,
   hasCompleteServerThreadList,
+  isReplyUnread,
 } from '../../event-store/threads/roomThreadList';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -343,13 +345,12 @@ export const createCheckpointRoomReader = (
         !isSeenThreadRoot(userId, room.roomId, id);
 
     // An approval can be newer than the text preview. Select its source once for display and save.
-    const savedReplyTs = fact?.replyId === replyId ? fact?.replyTs : undefined;
     const latest =
       (live?.isUnread || detached) && thread && exactCount !== 0
-        ? getUnreadThreadReply(thread, userId, receipts, detached, savedReplyTs)
+        ? getUnreadThreadReply(thread, userId, receipts, detached)
         : undefined;
     const eventId = latest?.getId();
-    const observed =
+    let unreadReply =
       latest && eventId && !gone(eventId)
         ? {
             eventId,
@@ -357,18 +358,33 @@ export const createCheckpointRoomReader = (
           }
         : undefined;
     const previousUnread = fact?.unreadReply;
-    let unreadReply = observed;
     if (
       previousUnread &&
       previousUnread.eventId !== current?.summaryInfo?.eventId &&
       !complete &&
       exactCount !== 0 &&
       (!decreased || previousUnread.eventId === evidence.replyId) &&
-      previousUnread.ts > (observed?.ts ?? -Infinity)
+      previousUnread.ts > (unreadReply?.ts ?? -Infinity)
     ) {
       const readTs = contextReceiptReadTs(room, userId, thread ?? room, receipts, id, detached);
       unreadReply = previousUnread.ts > (readTs ?? -Infinity) ? previousUnread : undefined;
     }
+    // Before SDK replay, a new finish advances saved activity; a correction only moves the edit.
+    const savedReplyTs = fact?.replyId === replyId ? fact?.replyTs : undefined;
+    const finish =
+      detached && detached !== latest && getFinishingEdit(detached, thread ?? undefined);
+    if (
+      detached &&
+      finish &&
+      finish.getTs() > Math.max(savedReplyTs ?? -Infinity, unreadReply?.ts ?? -Infinity) &&
+      !isThreadSummaryEvent(detached) &&
+      (thread
+        ? isReplyUnread(thread, userId, detached, undefined, receipts, detached)
+        : detached.getSender() !== userId &&
+          finish.getTs() >
+            (contextReceiptReadTs(room, userId, room, receipts, id, detached) ?? -Infinity))
+    )
+      unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
     const unread = !!unreadReply || rootUnread;
 
     const localTitle = omissionProvesZero ? undefined : permitted(restored?.title);

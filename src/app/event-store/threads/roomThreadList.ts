@@ -155,8 +155,7 @@ export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup,
-  detached?: MatrixEvent,
-  savedReplyTs?: number
+  detached?: MatrixEvent
 ): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
@@ -166,12 +165,6 @@ export const getUnreadThreadReply = (
     if (!finish || finish.getTs() <= ts) continue;
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
-  }
-  // A new finish can arrive before the SDK replays the reply. The saved activity,
-  // unlike the preview revision, does not advance on a text correction.
-  if (detached && detached !== latest && isUnreadWorthyReply(detached, thread.room)) {
-    const finish = getFinishingEdit(detached, thread);
-    if (finish && finish.getTs() > Math.max(ts, savedReplyTs ?? -Infinity)) latest = detached;
   }
   if (!latest) return undefined;
   return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;

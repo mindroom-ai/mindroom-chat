@@ -318,7 +318,9 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     const live = loaded[at] ?? room.findEventById(id);
     const winner = resolveThreadRevision(room, id, [all[at] ?? live, event])?.event;
     if (!winner) continue;
-    if (!live && event === reply) detached = winner;
+    const waitingOnly = !local?.reply && at === -1 && local?.waiting?.includes(event);
+    if (!live && (event === reply || (waitingOnly && event.getType() === 'm.room.message')))
+      detached = winner;
     if (at === -1) all.push(winner);
     else all[at] = winner;
   }
@@ -404,8 +406,8 @@ export const readThreadSignals = (
   const shown = replies.map((event) => shownOf(room, event, thread));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
-  const targets = collectThreadReceiptEdits(shown);
-  const readState = getThreadReadState(thread, userId, undefined, targets, detached);
+  const edits = collectThreadReceiptEdits(shown);
+  const readState = getThreadReadState(thread, userId, undefined, edits, local?.reply && detached);
   const recent = shown.slice(-SIGNAL_EVENT_LIMIT);
   const floor = recent[0]?.event.getTs() ?? Infinity;
   const lateFinishes = shown
@@ -420,10 +422,10 @@ export const readThreadSignals = (
       )
     : undefined;
   const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
-  const isUnread = ({ event }: Shown) => {
-    // A partial replay may have neither the preview nor its receipt. Only that missing
-    // reply inherits the projected read state, which already accounts for new finishes.
-    if (!thread || (event === detached && readState?.readUpToTs === undefined))
+  const isUnread = ({ event, finish }: Shown) => {
+    // The projection checks new finishes on the preview, not on a waiting-only question.
+    const projected = event === detached && (!finish || local?.reply);
+    if (!thread || (projected && readState?.readUpToTs === undefined))
       return local?.repliesRead !== true && event.getSender() !== userId;
     return isReplyUnread(thread, userId, event, readState);
   };
@@ -506,7 +508,8 @@ export const readThreadSignals = (
         : (all.find((event) => event.getId() === sourceId) ??
           (local && sourceId ? room.findEventById(sourceId) : undefined));
     const content = sourceId === rootId ? rootRevision?.content : source?.getContent();
-    const asker = content?.[ORIGINAL_SENDER_KEY] ?? source?.getSender();
+    const asker =
+      content?.[ORIGINAL_SENDER_KEY] ?? (sourceId === rootId ? rootSender : source?.getSender());
     const askedSomeoneElse = typeof asker === 'string' && asker !== userId && !isAgent(asker);
     if (askedSomeoneElse || now - askedAt >= QUESTION_WAITS_MS) {
       pendingQuestion = undefined;
