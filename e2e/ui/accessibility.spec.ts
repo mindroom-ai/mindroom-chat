@@ -316,7 +316,17 @@ test.describe.serial('keyboard and accessibility', () => {
     const homeMenu = page.getByRole('menu', { name: 'Home Options', exact: true });
     await homeOptions.focus();
     await page.keyboard.press('Enter');
+    const sort = homeMenu.getByRole('menuitem', { name: /^Sort rooms/ });
+    await expect(sort).toBeFocused();
+    await expect(sort).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Space');
+    await expect(sort).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('ArrowDown');
     await expect(homeMenu.getByRole('menuitemradio', { name: 'Recent activity' })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(sort).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(sort).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('Escape');
     await expect(homeMenu).toHaveCount(0);
     await expect(homeOptions).toBeFocused();

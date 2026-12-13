@@ -1307,18 +1307,23 @@ describe('Home', () => {
     ]);
 
     // Home Options holds both the sort choices and Show activity times.
+    const expandSort = () => {
+      const sort = renderer.root.find(
+        (node) => node.type === 'button' && textOf(node).startsWith('Sort rooms')
+      );
+      act(() => {
+        sort.props.onClick();
+      });
+    };
     openHomeOptions(renderer);
     const showTimesItem = renderer.root.find((node) => node.props.role === 'menuitemcheckbox');
-    expect(
-      renderer.root.findAll(
-        (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
-      )
-    ).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
     act(() => {
       showTimesItem.props.onClick();
     });
     expect(sortState.setShowTimes).toHaveBeenCalledWith('home', true);
 
+    expandSort();
     const recentItem = renderer.root.find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
     );
@@ -1350,6 +1355,7 @@ describe('Home', () => {
 
     // Switching to Custom order from Recent freezes the current order.
     openHomeOptions(renderer);
+    expandSort();
     const customItem = renderer.root.find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Custom order')
     );

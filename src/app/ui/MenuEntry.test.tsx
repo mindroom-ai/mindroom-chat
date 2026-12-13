@@ -11,6 +11,29 @@ vi.unmock('./glass/GlassPrimitives');
 
 afterEach(cleanup);
 
+describe('MenuEntry', () => {
+  it('leads with the action icon in reading order and leaves the shortcut and selection at the end', () => {
+    render(
+      <Menu dir="rtl">
+        <MenuEntry
+          label="Open thread"
+          icon={Icons.ArrowRight}
+          directional
+          shortcut="resolveThread"
+          after={<span aria-hidden="true" data-selection />}
+          onSelect={() => undefined}
+        />
+      </Menu>
+    );
+    const row = screen.getByRole('menuitem', { name: 'Open thread' });
+    expect(row.firstElementChild?.hasAttribute('data-directional')).toBe(true);
+    const label = screen.getByText('Open thread');
+    expect(label.previousElementSibling).toBe(row.firstElementChild);
+    expect(label.nextElementSibling?.querySelector('kbd[data-keys]')).not.toBeNull();
+    expect(row.lastElementChild?.querySelector('[data-selection]')).not.toBeNull();
+  });
+});
+
 describe('MenuGroup', () => {
   it('omits group role and heading when label is unset', () => {
     render(

@@ -153,7 +153,7 @@ a handshake it refused shows only as a socket that closes before it opens, so th
 ### `ui`
 
 `ui` has the app's own components, with the app's props, so a plugin's menus, dialogs, pop-outs and rows look like the app's, in its theme: the glass `Menu`, `Dialog`, `Header` and `IconButton`;
-`MenuEntry` and `MenuGroup`, the room menu's rows and the groups they come in;
+`MenuEntry` and `MenuGroup`, the room menu's rows and the groups they come in. An action icon (`icon` or custom `before` content) leads its label in reading order, while shortcuts and `after` indicators trail it;
 `NavItem`, `NavButton` and `NavItemContent`, the sidebar's rows;
 `PopOut`, folds' pop-out placed in reading order, so on a right-to-left page its `position` `Left` and `Right` trade places, and so do its `align` `Start` and `End` along the anchor's top or bottom;
 and `IconTooltip`, an icon button's tooltip, placed so too.
