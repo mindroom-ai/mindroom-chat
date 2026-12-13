@@ -1,0 +1,137 @@
+import {
+  type KeyboardEventHandler,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+import { FocusTrap } from 'focus-trap-react';
+import classNames from 'classnames';
+import { stopPropagation } from '../../lib/keyboard';
+import { PopOut } from '../directional';
+import { Menu, Surface } from '../glass/GlassPrimitives';
+import { ScrollableMenu } from '../ScrollableMenu.css';
+import { useLiveAnchor } from '../useAnchoredCard';
+import * as css from './Picker.css';
+
+type PickerRole = 'menu' | 'dialog';
+
+export function usePicker(role: PickerRole, disabled?: boolean) {
+  const id = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [requestedOpen, setOpen] = useState(false);
+  const open = requestedOpen && !disabled;
+  const close = useCallback(() => setOpen(false), []);
+  useEffect(() => {
+    if (disabled) close();
+  }, [disabled, close]);
+  return {
+    triggerProps: {
+      type: 'button' as const,
+      ref: triggerRef,
+      disabled,
+      'aria-haspopup': role,
+      'aria-expanded': open,
+      'aria-controls': open ? id : undefined,
+    },
+    popoverProps: { id, role, open, close, triggerRef },
+    toggle: () => setOpen(!open),
+  };
+}
+
+function TrappedPicker({
+  contentRef,
+  triggerRef,
+  close,
+  label,
+  role,
+  id,
+  panelClassName,
+  focusOnOpen,
+  onKeyDown,
+  children,
+}: {
+  contentRef: RefObject<HTMLDivElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  close: () => void;
+  label: string;
+  role: PickerRole;
+  id: string;
+  panelClassName?: string;
+  focusOnOpen?: (panel: HTMLDivElement) => boolean;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+  children: ReactNode;
+}) {
+  // Focus the popup itself, not a text field that would summon a phone keyboard.
+  useEffect(() => {
+    const panel = contentRef.current;
+    if (panel && !focusOnOpen?.(panel)) panel.focus({ preventScroll: true });
+  }, [contentRef, focusOnOpen]);
+  const Panel = role === 'dialog' ? Surface : Menu;
+  const isOpener = (event: Event) => triggerRef.current?.contains(event.target as Node) ?? false;
+  const dismiss = () => {
+    close();
+    return true;
+  };
+  return (
+    <FocusTrap
+      focusTrapOptions={{
+        initialFocus: false,
+        setReturnFocus: () => triggerRef.current ?? false,
+        fallbackFocus: () => contentRef.current ?? document.body,
+        escapeDeactivates: (event) => stopPropagation(event) && dismiss(),
+        clickOutsideDeactivates: (event) => !isOpener(event) && dismiss(),
+        allowOutsideClick: isOpener,
+      }}
+    >
+      <Panel
+        ref={contentRef}
+        id={id}
+        role={role}
+        aria-label={label}
+        tabIndex={-1}
+        className={classNames(
+          role === 'dialog' ? css.DialogPanel : css.Menu,
+          ScrollableMenu,
+          panelClassName
+        )}
+        onKeyDown={(event) => {
+          // Focus-trap handles wrapping in capture. Don't give the same Tab to FocusScope.
+          if (event.key === 'Tab') event.stopPropagation();
+          onKeyDown?.(event);
+        }}
+      >
+        {children}
+      </Panel>
+    </FocusTrap>
+  );
+}
+
+export function PickerPopover({
+  trigger,
+  open,
+  ...props
+}: Omit<Parameters<typeof TrappedPicker>[0], 'contentRef'> & {
+  trigger: ReactNode;
+  open: boolean;
+}) {
+  const { triggerRef, close } = props;
+  const contentRef = useRef<HTMLDivElement>(null);
+  const getTrigger = useCallback(() => triggerRef.current, [triggerRef]);
+  const anchor = useLiveAnchor(open ? getTrigger : undefined, close, contentRef);
+  return (
+    <PopOut
+      position="Bottom"
+      align="Start"
+      offset={4}
+      anchor={anchor}
+      data-owns-focus=""
+      content={anchor && <TrappedPicker {...props} contentRef={contentRef} />}
+    >
+      {trigger}
+    </PopOut>
+  );
+}

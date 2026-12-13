@@ -401,6 +401,9 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
   observer.observe(doc.body, { childList: true });
   const portalContainer = doc.getElementById(PORTAL_CONTAINER_ID);
   if (portalContainer) observer.observe(portalContainer, { childList: true });
+  doc.querySelectorAll(`[${LAYER_HOST_ATTRIBUTE}]`).forEach((host) => {
+    observer.observe(host, { childList: true });
+  });
 
   doc.addEventListener('focusin', onFocusIn, true);
   doc.addEventListener('keydown', onKeyDown, true);

@@ -118,6 +118,20 @@
     "cryptoStoreMissing": "此帳號的加密儲存空間已遺失，但其裝置登入仍然存在。繼續將取代此裝置的身分，並使其他裝置上的加密訊息和通話無法讀取。請移除此帳號，然後重新登入。"
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ 新增",
+      "apply": "套用",
+      "calendar": "月曆",
+      "choose": "選擇一個選項",
+      "clear": "清除",
+      "datePlaceholder": "選擇日期",
+      "nextMonth": "下個月",
+      "noOptions": "沒有選項",
+      "previousMonth": "上個月",
+      "remove": "移除{{label}}",
+      "search": "搜尋選項",
+      "today": "今天"
+    },
     "pageScroll": {
       "scrollbar": "捲動"
     },

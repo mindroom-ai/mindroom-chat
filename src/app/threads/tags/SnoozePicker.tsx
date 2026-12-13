@@ -1,10 +1,13 @@
-import { useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Text, config, type RectCords } from 'folds';
+import { Box, Text, config, type RectCords } from 'folds';
 import { PopOut } from '../../ui/directional';
 import { ChoiceMenu } from '../../ui/ChoiceMenu';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { ActionDialog } from '../../ui/ActionDialog';
+import { KitButton } from '../../ui/kit/Button';
+import { DateField } from '../../ui/kit/DateField';
+import { SheetActions } from '../../ui/kit/PropertyList';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -34,17 +37,6 @@ const PRESET_LABEL_KEYS = {
   nextMonday: 'threadSnooze.nextMonday',
 } as const satisfies Record<SnoozePresetId, string>;
 
-const fieldStyle: CSSProperties = {
-  width: '100%',
-  boxSizing: 'border-box',
-  font: 'inherit',
-  padding: '0.5rem',
-  borderRadius: '0.5rem',
-  border: '1px solid currentColor',
-  background: 'transparent',
-  color: 'inherit',
-};
-
 /** The presets as of when the picker opened, each with its label and the time it shows. */
 const usePresetChoices = () => {
   const { t } = useTranslation();
@@ -67,9 +59,11 @@ const usePresetChoices = () => {
 function CustomTime({
   onPick,
   onCancel,
+  busy,
 }: {
   onPick: (until: Date) => void;
   onCancel?: () => void;
+  busy: boolean;
 }) {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
@@ -88,24 +82,25 @@ function CustomTime({
   return (
     <form onSubmit={submit}>
       <Box direction="Column" gap="300">
-        <input
-          type="datetime-local"
-          aria-label={t('threadSnooze.pickDateTime')}
-          style={fieldStyle}
+        <DateField
+          mode="datetime"
+          variant="field"
+          ariaLabel={t('threadSnooze.pickDateTime')}
           min={toDateTimeLocalValue(new Date(now))}
           value={value}
-          onChange={(evt) => setValue(evt.target.value)}
+          onChange={setValue}
+          disabled={busy}
         />
-        <Box justifyContent="End" gap="200">
+        <SheetActions>
           {onCancel && (
-            <Button type="button" size="300" variant="Secondary" onClick={onCancel}>
-              <Text size="B300">{t('threadActions.cancel')}</Text>
-            </Button>
+            <KitButton size="sm" disabled={busy} onClick={onCancel}>
+              {t('threadActions.cancel')}
+            </KitButton>
           )}
-          <Button type="submit" size="300" variant="Primary" disabled={!until || past}>
-            <Text size="B300">{past ? t('threadSnooze.pastTime') : t('thread.snooze')}</Text>
-          </Button>
-        </Box>
+          <KitButton type="submit" size="sm" tone="primary" disabled={busy || !until || past}>
+            {past ? t('threadSnooze.pastTime') : t('thread.snooze')}
+          </KitButton>
+        </SheetActions>
       </Box>
     </form>
   );
@@ -163,6 +158,7 @@ export function SnoozePicker({ anchor, onPick, onClose }: SnoozePickerProps) {
         title={t('threadSnooze.title')}
         closeLabel={t('threadActions.cancel')}
         requestClose={dismiss}
+        busy={saving}
       >
         <Box direction="Column" gap="100" style={{ padding: config.space.S200 }}>
           {presets.map((preset) => (
@@ -170,6 +166,7 @@ export function SnoozePicker({ anchor, onPick, onClose }: SnoozePickerProps) {
               key={preset.id}
               size="400"
               radii="300"
+              disabled={saving}
               onClick={() => pickPreset(preset.id)}
               after={
                 <Text as="span" size="T200" priority="300">
@@ -188,7 +185,7 @@ export function SnoozePicker({ anchor, onPick, onClose }: SnoozePickerProps) {
             style={{ padding: `${config.space.S300} ${config.space.S200}` }}
           >
             <Text size="L400">{t('threadSnooze.pickDateTime')}</Text>
-            <CustomTime onPick={pick} />
+            <CustomTime busy={saving} onPick={pick} />
           </Box>
           {failure}
         </Box>
@@ -200,7 +197,7 @@ export function SnoozePicker({ anchor, onPick, onClose }: SnoozePickerProps) {
     return (
       <ActionDialog label={t('threadSnooze.title')} onClose={dismiss} busy={saving}>
         <Box direction="Column" gap="300">
-          <CustomTime onPick={pick} onCancel={dismiss} />
+          <CustomTime busy={saving} onPick={pick} onCancel={dismiss} />
           {failure}
         </Box>
       </ActionDialog>

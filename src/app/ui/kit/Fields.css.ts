@@ -1,0 +1,141 @@
+import { globalStyle, style } from '@vanilla-extract/css';
+import { color, config, toRem } from 'folds';
+import { DARK_THEMES } from '../../preferences/themeNames';
+import { touchTarget } from '../styles/touchTarget';
+
+const mutedText = `color-mix(in srgb, ${color.Surface.OnContainer} 62%, transparent)`;
+export const Field = style({
+  display: 'grid',
+  gap: config.space.S100,
+  minInlineSize: 0,
+});
+export const CompactField = style({ display: 'contents' });
+export const Label = style({
+  fontSize: toRem(12),
+  fontWeight: config.fontWeight.W600,
+  color: `color-mix(in srgb, ${color.Surface.OnContainer} 82%, transparent)`,
+});
+export const FooterRow = style({
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: config.space.S200,
+});
+export const Feedback = style({ flex: 1, minInlineSize: 0, overflowWrap: 'anywhere' });
+export const Description = style({ color: mutedText });
+export const ErrorText = style({ color: color.Critical.Main });
+export const Count = style({
+  color: mutedText,
+  marginInlineStart: 'auto',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  selectors: { [`&${ErrorText}`]: { color: color.Critical.Main } },
+});
+export const TouchControl = style({
+  '@media': { '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.5rem)' } } } },
+});
+export const ControlFocus = style({
+  selectors: {
+    '&&&:focus-visible': {
+      outline: 'none',
+      boxShadow: `0 0 0 2px ${color.Background.Container}, 0 0 0 4px ${color.Other.FocusRing}`,
+    },
+  },
+  '@media': {
+    '(forced-colors: active)': {
+      selectors: { '&&&:focus-visible': { outline: '2px solid Highlight', outlineOffset: 1 } },
+    },
+  },
+});
+const invalid = '&&:is([data-invalid], :has(input[data-invalid]))';
+export const Inset = style([
+  TouchControl,
+  {
+    minBlockSize: toRem(34),
+    minInlineSize: 0,
+    border: 0,
+    color: 'inherit',
+    selectors: {
+      '&&': {
+        borderRadius: toRem(10),
+        paddingInline: toRem(10),
+        font: 'inherit',
+        fontSize: toRem(13),
+        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 66%, transparent)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Surface.ContainerLine} 78%, transparent)`,
+        transition: 'box-shadow 120ms ease, background-color 120ms ease',
+      },
+      '&&:focus-within': {
+        outline: 'none',
+        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 92%, transparent)`,
+        boxShadow: `inset 0 0 0 1px ${color.Primary.Main}, 0 0 0 3px ${color.Other.FocusRing}`,
+      },
+      [invalid]: { boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}` },
+      [`${invalid}:focus-within`]: {
+        boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}, 0 0 0 3px color-mix(in srgb, ${color.Critical.Main} 28%, transparent)`,
+      },
+      '&:disabled, &:has(> input:disabled)': { opacity: 0.6 },
+    },
+    '@media': {
+      '(prefers-reduced-motion: reduce)': { selectors: { '&&': { transition: 'none' } } },
+      '(forced-colors: active)': {
+        selectors: {
+          '&&': { border: '1px solid FieldText' },
+          '&&:focus-within': { outline: '2px solid Highlight' },
+        },
+      },
+    },
+  },
+]);
+export const TextInput = style({ selectors: { '&&': { blockSize: 'auto', inlineSize: '100%' } } });
+globalStyle(`${TextInput} > input`, {
+  alignSelf: 'stretch',
+  blockSize: 'auto',
+  minInlineSize: 0,
+  fontSize: 'inherit',
+});
+globalStyle(`${TextInput} input::-webkit-search-cancel-button`, { display: 'none' });
+export const ClearButton = style([
+  ControlFocus,
+  touchTarget('8px'),
+  {
+    display: 'inline-grid',
+    placeItems: 'center',
+    flexShrink: 0,
+    inlineSize: toRem(22),
+    blockSize: toRem(22),
+    borderRadius: config.radii.Pill,
+    border: 0,
+    padding: 0,
+    color: mutedText,
+    backgroundColor: 'transparent',
+    cursor: 'pointer',
+    selectors: {
+      '&:not(:disabled):hover': {
+        backgroundColor: color.Surface.ContainerHover,
+        color: color.Surface.OnContainer,
+      },
+    },
+  },
+]);
+export const Area = style({
+  inlineSize: '100%',
+  paddingBlock: toRem(8),
+  resize: 'vertical',
+  selectors: { '&&': { lineHeight: 1.45 }, '&&&': { minBlockSize: toRem(80) } },
+});
+export const NativeScheme = style({
+  colorScheme: 'light',
+  selectors: { [`${DARK_THEMES} &`]: { colorScheme: 'dark' } },
+});
+export const SelectFrame = style({ display: 'grid', position: 'relative', minInlineSize: 0 });
+export const Native = style({
+  appearance: 'none',
+  selectors: { '&&&': { paddingInlineEnd: toRem(28) } },
+});
+export const Chevron = style({
+  position: 'absolute',
+  insetInlineEnd: config.space.S200,
+  alignSelf: 'center',
+  pointerEvents: 'none',
+  color: mutedText,
+});
