@@ -285,7 +285,11 @@ it.each([false, true])('follows a reply mention edited only in a listing (now %s
   const list = (fact: typeof initial, latest: MatrixEvent['event']) => {
     const room = setup();
     const listed = root();
-    const bundle = { count: 1, latest_event: latest };
+    const bundle = {
+      count: 1,
+      latest_event: original.event,
+      [now ? 'io.mindroom.latest_reply' : 'latest_event']: latest,
+    };
     listed.setUnsigned({ 'm.relations': { 'm.thread': bundle } });
     room.processListedThreadRoots([listed], true, [listed.event]);
     expect(room.getThread('$root')!.findEventById('$reply')).toBeUndefined();
@@ -293,7 +297,8 @@ it.each([false, true])('follows a reply mention edited only in a listing (now %s
   };
   const fresh = list(initial, updated);
   const saved = fresh.next!.fact;
-  for (const row of [fresh, reopen(saved), list(saved, original.event)]) {
+  const replay = createCheckpointRoomReader(warm, ME)(saved, liveEntry(warm));
+  for (const row of [fresh, reopen(saved), list(saved, original.event), replay]) {
     expect(row.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Rosemary');
     expect.soft(row.entry).toMatchObject({ isInvolved: now, isForUser: now });
   }
