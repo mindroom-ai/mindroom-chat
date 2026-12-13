@@ -1,10 +1,12 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { config } from 'folds';
 import { Bar, Listed } from '../background-jobs/BackgroundJobsBar.css';
+import { JumpToLatestFloat } from '../timeline/RoomTimeline.css';
 import { Following } from '../timeline/RoomViewFollowing.css';
 import { TypingStrip } from '../timeline/typing/RoomViewTyping.css';
 import { DockBars, DockRow, footerInset, jumpLane } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea, roomArea, shortRoomArea } from '../ui/styles/roomArea.css';
+import { shortViewport } from '../ui/styles/shortViewport';
 
 export const RoomArea = style({ containerName: roomArea, containerType: 'size' });
 
@@ -15,19 +17,27 @@ export const HeaderInShortArea = style({
   '@container': { [shortRoomArea]: { display: 'none' } },
 });
 
-// When Jump to Latest is shown without a full-width jobs or approvals bar, give DockRow a
-// symmetric 3-column grid so typing and "following" sit in the outer lanes beside Jump to Latest
-// with zero vertical jump.
-const sharedDock = `${RoomArea}:has([data-jump-to-latest]):not(:has([data-jobs-bar], [data-approvals-bar]))`;
+// Share the row with the standalone button, not the button stacked with a reply notice.
+const sharedDock = `${RoomArea}:has(${JumpToLatestFloat}[data-jump-to-latest]):not(:has([data-jobs-bar], [data-approvals-bar]))`;
+// Hold the 44 px touch target at low Page Zoom and the whole button at high Page Zoom.
+const compactJumpLane = 'max(44px, 2rem)';
 globalStyle(`${sharedDock} ${DockRow}`, {
   vars: { [jumpLane]: '11rem' },
   display: 'grid',
   gridTemplateColumns: `minmax(0, 1fr) ${jumpLane} minmax(0, 1fr)`,
   alignItems: 'end',
   columnGap: config.space.S300,
-  // CSS pixels (matching MIN_TARGET in touchTarget.ts) so the center lane holds the full 44 px
-  // touch target independently of zoom level.
-  '@container': { [compactJumpArea]: { vars: { [jumpLane]: '44px' } } },
+  '@container': {
+    [compactJumpArea]: {
+      vars: { [jumpLane]: compactJumpLane },
+      '@media': {
+        '(pointer: coarse)': {
+          // The dismiss button's 44 px hit area reaches past a lane-filling strip at low zoom.
+          columnGap: `max(${config.space.S300}, calc(22px - 0.75rem))`,
+        },
+      },
+    },
+  },
 });
 globalStyle(`${sharedDock} ${DockBars}`, {
   gridColumn: '1',
@@ -38,6 +48,30 @@ globalStyle(`${sharedDock} ${Following}`, {
   justifySelf: 'end',
   maxInlineSize: '100%',
   marginInlineStart: 0,
+});
+
+// With no visible Following, give its space to typing even before anyone starts typing.
+const trailingGrid = { gridTemplateColumns: `minmax(0, 1fr) ${jumpLane}` };
+const trailingFloat = {
+  insetInlineStart: 'auto',
+  insetInlineEnd: config.space.S400,
+  marginInline: 0,
+  inlineSize: compactJumpLane,
+  justifyContent: 'center',
+} as const;
+const withoutFollowing = `${sharedDock}:not(:has([data-room-following]))`;
+globalStyle(`${withoutFollowing} ${DockRow}`, {
+  '@container': { [compactJumpArea]: trailingGrid },
+});
+globalStyle(`${withoutFollowing} ${JumpToLatestFloat}`, {
+  '@container': { [compactJumpArea]: trailingFloat },
+});
+const withFollowing = `${sharedDock}:has([data-room-following])`;
+globalStyle(`${withFollowing} ${DockRow}`, {
+  '@container': { [compactJumpArea]: { '@media': { [shortViewport]: trailingGrid } } },
+});
+globalStyle(`${withFollowing} ${JumpToLatestFloat}`, {
+  '@container': { [compactJumpArea]: { '@media': { [shortViewport]: trailingFloat } } },
 });
 
 // Full-width dock bars (background jobs or thread approvals) keep DockRow full width and lift
