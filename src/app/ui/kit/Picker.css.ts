@@ -37,7 +37,18 @@ export const Menu = style({
   padding: config.space.S100,
 });
 export const Rows = style({ display: 'grid', gap: config.space.S100 });
-export const Option = style([TouchControl, { minInlineSize: 0, textAlign: 'start' }]);
+export const Option = style([
+  TouchControl,
+  {
+    minInlineSize: 0,
+    minBlockSize: toRem(32),
+    textAlign: 'start',
+    selectors: {
+      // Folds sets a fixed height; wrapped labels and details need to grow the row.
+      '&&': { blockSize: 'auto', paddingBlock: config.space.S100 },
+    },
+  },
+]);
 export const OptionText = style({
   display: 'grid',
   flex: 1,

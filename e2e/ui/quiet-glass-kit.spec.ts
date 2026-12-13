@@ -86,6 +86,25 @@ for (const phone of [false, true]) {
       await expect(tokens.getByRole('button', { name: 'Remove Research' })).toBeVisible();
     });
 
+    test('grows picker rows to fit wrapped details without overlap @webkit', async ({ page }) => {
+      await inspector(page).getByRole('button', { name: 'Stage' }).click();
+      const menu = page.getByRole('menu', { name: 'Stage' });
+      await expect(menu).toBeVisible();
+      const rows = await menu.getByRole('menuitemradio').evaluateAll((options) =>
+        options.slice(0, 2).map((option) => {
+          const row = option.getBoundingClientRect();
+          const text = option.firstElementChild!.getBoundingClientRect();
+          return { top: row.top, bottom: row.bottom, textTop: text.top, textBottom: text.bottom };
+        })
+      );
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(row.textTop).toBeGreaterThanOrEqual(row.top);
+        expect(row.textBottom).toBeLessThanOrEqual(row.bottom);
+      }
+      expect(rows[0]!.textBottom).toBeLessThanOrEqual(rows[1]!.textTop);
+    });
+
     if (phone) {
       test('advances every Tab once inside a picker in the BottomSheet FocusScope @webkit', async ({
         page,

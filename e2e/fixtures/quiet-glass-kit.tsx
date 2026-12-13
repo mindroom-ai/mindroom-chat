@@ -42,10 +42,15 @@ if (params.get('dir') === 'rtl') {
 }
 
 const stages = [
-  { value: 'planned', label: 'Planned', detail: 'Waiting for the next work cycle' },
+  {
+    value: 'planned',
+    label: 'Planned',
+    detail: 'Waiting for the next work cycle and a walk through the orchard',
+  },
   {
     value: 'active',
     label: 'In progress',
+    detail: 'Marking trees along the trail and checking the route for obstacles',
     badge: (
       <Text size="T200" priority="300">
         Current
