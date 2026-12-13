@@ -1,6 +1,6 @@
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { describe, expect, it, vi } from 'vitest';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { attachmentSendRows } from './attachmentSendRows';
 import {
   deriveTimelineMinimapItems,
@@ -208,8 +208,8 @@ describe('deriveTimelineMinimapItems', () => {
     const part = (index: number, content: Record<string, unknown>) =>
       new MatrixEvent({
         event_id: `$part${index}`,
-        room_id: '!room:server',
-        sender: '@bas:server',
+        room_id: '!room:example.org',
+        sender: '@sender:example.org',
         type: 'm.room.message',
         content: {
           ...content,
@@ -223,14 +223,23 @@ describe('deriveTimelineMinimapItems', () => {
           },
         },
       });
-    const anchor = part(0, { msgtype: 'm.file', body: 'report.txt', url: 'mxc://server/file' });
+    const anchor = part(0, {
+      msgtype: 'm.file',
+      body: 'report.txt',
+      url: 'mxc://example.org/file',
+    });
     const caption = part(1, { msgtype: 'm.text', body: 'The report is ready' });
     const rows = [anchor, caption];
+    const room = new Room(
+      '!room:example.org',
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
     const events = [anchor, agentMessage('$answer', 'Thanks'), caption];
-    expect(deriveTimelineMinimapItems(events, undefined, attachmentSendRows({ rows }))).toEqual([
-      { id: '$part0', userText: 'The report is ready', agentText: 'Thanks' },
-    ]);
-    const separateRows = attachmentSendRows({ rows, keepsRow: (event) => event === caption });
+    expect(
+      deriveTimelineMinimapItems(events, undefined, attachmentSendRows({ room, rows }))
+    ).toEqual([{ id: '$part0', userText: 'The report is ready', agentText: 'Thanks' }]);
+    const separateRows = attachmentSendRows({ room, rows, keepIds: new Set([caption.getId()!]) });
     expect(deriveTimelineMinimapItems(events, undefined, separateRows)).toEqual([
       { id: '$part0', userText: 'report.txt', agentText: 'Thanks' },
       { id: '$part1', userText: 'The report is ready', agentText: null },

@@ -73,7 +73,7 @@ const mount = async ({
   const noRecords = new Map();
   const storeSummary = vi.fn();
   const publishedSizes: number[] = [];
-  let replyPreviews: ReadonlyMap<string, string> = new Map();
+  let replyPreviews: ReturnType<typeof useThreadOverviewCachedMetadata>['replyMap'] = new Map();
   function Harness({
     records = noRecords,
     activeRoom = room,
@@ -92,7 +92,7 @@ const mount = async ({
       [overviewRefreshCounter, records]
     );
     const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom);
-    replyPreviews = cachedMetadata.latestReplyPreviewMap;
+    replyPreviews = cachedMetadata.replyMap;
     const size = cachedMetadata.coverageMap.size;
     if (publishedSizes.at(-1) !== size) publishedSizes.push(size);
     useThreadOverviewCacheHydration({
@@ -184,7 +184,7 @@ describe('overview cache publication', () => {
           await vi.advanceTimersByTimeAsync(60);
         });
       }
-      expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
+      expect(getReplyPreviews().get('$root-2')?.text).toBe('Cached reply');
       expect(publishedSizes[1]).toBe(4);
       expect(publishedSizes.at(-1)).toBe(16);
     } finally {
@@ -239,7 +239,7 @@ describe('overview cache publication', () => {
     }
     expect(decrypted).toHaveBeenCalled();
     expect(getReplyPreviews().size).toBe(12);
-    expect(getReplyPreviews().get('$root-11')).toBe('Decrypted cached reply');
+    expect(getReplyPreviews().get('$root-11')?.text).toBe('Decrypted cached reply');
   });
 
   it('publishes progress during slower cache reads', async () => {

@@ -109,8 +109,7 @@ describe('buildThreadIndexRecordMaps', () => {
       fallbackSummaryMap: new Map(),
       fallbackReplyCountMap: new Map([['$root', 2]]),
       cachedMetadata: {
-        latestReplyPreviewMap: new Map([['$root', 'cached latest reply']]),
-        lastSenderIdMap: new Map([['$root', '@agent:server']]),
+        replyMap: new Map([['$root', { text: 'cached latest reply', senderId: '@agent:server' }]]),
         messageCountMap: new Map([['$root', 3]]),
         lastActivityTsMap: new Map([['$root', 2000]]),
         coverageMap: new Map([

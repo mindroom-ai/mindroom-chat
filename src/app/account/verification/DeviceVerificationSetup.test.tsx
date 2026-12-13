@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
   hasServerEncryptionSetup: vi.fn(),
 }));
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ as = 'div', children, ...props }: { as?: string; children?: React.ReactNode }) =>
     React.createElement(as, props, children),
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
@@ -39,21 +40,11 @@ vi.mock('folds', () => ({
       {children}
     </button>
   ),
-  Icons: { Cross: 'cross' },
   Spinner: () => null,
   Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode }) =>
     React.createElement(as, props, children),
-  color: { Critical: { Main: 'red' } },
-  config: {
-    borderWidth: { B300: '1px' },
-    radii: { R400: '4px' },
-    space: { S100: '4px', S200: '8px', S300: '12px', S400: '16px' },
-  },
 }));
 vi.mock('file-saver', () => ({ default: { saveAs: vi.fn() } }));
-vi.mock('../../ui/PasswordInput', () => ({
-  PasswordInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
-}));
 vi.mock('../uia/ActionUIA', () => ({
   ActionUIA: () => null,
   ActionUIAFlowsLoader: () => null,

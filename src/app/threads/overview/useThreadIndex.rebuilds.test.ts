@@ -17,8 +17,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
+import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
+import type { Timeline } from '../../event-store/timeline/timelinePagination';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { useRoomRowEntries } from '../../timeline/roomTimelineRows';
 
 const state = vi.hoisted(() => ({
   list: {
@@ -32,6 +35,7 @@ const state = vi.hoisted(() => ({
   noWriters: new Map(),
   noEvents: [] as unknown[],
   pinnedIds: [] as string[],
+  attachmentKeys: [] as string[],
 }));
 
 vi.mock(
@@ -39,6 +43,9 @@ vi.mock(
   () => import('../../triggers/useRoomTriggers.test.shared')
 );
 vi.mock('./useRoomThreadList', () => ({ useRoomThreadList: () => state.list }));
+vi.mock('../../plugins/relatedAttachments', () => ({
+  useRelatedAttachmentKeys: () => state.attachmentKeys,
+}));
 vi.mock('./useRoomStandaloneRoots', () => {
   const result = {
     standaloneRoots: [],
@@ -103,6 +110,7 @@ beforeEach(() => {
   // A pinned root nobody answered: a zero-reply root of the Compact list.
   state.pinnedEvents = [root('$root')];
   state.pinnedIds = [];
+  state.attachmentKeys = [];
   state.list = { ...state.list, loading: true };
 });
 
@@ -134,6 +142,67 @@ const options = (): UseThreadIndexOptions => ({
 });
 
 describe('useThreadIndex record builds', () => {
+  it('recounts retained Classic replies when the timeline wrapper repaints without a new chain', () => {
+    const key = 'org.example.source_id';
+    state.attachmentKeys = [key];
+    const timelinePart = room.getLiveTimeline();
+    const reply = (id: string, msgtype: string, body: string) =>
+      new MatrixEvent({
+        ...root(id).event,
+        origin_server_ts: 2000,
+        content: {
+          body,
+          msgtype,
+          url: 'mxc://server/photo',
+          [key]: 'pair',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      });
+    const text = reply('$text', 'm.text', 'Text reply');
+    const file = reply('$photo', 'm.file', 'Photo');
+    timelinePart.getEvents().push(
+      new MatrixEvent({
+        ...root('$root').event,
+        unsigned: {
+          'm.relations': {
+            'm.thread': {
+              count: 2,
+              latest_event: file.event,
+              'io.mindroom.latest_reply': file.event,
+            },
+          },
+        },
+      })
+    );
+    const timeline = { linkedTimelines: [timelinePart], range: { start: 0, end: 1 } };
+    const fixed = {
+      ...options(),
+      compactViewRequested: false,
+      effectiveViewMode: 'classic' as const,
+    };
+    const { result, rerender } = renderHook(
+      (snapshot: Timeline) => {
+        const { renderableEventEntries } = useRoomRowEntries({
+          ...fixed,
+          timeline: snapshot,
+          setTimeline: () => undefined,
+          showThreadRepliesInRoom: true,
+        });
+        return useThreadIndex({ ...fixed, ...snapshot, renderableEventEntries });
+      },
+      { initialProps: timeline }
+    );
+    const record = () => result.current.normalThreadRecordMap.get('$root');
+    expect(record()).toMatchObject({ presentation: { latestReplyPreviewText: 'Photo' } });
+
+    expect(keepHistoryReplies(room, timelinePart, [text, file])).toEqual([text, file]);
+    rerender({ ...timeline });
+    expect(record()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'Text reply', messageCount: 2 },
+    });
+  });
+
   it('keeps only your own detached pinned root with For me on', () => {
     state.pinnedEvents = [root('$mine', room.myUserId), root('$other')];
     state.pinnedIds = ['$mine', '$other'];

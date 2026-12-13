@@ -877,6 +877,9 @@ vi.mock('../../messages/viewers/ImageViewer', () => ({
   ImageViewer: passthrough,
 }));
 
+// The Node harness has no DOM for the fork dialog's focus listeners.
+vi.mock('../../threads/fork/ForkToRoomDialog', () => ({ ForkToRoomDialog: () => null }));
+
 vi.mock('../../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),
   markRoomAndThreadsAsRead: vi.fn(),
