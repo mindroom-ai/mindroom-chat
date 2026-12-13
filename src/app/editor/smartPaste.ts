@@ -168,16 +168,7 @@ const insertCodeBlocks = (editor: Editor, blocks: Descendant[]): void => {
   const index = at.path[0]!;
   const path = [index];
   let insertion = index;
-  if (Editor.isStart(editor, at, path)) {
-    const [block] = Editor.node(editor, path);
-    if (
-      Element.isElement(block) &&
-      block.type === BlockType.Paragraph &&
-      Editor.isEmpty(editor, block)
-    ) {
-      Transforms.removeNodes(editor, { at: path });
-    }
-  } else {
+  if (!Editor.isStart(editor, at, path)) {
     if (!Editor.isEnd(editor, at, path)) {
       Transforms.splitNodes(editor, {
         at,
@@ -189,6 +180,7 @@ const insertCodeBlocks = (editor: Editor, blocks: Descendant[]): void => {
   }
   const next = editor.children[insertion];
   const trailing = [insertion + blocks.length];
+  // Keep the empty paragraph so the caret survives redo, which skips selection changes.
   const nodes =
     next && Element.isElement(next) && next.type === BlockType.Paragraph
       ? blocks

@@ -17,28 +17,39 @@ const isMessageCommand = (name: string): name is MessageCommand =>
 export const sendsAsTyped = (command: MessageCommand | undefined): boolean => command === 'plain';
 
 /** A `/command` as a word of its own at the start, and the blank space after it. */
-const LEADING_COMMAND = /^\/([a-z]+)(?:\s+|$)/;
+const LEADING_COMMAND = /^\/([a-z][a-z0-9_-]*)(\s+|$)/i;
 
 const isParagraph = (node: Descendant | undefined): node is ParagraphElement =>
   !!node && 'type' in node && node.type === BlockType.Paragraph;
 
-/**
- * The leading message command (`/me`, `/notice`, `/plain`) of the composer's text, and how many
- * characters of the first text it takes: the command and the blank space after it. Only plain text at the start of the first paragraph
- * counts, so a command inside a code block or a quote is sent as written, and so is any other
- * `/word`.
- */
-export const findMessageCommand = (
+/** Reads the command word and its length (including whitespace) in the first plain-text run. */
+export const readLeadingCommandWord = (
   document: Descendant[]
-): { command: MessageCommand; length: number } | undefined => {
+): { name: string; length: number } | undefined => {
   const [firstBlock] = document;
   if (!isParagraph(firstBlock)) return undefined;
   const [firstRun] = firstBlock.children;
   if (!Text.isText(firstRun) || firstRun.code) return undefined;
   const match = LEADING_COMMAND.exec(firstRun.text);
-  const command = match?.[1];
-  if (!match || !command || !isMessageCommand(command)) return undefined;
-  return { command, length: match[0].length };
+  const name = match?.[1];
+  if (!match || !name) return undefined;
+  if (match[2] === '') {
+    // A mark can split a word into multiple leaves without adding a separator.
+    const next = firstBlock.children
+      .slice(1)
+      .find((child) => !Text.isText(child) || child.text !== '');
+    if (Text.isText(next) && !/^\s/.test(next.text)) return undefined;
+  }
+  return { name, length: match[0].length };
+};
+
+/** The command that changes how the composer sends the message, if any. */
+export const findMessageCommand = (
+  document: Descendant[]
+): { command: MessageCommand; length: number } | undefined => {
+  const found = readLeadingCommandWord(document);
+  if (!found || !isMessageCommand(found.name)) return undefined;
+  return { command: found.name, length: found.length };
 };
 
 /** Splits the leading message command off the composer's text: the command, and the rest. */

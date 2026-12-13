@@ -4,6 +4,7 @@ import {
   AutocompletePrefix,
   type AutocompleteQuery,
 } from '../editor/autocomplete/autocompleteQuery';
+import { readLeadingCommandWord } from '../editor/messageCommand';
 import { BlockType } from '../editor/types';
 import { rangeTouchesCode } from '../editor/utils';
 import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './commands/agentCommands';
@@ -119,11 +120,7 @@ export const readUnknownCommand = (
   commands: Record<string, SlashCommand>,
   mindroomCommands: readonly AgentCommandItem[]
 ): string | undefined => {
-  const [first] = document;
-  if (!first || !('type' in first) || first.type !== BlockType.Paragraph) return undefined;
-  const [run] = first.children;
-  if (!run || !Text.isText(run) || run.code) return undefined;
-  const name = /^\/([a-z][a-z0-9_-]*)(?:\s|$)/i.exec(run.text)?.[1];
+  const name = readLeadingCommandWord(document)?.name;
   if (name === undefined || Object.hasOwn(commands, name)) return undefined;
   // Only the static pre-discovery list needs its old punctuation leniency. The runtime
   // catalog lists accepted aliases explicitly; different punctuation may be conversation.

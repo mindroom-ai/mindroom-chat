@@ -45,6 +45,28 @@ describe('smart paste', () => {
   });
 
   it.each([true, false])(
+    'keeps the caret after redoing multiline paste into an empty composer (markdown: %s)',
+    (markdown) => {
+      const editor = editorWith();
+      expect(insertSmartPaste(editor, 'first\nsecond', 'code', clipboard(), markdown)).toBe(
+        'inserted'
+      );
+      const pasted = structuredClone(editor.children);
+
+      editor.undo();
+      expect(editor.children).toEqual([paragraph()]);
+      editor.redo();
+      expect(editor.children).toEqual(pasted);
+      expect(editor.selection).toEqual({
+        anchor: Editor.end(editor, []),
+        focus: Editor.end(editor, []),
+      });
+      editor.insertText('continued');
+      expect(editor.children).toEqual([...pasted.slice(0, -1), paragraph('continued')]);
+    }
+  );
+
+  it.each([true, false])(
     'preserves code, language, and suffix when splitting a list (markdown: %s)',
     (markdown) => {
       const children: Descendant[] = [

@@ -132,6 +132,20 @@ describe('composeTextMessage', () => {
     });
   });
 
+  it('requires a word boundary between a message command and adjacent inline code', () => {
+    const code = { text: 'board', code: true };
+    expect(compose([line({ text: '/notice' }, code)], false)).toMatchObject({
+      msgtype: MsgType.Text,
+      body: '/notice`board`',
+      formatted_body: '/notice<code>board</code>',
+    });
+    expect(compose([line({ text: '/notice ' }, code)], false)).toMatchObject({
+      msgtype: MsgType.Notice,
+      body: 'board',
+      formatted_body: '<code>board</code>',
+    });
+  });
+
   it('takes the command off a line of its own', () => {
     expect(compose([line({ text: '/me' }), line({ text: 'stretches' })])).toMatchObject({
       msgtype: MsgType.Emote,

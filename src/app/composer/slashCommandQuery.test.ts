@@ -36,6 +36,14 @@ describe('readUnknownCommand', () => {
     expect(unknown([line({ text: '/Me waves' })])).toBe('Me');
   });
 
+  it('does not treat an inline-code continuation as the end of a command word', () => {
+    const code = { text: 'obar', code: true };
+    expect(unknown([line({ text: '/fo' }, code)])).toBeUndefined();
+    expect(unknown([line({ text: '/fo' }, { text: '', bold: true }, code)])).toBeUndefined();
+    expect(unknown([line({ text: '/fo ' }, code)])).toBe('fo');
+    expect(unknown([line({ text: '/fo' }, { text: ' obar', code: true })])).toBe('fo');
+  });
+
   it("knows MindRoom's commands in any case, as MindRoom reads them", () => {
     ['/Schedule in 5 min do x', '/LIST_SCHEDULES', '/Reload-Plugins', '/E2ee', '/Compact'].forEach(
       (text) => expect(unknown([line({ text })]), text).toBeUndefined()
