@@ -1,4 +1,4 @@
-import { Direction, MatrixEvent, type Room } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, RoomEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
@@ -7,6 +7,7 @@ import { createDefaultThreadFilterState } from '../../event-store/threads/roomTh
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
@@ -131,6 +132,33 @@ it.each([false, true])(
     expect(unread()).toBe(false);
   }
 );
+
+it('keeps a newer approval unread when a late receipt names the detached preview', async () => {
+  const fact = await captureApproval(true);
+  const cold = setup();
+  const local = { reply: text() };
+  const unread = () => createCheckpointRoomReader(cold, ME)(fact, undefined, local).entry?.isUnread;
+  const stop = keepUnthreadedReceiptEvents(cold.client);
+  cold.client.reEmitter.reEmit(cold, [RoomEvent.Receipt]);
+  const read = (id: string, ts: number) =>
+    cold.addReceipt(
+      new MatrixEvent({
+        room_id: ROOM,
+        type: 'm.receipt',
+        content: { [id]: { 'm.read': { [ME]: { thread_id: '$root', ts } } } },
+      })
+    );
+  try {
+    read('$text', 500);
+    expect.soft(unread()).toBe(true);
+    expect(cold.getThread('$root')).toBeFalsy();
+    expect(cold.findEventById('$text')).toBeUndefined();
+    read('$approval', 600);
+    expect(unread()).toBe(false);
+  } finally {
+    stop();
+  }
+});
 
 it('keeps the approval boundary across a limited sync and a later edit to earlier text', async () => {
   const fact = await captureApproval(true);
