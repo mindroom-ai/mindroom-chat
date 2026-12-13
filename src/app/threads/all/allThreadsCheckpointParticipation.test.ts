@@ -109,6 +109,7 @@ it('keeps a read detached reply in Quiet across a partial thread replay', async 
     await cold.addLiveEvents([later], replay);
     const signals = () => {
       const row = project();
+      expect.soft(row.entry?.isUnread).toBe(true);
       return reader.read(cold, row.entry!, ME, now, row.local);
     };
     expect.soft(signals()).toMatchObject({ newCount: 1, mentionedMe: true });

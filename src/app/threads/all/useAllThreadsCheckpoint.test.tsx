@@ -1851,6 +1851,46 @@ it.each(['wire timestamp', 'legacy undated pointer'] as const)(
   }
 );
 
+it('reopens encrypted edits stored separately from their checkpoint targets', async () => {
+  const warm = setup();
+  const room = warm.roomById.get(ORCHARD)!;
+  enableEncryption(room);
+  const originals = [root(), reply('$reply', 200, 'Clay pot')];
+  const edits = originals.map((event, i) =>
+    reply(`$edit${i}`, 300 + i, '* Rosemary', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+      'm.new_content': { msgtype: 'm.text', body: `Rosemary ${i}` },
+    })
+  );
+  await room.addLiveEvents(originals.map(decrypted), { addToState: false, fromCache: true });
+  const stop = keepSyncedEdits(warm.mx);
+  try {
+    edits.forEach((edit) => warm.mx.emit(ClientEvent.Event, decrypted(edit)));
+    const row = captureLive(room, liveEntry(room));
+    expect(row.rootEdit?.eventId).toBe('$edit0');
+    expect(row.replyEdit?.eventId).toBe('$edit1');
+    expect(row.presentation).toBeUndefined();
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [row]);
+  } finally {
+    stop();
+  }
+  for (const events of [originals, edits])
+    await saveRoomEventsToCache(SESSION, ORCHARD, events.map((e) => decrypted(e).event));
+  const cold = setup(false, 'Rosemary');
+  enableEncryption(cold.roomById.get(ORCHARD)!);
+  vi.spyOn(cold.mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof cold.mx.getCrypto>>);
+  vi.spyOn(cold.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const clear = [...originals, ...edits].find((e) => e.getId() === event.getId())!;
+    event['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
+  });
+  render(cold.page(false));
+  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBeDefined());
+  expect(cold.entry(ORCHARD)?.threadRecord.presentation).toMatchObject({
+    rootPreviewText: 'Rosemary 0',
+    latestReplyPreviewText: 'Rosemary 1',
+  });
+});
+
 it.each(['reply', 'edit'])(
   'keeps the newer encrypted %s across saved sync, scrolling and cold reopen',
   async (kind) => {
@@ -2150,6 +2190,39 @@ it.each(['plaintext', 'encrypted title'])(
     }
   }
 );
+
+it('updates offscreen plaintext reply text and proof without hydrating the original', async () => {
+  const warm = setup().roomById.get(ORCHARD)!;
+  const original = reply('$reply', 200, 'Clay pot', { 'm.mentions': { user_ids: [ME] } });
+  await warm.addLiveEvents([root(), original], { addToState: false, fromCache: true });
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    captureLive(warm, liveEntry(warm)),
+  ]);
+  const { mx, page, roomById, entry } = setup(false, 'Rosemary');
+  const stop = keepSyncedEdits(mx);
+  try {
+    const view = render(page(false));
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status.dataset.preview).toBe('Clay pot'));
+    expect(entry(ORCHARD)?.isInvolved).toBe(true);
+    const edit = reply('$edit', 300, '* Rosemary', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { msgtype: 'm.text', body: 'Rosemary' },
+    });
+    await act(async () => {
+      await roomById.get(ORCHARD)!.addLiveEvents([edit], { addToState: false });
+      mx.emit(ClientEvent.Event, edit);
+    });
+    expect.soft(status.dataset).toMatchObject({ localRoots: '0', preview: 'Rosemary', count: '1' });
+    expect.soft(entry(ORCHARD)).toMatchObject({ isInvolved: false, isForUser: false });
+    view.unmount();
+    const saved = await savedRow();
+    expect.soft(saved?.presentation?.replyParticipation).toBeUndefined();
+    expect(saved?.replyEdit?.eventId).toBe('$edit');
+  } finally {
+    stop();
+  }
+});
 
 it('refreshes a mounted detached reply on sync before the thread loads', async () => {
   const warm = setup().roomById.get(ORCHARD)!;
