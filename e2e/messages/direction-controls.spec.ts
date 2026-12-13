@@ -183,7 +183,6 @@ const check = async (page: Page, world: World, label: string, canRead: boolean) 
 
   // View Source of the plain message also fits and scrolls on a short phone viewport.
   const phone = label.endsWith('phone');
-  if (phone) await page.setViewportSize({ width: 390, height: 600 });
   await openMessageMenu(page, row(page, world.plainId), 'Rename', phone);
   await page.getByRole('menuitem', { name: 'View Source' }).click({ timeout: 30_000 });
   const sourceDialog = page.getByRole('dialog', { name: 'Source Code' });
@@ -196,6 +195,7 @@ const check = async (page: Page, world: World, label: string, canRead: boolean) 
   await expect(rawPre).toBeVisible({ timeout: 30_000 });
   await expectShown(rawPre, `"body": "${PLAIN_SHOWN}"`);
   if (phone) {
+    await page.setViewportSize({ width: 390, height: 600 });
     await expect(sourceDialog).toBeInViewport({ ratio: 0.99 });
     const scroll = sourceDialog.locator('[data-y-scrollbar-width]');
     await expect(scroll).toBeInViewport({ ratio: 0.99 });
