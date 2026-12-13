@@ -144,10 +144,10 @@ test('schedules a private reminder and cancels it from Activity', async ({
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
   await openActivityPage(page);
-  const item = activity(page).getByRole('listitem').filter({ hasText: note });
+  const item = activity(page).getByRole('listitem').filter({ hasText: body });
   const checkPending = async () => {
     await selectActivityTab(page, /^Reminders, \d+ pending$/);
-    await expect(item).toContainText(body);
+    await expect(item).toContainText(note);
   };
   await checkPending();
   await assertReloadPersists(page, checkPending);
@@ -155,7 +155,7 @@ test('schedules a private reminder and cancels it from Activity', async ({
   await item.getByRole('button', { name: 'Cancel reminder', exact: true }).click();
   await expect(item).toHaveCount(0);
   await activity(page).getByRole('button', { name: 'Cancelled', exact: true }).click();
-  await expect(item).toContainText(body);
+  await expect(item).toContainText(note);
   await expect(item.getByRole('button', { name: 'Cancel reminder', exact: true })).toHaveCount(0);
   assertNoJourneyErrors();
 });
