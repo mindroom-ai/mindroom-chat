@@ -34,37 +34,22 @@ const focusColor = tint(accent, 45);
 // Quiet Glass fields and buttons inherit this palette instead of the app's Folds theme.
 const kitColors = {
   [color.Background.Container]: face,
-  [color.Surface.Container]: paper,
   [color.Surface.ContainerHover]: fill,
-  [color.Surface.ContainerActive]: press,
   [color.Surface.ContainerLine]: rule,
   [color.Surface.OnContainer]: ink,
   [color.SurfaceVariant.Container]: fill,
   [color.SurfaceVariant.ContainerHover]: pick,
   [color.SurfaceVariant.ContainerActive]: press,
-  [color.SurfaceVariant.ContainerLine]: rule,
-  [color.SurfaceVariant.OnContainer]: ink,
   [color.Primary.Main]: accent,
   [color.Primary.MainHover]: tint(accent, 93, 'black'),
   [color.Primary.MainActive]: tint(accent, 85, 'black'),
   [color.Primary.OnMain]: onAccent,
-  [color.Primary.Container]: tint(accent, 12),
-  [color.Primary.ContainerHover]: tint(accent, 18),
-  [color.Primary.ContainerActive]: tint(accent, 24),
-  [color.Primary.ContainerLine]: tint(accent, 40),
-  [color.Primary.OnContainer]: ink,
   [color.Critical.Main]: alert,
-  [color.Critical.MainHover]: tint(alert, 93, 'black'),
-  [color.Critical.Container]: tint(alert, 12),
-  [color.Critical.ContainerHover]: tint(alert, 18),
-  [color.Critical.ContainerLine]: tint(alert, 40),
-  [color.Critical.OnContainer]: ink,
   [color.Other.FocusRing]: focusColor,
 };
 
 const lightColors = {
   ...kitColors,
-  [color.Critical.OnMain]: onAccent,
   [paper]: '#F5F5F5',
   [ink]: 'rgba(0, 0, 0, 0.85)',
   [dim]: 'rgba(0, 0, 0, 0.56)',
@@ -82,7 +67,6 @@ const lightColors = {
 
 const darkColors = {
   ...kitColors,
-  [color.Critical.OnMain]: '#261010',
   [paper]: '#262626',
   [ink]: 'rgba(255, 255, 255, 0.86)',
   [dim]: 'rgba(255, 255, 255, 0.58)',

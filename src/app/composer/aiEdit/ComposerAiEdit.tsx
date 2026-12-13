@@ -448,6 +448,7 @@ export function ComposerAiEdit({
                   size="300"
                   radii="Pill"
                   variant="SurfaceVariant"
+                  className={css.IconAction}
                   title={voiceLabel}
                   aria-label={voiceLabel}
                   onClick={ai.speak}
@@ -463,6 +464,7 @@ export function ComposerAiEdit({
                 size="300"
                 radii="Pill"
                 variant="SurfaceVariant"
+                className={css.IconAction}
                 aria-label={t('composer.aiEdit.close')}
                 onClick={ai.close}
               >

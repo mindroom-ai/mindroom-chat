@@ -93,6 +93,10 @@ export const CommandActions = style({
   flexShrink: 0,
   marginInlineStart: 'auto',
 });
+export const IconAction = style([
+  touchTarget(toRem(2), '', { blockReach: toRem(8) }),
+  { selectors: { '&&': { inlineSize: toRem(28), blockSize: toRem(28) } } },
+]);
 export const Presets = style({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 });
 export const Scope = style({
   marginInlineStart: 'auto',
