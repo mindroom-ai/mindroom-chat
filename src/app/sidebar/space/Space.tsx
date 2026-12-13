@@ -39,7 +39,6 @@ import {
   getDirectRoomPath,
   getHomePath,
   getHomeRoomPath,
-  getRootPath,
   getSpaceLobbyPath,
   getSpacePath,
   getSpaceRoomPath,
@@ -94,7 +93,8 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const viaServers = readViaServers(searchParams);
   const { threadId } = getRoomSearchParams(searchParams);
 
-  if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getRootPath()} replace />;
+  // The root would restore the last route, which can be this same invalid address.
+  if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getHomePath()} replace />;
 
   // An alias the client does not know yet resolves through the server first.
   if (isResolvingAlias) return <RouteResolving />;

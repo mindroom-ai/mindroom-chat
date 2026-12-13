@@ -9,7 +9,7 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { JoinBeforeNavigate } from '../rooms/join/JoinBeforeNavigate';
 import { getRoomSearchParams } from '../routes/pathSearchParam';
-import { getSpacePath } from '../routes/pathUtils';
+import { getDirectRoomPath, getHomeRoomPath, getSpacePath } from '../routes/pathUtils';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import { pendingPluginPanelAtom } from '../plugins/sidePanels';
@@ -29,7 +29,13 @@ export function RouteResolving() {
  * summary with a way to join. The joined rooms list re-renders the route when a join lands, so
  * the room opens without another click.
  */
-export function RoomRoute({ children }: { children: ReactNode }) {
+export function RoomRoute({
+  children,
+  redirectToCanonical = false,
+}: {
+  children: ReactNode;
+  redirectToCanonical?: boolean;
+}) {
   const mx = useMatrixClient();
   const { roomIdOrAlias = '', eventId } = useRoomRouteParams();
   const [searchParams] = useSearchParams();
@@ -48,7 +54,7 @@ export function RoomRoute({ children }: { children: ReactNode }) {
     routedRoomIds: joinedRoomIds,
   });
   const showsRoom = !!joined && !space;
-  const { key } = useLocation();
+  const { key, search, hash, state } = useLocation();
   const store = useStore();
   useLayoutEffect(() => {
     // A join preview or space has no Room to take the request. Leave it alone during alias
@@ -57,6 +63,12 @@ export function RoomRoute({ children }: { children: ReactNode }) {
   }, [key, resolving, showsRoom, store]);
 
   if (resolving) return <RouteResolving />;
+  const isDirect = !!joined && directs.has(joined.roomId);
+  if (redirectToCanonical && joined) {
+    const roomPath = isDirect ? getDirectRoomPath : getHomeRoomPath;
+    const pathname = space ? getSpacePath(joined.roomId) : roomPath(joined.roomId, eventId);
+    return <Navigate to={{ pathname, search, hash }} state={state} replace />;
+  }
   if (!joined) {
     return (
       <JoinBeforeNavigate
@@ -71,7 +83,6 @@ export function RoomRoute({ children }: { children: ReactNode }) {
 
   // A joined space opened by a room address (a link, Join with Address) shows as a space.
   if (space) return <Navigate to={getSpacePath(roomIdOrAlias)} replace />;
-  const isDirect = directs.has(joined.roomId);
   return (
     <RoomProvider value={joined}>
       <IsDirectRoomProvider value={isDirect}>{children}</IsDirectRoomProvider>
