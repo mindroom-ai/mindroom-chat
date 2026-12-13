@@ -46,9 +46,11 @@ import {
 import {
   latestThreadReplyPoint,
   reconcileThreadReplyCount,
+  serverThreadReplyBoundary,
   threadReplyPoint,
   type ThreadReplyObservation,
 } from '../../matrix/client/threadReplyCounts';
+import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { resolveThreadRootRevision } from '../../event-store/threads/threadRecord';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import {
@@ -248,7 +250,8 @@ export const createThreadDiscoveryReader = (room: Room) => {
   const userId = room.myUserId;
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const readTs = getMainTimelineReadTs(room, userId, receipts);
-  return (event: MatrixEvent, thread?: Thread): AllThreadsFact | undefined => {
+  return (event: MatrixEvent | undefined, thread: Thread | null): AllThreadsFact | undefined => {
+    if (!event) return undefined;
     const id = event.getId();
     const wire = thread?.serverThreadSummary;
     if (
@@ -258,7 +261,9 @@ export const createThreadDiscoveryReader = (room: Room) => {
       event.getRoomId() !== room.roomId ||
       isNestedThreadReplyEvent(event) ||
       isKnownRedactedEventId(room, id) ||
-      (thread && (!wire || wire.count <= 0 || !Number.isSafeInteger(wire.count)))
+      (thread
+        ? !wire || wire.count <= 0 || !Number.isSafeInteger(wire.count)
+        : !hasNoKnownReplies(room, thread, event))
     )
       return undefined;
     const bundledPreviews = getBundledThreadPreviews(room, event, { bundle: wire });
@@ -272,9 +277,9 @@ export const createThreadDiscoveryReader = (room: Room) => {
       rootEvent: event,
       bundledPreviews,
     });
-    const latest = wire?.latest_event;
+    const latest = serverThreadReplyBoundary(thread);
     const senderId = event.getSender();
-    const participated = wire?.current_user_participated === true;
+    const participated = !!latest?.eventId && wire?.current_user_participated === true;
     const fact: AllThreadsFact = {
       id,
       indexed: !!wire,
@@ -283,15 +288,11 @@ export const createThreadDiscoveryReader = (room: Room) => {
       rootEdit: root?.edit,
       activity: Math.max(
         getThreadEventActivityTs(event, room) ?? event.getTs(),
-        getBundledThreadLatestEventTs(wire, room) ?? 0
+        latest?.eventId ? (getBundledThreadLatestEventTs(wire, room) ?? 0) : 0
       ),
       unread: isMainTimelineMessageUnread(room, event, userId, readTs),
       replyCount: wire?.count ?? 0,
-      confirmedCount: latest && {
-        eventId: latest.event_id,
-        ts: latest.origin_server_ts,
-        viewerParticipated: participated || undefined,
-      },
+      confirmedCount: latest && { ...latest, viewerParticipated: participated || undefined },
       titleId: title?.eventId,
       titleTs: title?.eventTs,
       titleEditId: title?.replacingEventId,
@@ -305,33 +306,21 @@ export const createThreadDiscoveryReader = (room: Room) => {
       root?.encrypted ||
       reply?.encrypted
     ) {
-      if (latest && !reply) {
-        fact.replyId = latest.event_id;
-        fact.replyTs = latest.origin_server_ts;
+      if (latest?.eventId && !reply) {
+        fact.replyId = latest.eventId;
+        fact.replyTs = latest.ts;
       }
       return fact;
     }
+    const detached = bundledPreviews.reply;
     if (
       thread &&
-      bundledPreviews.reply &&
+      detached &&
       reply?.ts !== undefined &&
-      isReplyUnread(
-        thread,
-        userId,
-        bundledPreviews.reply,
-        undefined,
-        receipts,
-        bundledPreviews.reply
-      )
+      isReplyUnread(thread, userId, detached, undefined, receipts, detached)
     )
       fact.unreadReply = { eventId: reply.eventId, ts: reply.ts };
-    const proof = plaintextReplySource(
-      room,
-      [],
-      reply && { source: reply },
-      undefined,
-      bundledPreviews.reply
-    );
+    const proof = plaintextReplySource(room, [], reply && { source: reply }, undefined, detached);
     if (proof?.senderId === userId) fact.ownReplyId = proof.eventId;
     fact.presentation = {
       root: root?.text,

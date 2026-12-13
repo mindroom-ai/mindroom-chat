@@ -26,10 +26,6 @@ import {
   saveAllThreadsFacts,
   type ThreadFactChange,
 } from '../../event-store/cache/eventRepository';
-import {
-  hasNoKnownReplies,
-  isRoomStandaloneRootCached,
-} from '../../event-store/threads/roomStandaloneRoots';
 import { createThreadDiscoveryReader, promoteDiscovery } from '../all/allThreadsCheckpointModel';
 import { buildThreadSummaryMap, type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { getRoomEventThreadOpenTarget } from '../../routes/roomDeepLink';
@@ -749,16 +745,8 @@ export const useThreadIndex = ({
     for (const [id, event] of compactThreadRootEventMap) {
       const thread = room.getThread(id);
       const source = thread?.serverThreadSummary ?? event;
-      if (published.current.has(source)) continue;
-      if (
-        thread
-          ? !thread.serverThreadSummary
-          : isRoomStandaloneRootCached(room, id) ||
-            threadReplyCountMap.has(id) ||
-            !hasNoKnownReplies(room, thread, event)
-      )
-        continue;
-      const next = (discover ??= createThreadDiscoveryReader(room))(event, thread ?? undefined);
+      if (published.current.has(source) || (!thread && threadReplyCountMap.has(id))) continue;
+      const next = (discover ??= createThreadDiscoveryReader(room))(event, thread);
       if (!next) continue;
       published.current.add(source);
       changes.set(id, { next });

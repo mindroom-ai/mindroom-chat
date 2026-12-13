@@ -62,7 +62,6 @@ import {
   type AllThreadsRow,
 } from './allThreadsRoomSnapshot';
 
-import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
 import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
@@ -71,7 +70,6 @@ const NO_PRIORITY: readonly string[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 type Projection = {
-  listed?: boolean;
   live?: CrossRoomThreadIndexEntry;
   restored?: AllThreadsLocalEvents;
   summary?: IThreadBundledRelationship;
@@ -231,7 +229,11 @@ export function useAllThreadsCheckpoint({
         const held = visit.rooms.get(roomId);
         const facts = page?.facts.get(roomId);
         if (held?.room === room && held.current()) held.include(facts ?? [], !after, lease.version);
-        else visit.rooms.set(roomId, createAllThreadsRoomSnapshot(room, lease, visit.dirty, facts));
+        else
+          visit.rooms.set(
+            roomId,
+            createAllThreadsRoomSnapshot(room, lease, visit.dirty, facts, global)
+          );
       }
       // Empty snapshots still project SDK listings. Without placement they cannot write.
       if (!page) return refreshWindow();
@@ -289,8 +291,7 @@ export function useAllThreadsCheckpoint({
   const merged = useMemo(() => {
     // Receipts can change read boundaries for an entire room, never a different one.
     void [memberVersion, windowVersion];
-    if (!ready) return { entries: [] };
-    if (!sessionId) return { entries: live };
+    if (!ready || !sessionId) return { entries: global && !ready ? [] : live };
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
     type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;
@@ -339,34 +340,32 @@ export function useAllThreadsCheckpoint({
         const live = listed ? undefined : input;
         const key = live?.key ?? getCrossRoomThreadIndexKey(roomId, id);
         const row = rows.get(id);
-        const { fact, local, replies } = row ?? {};
+        const { local, replies } = row ?? {};
         const thread = room.getThread(id);
         const summary = thread?.serverThreadSummary;
+        let fact = row?.fact;
+        if (input && (!global || listed) && !fact?.indexed) {
+          discover ??= createThreadDiscoveryReader(room);
+          const root = thread?.rootEvent ?? room.getUnfilteredTimelineSet().findEventById(id);
+          const candidate = discover(root, thread);
+          const next = candidate && promoteDiscovery(fact, candidate);
+          if (next) {
+            fact = next;
+            catalogue.push({ snapshot, id, row: { fact } });
+          }
+        }
+        // Space adds missing cards only. Even a live stub owns its signals and counts.
+        if (live && !global) return;
         let cached = fact && cachedRows.get(fact);
         if (
           !cached ||
           cached.live !== live ||
-          cached.listed !== listed ||
           cached.restored !== local ||
           cached.summary !== summary
         ) {
           read ??= createCheckpointRoomReader(room, userId, statusMap, snapshot.removed);
-          // Space may show a replayed SDK tail, even one that advances a retained
-          // count. Only All refreshes stored threads from ordinary live records.
-          let discovery: AllThreadsFact | undefined;
-          if ((!global || listed) && !fact?.indexed) {
-            const root = thread
-              ? summary && thread.rootEvent
-              : !fact && live && room.getUnfilteredTimelineSet().findEventById(id);
-            if (root && (thread || hasNoKnownReplies(room, thread, root))) {
-              discover ??= createThreadDiscoveryReader(room);
-              const candidate = discover(root, thread ?? undefined);
-              discovery = candidate && promoteDiscovery(fact, candidate);
-            }
-          }
-          const result = read(discovery ?? fact, live, local, replies);
-          if (!global || listed) result.next = discovery ? { fact: discovery } : undefined;
-          cached = { live, listed, restored: local, summary, result };
+          const result = read(fact, live, local, replies);
+          cached = { live, restored: local, summary, result };
           const key = result.next?.fact ?? fact;
           if (key) cachedRows.set(key, cached);
         }
@@ -374,7 +373,8 @@ export function useAllThreadsCheckpoint({
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
-        catalogue.push({ snapshot, id, row: removed ? undefined : (next ?? row) });
+        if (global && !listed && (removed || next))
+          catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });
     return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
@@ -471,11 +471,13 @@ export function useAllThreadsCheckpoint({
           createAllThreadsRoomSnapshot(
             held.room,
             captureAllThreadsWriteLease(sessionId, id),
-            visit.dirty
+            visit.dirty,
+            undefined,
+            global
           )
         );
     });
-  }, [flush, merged, paused, ready, roomById, sessionId, visit]);
+  }, [flush, global, merged, paused, ready, roomById, sessionId, visit]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
     onSearch.current?.();

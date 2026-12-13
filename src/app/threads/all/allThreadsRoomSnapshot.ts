@@ -103,7 +103,8 @@ export const createAllThreadsRoomSnapshot = (
   room: Room,
   lease: ReturnType<typeof captureAllThreadsWriteLease>,
   dirtyRooms: Set<string>,
-  facts: readonly AllThreadsFact[] = []
+  facts: readonly AllThreadsFact[] = [],
+  retainHydratedEdits = true
 ) => {
   const { fence, sessionId, roomId } = lease;
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
@@ -268,7 +269,7 @@ export const createAllThreadsRoomSnapshot = (
         if (!pointer || !event || event === next[field]) continue;
         const selected = resolveThreadRevision(room, pointer, [next[field], event]);
         if (selected?.event !== event) continue;
-        if (field !== 'title') retainEdit(row, pointer, selected);
+        if (retainHydratedEdits && field !== 'title') retainEdit(row, pointer, selected);
         next[field] = event;
         added = true;
       }
