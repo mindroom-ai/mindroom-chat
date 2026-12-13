@@ -1229,6 +1229,8 @@
         "connectionBridgeStopped": "在連線瀏覽器之前，請先透過已配對的代理啟動電腦存取。",
         "connectionDisabled": "請先在上方啟用桌面瀏覽器控制後再連線。",
         "connectionExtensionHint": "瀏覽器未連線。點擊「連線」以透過瀏覽器擴充功能進行連結。",
+        "connectionExtensionSetup": "開啟瀏覽器並確認擴充功能已連線，然後點擊「連線」。",
+        "connectionExtensionSetupBlocked": "請先檢查下方的擴充功能設定，再重試連線。",
         "connectionIdle": "瀏覽器未連線。點擊「連線」開始瀏覽器控制。",
         "connectionReady": "瀏覽器自動化已連線，可供已配對的代理使用。",
         "connectionRuntimeMissingCdp": "內建的 Playwright 執行環境無法使用，無法連線至遠端偵錯端點。",

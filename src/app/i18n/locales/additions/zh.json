@@ -1229,6 +1229,8 @@
         "connectionBridgeStopped": "在连接浏览器之前，请先通过已配对的代理启动电脑访问。",
         "connectionDisabled": "请先在上方启用桌面浏览器控制后再连接。",
         "connectionExtensionHint": "浏览器未连接。点击“连接”通过浏览器扩展程序进行关联。",
+        "connectionExtensionSetup": "打开浏览器并确认扩展程序已连接，然后点击“连接”。",
+        "connectionExtensionSetupBlocked": "请先检查下方的扩展程序设置，再重试连接。",
         "connectionIdle": "浏览器未连接。点击“连接”开始浏览器控制。",
         "connectionReady": "浏览器自动化已连接，可供已配对的代理使用。",
         "connectionRuntimeMissingCdp": "内置的 Playwright 运行时不可用，无法连接到远程调试端点。",

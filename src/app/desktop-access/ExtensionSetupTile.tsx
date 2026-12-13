@@ -8,14 +8,11 @@ import type {
 } from '../lib/desktopBridge';
 import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
-import { externalOpenProps, isDesktopApp } from '../lib/nativeShell';
 import { SettingTile } from '../ui/SettingTile';
 import { openBrowserExtensionDir } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
+import { ExtensionStoreButton } from './ExtensionStoreButton';
 import * as css from './desktopAccess.css';
-
-export const CHROME_WEB_STORE_URL =
-  'https://chromewebstore.google.com/detail/mindroom-browser-control/fhemaejefdfpeohidegklmbpbnbbinij';
 
 const COPIED_RESET_MS = 2000;
 const BRAVE_EXTENSIONS_URL = 'brave://extensions';
@@ -31,6 +28,7 @@ type ExtensionSetupTileProps = {
   browserExtension: DesktopAccessBrowserExtensionInstall | null;
   extensionPeer?: DesktopAccessExtensionPeer | null;
   disabled?: boolean;
+  hideStoreInstall?: boolean;
 };
 
 const parseExtensionVersion = (version: string | null): bigint[] | null =>
@@ -168,6 +166,7 @@ export function ExtensionSetupTile({
   browserExtension,
   extensionPeer = null,
   disabled = false,
+  hideStoreInstall = false,
 }: ExtensionSetupTileProps) {
   const { t } = useTranslation();
   const dt = useDesktopT();
@@ -260,26 +259,11 @@ export function ExtensionSetupTile({
       )}
       {installed && (
         <div className={css.ExtensionPanelBody}>
-          <Box alignItems="Center" gap="200" wrap="Wrap">
-            <Button
-              type="button"
-              size="300"
-              radii="300"
-              variant="Primary"
-              fill="Soft"
-              disabled={disabled}
-              after={<Icon size="100" src={Icons.External} aria-hidden />}
-              {...externalOpenProps(CHROME_WEB_STORE_URL)}
-              onClick={() => {
-                if (!isDesktopApp())
-                  window.open(CHROME_WEB_STORE_URL, '_blank', 'noopener,noreferrer');
-              }}
-            >
-              <Text size="B300">
-                {t('featureUi.desktopAccess.browserControl.installFromChromeWebStore')}
-              </Text>
-            </Button>
-          </Box>
+          {!hideStoreInstall && (
+            <Box alignItems="Center" gap="200" wrap="Wrap">
+              <ExtensionStoreButton disabled={disabled} />
+            </Box>
+          )}
           {syncError && (
             <Text size="T200" priority="300" role="note">
               {syncError}

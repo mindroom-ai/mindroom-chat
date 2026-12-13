@@ -1229,6 +1229,8 @@
         "connectionBridgeStopped": "Mulai akses komputer dengan agen yang dipasangkan sebelum menghubungkan browser.",
         "connectionDisabled": "Aktifkan kontrol browser desktop di atas untuk menghubungkan.",
         "connectionExtensionHint": "Browser terputus. Klik Hubungkan untuk menyambungkan lewat ekstensi browser.",
+        "connectionExtensionSetup": "Buka browser dan pastikan ekstensi sudah terhubung, lalu klik Hubungkan.",
+        "connectionExtensionSetupBlocked": "Periksa penyiapan ekstensi di bawah sebelum mencoba menghubungkan lagi.",
         "connectionIdle": "Browser terputus. Klik Hubungkan untuk memulai kontrol browser.",
         "connectionReady": "Otomatisasi browser terhubung dan siap digunakan agen yang dipasangkan.",
         "connectionRuntimeMissingCdp": "Runtime Playwright bawaan tidak tersedia untuk terhubung ke endpoint remote-debugging.",

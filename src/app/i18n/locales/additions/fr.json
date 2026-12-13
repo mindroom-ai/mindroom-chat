@@ -1269,6 +1269,8 @@
         "connectionBridgeStopped": "Démarrez l’accès à l’ordinateur avec un agent associé avant de connecter le navigateur.",
         "connectionDisabled": "Activez le contrôle du navigateur de bureau ci-dessus pour vous connecter.",
         "connectionExtensionHint": "Le navigateur est déconnecté. Cliquez sur Connecter pour le relier via l’extension.",
+        "connectionExtensionSetup": "Ouvrez votre navigateur et vérifiez que l’extension est connectée, puis cliquez sur Connecter.",
+        "connectionExtensionSetupBlocked": "Vérifiez la configuration de l’extension ci-dessous avant de réessayer la connexion.",
         "connectionIdle": "Le navigateur est déconnecté. Cliquez sur Connecter pour démarrer le contrôle du navigateur.",
         "connectionReady": "L’automatisation du navigateur est connectée et prête pour les agents associés.",
         "connectionRuntimeMissingCdp": "L’environnement Playwright intégré est indisponible pour se connecter au point de débogage distant.",
