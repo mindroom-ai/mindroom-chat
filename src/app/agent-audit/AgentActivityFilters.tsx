@@ -64,7 +64,6 @@ export function AgentActivityFilters({
   return (
     <form
       aria-label={t('featureUi.agentAudit.filters')}
-      aria-describedby={filterError ? errorId : undefined}
       className={css.Filters}
       onSubmit={(event) => {
         event.preventDefault();
@@ -139,6 +138,8 @@ export function AgentActivityFilters({
               key={key}
               label={label}
               ariaLabel={label}
+              aria-invalid={filterError ? true : undefined}
+              aria-describedby={filterError ? errorId : undefined}
               variant="field"
               mode="datetime"
               value={draft[key] ?? ''}

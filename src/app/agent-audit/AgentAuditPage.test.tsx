@@ -168,10 +168,18 @@ it.each(['leaves', 'is deleted'] as const)(
 it('blocks invalid date ranges and applies text filters on Enter', async () => {
   renderAudit();
   await screen.findByRole('button', { name: /Read the checklist/ });
-  fireEvent.change(screen.getByLabelText('Since'), { target: { value: '2026-12-02T00:00' } });
+  const since = screen.getByLabelText('Since');
+  const until = screen.getByLabelText('Until');
+  fireEvent.change(since, { target: { value: '2026-12-02T00:00' } });
   await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
-  fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-01T00:00' } });
-  expect(screen.getByRole('alert').textContent).toBe('Since must be at or before Until.');
+  fireEvent.change(until, { target: { value: '2026-12-01T00:00' } });
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe('Since must be at or before Until.');
+  for (const field of [since, until]) {
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(field.getAttribute('data-invalid')).toBe('');
+    expect(field.getAttribute('aria-describedby')).toBe(alert.id);
+  }
   expect(mocks.send).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
   await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(3));

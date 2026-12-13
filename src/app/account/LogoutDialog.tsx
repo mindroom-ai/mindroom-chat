@@ -49,6 +49,8 @@ const getStoredSessionEncryptionRisk = async (session: StoredSession): Promise<E
 
 type LogoutDialogProps = {
   handleClose: () => void;
+  /** False when a surrounding modal layer owns the dialog semantics. */
+  modal?: boolean;
   /** An account other than the active one, to log out instead of the active one. */
   session?: StoredSession;
   ref?: Ref<HTMLDivElement>;
@@ -63,7 +65,7 @@ const RISK_PANEL_SHAPE: CSSProperties = {
  * Confirms logging out, warning first when this device holds the only copy of message keys.
  * The ref reaches the dialog element, so a focus trap around it knows what counts as inside.
  */
-export function LogoutDialog({ handleClose, session, ref }: LogoutDialogProps) {
+export function LogoutDialog({ handleClose, modal = true, session, ref }: LogoutDialogProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const alive = useAlive();
@@ -103,7 +105,12 @@ export function LogoutDialog({ handleClose, session, ref }: LogoutDialogProps) {
   };
 
   return (
-    <Dialog ref={ref} role="dialog" aria-labelledby="logout-dialog-title" variant="Surface">
+    <Dialog
+      ref={ref}
+      role={modal ? 'dialog' : undefined}
+      aria-labelledby={modal ? 'logout-dialog-title' : undefined}
+      variant="Surface"
+    >
       <Header
         size="500"
         style={{ paddingBlock: 0, paddingInline: `${config.space.S400} ${config.space.S200}` }}

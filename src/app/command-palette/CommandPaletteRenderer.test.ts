@@ -119,13 +119,12 @@ vi.mock('../lib/hooks/useScreenSize', () => ({
 
 vi.unmock('../ui/glass/GlassPrimitives');
 
-vi.mock('../account/LogoutDialog', () => ({
-  LogoutDialog: ({ handleClose }: { handleClose: () => void }) =>
-    React.createElement(
-      'button',
-      { id: 'logout-dialog-title', onClick: handleClose },
-      'Cancel logout'
-    ),
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => ({
+    getCrypto: () => undefined,
+    getUserId: () => '@me:example.org',
+    getDeviceId: () => 'EXAMPLE',
+  }),
 }));
 
 const renderRenderer = (open?: CommandPaletteTab) => {
@@ -216,14 +215,15 @@ describe('CommandPaletteRenderer', () => {
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
   });
 
-  it('hands focus to the logout confirmation, which Escape dismisses', async () => {
+  it('hands focus to a single named logout dialog, which Escape dismisses', async () => {
     sourceState.logoutAction = true;
     const store = renderRenderer('actions');
     fireEvent.change(field(), { target: { value: 'logout' } });
     press('Enter');
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
-    const confirmation = screen.getByRole('dialog', { name: 'Cancel logout' });
-    const cancel = within(confirmation).getByRole('button', { name: 'Cancel logout' });
+    const confirmation = screen.getByRole('dialog', { name: 'Logout' });
+    expect(screen.getAllByRole('dialog')).toEqual([confirmation]);
+    const [cancel] = within(confirmation).getAllByRole('button', { name: 'Cancel' });
     await waitFor(() => expect(document.activeElement).toBe(cancel));
     press('Escape');
     expect(screen.queryByRole('dialog')).toBeNull();

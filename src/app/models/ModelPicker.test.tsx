@@ -707,7 +707,7 @@ describe('composer model picker', () => {
     }
   });
 
-  it('dismisses the nested Runtime menu with Escape or a choice without closing the picker', async () => {
+  it('dismisses the nested Runtime menu before the outer picker', async () => {
     const secondRuntime = {
       ...runtime,
       id: 'runtime-two',
@@ -750,7 +750,19 @@ describe('composer model picker', () => {
     expect(screen.queryByRole('menu', { name: 'Runtime' })).toBeNull();
     expect(trigger().getAttribute('aria-expanded')).toBe('true');
     await waitFor(() => expect(document.activeElement).toBe(chooser));
-    await keyDown(chooser, 'Escape');
+
+    const pressOutside = () => {
+      fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
+      fireEvent.mouseDown(document.body);
+      fireEvent.pointerUp(document.body, { pointerType: 'mouse' });
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+    };
+    openRuntime();
+    pressOutside();
+    expect(screen.queryByRole('menu', { name: 'Runtime' })).toBeNull();
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+    pressOutside();
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
 

@@ -133,7 +133,7 @@ export function CommandPaletteRenderer() {
       )}
       {logoutOpen && (
         <ModalLayer aria-labelledby="logout-dialog-title" onClose={closeLogout}>
-          <LogoutDialog handleClose={closeLogout} />
+          <LogoutDialog handleClose={closeLogout} modal={false} />
         </ModalLayer>
       )}
     </>
