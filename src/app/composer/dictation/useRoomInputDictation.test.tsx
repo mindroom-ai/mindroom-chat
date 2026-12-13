@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import { resolveComputerApiUrl } from '../../computer/api';
 import type { DictationTarget } from './dictationTarget';
 import React, { useRef } from 'react';
@@ -12,6 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeCallAtom, callStartingAtom } from '../../calls/callStore';
 import { fakeActiveCall } from '../../../test/utils/fakeActiveCall';
 import type { ClientSessions } from '../../computer/clientSessions';
+import {
+  clearDeepTrace,
+  initializeDeepTraceRecorder,
+  readDeepTraceSnapshot,
+  setDeepTraceEnabled,
+} from '../../diagnostics/deepTrace';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import type { TUploadItem } from '../../matrix/state/upload';
@@ -534,6 +541,133 @@ describe('useRoomInputDictation', () => {
       getFeature: () => latest,
     };
   };
+
+  it.each(['live PCM', 'flush only', 'cancelled', 'mic denied', 'trace disabled'])(
+    'exports the accepted Dictate click and startup milestones: %s',
+    async (mode) => {
+      const disposeTrace = initializeDeepTraceRecorder();
+      let session: DictationSession | undefined;
+      const pcm = new Float32Array(DICTATION_FRAME_SAMPLES);
+      const deliver = (data: unknown) => port.onmessage?.(new MessageEvent('message', { data }));
+      const port = {
+        onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+        postMessage: () => {
+          deliver(pcm);
+          deliver({ type: 'stopped' });
+        },
+      };
+      vi.stubGlobal(
+        'AudioWorkletNode',
+        class {
+          port = port;
+          connect = vi.fn();
+          disconnect = vi.fn();
+        }
+      );
+      let openMic!: (stream: MediaStream | PromiseLike<MediaStream>) => void;
+      const mic = new Promise<MediaStream>((resolve) => {
+        openMic = resolve;
+      });
+      const getUserMedia = vi.fn(() => mic);
+      const stream = { getAudioTracks: () => [], getTracks: () => [] } as unknown as MediaStream;
+      const node = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+      const context = {
+        state: 'running',
+        audioWorklet: { addModule: vi.fn(async () => undefined) },
+        createMediaStreamSource: node,
+        createGain: () => ({ ...node(), gain: { value: 1 } }),
+        createAnalyser: () => ({ ...node(), getByteTimeDomainData: vi.fn() }),
+        close: vi.fn(async () => undefined),
+      } as unknown as AudioContext;
+      const startupEvents = async () =>
+        (await readDeepTraceSnapshot()).events.filter(({ name }) =>
+          name.startsWith('dictation.start.')
+        );
+      try {
+        await clearDeepTrace();
+        const enabled = mode !== 'trace disabled';
+        if (enabled) expect(await setDeepTraceEnabled(true)).toBe(true);
+        const store = createStore();
+        renderHarness(makeSlateEditor(), store, createMockSession().session, undefined, {
+          createSession: (options) =>
+            (session = createDictationSession({
+              ...options,
+              createAudioContext: () => context,
+              getUserMedia,
+              loadVad: async () => ({
+                score: async () => 0,
+                reset: vi.fn(),
+                release: async () => undefined,
+              }),
+            })),
+        });
+        const button = screen.getByRole('button', { name: 'composer.dictation.label' });
+        act(() => store.set(instructionMicAtom, new AbortController()));
+        fireEvent.click(button);
+        expect(getUserMedia).not.toHaveBeenCalled();
+        act(() => store.set(instructionMicAtom, undefined));
+        fireEvent.pointerDown(button);
+        expect(await startupEvents()).toEqual([]);
+        fireEvent.click(button);
+        expect(session?.getSnapshot().phase).toBe('requesting');
+        expect(context.audioWorklet.addModule).toHaveBeenCalledOnce();
+        expect(getUserMedia).toHaveBeenCalledOnce();
+        const opening = await startupEvents();
+        const pending = [
+          ['dictation.start.click', undefined],
+          ['dictation.start.capture_request', undefined],
+          ['dictation.start.browser.setup', undefined],
+          ['dictation.start.browser.worklet_start', undefined],
+          ['dictation.start.browser.mic_start', undefined],
+          ['dictation.start.browser.worklet_settled', { ok: true }],
+        ];
+        expect(opening.map(({ name, data }) => [name, data])).toEqual(enabled ? pending : []);
+        if (mode === 'cancelled') act(() => session?.reset());
+        const denied = mode === 'mic denied';
+        await act(async () =>
+          openMic(denied ? Promise.reject(new DOMException('Denied', 'NotAllowedError')) : stream)
+        );
+        if (mode === 'cancelled' || denied) {
+          expect(session?.getSnapshot().phase).toBe('idle');
+          expect((await startupEvents()).map(({ name, data }) => [name, data])).toEqual(
+            denied
+              ? [
+                  ...pending,
+                  ['dictation.start.browser.mic_settled', { ok: false }],
+                  ['dictation.start.failed', undefined],
+                ]
+              : pending
+          );
+          return;
+        }
+        expect(session?.getSnapshot().phase).toBe('recording');
+        if (mode !== 'flush only') {
+          deliver(pcm);
+          deliver(pcm);
+        }
+        await act(async () => session?.pause());
+        const events = await startupEvents();
+        expect(events.map(({ name, data }) => [name, data])).toEqual(
+          enabled
+            ? [
+                ...pending,
+                ['dictation.start.browser.mic_settled', { ok: true }],
+                ['dictation.start.recording_ready', undefined],
+                ...(mode === 'live PCM' ? [['dictation.start.first_pcm_frame', undefined]] : []),
+              ]
+            : []
+        );
+        const times = events.map(({ monotonicMs }) => monotonicMs);
+        expect(times).toEqual([...times].sort((a, b) => a - b));
+      } finally {
+        openMic(stream);
+        act(() => session?.reset());
+        await setDeepTraceEnabled(false);
+        disposeTrace();
+        await clearDeepTrace();
+      }
+    }
+  );
 
   it('warms local speech on start, but never starts the native mic during a call', () => {
     const roomId = '!room:example.org';
