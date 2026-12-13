@@ -1894,7 +1894,9 @@ it.each(['$root', '$reply'])(
       );
       vi.spyOn(cold.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
         const clear = [...originals, ...edits, update].find((e) => e.getId() === event.getId())!;
-        event['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
+        event['setClearData']({
+          clearEvent: { type: clear.getType(), content: clear.getContent() },
+        });
       });
       const view = render(cold.page(false));
       const preview = () => cold.entry(ORCHARD)?.threadRecord.presentation;
