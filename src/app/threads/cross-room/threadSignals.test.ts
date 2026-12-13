@@ -9,6 +9,8 @@ import {
   RelationType,
   Room,
 } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
@@ -126,7 +128,7 @@ const readUpTo = (room: Room, eventId: string, ts: number) =>
   );
 
 const setup = async (
-  rootSender: string,
+  rootSender: string | MatrixEvent,
   replies: MatrixEvent[],
   { opened = false, rootContent = {} } = {}
 ) => {
@@ -135,7 +137,10 @@ const setup = async (
   vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
   const room = new Room(ROOM_ID, mx, ME);
   mx.store.storeRoom(room);
-  const root = event({ id: ROOT, ts: 1000, sender: rootSender, content: rootContent });
+  const root =
+    typeof rootSender === 'string'
+      ? event({ id: ROOT, ts: 1000, sender: rootSender, content: rootContent })
+      : rootSender;
   room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
   const thread = room.createThread(ROOT, root, [], false);
   // An opened thread has run its first page load; its live timeline then holds edits too.
@@ -865,6 +870,21 @@ describe('readThreadSignals', () => {
         expect(await read(own, { body: 'Corrected text' })).toEqual(rests(outcome));
       }
     );
+  });
+
+  it('recognizes an automation from the wire sender when the root cannot decrypt', async () => {
+    const root = event({
+      id: ROOT,
+      ts: 1000,
+      sender: AGENT,
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+    });
+    const code = DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID;
+    const decryptEvent = vi.fn().mockRejectedValue(new DecryptionError(code, 'no key'));
+    await root.attemptDecryption({ decryptEvent } as never);
+    const { room } = await setup(root, [event({ id: '$digest', ts: 2000, sender: AGENT })]);
+    expect(readThreadSignals(room, ROOT, ME, NOW).automation).toBe(true);
   });
 
   it('calls an agent thread nobody wrote in an automation', async () => {
