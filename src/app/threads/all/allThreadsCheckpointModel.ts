@@ -434,10 +434,23 @@ export const createCheckpointRoomReader = (
       // Signals also serve live-only consumers; don't alias a live generation.
       entry = { ...projected, generation: -(live?.generation ?? 0) - 1, threadBundle };
     }
-    // A cold read alone is not a new observation. A sync edit to a hydrated reply is.
-    const revised =
-      detached && compareReplacementRevision(selectedReply?.source.edit, fact?.replyEdit) > 0;
-    if ((!live && !revised) || !entry || !id.startsWith('$')) return { entry, local };
+    if (!entry || !id.startsWith('$')) return { entry, local };
+    if (!live) {
+      const replyEdit = detached && selectedReply?.source.edit;
+      const revised = compareReplacementRevision(replyEdit, fact?.replyEdit) > 0;
+      // Hydration can reveal a newer edit, but cannot recapture the rest of the thread.
+      if (encrypted && fact) {
+        const rootEdit = localRoot?.getId() === id ? selectedRoot?.source.edit : undefined;
+        const rootChanged = compareReplacementRevision(rootEdit, fact.rootEdit) > 0;
+        const replyChanged = revised && selectedReply?.source.eventId === fact.replyId;
+        if (!rootChanged && !replyChanged) return { entry, local };
+        const updated = { ...fact };
+        if (rootChanged) updated.rootEdit = rootEdit;
+        if (replyChanged) updated.replyEdit = replyEdit;
+        return { entry, local, next: { fact: updated, local: restored, replies: previous } };
+      }
+      if (!revised) return { entry, local };
+    }
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =
