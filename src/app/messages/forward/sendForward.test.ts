@@ -381,6 +381,48 @@ it('links a thread root, without mistaking a reply fallback for its thread', asy
   });
 });
 
+it('links a plain reply in the thread where the SDK placed it', async () => {
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply to the update',
+        'm.relates_to': { 'm.in_reply_to': { event_id: '$threadReply' } },
+      },
+    }
+  );
+  const { mx, source, send, args } = setup(event);
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const root = makeUiEvent(
+    {},
+    { event_id: '$sourceRoot', content: { msgtype: 'm.text', body: 'Schedule' } }
+  );
+  const reply = makeUiEvent(
+    {},
+    {
+      event_id: '$threadReply',
+      content: {
+        msgtype: 'm.text',
+        body: 'Update',
+        'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
+      },
+    }
+  );
+  await source.addLiveEvents([root], { addToState: false });
+  source.createThread('$sourceRoot', root, [reply], false);
+  await source.addLiveEvents([event], { addToState: false });
+  expect(event.threadRootId).toBe('$sourceRoot');
+  expect(event.getRelation()).toBeNull();
+
+  await sendForward(mx, { ...args, includeSourceLink: true });
+  expect(send.mock.calls[0]?.[2]).toHaveProperty(['io.mindroom.forward_source'], {
+    room_id: source.roomId,
+    event_id: event.getId(),
+    thread_root_id: '$sourceRoot',
+  });
+});
+
 it('revalidates and carries only the selected attachment source through encryption', async () => {
   const event = makeUiEvent(
     {},

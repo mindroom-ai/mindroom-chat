@@ -1,6 +1,14 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
+// Keep the options near Send without letting them crowd out the room picker on short screens.
+export const Destinations = style({
+  display: 'grid',
+  flex: '1 1 0',
+  minBlockSize: 0,
+  gridTemplateRows: 'minmax(0, 1fr) fit-content(50%)',
+});
+export const Options = style({ paddingBlock: config.space.S300 });
 export const Scroll = style({ paddingInline: config.space.S400 });
 export const Fields = style({
   display: 'grid',

@@ -122,13 +122,10 @@ export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource 
 /** The event itself, not a replacement, reply fallback or an earlier forward's source. */
 export function getForwardSourceRef(room: Room, event: MatrixEvent): ForwardSourceRef {
   const eventId = event.getId();
-  const relation = event.getRelation();
+  // The SDK can place a plain reply in a thread even without an m.thread relation.
   const threadId =
-    relation?.rel_type === RelationType.Thread
-      ? relation.event_id
-      : event.isThreadRoot || (eventId && room.getThread(eventId))
-        ? eventId
-        : undefined;
+    event.threadRootId ??
+    (event.isThreadRoot || (eventId && room.getThread(eventId)) ? eventId : undefined);
   const ref = readForwardSourceRef({
     room_id: room.roomId,
     event_id: eventId,
