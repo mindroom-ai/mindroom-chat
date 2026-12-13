@@ -68,12 +68,12 @@ it('opens the exact thread root or a standalone message and degrades a known red
     search: '?threadId=%24source',
   });
   unmount();
-  const { container, router: standaloneRouter, room: standaloneRoom } = renderLabel({
+  const standalone = renderLabel({
     room_id: room.roomId,
     event_id: '$source',
   });
   fireEvent.click(screen.getByRole('button'));
-  expect(standaloneRouter.state.location).toMatchObject({
+  expect(standalone.router.state.location).toMatchObject({
     pathname: getHomeRoomPath(roomId, '$source'),
     search: '?focusEvent=1',
   });
@@ -82,15 +82,15 @@ it('opens the exact thread root or a standalone message and degrades a known red
     {},
     { event_id: '$source', unsigned: { redacted_because: redaction.event } }
   );
-  vi.spyOn(standaloneRoom, 'findEventById').mockReturnValue(original);
-  await act(() => standaloneRoom.emit(RoomEvent.Redaction, redaction, standaloneRoom));
-  expect(container.textContent).toBe('Forwarded messageIndependent copy');
-  expect(container.querySelector('[title],button')).toBeNull();
+  vi.spyOn(standalone.room, 'findEventById').mockReturnValue(original);
+  await act(() => standalone.room.emit(RoomEvent.Redaction, redaction, standalone.room));
+  expect(standalone.container.textContent).toBe('Forwarded messageIndependent copy');
+  expect(standalone.container.querySelector('[title],button')).toBeNull();
 });
 
 it.each([undefined, '$origin'])(
   'reopens the already routed source within the same view (thread: %s)',
-  async (threadId) => {
+  (threadId) => {
     const { router } = renderLabel({ ...ref, thread_root_id: threadId });
     const link = () => screen.getByRole('button', { name: /^Forwarded from/ });
     fireEvent.click(link());
@@ -106,7 +106,7 @@ it.each([undefined, '$origin'])(
       search: threadId ? '?threadId=%24origin' : '',
       state,
     });
-    await act(() => frame.mock.calls[0]?.[0](0));
+    act(() => frame.mock.calls[0]?.[0](0));
     expect(router.state.historyAction).toBe('REPLACE');
     expect(router.state.location).toMatchObject({
       pathname: permalink.pathname,

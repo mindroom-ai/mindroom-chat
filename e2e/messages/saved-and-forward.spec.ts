@@ -383,7 +383,9 @@ test('jumps back to an already selected source after scrolling away in the threa
   const source = rowFor(thread, reply);
   const isSourceRoute = (url: URL) => {
     const [, , sourceRoom, sourceEvent] = url.pathname.split('/').map(decodeURIComponent);
-    return sourceRoom === room && sourceEvent === reply && url.searchParams.get('threadId') === root;
+    return (
+      sourceRoom === room && sourceEvent === reply && url.searchParams.get('threadId') === root
+    );
   };
   await link.click();
   await expect(page).toHaveURL(isSourceRoute);
