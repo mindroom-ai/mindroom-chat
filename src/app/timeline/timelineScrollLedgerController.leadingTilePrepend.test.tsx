@@ -341,6 +341,41 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     };
   };
 
+  const prependQuestion = (keys: string[]) => [keys[0]!, '$question', ...keys.slice(1)];
+  const progressChain = (extraRows: string[] = []) => [
+    '$thread-root',
+    '$progress-1',
+    '$progress-2',
+    ...extraRows,
+    '$answer',
+    '$reader',
+    ...rangeKeys('$tail-', 20),
+  ];
+  const closeProgressChain = { close: ['$progress-1'], fold: ['$progress-2'] };
+
+  const webKitWheelTimers = () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+  };
+  const tallRootTimeline = async (
+    initialScrollTop: number,
+    estimateDelta: number,
+    suspended = false
+  ) => {
+    const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
+    const view = await mountTimeline({
+      initialKeys,
+      initialScrollTop,
+      initialBoundary: true,
+      suspendThreadHistoryAnchor: suspended,
+      rootHeight: 900,
+      thread: true,
+      estimateHeightFor: (key, height) =>
+        key === '$thread-root' ? height + estimateDelta : height,
+    });
+    return { initialKeys, view };
+  };
+
   it.each([
     ['S1, 164px at the top', 0, [52, 60, 52], 'combined'],
     ['S3, stale 52px at scrollTop=150', 150, [52], 'combined'],
@@ -353,7 +388,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
       const foldingRows = sizes.map((_, i) => `$progress-${i}`);
       const initialKeys = ['$thread-root', ...foldingRows, '$reader', ...rangeKeys('$tail-', 20)];
-      const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+      const prepended = prependQuestion(initialKeys);
       const questionHeight = order === 'page' && initialScrollTop === 0 ? 78 : 230;
       const view = await mountTimeline({
         initialKeys,
@@ -378,16 +413,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     'anchors below a same-sender answer gaining a header after a %s fold',
     async (timing) => {
       vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-      const initialKeys = [
-        '$thread-root',
-        '$progress-1',
-        '$progress-2',
-        '$reaction',
-        '$answer',
-        '$reader',
-        ...rangeKeys('$tail-', 20),
-      ];
-      const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+      const initialKeys = progressChain(['$reaction']);
+      const prepended = prependQuestion(initialKeys);
       let answerHeight = ROW_HEIGHT;
       const view = await mountTimeline({
         initialKeys,
@@ -418,8 +445,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         expect(view.getTileY('$answer') + view.getTileHeight('$answer')).toBe(before);
       };
       await view.flushKeys(prepended, {
-        close: ['$progress-1'],
-        fold: ['$progress-2'],
+        ...closeProgressChain,
         onCommit: expectStill,
       });
       expectStill();
@@ -435,15 +461,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   );
 
   it('keeps an already-headered answer with reactions measured through an automatic fold', async () => {
-    const initialKeys = [
-      '$thread-root',
-      '$progress-1',
-      '$progress-2',
-      '$answer',
-      '$reader',
-      ...rangeKeys('$tail-', 20),
-    ];
-    const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+    const initialKeys = progressChain();
+    const prepended = prependQuestion(initialKeys);
     // The gap between messages already gave this answer a header; its reactions exceed the estimate.
     const answerHeight = ROW_HEIGHT + 54;
     const view = await mountTimeline({
@@ -469,8 +488,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       expect(view.getTileY('$reader')).toBe(before);
     };
     await view.flushKeys(prepended, {
-      close: ['$progress-1'],
-      fold: ['$progress-2'],
+      ...closeProgressChain,
       onCommit: expectStill,
     });
     expectStill();
@@ -578,21 +596,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   ])(
     'keeps a reader partway through a tall root steady when inline boundary ends (estimateDelta=$estimateDelta, held=$held, suspended=$suspended)',
     async ({ estimateDelta, held, suspended }) => {
-      if (held) {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
-      }
-      const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
-      const view = await mountTimeline({
-        initialKeys,
-        initialScrollTop: 150,
-        initialBoundary: true,
-        suspendThreadHistoryAnchor: suspended,
-        rootHeight: 900,
-        thread: true,
-        estimateHeightFor: (key, height) =>
-          key === '$thread-root' ? height + estimateDelta : height,
-      });
+      if (held) webKitWheelTimers();
+      const { initialKeys, view } = await tallRootTimeline(150, estimateDelta, suspended);
       const virtualizer = view.getVirtualizer();
       expect(view.getTileY('$thread-root')).toBe(-150);
       if (held) {
@@ -606,15 +611,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   );
 
   it('keeps a reader partway through a tall root steady when inline boundary ends (suspended=false, explicit fold)', async () => {
-    const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
-    const view = await mountTimeline({
-      initialKeys,
-      initialScrollTop: 150,
-      initialBoundary: true,
-      rootHeight: 900,
-      thread: true,
-      estimateHeightFor: (key, height) => (key === '$thread-root' ? height + 100 : height),
-    });
+    const { initialKeys, view } = await tallRootTimeline(150, 100);
     expect(view.getTileY('$thread-root')).toBe(-150);
     // An explicit fold bypasses the automatic anchor plan but still evicts the inline boundary.
     await view.flushKeys(initialKeys, { boundary: false, fold: ['$reply-3'], explicitFold: true });
@@ -631,20 +628,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   ])(
     'still compensates a tall root strictly above the reader when inline boundary ends (estimateDelta=$estimateDelta, held=$held)',
     async ({ estimateDelta, held }) => {
-      if (held) {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
-      }
-      const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
-      const view = await mountTimeline({
-        initialKeys,
-        initialScrollTop: 960,
-        initialBoundary: true,
-        rootHeight: 900,
-        thread: true,
-        estimateHeightFor: (key, height) =>
-          key === '$thread-root' ? height + estimateDelta : height,
-      });
+      if (held) webKitWheelTimers();
+      const { initialKeys, view } = await tallRootTimeline(960, estimateDelta);
       const virtualizer = view.getVirtualizer();
       const before = view.getTileY('$reply-0');
       expect(before).toBe(-20);
@@ -969,19 +954,24 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     expect(scrollElement.scrollTop).toBe(20);
   });
 
-  it('clears a clamped negative _holdOffset at scrollTop=0 when thread Load Older is inline', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+  const mountClampedHoldTimeline = async (inline: boolean) => {
+    webKitWheelTimers();
     const openingReplies = rangeKeys('$ev-', 31);
-    const initialKeys = ['$thread-root', ...openingReplies];
-    const { scrollElement, flushKeys, getVirtualizer, getTileY } = await mountTimeline({
+    const initialKeys = [inline ? '$thread-root' : THREAD_LOAD_OLDER_KEY, ...openingReplies];
+    const view = await mountTimeline({
       initialKeys,
       initialScrollTop: 1200,
-      rootHeight: 500,
+      ...(inline ? { rootHeight: 500 } : {}),
       thread: true,
-      initialBoundary: true,
+      initialBoundary: inline,
       initialCanLoadOlder: true,
     });
+    return { ...view, initialKeys, openingReplies };
+  };
+
+  it('clears a clamped negative _holdOffset at scrollTop=0 when thread Load Older is inline', async () => {
+    const { initialKeys, openingReplies, scrollElement, flushKeys, getVirtualizer, getTileY } =
+      await mountClampedHoldTimeline(true);
     const v = getVirtualizer();
 
     // During an upward desktop WebKit wheel, a row above shrinks and banks a negative hold.
@@ -1017,16 +1007,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   });
 
   it('keeps a clamped negative _holdOffset at scrollTop=0 while a standalone leading Load Older can still prepend above', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
-    const initialKeys = [THREAD_LOAD_OLDER_KEY, ...rangeKeys('$ev-', 31)];
-    const { scrollElement, flushKeys, getVirtualizer } = await mountTimeline({
-      initialKeys,
-      initialScrollTop: 1200,
-      thread: true,
-      initialBoundary: false,
-      initialCanLoadOlder: true,
-    });
+    const { initialKeys, scrollElement, flushKeys, getVirtualizer } =
+      await mountClampedHoldTimeline(false);
     const v = getVirtualizer();
 
     scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));

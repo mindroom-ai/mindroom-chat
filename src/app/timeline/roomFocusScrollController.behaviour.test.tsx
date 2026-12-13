@@ -16,7 +16,12 @@ import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { useGestureBottomPins, useTimelineRowJumps } from './roomTimelineScroll';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
-import { contentResizeEntries, ingestLiveFrame } from './test-utils/liveEndFixture';
+import {
+  contentResizeEntries,
+  ingestLiveFrame,
+  stubResizeObserver,
+  stubScrollGeometry,
+} from './test-utils/liveEndFixture';
 import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
@@ -142,26 +147,6 @@ const render = (element: JSX.Element): ReactTestRenderer => {
 const flushMutations = async () => {
   await Promise.resolve();
   await Promise.resolve();
-};
-
-/** A ResizeObserver whose size changes the test makes. */
-const stubResizeObserver = () => {
-  const callbacks: ResizeObserverCallback[] = [];
-  class FakeResizeObserver {
-    constructor(callback: ResizeObserverCallback) {
-      callbacks.push(callback);
-    }
-
-    observe = vi.fn();
-
-    unobserve = vi.fn();
-
-    disconnect = vi.fn();
-  }
-  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-  return {
-    resize: () => callbacks.forEach((callback) => callback([], {} as ResizeObserver)),
-  };
 };
 
 const stubAnimationFrames = () => {
@@ -530,39 +515,15 @@ describe('reader gestures', () => {
 
   it('keeps streaming follow after a no-op wheel or touchmove at the thread bottom when mounted with useTimelineLiveEnd', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    type ResizeCallback = (entries: ResizeObserverEntry[]) => void;
-    let resize: ResizeCallback | undefined;
-    const previousResizeObserver = globalThis.ResizeObserver;
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(callback: ResizeCallback) {
-          resize = callback;
-        }
-        observe = vi.fn();
-        disconnect = vi.fn();
-      }
-    );
+    const ro = stubResizeObserver();
 
     const area = makeScrollArea('$reply');
     const content = document.createElement('div');
     area.appendChild(content);
-    let scrollHeight = 1000;
-    const clientHeight = 400;
-    let scrollTop = 600;
-    Object.defineProperties(area, {
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      clientHeight: { configurable: true, get: () => clientHeight },
-      scrollTop: {
-        configurable: true,
-        get: () => scrollTop,
-        set: (value: number) => {
-          scrollTop = value;
-        },
-      },
-    });
+    const sizes = { scrollHeight: 1000, clientHeight: 400 };
+    stubScrollGeometry(area, sizes, 600);
     area.scrollTo = vi.fn((arg?: ScrollToOptions | number, y?: number) => {
-      scrollTop = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+      area.scrollTop = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
       area.dispatchEvent(new Event('scroll'));
     });
 
@@ -620,7 +581,7 @@ describe('reader gestures', () => {
     const root = createRoot(document.createElement('div'));
     try {
       actInDom(() => root.render(<ThreadBothHooks />));
-      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
       bottomFollow.arm();
       backControllerRef?.requestOpenBottomPin(pins);
 
@@ -635,9 +596,9 @@ describe('reader gestures', () => {
 
       // Next streaming frame grows content by 120 px: must follow with 0 px gap.
       ingestLiveFrame(liveReplies, ROOM, 0, '$reply');
-      scrollHeight = 1120;
-      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
-      expect(scrollTop).toBe(720);
+      sizes.scrollHeight = 1120;
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
+      expect(area.scrollTop).toBe(720);
 
       // No-op touchmove clamped at the bottom: cancels pins via the single owner and keeps following.
       actInDom(() => {
@@ -645,24 +606,23 @@ describe('reader gestures', () => {
       });
       expect(onThreadTakeover).toHaveBeenCalledTimes(2);
       ingestLiveFrame(liveReplies, ROOM, 1, '$reply');
-      scrollHeight = 1200;
-      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
-      expect(scrollTop).toBe(800);
+      sizes.scrollHeight = 1200;
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
+      expect(area.scrollTop).toBe(800);
 
       // Scrolling up away from the bottom still hands ownership to the reader.
       actInDom(() => {
         row.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }));
-        scrollTop = 500;
+        area.scrollTop = 500;
         area.dispatchEvent(new Event('scroll'));
       });
       ingestLiveFrame(liveReplies, ROOM, 2, '$reply');
-      scrollHeight = 1300;
-      actInDom(() => resize?.(contentResizeEntries(content, scrollHeight)));
-      expect(scrollTop).toBe(500);
+      sizes.scrollHeight = 1300;
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
+      expect(area.scrollTop).toBe(500);
     } finally {
       actInDom(() => root.unmount());
       liveReplies.clear();
-      vi.stubGlobal('ResizeObserver', previousResizeObserver);
     }
   });
 });
@@ -687,7 +647,7 @@ describe('room focus jump', () => {
     expect(mocks.scrollToItem).toHaveBeenCalledBefore(mocks.scrollToElement);
 
     // A row near the target measures: it is aimed at again, and the settle waits for rest.
-    act(() => sizes.resize());
+    act(() => sizes.resizeAll());
     expect(mocks.scrollToElement).toHaveBeenCalledTimes(2);
     act(() => {
       vi.advanceTimersByTime(199);
@@ -985,7 +945,7 @@ describe('unmount', () => {
 
     act(() => renderer.unmount());
     act(() => {
-      sizes.resize();
+      sizes.resizeAll();
       vi.advanceTimersByTime(5000);
     });
     expect(mocks.retryPagination).not.toHaveBeenCalled();
@@ -1295,15 +1255,7 @@ describe('bottom-pin requests', () => {
 
   /** A scroll area whose geometry the test sets, with frames it runs one at a time. */
   const geometry = (area: HTMLElement, sizes: { scrollHeight: number; clientHeight: number }) => {
-    Object.defineProperty(area, 'scrollHeight', {
-      configurable: true,
-      get: () => sizes.scrollHeight,
-    });
-    Object.defineProperty(area, 'clientHeight', {
-      configurable: true,
-      get: () => sizes.clientHeight,
-    });
-    Object.defineProperty(area, 'scrollTop', { configurable: true, writable: true, value: 0 });
+    stubScrollGeometry(area, sizes);
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
       frames.push(callback)

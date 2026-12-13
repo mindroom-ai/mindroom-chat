@@ -22,8 +22,11 @@ import { blockWebKitServiceWorkers } from '../helpers/webkit';
 import { getThreadSummaryCacheDbName } from '../helpers/storage';
 import {
   deferred,
+  filterWithheldEvents,
+  findThreadScroller,
   settlePaint,
   threadPath,
+  threadRelations,
   withheldEventPaths,
   withholdEvents,
 } from '../helpers/threadHistory';
@@ -102,15 +105,6 @@ const login = async (page: Page, { reader, room }: Fixture, viewMode?: 'threaded
   await seedRoomOverviewState({ page, roomId: room, userId: reader.userId, viewMode });
 };
 
-const threadRelations = (root: string) => (url: URL) => {
-  const relationPath = decodeURIComponent(url.pathname).split('/relations/')[1];
-  return (
-    relationPath === root ||
-    relationPath === `${root}/m.thread` ||
-    relationPath === `${root}/m.thread/m.room.message`
-  );
-};
-
 const tearingDown = new WeakSet<Page>();
 test.afterEach(async ({ page }) => {
   tearingDown.add(page);
@@ -141,67 +135,79 @@ const hideOlderEvents = (page: Page, ...ids: (string | undefined)[]) =>
     teardownSafe(page, withholdEvents(new Set(ids.filter((id): id is string => !!id))))
   );
 
-const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
-  row(page, readerReply).evaluateHandle((element, answerId) => {
-    const inner = element.closest('[data-thread-count]');
-    let scroll = element.parentElement;
-    while (scroll && !/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY))
-      scroll = scroll.parentElement;
-    if (!inner || !scroll) throw new Error('Missing thread scroller');
-    const scroller = scroll;
-    const measure = () => {
-      const viewportTop = scroller.getBoundingClientRect().top;
-      const reader = inner.querySelector(
-        `[data-message-id=${JSON.stringify(element.getAttribute('data-message-id'))}]`
-      );
-      const answer = inner.querySelector(`[data-message-id=${JSON.stringify(answerId)}]`);
-      const folded = !!inner.querySelector('[data-turn-break] button[aria-expanded="false"]');
-      return {
-        folded,
-        y: reader && reader.getBoundingClientRect().top - viewportTop,
-        answerBottom: answer && answer.getBoundingClientRect().bottom - viewportTop,
-      };
-    };
-    const before = measure();
-    const frames: ReturnType<typeof measure>[] = [];
-    let frame: number;
-    const sample = () => {
-      frames.push(measure());
-      frame = requestAnimationFrame(sample);
-    };
-    frame = requestAnimationFrame(sample);
-    return {
-      stop: () => {
-        cancelAnimationFrame(frame);
-        return { before, frames };
+const sampleFoldFrames = async (page: Page, { readerReply, answer }: Fixture) => {
+  const reader = row(page, readerReply);
+  const scroll = await reader.evaluateHandle(findThreadScroller);
+  try {
+    return await reader.evaluateHandle(
+      (element, { answerId, scroller }) => {
+        const inner = element.closest('[data-thread-count]');
+        if (!inner) throw new Error('Missing thread rows');
+        const measure = () => {
+          const viewportTop = scroller.getBoundingClientRect().top;
+          const reader = inner.querySelector(
+            `[data-message-id=${JSON.stringify(element.getAttribute('data-message-id'))}]`
+          );
+          const answer = inner.querySelector(`[data-message-id=${JSON.stringify(answerId)}]`);
+          const folded = !!inner.querySelector('[data-turn-break] button[aria-expanded="false"]');
+          return {
+            folded,
+            y: reader && reader.getBoundingClientRect().top - viewportTop,
+            answerBottom: answer && answer.getBoundingClientRect().bottom - viewportTop,
+          };
+        };
+        const before = measure();
+        const frames: ReturnType<typeof measure>[] = [];
+        let frame: number;
+        const sample = () => {
+          frames.push(measure());
+          frame = requestAnimationFrame(sample);
+        };
+        frame = requestAnimationFrame(sample);
+        return {
+          stop: () => {
+            cancelAnimationFrame(frame);
+            return { before, frames };
+          },
+        };
       },
-    };
-  }, answer);
+      { answerId: answer, scroller: scroll }
+    );
+  } finally {
+    await scroll.dispose();
+  }
+};
 
-const readScroll = (
+const readScroll = async (
   rows: Locator,
   target?: { eventId: string; offset: number } | { gap: number }
-) =>
-  rows.evaluate((inner, where) => {
-    let scroll = inner.parentElement;
-    while (scroll && !/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY))
-      scroll = scroll.parentElement;
-    if (!scroll) throw new Error('Missing thread scroller');
-    if (where) {
-      scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
-      if ('gap' in where) scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - where.gap;
-      else {
-        const item = inner.querySelector(`[data-message-id=${JSON.stringify(where.eventId)}]`);
-        if (!item) throw new Error('Missing reader row');
-        scroll.scrollTop +=
-          item.getBoundingClientRect().top - scroll.getBoundingClientRect().top - where.offset;
-      }
-    }
-    return {
-      gap: Math.round(scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop),
-      top: scroll.scrollTop,
-    };
-  }, target);
+) => {
+  const scroller = await rows.evaluateHandle(findThreadScroller);
+  try {
+    return await rows.evaluate(
+      (inner, { scroll, where }) => {
+        if (where) {
+          scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+          if ('gap' in where)
+            scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - where.gap;
+          else {
+            const item = inner.querySelector(`[data-message-id=${JSON.stringify(where.eventId)}]`);
+            if (!item) throw new Error('Missing reader row');
+            scroll.scrollTop +=
+              item.getBoundingClientRect().top - scroll.getBoundingClientRect().top - where.offset;
+          }
+        }
+        return {
+          gap: Math.round(scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop),
+          top: scroll.scrollTop,
+        };
+      },
+      { scroll: scroller, where: target }
+    );
+  } finally {
+    await scroller.dispose();
+  }
+};
 
 const expectAtEdge = (rows: Locator) =>
   expect.poll(async () => (await readScroll(rows)).gap).toBeLessThanOrEqual(2);
@@ -300,7 +306,7 @@ for (const source of ['relations', 'cache'] as const) {
           const json = (await response.json()) as { chunk: { event_id: string }[] };
           await route.fulfill({
             response,
-            json: { ...json, chunk: json.chunk.filter((event) => event.event_id !== f.question) },
+            json: { ...json, chunk: filterWithheldEvents(json.chunk, new Set([f.question])) },
           });
         }
       })
