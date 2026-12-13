@@ -79,6 +79,15 @@ describe('audit detail', () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it('shows the expired status returned by the detail endpoint', async () => {
+    const { dialog } = open(
+      action,
+      Promise.resolve(Response.json({ ...detail, status: 'expired' }))
+    );
+    expect(await dialog.findByText('Expired')).toBeTruthy();
+    expect(dialog.queryByText('Completed')).toBeNull();
+  });
+
   it.each([
     [404, /no longer available/],
     [403, /do not have permission/],

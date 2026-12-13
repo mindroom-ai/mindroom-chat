@@ -100,6 +100,26 @@ describe('audit query encoding', () => {
 });
 
 describe('audit responses', () => {
+  it('accepts expired approvals without rejecting the list or detail', async () => {
+    const expired = { ...detail, action_id: 'approval:fixture:2', status: 'expired' } as const;
+    const list = { items: [action, expired], has_more: false, next_cursor: null };
+    await expect(
+      fetchAgentActions(
+        transport(() => Response.json(list)),
+        {}
+      )
+    ).resolves.toEqual({
+      ok: true,
+      data: list,
+    });
+    await expect(
+      fetchAgentActionDetail(
+        transport(() => Response.json(expired)),
+        expired.action_id
+      )
+    ).resolves.toEqual({ ok: true, data: expired });
+  });
+
   it('encodes action IDs in a single path segment, including colons', async () => {
     const route = transport(() => Response.json(detail));
     const { signal } = new AbortController();

@@ -5,7 +5,14 @@ export const ACTION_CATEGORIES = [
   'schedule',
   'external_write',
 ] as const;
-export const ACTION_STATUSES = ['completed', 'approved', 'denied', 'failed', 'running'] as const;
+export const ACTION_STATUSES = [
+  'completed',
+  'approved',
+  'denied',
+  'expired',
+  'failed',
+  'running',
+] as const;
 
 export type AgentActionCategory = (typeof ACTION_CATEGORIES)[number];
 export type AgentActionStatus = (typeof ACTION_STATUSES)[number];

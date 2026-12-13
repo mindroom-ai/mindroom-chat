@@ -1819,6 +1819,7 @@
         "completed": "Tamamlandı",
         "approved": "Onaylandı",
         "denied": "Reddedildi",
+        "expired": "Süresi doldu",
         "failed": "Başarısız",
         "running": "Çalışıyor"
       },

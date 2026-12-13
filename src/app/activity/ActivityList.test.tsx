@@ -701,6 +701,10 @@ describe('ActivityList', () => {
       const tablist = screen.getByRole('tablist');
       const saved = screen.getByRole('tab', { name: 'Saved', selected: true });
       expect(tablist.scrollLeft).toBe(100);
+      Object.defineProperties(tablist, {
+        clientWidth: { value: 200 },
+        scrollWidth: { value: 300 },
+      });
 
       tablist.scrollLeft = 10;
       fireEvent.scroll(tablist);
@@ -709,10 +713,15 @@ describe('ActivityList', () => {
         tablist.getBoundingClientRect().right
       );
       expect(tablist.scrollLeft).toBe(10);
+      expect(tablist.hasAttribute('data-more-start')).toBe(true);
+      expect(tablist.hasAttribute('data-more-end')).toBe(true);
 
       fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
       expect(screen.getByRole('tab', { name: /^All/, selected: true })).toBeTruthy();
       expect(tablist.scrollLeft).toBe(0);
+      fireEvent.scroll(tablist);
+      expect(tablist.hasAttribute('data-more-start')).toBe(false);
+      expect(tablist.hasAttribute('data-more-end')).toBe(true);
     } finally {
       layout.mockRestore();
     }

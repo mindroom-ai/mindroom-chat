@@ -16,6 +16,7 @@ import {
 import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { TooltipProvider, ownDirectionLine } from '../ui/directional';
+import { useInlineScrollFade } from '../ui/useInlineScrollFade';
 import type { ActivityKind, ActivityTab } from './activityRows';
 import * as css from './ActivityList.css';
 
@@ -140,6 +141,7 @@ export function ActivityListTabs({
   const userScrolledRef = useRef(false);
   const lastProgrammaticScrollRef = useRef<number | null>(null);
   const unreadCounts = ACTIVITY_TABS.map((id) => unreadByTab[id]).join(',');
+  useInlineScrollFade(listRef, onSelectTab ? (remindersAvailable ? 2 : 1) : 0);
 
   useLayoutEffect(() => {
     userScrolledRef.current = false;
@@ -153,12 +155,19 @@ export function ActivityListTabs({
 
     const listRect = list.getBoundingClientRect();
     const chipRect = chip.getBoundingClientRect();
+    // Keep the chip out of the fade, reducing the inset only if the chip would not fit.
+    const inset = Math.min(
+      parseFloat(getComputedStyle(list).scrollPaddingInlineStart) || 0,
+      Math.max(0, (listRect.width - chipRect.width) / 2)
+    );
+    const left = listRect.left + inset;
+    const right = listRect.right - inset;
     const before = list.scrollLeft;
     // Move only the tab strip. The physical edge comparisons work in RTL too.
-    if (chipRect.right > listRect.right) {
-      list.scrollLeft += chipRect.right - listRect.right;
-    } else if (chipRect.left < listRect.left) {
-      list.scrollLeft += chipRect.left - listRect.left;
+    if (chipRect.right > right) {
+      list.scrollLeft += chipRect.right - right;
+    } else if (chipRect.left < left) {
+      list.scrollLeft += chipRect.left - left;
     }
     // The browser may clamp the requested position. A no-op does not queue a scroll event.
     if (list.scrollLeft !== before) lastProgrammaticScrollRef.current = list.scrollLeft;

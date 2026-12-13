@@ -17,6 +17,8 @@ import {
 
 const plain = { sourceEncrypted: false };
 const noMentions = { 'm.mentions': {}, 'io.mindroom.exact_mentions': true };
+const literalQuote = (escaped: string): string =>
+  `<blockquote><p><span style="white-space:pre-wrap">${escaped}</span></p></blockquote>`;
 const quotedLines = (body: string) => `> ${body.replace(/\r?\n/g, '$&> ')}`;
 const get = (fields: Record<string, unknown>) =>
   getForwardSource(makeUiRoom().room, makeUiEvent({}, fields));
@@ -25,9 +27,48 @@ it('forwards notices as quoted text visible in Compact view', () => {
   const { room } = makeUiRoom();
   const source = get({ content: { msgtype: 'm.notice', body: 'Agent report' } })!;
   const content = buildForwardContent(source, plain);
-  expect(content).toEqual({ msgtype: 'm.text', body: '> Agent report', ...noMentions });
+  expect(content).toEqual({
+    msgtype: 'm.text',
+    body: '> Agent report',
+    format: 'org.matrix.custom.html',
+    formatted_body: literalQuote('Agent report'),
+    ...noMentions,
+  });
   const forwarded = makeUiEvent({}, { sender: viewerId, content });
   expect(isZeroReplyStandaloneThreadRootEvent(forwarded, Date.now(), room)).toBe(true);
+});
+
+it('quotes plain text with line breaks, blank lines and escaped HTML, plus a caption', () => {
+  const body = 'First line\r\n\r\n<script> & > last line';
+  const note = 'For review & feedback\nThank you';
+  const source = get({ content: { msgtype: 'm.text', body } })!;
+  expect(prepareForwardContent(source, { ...plain, note })).toEqual({
+    previewBody: body,
+    content: {
+      msgtype: 'm.text',
+      body: `${note}\n\n${quotedLines(body)}`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>For review &amp; feedback<br>Thank you</p>${literalQuote('First line<br><br>&lt;script&gt; &amp; &gt; last line')}`,
+      ...noMentions,
+    },
+  });
+});
+
+it.each(['x'.repeat(21_000), '&'.repeat(8_000)].map((body) => ({ body, size: body.length })))(
+  'falls back to plain quoting if generated HTML would make a $size-character message too large',
+  ({ body }) => {
+    const source = get({ content: { msgtype: 'm.text', body } })!;
+    expect(buildForwardContent(source, { ...plain, note: '!review later' })).toEqual({
+      msgtype: 'm.text',
+      body: `> !review later\n\n> ${body}`,
+      ...noMentions,
+    });
+  }
+);
+
+it('still rejects a quoted plain body that exceeds the byte limit on its own', () => {
+  const source = get({ content: { msgtype: 'm.text', body: '世'.repeat(14_000) } })!;
+  expect(() => buildForwardContent(source, plain)).toThrow('tooLarge');
 });
 
 it('does not forward collapsed reasoning from a federated agent in preview or on the wire', () => {
@@ -65,7 +106,10 @@ it.each([
   ['m.text', '🎤 /cancel_job all'],
 ])('quotes a forwarded %s that looks like a command: %s', (msgtype, body) => {
   const source = get({ content: { msgtype, body } })!;
-  expect(buildForwardContent(source, plain).body).toBe(`> ${body}`);
+  expect(buildForwardContent(source, { ...plain, note: '!review later' })).toMatchObject({
+    body: `> !review later\n\n> ${body}`,
+    formatted_body: `${literalQuote('!review later')}${literalQuote(body)}`,
+  });
 });
 
 it('quotes a command-shaped note as well as the forwarded text and preserves CRLF', () => {
@@ -79,8 +123,7 @@ it('quotes a command-shaped note as well as the forwarded text and preserves CRL
   })!;
   expect(buildForwardContent(source, { ...plain, note: '!answer yes' })).toMatchObject({
     body: '> !answer yes\n\n> \r\n> Forward me\r\n> Second line',
-    formatted_body:
-      '<blockquote><p>!answer yes</p></blockquote><blockquote><p>Forward me<br />Second line</p></blockquote>',
+    formatted_body: `${literalQuote('!answer yes')}<blockquote><p>Forward me<br />Second line</p></blockquote>`,
   });
 });
 
@@ -201,6 +244,8 @@ it.each(['LF', 'CRLF'])('strips an attributable plain-text reply fallback with %
   expect(buildForwardContent(source, plain)).toEqual({
     msgtype: 'm.text',
     body: '> My reply',
+    format: 'org.matrix.custom.html',
+    formatted_body: literalQuote('My reply'),
     ...noMentions,
   });
 });
@@ -215,10 +260,10 @@ it.each([false, true])('preserves authored thread quotations (formatted: %s)', (
   expect(buildForwardContent(source, plain)).toEqual({
     msgtype: 'm.text',
     body: '> > Proposed deadline\r\n> \r\n> I agree',
-    ...(formatted && {
-      format: 'org.matrix.custom.html',
-      formatted_body: `<blockquote>${html}</blockquote>`,
-    }),
+    format: 'org.matrix.custom.html',
+    formatted_body: formatted
+      ? `<blockquote>${html}</blockquote>`
+      : literalQuote('&gt; Proposed deadline<br><br>I agree'),
     ...noMentions,
   });
 });
@@ -262,6 +307,8 @@ it('strips internal reasoning and tool markers from both text and HTML', () => {
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
     body: '> Here is the result.',
+    format: 'org.matrix.custom.html',
+    formatted_body: literalQuote('Here is the result.'),
     ...noMentions,
   });
 });
@@ -319,6 +366,8 @@ it('forwards the answer when a valid tool row precedes an unclosed reasoning tai
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
     body: '> Final answer',
+    format: 'org.matrix.custom.html',
+    formatted_body: literalQuote('Final answer'),
     ...noMentions,
   });
 });
@@ -409,11 +458,21 @@ it.each(Object.entries(backendBodies))(
     const forward = () => buildForwardContent(source, { ...plain, toolRows: true });
     const cleanedBody = cleanedBackendBodies[name as keyof typeof backendBodies];
     if (cleanedBody !== undefined) {
-      expect(forward()).toEqual({
+      const content = forward();
+      expect(content).toMatchObject({
         msgtype: 'm.text',
         body: quotedLines(cleanedBody),
+        format: 'org.matrix.custom.html',
         ...noMentions,
       });
+      const quote = document.createElement('template');
+      quote.innerHTML = String(content.formatted_body);
+      const paragraph = quote.content.querySelector('blockquote > p');
+      paragraph?.querySelectorAll('br').forEach((lineBreak) => lineBreak.replaceWith('\n'));
+      const whitespace = paragraph?.querySelector('span[style="white-space:pre-wrap"]');
+      expect(paragraph?.children).toHaveLength(whitespace ? 1 : 0);
+      expect(whitespace?.children ?? []).toHaveLength(0);
+      expect(paragraph?.textContent).toBe(cleanedBody);
     } else {
       // Ambiguous fixtures include literal examples that would be corrupted by guessing.
       expect(forward).toThrow(
@@ -462,7 +521,12 @@ it('treats a file sidecar as text and never forwards its JSON envelope or encryp
     },
   })!;
   expect(() => buildForwardContent(source, plain)).toThrow('longTextUnavailable');
-  expect(buildForwardContent(source, { ...plain, hydrated: { body: 'whole message' } })).toEqual({
+  const hydrated = {
+    body: 'whole message',
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p><b>whole message</b></p>',
+  };
+  expect(buildForwardContent(source, { ...plain, hydrated })).toEqual({
     msgtype: 'm.text',
     body: '> whole message',
     ...noMentions,

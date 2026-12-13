@@ -5,6 +5,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { ScrollableTable } from '../../rich-text/ScrollableTable';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
+import { buildForwardContent } from '../forward/forwardContent';
 import { RenderMessageContent } from './RenderMessageContent';
 
 const VIEWER = '@reader:example.org';
@@ -93,6 +94,34 @@ describe('RenderMessageContent with a plain body', () => {
 
     expect(root.findAllByType('strong')).toHaveLength(0);
     expect(JSON.stringify(renderer!.toJSON())).toContain('**Summary**');
+  });
+
+  it('keeps indentation, aligned text and blank lines in a forwarded plain-text quote', () => {
+    const lines = ['Items   Count', '  Pear      2', '', '\tPlum      3'];
+    const content = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body: lines.join('\n') } },
+      { sourceEncrypted: false }
+    );
+    const quote = render(PERSON, content).findByType('blockquote');
+    const [span] = quote.findAllByType('span');
+    expect(span?.props.style).toMatchObject({ whiteSpace: 'pre-wrap' });
+    expect(span?.findAllByType('br')).toHaveLength(3);
+    const rendered = JSON.stringify(renderer!.toJSON());
+    for (const line of lines.filter(Boolean)) expect(rendered).toContain(JSON.stringify(line));
+  });
+
+  it('keeps a forwarded literal alert marker and its blank line inside the blockquote', () => {
+    const content = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body: '[!WARNING]\n\nCheck the label' } },
+      { sourceEncrypted: false }
+    );
+    const root = render(PERSON, content);
+    expect(root.findAllByType('aside')).toHaveLength(0);
+    const quote = root.findByType('blockquote');
+    expect(quote.findAllByType('br')).toHaveLength(2);
+    const rendered = JSON.stringify(renderer!.toJSON());
+    expect(rendered).toContain('[!WARNING]');
+    expect(rendered).toContain('Check the label');
   });
 
   const tableCases = [

@@ -1,7 +1,8 @@
 import { MatrixEvent, Room, type Thread } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
-import { ForwardError } from './forwardContent';
+import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
+import { buildForwardContent, ForwardError } from './forwardContent';
 import { forwardMedia } from './forwardMedia';
 import { sendForward } from './sendForward';
 
@@ -162,6 +163,9 @@ it('sends one clean event, adding only the explicit destination-thread relation,
     {
       msgtype: 'm.text',
       body: 'Note\n\n> Source text',
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<p>Note</p><blockquote><p><span style="white-space:pre-wrap">Source text</span></p></blockquote>',
       'm.mentions': {},
       'io.mindroom.exact_mentions': true,
       'm.relates_to': {
@@ -173,6 +177,32 @@ it('sends one clean event, adding only the explicit destination-thread relation,
     },
     'forward-txn'
   );
+});
+
+it('keeps generated HTML only when it fits with the destination thread relation', async () => {
+  const source = (body: string) =>
+    ({
+      kind: 'text',
+      msgtype: 'm.text',
+      content: { body },
+    }) as const;
+  const options = { sourceEncrypted: false };
+  const overhead = contentBytes(buildForwardContent(source('x'), options)) - 2;
+  const body = 'x'.repeat(Math.floor((MAX_EVENT_CONTENT_BYTES - overhead) / 2));
+  expect(buildForwardContent(source(body), options)).toHaveProperty('formatted_body');
+  const event = makeUiEvent({}, { content: { msgtype: 'm.text', body } });
+  const { mx, send, args } = setup(event);
+
+  await expect(sendForward(mx, { ...args, targetThreadRootId: '$targetRoot' })).resolves.toBe(
+    '$forwarded'
+  );
+  const sent = send.mock.calls[0]?.[2];
+  expect(sent).toMatchObject({
+    body: `> ${body}`,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$targetRoot' },
+  });
+  expect(sent).not.toHaveProperty('format');
+  expect(sent).not.toHaveProperty('formatted_body');
 });
 
 it('does not send a tool-only reply or expose its private trace, even with a forwarding note', async () => {

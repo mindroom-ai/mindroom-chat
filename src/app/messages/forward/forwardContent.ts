@@ -13,6 +13,7 @@ import {
   MAX_EVENT_CONTENT_BYTES,
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
+import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
 import {
@@ -215,12 +216,20 @@ const fallbackFromHtml = (template: HTMLTemplateElement): string => {
   return toPlainText(htmlToEditorInput(template.innerHTML));
 };
 
-const escapeNote = (note: string): string =>
-  note
+const escapeText = (value: string): string =>
+  value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
-    .replace(/\r\n?|\n/g, '<br>');
+    .replace(/\r\n|[\r\n\u2028\u2029]/g, '<br>');
+
+const textParagraph = (value: string, quoted = false): string => {
+  const escaped = escapeText(value);
+  // The span preserves whitespace and keeps a quoted alert marker from becoming a callout.
+  const useSpan =
+    quoted || /\t| {2}|(?:^|[\r\n\u2028\u2029]) | (?=$|[\r\n\u2028\u2029])/.test(value);
+  return `<p>${useSpan ? `<span style="white-space:pre-wrap">${escaped}</span>` : escaped}</p>`;
+};
 
 const quoteText = (body: string): string => `> ${body.replace(/\r\n|[\r\n\u2028\u2029]/g, '$&> ')}`;
 const quoteHtml = (html: string): string => `<blockquote>${html}</blockquote>`;
@@ -263,14 +272,13 @@ export function enforceForwardSize(content: object): void {
   if (contentBytes(content) > MAX_EVENT_CONTENT_BYTES) throw new ForwardError('tooLarge');
 }
 
-/** Rebuild only display content. Transport and destination relations are added separately. */
 type ForwardContent = Record<string, unknown> & {
   body: string;
   msgtype: TextType | MediaType;
   info?: Record<string, unknown>;
 };
 
-/** The dialog shows cleaned source text, without the wire quote or the user's note. */
+/** Rebuild display content and check its size with the destination relation, if any. */
 export function prepareForwardContent(
   source: ForwardSource,
   {
@@ -278,21 +286,25 @@ export function prepareForwardContent(
     sourceEncrypted,
     hydrated,
     toolRows = false,
+    targetThreadRootId,
   }: {
     note?: string;
     sourceEncrypted: boolean;
     hydrated?: Record<string, unknown>;
     toolRows?: boolean;
+    targetThreadRootId?: string;
   }
 ): { content: ForwardContent; previewBody: string } {
   const caption = note.trim();
   const original = source.content;
-  const content: ForwardContent = {
+  let content: ForwardContent = {
     msgtype: source.msgtype === 'm.notice' ? 'm.text' : source.msgtype,
     body: '',
     'm.mentions': {},
     'io.mindroom.exact_mentions': true,
   };
+  const relation = getMessageRelation(undefined, undefined, targetThreadRootId);
+  if (relation) content['m.relates_to'] = relation;
   let previewBody: string;
   if (source.kind === 'media') {
     const existingFilename = text(original.filename);
@@ -314,7 +326,7 @@ export function prepareForwardContent(
     if (filename) content.filename = filename;
     if (hasExistingCaption && formatted) {
       content.format = 'org.matrix.custom.html';
-      content.formatted_body = caption ? `<p>${escapeNote(caption)}</p>${formatted}` : formatted;
+      content.formatted_body = caption ? `<p>${escapeText(caption)}</p>${formatted}` : formatted;
     }
     content.info = allowlistedMediaInfo(original.info);
     if (
@@ -357,12 +369,17 @@ export function prepareForwardContent(
     const quoteNote = /(?:^|\s)[!/](?=\S|$)/.test(caption);
     content.body = caption ? `${quoteNote ? quoteText(caption) : caption}\n\n${quoted}` : quoted;
     // A sidecar is forwarded as text, never as its original file or nested content.
-    if (html && !source.longText) {
-      const formatted = sanitizeComposedHtml(html);
-      if (formatted) {
-        content.format = 'org.matrix.custom.html';
-        const noteHtml = caption ? `<p>${escapeNote(caption)}</p>` : '';
-        content.formatted_body = `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(formatted)}`;
+    if (!source.longText) {
+      const formatted = html && sanitizeComposedHtml(html);
+      const noteHtml = caption ? textParagraph(caption, quoteNote) : '';
+      const formattedContent = {
+        ...content,
+        format: 'org.matrix.custom.html',
+        formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(formatted || textParagraph(body, true))}`,
+      };
+      // A plain source that used to fit should still forward when its generated HTML doesn't.
+      if (formatted || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
+        content = formattedContent;
       }
     }
   }

@@ -117,6 +117,8 @@ const BASE_CLASSES: Record<string, string[]> = {
 };
 
 const BASE_STYLES: Record<string, Record<string, RegExp[]>> = {
+  // Plain-text forwards use this to preserve indentation inside their HTML quote.
+  span: { 'white-space': [/^pre-wrap$/] },
   '*': {
     color: [HEX_COLOR],
     'background-color': [HEX_COLOR],
