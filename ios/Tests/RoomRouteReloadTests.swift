@@ -247,6 +247,12 @@ final class RoomRouteReloadTests: XCTestCase {
             XCTAssertTrue(events.contains {
                 $0["name"] as? String == "navigation.finished" && ($0["sequence"] as? Int ?? 0) > terminationSequence
             })
+
+            let osLogStatus = try XCTUnwrap(reasonData?["osLogStatus"] as? String)
+            XCTAssertTrue(["pending", "available", "empty", "unavailable"].contains(osLogStatus))
+            if let webkitTerminationReason = reasonData?["webkitTerminationReason"] {
+                XCTAssertEqual(webkitTerminationReason as? String, "crash")
+            }
         }
     }
 

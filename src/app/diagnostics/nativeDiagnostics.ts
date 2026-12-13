@@ -22,7 +22,9 @@ const EVENT_NAMES = new Set([
 ]);
 
 const ERROR_DOMAINS = new Set(['url', 'webkit', 'cocoa', 'other']);
+const TRUE_ONLY_DATA_KEYS = new Set(['gpuProcessExited', 'networkProcessExited', 'invalidMessage']);
 const BOOLEAN_DATA_KEYS = new Set([
+  ...TRUE_ONLY_DATA_KEYS,
   'attached',
   'emptyBounds',
   'hidden',
@@ -31,7 +33,33 @@ const BOOLEAN_DATA_KEYS = new Set([
   'transparent',
 ]);
 const NUMBER_DATA_KEYS = new Set(['applicationState', 'errorCode', 'progress', 'sceneState']);
-const NON_NEGATIVE_INTEGER_DATA_KEYS = new Set(['availableMemoryBytes', 'msSinceMemoryWarning']);
+const NON_NEGATIVE_INTEGER_DATA_KEYS = new Set([
+  'availableMemoryBytes',
+  'msSinceMemoryWarning',
+  'rbsInvalidationReason',
+  'webContentFootprintMb',
+  'webContentJsHeapMb',
+  'webContentFootprintAgeMs',
+]);
+const OS_LOG_STATUSES = ['pending', 'available', 'empty', 'unavailable'] as const;
+const WEBKIT_TERMINATION_REASONS = [
+  'exceeded_memory_limit',
+  'exceeded_cpu_limit',
+  'requested_by_client',
+  'idle_exit',
+  'unresponsive',
+  'crash',
+  'exceeded_process_count_limit',
+  'navigation_swap',
+  'requested_by_network_process',
+  'requested_by_gpu_process',
+  'requested_by_model_process',
+  'invalid_message_to_ui_process',
+  'gpu_process_crashed_too_many_times',
+  'model_process_crashed_too_many_times',
+  'non_main_frame_web_content_process_crash',
+  'other',
+] as const;
 const TERMINATION_REASON =
   /^(memory|cpu|client|crash|shared_process_crash_limit|unknown\(-?\d{1,19}\))$/;
 
@@ -50,6 +78,15 @@ type NativeDiagnosticData = {
   terminationReason?: string;
   availableMemoryBytes?: number;
   msSinceMemoryWarning?: number;
+  osLogStatus?: (typeof OS_LOG_STATUSES)[number];
+  webkitTerminationReason?: (typeof WEBKIT_TERMINATION_REASONS)[number];
+  gpuProcessExited?: true;
+  networkProcessExited?: true;
+  invalidMessage?: true;
+  rbsInvalidationReason?: number;
+  webContentFootprintMb?: number;
+  webContentJsHeapMb?: number;
+  webContentFootprintAgeMs?: number;
 };
 
 export type NativeDiagnosticEvent = {
@@ -116,7 +153,9 @@ const normalizeData = (value: unknown): NativeDiagnosticData | undefined => {
   const safeData: Record<string, number | boolean | string> = {};
   Object.entries(value).forEach(([key, item]) => {
     if (BOOLEAN_DATA_KEYS.has(key)) {
-      if (typeof item !== 'boolean') throw new Error('invalid native diagnostic boolean');
+      if (typeof item !== 'boolean' || (TRUE_ONLY_DATA_KEYS.has(key) && !item)) {
+        throw new Error('invalid native diagnostic boolean');
+      }
       safeData[key] = item;
     } else if (NUMBER_DATA_KEYS.has(key)) {
       if (typeof item !== 'number' || !Number.isFinite(item)) {
@@ -131,6 +170,13 @@ const normalizeData = (value: unknown): NativeDiagnosticData | undefined => {
     } else if (key === 'errorDomain') {
       if (typeof item !== 'string' || !ERROR_DOMAINS.has(item)) {
         throw new Error('invalid native diagnostic error domain');
+      }
+      safeData[key] = item;
+    } else if (key === 'osLogStatus' || key === 'webkitTerminationReason') {
+      const allowed: readonly string[] =
+        key === 'osLogStatus' ? OS_LOG_STATUSES : WEBKIT_TERMINATION_REASONS;
+      if (typeof item !== 'string' || !allowed.includes(item)) {
+        throw new Error('invalid native diagnostic WebKit log data');
       }
       safeData[key] = item;
     } else if (key === 'terminationReason') {
