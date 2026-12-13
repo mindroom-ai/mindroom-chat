@@ -28,6 +28,7 @@ import {
 } from './threadSignals';
 import {
   buildCrossRoomThreadIndexEntry,
+  buildRoomThreadSignalsEntry,
   type CrossRoomThreadIndexEntry,
 } from './crossRoomThreadIndex';
 import { createThreadSignalsReader } from './threadSignalsReader';
@@ -439,6 +440,43 @@ describe('readThreadSignals', () => {
         { key: '📄', label: 'v4 draft' },
       ],
     });
+  });
+
+  it('refreshes cached fallback signals when only the bundled conversational reply changes', async () => {
+    const root = event({ id: ROOT, ts: 1000, sender: ME });
+    const title = event({
+      id: '$title',
+      ts: 4000,
+      sender: AGENT,
+      content: {
+        msgtype: 'm.notice',
+        body: 'Trip planning',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Trip planning' },
+      },
+    });
+    const setBundledReply = (reply: MatrixEvent) =>
+      root.setUnsigned({
+        'm.relations': {
+          'm.thread': {
+            count: 2,
+            latest_event: title.event,
+            'io.mindroom.latest_reply': reply.event,
+          },
+        },
+      });
+    setBundledReply(event({ id: '$reply', ts: 2000, sender: ME }));
+    const { room, thread } = await setup(root, []);
+    await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
+    const entry = buildRoomThreadSignalsEntry(room, ROOT, ME);
+    if (!entry) throw new Error('Expected a fallback entry');
+    const reader = createThreadSignalsReader();
+    const read = () => reader.read(room, entry, ME, NOW);
+    expect(read()).toMatchObject({ newCount: 0, lastReply: { eventId: '$reply' } });
+    expect(read().pendingQuestion).toBeUndefined();
+
+    // A thread-list refresh changes the conversational reply while the SDK still shows the title.
+    setBundledReply(question('$question', 3000));
+    expect(read().pendingQuestion).toMatchObject({ eventId: '$question' });
   });
 
   it('stops waiting on a question nobody answered once it is a week old', async () => {

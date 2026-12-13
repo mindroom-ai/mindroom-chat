@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ThreadSignalsEntry } from './crossRoomThreadIndex';
+import { getBundledThreadReplyRevision } from '../../event-store/threads/threadBundledPreviews';
 import {
   createThreadRecordChanges,
   markThreadRecordChange,
@@ -76,6 +77,8 @@ export const createThreadSignalsReader = (
       // Detached All threads events belong to this visit, never the shared signals cache.
       if (local) return readSignals();
       const thread = room.getThread(entry.threadRootId);
+      const root =
+        thread?.rootEvent ?? room.getUnfilteredTimelineSet?.()?.findEventById?.(entry.threadRootId);
       const events = thread?.events ?? [];
       const key = [
         entry.generation,
@@ -99,6 +102,8 @@ export const createThreadSignalsReader = (
         thread?.replyToEvent?.replacingEvent?.()?.getId?.() ??
           thread?.replyToEvent?.replacingEventId?.() ??
           '',
+        // A thread listing can refresh the conversational reply while the SDK still shows a title.
+        JSON.stringify(getBundledThreadReplyRevision(root)),
         events.length,
         events.at(-1)?.getId() ?? '',
       ].join(':');
