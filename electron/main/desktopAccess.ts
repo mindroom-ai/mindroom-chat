@@ -73,6 +73,7 @@ import {
   confirmsNoShellGrants,
   hasControllerConfig,
   normalizeBrowserExtensionInstall,
+  parseBrowserExtensionInstall,
 } from './desktopBridgeStatus';
 import { createShellApprovalWindow } from './shellApprovalWindow';
 
@@ -221,10 +222,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | undefined;
   let extensionHelperGeneration = 0;
   let pendingExtension:
-    | {
+    | Promise<{
         install: boolean;
-        result: Promise<DesktopAccessBrowserExtensionInstall | null>;
-      }
+        repair: boolean;
+        status: DesktopAccessBrowserExtensionInstall;
+      } | null>
     | undefined;
   let revocationEpoch = 0;
   let stopControlEpoch = 0;
@@ -417,7 +419,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const isRevoking = (): boolean => [...revocations.values()].some(({ active }) => active);
 
   const syncBrowserExtension = async (
-    mode: 'inspect' | 'install' | 'force' = 'inspect'
+    mode: 'inspect' | 'install' | 'force' | 'repair' = 'inspect'
   ): Promise<DesktopAccessBrowserExtensionInstall> => {
     if (
       !bridge ||
@@ -438,25 +440,27 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       epoch === revocationEpoch;
     // Passive status updates must not launch a writer while an account is starting.
     const shouldInstall = () => mode === 'force' || (mode === 'install' && !browserExtensionSynced);
+    const repair = mode === 'repair';
 
-    // Coalesce concurrent installs, and let install callers wait out a read-only inspection.
+    // Share in-flight writes or repairs. A read-only result cannot satisfy a write request.
     while (pendingExtension) {
-      const pending = pendingExtension;
-      const status = await pending.result;
+      const pending = await pendingExtension;
       if (!isCurrent()) return unavailableExtension;
-      if (status && (pending.install || !shouldInstall())) return status;
+      if (pending && (pending.install || (repair ? pending.repair : !shouldInstall()))) {
+        return pending.status;
+      }
     }
     if (browserExtensionUnsupported) return unavailableExtension;
-    const install = shouldInstall();
-    if (!install && browserExtensionStatus?.extensionDir) return browserExtensionStatus;
+    let install = shouldInstall();
+    if (!repair && !install && browserExtensionStatus?.extensionDir) return browserExtensionStatus;
     const result = (async () => {
       let status = unavailableExtension;
       try {
         const inspected = await bridge.request<unknown>('inspect_browser_extension', {});
         if (!isCurrent()) return null;
-        status =
-          normalizeBrowserExtensionInstall(inspected, 'inspect_browser_extension') ??
-          unavailableExtension;
+        const inspection = parseBrowserExtensionInstall(inspected, 'inspect_browser_extension');
+        status = inspection?.status ?? unavailableExtension;
+        if (repair && inspection?.hasMissingRegistrations) install = true;
         const { extensionDir } = status;
         if (install && extensionDir) {
           // Released helpers replace the destination wholesale. Keep the old installer's guard
@@ -490,12 +494,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       browserExtensionStatus = status;
       if (install) browserExtensionSynced = status.installed && !status.syncError;
       syncUi();
-      return status;
+      return { install, repair, status };
     })().finally(() => {
       pendingExtension = undefined;
     });
-    pendingExtension = { install, result };
-    return (await result) ?? unavailableExtension;
+    pendingExtension = result;
+    return (await result)?.status ?? unavailableExtension;
   };
 
   const consumeGesture = (): boolean => {
@@ -1735,6 +1739,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     browserConnect: (accountKey) =>
       runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+        if (usesBrowserExtension(latestSlot(accountKey))) await syncBrowserExtension('repair');
         await scoped.request('browser_connect');
         return syncUi();
       }),

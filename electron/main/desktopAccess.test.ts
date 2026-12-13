@@ -4819,6 +4819,94 @@ describe('desktop access browser extension RPCs', () => {
     ]);
   });
 
+  it('repairs late browser registrations only on explicit extension Connect', async () => {
+    const initial = makeBaseStatus();
+    initial.browser = { ...initial.browser!, configured: true, mode: 'extension' };
+    let staged = false;
+    let registration: 'missing' | 'ready' | undefined;
+    const extensionRequest = async (action: string) => {
+      if (action === 'install_browser_extension') {
+        await setImmediate();
+        staged = true;
+        if (registration) registration = 'ready';
+      }
+      if (!registration) return staged ? { installation } : availableBundle;
+      const manifest = {
+        browser_name: 'Chrome',
+        manifest_path: '/fixture-home/NativeMessagingHosts/chat.mindroom.browser.json',
+        state: registration,
+        error:
+          registration === 'missing'
+            ? {
+                code: 'manifest_missing',
+                message: 'The Native Messaging manifest is not installed.',
+              }
+            : null,
+      };
+      return { installation: { ...installation, browsers: [manifest] } };
+    };
+    const { access, fake } = makeHarness(extensionRequest, { saved: true, initial });
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    const connectCall = ['browser_connect', { account_key: testAccountKey }, undefined];
+    const inspectCall = ['inspect_browser_extension', {}];
+    await access.start();
+    expect(request).toHaveBeenCalledWith('install_browser_extension', {});
+    request.mockClear();
+    access.noteGesture();
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({ ok: true });
+    expect(request).not.toHaveBeenCalledWith('install_browser_extension', {});
+
+    registration = 'missing';
+    request.mockClear();
+    fake.pushStatus({});
+    await expect(access.getStatus()).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: { installedManifestBrowsers: [], syncError: null } },
+    });
+    await expect(access.browserConnect(testAccountKey)).resolves.toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+    expect(request).not.toHaveBeenCalled();
+
+    // Registering the host does not mean the extension has already retried its connection.
+    let registrationReadyOnConnect = false;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'browser_connect') {
+        registrationReadyOnConnect = registration === 'ready';
+        throw new DesktopHelperError('browser_unavailable', 'Waiting for extension.');
+      }
+      return original(action, params);
+    });
+    access.noteGesture();
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({
+      ok: false,
+      code: 'browser_unavailable',
+    });
+    expect(request.mock.calls).toEqual([
+      inspectCall,
+      ['install_browser_extension', {}],
+      connectCall,
+    ]);
+    expect(registrationReadyOnConnect).toBe(true);
+
+    request.mockImplementation(original).mockClear();
+    access.noteGesture();
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: { installedManifestBrowsers: ['Chrome'], syncError: null } },
+    });
+    expect(request.mock.calls).toEqual([inspectCall, connectCall]);
+
+    registration = 'missing';
+    fake.pushStatus({ browser: { ...initial.browser, mode: 'profile' } });
+    request.mockClear();
+    access.noteGesture();
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({ ok: true });
+    expect(request.mock.calls).toEqual([connectCall]);
+  });
+
   it('writes extension files under the test helper home, not the inherited home', async () => {
     const userDataDir = makeTempDir();
     const inheritedHome = makeTempDir();
