@@ -1,6 +1,7 @@
 import { useThreadListFind } from '../threads/overview/useThreadListFind';
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,6 +11,12 @@ import {
   type SetStateAction,
 } from 'react';
 import { Box, Spinner } from 'folds';
+import { UNSAFE_LocationContext } from 'react-router-dom';
+import { joinPathComponent } from '../routes/pathUtils';
+import {
+  getRoutedPendingThreadOrigin,
+  withoutPendingThreadOriginState,
+} from '../routes/roomNavigateState';
 import { FilterBarSlot } from '../ui/FilterBarSlot';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -375,6 +382,11 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     []
   );
 
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  const pendingOrigin = location && getRoutedPendingThreadOrigin(location);
+  const hasPendingThreadOrigin = (targetEventId: string) =>
+    pendingOrigin?.roomId === room.roomId && pendingOrigin.eventId === targetEventId;
+
   const effectiveThreadFilterStateRef = useLatestRef(threadIndex.effectiveThreadFilterState);
   const { handleOpenEvent, openRoomEventRoute } = useRoomEventOpenController({
     ...filters,
@@ -382,6 +394,14 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     effectiveViewMode: viewMode,
     focusEventInRoom: props.focusEventInRoom,
     hasMindroomAgents,
+    hasPendingThreadOrigin,
+    clearPendingThreadOrigin: (targetEventId) => {
+      if (!location || !hasPendingThreadOrigin(targetEventId)) return;
+      env.navigatePath(joinPathComponent(location), {
+        replace: true,
+        state: withoutPendingThreadOriginState(location.state),
+      });
+    },
     mx,
     navigateRoomThread: env.navigateRoomThread,
     overviewThreadRootIds: threadIndex.overviewThreadRootIds,

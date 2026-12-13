@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createStore, Provider } from 'jotai';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import {
@@ -11,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import {
   isLiveSlideActive,
@@ -29,7 +31,10 @@ import {
   SPACE_SEARCH_PATH,
   SPACE_THREADS_PATH,
 } from '../routes/paths';
-import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
+import {
+  withPendingThreadOriginState,
+  withRoomThreadExitTargetState,
+} from '../routes/roomNavigateState';
 import {
   useSpaceUnderLayer,
   type SpaceUnderLayerContextValue,
@@ -40,6 +45,7 @@ import { SpaceSectionPage } from './SpaceSectionPage';
 const SPACE_A = '!spaceA:example.org';
 const SPACE_B = '!spaceB:example.org';
 const ROOM_1 = '!room1:example.org';
+const ROOM_2 = '!room2:example.org';
 
 const probe = vi.hoisted(() => ({
   spaceId: '!spaceA:example.org',
@@ -57,6 +63,8 @@ const makeSpace = (roomId: string): Room =>
     name: roomId,
     getCanonicalAlias: () => null,
     getAltAliases: () => [],
+    getMyMembership: () => 'join',
+    isSpaceRoom: () => roomId === SPACE_A || roomId === SPACE_B,
   }) as unknown as Room;
 
 vi.mock('../matrix/hooks/useSpace', () => ({
@@ -157,6 +165,14 @@ const mountSpaceRouter = (
     ),
     { initialEntries: [initialEntry] }
   );
+  const store = createStore();
+  store.set(roomToParentsAtom, {
+    type: 'INITIALIZE',
+    roomToParents: new Map([
+      [ROOM_1, new Set([SPACE_A])],
+      [ROOM_2, new Set([SPACE_A])],
+    ]),
+  });
   const rendered = render(
     <MatrixClientProvider value={mx}>
       <ScreenSizeProvider value={screenSize}>
@@ -164,7 +180,8 @@ const mountSpaceRouter = (
           <RouterProvider router={router} />
         </div>
       </ScreenSizeProvider>
-    </MatrixClientProvider>
+    </MatrixClientProvider>,
+    { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> }
   );
   return { router, rendered };
 };
@@ -515,6 +532,59 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       router.dispose();
     }
   });
+
+  it.each(['back', 'plain message', 'cross-Space hop'] as const)(
+    'stays parked across thread replaces and a pending link, then handles %s',
+    async (finish) => {
+      const exitPath = spacePath(SPACE_A, 'threads/?filter=open');
+      const roomA = spacePath(SPACE_A, `${encodeURIComponent(ROOM_1)}/`);
+      const roomB = spacePath(SPACE_A, `${encodeURIComponent(ROOM_2)}/`);
+      const eventPath = `${roomB}%24event`;
+      const origin = { exitPath, roomId: ROOM_1, threadId: '$a', returnToOrigin: true };
+      const { router } = mountSpaceRouter(exitPath, ScreenSize.Mobile);
+      const overview = screen.getByTestId('space-threads-page');
+      overview.scrollTop = 154;
+      const replace = async (path: string, state?: unknown) => {
+        await act(async () => router.navigate(path, { replace: true, state }));
+      };
+      try {
+        await act(async () =>
+          router.navigate(`${roomA}?threadId=%24a`, {
+            state: withRoomThreadExitTargetState(null, origin),
+          })
+        );
+        act(() => skipActiveLiveSlide());
+        await replace(
+          `${roomB}?threadId=%24b`,
+          withRoomThreadExitTargetState(null, { ...origin, roomId: ROOM_2, threadId: '$b' })
+        );
+        expect(screen.getByTestId('space-threads-page')).toBe(overview);
+        const pending = withPendingThreadOriginState(null, {
+          exitPath,
+          roomId: ROOM_2,
+          eventId: '$event',
+        });
+        await replace(eventPath, pending);
+        expect(screen.getByTestId('space-threads-page')).toBe(overview);
+        if (finish === 'back') {
+          await replace(
+            `${roomB}?threadId=%24c`,
+            withRoomThreadExitTargetState(null, { ...origin, roomId: ROOM_2, threadId: '$c' })
+          );
+          await act(async () => router.navigate(-1));
+          expect(router.state.location.search).toBe('?filter=open');
+          expect(screen.getByTestId('space-threads-page')).toBe(overview);
+          expect(overview.scrollTop).toBe(154);
+        } else {
+          if (finish === 'plain message') await replace(eventPath);
+          else await replace(spacePath(SPACE_B, `${encodeURIComponent(ROOM_2)}/?threadId=%24b`));
+          expect(overview.isConnected).toBe(false);
+        }
+      } finally {
+        router.dispose();
+      }
+    }
+  );
 
   it('unmounts the parked Space list when switching threads without returnToOrigin', async () => {
     const threadsUrl = spacePath(SPACE_A, 'threads/');

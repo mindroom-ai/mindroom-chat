@@ -7,7 +7,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import type { NavigateOptions } from 'react-router-dom';
+import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
 import {
   RelationType,
   type EventTimeline,
@@ -95,6 +95,8 @@ export const useRoomEventOpenController = (opts: {
   effectiveViewMode: RoomViewMode;
   focusEventInRoom?: boolean;
   hasMindroomAgents?: boolean;
+  hasPendingThreadOrigin?: (eventId: string) => boolean;
+  clearPendingThreadOrigin?: (eventId: string) => void;
   hideMembershipEvents: boolean;
   hideNickAvatarEvents: boolean;
   ignoredUsersSet: Set<string>;
@@ -103,7 +105,7 @@ export const useRoomEventOpenController = (opts: {
     roomId: string,
     threadId: string,
     eventId?: string,
-    opts?: NavigateOptions
+    opts?: NavigateRoomThreadOptions
   ) => void;
   overviewThreadRootIds?: string[];
   threadTargets?: ThreadTargetCommands;
@@ -151,6 +153,19 @@ export const useRoomEventOpenController = (opts: {
   const optsRef = useLatestRef(opts);
   const threadJumpGenerationRef = useRef(0);
 
+  const openThreadTarget = useCallback(
+    (target: { threadId: string; eventId?: string }, routedEventId?: string) => {
+      const o = optsRef.current;
+      o.navigateRoomThread(o.room.roomId, target.threadId, target.eventId, {
+        replace: true,
+        ...(routedEventId && o.hasPendingThreadOrigin?.(routedEventId)
+          ? { preserveOverviewOrigin: true }
+          : {}),
+      });
+    },
+    [optsRef]
+  );
+
   const redirectRoomEventDeepLink = useCallback(
     (targetEventId: string, linkedTimelines?: EventTimeline[], fromRoute = false): boolean => {
       const o = optsRef.current;
@@ -169,12 +184,10 @@ export const useRoomEventOpenController = (opts: {
         focusEventInRoom: o.focusEventInRoom,
       });
       if (!threadTarget) return false;
-      o.navigateRoomThread(o.room.roomId, threadTarget.threadId, threadTarget.eventId, {
-        replace: true,
-      });
+      openThreadTarget(threadTarget, fromRoute ? targetEventId : undefined);
       return true;
     },
-    [optsRef]
+    [openThreadTarget, optsRef]
   );
 
   const loadEventTimeline = useEventTimelineLoader(
@@ -182,11 +195,12 @@ export const useRoomEventOpenController = (opts: {
     opts.room,
     (evtId, linkedTimelines, eventAbsoluteIndex, context) => {
       const o = optsRef.current;
-      if (!o.alive()) return;
+      if (!o.alive() || context?.isCurrentRoute?.() === false) return;
       if (
         !context?.returned &&
         redirectRoomEventDeepLink(evtId, linkedTimelines, context?.fromRoute)
       ) {
+        context?.onRedirect?.();
         return;
       }
       const filterOpts = o.recalibrateFilterOptsRef?.current;
@@ -264,9 +278,9 @@ export const useRoomEventOpenController = (opts: {
         range: { start: Math.max(focusIndex - depth, 0), end: Math.min(focusIndex + depth, count) },
       });
     },
-    () => {
+    (context) => {
       const o = optsRef.current;
-      if (!o.alive()) return;
+      if (!o.alive() || context?.isCurrentRoute?.() === false) return;
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       o.setTimeline(
         countsRoomRows(
@@ -410,15 +424,13 @@ export const useRoomEventOpenController = (opts: {
   // asks the server for its thread before anything replaces the room timeline.
   const openRoomEventRoute = useCallback<OpenRoomEventRoute>(
     async (targetEventId, isCurrentRoute, returned) => {
-      if (returned) {
-        await handleOpenEvent(targetEventId, true, undefined, undefined, { returned: true });
-        return;
-      }
-      if (redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       const o = optsRef.current;
+      if (!o.alive() || !isCurrentRoute()) return;
+      if (!returned && redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       if (
+        !returned &&
         isRoomEventThreadRedirectActive({
           classicView: o.effectiveViewMode === 'classic',
           focusEventInRoom: o.focusEventInRoom,
@@ -429,13 +441,29 @@ export const useRoomEventOpenController = (opts: {
         const target = await fetchRoomEventThreadTarget(o.mx, o.room, targetEventId);
         if (!o.alive() || !isCurrentRoute()) return;
         if (target) {
-          o.navigateRoomThread(o.room.roomId, target.threadId, target.eventId, { replace: true });
+          openThreadTarget(target, targetEventId);
           return;
         }
       }
-      await handleOpenEvent(targetEventId, true, undefined, undefined, { fromRoute: true });
+      // A timeline lookup can still find the thread. Clear only once the room open settles,
+      // including hits already in the viewport and the loader's missing-event fallback.
+      let redirected = false;
+      try {
+        await handleOpenEvent(targetEventId, true, undefined, undefined, {
+          fromRoute: true,
+          returned,
+          isCurrentRoute,
+          onRedirect: () => {
+            redirected = true;
+          },
+        });
+      } finally {
+        if (!redirected && o.alive() && isCurrentRoute()) {
+          optsRef.current.clearPendingThreadOrigin?.(targetEventId);
+        }
+      }
     },
-    [handleOpenEvent, optsRef, redirectRoomEventDeepLink]
+    [handleOpenEvent, openThreadTarget, optsRef, redirectRoomEventDeepLink]
   );
 
   return { handleOpenEvent, openRoomEventRoute };

@@ -1577,7 +1577,9 @@ describe('RoomView', { timeout: 30_000 }, () => {
 
   describe('with the pages the app has shown', () => {
     /** Shows `pages` one after another, as the app's router does, recording them as the app does. */
-    const showPages = async (pages: Array<string | { path: string; state?: unknown }>) => {
+    const showPages = async (
+      pages: Array<string | { path: string; state?: unknown; replace?: boolean }>
+    ) => {
       const { useHistoryStackRecorder } = await import('../../routes/historyStack');
       const { MemoryRouter, useNavigate } = await import('react-router-dom');
       let navigate: ReturnType<typeof useNavigate> | undefined;
@@ -1607,7 +1609,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
         // eslint-disable-next-line no-await-in-loop
         await act(async () => {
           if (typeof page === 'string') void navigate?.(page);
-          else void navigate?.(page.path, { state: page.state });
+          else void navigate?.(page.path, { state: page.state, replace: page.replace });
         });
       }
       return recorder;
@@ -1691,6 +1693,35 @@ describe('RoomView', { timeout: 30_000 }, () => {
       expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
       recorder?.unmount();
     });
+
+    it.each(['/threads/', '/%21space%3Aexample.org/threads/'])(
+      'steps back once to %s after replacing a thread',
+      async (exitPath) => {
+        const room = makeRoom(nextRoomId('room-b'));
+        const origin = { exitPath, roomId: room.roomId, threadId: '$thread', returnToOrigin: true };
+        const recorder = await showPages([
+          exitPath,
+          {
+            path: '/home/!a:example.org/?threadId=%24a',
+            state: withRoomThreadExitTargetState(null, {
+              ...origin,
+              roomId: '!a:example.org',
+              threadId: '$a',
+            }),
+          },
+          {
+            path: `/home/${encodeURIComponent(room.roomId)}/?threadId=%24thread`,
+            replace: true,
+            state: withRoomThreadExitTargetState(null, origin),
+          },
+        ]);
+        await exitThread(room);
+        expect(historyBackMock).toHaveBeenCalledOnce();
+        expect(historyGoMock).not.toHaveBeenCalled();
+        expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
+        recorder?.unmount();
+      }
+    );
 
     it('steps back past thread reply entries to Space All threads', async () => {
       const room = makeRoom(nextRoomId('room-a'));
@@ -2084,6 +2115,49 @@ describe('RoomView', { timeout: 30_000 }, () => {
       target: null,
     } as unknown as KeyboardEvent);
     expect(editorFocusMock).toHaveBeenCalledOnce();
+  });
+
+  it('does not play a room-to-thread slide on an event redirect replace', async () => {
+    const { RoomView } = await import('../RoomView');
+    const { ConversationLayout } = await import('../ConversationLayout');
+    const { ScreenSize, ScreenSizeProvider } = await import('../../lib/hooks/useScreenSize');
+    const { NavigationType, UNSAFE_LocationContext } = await import('react-router-dom');
+    const phoneSlide = await import('../../navigation/phonePageSlide');
+    const canPlay = vi.spyOn(phoneSlide, 'canPlayLiveSlide').mockReturnValue(true);
+    const room = makeRoom(nextRoomId('room-redirect'));
+    const tree = (threadId?: string) =>
+      React.createElement(
+        ScreenSizeProvider,
+        { value: ScreenSize.Mobile },
+        React.createElement(
+          UNSAFE_LocationContext.Provider,
+          {
+            value: {
+              navigationType: NavigationType.Replace,
+              location: {
+                pathname: `/home/${room.roomId}/$reply`,
+                search: '',
+                hash: '',
+                state: null,
+                key: 'replace',
+              },
+            },
+          },
+          React.createElement(RoomView, { room: room as never, eventId: '$reply', threadId })
+        )
+      );
+    let renderer!: ReturnType<typeof create>;
+    try {
+      await act(async () => {
+        renderer = create(tree());
+      });
+      await act(async () => renderer.update(tree('$thread')));
+      expect(renderer.root.findByType(ConversationLayout).props.collapsed).toBe(true);
+      expect(canPlay).not.toHaveBeenCalled();
+    } finally {
+      canPlay.mockRestore();
+      act(() => renderer?.unmount());
+    }
   });
 
   it('canonicalizes resolved thread ids and passes them through the thread view', async () => {

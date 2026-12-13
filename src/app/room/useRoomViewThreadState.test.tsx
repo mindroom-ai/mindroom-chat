@@ -74,7 +74,6 @@ const navigation = vi.hoisted(() => ({
   navigateRoom: vi.fn(),
   navigateRoomFocusEvent: vi.fn(),
   navigateRoomThread: vi.fn(),
-  navigateRoomThreadDirect: vi.fn(),
 }));
 vi.mock('../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => navigation }));
 vi.mock('../navigation/useEdgeSwipeBack', () => ({ useEdgeSwipeBack: vi.fn() }));
@@ -302,11 +301,11 @@ describe('useRoomViewThreadState', () => {
 
     act(() => current().handleThreadLoadError('$elsewhere'));
 
-    expect(navigation.navigateRoomThreadDirect).toHaveBeenCalledWith(
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(
       '!other:example.org',
       '$elsewhere',
       '$reply',
-      { replace: true }
+      { replace: true, preserveOverviewOrigin: true }
     );
     expect(current().threadNotFound).toBe(false);
   });
@@ -321,7 +320,7 @@ describe('useRoomViewThreadState', () => {
 
     await act(async () => current().handleThreadLoadError('$elsewhere'));
 
-    expect(navigation.navigateRoomThreadDirect).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
     expect(current().threadNotFound).toBe(true);
   });
 
@@ -373,7 +372,7 @@ describe('useRoomViewThreadState', () => {
 
       await act(async () => current().handleThreadLoadError('$cached'));
 
-      expect(navigation.navigateRoomThreadDirect).not.toHaveBeenCalled();
+      expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
       expect(current().threadNotFound).toBe(false);
     }
   );

@@ -1,5 +1,7 @@
 import React from 'react';
 import { act } from 'react-test-renderer';
+import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
+import { withPendingThreadOriginState } from '../../routes/roomNavigateState';
 import { describe, expect, it, vi } from 'vitest';
 import {
   create,
@@ -9,6 +11,7 @@ import {
   makeRoom,
   makeTimeline,
   matrixClientMock,
+  navigatePathMock,
   navigateRoomThreadMock,
   roomThreadListThreadsMock,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -41,7 +44,10 @@ const replaces = { content: { 'm.relates_to': { rel_type: 'm.replace', event_id:
 const toThread = (eventId?: string) => ['!room:example.org', ROOT, eventId, { replace: true }];
 
 /** A Compact room with one thread, mounted once: `show` moves it to another route. */
-const mountRoom = async (events: ReturnType<typeof makeEvent>[] = []) => {
+const mountRoom = async (
+  events: ReturnType<typeof makeEvent>[] = [],
+  viewMode: 'compact' | 'classic' = 'compact'
+) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
   const threadRoot = makeEvent(ROOT, { isThreadRoot: true });
@@ -49,14 +55,40 @@ const mountRoom = async (events: ReturnType<typeof makeEvent>[] = []) => {
   // An active thread keeps the compact list from emptying while an event loads.
   roomThreadListThreadsMock.push({ id: ROOT, rootEvent: threadRoot, length: 2 } as never);
   let renderer: ReturnType<typeof create> | undefined;
-  const show = async (eventId: string | undefined, entryReturned = false, threadId?: string) => {
-    const element = React.createElement(Harness, {
-      room,
-      eventId,
-      threadId,
-      initialViewMode: 'compact',
-      extraProps: { entryReturned },
-    });
+  const show = async (
+    eventId: string | undefined,
+    entryReturned = false,
+    threadId?: string,
+    pending = false
+  ) => {
+    const pathname = `/home/${room.roomId}/${eventId ?? ''}`;
+    const state =
+      pending && eventId
+        ? withPendingThreadOriginState(
+            { source: 'mention' },
+            {
+              roomId: room.roomId,
+              eventId,
+              exitPath: '/threads/',
+            }
+          )
+        : null;
+    const element = React.createElement(
+      UNSAFE_LocationContext.Provider,
+      {
+        value: {
+          navigationType: NavigationType.Replace,
+          location: { pathname, search: '', hash: '', key: 'entry', state },
+        },
+      },
+      React.createElement(Harness, {
+        room,
+        eventId,
+        threadId,
+        initialViewMode: viewMode,
+        extraProps: { entryReturned },
+      })
+    );
     await act(async () => {
       if (renderer) renderer.update(element);
       else renderer = create(element);
@@ -208,5 +240,81 @@ describe('RoomTimeline at the address of an edit of a thread reply', () => {
 
     expect(navigateRoomThreadMock).not.toHaveBeenCalled();
     expect(matrixClientMock.getEventTimeline).toHaveBeenCalledWith(expect.anything(), EDIT);
+  });
+});
+
+describe('RoomTimeline resolving an event link from a parked overview', () => {
+  const promotion = (eventId?: string) => [
+    '!room:example.org',
+    ROOT,
+    eventId,
+    { replace: true, preserveOverviewOrigin: true },
+  ];
+  const cleared = (eventId: string) => [
+    `/home/!room:example.org/${eventId}`,
+    { replace: true, state: { source: 'mention' } },
+  ];
+
+  it('promotes a loaded thread root without clearing the origin first', async () => {
+    const { show } = await mountRoom();
+    await show(ROOT, false, undefined, true);
+    expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(...promotion());
+    expect(navigatePathMock).not.toHaveBeenCalled();
+  });
+
+  it.each([REPLY, EDIT])(
+    'promotes a server-resolved %s at the reply permalink',
+    async (eventId) => {
+      matrixClientMock.fetchRoomEvent.mockImplementation(async (_roomId: string, target: string) =>
+        target === EDIT ? replaces : inThread
+      );
+      const { show } = await mountRoom();
+      await show(eventId, false, undefined, true);
+      expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(...promotion(REPLY));
+      expect(navigatePathMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['redirect', 'plain', 'missing', 'stale'] as const)(
+    'keeps the origin until the event context settles: %s',
+    async (result) => {
+      const context = held<ReturnType<typeof makeTimeline> | undefined>();
+      matrixClientMock.getEventTimeline.mockReturnValue(context.promise);
+      const { show } = await mountRoom();
+      await show(REPLY, false, undefined, true);
+      expect(navigatePathMock).not.toHaveBeenCalled();
+      if (result === 'stale') await show(undefined);
+      const timeline =
+        result === 'missing'
+          ? undefined
+          : makeTimeline([
+              makeEvent(
+                REPLY,
+                result === 'redirect' || result === 'stale' ? { threadRootId: ROOT } : {}
+              ),
+            ]);
+      await settled(() => context.settle(timeline));
+      if (result === 'redirect')
+        expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(...promotion(REPLY));
+      else expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+      if (result === 'plain' || result === 'missing')
+        expect(navigatePathMock).toHaveBeenCalledExactlyOnceWith(...cleared(REPLY));
+      else expect(navigatePathMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('clears the origin on an entry marked as a return to the room', async () => {
+    const { show } = await mountRoom();
+    await show(ROOT, true, undefined, true);
+    expect(navigatePathMock).toHaveBeenCalledExactlyOnceWith(...cleared(ROOT));
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+  });
+
+  it('clears the origin in Classic instead of redirecting a reply', async () => {
+    const reply = makeEvent(REPLY, { threadRootId: ROOT });
+    const { show } = await mountRoom([reply], 'classic');
+    await show(REPLY, false, undefined, true);
+    expect(navigatePathMock).toHaveBeenCalledExactlyOnceWith(...cleared(REPLY));
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
   });
 });

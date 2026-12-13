@@ -61,7 +61,11 @@ export const useMentionClickHandler = (roomId: string): MouseEventHandler<HTMLEl
           navigateSpace(knownRoom.roomId);
           return;
         }
-        navigateRoom(knownRoom.roomId, mention.eventId);
+        if (mention.eventId) {
+          navigateRoom(knownRoom.roomId, mention.eventId, { preserveOverviewOrigin: true });
+        } else {
+          navigateRoom(knownRoom.roomId, mention.eventId);
+        }
         return;
       }
 

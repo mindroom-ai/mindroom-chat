@@ -122,7 +122,7 @@ export const useTimelineEnvironment = () => {
   const alive = useAlive();
   const engine = useSyncEngine();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const settings = {
@@ -146,6 +146,7 @@ export const useTimelineEnvironment = () => {
     engine,
     sessionId: engine.sessionId,
     phone,
+    navigatePath,
     navigateRoom,
     navigateRoomThread,
     ignoredUsersSet,

@@ -26,6 +26,7 @@ import {
 import { SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import {
   withRoomThreadExitTargetState,
+  withPendingThreadOriginState,
   type RoomThreadExitTarget,
 } from '../routes/roomNavigateState';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
@@ -135,7 +136,7 @@ function mountStage(
         <Route path="/threads" element={<PageMain>Unstaged threads</PageMain>} />
         <Route path="/home" element={<SectionPage navId="home" nav={<nav>Home list</nav>} />}>
           <Route index element={<SectionIndex page={<p>Welcome page</p>} />} />
-          <Route path=":room" element={<Thread />} />
+          <Route path=":room/:event?" element={<Thread />} />
           <Route path="search" element={<p>Search</p>} />
         </Route>
         <Route
@@ -346,3 +347,42 @@ it.each([
   expect(overview.isConnected).toBe(false);
   expect(isLiveSlideActive()).toBe(false);
 });
+
+
+it.each(['promote', 'clear'] as const)(
+  'keeps the All Threads list while a room event resolves, then can %s',
+  async (finish) => {
+    const exitPath = '/threads/?filter=open';
+    const { navigate, step, router } = mountStage(exitPath);
+    const overview = screen.getByTestId('threads');
+    overview.scrollTop = 231;
+    await navigate(thread(homeRoom), { state: origin({ exitPath }) });
+    act(() => skipActiveLiveSlide());
+    const otherRoom = '!other:example.org';
+    const eventPath = `/home/${encodeURIComponent(otherRoom)}/%24event`;
+    await navigate(eventPath, {
+      replace: true,
+      state: withPendingThreadOriginState(null, {
+        roomId: otherRoom,
+        eventId: '$event',
+        exitPath,
+        sessionId: 'test-session',
+      }),
+    });
+    expect(screen.getByTestId('threads')).toBe(overview);
+    if (finish === 'promote') {
+      await navigate(`${eventPath}?threadId=%24other`, {
+        replace: true,
+        state: origin({ roomId: otherRoom, threadId: '$other', exitPath }),
+      });
+      expect(screen.getByTestId('threads')).toBe(overview);
+      await step(-1);
+      expect(router.state.location.search).toBe('?filter=open');
+      expect(screen.getByTestId('threads')).toBe(overview);
+      expect(overview.scrollTop).toBe(231);
+    } else {
+      await navigate(eventPath, { replace: true });
+      expect(overview.isConnected).toBe(false);
+    }
+  }
+);

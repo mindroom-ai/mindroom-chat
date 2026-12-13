@@ -107,7 +107,11 @@ function JoinedThreadForkDivider({
       <button
         type="button"
         className={css.Link}
-        onClick={() => navigateRoomThread(parentRoom.roomId, parent.threadId, parent.eventId)}
+        onClick={() =>
+          navigateRoomThread(parentRoom.roomId, parent.threadId, parent.eventId, {
+            preserveOverviewOrigin: true,
+          })
+        }
       >
         <Icon size="100" src={ForkIcon} aria-hidden="true" />
         <Text as="span" size="L400" truncate>

@@ -56,7 +56,9 @@ describe('ThreadForkDivider', () => {
     act(() => {
       button.props.onClick();
     });
-    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM, '$parent', '$p2');
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM, '$parent', '$p2', {
+      preserveOverviewOrigin: true,
+    });
   });
 
   it("prefers the parent thread's AI title", () => {
@@ -180,7 +182,9 @@ describe('ThreadForkDivider for cross-room forks', () => {
     act(() => {
       button.props.onClick();
     });
-    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(alphaRoomId, '$alphaRoot', '$a2');
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(alphaRoomId, '$alphaRoot', '$a2', {
+      preserveOverviewOrigin: true,
+    });
   });
 
   it('shows static "Forked from another room" with no cache fetch when parent room is not joined', () => {

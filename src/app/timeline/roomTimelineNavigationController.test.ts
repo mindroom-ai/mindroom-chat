@@ -102,7 +102,7 @@ describe('useRoomTimelineNavigationController', () => {
     expect(options.setTimeline).not.toHaveBeenCalled();
   });
 
-  it('drops a thread permalink before pinning', () => {
+  it('drops a thread permalink without dropping its overview origin', () => {
     const { controller, options } = renderController({ eventId: '$reply' });
 
     controller.handleJumpToLatest();
@@ -113,6 +113,7 @@ describe('useRoomTimelineNavigationController', () => {
       undefined,
       {
         replace: true,
+        preserveOverviewOrigin: true,
       }
     );
     expect(options.scrollToBottomRef.current.count).toBe(1);

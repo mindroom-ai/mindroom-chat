@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
 
-const resolveKnownRoomId = (
+export const resolveKnownRoomId = (
   mx: ReturnType<typeof useMatrixClient>,
   roomIdOrAlias: string | undefined
 ): string | undefined => {

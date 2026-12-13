@@ -46,6 +46,8 @@ const fetchEventContext = async (
 export type RoomEventLoadContext = {
   returned?: boolean;
   fromRoute?: boolean;
+  isCurrentRoute?: () => boolean;
+  onRedirect?: () => void;
 };
 
 /**
@@ -67,7 +69,7 @@ export const useEventTimelineLoader = (
     absoluteIndex: number,
     context?: RoomEventLoadContext
   ) => void,
-  onError: () => void,
+  onError: (context?: RoomEventLoadContext) => void,
   filterOptsRef: RefObject<RecalibrateFilterOpts | undefined>
 ): ((eventId: string, context?: RoomEventLoadContext) => Promise<void>) => {
   const handlersRef = useLatestRef({ onLoad, onError });
@@ -81,7 +83,7 @@ export const useEventTimelineLoader = (
       if (holder && room.hasEncryptionStateEvent()) await decryptQuietly(mx, holder);
       if (roomRef.current !== room) return;
       if (!holder) {
-        handlersRef.current.onError();
+        handlersRef.current.onError(context);
         return;
       }
       const filterOpts = filterOptsRef.current;
@@ -90,7 +92,7 @@ export const useEventTimelineLoader = (
       const chain = getLinkedTimelines(holder);
       const absoluteIndex = getEventIdAbsoluteIndex(chain, holder, eventId);
       if (absoluteIndex === undefined) {
-        handlersRef.current.onError();
+        handlersRef.current.onError(context);
         return;
       }
       handlersRef.current.onLoad(eventId, chain, absoluteIndex, context);
