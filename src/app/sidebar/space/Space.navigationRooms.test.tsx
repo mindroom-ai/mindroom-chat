@@ -918,11 +918,8 @@ describe('Space navigation', () => {
     );
     expect(matchSpaceRadio.props['aria-checked']).toBe(true);
 
-    // Override Design Team: turn off Show activity times (explicit false) and set A to Z.
-    const subShowTimes = subMenu().find((node) => node.props.role === 'menuitemcheckbox');
-    act(() => {
-      subShowTimes.props.onClick();
-    });
+    // The override changes only Design Team's sort, not its activity times.
+    expect(subMenu().findAllByProps({ role: 'menuitemcheckbox' })).toHaveLength(0);
     const subAToZ = subMenu().find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
     );
@@ -941,7 +938,7 @@ describe('Space navigation', () => {
     ).toBe('false');
     expect(
       rows().find((node) => node.props['data-row-room'] === designReview)!.props['data-activity-ts']
-    ).toBeUndefined();
+    ).toBe(1500);
     expect(
       rows().find((node) => node.props['data-row-room'] === invited)!.props['data-activity-ts']
     ).toBe(9000);
@@ -965,14 +962,19 @@ describe('Space navigation', () => {
     expect(
       rows().find((node) => node.props['data-row-room'] === iconSketches)!.props['data-activity-ts']
     ).toBe(4000);
+
+    act(() => {
+      showTimesRow.props.onClick();
+    });
+    expect(rows().every((node) => node.props['data-activity-ts'] === undefined)).toBe(true);
   });
 
-  it('inherits sort mode and showTimes from the parent space when viewing a sub-space standalone', () => {
+  it('inherits sort mode and uses global activity times when viewing a sub-space standalone', () => {
     const { space, design, designReview, iconSketches } = rooms.ids;
     activeSpace.roomId = design;
     accountData.content = {
       modes: { [space]: 'recent' },
-      showTimes: { [space]: true },
+      showTimes: true,
     };
     activityByRoom.set(designReview, 1000);
     activityByRoom.set(iconSketches, 4000);
@@ -997,12 +999,12 @@ describe('Space navigation', () => {
     expect(showTimes.props['aria-checked']).toBe(true);
   });
 
-  it('inherits sort mode and showTimes across a hidden empty organizer sub-space', () => {
+  it('inherits sort mode across a hidden empty organizer and shows global activity times', () => {
     const { space, organizer, research, readingList, interviews } = rooms.ids;
     // Organizer is empty and non-editable (hidden from rendered sections), while Research sits under it.
     accountData.content = {
       modes: { [space]: 'recent' },
-      showTimes: { [space]: true },
+      showTimes: true,
     };
     // A to Z order in research: Field Interviews, Reading List. Recent order reverses them.
     activityByRoom.set(interviews, 1000);
@@ -1015,7 +1017,7 @@ describe('Space navigation', () => {
       [interviews]: [research],
     });
 
-    // Organizer is hidden, yet Research inherits Recent and showTimes from root space!
+    // Organizer is hidden, yet Research inherits Recent and shows the global activity times.
     expect(spaceNameButtons().map(spaceNameText)).toEqual(['Research Group']);
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([readingList, interviews]);
     expect(
@@ -1653,10 +1655,8 @@ describe('Space navigation', () => {
       sort: {
         mode: 'name',
         inherit: parentSpaceId ? { mode: 'name', overridden: false, onReset: vi.fn() } : undefined,
-        showTimes: false,
         hasSavedOrder: false,
         onModeChange: vi.fn(),
-        onShowTimesChange: vi.fn(),
       },
     });
 

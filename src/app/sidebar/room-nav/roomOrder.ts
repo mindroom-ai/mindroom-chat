@@ -5,9 +5,9 @@ import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
 /**
- * Per-list sidebar room sort preferences and hand-ordered room lists in `io.mindroom.room_order`:
- * `{ lists, modes, showTimes }`. A list is `home` or a space's room ID. Legacy accounts with only
- * `lists` resolve saved lists to `'manual'`.
+ * Sidebar sort modes and hand-ordered room lists, plus a global activity time preference, in
+ * `io.mindroom.room_order`: `{ lists, modes, showTimes?: boolean }`. A list is `home` or a space's
+ * room ID. Legacy accounts with only `lists` resolve saved lists to `'manual'`.
  */
 
 /** The list of the Home page's Rooms section; a space's list is the space's room ID. */
@@ -20,12 +20,12 @@ export type RoomOrderLists = Record<string, string[]>;
 export type RoomOrderData = {
   lists: RoomOrderLists;
   modes: Record<string, StoredRoomSortMode>;
-  showTimes: Record<string, boolean>;
+  showTimes: boolean;
 };
 export type RoomOrderChanges = {
   lists?: Readonly<Record<string, readonly string[] | undefined>>;
   modes?: Readonly<Record<string, StoredRoomSortMode | undefined>>;
-  showTimes?: Readonly<Record<string, boolean | undefined>>;
+  showTimes?: boolean;
 };
 
 const VALID_MODES = new Set<string>(['recent', 'name', 'manual', 'inherit']);
@@ -58,19 +58,16 @@ export const parseRoomOrderLists = (content: unknown): RoomOrderLists => {
 export const parseRoomOrderData = (content: unknown): RoomOrderData => {
   const lists = parseRoomOrderLists(content);
   const modes: Record<string, StoredRoomSortMode> = {};
-  const showTimes: Record<string, boolean> = {};
-  if (isRecord(content)) {
-    if (isRecord(content.modes)) {
-      Object.entries(content.modes).forEach(([id, mode]) => {
-        if (isStoredMode(mode)) modes[id] = mode;
-      });
-    }
-    if (isRecord(content.showTimes)) {
-      Object.entries(content.showTimes).forEach(([id, show]) => {
-        if (typeof show === 'boolean') showTimes[id] = show;
-      });
-    }
+  if (isRecord(content) && isRecord(content.modes)) {
+    Object.entries(content.modes).forEach(([id, mode]) => {
+      if (isStoredMode(mode)) modes[id] = mode;
+    });
   }
+  const storedShowTimes = isRecord(content) ? content.showTimes : undefined;
+  const showTimes =
+    typeof storedShowTimes === 'boolean'
+      ? storedShowTimes
+      : isRecord(storedShowTimes) && Object.values(storedShowTimes).some((show) => show === true);
   return { lists, modes, showTimes };
 };
 
@@ -128,11 +125,8 @@ export const withRoomOrderChanges = (
     if (Object.keys(modes).length > 0) next.modes = modes;
     else delete next.modes;
   }
-  if (changes.showTimes) {
-    const showTimes = patchSection(current.showTimes, changes.showTimes, (show) => show);
-    if (Object.keys(showTimes).length > 0) next.showTimes = showTimes;
-    else delete next.showTimes;
-  }
+  if (changes.showTimes === true) next.showTimes = true;
+  else if (changes.showTimes === false) delete next.showTimes;
   return next;
 };
 
@@ -152,14 +146,14 @@ type PendingChanges = {
   event: MatrixEvent | undefined;
   lists: Record<string, string[] | undefined>;
   modes: Record<string, StoredRoomSortMode | undefined>;
-  showTimes: Record<string, boolean | undefined>;
+  showTimes: boolean | undefined;
 };
 
 export type RoomOrders = {
   orderOf: (listId: string, roomIds: readonly string[]) => string[];
   modeOf: (listId: string, inheritFrom?: readonly string[]) => RoomSortMode;
   hasExplicitMode: (listId: string) => boolean;
-  showTimesOf: (listId: string, inheritFrom?: readonly string[]) => boolean;
+  showTimes: boolean;
   hasSavedOrder: (listId: string) => boolean;
   save: (listId: string, order: string[]) => void;
   setMode: (
@@ -168,7 +162,7 @@ export type RoomOrders = {
     currentOrder?: readonly string[],
     inheritedOrders?: Readonly<Record<string, readonly string[]>>
   ) => void;
-  setShowTimes: (listId: string, show: boolean, inheritFrom?: readonly string[]) => void;
+  setShowTimes: (show: boolean) => void;
   resetSubspaceOverride: (subspaceId: string) => void;
   appendRoom: (
     listId: string,
@@ -213,7 +207,7 @@ export const useRoomOrders = (): RoomOrders => {
   const active = pending && pending.event === event ? pending : undefined;
 
   return useMemo(() => {
-    const read = <K extends keyof RoomOrderData>(
+    const read = <K extends 'lists' | 'modes'>(
       field: K,
       id: string
     ): RoomOrderData[K][string] | undefined => {
@@ -240,24 +234,15 @@ export const useRoomOrders = (): RoomOrders => {
       return 'name';
     };
 
-    const showTimesOf = (id: string, inheritFrom?: readonly string[]): boolean => {
-      for (const candidate of inheritFrom ? [id, ...inheritFrom] : [id]) {
-        const show = read('showTimes', candidate);
-        if (show !== undefined) return show;
-      }
-      return false;
-    };
-
     const write = (changes: RoomOrderChanges) => {
       const lists = mergeMap(active?.lists, changes.lists, (order) => [...order]);
       const modes = mergeMap(active?.modes, changes.modes, (mode) => mode);
-      const showTimes = mergeMap(active?.showTimes, changes.showTimes, (show) => show);
+      const showTimes = changes.showTimes ?? active?.showTimes;
       const nextChanges: RoomOrderChanges = {
         ...(Object.keys(lists).length > 0 ? { lists } : undefined),
         ...(Object.keys(modes).length > 0 ? { modes } : undefined),
-        ...(Object.keys(showTimes).length > 0 ? { showTimes } : undefined),
+        showTimes,
       };
-      if (!nextChanges.lists && !nextChanges.modes && !nextChanges.showTimes) return;
       const nextPending: PendingChanges = { event, lists, modes, showTimes };
       setPending(nextPending);
       saveRoomOrderChanges(client, nextChanges).catch(() => {
@@ -269,7 +254,7 @@ export const useRoomOrders = (): RoomOrders => {
       orderOf: (id, roomIds) => applyRoomOrder(roomIds, read('lists', id)),
       modeOf,
       hasExplicitMode: (id) => explicitModeOf(id) !== undefined,
-      showTimesOf,
+      showTimes: active?.showTimes ?? saved.showTimes,
       hasSavedOrder,
       save: (id, order) => write({ lists: { [id]: order }, modes: { [id]: 'manual' } }),
       setMode: (id, mode, currentOrder, inheritedOrders) => {
@@ -293,25 +278,10 @@ export const useRoomOrders = (): RoomOrders => {
           ...(Object.keys(lists).length > 0 ? { lists } : undefined),
         });
       },
-      setShowTimes: (id, show, inheritFrom) => {
-        if (show) {
-          write({ showTimes: { [id]: true } });
-          return;
-        }
-        const parentShows =
-          Boolean(inheritFrom?.length) && showTimesOf(inheritFrom![0]!, inheritFrom!.slice(1));
-        if (parentShows) write({ showTimes: { [id]: false } });
-        else if (read('showTimes', id) !== undefined) write({ showTimes: { [id]: undefined } });
-      },
+      setShowTimes: (show) => write({ showTimes: show }),
       resetSubspaceOverride: (id) => {
         const nextMode: StoredRoomSortMode | undefined = hasSavedOrder(id) ? 'inherit' : undefined;
-        const curMode = read('modes', id);
-        const curShow = read('showTimes', id);
-        if (curMode === nextMode && curShow === undefined) return;
-        write({
-          ...(curMode !== nextMode ? { modes: { [id]: nextMode } } : undefined),
-          ...(curShow !== undefined ? { showTimes: { [id]: undefined } } : undefined),
-        });
+        if (read('modes', id) !== nextMode) write({ modes: { [id]: nextMode } });
       },
       appendRoom: (id, visibleRoomIds, roomId, inheritFrom) => {
         if (modeOf(id, inheritFrom) !== 'manual') return;

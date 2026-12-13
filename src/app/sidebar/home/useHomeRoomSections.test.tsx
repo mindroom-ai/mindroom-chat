@@ -345,7 +345,7 @@ describe('useHomeRoomSections', () => {
     expect(canMoveRoom('!work', HOME_ROOM_LIST, '!out')).toBe(false);
   });
 
-  it('supports per-space sort modes, sub-space inheritance, showTimes, and atomic manual snapshot', () => {
+  it('keeps activity times global while inheriting and overriding sort modes per space', () => {
     const { client, setAccountData } = makeRealClient({
       '!work': { name: 'Work', space: true, createdAt: 100 },
       '!alpha': { name: 'Alpha', lastMessageTs: 1000 },
@@ -379,14 +379,21 @@ describe('useHomeRoomSections', () => {
     expect(sectionOf('!work').orderedTop).toEqual(['!alpha', '!zebra']);
     expect(sectionOf('!design').orderedTop).toEqual(['!beta', '!yankee']);
 
-    // Switch Work to Recent activity + showTimes: both Work and inheriting Design Team reorder and showTimes.
+    // One Home toggle updates every section, without changing any sort modes.
+    const activityPreferences = () => [
+      state.sections.roomOrder.showTimes,
+      ...state.sections.sections.map((section) => section.showTimes),
+    ];
+    expect(activityPreferences()).toEqual([false, false, false]);
+    act(() => state.sections.roomOrder.setShowTimes(true));
+    expect(activityPreferences()).toEqual([true, true, true]);
+    expect(sectionOf('!design').mode).toBe('name');
+
+    // Switch Work to Recent activity: both Work and inheriting Design Team reorder.
     act(() => sectionOf('!work').sort?.onModeChange('recent'));
-    act(() => sectionOf('!work').sort?.onShowTimesChange(true));
     expect(sectionOf('!work').mode).toBe('recent');
-    expect(sectionOf('!work').showTimes).toBe(true);
     expect(sectionOf('!work').orderedTop).toEqual(['!zebra', '!alpha']);
     expect(sectionOf('!design').mode).toBe('recent');
-    expect(sectionOf('!design').showTimes).toBe(true);
     expect(sectionOf('!design').orderedTop).toEqual(['!yankee', '!beta']);
     expect(sectionOf('!design').sort?.inherit?.mode).toBe('recent');
 
@@ -399,7 +406,6 @@ describe('useHomeRoomSections', () => {
     expect(sectionOf('!design').mode).toBe('manual');
     expect(sectionOf('!design').sort?.inherit?.overridden).toBe(false);
     expect(sectionOf('!design').orderedTop).toEqual(['!yankee', '!beta']);
-
     // Overriding Design Team to A to Z applies only to Design Team, and resetting restores inheritance.
     act(() => sectionOf('!design').sort?.onModeChange('name'));
     expect(sectionOf('!design').sort?.inherit?.overridden).toBe(true);
@@ -409,6 +415,9 @@ describe('useHomeRoomSections', () => {
     act(() => sectionOf('!design').sort?.inherit?.onReset());
     expect(sectionOf('!design').sort?.inherit?.overridden).toBe(false);
     expect(sectionOf('!design').orderedTop).toEqual(['!yankee', '!beta']);
+    expect(activityPreferences()).toEqual([true, true, true]);
+    act(() => state.sections.roomOrder.setShowTimes(false));
+    expect(activityPreferences()).toEqual([false, false, false]);
   });
 
   it('inherits sort mode only from the displayed parent branch for a diamond-shared sub-space and its descendants', () => {

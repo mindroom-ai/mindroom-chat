@@ -218,7 +218,7 @@ describe('useRoomOrders', () => {
 });
 
 describe('parseRoomOrderData & withRoomOrderChanges', () => {
-  it('validates modes and showTimes, drops malformed entries, and preserves unknown keys', () => {
+  it('validates lists and modes and reads legacy activity times', () => {
     expect(
       parseRoomOrderData({
         lists: { home: ['!b', '!a'] },
@@ -228,28 +228,41 @@ describe('parseRoomOrderData & withRoomOrderChanges', () => {
     ).toEqual({
       lists: { home: ['!b', '!a'] },
       modes: { home: 'manual', '!wa': 'recent', '!sub': 'inherit' },
-      showTimes: { '!wa': true, '!sub': false },
+      showTimes: true,
     });
+  });
 
-    expect(
-      withRoomOrderChanges(
-        { lists: { home: ['!b', '!a'] }, futureKey: 42 },
-        { modes: { home: 'recent' }, showTimes: { home: true } }
-      )
-    ).toEqual({
-      lists: { home: ['!b', '!a'] },
-      modes: { home: 'recent' },
-      showTimes: { home: true },
+  it.each([
+    { stored: true, expected: true },
+    { stored: false, expected: false },
+    { stored: undefined, expected: false },
+    { stored: null, expected: false },
+    { stored: [true], expected: false },
+    { stored: 'true', expected: false },
+    { stored: { home: false, '!space': 'true', '!sub': 1 }, expected: false },
+  ])('parses showTimes $stored as $expected', ({ stored, expected }) => {
+    expect(parseRoomOrderData({ showTimes: stored }).showTimes).toBe(expected);
+  });
+
+  it('preserves legacy data on sort-only writes and stores or clears the global preference explicitly', () => {
+    const legacy = { home: false, '!space': true };
+    const stored = { modes: { home: 'recent' }, showTimes: legacy, futureKey: 42 };
+    expect(withRoomOrderChanges(stored, { modes: { home: 'name' } })).toEqual({
+      modes: { home: 'name' },
+      showTimes: legacy,
       futureKey: 42,
     });
-
-    // Removing the last entry omits empty modes/showTimes objects.
-    expect(
-      withRoomOrderChanges(
-        { modes: { home: 'recent' }, showTimes: { home: true }, futureKey: 42 },
-        { modes: { home: undefined }, showTimes: { home: undefined } }
-      )
-    ).toEqual({ futureKey: 42 });
+    expect(withRoomOrderChanges(stored, { showTimes: true })).toEqual({
+      ...stored,
+      showTimes: true,
+    });
+    expect(withRoomOrderChanges(stored, { showTimes: false })).toEqual({
+      modes: { home: 'recent' },
+      futureKey: 42,
+    });
+    expect(withRoomOrderChanges(stored, { modes: { home: undefined }, showTimes: false })).toEqual({
+      futureKey: 42,
+    });
   });
 });
 
@@ -292,14 +305,14 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     };
   };
 
-  it('resolves legacy lists-only data as manual and defaults unset lists to name/false', () => {
+  it('resolves legacy lists-only data as manual and defaults to A to Z with activity times off', () => {
     const harness = mount({ lists: { home: ['!b', '!a'] } });
     expect(harness.orders.modeOf('home')).toBe('manual');
     expect(harness.orders.hasExplicitMode('home')).toBe(true);
     expect(harness.orders.hasSavedOrder('home')).toBe(true);
     expect(harness.orders.modeOf('!fresh')).toBe('name');
     expect(harness.orders.hasExplicitMode('!fresh')).toBe(false);
-    expect(harness.orders.showTimesOf('!fresh')).toBe(false);
+    expect(harness.orders.showTimes).toBe(false);
   });
 
   it('preserves saved custom lists across mode switches and freezes currentOrder on first Custom switch', () => {
@@ -343,7 +356,7 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     });
   });
 
-  it('inherits mode and showTimes across parent chains and resets sub-space overrides losslessly', () => {
+  it('inherits sort modes and resets sub-space overrides without touching legacy activity times', () => {
     const harness = mount({
       lists: { '!subWithList': ['!z', '!a'] },
       modes: { '!root': 'recent', '!subNoList': 'name' },
@@ -353,12 +366,11 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
     // Un-overridden child & grandchild inherit from !root.
     expect(harness.orders.modeOf('!child', ['!root'])).toBe('recent');
     expect(harness.orders.modeOf('!grand', ['!child', '!root'])).toBe('recent');
-    expect(harness.orders.showTimesOf('!grand', ['!child', '!root'])).toBe(true);
+    expect(harness.orders.showTimes).toBe(true);
     expect(harness.orders.hasExplicitMode('!child')).toBe(false);
 
     // Explicit sub-space override blocks inheritance.
     expect(harness.orders.modeOf('!subNoList', ['!root'])).toBe('name');
-    expect(harness.orders.showTimesOf('!subNoList', ['!root'])).toBe(false);
     expect(harness.orders.hasExplicitMode('!subNoList')).toBe(true);
 
     // Legacy sub-space with saved list counts as explicit manual until reset.
@@ -376,34 +388,47 @@ describe('useRoomOrders sort modes, showTimes, inheritance, and rollback', () =>
       showTimes: { '!root': true, '!subNoList': false },
     });
 
-    // Resetting sub-space without a saved list deletes both mode and showTimes cleanly.
+    // Resetting a sub-space without a saved list deletes only its mode.
     act(() => harness.orders.resetSubspaceOverride('!subNoList'));
     expect(harness.orders.hasExplicitMode('!subNoList')).toBe(false);
     expect(harness.orders.modeOf('!subNoList', ['!root'])).toBe('recent');
-    expect(harness.orders.showTimesOf('!subNoList', ['!root'])).toBe(true);
+    expect(harness.orders.showTimes).toBe(true);
     expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
       lists: { '!subWithList': ['!z', '!a'] },
       modes: { '!root': 'recent', '!subWithList': 'inherit' },
-      showTimes: { '!root': true },
+      showTimes: { '!root': true, '!subNoList': false },
     });
   });
 
-  it('keeps root showTimes=false lean while storing explicit false when parent shows times', () => {
-    const harness = mount({ showTimes: { '!root': true } });
+  it('optimistically clears legacy activity times, including during a subsequent sort change', () => {
+    const harness = mount({ showTimes: { '!space': true }, modes: { home: 'name' } });
+    expect(harness.orders.showTimes).toBe(true);
 
-    // Turning off showTimes on a sub-space under a parent with showTimes=true stores explicit false.
-    act(() => harness.orders.setShowTimes('!sub', false, ['!root']));
-    expect(harness.orders.showTimesOf('!sub', ['!root'])).toBe(false);
+    act(() => harness.orders.setShowTimes(false));
+    expect(harness.orders.showTimes).toBe(false);
     expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
-      showTimes: { '!root': true, '!sub': false },
+      modes: { home: 'name' },
+    });
+    act(() => harness.orders.setMode('home', 'recent'));
+    expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
+      modes: { home: 'recent' },
     });
 
-    // Turning off showTimes on a root list deletes the entry instead of storing false.
-    act(() => harness.orders.setShowTimes('!root', false));
-    expect(harness.orders.showTimesOf('!root')).toBe(false);
+    act(() => harness.orders.setShowTimes(true));
+    expect(harness.orders.showTimes).toBe(true);
     expect(harness.setAccountData).toHaveBeenLastCalledWith('io.mindroom.room_order', {
-      showTimes: { '!sub': false },
+      modes: { home: 'recent' },
+      showTimes: true,
     });
+  });
+
+  it('restores the saved activity times preference when the write rejects', async () => {
+    const setAccountData = vi.fn(async () => ({})).mockRejectedValueOnce(new Error('network'));
+    const harness = mount({ showTimes: true }, setAccountData);
+    act(() => harness.orders.setShowTimes(false));
+    expect(harness.orders.showTimes).toBe(false);
+    await act(() => Promise.resolve());
+    expect(harness.orders.showTimes).toBe(true);
   });
 
   it('snapshots inheriting sub-spaces on first switch to Custom without breaking inheritance', () => {

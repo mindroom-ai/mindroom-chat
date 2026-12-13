@@ -236,10 +236,8 @@ const isTouchOrNoHover = (event: MouseEvent): boolean =>
 export type SubspaceSortOptions = {
   mode: RoomSortMode;
   inherit?: RoomSortInheritOption;
-  showTimes: boolean;
   hasSavedOrder: boolean;
   onModeChange: (mode: RoomSortMode) => void;
-  onShowTimesChange: (show: boolean) => void;
 };
 
 export type SpaceSectionHeaderProps = {
@@ -435,11 +433,9 @@ export function SpaceSectionHeader({
                 <>
                   <RoomSortMenuContent
                     mode={sort.mode}
-                    showTimes={sort.showTimes}
                     hasSavedOrder={sort.hasSavedOrder}
                     inherit={sort.inherit}
                     onModeChange={sort.onModeChange}
-                    onShowTimesChange={sort.onShowTimesChange}
                     onClose={closeMenu}
                   />
                   <Line size="300" />
