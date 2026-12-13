@@ -1,6 +1,6 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { CSSProperties, ReactNode, lazy, Suspense, useMemo } from 'react';
+import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
@@ -55,6 +55,7 @@ import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
 import { useMessageLinkMatcher } from '../../plugins/messageLinks';
 import { useMessageRenderer, type PluginEvent } from '../../plugins/messageRenderers';
 import { PluginMessageContent } from './PluginMessageContent';
+import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { revealDirectionControls } from '../../ui/directional';
@@ -237,6 +238,7 @@ function CoreMessageContent({
 
   const agentContent = renderAgentMessageContent({
     mEvent,
+    attachmentOwner: owner,
     fromMindroomAgent,
     displayName,
     eventType,
@@ -265,7 +267,9 @@ function CoreMessageContent({
     return (
       <ToolCallMessageContext value={toolCallMessage}>
         <ToolCallsFold>{agentContent}</ToolCallsFold>
-        {fallbackActions}
+        {/* Native paste cards already have Copy Link and Download. */}
+        {(!isValidElement(agentContent) || agentContent.type !== PasteAttachmentContent) &&
+          fallbackActions}
       </ToolCallMessageContext>
     );
   }

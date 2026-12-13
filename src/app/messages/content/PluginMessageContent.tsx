@@ -1,6 +1,9 @@
-import type { ReactElement, ReactNode } from 'react';
+import { useContext, type ReactElement, type ReactNode } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
+import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import { PasteAttachmentsContext } from '../pasteAttachments';
+import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { pluginFailure } from '../../plugins/pluginFailure';
 import type { MatchedRenderer, PluginEvent } from '../../plugins/messageRenderers';
 
@@ -19,6 +22,7 @@ export function PluginMessageContent({
   wrapBody?: (body: ReactNode) => ReactNode;
 }) {
   const body = <Component event={event} />;
+  const pastes = useContext(PasteAttachmentsContext);
   return (
     <ErrorBoundary
       fallbackRender={() => fallback}
@@ -33,6 +37,18 @@ export function PluginMessageContent({
     >
       {wrapBody ? wrapBody(body) : body}
       {fallbackActions}
+      {/* A successful caption replacement removes its inline previews. Retained rows stay separate. */}
+      {pastes &&
+        [...pastes.pastes.values()].map(({ event: file, attachment }) => {
+          const id = file.getId();
+          return id && pastes.hiddenEventIds.has(id) ? (
+            <PasteAttachmentContent
+              key={id}
+              owner={getEventAttachmentOwner(file)}
+              attachment={attachment}
+            />
+          ) : null;
+        })}
     </ErrorBoundary>
   );
 }

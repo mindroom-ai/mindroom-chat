@@ -228,21 +228,34 @@ describe('RenderMessageContent with client plugins', () => {
     const pasteContext = {
       autoPreview: false,
       hiddenEventIds: new Set(['$111111', '$222222']),
-      pastes: new Map(ids.map((hex) => {
-        const id = `paste-${hex}`;
-        const event = new MatrixEvent({
-          room_id: '!room:example.org',
-          event_id: `$${hex}`,
-          type: 'm.room.message',
-          sender: AGENT,
-          content: { msgtype: 'm.file' },
-        });
-        return [id, { event, attachment: {
-          id, fileName: `mindroom-${id}.txt`, mxcUri: `mxc://example.org/${id}`, mimeType: 'text/plain',
-        } }];
-      })),
+      pastes: new Map(
+        ids.map((hex) => {
+          const id = `paste-${hex}`;
+          const event = new MatrixEvent({
+            room_id: '!room:example.org',
+            event_id: `$${hex}`,
+            type: 'm.room.message',
+            sender: AGENT,
+            content: { msgtype: 'm.file' },
+          });
+          return [
+            id,
+            {
+              event,
+              attachment: {
+                id,
+                fileName: `mindroom-${id}.txt`,
+                mxcUri: `mxc://example.org/${id}`,
+                mimeType: 'text/plain',
+              },
+            },
+          ];
+        })
+      ),
     };
-    const shown = render(AGENT, text({ 'com.example.greeting': 'Different caption' }), { pasteContext });
+    const shown = render(AGENT, text({ 'com.example.greeting': 'Different caption' }), {
+      pasteContext,
+    });
     expect(shown).toContain('plugin:Different caption');
     expect(shown.split('"aria-label":"Copy Link: mindroom-paste-111111.txt"')).toHaveLength(2);
     expect(shown.split('"aria-label":"Copy Link: mindroom-paste-222222.txt"')).toHaveLength(2);

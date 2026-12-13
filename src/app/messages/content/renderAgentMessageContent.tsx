@@ -11,7 +11,10 @@ import {
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import {
+  getEventAttachmentOwner,
+  type EventAttachmentOwner,
+} from '../../matrix/protocol/eventAttachments';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
@@ -96,6 +99,7 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
 
 export type RenderAgentMessageContentOptions = {
   mEvent?: MatrixEvent;
+  attachmentOwner?: EventAttachmentOwner;
   /** Whether the sender is a MindRoom account on the viewer's homeserver. */
   fromMindroomAgent?: boolean;
   displayName: string;
@@ -720,10 +724,7 @@ export const renderAgentMessageContent = (
   if (!longTextSource && isFileMessage) {
     const pasteAttachment = getPasteAttachmentFile(content);
     return pasteAttachment ? (
-      <PasteAttachmentContent
-        owner={getEventAttachmentOwner(mEvent)}
-        attachment={pasteAttachment}
-      />
+      <PasteAttachmentContent owner={options.attachmentOwner} attachment={pasteAttachment} />
     ) : undefined;
   }
 
