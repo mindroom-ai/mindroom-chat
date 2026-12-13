@@ -99,6 +99,8 @@ export function BottomSheet({
           event.touches.length === 1 &&
           event.target instanceof Node &&
           event.currentTarget.contains(event.target) &&
+          // Nested popovers belong to the sheet even when they extend beyond the card.
+          !menus?.contains(event.target) &&
           isOutsideCard(event.changedTouches[0]);
       }}
       onTouchEndCapture={(event) => {

@@ -18,7 +18,11 @@ function Content() {
       <PopOut
         anchor={menu ? { x: 0, y: 0, width: 10, height: 10 } : undefined}
         content={
-          <button type="button" onKeyDown={(event) => event.key === 'Escape' && setMenu(false)}>
+          <button
+            type="button"
+            onClick={() => setMenu(false)}
+            onKeyDown={(event) => event.key === 'Escape' && setMenu(false)}
+          >
             Power
           </button>
         }
@@ -42,6 +46,13 @@ const open = () => {
     </>
   );
   return close;
+};
+
+const tapAt = (target: HTMLElement, clientX: number, clientY: number) => {
+  const touch = { clientX, clientY };
+  fireEvent.touchStart(target, { touches: [touch], changedTouches: [touch] });
+  fireEvent.touchEnd(target, { touches: [], changedTouches: [touch] });
+  fireEvent.click(target, { detail: 1 });
 };
 
 beforeEach(() => {
@@ -94,12 +105,20 @@ describe('BottomSheet', () => {
     const dialog = screen.getByRole('dialog');
     vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 100, 100));
     const button = screen.getByRole('button', { name: 'Action' });
-    const touch = { clientX: 5, clientY: 40 };
-    fireEvent.touchStart(button, { touches: [touch], changedTouches: [touch] });
-    fireEvent.touchEnd(button, { touches: [], changedTouches: [touch] });
-    fireEvent.click(button, { detail: 1 });
+    tapAt(button, 5, 40);
     expect(action).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(busy ? 0 : 1);
+  });
+
+  it('lets a nested menu option above the card receive a tap', () => {
+    const close = open();
+    const dialog = screen.getByRole('dialog');
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 100, 100));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Moderator' }));
+    const option = within(dialog).getByRole('button', { name: 'Power' });
+    tapAt(option, 40, 5);
+    expect(option).not.toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('truncates the default title without shortening the dialog name', () => {

@@ -517,6 +517,23 @@ test.describe('floating phone inspector', () => {
     }
   });
 
+  test('applies a date preset tapped above the card without dismissing the sheet @webkit', async ({
+    page,
+  }) => {
+    await page.goto(path);
+    const { sheet } = await openPhoneInspector(page);
+    const due = sheet.getByRole('button', { name: 'Due date', exact: true });
+    await due.tap();
+    const popup = sheet.getByRole('dialog', { name: 'Due date', exact: true });
+    const preset = popup.getByRole('button', { name: 'Tomorrow after the trail walk' });
+    await expect(preset).toBeVisible();
+    expect((await bounds(preset)).bottom).toBeLessThanOrEqual((await bounds(sheet)).top);
+    await preset.tap();
+    await expect(popup).toBeHidden();
+    await expect(sheet).toBeVisible();
+    await expect(due).toContainText('Jun 13, 2030');
+  });
+
   test('caps a long form and scrolls its fields between pinned chrome @webkit', async ({
     page,
   }) => {
