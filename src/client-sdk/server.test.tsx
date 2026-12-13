@@ -272,6 +272,59 @@ describe('useMindroomDeploymentServer', () => {
   });
 
   it.each([
+    {
+      change: 'removes the homeserver',
+      apiUrl: DEPLOYMENT,
+      homeserver: 'https://other.example.org',
+      allowed: false,
+    },
+    {
+      change: 'replaces the origin',
+      apiUrl: 'https://new.example.org',
+      homeserver: BASE_URL,
+      allowed: true,
+    },
+  ])(
+    'rejects retained handles when refreshed config $change',
+    async ({ apiUrl, homeserver, allowed }) => {
+      const answers = fakeFetch();
+      const configFor = (url: string, baseUrl: string) => ({
+        homeserverList: [baseUrl],
+        mindroom: { computers: { apiUrl: url } },
+      });
+      const initial = configFor(DEPLOYMENT, BASE_URL);
+      let config = initial;
+      const { result, rerender } = renderHook(useMindroomDeploymentServer, {
+        reactStrictMode: true,
+        wrapper: ({ children }) => (
+          <MatrixClientProvider value={mx}>
+            <ClientConfigProvider value={config}>{children}</ClientConfigProvider>
+          </MatrixClientProvider>
+        ),
+      });
+      const retained = result.current.server!;
+      const shared = serverAt(mx, DEPLOYMENT);
+      await expect(retained.token()).resolves.toBe('session-1');
+
+      config = configFor(apiUrl, homeserver);
+      rerender();
+      expect(result.current.server?.origin).toBe(allowed ? apiUrl : undefined);
+      await expect(retained.token()).rejects.toBeInstanceOf(MindroomServerError);
+      await expect(retained.request('/api/plugins/example/account')).rejects.toBeInstanceOf(
+        MindroomServerError
+      );
+      expect(answers.routes()).toEqual([]);
+      await expect(shared.token()).resolves.toBe('session-1');
+
+      config = initial;
+      rerender();
+      await expect(retained.token()).rejects.toBeInstanceOf(MindroomServerError);
+      await expect(result.current.server?.token()).resolves.toBe('session-1');
+      expect(answers.signInOrigins()).toEqual([DEPLOYMENT]);
+    }
+  );
+
+  it.each([
     undefined,
     ' ',
     42,

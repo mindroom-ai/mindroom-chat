@@ -3,7 +3,7 @@
 // plugin's requests and opens its websockets as the signed-in user, and the computers of the room's
 // agents. Like `/core` it only grows, and each addition raises CLIENT_PLUGIN_API_VERSION in
 // scripts/client-plugins.mjs.
-import { useContext, useEffect, useMemo, useRef } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isDeploymentServer } from '../app/account/auth/unlistedServer';
 import {
@@ -139,23 +139,20 @@ const isActiveDeploymentClient = (mx: MatrixClient, sessionId: string): boolean 
   );
 };
 
-const deploymentServerAt = (
-  mx: MatrixClient,
-  origin: string,
-  sessionId: string
-): MindroomServer => {
+const deploymentHandleAt = (mx: MatrixClient, origin: string, sessionId: string) => {
   const shared = serverAt(mx, origin);
-  const assertActive = () => {
+  let authorized = true;
+  const assertAuthorized = () => {
     // The registry changes before React unmounts the outgoing client, which then drains its calls.
-    if (!isActiveDeploymentClient(mx, sessionId)) {
-      throw new MindroomServerError('The MindRoom deployment account is no longer active.', 0);
+    if (!authorized || !isActiveDeploymentClient(mx, sessionId)) {
+      throw new MindroomServerError('The MindRoom deployment server is no longer available.', 0);
     }
   };
   const guard = async <T>(call: () => Promise<T>): Promise<T> => {
-    assertActive();
+    assertAuthorized();
     return call();
   };
-  return {
+  const server: MindroomServer = {
     origin,
     request: <T>(path: string, init?: RequestInit) => guard(() => shared.request<T>(path, init)),
     send: (path, init) => guard(() => shared.send(path, init)),
@@ -163,9 +160,18 @@ const deploymentServerAt = (
     token: (options) =>
       guard(async () => {
         const token = await shared.token(options);
-        assertActive();
+        assertAuthorized();
         return token;
       }),
+  };
+  return {
+    server,
+    activate() {
+      authorized = true;
+      return () => {
+        authorized = false;
+      };
+    },
   };
 };
 
@@ -206,14 +212,16 @@ export const useMindroomDeploymentServer = (): {
       }
     }
   }
-  const server = useMemo(
+  const handle = useMemo(
     () =>
       mx && sessionId && allowedOrigin
-        ? deploymentServerAt(mx, allowedOrigin, sessionId)
+        ? deploymentHandleAt(mx, allowedOrigin, sessionId)
         : undefined,
     [mx, allowedOrigin, sessionId]
   );
-  return { server, pending };
+  // Retire the old handle at commit, not from a render that might never show. The transport is shared.
+  useLayoutEffect(() => handle?.activate(), [handle]);
+  return { server: handle?.server, pending };
 };
 
 /** An agent of the room with a computer, as `useRoomComputers` gives it. */
