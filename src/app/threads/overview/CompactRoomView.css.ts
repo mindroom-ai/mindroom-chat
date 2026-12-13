@@ -59,6 +59,8 @@ export const ViewPage = style([
     paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S400,
     scrollPaddingTop: overviewInset,
+    // WebKit can keep the expanded toolbar's scroll adjustment after it closes.
+    overflowAnchor: 'none',
   },
 ]);
 export const ViewColumns = style([

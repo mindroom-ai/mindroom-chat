@@ -572,8 +572,6 @@ test.describe.serial('Space Threads overview', () => {
         const list = main.locator('[data-space-threads-list]:visible');
         const bar = main.locator('[data-room-thread-overview]:visible');
         const search = bar.locator('[data-search-input]');
-        const padding = () =>
-          list.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingTop));
         const ready = async () => {
           await expect(list.locator('[data-thread-root-id]').first()).toBeVisible();
           await expect(list).not.toHaveAttribute('data-cards-pending');
@@ -594,24 +592,25 @@ test.describe.serial('Space Threads overview', () => {
         expect(cardId).toBeTruthy();
         const card = list.locator(`[data-thread-root-id=${JSON.stringify(cardId)}]`);
         const cardY = async () => (await card.boundingBox())!.y;
-        const before = await cardY();
-        const collapsedPadding = await padding();
+        const originalY = await cardY();
         const checkSearch = async () => {
+          const before = await cardY();
+          const collapsedHeight = (await bar.boundingBox())!.height;
           await bar.locator('[data-search-toggle]').tap();
           await expect(search).toBeFocused();
           await expect(search).toHaveValue('');
-          await expect.poll(padding).toBeGreaterThan(collapsedPadding);
-          const openY = await cardY();
+          const growth = (await bar.boundingBox())!.height - collapsedHeight;
+          expect(growth).toBeGreaterThan(0);
+          await expect
+            .poll(cardY, { message: 'opening search moves the card by the toolbar growth' })
+            .toBeCloseTo(before + growth, 0);
           await search.press('Escape');
           await expect(search).toHaveCount(0);
-          await expect.poll(padding).toBe(collapsedPadding);
-          expect(
-            await cardY(),
-            'closing search returns the card to its original place'
-          ).toBeCloseTo(before, 0);
-          return openY;
+          await expect
+            .poll(cardY, { message: 'closing search returns the card to its original place' })
+            .toBeCloseTo(before, 0);
         };
-        const freshY = await checkSearch();
+        await checkSearch();
 
         await page.locator('#phone-nav-menu-button').tap();
         await spaceLinks(page).overview.tap();
@@ -619,13 +618,8 @@ test.describe.serial('Space Threads overview', () => {
         await page.goBack();
         await expect(page).toHaveURL(/\/threads\/?$/);
         await ready();
-        await expect.poll(cardY).toBeCloseTo(before, 0);
-        // Native anchoring can hold the card on screen as the bar grows. Back should behave
-        // like the fresh list in this browser, without a second correction for the toolbar.
-        expect(await checkSearch(), 'opening search behaves the same after Back').toBeCloseTo(
-          freshY,
-          0
-        );
+        await expect.poll(cardY).toBeCloseTo(originalY, 0);
+        await checkSearch();
       } finally {
         await context.close();
         await webkit?.close();
