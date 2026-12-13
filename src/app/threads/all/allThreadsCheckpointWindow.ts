@@ -41,7 +41,11 @@ import {
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import { persistThreadListRoot } from '../overview/threadRootPersistence';
-import type { AllThreadsLocalEvents, createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
+import {
+  previewPointers,
+  type AllThreadsLocalEvents,
+  type createAllThreadsRoomSnapshot,
+} from './allThreadsRoomSnapshot';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 
 export const checkpointLocation = ({
@@ -224,19 +228,6 @@ export const readCheckpointWindow = async (
   return restored;
 };
 
-const previewPointers = (fact: AllThreadsFact) =>
-  [
-    ['root', fact.id, fact.rootEdit],
-    ['reply', fact.replyId, fact.replyEdit],
-    [
-      'title',
-      fact.titleId,
-      fact.titleEditId && fact.titleTs !== undefined
-        ? { eventId: fact.titleEditId, ts: fact.titleTs }
-        : undefined,
-    ],
-  ] as const;
-
 export const storeWindow = (
   visit: CheckpointWindow,
   events: Map<string, AllThreadsLocalEvents>,
@@ -249,22 +240,7 @@ export const storeWindow = (
     if (!id) return;
     const held = visit.rooms.get(id.roomId);
     if (!held || (pending && (held !== pending.get(key) || !visible?.has(key)))) return;
-    const row = held.read().get(id.threadRootId);
-    if (!row) return;
-    const next = { ...row.local };
-    let added = false;
-    for (const [field, pointer] of previewPointers(row.fact)) {
-      const event = local[field];
-      if (!event || event.getId() !== pointer || !supersedesLiveEvent(event, next[field])) continue;
-      next[field] = event;
-      added = true;
-    }
-    const waiting = local.waiting?.filter((event) => {
-      const id = event.getId()!;
-      return row.fact.waitingIds?.includes(id) && !next.waiting?.some((old) => old.getId() === id);
-    });
-    if (waiting?.length) next.waiting = [...(next.waiting ?? []), ...waiting];
-    if ((added || waiting?.length) && held.setLocal(id.threadRootId, next)) changed = true;
+    if (held.hydrate(id.threadRootId, local)) changed = true;
   });
   return changed;
 };
@@ -285,9 +261,10 @@ export const clearSearchWindow = (
     const held = visit.rooms.get(id);
     if (searchRooms?.has(id) || !held?.room.hasEncryptionStateEvent()) return;
     held.read().forEach((row, root) => {
-      if (!row.local || visible.has(getCrossRoomThreadIndexKey(id, root))) return;
-      row.local = row.local.waiting?.length ? { waiting: row.local.waiting } : undefined;
-      changed = true;
+      if (row.local && !visible.has(getCrossRoomThreadIndexKey(id, root))) {
+        held.releaseLocal(root, 'search');
+        changed = true;
+      }
     });
   });
   return changed;
@@ -313,8 +290,7 @@ export const reportCheckpointViewport = async (
     if (visible.has(keyOf(anchor))) continue;
     const held = visit.rooms.get(anchor.roomId);
     if (held?.room.hasEncryptionStateEvent() && visit.searchRooms?.has(anchor.roomId)) continue;
-    const row = held?.read().get(anchor.rootId);
-    if (row && !row.local?.waiting?.length) row.local = undefined;
+    held?.releaseLocal(anchor.rootId, 'viewport');
   }
   const readers = new Map<Room, (raw: IEvent) => MatrixEvent>();
   const requested = new Map<string, RoomSnapshot>();

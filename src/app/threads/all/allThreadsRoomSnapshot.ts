@@ -9,8 +9,15 @@ import {
 } from '../../event-store/cache/eventRepository';
 import {
   collectEmbeddedRelationEventIds,
+  compareReplacementRevision,
+  isKnownRedactedEventId,
+  supersedesLiveEvent,
   stripRedactedRelationsFromRawEvent,
 } from '../../matrix/eventRevision';
+import { directlyMentions } from '../../event-store/threads/threadInvolvement';
+import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isReadableEdit } from '../../matrix/room';
 
 export type AllThreadsLocalEvents = {
   root?: MatrixEvent;
@@ -19,11 +26,13 @@ export type AllThreadsLocalEvents = {
   waiting?: MatrixEvent[];
 };
 
-export type AllThreadsRow = {
+type SnapshotRow = {
   fact: AllThreadsFact;
   local?: AllThreadsLocalEvents;
   replies?: ThreadReplyObservation;
 };
+
+export type AllThreadsRow = Readonly<SnapshotRow>;
 
 export const scrubAllThreadsLocalEvents = (
   local: AllThreadsLocalEvents | undefined,
@@ -60,14 +69,28 @@ export const scrubAllThreadsLocalEvents = (
   return root || reply || title || waiting?.length ? { root, reply, title, waiting } : undefined;
 };
 
+export const previewPointers = (fact: AllThreadsFact) =>
+  [
+    ['root', fact.id, fact.rootEdit],
+    ['reply', fact.replyId, fact.replyEdit],
+    [
+      'title',
+      fact.titleId,
+      fact.titleEditId && fact.titleTs !== undefined
+        ? { eventId: fact.titleEditId, ts: fact.titleTs }
+        : undefined,
+    ],
+  ] as const;
+
 /** One lease for the retained facts and their detached events, including while the view is parked. */
 export const createAllThreadsRoomSnapshot = (
   room: Room,
   lease: ReturnType<typeof captureAllThreadsWriteLease>,
+  dirtyRooms: Set<string>,
   facts: readonly AllThreadsFact[] = []
 ) => {
   const { fence, sessionId, roomId } = lease;
-  const rows = new Map<string, AllThreadsRow>(facts.map((fact) => [fact.id, { fact }]));
+  const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
   let version = lease.version;
   let saved: string | undefined = JSON.stringify(facts);
   const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
@@ -90,17 +113,84 @@ export const createAllThreadsRoomSnapshot = (
     }
     return rows;
   };
+  // A confirmed plaintext revision belongs to the retained fact, even without a hydrated root.
+  const retainEdit = (row: SnapshotRow) => {
+    const { fact } = row;
+    const { senderId, presentation } = fact;
+    if (!presentation || !senderId || room.hasEncryptionStateEvent()) return;
+    const edit = getSyncedEdit(fact.id, room.client);
+    const eventId = edit?.getId();
+    if (!edit || !eventId || edit.getSender() !== senderId) return;
+    const rootEdit = { eventId, ts: edit.getTs() };
+    if (
+      edit.getRoomId() !== room.roomId ||
+      edit.isEncrypted() ||
+      !Number.isFinite(rootEdit.ts) ||
+      compareReplacementRevision(rootEdit, fact.rootEdit) <= 0 ||
+      isKnownRedactedEventId(room, eventId) ||
+      !isReadableEdit(edit)
+    )
+      return;
+    const root = getThreadMessagePreviewText(edit.getContent());
+    const involved = senderId === room.myUserId || directlyMentions(edit, room.myUserId);
+    row.fact = { ...fact, rootEdit, presentation: { ...presentation, root, involved } };
+    dirtyRooms.add(roomId);
+  };
+  const retainEdits = () => read().forEach(retainEdit);
+  retainEdits();
   return {
     room,
     current,
     pending: new Set<string>(),
-    read,
-    setLocal(id: string, local: AllThreadsLocalEvents) {
+    read: (): ReadonlyMap<string, AllThreadsRow> => read(),
+    retainEdits,
+    retainEdit(id: string) {
       const row = read().get(id);
-      const valid = scrubAllThreadsLocalEvents(local, removed);
-      if (!row || !valid) return false;
+      if (!row) return undefined;
+      const previous = row.fact;
+      retainEdit(row);
+      // A hydrated root can show the new edit even when the stored fact is pointer-only.
+      return row.local?.root || previous !== row.fact ? previous : undefined;
+    },
+    commit(id: string, next?: AllThreadsRow) {
+      if (!current()) return;
+      const previous = read().get(id);
+      if (previous === next) return;
+      if (next) rows.set(id, next);
+      else rows.delete(id);
+      if (previous?.fact !== next?.fact) dirtyRooms.add(roomId);
+    },
+    hydrate(id: string, local: AllThreadsLocalEvents) {
+      const row = read().get(id);
+      if (!row) return false;
+      const next = { ...row.local };
+      let added = false;
+      for (const [field, pointer] of previewPointers(row.fact)) {
+        const event = local[field];
+        if (!event || event.getId() !== pointer || !supersedesLiveEvent(event, next[field]))
+          continue;
+        next[field] = event;
+        added = true;
+      }
+      const waiting = local.waiting?.filter((event) => {
+        const id = event.getId()!;
+        return (
+          row.fact.waitingIds?.includes(id) && !next.waiting?.some((old) => old.getId() === id)
+        );
+      });
+      if (waiting?.length) next.waiting = [...(next.waiting ?? []), ...waiting];
+      if (!added && !waiting?.length) return false;
+      const valid = scrubAllThreadsLocalEvents(next, removed);
+      if (!valid) return false;
       row.local = valid;
       return true;
+    },
+    releaseLocal(id: string, source: 'search' | 'viewport') {
+      const row = read().get(id);
+      if (!row?.local) return;
+      const { waiting } = row.local;
+      if (source === 'viewport' && waiting?.length) return;
+      row.local = waiting?.length ? { waiting } : undefined;
     },
     save(canWrite: () => boolean) {
       if (!current() || !canWrite()) return;

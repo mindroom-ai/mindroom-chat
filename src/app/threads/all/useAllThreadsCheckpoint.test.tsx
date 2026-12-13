@@ -897,6 +897,95 @@ it('honors a complete listing that arrives before the cold catalogue', async () 
   }
 });
 
+it('matches the original live list on cold reopen, resync and a second restart', async () => {
+  const fillRoom = async ({ roomById }: ReturnType<typeof setup>) => {
+    const room = roomById.get(ORCHARD)!;
+    await room.addLiveEvents([root(), reply('$reply', 200, 'Water the lavender')], {
+      addToState: false,
+    });
+    return liveEntry(room);
+  };
+  const now = Date.now();
+  const observe = (
+    { roomById, mx }: ReturnType<typeof setup>,
+    entries: readonly CrossRoomThreadIndexEntry[]
+  ) => {
+    const list = (filter: Partial<ReturnType<typeof createDefaultThreadFilterState>>) =>
+      filterAndSortMultiRoomThreads({
+        entries,
+        roomsById: new Map([...roomById].map(([id, room]) => [id, { name: room.name, room }])),
+        allowedRoomIds: new Set(roomById.keys()),
+        filterState: { ...createDefaultThreadFilterState(), ...filter },
+        viewerUserId: ME,
+        hasMindroomAgents: true,
+        groupSections: true,
+        snoozeNow: now,
+        signalsOf: (entry) =>
+          getThreadSignalsReader(mx).read(roomById.get(entry.roomId)!, entry, ME, now),
+      });
+    const { scopedTotalCount, orderedKeys, entryByKey, sections } = list({});
+    return {
+      scopedTotalCount,
+      orderedKeys,
+      sections,
+      unread: list({ unread: 'include' }).orderedKeys,
+      forMe: list({ forMe: true }).orderedKeys,
+      matchingReply: list({ freeText: 'Water' }).orderedKeys,
+      cards: orderedKeys.map((key) => {
+        const {
+          isUnread,
+          threadRecord: { presentation, status },
+        } = entryByKey.get(key)!;
+        return [
+          isUnread,
+          status.replyCount,
+          presentation.rootPreviewText,
+          presentation.latestReplyPreviewText,
+        ];
+      }),
+    };
+  };
+  const warm = setup();
+  const bench = liveBench(warm.roomById.get(GARDEN)!);
+  const thread = await fillRoom(warm);
+  // Compute the oracle from SDK-backed rows before the checkpoint ever sees them.
+  const live = [bench, thread];
+  const expected = observe(warm, live);
+  expect(expected).toMatchObject({
+    scopedTotalCount: 2,
+    orderedKeys: [thread.key, bench.key],
+    unread: [thread.key],
+    forMe: [bench.key],
+    matchingReply: [thread.key],
+    sections: [{ id: 'needsYou' }, { id: 'quiet' }],
+    cards: [
+      [true, 1, 'Plant the lavender', 'Water the lavender'],
+      [false, 0, 'Orchard bench', undefined],
+    ],
+  });
+  const view = render(warm.page(false, live));
+  await waitFor(() => expect(warm.entries()).toHaveLength(2));
+  expect(observe(warm, warm.entries())).toEqual(expected);
+  view.unmount();
+  expect(await savedIds(ORCHARD)).toEqual(['$root']);
+  expect(await savedIds(GARDEN)).toEqual(['$bench']);
+
+  const cold = setup();
+  const reopened = render(cold.page(false));
+  await waitFor(() => expect(cold.entries()).toHaveLength(2));
+  expect(observe(cold, cold.entries())).toEqual(expected);
+  const synced = await fillRoom(cold);
+  reopened.rerender(cold.page(false, [synced]));
+  expect(observe(cold, cold.entries())).toEqual(expected);
+  reopened.rerender(cold.page(false, [synced, liveBench(cold.roomById.get(GARDEN)!)]));
+  expect(observe(cold, cold.entries())).toEqual(expected);
+  reopened.unmount();
+  const restarted = setup();
+  render(restarted.page(false));
+  await waitFor(() => expect(restarted.entries()).toHaveLength(2));
+  expect(observe(restarted, restarted.entries())).toEqual(expected);
+});
+
 it('keeps all 5001 live cards but saves the latest visible oldest card and position', async () => {
   const warm = setup();
   const first = liveBench(warm.roomById.get(ORCHARD)!);
@@ -941,11 +1030,16 @@ it.each([false, true])(
         replyId: '$reply',
       },
     ]);
-    const { mx, roomById, page } = setup();
+    await save(GARDEN, 'Garden gate');
+    const { mx, roomById, page, entry } = setup();
+    const capture = vi.spyOn(checkpointModel, 'createCheckpointRoomReader');
     const stop = keepUnthreadedReceiptEvents(mx);
     try {
       const view = render(page(false));
-      expect((await screen.findByText('Orchard bench')).dataset.unread).toBe('true');
+      await screen.findByText('Orchard bench,Garden gate');
+      expect(entry(ORCHARD)?.isUnread).toBe(true);
+      const garden = entry(GARDEN);
+      capture.mockClear();
       if (parked) view.rerender(page(true));
       const receipt = new MatrixEvent({
         type: 'm.receipt',
@@ -955,7 +1049,12 @@ it.each([false, true])(
         mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!);
       });
       if (parked) view.rerender(page(false));
-      expect(screen.getByText('Orchard bench').dataset.unread).toBe('false');
+      expect(entry(ORCHARD)?.isUnread).toBe(false);
+      // A parked view also refreshes its whole catalogue on reveal.
+      if (!parked) {
+        expect(capture.mock.calls.map(([room]) => room.roomId)).toEqual([ORCHARD]);
+        expect(entry(GARDEN)).toBe(garden);
+      }
     } finally {
       stop();
     }

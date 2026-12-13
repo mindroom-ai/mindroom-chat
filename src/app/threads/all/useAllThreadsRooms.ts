@@ -96,7 +96,11 @@ export const useAllThreadsRooms = (
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
   const global = !indexOnly && scope.kind === 'all';
-  const [readVersion, refreshCheckpoint] = useReducer((n: number) => n + 1, 0);
+  const [roomReads, refreshCheckpoint] = useReducer(
+    (versions: ReadonlyMap<string, number>, id: string) =>
+      new Map(versions).set(id, (versions.get(id) ?? 0) + 1),
+    new Map<string, number>()
+  );
   const roomsById = useMemo(() => {
     void [catalogVersion, trustVersion];
     return buildRoomCatalog({
@@ -251,7 +255,7 @@ export const useAllThreadsRooms = (
       const id = room.roomId;
       if (!latest.current.roomById.has(id)) return;
       const threads = receiptThreadIds(event, myUserId);
-      if (global && threads?.length !== 0) refreshCheckpoint();
+      if (global && threads?.length !== 0) refreshCheckpoint(id);
       if (!passive && !threads) dirtyRoom(id);
     };
     const onRedaction = (event: MatrixEvent, room: Room) =>
@@ -272,7 +276,7 @@ export const useAllThreadsRooms = (
       const id = state?.roomId ?? event.getRoomId?.();
       if (!id || !latest.current.visibleIdSet.has(id)) return;
       const type = event.getType();
-      if (global && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint();
+      if (global && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint(id);
       if (passive) return;
       if (type === (StateEvent.RoomCanonicalAlias as string) && event.getStateKey() === '') {
         catalogDirty = true;
@@ -384,7 +388,7 @@ export const useAllThreadsRooms = (
     parents,
     hasMindroomAgents,
     metaVersion,
-    checkpointVersion: metaVersion + trustVersion + readVersion,
+    checkpointVersion: { metadata: metaVersion + trustVersion, roomReads },
     standalone,
   };
 };

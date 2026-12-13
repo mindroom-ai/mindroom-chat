@@ -26,15 +26,11 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import type { SyncEngine } from '../../event-store/engine/types';
-import { directlyMentions } from '../../event-store/threads/threadInvolvement';
-import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
-import { getSyncedEdit, onSyncedEdit } from '../../matrix/client/syncedEdits';
-import { isReadableEdit } from '../../matrix/room';
+import { onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -71,7 +67,11 @@ type Projection = {
   summary?: IThreadBundledRelationship;
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
 };
-type RoomProjections = { membersLoaded: boolean; rows: WeakMap<AllThreadsFact, Projection> };
+type RoomProjections = {
+  membersLoaded: boolean;
+  readVersion?: number;
+  rows: WeakMap<AllThreadsFact, Projection>;
+};
 
 const createCheckpointVisit = (engine: SyncEngine | undefined) => ({
   engine,
@@ -95,7 +95,7 @@ export function useAllThreadsCheckpoint({
   global,
   scrollMemory,
   scopeKey,
-  roomsVersion,
+  roomsVersion: { metadata, roomReads },
   pinnedByRoom,
   memberVersion = 0,
   searchRoomIds,
@@ -107,7 +107,7 @@ export function useAllThreadsCheckpoint({
   global: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
-  roomsVersion: number;
+  roomsVersion: { metadata: number; roomReads: ReadonlyMap<string, number> };
   pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
   memberVersion?: number;
   searchRoomIds?: ReadonlySet<string>;
@@ -147,33 +147,6 @@ export function useAllThreadsCheckpoint({
   const invalidation = useSyncExternalStore(
     subscribe,
     () => sessionId && getAllThreadsRevision(sessionId)
-  );
-
-  // A confirmed plaintext revision belongs to the retained fact, even without a hydrated root.
-  const retainEdit = useCallback(
-    (room: Room, row: { fact: AllThreadsFact }) => {
-      const { fact } = row;
-      const { senderId, presentation } = fact;
-      if (!presentation || !senderId || room.hasEncryptionStateEvent()) return;
-      const edit = getSyncedEdit(fact.id, mx);
-      const eventId = edit?.getId();
-      if (!edit || !eventId || edit.getSender() !== senderId) return;
-      const rootEdit = { eventId, ts: edit.getTs() };
-      if (
-        edit.getRoomId() !== room.roomId ||
-        edit.isEncrypted() ||
-        !Number.isFinite(rootEdit.ts) ||
-        compareReplacementRevision(rootEdit, fact.rootEdit) <= 0 ||
-        isKnownRedactedEventId(room, eventId) ||
-        !isReadableEdit(edit)
-      )
-        return;
-      const root = getThreadMessagePreviewText(edit.getContent());
-      const involved = senderId === room.myUserId || directlyMentions(edit, room.myUserId);
-      row.fact = { ...fact, rootEdit, presentation: { ...presentation, root, involved } };
-      visit.dirty.add(room.roomId);
-    },
-    [mx, visit]
   );
 
   // Cold placement and warm filter changes share one cancellable cache read.
@@ -226,9 +199,10 @@ export function useAllThreadsCheckpoint({
       for (const lease of leases) {
         const { roomId } = lease;
         const room = reading.get(roomId)!;
-        const snapshot = createAllThreadsRoomSnapshot(room, lease, facts?.get(roomId));
-        visit.rooms.set(roomId, snapshot);
-        snapshot.read().forEach((row) => retainEdit(room, row));
+        visit.rooms.set(
+          roomId,
+          createAllThreadsRoomSnapshot(room, lease, visit.dirty, facts?.get(roomId))
+        );
       }
       if (events) storeWindow(visit, events);
       if (!visit.placement && reading.size) {
@@ -254,26 +228,15 @@ export function useAllThreadsCheckpoint({
       if (!signal.aborted && engine.isStarted()) fallBack(visit);
     });
     return () => restoreWork.abort();
-  }, [
-    mx,
-    paused,
-    retainEdit,
-    roomById,
-    scopeKey,
-    scrollMemory,
-    searchRoomIds,
-    sessionId,
-    unavailable,
-    visit,
-  ]);
+  }, [mx, paused, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, unavailable, visit]);
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
   const projections = useMemo(() => {
-    void [invalidation, revision, roomById, roomsVersion, pinnedByRoom];
+    void [invalidation, revision, roomById, metadata, pinnedByRoom];
     return new WeakMap<Room, RoomProjections>();
-  }, [invalidation, revision, roomById, roomsVersion, pinnedByRoom]);
+  }, [invalidation, revision, roomById, metadata, pinnedByRoom]);
   const currentProjections = useLatestRef(projections);
-  const onListed = useCallback(
+  const invalidateRoom = useCallback(
     (room: Room) => {
       currentProjections.current.delete(room);
       refreshWindow();
@@ -281,7 +244,7 @@ export function useAllThreadsCheckpoint({
     [currentProjections]
   );
   const merged = useMemo(() => {
-    // The aggregate member notification wakes the merge; only that room's SDK state expires rows.
+    // Receipts can change read boundaries for an entire room, never a different one.
     void [memberVersion, windowVersion];
     if (!ready) return { entries: [] };
     if (!sessionId) return { entries: live };
@@ -312,9 +275,10 @@ export function useAllThreadsCheckpoint({
         roomActiveRuns(room).nextExpiryTs ?? Infinity
       );
       const membersLoaded = room.membersLoaded();
+      const readVersion = roomReads.get(roomId);
       let bucket = projections.get(room);
-      if (!bucket || bucket.membersLoaded !== membersLoaded) {
-        bucket = { membersLoaded, rows: new WeakMap() };
+      if (!bucket || bucket.membersLoaded !== membersLoaded || bucket.readVersion !== readVersion) {
+        bucket = { membersLoaded, readVersion, rows: new WeakMap() };
         projections.set(room, bucket);
       }
       const cachedRows = bucket.rows;
@@ -343,35 +307,46 @@ export function useAllThreadsCheckpoint({
       });
     });
     return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
-  }, [live, memberVersion, ready, projections, roomById, sessionId, userId, visit, windowVersion]);
+  }, [
+    live,
+    memberVersion,
+    ready,
+    projections,
+    roomById,
+    roomReads,
+    sessionId,
+    userId,
+    visit,
+    windowVersion,
+  ]);
 
   useWorkflowDeadline(refresh, paused ? undefined : merged.workflowDeadline);
 
   useEffect(() => {
     if (!sessionId) return undefined;
     const stopSeen = onSeenThreadRootsChange((id) => {
-      if (visit.rooms.get(id)?.read().size) refresh();
+      const held = visit.rooms.get(id);
+      if (held?.read().size) invalidateRoom(held.room);
     });
     const stopEdits = onSyncedEdit((client, edit, targetId) => {
       const roomId = edit.getRoomId();
       if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
       const held = visit.rooms.get(roomId);
-      const row = held?.read().get(targetId);
-      if (!held || !row) return;
-      const { fact } = row;
-      retainEdit(held.room, row);
-      if (row.local?.root) currentProjections.current.get(held.room)?.rows.delete(fact);
-      if (fact !== row.fact || row.local?.root) refreshWindow();
+      if (!held) return;
+      const stale = held.retainEdit(targetId);
+      if (!stale) return;
+      currentProjections.current.get(held.room)?.rows.delete(stale);
+      refreshWindow();
     });
     if (visit.engine?.isStarted()) {
-      visit.rooms.forEach(({ room, read }) => read().forEach((row) => retainEdit(room, row)));
+      visit.rooms.forEach((held) => held.retainEdits());
       if (visit.dirty.size) refreshWindow();
     }
     return () => {
       stopSeen();
       stopEdits();
     };
-  }, [currentProjections, mx, retainEdit, sessionId, visit]);
+  }, [currentProjections, invalidateRoom, mx, sessionId, visit]);
 
   const flush = useCallback(() => {
     clearTimeout(visit.timer);
@@ -409,14 +384,8 @@ export function useAllThreadsCheckpoint({
       for (const candidate of catalogue) {
         const { snapshot, id } = candidate;
         const { roomId } = snapshot.room;
-        if (!snapshot.current() || visit.rooms.get(roomId) !== snapshot) continue;
-        const rows = snapshot.read();
-        const previous = rows.get(id);
-        const next = excess?.has(candidate) ? undefined : candidate.row;
-        if (previous === next) continue;
-        if (next) rows.set(id, next);
-        else rows.delete(id);
-        if (previous?.fact !== next?.fact) visit.dirty.add(roomId);
+        if (visit.rooms.get(roomId) !== snapshot) continue;
+        snapshot.commit(id, excess?.has(candidate) ? undefined : candidate.row);
       }
       if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
     },
@@ -440,7 +409,11 @@ export function useAllThreadsCheckpoint({
       if (!held.current())
         visit.rooms.set(
           id,
-          createAllThreadsRoomSnapshot(held.room, captureAllThreadsWriteLease(sessionId, id))
+          createAllThreadsRoomSnapshot(
+            held.room,
+            captureAllThreadsWriteLease(sessionId, id),
+            visit.dirty
+          )
         );
     });
   }, [commit, merged, paused, ready, roomById, sessionId, visit]);
@@ -477,7 +450,7 @@ export function useAllThreadsCheckpoint({
     coldPosition: visit.placement?.coldPosition ?? false,
     restored: !!visit.placement,
     roots: merged.roots,
-    onListed: sessionId ? onListed : undefined,
+    onListed: sessionId ? invalidateRoom : undefined,
     refresh: sessionId ? refresh : undefined,
     onViewport: sessionId && visit.placement ? onViewport : undefined,
   };
