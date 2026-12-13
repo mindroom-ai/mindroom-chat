@@ -38,12 +38,14 @@ function MermaidDiagramViewer({
   textColor?: string;
   label: string;
 }) {
-  const [viewerOpen, setViewerOpen] = useState(false);
+  const { t } = useTranslation();
+  const [viewerRequest, setViewerRequest] = useState<{ viewport?: DOMRectReadOnly }>();
   const viewerSrc = useMemo(
-    () => (viewerOpen ? buildMermaidViewerSrc(svg, textColor) : undefined),
-    [viewerOpen, svg, textColor]
+    () =>
+      viewerRequest ? buildMermaidViewerSrc(svg, textColor, viewerRequest.viewport) : undefined,
+    [viewerRequest, svg, textColor]
   );
-  const closeViewer = () => setViewerOpen(false);
+  const closeViewer = () => setViewerRequest(undefined);
 
   return (
     <>
@@ -61,7 +63,8 @@ function MermaidDiagramViewer({
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            setViewerOpen(true);
+            const viewport = e.currentTarget.querySelector('svg')?.getBoundingClientRect();
+            setViewerRequest({ viewport });
           }}
         >
           <span
@@ -71,7 +74,12 @@ function MermaidDiagramViewer({
           />
         </button>
       </div>
-      {viewerOpen && viewerSrc && (
+      {viewerRequest && !viewerSrc && (
+        <span className={mermaidCss.MermaidStatus} role="alert">
+          {t('sharedUi.imageContent.failedToLoadImage')}
+        </span>
+      )}
+      {viewerSrc && (
         <ImageOverlay
           src={viewerSrc}
           alt={label}

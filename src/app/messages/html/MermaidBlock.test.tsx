@@ -87,6 +87,10 @@ type RenderHandler = (source: string, theme: MermaidThemeConfig) => Promise<stri
 
 const sampleSvg = (label: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><g><text>${label}</text></g></svg>`;
+// Mermaid 12.4.1's `info` diagram emits no height or viewBox.
+const infoSvg =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100%" style="max-width: 400px;">' +
+  '<g><text x="100" y="100">v12.4.1</text></g></svg>';
 const diagramTrigger = () => screen.findByRole('button', { name: 'Mermaid diagram' });
 const viewerImage = () => screen.queryByRole('img', { name: 'Mermaid diagram' });
 
@@ -258,6 +262,49 @@ describe('MermaidBlock', () => {
       expect(viewerImage()).toBeNull();
     }
   );
+
+  it('uses the rendered SVG viewport to open the info diagram without intrinsic size', async () => {
+    sandboxRenderMock.mockResolvedValue(infoSvg);
+    renderMessageHtml('<pre><code class="language-mermaid">info</code></pre>');
+
+    const trigger = await diagramTrigger();
+    const svg = trigger.querySelector('svg')!;
+    const measure = vi
+      .spyOn(svg, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 237.5, 150));
+    expect(measure).not.toHaveBeenCalled();
+    expect(viewerImage()).toBeNull();
+
+    fireEvent.click(trigger);
+
+    const src = viewerImage()?.getAttribute('src');
+    expect(src).toMatch(/^data:image\/svg\+xml;base64,/);
+    const root = new DOMParser().parseFromString(
+      atob(src!.split(',')[1]!),
+      'image/svg+xml'
+    ).documentElement;
+    expect(root.getAttribute('viewBox')).toBe('0 0 237.5 150');
+    expect(root.getAttribute('width')).toBe('237.5');
+    expect(root.getAttribute('height')).toBe('150');
+    expect(svg.getAttribute('width')).toBe('100%');
+    expect(svg.hasAttribute('viewBox')).toBe(false);
+    expect(sandboxRenderMock).toHaveBeenCalledOnce();
+  });
+
+  it('reports an unavailable zoom when the info diagram has no measurable viewport', async () => {
+    sandboxRenderMock.mockResolvedValue(infoSvg);
+    renderMessageHtml('<pre><code class="language-mermaid">info</code></pre>');
+
+    const trigger = await diagramTrigger();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // jsdom returns zero dimensions without a layout engine.
+    fireEvent.click(trigger);
+
+    expect(viewerImage()).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('Failed to load image!');
+    expect(trigger.isConnected).toBe(true);
+  });
 
   it('lazily creates one hidden sandboxed iframe and ignores non-mermaid blocks', async () => {
     sandboxRenderMock.mockResolvedValue(sampleSvg('Flow A to B'));

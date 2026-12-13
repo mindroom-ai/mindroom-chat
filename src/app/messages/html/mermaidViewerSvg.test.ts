@@ -16,7 +16,7 @@ describe('buildMermaidViewerSrc', () => {
     inline.innerHTML = `<svg width="100%" viewBox="-5.25 -10 2400.5 119.75"
       style="max-width: 2400px; height: 100%; max-height: 20px; width: 100%" />`;
     const original = inline.innerHTML;
-    const root = decodeSvg(buildMermaidViewerSrc(original));
+    const root = decodeSvg(buildMermaidViewerSrc(original, undefined, { width: 300, height: 15 }));
     expect(root.namespaceURI).toBe('http://www.w3.org/2000/svg');
     expect(root.getAttribute('viewBox')).toBe('-5.25 -10 2400.5 119.75');
     expect(root.getAttribute('width')).toBe('2400.5');
@@ -28,9 +28,8 @@ describe('buildMermaidViewerSrc', () => {
   it.each(['width="240.5px"', 'width="100%" style="max-width: 240.5px;"'])(
     'synthesizes a viewBox from %s and numeric height, keeping Unicode and color',
     (width) => {
-      const root = decodeSvg(
-        buildMermaidViewerSrc(`<svg ${width} height="50"><text>開始 → 終了 🚀</text></svg>`, '#eee')
-      );
+      const svg = `<svg ${width} height="50"><text>開始 → 終了 🚀</text></svg>`;
+      const root = decodeSvg(buildMermaidViewerSrc(svg, '#eee', { width: 120, height: 25 }));
       expect(root.getAttribute('viewBox')).toBe('0 0 240.5 50');
       expect(root.querySelector('text')?.namespaceURI).toBe('http://www.w3.org/2000/svg');
       expect(root.textContent).toBe('開始 → 終了 🚀');

@@ -27,7 +27,8 @@ const viewBoxSize = (value: string | null) => {
 /** Builds a standalone image from the already-sanitized SVG, without changing the inline diagram. */
 export function buildMermaidViewerSrc(
   sanitizedSvg: string,
-  textColor?: string
+  textColor?: string,
+  viewport?: { width: number; height: number }
 ): string | undefined {
   const parsed = new DOMParser().parseFromString(sanitizedSvg, 'image/svg+xml');
   const root: Element = parsed.documentElement;
@@ -46,10 +47,13 @@ export function buildMermaidViewerSrc(
   svg.setAttributeNS(XMLNS_NS, 'xmlns', SVG_NS);
 
   const size = viewBoxSize(svg.getAttribute('viewBox'));
-  const width =
-    size?.width ?? pixelSize(svg.getAttribute('width')) ?? pixelSize(svg.style.maxWidth);
-  const height = size?.height ?? pixelSize(svg.getAttribute('height'));
-  if (width === undefined || height === undefined) return undefined;
+  let width = size?.width ?? pixelSize(svg.getAttribute('width')) ?? pixelSize(svg.style.maxWidth);
+  let height = size?.height ?? pixelSize(svg.getAttribute('height'));
+  if ((width === undefined || height === undefined) && viewport) {
+    // Use both viewport dimensions to preserve inline coordinates (e.g. Mermaid `info`).
+    ({ width, height } = viewport);
+  }
+  if (!positive(width) || !positive(height)) return undefined;
   if (!size) svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.setAttribute('width', String(width));
   svg.setAttribute('height', String(height));
