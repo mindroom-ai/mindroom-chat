@@ -20,6 +20,14 @@ export const AnswerRow = style({
   alignItems: 'center',
   gap: config.space.S100,
 });
+// Blank answers rely on the inset edge to identify the field.
+export const AnswerInput = style({
+  selectors: {
+    '&:not(:focus-within):has(> input:enabled)': {
+      boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Surface.OnContainer} 85%, ${color.Surface.Container})`,
+    },
+  },
+});
 export const Segment = style([
   SegmentControl,
   {
