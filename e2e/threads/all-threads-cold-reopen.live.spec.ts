@@ -1,9 +1,13 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import type { CachedMetaRecord } from '../../src/app/event-store/cache/db/cacheStoreSchema';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPOSER_NAME } from '../helpers/composerName';
+import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
+  type DisposableUser,
 } from '../helpers/disposableAccounts';
 import {
   createPrivateRoom,
@@ -13,8 +17,11 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
+import { roomViewSwitch, setRoomCompact } from '../helpers/roomViewSwitch';
+import { readJoinedRoomFromSavedSync } from '../helpers/storage';
 
 const LIST = '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-space-threads-list]';
+const LOCATION = '__allThreadsLocation|__allThreads';
 const SHOTS = process.env.ALL_THREADS_REOPEN_SHOTS;
 const PASSWORD = 'synthetic-thread-reopen';
 const REPLIES = [37, 34];
@@ -22,8 +29,10 @@ const TOTAL = REPLIES.reduce((sum, size) => sum + size + 1, 0);
 
 type Frame = {
   count: string | null;
+  toolbar: string | undefined;
   keys: string[];
   cards: string[];
+  previews: (string | undefined)[];
   badges: string[];
   sections: string[];
   offset: number;
@@ -44,9 +53,11 @@ function recordFrames(selector: string) {
     const count = document.querySelector<HTMLElement>(
       '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-thread-count]'
     );
-    if (count && !frames.length && count.getBoundingClientRect().width > 0) {
+    const toolbar =
+      count && count.getBoundingClientRect().width > 0 ? count.innerText.trim() : undefined;
+    if (count && !frames.length && toolbar !== undefined) {
       counts.push({
-        text: count.innerText.trim(),
+        text: toolbar,
         label: count.getAttribute('aria-label') ?? '',
         width: count.getBoundingClientRect().width,
       });
@@ -67,8 +78,12 @@ function recordFrames(selector: string) {
       if (cards.length) {
         const frame = {
           count: list.getAttribute('data-compact-card-count'),
+          toolbar,
           keys: cards.map((card) => card.dataset.threadRootId!),
           cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
+          previews: cards.map((card) =>
+            card.querySelector<HTMLElement>('[data-compact-card-preview]')?.innerText
+          ),
           badges: cards.map((card) =>
             [
               card.dataset.threadUnread,
@@ -99,26 +114,78 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
-const readCheckpointRow = (page: Page, key: string) =>
+const readCache = (page: Page, key?: string) =>
   page.evaluate(async (metaKey) => {
     const { name } =
       (await indexedDB.databases()).find(({ name }) => name?.includes('mindroom-cache')) ?? {};
     if (!name) return undefined;
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open(name);
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
-    try {
-      return await new Promise<unknown>((resolve, reject) => {
-        const read = db.transaction('meta').objectStore('meta').get(metaKey);
-        read.onsuccess = () => resolve(read.result as unknown);
-        read.onerror = () => reject(read.error);
+    const result = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
       });
+    const db = await result(indexedDB.open(name));
+    try {
+      if (metaKey) {
+        const row = await result(db.transaction('meta').objectStore('meta').get(metaKey));
+        return { row: row as CachedMetaRecord | undefined };
+      }
+      const stores = Array.from(db.objectStoreNames);
+      const tx = db.transaction(stores);
+      const rows = await Promise.all(stores.map((store) => result(tx.objectStore(store).getAll())));
+      return { text: JSON.stringify(rows) };
     } finally {
       db.close();
     }
   }, key);
+
+const readCheckpointRow = async (page: Page, key: string) => (await readCache(page, key))?.row;
+
+const holdMatrix = async (context: BrowserContext) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const gate = { release, requests: 0, responses: 0 };
+  context.on('response', (response) => {
+    if (new URL(response.url()).origin === HOMESERVER) gate.responses += 1;
+  });
+  await context.route(
+    (url) => url.origin === HOMESERVER,
+    async (route) => {
+      gate.requests += 1;
+      await held;
+      await route.continue().catch(() => undefined);
+    }
+  );
+  return gate;
+};
+
+const openCold = async (context: BrowserContext) => {
+  const cold = await context.newPage();
+  await cold.addInitScript(recordFrames, LIST);
+  await cold.goto('/threads/');
+  await expect
+    .poll(async () => (await readFrames(cold)).length, { timeout: 15_000 })
+    .toBeGreaterThan(0);
+  return cold;
+};
+
+const tagThread = (reader: DisposableUser, roomId: string, rootId: string, name: string) =>
+  sendStateEvent(
+    HOMESERVER,
+    reader.accessToken,
+    roomId,
+    'com.mindroom.thread.tags',
+    JSON.stringify([rootId, name]),
+    { set_by: reader.userId, set_at: new Date().toISOString() }
+  );
+
+const afterPaint = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  );
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -144,15 +211,6 @@ test(
       accessToken: agent.accessToken,
       body: JSON.stringify({ displayname: 'Orchard Helper' }),
     });
-    const tag = (roomId: string, rootId: string, name: string) =>
-      sendStateEvent(
-        HOMESERVER,
-        reader.accessToken,
-        roomId,
-        'com.mindroom.thread.tags',
-        JSON.stringify([rootId, name]),
-        { set_by: reader.userId, set_at: new Date().toISOString() }
-      );
     const fixtures = new Map<string, { roomId: string; title: string }>();
     const send = (roomId: string, body: string, rootId?: string) =>
       sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
@@ -181,8 +239,8 @@ test(
             const rootId = await send(roomId, title);
             fixtures.set(rootId, { roomId, title });
             await send(roomId, `Label the garden stakes for row ${index + 1}.`, rootId);
-            await tag(roomId, rootId, 'planting');
-            if (index < 2) await tag(roomId, rootId, 'resolved');
+            await tagThread(reader, roomId, rootId, 'planting');
+            if (index < 2) await tagThread(reader, roomId, rootId, 'resolved');
           })
         );
         const title = `${roomName}: check the potting bench`;
@@ -216,31 +274,16 @@ test(
     expect(warm.keys.length).toBeGreaterThan(1);
     expect(warm.scrollTop).toBeGreaterThan(2000);
     await shot(page, 'warm');
-    const savedPosition = await readCheckpointRow(page, '__allThreadsLocation|__allThreads');
+    const savedPosition = await readCheckpointRow(page, LOCATION);
     await test.info().attach('saved-position', {
       body: JSON.stringify(savedPosition ?? null),
       contentType: 'application/json',
     });
     await page.close();
 
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await context.route(
-      (url) => url.origin === HOMESERVER && url.pathname.startsWith('/_matrix/'),
-      async (route) => {
-        await held;
-        await route.continue().catch(() => undefined);
-      }
-    );
+    const { release } = await holdMatrix(context);
     try {
-      const cold = await context.newPage();
-      await cold.addInitScript(recordFrames, LIST);
-      await cold.goto('/threads/');
-      await expect
-        .poll(async () => (await readFrames(cold)).length, { timeout: 15_000 })
-        .toBeGreaterThan(0);
+      const cold = await openCold(context);
       const first = (await readFrames(cold))[0]!;
       const counts = await cold.evaluate(
         () => (window as unknown as { reopenCounts: CountSample[] }).reopenCounts
@@ -277,12 +320,7 @@ test(
         .tap();
       await expect(cold).toHaveURL(/\/threads\//);
       await expect(cold.locator(LIST)).toBeVisible();
-      await cold.evaluate(
-        () =>
-          new Promise<void>((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done()))
-          )
-      );
+      await afterPaint(cold);
       const beforeRefresh = await readFrames(cold);
       const returned = beforeRefresh.at(-1)!;
       await test.info().attach('offline-return', {
@@ -310,7 +348,7 @@ test(
       expect(frames.at(-1)?.sections).toEqual(returned.sections);
       expect(Math.abs(frames.at(-1)!.offset - returned.offset)).toBeLessThanOrEqual(2);
       await shot(cold, 'unchanged-refresh');
-      await tag(fixtures.get(target)!.roomId, target, 'resolved');
+      await tagThread(reader, fixtures.get(target)!.roomId, target, 'resolved');
       await expect(cold.locator(`${LIST} [data-compact-section="done"]`)).toHaveText(/Done · 5/);
       const standalone = await send(rooms[0]!, 'New orchard notebook for tomorrow');
       await expect(cold.locator(LIST)).toHaveAttribute(
@@ -334,3 +372,183 @@ test(
     }
   }
 );
+
+const QUERY = 'tealorchid';
+const replyRow = (page: Page, id: string) =>
+  page.locator(`[data-message-item][data-message-id="${id}"]`);
+
+const openSearch = async (page: Page) => {
+  const toolbar = page.getByRole('toolbar', { name: 'Thread filters' });
+  await toolbar.getByRole('button', { name: 'Search threads', exact: true }).click();
+  return toolbar.locator('[data-search-input]');
+};
+
+// Compact sends a root and opens its thread. Use only server-confirmed IDs and the app's keys.
+const seedEncryptedThreads = async (page: Page, roomId: string) => {
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await setRoomCompact(page, true);
+  const banner = page.locator('[data-thread-context-banner]');
+  const send = async (body: string, rootId?: string) => {
+    await page.getByRole('textbox', { name: COMPOSER_NAME }).click();
+    await page.keyboard.insertText(body);
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => {
+        const url = new URL(r.url());
+        return (
+          url.origin === HOMESERVER &&
+          r.request().method() === 'PUT' &&
+          decodeURIComponent(url.pathname).includes(`/rooms/${roomId}/send/m.room.encrypted/`)
+        );
+      }),
+      page.keyboard.press('Enter'),
+    ]);
+    expect(response.ok()).toBe(true);
+    const wire: unknown = response.request().postDataJSON();
+    expect(wire).toMatchObject({
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: expect.stringMatching(/.+/),
+      ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
+    });
+    const { event_id: id } = (await response.json()) as { event_id: string };
+    return id;
+  };
+
+  // More than the 40-event saved sync, with root-only hits, reply-only hits and misses.
+  const rows = [];
+  for (let index = 0; index < 48; index += 1) {
+    const suffix = String(index).padStart(2, '0');
+    const root = `LarkspurPod${suffix}${index % 3 === 0 ? ` ${QUERY}` : ''}`;
+    const reply = `CitrineBud${suffix}${index % 3 === 1 ? ` ${QUERY}` : ''}`;
+    const id = await send(root);
+    await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === id);
+    await expect(banner).toBeVisible();
+    const replyId = await send(reply, id);
+    await expect(replyRow(page, replyId)).toBeVisible();
+    await banner.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(roomViewSwitch(page)).toHaveAttribute('aria-pressed', 'true');
+    rows.push({ id, root, replyId, reply });
+  }
+  return rows;
+};
+
+test.describe('Encrypted All threads', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+
+  test('cold reopens a committed Megolm search before sync', async ({ page, context }) => {
+    test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+    test.setTimeout(180_000);
+    const reader = await registerDisposableUser(`sealed_${Date.now().toString(36)}`, PASSWORD);
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+      name: 'Seed exchange',
+      encrypted: true,
+    });
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    const rows = await seedEncryptedThreads(page, roomId);
+    const hits = rows
+      .filter(({ root, reply }) => root.includes(QUERY) || reply.includes(QUERY))
+      .reverse();
+    const total = String(hits.length);
+
+    const list = page.locator(LIST);
+    await page.evaluate(() => {
+      history.pushState(null, '', '/threads/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const catalogue = async () =>
+      (await readCheckpointRow(page, `${roomId}|__allThreads`))?.allThreads;
+    await expect
+      .poll(async () => (await catalogue())?.facts?.filter((fact) => fact.replyId).length)
+      .toBe(rows.length);
+    // The next online session saves a recent sync rather than the one at login, before seeding.
+    await page.reload();
+    await expect(list).toHaveAttribute('data-compact-card-count', String(rows.length));
+    const input = await openSearch(page);
+    await input.fill(QUERY);
+    await expect(list).toHaveAttribute('data-compact-card-count', total);
+    await page.evaluate(recordFrames, LIST);
+    await list.evaluate((view) => {
+      view.scrollTop = ((view.scrollHeight - view.clientHeight) * 2) / 3;
+    });
+    const position = async () => (await readCheckpointRow(page, LOCATION))?.allThreads?.location;
+    await expect.poll(async () => (await position())?.scrollTop).toBeGreaterThan(0);
+
+    const savedSync = async () => JSON.stringify(await readJoinedRoomFromSavedSync(page, roomId));
+    await expect.poll(async () => (await savedSync())?.includes(rows.at(-1)!.replyId)).toBe(true);
+    const sync = await savedSync();
+    const cache = (await readCache(page))?.text;
+    expect(cache?.includes(rows[0]!.id)).toBe(true);
+    const plaintext = /LarkspurPod|CitrineBud|tealorchid/i;
+    expect(plaintext.test(`${cache}${sync}`), 'plaintext in the cache or saved sync').toBe(false);
+    // The search preference itself is intentionally stored, not the bodies that matched it.
+    const leaked = await page.evaluate(() =>
+      /LarkspurPod|CitrineBud/i.test(JSON.stringify(localStorage))
+    );
+    expect(leaked).toBe(false);
+    expect((await catalogue())?.facts?.some((fact) => fact.presentation)).toBe(false);
+
+    const anchors = (await position())!.anchors.map(({ rootId }) => rootId);
+    // Neither of the oldest hits (one of each kind) can be recovered from sync or the viewport.
+    for (const { id, replyId } of rows.slice(0, 2)) {
+      expect(anchors).not.toContain(id);
+      expect(sync.includes(id) || sync.includes(replyId)).toBe(false);
+    }
+    await afterPaint(page);
+    const warm = (await readFrames(page)).at(-1)!;
+    const start = hits.findIndex(({ id }) => id === warm.keys[0]);
+    expect(start).toBeGreaterThan(0);
+    expect(warm.keys.length).toBeGreaterThan(2);
+    const visible = hits.slice(start, start + warm.keys.length);
+    const target = visible[Math.floor(visible.length / 2)]!;
+    expect(anchors).toContain(target.id);
+    expect(sync.includes(target.id) || sync.includes(target.replyId)).toBe(false);
+    const checkView = (frame: Frame) => {
+      expect(frame.toolbar).toBe(total);
+      expect(frame.count).toBe(total);
+      expect(frame.keys).toEqual(visible.map(({ id }) => id));
+      expect(Math.abs(frame.offset - warm.offset)).toBeLessThanOrEqual(2);
+      visible.forEach(({ root, reply }, index) => {
+        expect(frame.cards[index]).toContain(root);
+        expect(frame.previews[index]).toContain(reply);
+      });
+    };
+    checkView(warm);
+    await page.close();
+
+    const gate = await holdMatrix(context);
+    try {
+      const cold = await openCold(context);
+      checkView((await readFrames(cold))[0]!);
+      const card = cold.locator(`${LIST} [data-thread-root-id="${target.id}"]`);
+      await card.click();
+      const banner = cold.locator('[data-thread-context-banner]');
+      await expect(banner).toContainText(target.root);
+      await expect(cold).toHaveURL((url) => url.searchParams.get('threadId') === target.id);
+      const reply = replyRow(cold, target.replyId);
+      await expect(reply).toBeVisible();
+      await expect(reply).toContainText(target.reply);
+      await banner.getByRole('button', { name: 'Back', exact: true }).click();
+      await expect(cold).toHaveURL(/\/threads\//);
+      await expect(card).toBeInViewport();
+      await afterPaint(cold);
+      checkView((await readFrames(cold)).at(-1)!);
+
+      // A real change while held distinguishes convergence from just retaining the same frame.
+      await tagThread(reader, roomId, target.id, 'blooming');
+      await expect(card).not.toContainText('blooming');
+      expect(gate.requests).toBeGreaterThan(0);
+      expect(gate.responses).toBe(0);
+      const synced = cold.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.origin === HOMESERVER && url.pathname.endsWith('/sync') && response.ok();
+      });
+      gate.release();
+      await synced;
+      await expect(card).toContainText('blooming');
+      await afterPaint(cold);
+      checkView((await readFrames(cold)).at(-1)!);
+      await expect(await openSearch(cold)).toHaveValue(new RegExp(QUERY));
+    } finally {
+      gate.release();
+    }
+  });
+});
