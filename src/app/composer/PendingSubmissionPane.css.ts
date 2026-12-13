@@ -3,7 +3,7 @@ import { color, config, toRem } from 'folds';
 import { SheetFooter } from '../ui/DialogChrome.css';
 import { Viewport } from '../ui/InsetScrollbar.css';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
-import { UploadBoardContainer } from './upload/UploadBoard.css';
+import { boardHeaderHeight, UploadBoardContainer } from './upload/UploadBoard.css';
 
 const divider = `${config.borderWidth.B300} solid color-mix(in srgb, ${color.Surface.ContainerLine} 60%, transparent)`;
 
@@ -42,8 +42,8 @@ export const RowPane = style({
   selectors: {
     // Override the shared upload surface's maxHeight independently of CSS load order.
     '&&': { maxBlockSize: '30dvh' },
-    // Keep the 2.5rem header reachable even when the stack itself has to scroll.
-    [`${UploadBoardContainer} > &&`]: { minBlockSize: '3rem' },
+    // Keep room for one file and its progress below the header when the stack scrolls.
+    [`${UploadBoardContainer} > &&`]: { minBlockSize: `calc(${boardHeaderHeight} + 5rem)` },
   },
 });
 export const ScrollableBody = style([

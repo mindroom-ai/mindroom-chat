@@ -40,10 +40,9 @@ const footerGap = createVar();
 const homeIndicatorClearance = '14px';
 // The footer ends above the bottom safe area, which holds system buttons on Android. Over an
 // iPhone's or iPad's home indicator, the composer reaches into it instead, down to 14 px above the
-// screen's edge, so it sits low without meeting the indicator. It shares the z-index of the
-// dock of jobs and approvals above it and comes after it, so what rises from the composer, such
-// as its suggestions, covers the dock. The conversation scrolls on beneath it and its gap: only
-// its children take clicks.
+// screen's edge, so it sits low without meeting the indicator. It normally shares the z-index of
+// the dock and comes after it, so composer popups cover the folded dock. The conversation scrolls
+// on beneath it and its gap: only its children take clicks.
 export const Footer = style({
   vars: { [footerGap]: config.space.S300 },
   position: 'absolute',
@@ -61,6 +60,9 @@ export const Footer = style({
 });
 export const FooterOnPhone = style({ vars: { [footerGap]: config.space.S200 } });
 globalStyle(`${Footer} > *`, { pointerEvents: 'auto' });
+// With jobs listed, the header (6) stays above the dock (5), which covers the footer (4).
+// The footer stays above the scrollbars, minimap and thread header (3).
+globalStyle(`[data-room-dock="true"]:has([data-jobs-bar="expanded"]) ~ ${Footer}`, { zIndex: 4 });
 // The dock's row: the typing strip and the background jobs bar (`DockBars`) and, at its end,
 // who has read the latest message. Only the strip, the bar and the names take clicks, so the
 // timeline beside them stays usable.

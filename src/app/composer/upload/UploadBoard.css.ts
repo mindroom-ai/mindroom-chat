@@ -60,7 +60,7 @@ export const UploadBoard = style([
 ]);
 
 const floatingBoard = `${UploadBoardContainer} > ${UploadBoard}`;
-const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
+export const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
 
 globalStyle(floatingBoard, { minBlockSize: boardHeaderHeight });
 

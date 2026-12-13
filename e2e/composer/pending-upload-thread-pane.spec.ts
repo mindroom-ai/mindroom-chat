@@ -44,7 +44,7 @@ test.beforeEach(async ({ browserName }) => {
 const openFixture = async (
   page: Page,
   label: string,
-  { inThread = false, populated = false } = {}
+  { inThread = false, populated = false, jobTools = ['example_task'] } = {}
 ) => {
   const user = await registerDisposableUser(`pending_${label}_${run}`, password);
   const agent = populated
@@ -80,17 +80,15 @@ const openFixture = async (
       'io.mindroom.background_jobs',
       agent.userId,
       {
-        jobs: [
-          {
-            job_id: 'example-job',
-            thread_id: rootId,
-            kind: 'tool',
-            tool: 'example_task',
-            status: 'running',
-            requester_id: user.userId,
-            started_at: new Date().toISOString(),
-          },
-        ],
+        jobs: jobTools.map((tool) => ({
+          job_id: tool,
+          thread_id: rootId,
+          kind: 'tool',
+          tool,
+          status: 'running',
+          requester_id: user.userId,
+          started_at: new Date().toISOString(),
+        })),
       }
     );
   }
@@ -336,14 +334,18 @@ for (const phone of [false, true]) {
     await expect(board.getByRole('button', { name: 'Remove All', exact: true })).toBeInViewport({
       ratio: 1,
     });
-    const [rowBox, boardBox, jobsBox] = await Promise.all([
+    const [rowBox, boardBox, stackBox, jobsBox] = await Promise.all([
       row.boundingBox(),
       board.boundingBox(),
+      row.locator('..').boundingBox(),
       jobs.boundingBox(),
     ]);
-    if (!rowBox || !boardBox || !jobsBox) throw new Error('Expected both panels and the jobs dock');
+    if (!rowBox || !boardBox || !stackBox || !jobsBox) {
+      throw new Error('Expected both panels and the jobs dock');
+    }
     expect(rowBox.y + rowBox.height).toBeLessThan(boardBox.y);
-    expect(boardBox.y + boardBox.height).toBeLessThan(jobsBox.y);
+    // The stack clips the staged board if the two panels do not fit at once.
+    expect(stackBox.y + stackBox.height).toBeLessThanOrEqual(jobsBox.y);
     if (phone) await shot(page, 'queued-row-with-staged-followups');
 
     await cancel.click();
@@ -354,6 +356,50 @@ for (const phone of [false, true]) {
     expect(sends).toEqual([]);
   });
 }
+
+test.describe('touch jobs dock', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('expanded jobs receive Stop clicks above a pending upload row', async ({ page }) => {
+    const { composer, editor } = await openFixture(page, 'phone_stop', {
+      inThread: true,
+      populated: true,
+      jobTools: ['example_task', 'example_review'],
+    });
+    const { releaseUpload, sends } = await queueUpload(page, composer, editor);
+    const row = composer.locator('[data-pending-submission="row"]');
+    await expect(row).toContainText(caption);
+    await editor.blur();
+
+    const thread = page.getByTestId('thread-column');
+    const jobs = thread.getByRole('region', { name: '2 background jobs', exact: true });
+    await jobs.getByRole('button', { name: '2 background jobs', exact: true }).tap();
+    await expect(jobs.getByRole('listitem')).toHaveCount(2);
+    const stop = jobs.getByRole('button', { name: 'Stop task: Use example review', exact: true });
+    const [stopBox, rowBox, headerBox, jobsBox] = await Promise.all([
+      stop.boundingBox(),
+      row.boundingBox(),
+      thread.locator('[data-room-header]').boundingBox(),
+      jobs.boundingBox(),
+    ]);
+    if (!stopBox || !rowBox || !headerBox || !jobsBox) {
+      throw new Error('Expected the expanded jobs, pending row and room header');
+    }
+    expect(jobsBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
+    // Without the dock above the footer, the pending row intercepts this click.
+    expect(stopBox.x + stopBox.width / 2).toBeGreaterThan(rowBox.x);
+    expect(stopBox.x + stopBox.width / 2).toBeLessThan(rowBox.x + rowBox.width);
+    expect(stopBox.y + stopBox.height / 2).toBeGreaterThan(rowBox.y);
+    expect(stopBox.y + stopBox.height / 2).toBeLessThan(rowBox.y + rowBox.height);
+    await shot(page, 'queued-row-with-expanded-jobs');
+    await stop.click({ timeout: 5_000 });
+    await expect(jobs).toContainText('Stopping…');
+    await expect(stop).toHaveCount(0);
+    releaseUpload('ok');
+    await expect.poll(() => sends).toEqual([file, caption]);
+    await expect(row).toHaveCount(0);
+  });
+});
 
 test('both upload panels stay reachable above a short phone keyboard', async ({
   page,
@@ -386,14 +432,13 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   expect(page.viewportSize()?.height).toBe(844);
 
   const thread = page.getByTestId('thread-column');
-  const [header, stack, jobs, cancelBox, toggleBox] = await Promise.all([
+  const [header, stack, jobs, cancelBox] = await Promise.all([
     thread.locator('[data-room-header]').boundingBox(),
     row.locator('..').boundingBox(),
     thread.locator('[data-jobs-bar]').boundingBox(),
     cancel.boundingBox(),
-    toggle.boundingBox(),
   ]);
-  if (!header || !stack || !jobs || !cancelBox || !toggleBox) {
+  if (!header || !stack || !jobs || !cancelBox) {
     throw new Error('Expected the room chrome and both upload panels');
   }
   expect(stack.y).toBeGreaterThanOrEqual(header.y + header.height);
@@ -401,9 +446,19 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   expect(cancelBox.y).toBeGreaterThanOrEqual(header.y + header.height);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await expect(removeAll).not.toBeInViewport({ ratio: 1 });
-  await cancel.hover();
+  // Check the queued file while the editor still holds the keyboard open. The outer
+  // stack is too short to show the pending header and the whole file card at once.
+  const queuedName = row.getByText(file, { exact: true });
+  const progress = row.getByRole('progressbar').first().locator('..');
+  await queuedName.scrollIntoViewIfNeeded();
+  await expect(queuedName).toBeInViewport({ ratio: 1 });
+  await progress.scrollIntoViewIfNeeded();
+  await expect(progress).toBeInViewport({ ratio: 1 });
+  await expect(editor).toBeFocused();
+  await shot(page, 'queued-row-phone-keyboard');
+
   // At this height the staged header and file list need separate scroll positions.
-  await page.mouse.wheel(0, toggleBox.y - stack.y + (toggleBox.height - stack.height) / 2);
+  await toggle.scrollIntoViewIfNeeded();
   await expect(toggle).toBeInViewport({ ratio: 1 });
   await expect(removeAll).toBeInViewport({ ratio: 1 });
   await removeAll.hover();
@@ -414,7 +469,6 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveCount(1);
   await page.mouse.wheel(0, -150);
   await expect(cancel).toBeInViewport({ ratio: 1 });
-  await shot(page, 'queued-row-phone-keyboard');
   await cancel.click();
   await expect(row).toHaveCount(0);
   await expect(editor).toHaveText(caption);
