@@ -2,6 +2,7 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   Fragment,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -91,6 +92,7 @@ import {
   AiRunMenuItem,
   DownloadOriginalMenuItem,
   useMessageControls,
+  type AiRunControlsRenderProps,
 } from './MessageControls';
 import { AiRunDetailsTarget as aiRunDetailsTarget } from './MessageControls.css';
 import { isCopyTextMessageContent, resolveMessageCopyTexts } from './messageCopyText';
@@ -631,7 +633,7 @@ export type MessageProps = MessageSubject &
     ref?: Ref<HTMLDivElement>;
   };
 
-type MessageMenuContentProps = Pick<
+type MessageMenuProps = Pick<
   MessageProps,
   | 'room'
   | 'mEvent'
@@ -648,6 +650,10 @@ type MessageMenuContentProps = Pick<
   | 'onForkToRoomClick'
   | 'onReactionToggle'
 > & {
+  anchor: RectCords;
+  shown: boolean;
+  hideMenu: () => () => void;
+  time?: ReactNode;
   content: Record<string, unknown>;
   copyOriginalContent: Record<string, unknown>;
   resolvedLongTextContent?: Record<string, unknown>;
@@ -665,11 +671,10 @@ type MessageMenuContentProps = Pick<
 };
 
 /**
- * Grouped message context menu body, mounted only while the menu is open so its hooks
- * (developer tools, pinning, bug-report visibility) add zero per-row overhead.
+ * Message context menu. Mount its action checks only on request and its trap only with actions.
  */
-function MessageMenuContent(props: MessageMenuContentProps) {
-  const { room, mEvent, content, longTextSource, onClose } = props;
+function MessageMenu(props: MessageMenuProps) {
+  const { room, mEvent, content, longTextSource, onClose, anchor, shown } = props;
   const client = useMatrixClient();
   const { t } = useTranslation();
   const [developerTools] = useSetting(settingsAtom, 'developerTools');
@@ -870,15 +875,60 @@ function MessageMenuContent(props: MessageMenuContentProps) {
     .map((group) => ({ ...group, items: group.items.filter(Boolean) }))
     .filter((group) => group.items.length > 0);
 
+  const hasItems = groups.length > 0;
+  useLayoutEffect(() => {
+    if (!hasItems) onClose();
+  }, [hasItems, onClose]);
+  if (!hasItems) return null;
+
+  const side = popOutSide(anchor);
   return (
-    <div className={css.MessageMenuRows}>
-      {groups.map((group, index) => (
-        <Fragment key={group.id}>
-          {index > 0 && <Line variant="Surface" size="300" />}
-          <MenuGroup label={group.label}>{group.items}</MenuGroup>
-        </Fragment>
-      ))}
-    </div>
+    <PopOut
+      anchor={anchor}
+      position={side}
+      align="End"
+      offset={POP_OUT_OFFSET}
+      content={
+        <DialogOpenerContext value={props.hideMenu}>
+          <FocusTrap
+            active={shown}
+            focusTrapOptions={{
+              initialFocus: false,
+              returnFocusOnDeactivate: false,
+              clickOutsideDeactivates: () => {
+                onClose();
+                return true;
+              },
+              escapeDeactivates: () => {
+                onClose();
+                return true;
+              },
+            }}
+          >
+            {/* The entries scroll inside the menu's rim, which stays put around them. */}
+            <Menu
+              style={{
+                minWidth: `min(${toRem(220)}, calc(100vw - 1rem))`,
+                maxWidth: 'calc(100vw - 1rem)',
+                maxHeight: popOutMaxHeight(anchor, side),
+                display: shown ? 'flex' : 'none',
+                flexDirection: 'column',
+              }}
+            >
+              {props.time}
+              <div className={css.MessageMenuRows}>
+                {groups.map((group, index) => (
+                  <Fragment key={group.id}>
+                    {index > 0 && <Line variant="Surface" size="300" />}
+                    <MenuGroup label={group.label}>{group.items}</MenuGroup>
+                  </Fragment>
+                ))}
+              </div>
+            </Menu>
+          </FocusTrap>
+        </DialogOpenerContext>
+      }
+    />
   );
 }
 
@@ -1040,6 +1090,15 @@ export function Message({
   });
   // The pointer and where it pressed, until the press gives focus, clicks or is cancelled.
   const pressedPointer = useRef<{ pointerType: string; onControl: boolean }>(undefined);
+  const returningTapFocus = useRef(false);
+  const tapReturnTarget = (element: HTMLElement) => {
+    // The focus trap uses the returned target synchronously, if it restores focus at all.
+    returningTapFocus.current = true;
+    queueMicrotask(() => {
+      returningTapFocus.current = false;
+    });
+    return element;
+  };
   const toolbarRef = useRef<HTMLDivElement>(null);
   // Whether text was selected when a press that opens a context menu (a right click, or a
   // Control click on macOS) went down, until its contextmenu event. Safari selects the word
@@ -1091,6 +1150,10 @@ export function Message({
     if (!row.contains(evt.target)) return;
     const { pointerType: pointer, onControl: fromControl } = pressedPointer.current ?? {};
     pressedPointer.current = undefined;
+    if (returningTapFocus.current) {
+      setFocusInside(false);
+      return;
+    }
     // A nested control tap can move focus from Reply back to the row on WebKit. Keep a toolbar
     // that focus was already showing in this row, without opening one that was closed.
     const keepOpen = focusInside && row.contains(evt.relatedTarget);
@@ -1234,15 +1297,17 @@ export function Message({
   // The sender edits their own confirmed text messages, long texts included.
   const canEdit = !!onEditId && confirmed && canEditEvent(client, textEvent);
   const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
-  const dismissMenu = () => setMenuAnchor(undefined);
+  const dismissMenu = useCallback(() => setMenuAnchor(undefined), []);
   const restoreMenuOpener = () => {
-    if (!menuOpener.current?.fromTap) setFocusInside(true);
-    requestAnimationFrame(() => {
-      const opener = menuOpener.current?.element;
-      (opener?.isConnected ? opener : baseRef.current)?.focus({ preventScroll: true });
-    });
+    const opener = menuOpener.current;
+    setFocusInside(!opener?.fromTap);
+    // Return focus after the dialog unmounts, before the overlay observer's fallback.
+    window.setTimeout(() => {
+      const target = opener?.element.isConnected ? opener.element : baseRef.current;
+      if (target)
+        (opener?.fromTap ? tapReturnTarget(target) : target).focus({ preventScroll: true });
+    }, 0);
   };
-  const menuSide = menuAnchor ? popOutSide(menuAnchor) : 'Bottom';
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
   // A right click opens the message's menu where the pointer is. A menu key has no press before
   // it, so text selected then is the reader's. Right clicks inside the row's own pop-outs and
@@ -1342,10 +1407,14 @@ export function Message({
   };
 
   const compactLayout = messageLayout === MessageLayout.Compact;
-  const renderBody = (controls?: { open: boolean; openDetails: () => void }) => {
-    const openAiRun = () => {
+  const renderBody = (controls?: AiRunControlsRenderProps) => {
+    const openAiRun = (fromTap = false) => {
       dismissMenu();
-      controls?.openDetails();
+      if (fromTap) setPhoneTap(undefined);
+      controls?.openDetails(() => {
+        const row = baseRef.current;
+        return row && fromTap ? tapReturnTarget(row) : (row ?? false);
+      });
     };
     const sender = (
       <Username
@@ -1439,89 +1508,59 @@ export function Message({
     );
     // Follow-ups have no header unless the timing identifies a separate agent run.
     const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
-    const menu = menuAnchor && (
-      <FocusTrap
-        active={menuShown}
-        focusTrapOptions={{
-          initialFocus: false,
-          returnFocusOnDeactivate: false,
-          clickOutsideDeactivates: () => {
-            dismissMenu();
-            return true;
-          },
-          escapeDeactivates: () => {
-            dismissMenu();
-            return true;
-          },
-        }}
-      >
-        {/* The entries scroll inside the menu's rim, which stays put around them. */}
-        <Menu
-          style={{
-            minWidth: `min(${toRem(220)}, calc(100vw - 1rem))`,
-            maxWidth: 'calc(100vw - 1rem)',
-            maxHeight: popOutMaxHeight(menuAnchor, menuSide),
-            display: menuShown ? 'flex' : 'none',
-            flexDirection: 'column',
-          }}
-        >
-          {reading && (!showHeader || !today(mEvent.getTs())) && (
+    const menuPopOut = !edit && menuAnchor && (
+      <MessageMenu
+        anchor={menuAnchor}
+        shown={menuShown}
+        hideMenu={hideMenu}
+        time={
+          reading &&
+          (!showHeader || !today(mEvent.getTs())) && (
             <Time
               ts={mEvent.getTs()}
               hour24Clock={hour24Clock}
               dateFormatString={dateFormatString}
               className={css.MessageMenuTime}
             />
-          )}
-          <MessageMenuContent
-            room={room}
-            mEvent={mEvent}
-            content={content}
-            copyOriginalContent={textEvent.getContent()}
-            resolvedLongTextContent={resolvedLongTextContent}
-            longTextSource={longTextSource}
-            longTextLoading={longTextLoading}
-            toolRows={toolRows}
-            canSendReaction={canSendReaction}
-            canReplyInThread={canReplyInThread}
-            canEdit={canEdit}
-            canPinEvent={canPinEvent}
-            canDelete={canDelete}
-            firstAttachmentName={firstAttachmentName}
-            hideReadReceipts={hideReadReceipts}
-            imagePackRooms={imagePackRooms}
-            relations={relations}
-            onOpenAiRun={controls ? openAiRun : undefined}
-            onForward={() => {
-              dismissMenu();
-              setForwardOpen(true);
-            }}
-            onRemind={(route) => {
-              dismissMenu();
-              setRemindOpen(route);
-            }}
-            onReactionToggle={onReactionToggle}
-            onAddReaction={() => {
-              setEmojiAnchor(menuAnchor);
-              dismissMenu();
-            }}
-            onReplyClick={onReplyClick}
-            onEdit={startEdit}
-            onOpenInOriginalThread={onOpenInOriginalThread}
-            onForkClick={onForkClick}
-            onForkToRoomClick={onForkToRoomClick}
-            onClose={dismissMenu}
-          />
-        </Menu>
-      </FocusTrap>
-    );
-    const menuPopOut = !edit && menuAnchor && (
-      <PopOut
-        anchor={menuAnchor}
-        position={menuSide}
-        align="End"
-        offset={POP_OUT_OFFSET}
-        content={<DialogOpenerContext value={hideMenu}>{menu}</DialogOpenerContext>}
+          )
+        }
+        room={room}
+        mEvent={mEvent}
+        content={content}
+        copyOriginalContent={textEvent.getContent()}
+        resolvedLongTextContent={resolvedLongTextContent}
+        longTextSource={longTextSource}
+        longTextLoading={longTextLoading}
+        toolRows={toolRows}
+        canSendReaction={canSendReaction}
+        canReplyInThread={canReplyInThread}
+        canEdit={canEdit}
+        canPinEvent={canPinEvent}
+        canDelete={canDelete}
+        firstAttachmentName={firstAttachmentName}
+        hideReadReceipts={hideReadReceipts}
+        imagePackRooms={imagePackRooms}
+        relations={relations}
+        onOpenAiRun={controls && (() => openAiRun(menuOpener.current?.fromTap))}
+        onForward={() => {
+          dismissMenu();
+          setForwardOpen(true);
+        }}
+        onRemind={(route) => {
+          dismissMenu();
+          setRemindOpen(route);
+        }}
+        onReactionToggle={onReactionToggle}
+        onAddReaction={() => {
+          setEmojiAnchor(menuAnchor);
+          dismissMenu();
+        }}
+        onReplyClick={onReplyClick}
+        onEdit={startEdit}
+        onOpenInOriginalThread={onOpenInOriginalThread}
+        onForkClick={onForkClick}
+        onForkToRoomClick={onForkToRoomClick}
+        onClose={dismissMenu}
       />
     );
     const emojiBoard = emojiAnchor && onReactionToggle && (
@@ -1654,7 +1693,7 @@ export function Message({
                 expanded={controls.open}
                 hasPopup="dialog"
                 buttonClassName={css.MessageToolbarRunStatsButton}
-                onClick={openAiRun}
+                onClick={() => openAiRun(readingToolbar)}
               />
             )}
             <ToolbarAction
@@ -1788,7 +1827,7 @@ export function Message({
   // renders through the controls, so a streaming reply whose run details arrive with a later
   // edit keeps its row and the state inside it, such as an open tool-call list.
   return (
-    <AiRunControls info={aiRunInfo} content={content} eventId={eventId} forwardedRef={baseRef}>
+    <AiRunControls info={aiRunInfo} content={content} eventId={eventId}>
       {renderBody}
     </AiRunControls>
   );
