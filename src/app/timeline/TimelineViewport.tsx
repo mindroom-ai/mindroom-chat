@@ -379,6 +379,7 @@ export const timelineFocusBase = (
 ) => ({
   ...timelinePinBase(scroll, list),
   readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
+  widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,

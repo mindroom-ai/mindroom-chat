@@ -40,6 +40,7 @@ export type WidthReflowControl = {
   reset?: () => void;
   onWidthChange?: () => boolean | undefined;
   noteWrite?: (scrollTop: number) => void;
+  noteThreadOpeningPin?: () => void;
   readWasNearBottom?: () => boolean;
   onSettled?: (clickOwned: boolean) => void;
 };
@@ -495,6 +496,13 @@ export const useWidthReflowAnchor = ({
         return session && session.kind === 'live-end' && !latestAtTopRef.current;
       };
       control.noteWrite = noteWrite;
+      control.noteThreadOpeningPin = () => {
+        const session = sessionRef.current;
+        if (!session || session.kind === 'live-end') return;
+        // A pin after cached rows become live supersedes the old reading position.
+        // Keep the reflow session alive to evict stale offscreen measurements.
+        sessionRef.current = { kind: 'live-end', settled: session.settled };
+      };
     }
     const onClick = (event: MouseEvent) => {
       const inner = virtualInnerRef.current;
@@ -571,6 +579,7 @@ export const useWidthReflowAnchor = ({
         control.reset = undefined;
         control.onWidthChange = undefined;
         control.noteWrite = undefined;
+        control.noteThreadOpeningPin = undefined;
       }
       reset();
       clearBlock();
