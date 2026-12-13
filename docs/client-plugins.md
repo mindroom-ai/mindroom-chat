@@ -160,11 +160,11 @@ and `IconTooltip`, an icon button's tooltip, placed so too.
 
 #### Quiet Glass forms and pickers (version 81)
 
-Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `FormSheet` uses `BottomSheet` on phones and opens as a centered modal or a non-modal side inspector on desktop. `ModalLayer` supplies modal focus and dismissal for custom surfaces. Name the `ModalLayer` with `aria-label` or `aria-labelledby` and use `Dialog` or `Modal` for its styled surface, without placing another modal role on that surface. When no controls are tabbable, focus falls back to the named dialog unless you supply `focus.fallbackFocus`. Menus opened inside these layers dismiss before their parent.
+Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `FormSheet` uses `BottomSheet` on phones and opens as a centered modal or a non-modal side inspector on desktop. `ModalLayer` supplies modal focus and dismissal for custom surfaces. Name the `ModalLayer` with `aria-label` or `aria-labelledby` and use `Dialog` or `Modal` for its styled surface, without placing another modal role on that surface. `focus.fallbackFocus` gives the trap a target when it needs one, for example when it activates with no tabbable controls. It defaults to the named dialog. It does not override `initialFocus: false` or automatically move focus when controls become disabled while the dialog is open. Menus opened inside these layers dismiss before their parent.
 
 `Button`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, and `InlineEditableText` cover the common controls. `PropertyList`, `PropertyRow`, `SectionLabel`, and `SheetActions` compose their layout. `Chip`, `Surface`, `MenuItem`, `MenuSwitchEntry`, and `ChoiceMenu` are also available, along with the kit's prop and option types. `MemberPicker` takes display data, not Matrix objects.
 
-The plugin ESLint config directs raw Folds menus and overlays, and raw JSX form controls except file inputs, to this SDK surface. See the [component cookbook](design/components.md) for recipes.
+When migrating a plugin, replace raw `folds` surface and overlay imports and raw JSX `<input>`, `<select>`, `<textarea>`, and `<dialog>` elements with their SDK equivalents. `eslint.config.plugin.mjs` rejects these imports and elements, except `<input type="file">`. See the [component cookbook](design/components.md) for recipes.
 
 #### Text as the app shows it
 

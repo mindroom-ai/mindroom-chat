@@ -139,7 +139,9 @@ test('scrolls to the date input and actions past wrapped presets in a short view
   await popup.getByRole('button', { name: 'Tomorrow after the trail walk' }).hover();
   await page.mouse.wheel(0, 600);
   await expect(popup.getByLabel('Due date')).toBeInViewport({ ratio: 1 });
-  await expect(popup.getByRole('button', { name: 'Clear', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(popup.getByRole('button', { name: 'Clear', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
   await expect(apply).toBeInViewport({ ratio: 1 });
   await apply.click();
   await expect(popup).toBeHidden();
@@ -153,9 +155,24 @@ test('the end-docked inspector closes child pickers first, while the page stays 
   await page.goto(`${path}?theme=dark&dir=rtl`);
   await openInspector(page, 'side');
   const sheet = inspector(page);
+  // An iframe makes the glass surface split out its blur layer and become position: relative.
+  await sheet.evaluate((surface) => {
+    const iframe = document.createElement('iframe');
+    iframe.hidden = true;
+    surface.append(iframe);
+  });
+  const dock = sheet.locator('xpath=..');
+  await expect(sheet).toHaveCSS('position', 'relative');
+  await expect(dock).toHaveCSS('position', 'fixed');
+  expect((await sheet.boundingBox())?.height).toBe((await dock.boundingBox())?.height);
   expect((await sheet.boundingBox())?.x).toBeLessThan(40);
   const button = sheet.getByRole('button', { name: 'Due date' });
   const popup = page.getByRole('dialog', { name: 'Due date' });
+  await button.click();
+  // The nested popout overlaps the dock and must take clicks instead of the surface beneath it.
+  await popup.getByRole('button', { name: 'Tomorrow after the trail walk' }).click();
+  await expect(popup).toBeHidden();
+  await expect(button).toContainText('2030-06-13');
   await button.click();
   await expect(popup).toBeVisible();
   await page.mouse.click(1195, 4);

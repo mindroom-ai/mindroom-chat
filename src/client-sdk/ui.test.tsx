@@ -102,6 +102,18 @@ afterEach(() => {
 });
 
 describe('@mindroom/client-sdk/ui', () => {
+  it('accepts a DateField name only in native field mode', () => {
+    type NamedDate = {
+      ariaLabel: string;
+      value: string;
+      onChange: (value: string) => void;
+      name: string;
+    };
+    expectTypeOf<NamedDate>().toExtend<ComponentProps<typeof ui.DateField>>();
+    expectTypeOf<NamedDate & { variant: 'field' }>().toExtend<ui.DateFieldProps>();
+    expectTypeOf<NamedDate & { variant: 'popover' }>().not.toExtend<ui.DateFieldProps>();
+  });
+
   it("is the app's own components, not copies, so a plugin's menus, dialogs and rows look like the app's", () => {
     const app = {
       ActionDialog,

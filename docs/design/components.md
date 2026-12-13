@@ -153,6 +153,8 @@ export function RenameDialog({
 }
 ```
 
+For a custom dialog, place a `Dialog` or `Modal` inside a named `ModalLayer`. If you use `Modal`, give it an explicit viewport-bounded size (for example, `blockSize: 'min(85dvb, 40rem)'`). The folds `Modal` defaults to `height: 100%`, which does not size it against the viewport inside `ModalLayer`'s content-sized wrapper.
+
 ### Responsive property inspector
 
 ```tsx

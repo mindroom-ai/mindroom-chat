@@ -6,20 +6,26 @@ import { DateField } from './DateField';
 
 vi.unmock('../glass/GlassPrimitives');
 
-it('preserves local datetime values and constraints on the native field', () => {
+it('preserves local datetime values and constraints and submits the named native field', () => {
   const onChange = vi.fn();
   render(
-    <DateField
-      ariaLabel="Wake at"
-      mode="datetime"
-      value="2030-05-04T09:30"
-      min="2030-05-04T09:00"
-      onChange={onChange}
-    />
+    <form aria-label="Snooze">
+      <DateField
+        ariaLabel="Wake at"
+        mode="datetime"
+        name="wakeAt"
+        value="2030-05-04T09:30"
+        min="2030-05-04T09:00"
+        onChange={onChange}
+      />
+    </form>
   );
   const field = screen.getByLabelText<HTMLInputElement>('Wake at');
   expect(field.type).toBe('datetime-local');
   expect(field.min).toBe('2030-05-04T09:00');
+  expect(
+    new FormData(screen.getByRole<HTMLFormElement>('form', { name: 'Snooze' })).get('wakeAt')
+  ).toBe('2030-05-04T09:30');
   fireEvent.change(field, { target: { value: '2030-05-04T10:00' } });
   expect(onChange).toHaveBeenCalledWith('2030-05-04T10:00');
 });

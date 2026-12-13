@@ -11,23 +11,32 @@ import * as picker from './Picker.css';
 import * as css from './DateField.css';
 
 export type DatePreset = { label: string; value: string };
-export type DateFieldProps = FieldFeedback &
+type DateFieldCommonProps = FieldFeedback &
   Pick<
     ComponentPropsWithRef<'input'>,
-    'min' | 'max' | 'name' | 'required' | 'disabled' | 'id' | 'onFocus'
+    'min' | 'max' | 'required' | 'disabled' | 'id' | 'onFocus'
   > & {
     ariaLabel: string;
     /** ISO local date or date and time, in the native input's format. */
     value: string;
     onChange: (value: string) => void;
     mode?: 'date' | 'datetime';
-    variant?: 'field' | 'popover';
-    placeholder?: string;
-    /** Override how the current value is displayed on the popover button. */
-    displayValue?: string;
-    presets?: readonly DatePreset[];
-    clearable?: boolean;
   };
+type FieldDateProps = DateFieldCommonProps & {
+  variant?: 'field';
+  /** The native form field's name. */
+  name?: string;
+};
+type PopoverDateProps = DateFieldCommonProps & {
+  variant: 'popover';
+  name?: never;
+  placeholder?: string;
+  /** Override how the current value is displayed on the popover button. */
+  displayValue?: string;
+  presets?: readonly DatePreset[];
+  clearable?: boolean;
+};
+export type DateFieldProps = FieldDateProps | PopoverDateProps;
 
 type DateInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'type'> &
   FieldFeedback & { mode?: DateFieldProps['mode'] };
@@ -47,6 +56,8 @@ function DateInput({ mode, id, ariaLabel, label, hint, error, ...props }: DateIn
 }
 
 function DatePopover({
+  variant,
+  name,
   ariaLabel,
   value,
   onChange,
@@ -56,7 +67,7 @@ function DatePopover({
   clearable,
   disabled,
   ...inputProps
-}: DateFieldProps) {
+}: PopoverDateProps) {
   const { t } = useTranslation();
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -146,18 +157,8 @@ function DatePopover({
   );
 }
 
-export function DateField({
-  variant = 'field',
-  placeholder,
-  displayValue,
-  presets,
-  clearable,
-  onChange,
-  ...props
-}: DateFieldProps) {
-  if (variant === 'popover')
-    return (
-      <DatePopover {...props} {...{ placeholder, displayValue, presets, clearable, onChange }} />
-    );
-  return <DateInput {...props} onChange={(event) => onChange(event.currentTarget.value)} />;
+export function DateField(props: DateFieldProps) {
+  if (props.variant === 'popover') return <DatePopover {...props} />;
+  const { variant, onChange, ...inputProps } = props;
+  return <DateInput {...inputProps} onChange={(event) => onChange(event.currentTarget.value)} />;
 }

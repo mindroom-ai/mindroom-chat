@@ -30,7 +30,7 @@ export type ModalLayerProps = ModalLayerName & {
   onClose: () => void;
   /** While a request runs, Escape and outside clicks leave the dialog open. */
   busy?: boolean;
-  /** The named dialog keeps focus when no controls are tabbable, unless overridden here. */
+  /** The named dialog is the focus trap's default fallback when no controls are tabbable. */
   focus?: ModalLayerFocus;
   role?: 'dialog' | 'alertdialog';
   'aria-describedby'?: string;
@@ -48,6 +48,7 @@ export const DialogOpenerContext = createContext<(() => () => void) | undefined>
 /**
  * The dimmed, centered layer a small modal dialog sits in. Keyboard focus stays inside while it is
  * open, and Escape or a click outside closes it unless it is busy.
+ * Give a `Modal` child an explicit viewport-bounded size: folds' `Modal` defaults to `height: 100%`.
  */
 export function ModalLayer({
   open = true,

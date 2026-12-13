@@ -1,6 +1,15 @@
 import { style } from '@vanilla-extract/css';
 import { config } from 'folds';
 
+// Keep docking on the wrapper, since the glass surface may need its own relative positioning.
+export const Side = style({
+  position: 'fixed',
+  insetInlineEnd: config.space.S300,
+  insetBlockStart: 'max(0.75rem, var(--app-inset-top, 0px))',
+  insetBlockEnd: config.space.S300,
+  // Above room overlays (including the filter dropdown at 200), below folds overlays and popouts.
+  zIndex: 201,
+});
 export const Sheet = style({
   display: 'flex',
   flexDirection: 'column',
@@ -8,12 +17,9 @@ export const Sheet = style({
   maxBlockSize: 'calc(100dvb - 2rem)',
   overflow: 'hidden',
   borderRadius: config.radii.R400,
-});
-export const Side = style({
-  position: 'fixed',
-  insetInlineEnd: config.space.S300,
-  insetBlockStart: 'max(0.75rem, var(--app-inset-top, 0px))',
-  insetBlockEnd: config.space.S300,
+  selectors: {
+    [`${Side} > &`]: { blockSize: '100%', maxBlockSize: '100%' },
+  },
 });
 export const Header = style({
   display: 'flex',

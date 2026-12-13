@@ -61,7 +61,7 @@ export function BottomSheet({
     {
       isOpen: true,
       close: () => {
-        if (canDismissOnPress()) requestClose();
+        if (canDismiss()) requestClose();
       },
     } as Parameters<typeof useModalOverlay>[1],
     dialogRef

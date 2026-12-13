@@ -64,7 +64,6 @@ function TrappedPicker({
         role={role}
         aria-label={label}
         tabIndex={-1}
-        data-owns-focus=""
         className={classNames(css.Menu, ScrollableMenu)}
         onKeyDown={(event) => {
           // Focus-trap handles wrapping in capture. Don't give the same Tab to FocusScope.
@@ -95,6 +94,7 @@ export function PickerPopover({
       align="Start"
       offset={4}
       anchor={anchor}
+      data-owns-focus=""
       content={anchor && <TrappedPicker {...props} contentRef={contentRef} />}
     >
       {trigger}

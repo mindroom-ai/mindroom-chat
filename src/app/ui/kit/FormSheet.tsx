@@ -45,14 +45,13 @@ function SideSheet({
     };
   }, []);
   return createPortal(
-    <div data-owns-focus="">
+    <div className={css.Side} data-owns-focus="">
       <Surface
         ref={ref}
         role="dialog"
         aria-label={title}
         tabIndex={-1}
-        data-owns-focus=""
-        className={classNames(css.Sheet, css.Side, glassDenseOverBackdrop)}
+        className={classNames(css.Sheet, glassDenseOverBackdrop)}
         onKeyDown={(event) => {
           if (
             event.key !== 'Escape' ||

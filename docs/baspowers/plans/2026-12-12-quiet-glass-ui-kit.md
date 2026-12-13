@@ -161,7 +161,7 @@
 1. Write `docs/design/components.md`:
    - Quiet Glass principles, canonical surface/control matrix, concise copy-paste TSX recipes (action/choice menu, `ActionDialog`, `FormSheet` property inspector, plugin `@mindroom/client-sdk/ui` usage), and the audited native legacy backlog table.
 2. Create `e2e/fixtures/quiet-glass-kit.{html,tsx}` (check sibling fixture HTML/TSX files under `e2e/fixtures/` first to match theme bootstrapping, `ScreenSizeProvider`, `#portalContainer`, and Vite fixture discovery!):
-   - Showcases every new kit primitive (fields, errors, counters, `Select`, `NativeSelect`, `MultiSelect`, `MemberPicker`, `DateField` field + popover, `InlineEditableText`, `Button` tones) plus interactive triggers for a desktop modal `FormSheet`, a Kanban-style docked `side` `FormSheet`, and a phone `BottomSheet` `FormSheet` — all using invented placeholder data and supporting `?theme=<name>`.
+   - Showcases every new kit primitive (fields, errors, counters, `Select`, `NativeSelect`, `MultiSelect`, `MemberPicker`, `DateField` field + popover, `InlineEditableText`, `Button` tones) plus interactive triggers for a desktop modal `FormSheet`, a Kanban-style docked `side` `FormSheet`, and a phone `BottomSheet` `FormSheet`, all using invented placeholder data and supporting `?theme=<name>`.
 3. Create `e2e/ui/quiet-glass-kit.spec.ts`:
    - Tests keyboard navigation, `InlineEditableText` commit/Escape-revert without closing sheet, nested `Select` / `MemberPicker` / `DateField` Escape and backdrop-click layering (popover closes first, sheet stays open; second Escape/backdrop click closes sheet), `Tab` inside `BottomSheet` nested popover (no skipped item!), and `MultiSelect` chip add/remove on both desktop and phone (`390x844`) viewports.
 

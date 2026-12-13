@@ -80,7 +80,7 @@ it.each([
   await waitFor(() => expect(document.activeElement).toBe(fallback));
 });
 
-function NestedMenu() {
+function NestedMenu({ dismissOnDisabledPress = false }: { dismissOnDisabledPress?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <PopOut
@@ -102,6 +102,11 @@ function NestedMenu() {
             <button type="button" role="menuitem">
               Choice
             </button>
+            {dismissOnDisabledPress && (
+              <button type="button" role="menuitem" disabled onPointerDown={() => setOpen(false)}>
+                Unavailable
+              </button>
+            )}
           </div>
         </FocusTrap>
       }
@@ -113,7 +118,7 @@ function NestedMenu() {
   );
 }
 
-it('includes an ActionDialog\'s portaled menu in its named modal without nesting modal roles', () => {
+it("includes an ActionDialog's portaled menu in its named modal without nesting modal roles", () => {
   render(
     <ActionDialog label="Regenerate summary" busy={false} onClose={vi.fn()}>
       <NestedMenu />
@@ -128,9 +133,9 @@ it('includes an ActionDialog\'s portaled menu in its named modal without nesting
 });
 
 describe.each(['ModalLayer', 'BottomSheet'] as const)('%s dismissal', (layer) => {
-  const show = () => {
+  const show = (dismissOnDisabledPress = false) => {
     const close = vi.fn();
-    const content = <NestedMenu />;
+    const content = <NestedMenu dismissOnDisabledPress={dismissOnDisabledPress} />;
     render(
       layer === 'ModalLayer' ? (
         <ModalLayer aria-label="Details" onClose={close}>
@@ -143,6 +148,22 @@ describe.each(['ModalLayer', 'BottomSheet'] as const)('%s dismissal', (layer) =>
       )
     );
     return close;
+  };
+  const backdropElement = () => {
+    const dialog = screen.getByRole('dialog');
+    const backdrop =
+      dialog.closest('[data-modal-layer]')?.firstElementChild ??
+      dialog.parentElement?.firstElementChild;
+    if (!backdrop) throw new Error('Missing backdrop');
+    return backdrop;
+  };
+  const pressBackdrop = () => {
+    const backdrop = backdropElement();
+    fireEvent.pointerDown(backdrop, { pointerType: 'mouse' });
+    fireEvent.mouseDown(backdrop);
+    fireEvent.pointerUp(backdrop, { pointerType: 'mouse' });
+    fireEvent.mouseUp(backdrop);
+    fireEvent.click(backdrop);
   };
 
   it('leaves Escape to a composing input method and then to the nested menu', () => {
@@ -170,21 +191,29 @@ describe.each(['ModalLayer', 'BottomSheet'] as const)('%s dismissal', (layer) =>
     const close = show();
     fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     expect(screen.getByRole('menu')).toBeTruthy();
-    const backdrop =
-      screen.getByRole('dialog').closest('[data-modal-layer]')?.firstElementChild ??
-      screen.getByRole('dialog').parentElement?.firstElementChild;
-    if (!backdrop) throw new Error('Missing backdrop');
-    const pressBackdrop = () => {
-      fireEvent.pointerDown(backdrop, { pointerType: 'mouse' });
-      fireEvent.mouseDown(backdrop);
-      fireEvent.pointerUp(backdrop, { pointerType: 'mouse' });
-      fireEvent.mouseUp(backdrop);
-      fireEvent.click(backdrop);
-    };
     pressBackdrop();
     expect(screen.queryByRole('menu')).toBeNull();
     expect(close).not.toHaveBeenCalled();
     pressBackdrop();
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['Escape', 'a separate backdrop press'])(
+    'dismisses on %s after a disabled menu item receives no click',
+    (dismissal) => {
+      const close = show(true);
+      const trigger = screen.getByRole('button', { name: 'Options' });
+      fireEvent.click(trigger);
+      const item = screen.getByRole('menuitem', { name: 'Unavailable' });
+      fireEvent.pointerDown(item, { pointerType: 'mouse' });
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(close).not.toHaveBeenCalled();
+      // The press ended without clicking the disabled item. Don't wait for the release timer:
+      // Escape is independent of the press, and a new press must replace the old snapshot.
+      fireEvent.pointerUp(backdropElement(), { pointerType: 'mouse' });
+      if (dismissal === 'Escape') fireEvent.keyDown(trigger, { key: 'Escape' });
+      else pressBackdrop();
+      expect(close).toHaveBeenCalledTimes(1);
+    }
+  );
 });
