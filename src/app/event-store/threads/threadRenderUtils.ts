@@ -280,14 +280,30 @@ export const pickPreferredThreadRenderEvent = (
   return incomingEvent;
 };
 
-/** Thread rows render oldest first; equal timestamps fall back to event ID. */
-export const compareThreadRenderOrder = (a: MatrixEvent, b: MatrixEvent): number =>
-  a.getTs() - b.getTs() || (a.getId() ?? '').localeCompare(b.getId() ?? '');
+/** Thread rows render oldest first; on ties, the known root goes first, then event ID. */
+export const compareThreadRenderOrder = (
+  a: MatrixEvent,
+  b: MatrixEvent,
+  threadId?: string
+): number => {
+  const tsOrder = a.getTs() - b.getTs();
+  if (tsOrder) return tsOrder;
+
+  const aId = a.getId();
+  const bId = b.getId();
+  if (tsOrder === 0 && threadId !== undefined) {
+    const aIsRoot = aId === threadId;
+    const bIsRoot = bId === threadId;
+    if (aIsRoot !== bIsRoot) return aIsRoot ? -1 : 1;
+  }
+  return (aId ?? '').localeCompare(bId ?? '');
+};
 
 export const mergeThreadRenderEvents = (
   existingEvents: MatrixEvent[],
   incomingEvents: MatrixEvent[],
-  resolveConfirmedId?: (txnId: string) => string | undefined
+  resolveConfirmedId?: (txnId: string) => string | undefined,
+  threadId?: string
 ): MatrixEvent[] => {
   const eventMap = new Map<string, MatrixEvent>();
   // Reverse index: every key an instance currently holds in `eventMap`.
@@ -480,5 +496,7 @@ export const mergeThreadRenderEvents = (
   existingEvents.forEach(addEvent);
   incomingEvents.forEach(addEvent);
 
-  return Array.from(new Set(eventMap.values())).sort(compareThreadRenderOrder);
+  return Array.from(new Set(eventMap.values())).sort((a, b) =>
+    compareThreadRenderOrder(a, b, threadId)
+  );
 };

@@ -5,7 +5,7 @@ import {
   style,
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
-import { toRem } from 'folds';
+import { color, config, toRem } from 'folds';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -27,8 +27,29 @@ const alert = createVar();
 const caution = createVar();
 /** What sits on the accent: the send arrow, the check, the highlighted room. */
 const onAccent = '#FFFFFF';
+const tint = (base: string, percent: number, blend = 'transparent') =>
+  `color-mix(in srgb, ${base} ${percent}%, ${blend})`;
+const focusColor = tint(accent, 45);
+
+// Quiet Glass fields and buttons inherit this palette instead of the app's Folds theme.
+const kitColors = {
+  [color.Background.Container]: face,
+  [color.Surface.ContainerHover]: fill,
+  [color.Surface.ContainerLine]: rule,
+  [color.Surface.OnContainer]: ink,
+  [color.SurfaceVariant.Container]: fill,
+  [color.SurfaceVariant.ContainerHover]: pick,
+  [color.SurfaceVariant.ContainerActive]: press,
+  [color.Primary.Main]: accent,
+  [color.Primary.MainHover]: tint(accent, 93, 'black'),
+  [color.Primary.MainActive]: tint(accent, 85, 'black'),
+  [color.Primary.OnMain]: onAccent,
+  [color.Critical.Main]: alert,
+  [color.Other.FocusRing]: focusColor,
+};
 
 const lightColors = {
+  ...kitColors,
   [paper]: '#F5F5F5',
   [ink]: 'rgba(0, 0, 0, 0.85)',
   [dim]: 'rgba(0, 0, 0, 0.56)',
@@ -45,6 +66,7 @@ const lightColors = {
 };
 
 const darkColors = {
+  ...kitColors,
   [paper]: '#262626',
   [ink]: 'rgba(255, 255, 255, 0.86)',
   [dim]: 'rgba(255, 255, 255, 0.58)',
@@ -77,7 +99,7 @@ const selectable = { cursor: 'text', userSelect: 'text', WebkitUserSelect: 'text
 
 const hairline = `${toRem(1)} solid ${rule}`;
 /** The keyboard focus, as the Mac draws it: a soft ring of the accent around the control. */
-const ring = `0 0 0 ${toRem(3)} color-mix(in srgb, ${accent} 45%, transparent)`;
+const ring = `0 0 0 ${toRem(3)} ${focusColor}`;
 /** Under the ring and the selected row's fill: an outline only forced colors draw. */
 const forcedOutline = `${toRem(2)} solid transparent`;
 const focusRing = { outline: forcedOutline, boxShadow: ring } as const;
@@ -90,6 +112,7 @@ export const Page = style({
   ...stack,
   ...grow,
   vars: lightColors,
+  colorScheme: 'light',
   fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter Variable', system-ui, sans-serif",
   fontSize: toRem(13),
   color: ink,
@@ -101,7 +124,7 @@ export const Page = style({
   WebkitUserSelect: 'none',
   // The weight the system draws its own text with; the app thins its text.
   WebkitFontSmoothing: 'auto',
-  '@media': { '(prefers-color-scheme: dark)': { vars: darkColors } },
+  '@media': { '(prefers-color-scheme: dark)': { vars: darkColors, colorScheme: 'dark' } },
 });
 
 /**
@@ -200,62 +223,60 @@ export const Entry = style({
   paddingBlockEnd: toRem(11),
 });
 
-export const EntryRow = style({ ...strip, alignItems: 'flex-start', columnGap: toRem(8) });
+export const EntryRow = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) auto',
+  alignItems: 'flex-start',
+  columnGap: toRem(8),
+});
 
 export const EntryField = style({
-  ...bare,
   ...selectable,
-  flexGrow: 1,
-  minInlineSize: 0,
-  fontSize: toRem(15),
-  // Where the browser sizes a field to its text, one line to start with, growing to six before
-  // it scrolls in itself; elsewhere the field's two rows.
   fieldSizing: 'content',
-  lineHeight: toRem(22),
-  minBlockSize: toRem(22),
   maxBlockSize: toRem(134),
-  resize: 'none',
-  outline: 'none',
   '::placeholder': { color: faint },
-});
-
-export const EntryTools = style({ ...strip, flexShrink: 0, columnGap: toRem(4) });
-
-/** A screenshot button beside the field, and an image's remove button: a quiet glyph. */
-export const ToolButton = style({
-  ...bare,
-  display: 'grid',
-  placeItems: 'center',
-  inlineSize: toRem(22),
-  borderRadius: toRem(6),
-  blockSize: toRem(22),
-  color: dim,
   selectors: {
-    '&:hover:not(:disabled)': { backgroundColor: fill },
-    '&:active:not(:disabled)': { backgroundColor: press },
-    '&:disabled': { opacity: 0.45 },
+    // Beat the kit's font and multiline sizing without replacing the inset chrome.
+    '&&&&': {
+      resize: 'none',
+      lineHeight: toRem(20),
+      fontSize: toRem(14),
+      paddingBlock: toRem(6),
+      minBlockSize: toRem(34),
+    },
   },
-  ':focus-visible': focusRing,
+  '@media': { '(pointer: coarse)': { selectors: { '&&&&': { minBlockSize: toRem(44) } } } },
 });
+
+export const EntryTools = style({ ...strip, minBlockSize: toRem(34), columnGap: toRem(4) });
+
+const EntryButton = style({
+  selectors: { '&&': { inlineSize: toRem(26), minBlockSize: toRem(26), paddingInline: 0 } },
+  '@media': {
+    '(pointer: coarse)': {
+      selectors: { '&&&': { inlineSize: toRem(44), minBlockSize: toRem(44) } },
+    },
+  },
+});
+
+export const ToolButton = style([EntryButton, { selectors: { '&&': { color: dim } } }]);
 
 /** Send: an arrow in a disc, gray until there is something to send, then the accent. */
-export const SendButton = style({
-  ...bare,
-  display: 'grid',
-  flexShrink: 0,
-  placeItems: 'center',
-  inlineSize: toRem(22),
-  borderRadius: '50%',
-  blockSize: toRem(22),
-  color: dim,
-  backgroundColor: fill,
-  selectors: {
-    '&[data-ready="true"]': { color: onAccent, backgroundColor: accent },
-    '&[data-ready="true"]:active': { filter: 'brightness(0.88)' },
-    '&:disabled': { opacity: 0.45 },
+export const SendButton = style([
+  EntryButton,
+  { selectors: { '&&': { borderRadius: config.radii.Pill } } },
+]);
+export const IdleSendButton = style([
+  SendButton,
+  {
+    // The kit's Soft highlight follows the app theme, not the system appearance of this panel.
+    '@media': {
+      '(prefers-color-scheme: dark)': {
+        selectors: { '&:not(:focus-visible)': { boxShadow: 'none' } },
+      },
+    },
   },
-  ':focus-visible': focusRing,
-});
+]);
 
 /** Sending, a failed send or a failed screenshot, under the field. */
 export const Status = style({
@@ -283,10 +304,21 @@ export const Attachment = style({
 
 export const AttachmentName = style({ ...oneLine, minInlineSize: 0 });
 
-export const AttachmentRemove = style([
-  ToolButton,
-  { inlineSize: toRem(20), blockSize: toRem(20), borderRadius: toRem(5) },
-]);
+export const AttachmentRemove = style({
+  ...bare,
+  display: 'grid',
+  placeItems: 'center',
+  inlineSize: toRem(20),
+  blockSize: toRem(20),
+  borderRadius: toRem(5),
+  color: dim,
+  selectors: {
+    '&:hover:not(:disabled)': { backgroundColor: fill },
+    '&:active:not(:disabled)': { backgroundColor: press },
+    '&:disabled': { opacity: 0.45 },
+  },
+  ':focus-visible': focusRing,
+});
 
 /** The keys of the part of the widget that has the focus, at the window's foot. */
 export const Footer = style({
@@ -473,7 +505,7 @@ export const Sender = style({
 
 export const PeekActions = style({ ...strip, gap: toRem(6), flexWrap: 'wrap' });
 
-/** A small push button, as AppKit draws one: the peek's, the notice's and the status line's. */
+/** A small push button, as AppKit draws one, for the notice. */
 export const SmallButton = style({
   ...bare,
   paddingBlock: toRem(3),
@@ -491,47 +523,15 @@ export const SmallButton = style({
   },
 });
 
-const fieldEdge = `inset 0 0 0 ${toRem(1)} ${rule}`;
-
 export const ReplyField = style({
-  ...bare,
   ...selectable,
-  minInlineSize: 0,
-  blockSize: toRem(26),
-  paddingInline: toRem(8),
-  borderRadius: toRem(6),
-  backgroundColor: face,
-  boxShadow: fieldEdge,
-  '::placeholder': { color: faint },
-  ':focus-visible': { outline: forcedOutline, boxShadow: `${fieldEdge}, ${ring}` },
+  '@media': { 'not (pointer: coarse)': { selectors: { '&&': { minBlockSize: toRem(28) } } } },
 });
 
 export const Search = style({
-  ...strip,
-  columnGap: toRem(7),
-  paddingBlock: toRem(9),
-  color: dim,
+  paddingBlock: toRem(8),
   paddingInline: toRem(14),
   borderBlockEnd: hairline,
-});
-
-/** A pick the host refused, under the search row. */
-export const PickerError = style({
-  marginBlock: 0,
-  paddingBlock: toRem(6),
-  color: alert,
-  paddingInline: toRem(14),
-  fontSize: toRem(12),
-});
-
-export const SearchField = style({
-  ...bare,
-  ...selectable,
-  flexGrow: 1,
-  minInlineSize: 0,
-  color: ink,
-  outline: 'none',
-  '::placeholder': { color: faint },
 });
 
 /**
