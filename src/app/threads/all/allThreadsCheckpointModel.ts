@@ -290,7 +290,7 @@ export const createCheckpointRoomReader = (
       resolveThreadRevision(
         room,
         replyId,
-        [thread?.findEventById(replyId), summaryReply, bundle, cachedReply],
+        [thread?.findEventById(replyId), summaryReply, cachedReply, bundle],
         retainedReply,
         thread?.timelineSet
       )?.event;
