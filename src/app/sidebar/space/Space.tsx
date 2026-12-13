@@ -1,9 +1,10 @@
 import { type ReactNode, useRef } from 'react';
-import { Box, Icon, Icons, Line, Text, type IconSrc } from 'folds';
+import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';

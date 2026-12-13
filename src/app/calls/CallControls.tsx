@@ -6,7 +6,6 @@ import {
   Icon,
   IconButton,
   Icons,
-  Line,
   Text,
   Tooltip,
   toRem,
@@ -14,7 +13,7 @@ import {
   type RectCords,
 } from 'folds';
 import { PopOut, TooltipProvider } from '../ui/directional';
-import { Menu, MenuItem } from '../ui/glass/GlassPrimitives';
+import { Line, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
 import type { CallDeviceKind, CallDevices } from './RoomCall';
 import * as css from './CallPanel.css';
 

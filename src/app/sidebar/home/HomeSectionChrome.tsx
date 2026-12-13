@@ -1,7 +1,8 @@
 import { type MouseEventHandler, useCallback, useState } from 'react';
-import { Avatar, Box, Icon, Icons, Line, Text, type IconSrc, type RectCords } from 'folds';
+import { Avatar, Box, Icon, Icons, Text, type IconSrc, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconMessage2 } from '@tabler/icons-react';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';

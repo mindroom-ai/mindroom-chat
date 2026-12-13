@@ -24,6 +24,7 @@ describe('shared surface import boundary', () => {
     "import { Modal } from 'folds';\n\nexport { Modal };",
     "import { Dialog } from 'folds';\n\nexport { Dialog };",
     "import { Header } from 'folds';\n\nexport { Header };",
+    "import { Line } from 'folds';\n\nexport { Line };",
     "import { Menu as RawMenu } from 'folds';\n\nexport { RawMenu };",
     "export { Dialog } from 'folds';",
     "export { Header as RawHeader } from 'folds';",
@@ -63,7 +64,7 @@ describe('shared surface import boundary', () => {
     "export { Box, Icon } from 'folds';",
     "import type { ContainerColor, ModalProps } from 'folds';\n\nexport type { ContainerColor, ModalProps };",
     "import 'folds/dist/style.css';",
-    "import { Menu, Header } from './GlassPrimitives';\n\nexport { Menu, Header };",
+    "import { Menu, Header, Line } from './GlassPrimitives';\n\nexport { Menu, Header, Line };",
   ])('allows supported imports: %s', async (source) => {
     const result = await lint(source);
     expect(result.messages).toEqual([]);
@@ -71,7 +72,7 @@ describe('shared surface import boundary', () => {
 
   it('allows raw primitives only in the adapter implementation', async () => {
     const result = await lint(
-      "import { Menu, MenuItem, Modal, Dialog, Header } from 'folds';\n\nexport { Menu, MenuItem, Modal, Dialog, Header };",
+      "import { Menu, MenuItem, Modal, Dialog, Header, Line } from 'folds';\n\nexport { Menu, MenuItem, Modal, Dialog, Header, Line };",
       adapterPath
     );
     expect(result.messages).toEqual([]);

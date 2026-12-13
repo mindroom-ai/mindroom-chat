@@ -1,5 +1,6 @@
-import { Box, Line, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';

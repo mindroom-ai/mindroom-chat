@@ -158,7 +158,6 @@ vi.mock('folds', async () => {
       VerticalDots: 'VerticalDots',
     },
     Spinner: () => reactModule.createElement('span', { 'data-spinner': 'true' }),
-    Line: () => reactModule.createElement('hr'),
     Menu: ({ children, ref }: { children?: React.ReactNode; ref?: React.Ref<HTMLDivElement> }) =>
       reactModule.createElement('div', { ref }, children),
     PopOut: ({ anchor, content }: { anchor?: unknown; content: React.ReactNode }) =>
@@ -193,6 +192,7 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
 vi.mock('../../ui/glass/GlassPrimitives', async () => {
   const reactModule = await import('react');
   return {
+    Line: () => reactModule.createElement('hr'),
     Menu: ({ children, ...props }: { children?: React.ReactNode }) =>
       reactModule.createElement('div', { role: 'menu', ...props }, children),
     MenuItem: ({
