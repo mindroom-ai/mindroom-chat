@@ -1,6 +1,6 @@
 import React, { type ReactElement, type ReactNode } from 'react';
 import { act } from 'react-test-renderer';
-import { RoomState, ThreadEvent } from 'matrix-js-sdk';
+import { MatrixClient, MatrixEvent, Room, RoomEvent, RoomState, ThreadEvent } from 'matrix-js-sdk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   AI_RUN_METADATA_KEY,
@@ -53,12 +53,15 @@ const reply = (eventId: string, rootId: string) =>
     relation: { rel_type: 'm.thread', event_id: rootId },
   });
 
-const renderTimeline = async (room: ReturnType<typeof makeRoom>) => {
+const renderTimeline = async (
+  room: ReturnType<typeof makeRoom>,
+  initialViewMode: 'threaded' | 'classic' = 'threaded'
+) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
   let renderer: Renderer | undefined;
   await act(async () => {
-    renderer = create(React.createElement(ControlledRoomTimeline, { room }));
+    renderer = create(React.createElement(ControlledRoomTimeline, { room, initialViewMode }));
     await flushAsyncWork(2);
   });
   if (!renderer) throw new Error('The timeline did not render');
@@ -132,7 +135,13 @@ describe('RoomTimeline thread chip', () => {
   });
 });
 
-const recoverySources = ['timeline', 'summary reply', 'bundled reply', 'redacted summary reply'];
+const recoverySources = [
+  'timeline',
+  'summary reply',
+  'bundled reply',
+  'synced redaction',
+  'Classic summary reply',
+];
 
 it.each(recoverySources)('checks the recovery receipt after room reopen: %s', async (source) => {
   const { RunErrorCard } = await import('../../messages/agent-run/RunErrorCard');
@@ -166,11 +175,24 @@ it.each(recoverySources)('checks the recovery receipt after room reopen: %s', as
     { __editedEvent: edit }
   );
   const room = makeRoom({ liveEvents: [root] });
+  const viewer = '@alice:example.org';
+  // Keep the render harness, but use the real SDK registry and redaction path.
+  const sdk = new Room(
+    room.roomId,
+    new MatrixClient({ baseUrl: 'https://example.org', userId: viewer }),
+    viewer
+  );
+  const find = room.findEventById;
+  sdk.on(RoomEvent.Redaction, (event, _room, threadId) => {
+    room.__listeners.get(RoomEvent.Redaction)?.(event, room, threadId);
+  });
   const currentState = new RoomState(room.roomId);
   vi.spyOn(currentState, 'maySendEvent').mockReturnValue(true);
   Object.assign(room, {
     getMyMembership: () => 'join',
     currentState,
+    addKnownEvent: sdk.addKnownEvent.bind(sdk),
+    findEventById: (id: string) => sdk.findEventById(id) ?? find(id),
   });
   const thread = room.createThread(rootId, root) as { events: ReturnType<typeof makeEvent>[] };
   matrixClientMock.getRoom.mockReturnValue(room as never);
@@ -207,7 +229,17 @@ it.each(recoverySources)('checks the recovery receipt after room reopen: %s', as
             },
           },
         });
-      } else Object.assign(thread, { replyToEvent: sent });
+      } else {
+        Object.assign(thread, {
+          replyToEvent: new MatrixEvent({
+            ...sent.event,
+            room_id: room.roomId,
+            type: sent.getType(),
+            sender: viewer,
+            content,
+          }),
+        });
+      }
       return Promise.resolve({ event_id: '$sent' });
     }
   );
@@ -229,18 +261,35 @@ it.each(recoverySources)('checks the recovery receipt after room reopen: %s', as
   expect(opened.root.findByProps({ 'data-run-error-card': 'resumed' })).toBeDefined();
   await act(async () => opened.unmount());
 
-  const redacted = source === 'redacted summary reply';
-  if (redacted) {
-    const find = room.findEventById;
-    vi.spyOn(room, 'findEventById').mockImplementation((id) =>
-      id === '$sent' ? makeEvent(id, { isRedacted: true }) : find(id)
-    );
-  }
-  const reopened = await renderTimeline(room);
+  const reopened = await renderTimeline(
+    room,
+    source === 'Classic summary reply' ? 'classic' : 'threaded'
+  );
   if (source !== 'timeline') expect(thread.events).toEqual([]);
   expect(reopened.root.findByProps({ 'data-message-id': rootId })).toBeDefined();
   expect(reopened.root.findAllByProps({ 'data-message-id': '$sent' })).toHaveLength(0);
-  expect(
-    reopened.root.findByProps({ 'data-run-error-card': redacted ? 'open' : 'resumed' })
-  ).toBeDefined();
+  expect(reopened.root.findByProps({ 'data-run-error-card': 'resumed' })).toBeDefined();
+
+  if (source !== 'timeline' && source !== 'summary reply') {
+    expect(sdk.findTimelineEventById('$sent')).toBeUndefined();
+    await act(async () => {
+      await sdk.addLiveEvents(
+        [
+          new MatrixEvent({
+            event_id: '$delete',
+            room_id: room.roomId,
+            type: 'm.room.redaction',
+            sender: viewer,
+            origin_server_ts: 40,
+            redacts: '$sent',
+            content: { redacts: '$sent' },
+          }),
+        ],
+        { addToState: false }
+      );
+    });
+    expect(getClickableByText(reopened, 'Compact')).toBeDefined();
+    expect(sdk.findEventById('$sent')?.isRedacted()).toBe(true);
+    expect(thread.events).toEqual([]);
+  }
 });

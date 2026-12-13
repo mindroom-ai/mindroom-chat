@@ -47,7 +47,7 @@ import {
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
-import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { getAiRunInfo, readRunErrorAction, RUN_ERROR_ACTION_KEY } from '../matrix/protocol/aiRun';
 import { getThreadSummaryReply } from '../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
@@ -521,11 +521,10 @@ export function RoomRowsTimeline({
     () => roomRows.slice(activeTimelineRange.start, activeTimelineRange.end),
     [activeTimelineRange.end, activeTimelineRange.start, roomRows]
   );
-  const runErrorReceiptEvents = useMemo(() => {
+  const { runErrorReceiptEvents, summaryReceipts } = useMemo(() => {
     void rowDataRevision; // The SDK can add thread replies or edit a root in place.
     const roomEvents = state.renderableEvents;
-    if (showThreadRepliesInRoom) return roomEvents;
-    // A root card sends into its thread even when the room view does not show thread replies.
+    const summaries: MatrixEvent[] = [];
     const replies = roomWindowRows.flatMap((event) => {
       const id = event.getId();
       if (!id || event.threadRootId !== id) return [];
@@ -534,27 +533,38 @@ export function RoomRowsTimeline({
       const content = getLatestMessageContent(event, getEditedEvent(id, event, rowTimelineSet));
       if (!getAiRunInfo(content)?.error?.action) return [];
       const loaded = getThreadTimelineEvents(thread);
-      if (hasLoadedEveryThreadReply(thread, loaded)) return loaded;
-      // An unopened thread can already hold the recovery send in its summary after reload.
-      for (const reply of [
-        getThreadSummaryReply(thread),
-        getBundledThreadPreviews(room, event).reply,
-      ]) {
-        const replyId = reply?.getId();
-        if (
-          reply &&
-          replyId?.startsWith('$') &&
-          reply.isRelation(RelationType.Thread) &&
-          reply.getRelation()?.event_id === id &&
-          !isKnownRedactedEventId(room, replyId) &&
-          !loaded.some((known) => known.getId() === replyId)
-        ) {
-          loaded.push(reply);
+      if (viewerId && !hasLoadedEveryThreadReply(thread, loaded)) {
+        // An unopened thread can already hold the recovery send in its summary after reload.
+        for (const reply of [
+          getThreadSummaryReply(thread),
+          getBundledThreadPreviews(room, event).reply,
+        ]) {
+          const replyId = reply?.getId();
+          if (
+            reply &&
+            replyId?.startsWith('$') &&
+            reply.status === null &&
+            reply.getSender() === viewerId &&
+            readRunErrorAction(reply.getOriginalContent()[RUN_ERROR_ACTION_KEY]) &&
+            reply.isRelation(RelationType.Thread) &&
+            reply.getRelation()?.event_id === id &&
+            !reply.isRedacted() &&
+            !isKnownRedactedEventId(room, replyId) &&
+            !loaded.some((known) => known.getId() === replyId)
+          ) {
+            summaries.push(reply);
+            loaded.push(reply);
+          }
         }
       }
-      return loaded;
+      // Classic already includes placed replies in its room rows, but never summary-only events.
+      return showThreadRepliesInRoom ? [] : loaded;
     });
-    return replies.length ? [...roomEvents, ...replies] : roomEvents;
+    const extra = showThreadRepliesInRoom ? summaries : replies;
+    return {
+      runErrorReceiptEvents: extra.length ? [...roomEvents, ...extra] : roomEvents,
+      summaryReceipts: summaries,
+    };
   }, [
     room,
     roomWindowRows,
@@ -562,7 +572,15 @@ export function RoomRowsTimeline({
     rowTimelineSet,
     showThreadRepliesInRoom,
     state.renderableEvents,
+    viewerId,
   ]);
+  useLayoutEffect(() => {
+    // Keep off-timeline recovery sends available to the SDK's redaction path, not as rows.
+    for (const reply of summaryReceipts) {
+      const id = reply.getId();
+      if (id && !room.findEventById(id)) room.addKnownEvent(reply);
+    }
+  }, [room, summaryReceipts]);
   useWindowHoldsWholeFolds({
     timeline: state.timeline,
     roomWindow: !threadIndex.roomThreadFilterActive,
