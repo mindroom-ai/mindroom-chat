@@ -218,10 +218,11 @@ export const positionThreadForPrepend = async (page: Page) => {
         .sort((a, b) => a - b);
       // `pinThreadLeadingItem` keeps index 0 (root + inline Load Older) mounted offscreen at
       // the top while the contiguous overscan window starts further down.
+      const secondIndex = tileIndexes[1];
       const hasPinnedOffscreenRoot =
-        tileIndexes.length > 1 &&
         tileIndexes[0] === 0 &&
-        tileIndexes[1] > 1 &&
+        secondIndex !== undefined &&
+        secondIndex > 1 &&
         (allTiles
           .find((tile) => Number(tile.dataset.index) === 0)
           ?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY) <= scrollerTop;

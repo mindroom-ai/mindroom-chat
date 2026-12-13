@@ -1108,11 +1108,13 @@ test.describe('iOS momentum invariants (iPhone-emulated)', () => {
           w.__driverDepth! += 1;
           scroller.scrollTop -= 90;
           w.__driverDepth! -= 1;
+          // Capture the driver-caused delta before awaiting rAF so a visually
+          // self-cancelling hold flush (tiles + scrollTop shifted together in
+          // one paint) does not inflate the expected anchor movement.
+          const driverDelta = prevTop - scroller.scrollTop;
           // eslint-disable-next-line no-await-in-loop
           await raf();
-          // Actual driven delta (the write clamps near the window top
-          // until the prepend lands).
-          sampleJump(prevTop - scroller.scrollTop);
+          sampleJump(driverDelta);
         }
         const pauseUntil = performance.now() + 500;
         while (performance.now() < pauseUntil) {
