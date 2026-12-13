@@ -248,6 +248,7 @@ export function OfflineRoomSettings({ roomId }: OfflineRoomSettingsProps) {
           <KitButton
             size="sm"
             tone="primary"
+            fill="Soft"
             onClick={() => offline.download(roomId, { includeAllMedia })}
           >
             {t(`${OFFLINE_KEY}.downloadEntireRoom`)}

@@ -33,6 +33,7 @@ export type ModalLayerProps = ModalLayerName & {
   busy?: boolean;
   /** The named dialog is the focus trap's default fallback when no controls are tabbable. */
   focus?: ModalLayerFocus;
+  /** Additional class applied to the overlay center. */
   centerClassName?: string;
   /** Fill the overlay center instead of sizing the frame to its content. */
   fillFrame?: boolean;

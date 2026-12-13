@@ -128,7 +128,7 @@ export const RowAction = style([SheetRowAction, { minInlineSize: toRem(80) }]);
 
 export const RowActionSent = style({
   selectors: {
-    '&&[aria-disabled="true"]': {
+    '&&[aria-disabled="true"], &&[aria-disabled="true"]:hover': {
       cursor: 'default',
       borderRadius: config.radii.Pill,
       border: `${config.borderWidth.B300} solid color-mix(in srgb, ${color.Success.ContainerLine} 70%, transparent)`,

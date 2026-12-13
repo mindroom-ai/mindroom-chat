@@ -31,7 +31,7 @@ function ExploreTopic({ name, topic, close }: ExploreTopicProps) {
         </Text>
         <DialogCloseButton label={closeLabel} onClick={close} />
       </Header>
-      <SheetScrollArea>
+      <SheetScrollArea tabIndex={0}>
         <Text size="T300" style={{ padding: config.space.S400, overflowWrap: 'anywhere' }}>
           {topic}
         </Text>
