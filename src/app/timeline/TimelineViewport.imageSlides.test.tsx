@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
-import { createClient, MatrixEvent, Room, type EventTimelineSet, type Thread } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  RelationType,
+  Room,
+  type EventTimelineSet,
+  type Thread,
+} from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { attachmentSendRows } from './attachmentSendRows';
+import { attachmentSendRows, expandAttachmentSendRows } from './attachmentSendRows';
 import { useTimelineImageSlides } from './TimelineViewport';
 
 it('reads relation-only edits for both a Classic thread-reply anchor and its folded photo', () => {
@@ -49,21 +56,26 @@ it('reads relation-only edits for both a Classic thread-reply anchor and its fol
   );
   const timelineSet = {
     relations: {
-      getChildEventsForEvent: (id: string) => ({ getRelations: () => [edits.get(id)!] }),
+      getChildEventsForEvent: (id: string, type: RelationType) =>
+        type === RelationType.Replace ? { getRelations: () => [edits.get(id)!] } : undefined,
     },
   } as unknown as EventTimelineSet;
   vi.spyOn(room, 'getThread').mockImplementation((id) =>
     id === '$thread' ? ({ timelineSet } as Thread) : null
   );
+  const attachmentSends = attachmentSendRows({ room, rows: events });
+  expect(attachmentSends.byAnchor.has('$photo0')).toBe(true);
+  expect(attachmentSends.hiddenEventIds.has('$photo1')).toBe(true);
+  const expandedEvents = expandAttachmentSendRows(events, attachmentSends);
   const { result, rerender } = renderHook(
     (forkPrefixEventIds: ReadonlySet<string>) =>
       useTimelineImageSlides({
         room,
-        events,
+        events: expandedEvents,
         timelineSetForRow: () => room.getUnfilteredTimelineSet(),
         isHiddenByPlugin: () => false,
         forkPrefixEventIds,
-        attachmentSends: attachmentSendRows({ rows: events }),
+        attachmentSends,
         ignoredUsersSet: new Set(),
       }),
     { initialProps: new Set<string>() }

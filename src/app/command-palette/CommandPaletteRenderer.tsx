@@ -5,7 +5,7 @@ import { usePreventScroll } from 'react-aria';
 import { config } from 'folds';
 import { Modal } from '../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../ui/ModalLayer';
-import { LogoutDialog } from '../account/LogoutDialog';
+import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../account/LogoutDialog';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { CommandPalette } from './CommandPalette';
 import { useCommandPaletteSource } from './commandPaletteItems';
@@ -132,8 +132,8 @@ export function CommandPaletteRenderer() {
         />
       )}
       {logoutOpen && (
-        <ModalLayer aria-labelledby="logout-dialog-title" onClose={closeLogout}>
-          <LogoutDialog handleClose={closeLogout} modal={false} />
+        <ModalLayer aria-labelledby={LOGOUT_DIALOG_TITLE_ID} onClose={closeLogout}>
+          <LogoutDialog handleClose={closeLogout} inModalLayer />
         </ModalLayer>
       )}
     </>

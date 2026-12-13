@@ -97,6 +97,8 @@ type LiveRenderOptions = {
   /** Adds events to the open thread's rows. */
   setSupplementalThreadEvents?: (expectedThreadId: string, events: MatrixEvent[]) => void;
   observeLiveTail?: (threadId: string) => void;
+  /** A loaded room peer can affect an open thread's presentation without being a reply. */
+  repaintsLoadedPeer?: (event: MatrixEvent) => boolean;
   notifyThreadEventsChanged?: () => void;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
   setUnreadInfo?: Dispatch<SetStateAction<RoomUnreadInfo | undefined>>;
@@ -580,6 +582,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   }, [atLiveEndRef, mx, paintAudits, room, roomTimelines, threadId]);
 
   useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
+    if (o.repaintsLoadedPeer?.(event)) repaint();
     if (isSilentScheduledEvent(event, room)) {
       if (threadId) {
         // Silent replies join the replay batch without any live-arrival effects.

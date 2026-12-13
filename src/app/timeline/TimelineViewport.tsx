@@ -61,11 +61,8 @@ import {
   ImageSlidesContext,
   type ImageSlide,
 } from '../messages/content/imageSlides';
-import {
-  attachmentSendMemberTimelineSet,
-  expandAttachmentSendRows,
-  type AttachmentSendRows,
-} from './attachmentSendRows';
+import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
+import type { AttachmentSendRows } from './attachmentSendRows';
 import { ThreadConversationCostProvider } from '../event-store/threads/useThreadConversationCost';
 import {
   InlineSecretRequestsContext,
@@ -238,6 +235,7 @@ export const roomExpectsVoiceAnswer = (
 
 type TimelineImageSlideOptions = {
   room: Room;
+  /** Loaded rows with attachment members already expanded in display order. */
   events: readonly MatrixEvent[];
   timelineSetForRow: (event: MatrixEvent) => EventTimelineSet;
   attachmentSends: AttachmentSendRows;
@@ -251,7 +249,7 @@ const imageTimelineSet = (s: TimelineImageSlideOptions, event: MatrixEvent) => {
   const timelineSet = s.timelineSetForRow(event);
   return !s.forkPrefixEventIds?.has(id) &&
     (s.attachmentSends.byAnchor.has(id) || s.attachmentSends.hiddenEventIds.has(id))
-    ? attachmentSendMemberTimelineSet(s.room, event, timelineSet)
+    ? memberTimelineSet(s.room, event, timelineSet)
     : timelineSet;
 };
 
@@ -263,7 +261,7 @@ export const useTimelineImageSlides = (opts: TimelineImageSlideOptions) => {
       getSlides: () => {
         const s = sourceRef.current;
         return buildImageSlides(
-          expandAttachmentSendRows(s.events, s.attachmentSends),
+          s.events,
           (event) => imageTimelineSet(s, event),
           s.isHiddenByPlugin,
           s.ignoredUsersSet
@@ -271,9 +269,7 @@ export const useTimelineImageSlides = (opts: TimelineImageSlideOptions) => {
       },
       getAttachmentKey: (id: string) => {
         const s = sourceRef.current;
-        const { anchorByTail, byAnchor } = s.attachmentSends;
-        const members = byAnchor.get(anchorByTail.get(id) ?? id)?.members;
-        const event = (members ?? s.events).find((candidate) => candidate.getId() === id);
+        const event = s.events.find((candidate) => candidate.getId() === id);
         if (!event || event.isRedacted()) return undefined;
         const content = getLatestMessageContent(
           event,

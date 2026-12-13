@@ -141,7 +141,7 @@ const buildThreadEvents = ({
   getPendingThreadEvents(room, threadId).forEach((event) => addThreadEvent(event));
 
   const resolveConfirmedId = buildResolveConfirmedEventId(room, collectedEvents);
-  const ownEvents = mergeThreadRenderEvents([], collectedEvents, resolveConfirmedId);
+  const ownEvents = mergeThreadRenderEvents([], collectedEvents, resolveConfirmedId, threadId);
   // Keep parent prefix segments in their resolved order before the thread's own events so clock
   // skew across homeservers never interleaves child messages ahead of parent prefix rows.
   const ownIds = new Set(ownEvents.map((mEvent) => mEvent.getId()).filter(Boolean));
@@ -267,7 +267,8 @@ export const useThreadRenderState = ({
       const mergedEvents = mergeThreadRenderEvents(
         retainedCurrentEvents,
         activeEvents,
-        resolveConfirmedId
+        resolveConfirmedId,
+        expectedThreadId
       );
 
       const redactedRelationTargets = hydrateCachedEvents({

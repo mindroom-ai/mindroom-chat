@@ -9,6 +9,8 @@ import {
 import type { Room } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
+import { compareReplacementRevision } from '../../matrix/eventRevision';
+import type { CachedThreadReply } from '../../event-store/threads/threadPresentation';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
 
@@ -16,9 +18,7 @@ export type ThreadOverviewCachedMetadataSnapshot = {
   compactRootBodyMap: Map<string, string>;
   compactRootSourceTsMap: Map<string, number>;
   lastActivityTsMap: Map<string, number>;
-  latestReplyPreviewMap: Map<string, string>;
-  latestReplyTsMap?: Map<string, number>;
-  lastSenderIdMap: Map<string, string>;
+  replyMap: Map<string, CachedThreadReply>;
   messageCountMap: Map<string, number>;
   coverageMap: Map<string, ThreadCacheCoverage>;
 };
@@ -28,9 +28,7 @@ export type ThreadOverviewCachedMetadataUpdate = {
   nextActivityTs?: number;
   nextPreview?: string;
   nextPreviewSourceTs?: number;
-  nextReplyPreviewText?: string;
-  nextReplyTs?: number;
-  nextLastSenderId?: string;
+  nextReply?: CachedThreadReply;
   nextMessageCount?: number;
   nextCacheCoverage?: ThreadCacheCoverage;
 };
@@ -62,21 +60,20 @@ export const createEmptyThreadOverviewCachedMetadata =
     compactRootBodyMap: new Map(),
     compactRootSourceTsMap: new Map(),
     lastActivityTsMap: new Map(),
-    latestReplyPreviewMap: new Map(),
-    latestReplyTsMap: new Map(),
-    lastSenderIdMap: new Map(),
+    replyMap: new Map(),
     messageCountMap: new Map(),
     coverageMap: new Map(),
   });
 
 const updateMap = <K, V>(
   previous: Map<K, V>,
-  entries: Array<{ key: K; value: V | undefined }>
+  entries: Array<{ key: K; value: V | undefined }>,
+  equals: (previous: V | undefined, next: V) => boolean = Object.is
 ): Map<K, V> => {
   let next: Map<K, V> | undefined;
 
   entries.forEach(({ key, value }) => {
-    if (value === undefined || Object.is(previous.get(key), value)) return;
+    if (value === undefined || equals(previous.get(key), value)) return;
     if (!next) next = new Map(previous);
     next.set(key, value);
   });
@@ -110,20 +107,16 @@ export const applyThreadOverviewCachedMetadataUpdates = (
     previous.lastActivityTsMap,
     updates.map(({ rootId, nextActivityTs }) => ({ key: rootId, value: nextActivityTs }))
   );
-  const latestReplyPreviewMap = updateMap(
-    previous.latestReplyPreviewMap,
-    updates.map(({ rootId, nextReplyPreviewText }) => ({
-      key: rootId,
-      value: nextReplyPreviewText,
-    }))
-  );
-  const lastSenderIdMap = updateMap(
-    previous.lastSenderIdMap,
-    updates.map(({ rootId, nextLastSenderId }) => ({ key: rootId, value: nextLastSenderId }))
-  );
-  const latestReplyTsMap = updateMap(
-    previous.latestReplyTsMap ?? new Map<string, number>(),
-    updates.map(({ rootId, nextReplyTs }) => ({ key: rootId, value: nextReplyTs }))
+  const replyMap = updateMap(
+    previous.replyMap,
+    updates.map(({ rootId, nextReply }) => ({ key: rootId, value: nextReply })),
+    (left, right) =>
+      !!left &&
+      left.eventId === right.eventId &&
+      Object.is(left.ts, right.ts) &&
+      compareReplacementRevision(left.edit, right.edit) === 0 &&
+      left.text === right.text &&
+      left.senderId === right.senderId
   );
   const messageCountMap = updateMap(
     previous.messageCountMap,
@@ -138,9 +131,7 @@ export const applyThreadOverviewCachedMetadataUpdates = (
     compactRootBodyMap === previous.compactRootBodyMap &&
     compactRootSourceTsMap === previous.compactRootSourceTsMap &&
     lastActivityTsMap === previous.lastActivityTsMap &&
-    latestReplyPreviewMap === previous.latestReplyPreviewMap &&
-    latestReplyTsMap === previous.latestReplyTsMap &&
-    lastSenderIdMap === previous.lastSenderIdMap &&
+    replyMap === previous.replyMap &&
     messageCountMap === previous.messageCountMap &&
     coverageMap === previous.coverageMap
   ) {
@@ -151,9 +142,7 @@ export const applyThreadOverviewCachedMetadataUpdates = (
     compactRootBodyMap,
     compactRootSourceTsMap,
     lastActivityTsMap,
-    latestReplyPreviewMap,
-    latestReplyTsMap,
-    lastSenderIdMap,
+    replyMap,
     messageCountMap,
     coverageMap,
   };

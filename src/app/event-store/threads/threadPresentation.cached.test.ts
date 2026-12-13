@@ -83,7 +83,7 @@ it.each([false, true])(
         compactCachedThreadRootBodyMap: new Map(),
         compactThreadRootBodyMap: new Map(),
       });
-      expect(update?.nextReplyPreviewText).toBe('Last message before summary');
+      expect(update?.nextReply?.text).toBe('Last message before summary');
     }
     const newer = buildThreadRecord({
       room,
