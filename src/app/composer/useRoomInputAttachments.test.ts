@@ -32,6 +32,8 @@ import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { createRoomInputPasteMarkerElement } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import type { SlashCommand } from './commands/useCommands';
+import { readActingCommand } from './slashCommandQuery';
 
 const diagnostics = vi.hoisted(() => ({ buildDiagnosticsExport: vi.fn() }));
 const mediaCompressMocks = vi.hoisted(() => ({
@@ -125,6 +127,8 @@ const renderHarness = (
     view?: string;
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
+    isMarkdown?: boolean;
+    commands?: Record<string, SlashCommand>;
   }
 ) => {
   const store = createStore();
@@ -153,6 +157,7 @@ const renderHarness = (
     const transport = useRoomInputUploadTransport(mx as never, store, room);
     const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(options?.stagedListKey ?? '');
     feature = useRoomInputAttachments({
+      commands: options?.commands,
       mx: mx as never,
       userId: '@tester:example.org',
       room,
@@ -161,7 +166,7 @@ const renderHarness = (
         options?.draftKey ??
         (threadId ? getRoomInputDraftKey('@tester:example.org', roomId, threadId) : undefined),
       editor,
-      isMarkdown: true,
+      isMarkdown: options?.isMarkdown ?? true,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
       stagedListKey: options?.stagedListKey,
@@ -214,6 +219,11 @@ describe('smart paste routing', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  const actingCommands = {
+    join: { name: 'join', source: 'app', description: '', run: vi.fn() },
+    kick: { name: 'kick', source: 'app', description: '', run: vi.fn() },
+  } satisfies Record<string, SlashCommand>;
+
   it.each([undefined, '$thread'])(
     'handles native code paste in room and thread drafts (%s)',
     (thread) => {
@@ -229,6 +239,46 @@ describe('smart paste routing', () => {
       expect(toPlainText(harness.editor.children)).toBe('`git status`');
     }
   );
+
+  it.each([
+    { name: 'join', text: '#engineering:example.org', isMarkdown: true },
+    { name: 'kick', text: '@one:example.org\n@two:example.org', isMarkdown: false },
+  ])('leaves /$name arguments to ordinary paste', ({ name, text, isMarkdown }) => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness(undefined, { isMarkdown, commands: actingCommands });
+    Transforms.select(editor, Editor.start(editor, []));
+    Editor.insertText(editor, `/${name} `);
+    const event = paste(text);
+    act(() => {
+      feature.onPaste(event as never);
+      if (!event.preventDefault.mock.calls.length) {
+        for (const [index, line] of text.split('\n').entries()) {
+          if (index) Editor.insertBreak(editor);
+          Editor.insertText(editor, line);
+        }
+      }
+    });
+    expect(readActingCommand(editor.children, actingCommands)?.args).toBe(text);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('still smart-pastes when replacing the command word itself', () => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness(undefined, { commands: actingCommands });
+    Transforms.select(editor, Editor.start(editor, []));
+    Editor.insertText(editor, '/join ');
+    Transforms.select(editor, Editor.range(editor, []));
+    const event = paste('/kick @user:example.org');
+    act(() => feature.onPaste(event as never));
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(toPlainText(editor.children)).toBe('`/kick @user:example.org`');
+  });
 
   it.each([
     { stagedListKey: 'staged-list', trusted: true, text: 'git status' },

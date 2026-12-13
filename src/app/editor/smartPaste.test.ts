@@ -32,6 +32,25 @@ describe('smart paste', () => {
     );
   });
 
+  it('does not let an existing backslash escape the inline code wrapper', () => {
+    const children = [paragraph('C:\\folder')];
+    const editor = editorWith(children);
+    Transforms.select(editor, {
+      anchor: Editor.end(editor, []),
+      focus: { path: [0, 0], offset: 3 },
+    });
+    expect(insertSmartPaste(editor, 'Windows', 'code', clipboard(), true)).toBeUndefined();
+    expect(editor.children).toEqual(children);
+  });
+
+  it('still inserts inline code after an escaped backslash', () => {
+    const editor = editorWith([paragraph('C:\\\\')]);
+    expect(insertSmartPaste(editor, 'Windows', 'code', clipboard(), true)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      '<p>C:\\<code>Windows</code></p>'
+    );
+  });
+
   it('inserts rich inline code with one-step replacement and does not carry the mark forward', () => {
     const editor = editorWith([paragraph('run this now')]);
     Transforms.select(editor, {

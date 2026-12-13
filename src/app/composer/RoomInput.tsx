@@ -475,6 +475,7 @@ export function RoomInput({
     draftKey,
     editor,
     isMarkdown,
+    commands: parseCommands ? commands : undefined,
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,

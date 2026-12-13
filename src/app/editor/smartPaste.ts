@@ -80,6 +80,12 @@ const readVSCodeLanguage = (clipboard: Pick<DataTransfer, 'getData'>): string | 
   }
 };
 
+const hasEscapingBackslash = (source: string, at: number): boolean => {
+  let start = at;
+  while (start > 0 && source[start - 1] === '\\') start -= 1;
+  return (at - start) % 2 === 1;
+};
+
 const touchesMarkdownCode = (source: string, from: number, to: number, block: boolean): boolean => {
   // Terminate the last composer line so an empty paragraph counts inside an open fence.
   const fences = block && /```|~~~/.test(source) ? composerFenceRanges(`${source}\n`) : [];
@@ -103,11 +109,7 @@ const touchesMarkdownCode = (source: string, from: number, to: number, block: bo
         const next = start + run[0].length;
         if (touches(offset + (ticks ? previous : start), offset + next)) return true;
         if (ticks === run[0].length) ticks = 0;
-        else if (ticks === 0) {
-          let slash = start;
-          while (slash > 0 && line[slash - 1] === '\\') slash -= 1;
-          ticks = run[0].length - ((start - slash) % 2);
-        }
+        else if (ticks === 0) ticks = run[0].length - Number(hasEscapingBackslash(line, start));
         previous = next;
       }
       if (ticks && touches(offset + previous, end)) return true;
@@ -118,7 +120,11 @@ const touchesMarkdownCode = (source: string, from: number, to: number, block: bo
   return false;
 };
 
-const markdownSelectionTouchesCode = (editor: Editor, selection: Range): boolean => {
+const markdownSelectionBypassesPaste = (
+  editor: Editor,
+  selection: Range,
+  inline: boolean
+): boolean => {
   const [start, end] = Range.edges(selection);
   const runs: NodeEntry<Element>[][] = [];
   for (const [node, path] of Editor.nodes(editor, {
@@ -159,7 +165,12 @@ const markdownSelectionTouchesCode = (editor: Editor, selection: Range): boolean
       offset += text.length + 1;
       return text;
     });
-    return touchesMarkdownCode(lines.join('\n'), from, to, run[0]![0].type === BlockType.Paragraph);
+    const source = lines.join('\n');
+    // An odd backslash run before the replacement would escape the opening backtick.
+    return (
+      (inline && hasEscapingBackslash(source, from)) ||
+      touchesMarkdownCode(source, from, to, run[0]![0].type === BlockType.Paragraph)
+    );
   });
 };
 
@@ -214,13 +225,13 @@ export const insertSmartPaste = (
     !selection ||
     sendsAsTyped(findMessageCommand(editor.children)?.command) ||
     (Range.isCollapsed(selection) && Editor.marks(editor)?.code === true) ||
-    rangeTouchesCode(editor, selection) ||
-    (markdown && markdownSelectionTouchesCode(editor, selection))
+    rangeTouchesCode(editor, selection)
   )
     return undefined;
   const text = rawText.replace(/\r\n?/g, '\n');
   const lines = text.split('\n');
   const multiline = lines.length > 1;
+  if (markdown && markdownSelectionBypassesPaste(editor, selection, !multiline)) return undefined;
   const language = multiline && source === 'vscode' ? readVSCodeLanguage(clipboard) : undefined;
   const inline = multiline
     ? undefined

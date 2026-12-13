@@ -448,6 +448,22 @@ const initializeApp = (): void => {
     rebuildMenu();
   });
   app.on('web-contents-created', (_e, wc) => {
+    // The old Edit-menu role handled this shortcut in every window, not just the composer.
+    if (process.platform === 'darwin') {
+      wc.on('before-input-event', (event, input) => {
+        if (
+          input.type === 'keyDown' &&
+          input.code === 'KeyV' &&
+          input.alt &&
+          input.shift &&
+          input.meta &&
+          !input.control
+        ) {
+          event.preventDefault();
+          triggerPlainPaste(wc);
+        }
+      });
+    }
     const clearMainBadge = () => {
       if (wc === getMainWindow()?.webContents) setAppBadge(0);
     };

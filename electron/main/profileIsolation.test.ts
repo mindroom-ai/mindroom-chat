@@ -139,6 +139,47 @@ function fixture(primary: boolean) {
   return { registry, profileDir, app, lock, showMessageBox, buildFromTemplate, close };
 }
 
+it.runIf(process.platform === 'darwin')(
+  'routes legacy plain paste to each focused webContents',
+  async () => {
+    const { app, close } = fixture(true);
+    try {
+      await import('./index');
+      const contents = () =>
+        Object.assign(new EventEmitter(), {
+          isDestroyed: () => false,
+          pasteAndMatchStyle: vi.fn(),
+        });
+      const main = contents();
+      const capture = contents();
+      app.emit('web-contents-created', {}, main);
+      app.emit('web-contents-created', {}, capture);
+
+      const event = { preventDefault: vi.fn() };
+      const shortcut = {
+        type: 'keyDown',
+        code: 'KeyV',
+        alt: true,
+        shift: true,
+        meta: true,
+        control: false,
+      };
+      capture.emit('before-input-event', event, { ...shortcut, alt: false });
+      expect(capture.pasteAndMatchStyle).not.toHaveBeenCalled();
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      capture.emit('before-input-event', event, shortcut);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(capture.pasteAndMatchStyle).toHaveBeenCalledOnce();
+      expect(main.pasteAndMatchStyle).not.toHaveBeenCalled();
+      main.emit('before-input-event', event, shortcut);
+      expect(main.pasteAndMatchStyle).toHaveBeenCalledOnce();
+      expect(capture.pasteAndMatchStyle).toHaveBeenCalledOnce();
+    } finally {
+      close();
+    }
+  }
+);
+
 it.each([false, true])('isolates paths and machine-wide services (primary=%s)', async (primary) => {
   const { registry, app, lock, close } = fixture(primary);
   const marker = registry.runningFile(primary ? 'default' : 'work');
