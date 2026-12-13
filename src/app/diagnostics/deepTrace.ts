@@ -181,7 +181,6 @@ type Runtime = {
   queue: StoredDeepTraceEvent[];
   queueBytes: number;
   droppedQueueEvents: number;
-  reconcileDroppedEvents?: number;
   memory: Set<StoredDeepTraceEvent>;
   memoryBytes: number;
   droppedMemoryEvents: number;
@@ -530,15 +529,14 @@ const hasQueuedEvents = (target: Runtime): boolean =>
   target.queue.length > 0 || target.droppedQueueEvents > 0;
 
 const appendStoredEvents = (
-  target: Runtime,
   opening: DatabaseOpening,
   events: StoredDeepTraceEvent[],
   droppedEventCount: number,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  onUncertainCommit: () => void
 ): Promise<void> => {
   let tx: IDBPTransaction<DeepTraceDB, typeof TRACE_STORES, 'readwrite'> | undefined;
   let timedOut = false;
-  const activationSequence = target.activationSequence;
   const isActive = () => !timedOut && isCurrent();
   const work = async () => {
     try {
@@ -552,33 +550,11 @@ const appendStoredEvents = (
       const metaStore = tx.objectStore(META_STORE);
       const stats = { ...((await metaStore.get(STATS_KEY)) ?? EMPTY_STATS) };
       if (!isActive()) return;
-      let eventsToWrite = events;
-      let droppedToWrite = droppedEventCount;
-      const uncertainDrops = target.reconcileDroppedEvents;
-      if (uncertainDrops !== undefined && events.length > 0) {
-        const { sessionId } = events[0]!;
-        let latest = await eventStore.openCursor(null, 'prev');
-        if (!isActive()) return;
-        while (latest && latest.value.sessionId !== sessionId) {
-          latest = await latest.continue();
-          if (!isActive()) return;
-        }
-        const committedSeq = latest?.value.sequence ?? 0;
-        eventsToWrite = events.filter((stored) => stored.sequence > committedSeq);
-        // The dropped count and the events were committed in the same transaction.
-        if (eventsToWrite.length < events.length) {
-          droppedToWrite = Math.max(0, droppedEventCount - uncertainDrops);
-        }
-        if (eventsToWrite.length === 0 && droppedToWrite === 0) {
-          await tx.done;
-          return;
-        }
-      }
-      stats.droppedEventCount = (stats.droppedEventCount ?? 0) + droppedToWrite;
+      stats.droppedEventCount = (stats.droppedEventCount ?? 0) + droppedEventCount;
 
-      await Promise.all(eventsToWrite.map((stored) => eventStore.add(stored)));
+      await Promise.all(events.map((stored) => eventStore.add(stored)));
       if (!isActive()) return;
-      for (const stored of eventsToWrite) {
+      for (const stored of events) {
         stats.eventCount += 1;
         stats.byteCount += stored.bytes;
         stats.oldestAt ??= stored.at;
@@ -610,9 +586,7 @@ const appendStoredEvents = (
   };
   return withIdbTimeout(work(), 'flush', () => {
     timedOut = true;
-    if (!abortTransaction(tx) && isCurrent() && ownsActivation(target, activationSequence)) {
-      target.reconcileDroppedEvents = (target.reconcileDroppedEvents ?? 0) + droppedEventCount;
-    }
+    if (!abortTransaction(tx)) onUncertainCommit();
     releaseDatabase(opening);
   });
 };
@@ -685,6 +659,7 @@ const flush = async (target: Runtime, force = () => false): Promise<void> => {
   let opening: DatabaseOpening | undefined;
   let retry = false;
   let batch: StoredDeepTraceEvent[] = [];
+  let batchRolledBack = true;
   let batchBytes = 0;
   let droppedEventCount = 0;
   const isCurrent = (): boolean => target.flushPromise === drain;
@@ -700,10 +675,12 @@ const flush = async (target: Runtime, force = () => false): Promise<void> => {
       target.queueBytes = Math.max(0, target.queueBytes - batchBytes);
       droppedEventCount = target.droppedQueueEvents;
       target.droppedQueueEvents = 0;
+      batchRolledBack = true;
       opening = getDatabase();
-      await appendStoredEvents(target, opening, batch, droppedEventCount, isCurrent);
+      await appendStoredEvents(opening, batch, droppedEventCount, isCurrent, () => {
+        batchRolledBack = false;
+      });
       if (!isCurrent()) return;
-      target.reconcileDroppedEvents = undefined;
       target.flushFailures = 0;
     }
   })().catch((error: unknown) => {
@@ -720,13 +697,14 @@ const flush = async (target: Runtime, force = () => false): Promise<void> => {
       markUnavailable(target);
       return;
     }
-    // WebKit aborts writes in flight when it suspends the app, and closes every
-    // connection for good when it loses its IndexedDB server. Retry the batch on
-    // a new connection, checking for a commit if abort did not confirm rollback.
-    retry = true;
-    target.queue.unshift(...batch);
-    target.queueBytes += batchBytes;
-    target.droppedQueueEvents += droppedEventCount;
+    // A timed-out transaction that could not be aborted may already have committed.
+    // Leave that batch in the memory tail and retry only work that is safe to replay.
+    if (batchRolledBack) {
+      target.queue.unshift(...batch);
+      target.queueBytes += batchBytes;
+      target.droppedQueueEvents += droppedEventCount;
+    }
+    retry = hasQueuedEvents(target);
   });
   target.flushPromise = drain;
   await drain;
@@ -1495,7 +1473,6 @@ const activate = (target: Runtime): Promise<boolean> => {
 
   target.unavailable = false;
   target.flushFailures = 0;
-  target.reconcileDroppedEvents = undefined;
   target.starting = true;
   const activationSequence = target.activationSequence + 1;
   target.activationSequence = activationSequence;
@@ -1639,10 +1616,9 @@ const clearLiveStore = async (): Promise<void> => {
         tx.objectStore(META_STORE).put(EMPTY_STATS, STATS_KEY),
         tx.done,
       ]);
-      await withIdbTimeout(clearing, 'clear', () => {
-        abortTransaction(tx);
-        releaseDatabase(opening);
-      });
+      void clearing.catch(() => undefined);
+      // Closing evicts this connection without cancelling the queued wipe.
+      await withIdbTimeout(clearing, 'clear', () => releaseDatabase(opening));
       return;
     } catch (error) {
       releaseDatabase(opening);
@@ -1692,7 +1668,6 @@ export const clearDeepTrace = async (): Promise<void> => {
     target.queue.length = 0;
     target.queueBytes = 0;
     target.droppedQueueEvents = 0;
-    target.reconcileDroppedEvents = undefined;
     if (target.flushTimer !== undefined) window.clearTimeout(target.flushTimer);
     target.flushTimer = undefined;
     // Abandon the drain, even if its completion is lost. IndexedDB orders the wipe
