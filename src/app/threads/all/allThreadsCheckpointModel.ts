@@ -291,7 +291,8 @@ export const createCheckpointRoomReader = (
     const bundle = complete ? undefined : bundledPreviews.reply;
     // A listing can revise the saved reply before either the timeline or viewport loads it.
     const retainedReply = savedReply?.text ? savedReply : undefined;
-    const replyId = cachedReply?.getId() ?? retainedReply?.eventId;
+    // A handoff can advance the saved preview before the viewport replaces its older copy.
+    const replyId = retainedReply?.eventId ?? cachedReply?.getId();
     const selectedReply = replyId
       ? resolveThreadRevision(
           room,
@@ -303,7 +304,7 @@ export const createCheckpointRoomReader = (
           thread?.timelineSet
         )
       : undefined;
-    const detached = cachedReply && selectedReply?.event;
+    const detached = cachedReply?.getId() === replyId ? selectedReply?.event : undefined;
     // A pending question may also be the detached preview. Do not reintroduce a displaced
     // reply through its waiting pointer, or inject missing replies into a fully loaded history.
     const waiting = restored?.waiting?.filter(
@@ -433,13 +434,17 @@ export const createCheckpointRoomReader = (
       // Signals also serve live-only consumers; don't alias a live generation.
       entry = { ...projected, generation: -(live?.generation ?? 0) - 1, threadBundle };
     }
-    if ((!live && !detached) || !entry || !id.startsWith('$')) return { entry, local };
+    // A cold read alone is not a new observation. A sync edit to a hydrated reply is.
+    const revised =
+      detached && compareReplacementRevision(selectedReply?.source.edit, fact?.replyEdit) > 0;
+    if ((!live && !revised) || !entry || !id.startsWith('$')) return { entry, local };
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =
       encrypted ||
       p.rootSource?.encrypted ||
       localTitle?.isEncrypted() ||
+      selectedReply?.source.encrypted ||
       p.replySource?.encrypted ||
       p.captionSource?.encrypted;
     const title = p.summaryInfo;
