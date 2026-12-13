@@ -332,6 +332,7 @@ export function RoomRowsTimeline({
   }, [eventId, focusEventId, returnEventId]);
   const attachmentPins = relatedAttachments ? pinnedEventIds : undefined;
   const attachmentThreadRecords = relatedAttachments ? threadIndex.threadRecordMap : undefined;
+  const attachmentEditId = relatedAttachments ? feature.editingEventId : undefined;
   const attachmentSends = useMemo(() => {
     void [rowDataRevision, attachmentPins];
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
@@ -356,9 +357,11 @@ export function RoomRowsTimeline({
         isHiddenWithoutPastes(event) ||
         voiceTranscripts.byVoiceId.has(event.getId() ?? '') ||
         voiceTranscripts.pendingVoiceIds.has(event.getId() ?? ''),
+      editingEventId: attachmentEditId,
       keepIds: findResultId ? new Set([...membershipPinnedIds, findResultId]) : membershipPinnedIds,
     });
   }, [
+    attachmentEditId,
     attachmentPins,
     attachmentThreadRecords,
     findResultId,

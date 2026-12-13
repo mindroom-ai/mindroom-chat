@@ -93,6 +93,7 @@ export const attachmentSendRows = ({
   timelineSet = room.getUnfilteredTimelineSet(),
   isHidden,
   keepIds,
+  editingEventId,
   forksByPoint,
 }: {
   room: Room;
@@ -103,6 +104,7 @@ export const attachmentSendRows = ({
   timelineSet?: EventTimelineSet;
   isHidden?: (event: MatrixEvent) => boolean;
   keepIds?: ReadonlySet<string>;
+  editingEventId?: string;
   forksByPoint?: ReadonlyMap<string, unknown>;
 }): AttachmentSendRows => {
   // Loaded peers come first so moving the window cannot reorder a send's media.
@@ -137,7 +139,9 @@ export const attachmentSendRows = ({
     )
       continue;
     const attached =
-      isRelated && keepIds?.size ? tail.filter((event) => !keepIds.has(event.getId()!)) : tail;
+      isRelated && (keepIds?.size || editingEventId)
+        ? tail.filter((event) => event.getId() !== editingEventId && !keepIds?.has(event.getId()!))
+        : tail;
     if (!attached.length) continue;
     byAnchor.set(
       id,

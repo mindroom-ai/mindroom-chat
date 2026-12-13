@@ -705,6 +705,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const forksByThread = useRoomThreadForks(room, mx, relatedKeys.length > 0);
   const attachmentPins = relatedKeys.length ? roomPins : undefined;
+  const attachmentEditId = relatedKeys.length ? feature.editingEventId : undefined;
   const attachmentSends = useMemo(() => {
     void [attachmentPins, rowDataRevision];
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
@@ -725,10 +726,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           forkPrefixEventIds.has(id)
         );
       },
+      editingEventId: attachmentEditId,
       keepIds: findResultId ? new Set([...pinnedRowIds, findResultId]) : pinnedRowIds,
       forksByPoint,
     });
   }, [
+    attachmentEditId,
     attachmentPins,
     findResultId,
     findSearching,
