@@ -404,12 +404,11 @@ test('opens and closes Markdown message details without scrolling', async ({ pag
     msgtype: 'm.text',
     body: 'What is included in the sample release?',
   });
-  const reply = (body: string, html: string) =>
-    sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+  const reply = (accessToken: string, body: string, html?: string) =>
+    sendRoomMessage(HOMESERVER, accessToken, roomId, {
       msgtype: 'm.text',
       body,
-      format: 'org.matrix.custom.html',
-      formatted_body: html,
+      ...(html === undefined ? {} : { format: 'org.matrix.custom.html', formatted_body: html }),
       'm.relates_to': {
         rel_type: 'm.thread',
         event_id: rootId,
@@ -417,27 +416,53 @@ test('opens and closes Markdown message details without scrolling', async ({ pag
         'm.in_reply_to': { event_id: rootId },
       },
     });
-  const notes = (label: string) =>
-    Array.from({ length: 18 }, (_, i) => `<p>${label} ${i + 1}: Ready for review.</p>`).join('');
+  // Alternate senders so the thread keeps its history instead of folding a run of agent replies.
+  for (let i = 1; i <= 8; i += 1) {
+    await reply(reader.accessToken, `Is preview check ${i} ready for review?`);
+    await reply(agent.accessToken, `Preview check ${i} is ready for the sample release.`);
+  }
+  await reply(reader.accessToken, 'Please summarize the changes and the final review steps.');
+
   const title = 'Sample release breakdown';
   const rows = Array.from(
     { length: 32 },
     (_, i) => `<tr><td>Preview item ${i + 1}</td><td>Ready for review</td></tr>`
   ).join('');
   const heading = '<thead><tr><th>Change</th><th>Status</th></tr></thead>';
-  await reply('Release preview notes', notes('Preview note'));
+  // Leave enough report content after the summary to place it mid-viewport while closed.
+  const checklist = [
+    'Create a sample workspace.',
+    'Open the preview dashboard.',
+    'Load the example project.',
+    'Check the overview cards.',
+    'Try the date filter.',
+    'Reset the filter to its default.',
+    'Switch to the compact layout.',
+    'Switch back to the default layout.',
+    'Download a sample export.',
+    'Compare the export to the preview.',
+    'Record any unexpected behavior.',
+    'Mark the review complete.',
+  ];
   await reply(
+    agent.accessToken,
     title,
-    `<details><summary>${title}</summary><table>${heading}<tbody>${rows}</tbody></table></details>`
+    [
+      '<p>The sample release is ready for preview in a fresh workspace.</p>',
+      '<p>This build updates the dashboard layout and the example export.</p>',
+      '<p>The table lists the changes available for review in this build.</p>',
+      `<details><summary>${title}</summary><table>${heading}<tbody>${rows}</tbody></table></details>`,
+      '<p>Start with the sample project so the checks use the same example data.</p>',
+      '<p>Run through this checklist before signing off on the preview:</p>',
+      `<ol>${checklist.map((item) => `<li>${item}</li>`).join('')}</ol>`,
+      '<p>Record any feedback in the sample review log before the next preview.</p>',
+    ].join('')
   );
-  await reply('Release follow-up checklist', notes('Checklist item'));
-  const end = 'End of the sample release notes.';
-  await reply(end, `<p>${end}</p>`);
 
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
   await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-  await waitAtBottom(page, end);
-  const details = replyWith(page, title).locator('details');
+  const report = await waitAtBottom(page, title);
+  const details = report.locator('details');
   const summary = details.locator(':scope > summary');
   await expect(details).not.toHaveAttribute('open');
   const bottom = (await threadScroller(page))!;
@@ -467,4 +492,5 @@ test('opens and closes Markdown message details without scrolling', async ({ pag
   await expect(details).not.toHaveAttribute('open');
   await waitFrames(page, 6);
   expect(Math.abs((await threadScroller(page))!.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await summary.boundingBox())!.y - summaryTop)).toBeLessThanOrEqual(1);
 });
