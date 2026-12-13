@@ -494,7 +494,7 @@ describe('runThreadOpenSdkBootstrap', () => {
         threadRootId: '$root',
       });
       const room = makeRoom({ liveEvents: [root] });
-      const thread = room.createThread('$root', root);
+      room.createThread('$root', root);
       const success = outcome === 'reply page';
       const unavailable = outcome === 'missing chunk';
       const offline = new Error('Offline');
@@ -519,7 +519,7 @@ describe('runThreadOpenSdkBootstrap', () => {
         )
       ).toBe(success);
       expect(mx.fetchRelations).toHaveBeenCalledOnce();
-      expect(thread.events).toEqual(success ? [reply] : []);
+      expect((room as unknown as Room).getThread('$root')?.events).toEqual(success ? [reply] : []);
       if (success) expect(onBootstrap).not.toHaveBeenCalledWith({ kind: 'load-error' });
       else expect(onBootstrap).toHaveBeenCalledExactlyOnceWith({ kind: 'load-error' });
       if (unavailable) expect(onHistoryUnavailable).toHaveBeenCalledExactlyOnceWith(false);
