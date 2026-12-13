@@ -60,6 +60,10 @@ it.each([
   ['api/reminders', 'GET', false],
   ['/api/client-sessions', 'POST', false],
   ['/api/rooms/room/secret-requests/id', 'POST', false],
+  ['/api/rooms/room/workspaces', 'GET', true],
+  ['/api/rooms/room/agents/agent/workspace/file', 'GET', true],
+  ['/api/rooms/room/agents/agent/workspace/file', 'PUT', true],
+  ['/api/rooms/room/agents/agent/workspace/files', 'GET', false],
   ['api/plugins/demo/items', 'GET', false],
 ] as const)('classifies Matrix HTTP route %s (%s) as %s', (path, method, allowed) => {
   expect(isMatrixHttpRoute(path, method)).toBe(allowed);
@@ -105,29 +109,21 @@ it.each([
 });
 
 it.each([
-  ['', 'GET', true],
-  ['/status', 'GET', true],
-  ['/resolve', 'GET', true],
-  ['/folders', 'POST', true],
-  ['/entries', 'POST', true],
-  ['/entries/entry-id', 'DELETE', true],
-  ['/entries/entry-id', 'GET', true],
-  ['/entries/entry-id', 'PATCH', true],
-  ['/entries/entry-id/content', 'GET', true],
-  ['/entries/entry-id/content', 'PUT', true],
-  ['/entries/entry-id/versions', 'GET', true],
-  ['/entries/entry-id/versions/1/restore', 'POST', true],
-  ['/trash', 'GET', true],
-  ['/trash/entry-id', 'DELETE', true],
-  ['/trash/entry-id/restore', 'POST', true],
-  ['/upload', 'POST', false],
-  ['/entries/entry-id/upload', 'PUT', false],
-  ['/entries/entry-id/raw-ticket', 'POST', false],
-  ['/entries/entry-id/raw', 'GET', false],
-  ['/entries/entry-id/raw', 'HEAD', false],
-  ['/', 'GET', false],
-  ['/entries/entry-id/versions/1', 'GET', false],
-  ['', 'OPTIONS', false],
-] as const)('classifies Room Files route /files%s (%s) as %s', (suffix, method, allowed) => {
-  expect(isMatrixHttpRoute(`/api/rooms/!room:example.test/files${suffix}`, method)).toBe(allowed);
+  '',
+  '/status',
+  '/resolve',
+  '/folders',
+  '/entries',
+  '/entries/entry-id',
+  '/entries/entry-id/content',
+  '/entries/entry-id/versions',
+  '/entries/entry-id/versions/1/restore',
+  '/trash',
+  '/trash/entry-id',
+  '/trash/entry-id/restore',
+])('rejects the former Matrix HTTP route /files%s', (suffix) => {
+  const path = `/api/rooms/!room:example.test/files${suffix}`;
+  for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+    expect(isMatrixHttpRoute(path, method), method).toBe(false);
+  }
 });

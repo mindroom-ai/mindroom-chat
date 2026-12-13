@@ -1,13 +1,11 @@
-import { createAgentRoom, expect, test, uniqueWord } from '../helpers/agentStack';
+import { expect, test, uniqueWord } from '../helpers/agentStack';
 import { createRoom } from '../helpers/createRoom';
 import {
   assertReloadPersists,
   attachDisposableJourneyGuards,
   captureJourneyShot,
-  checkThemeAndNarrowLayout,
 } from '../helpers/liveJourney';
 import { fillPollEditor, submitPollEditor } from '../helpers/polls';
-import { roomHeader } from '../helpers/roomMenu';
 
 test.use({
   agentStackArgs: ['--client-sessions'],
@@ -75,41 +73,5 @@ test('creates, changes a vote on, and closes a poll', async ({ page, stack }, te
   await checkClosed();
   await assertReloadPersists(page, checkClosed);
   await captureJourneyShot(page, testInfo, 'closed-poll');
-  assertNoJourneyErrors();
-});
-
-test('uploads a Room File and finds it again after reload', async ({ page, stack }, testInfo) => {
-  const { assertNoJourneyErrors } = attachDisposableJourneyGuards(page, stack.homeserver);
-  const room = await createAgentRoom(stack, `Studio files ${uniqueWord('files')}`, false);
-  await page.goto(`/home/${encodeURIComponent(room)}`);
-  const openFiles = () =>
-    roomHeader(page)
-      .getByRole('button', { name: 'Room files', exact: true })
-      .click({ timeout: 60_000 });
-  const panel = page.getByRole('region', { name: 'Room files', exact: true });
-  const upload = panel.getByRole('button', { name: 'Upload files', exact: true });
-  const filename = 'quarterly-plan.txt';
-  const content = 'Sketch three poster ideas for the spring workshop.';
-  const entry = panel.getByRole('listitem').filter({ hasText: filename });
-
-  await openFiles();
-  const chooser = page.waitForEvent('filechooser');
-  await upload.click();
-  await (
-    await chooser
-  ).setFiles({ name: filename, mimeType: 'text/plain', buffer: Buffer.from(content) });
-  await expect(entry).toBeVisible();
-  await assertReloadPersists(page, async () => {
-    await openFiles();
-    await expect(entry).toBeVisible();
-    await entry.getByRole('button', { name: 'Preview', exact: true }).click();
-    await expect(panel.getByText(content, { exact: true })).toBeVisible();
-    await panel.getByRole('button', { name: 'Back', exact: true }).click();
-  });
-  await checkThemeAndNarrowLayout(page, {
-    checkVisible: (check) =>
-      check(panel.getByRole('heading', { name: 'Room files' }), upload, entry),
-  });
-  await captureJourneyShot(page, testInfo, 'room-files');
   assertNoJourneyErrors();
 });

@@ -20,7 +20,7 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
   }
   if (/^\/api\/sharing\/items\/[^/]+\/(?:share|dismiss)$/.test(path)) return verb === 'POST';
   if (/^\/api\/sharing\/rules\/[^/]+$/.test(path)) return verb === 'PATCH' || verb === 'DELETE';
-  return /^\/api\/(?:plugins\/[^/]+\/.*|client\/triggers|calls\/v1\/rooms\/[^/]+\/agents|rooms\/[^/]+\/(?:workspaces|terminals|agents\/[^/]+\/(?:profile|terminals(?:\/[^/]+)?|workspace\/(?:entry|file|folder|move))|triggers(?:\/[^/]+)?|files(?:\/(?:status|resolve|folders|entries(?:\/[^/]+(?:\/content|\/versions(?:\/[^/]+\/restore)?)?)?|trash(?:\/[^/]+(?:\/restore)?)?))?)|composer\/v1\/(?:status|rewrite)|dictation\/v1\/(?:status|transcribe)|call-transcripts\/v1\/(?:rooms\/[^/]+\/call|calls\/[^/]+\/(?:leave|pause|speech)))$/.test(
+  return /^\/api\/(?:plugins\/[^/]+\/.*|client\/triggers|calls\/v1\/rooms\/[^/]+\/agents|rooms\/[^/]+\/(?:workspaces|terminals|agents\/[^/]+\/(?:profile|terminals(?:\/[^/]+)?|workspace\/(?:entry|file|folder|move))|triggers(?:\/[^/]+)?)|composer\/v1\/(?:status|rewrite)|dictation\/v1\/(?:status|transcribe)|call-transcripts\/v1\/(?:rooms\/[^/]+\/call|calls\/[^/]+\/(?:leave|pause|speech)))$/.test(
     path
   );
 };
