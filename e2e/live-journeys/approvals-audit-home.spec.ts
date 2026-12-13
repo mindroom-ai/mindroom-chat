@@ -2,6 +2,7 @@ import {
   expect,
   messageRow,
   openLobby,
+  scrollHomeToRoom,
   sendFromComposer,
   streamStatus,
   test,
@@ -16,7 +17,7 @@ import {
   captureJourneyShot,
   checkThemeAndNarrowLayout,
 } from '../helpers/liveJourney';
-import { createPrivateRoom, setDirectAccountData } from '../helpers/matrix';
+import { createPrivateRoom, matrixFetch, setAccountData } from '../helpers/matrix';
 
 test.use({
   agentStackArgs: ['--client-sessions'],
@@ -108,7 +109,12 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   };
   await filterApproval();
   await status.selectOption('denied');
-  await expect(matching).toHaveCount(0);
+  const deniedList = audit.getByRole('list', { name: 'Agent actions', exact: true }).filter({
+    hasNot: page.getByRole('listitem').filter({ hasNot: page.getByText('Denied', { exact: true }) }),
+  });
+  const empty = audit.getByText('No agent activity matches these filters.', { exact: true });
+  // No list is rendered while loading. Require the loaded empty state or only denied rows.
+  await expect(empty.or(deniedList)).toBeVisible({ timeout: 30_000 });
   await status.selectOption('approved');
   await expect(matching.first()).toBeVisible();
 
@@ -150,38 +156,73 @@ test('browses Home Rooms, Direct messages and Agents in both themes and widths',
     createRoom(homeserver, accessToken, { name: roomName }),
     createPrivateRoom(homeserver, accessToken, { name: dmName, isDirect: true }),
   ]);
-  await setDirectAccountData(homeserver, accessToken, userId, userId, direct);
-  await page.goto(`/home/${encodeURIComponent(room)}`);
-  await page
-    .getByRole('navigation', { name: 'Main', exact: true })
-    .getByRole('button', { name: /^Home(?:,|$)/ })
-    .click();
-  await expect(page).toHaveURL(/\/home\/$/);
-  const home = page.getByRole('navigation', { name: 'Home', exact: true });
-  const tab = (name: string) => home.getByRole('tab', { name: new RegExp(`^${name}(?:,|$)`) });
-  const tabs = [tab('Rooms'), tab('DMs'), tab('Agents')];
+  const readDirects = (): Promise<Record<string, string[]>> =>
+    matrixFetch<Record<string, string[]>>(
+      homeserver,
+      `/user/${encodeURIComponent(userId)}/account_data/m.direct`,
+      { accessToken }
+    ).catch((error: unknown) => {
+      if (error instanceof Error && error.message.startsWith('Matrix API 404 ')) return {};
+      throw error;
+    });
+  try {
+    const directs = await readDirects();
+    await setAccountData(homeserver, accessToken, userId, 'm.direct', {
+      ...directs,
+      [userId]: [...(directs[userId] ?? []), direct],
+    });
+    await page.goto(`/home/${encodeURIComponent(room)}`);
+    await page
+      .getByRole('navigation', { name: 'Main', exact: true })
+      .getByRole('button', { name: /^Home(?:,|$)/ })
+      .click();
+    await expect(page).toHaveURL(/\/home\/$/);
+    const home = page.getByRole('navigation', { name: 'Home', exact: true });
+    const tab = (name: string) => home.getByRole('tab', { name: new RegExp(`^${name}(?:,|$)`) });
+    const tabs = [tab('Rooms'), tab('DMs'), tab('Agents')];
 
-  await checkThemeAndNarrowLayout(page, {
-    checkVisible: async (check) => {
-      await tab('Rooms').click();
-      const rooms = home.getByTestId('room-nav-category');
-      await check(...tabs, rooms.getByRole('link', { name: roomName }));
-      await tab('DMs').click();
-      const dms = home.getByTestId('home-direct-section');
-      await check(
-        ...tabs,
-        home.getByRole('textbox', { name: 'Filter direct messages' }),
-        dms.getByRole('link', { name: new RegExp(dmName) })
+    await checkThemeAndNarrowLayout(page, {
+      checkVisible: async (check) => {
+        await tab('Rooms').click();
+        await scrollHomeToRoom(page, room);
+        const rooms = home.getByTestId('room-nav-category');
+        await check(...tabs, rooms.getByRole('link', { name: roomName }));
+        await tab('DMs').click();
+        const dmFilter = home.getByRole('textbox', { name: 'Filter direct messages' });
+        await dmFilter.fill(dmName);
+        const dms = home.getByTestId('home-direct-section');
+        await check(...tabs, dmFilter, dms.getByRole('link', { name: new RegExp(dmName) }));
+        await tab('Agents').click();
+        const agents = home.getByTestId('home-agents-section');
+        await check(
+          ...tabs,
+          home.getByRole('textbox', { name: 'Filter agents' }),
+          agents.getByText('Helper', { exact: true })
+        );
+      },
+    });
+    await captureJourneyShot(page, testInfo, 'home-agents');
+    assertNoJourneyErrors();
+  } finally {
+    const { [userId]: ownDirects, ...otherDirects } = await readDirects();
+    if (ownDirects?.includes(direct)) {
+      const remaining = ownDirects.filter((id) => id !== direct);
+      await setAccountData(
+        homeserver,
+        accessToken,
+        userId,
+        'm.direct',
+        remaining.length ? { ...otherDirects, [userId]: remaining } : otherDirects
       );
-      await tab('Agents').click();
-      const agents = home.getByTestId('home-agents-section');
-      await check(
-        ...tabs,
-        home.getByRole('textbox', { name: 'Filter agents' }),
-        agents.getByText('Helper', { exact: true })
-      );
-    },
-  });
-  await captureJourneyShot(page, testInfo, 'home-agents');
-  assertNoJourneyErrors();
+    }
+    await Promise.all(
+      [room, direct].map((id) =>
+        matrixFetch(homeserver, `/rooms/${encodeURIComponent(id)}/leave`, {
+          method: 'POST',
+          accessToken,
+          body: '{}',
+        })
+      )
+    );
+  }
 });

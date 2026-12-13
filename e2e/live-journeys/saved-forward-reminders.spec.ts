@@ -1,5 +1,12 @@
 import type { Page } from '@playwright/test';
-import { createAgentRoom, expect, sendFromComposer, test, uniqueWord } from '../helpers/agentStack';
+import {
+  createAgentRoom,
+  expect,
+  scrollHomeToRoom,
+  sendFromComposer,
+  test,
+  uniqueWord,
+} from '../helpers/agentStack';
 import { createRoom } from '../helpers/createRoom';
 import {
   assertReloadPersists,
@@ -101,6 +108,7 @@ test('forwards a message and a note to another room', async ({ page, stack }, te
   await expect(dialog).toBeHidden();
 
   const nav = page.getByRole('navigation', { name: 'Home', exact: true });
+  await scrollHomeToRoom(page, destination);
   await nav.getByRole('link', { name: destinationName }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).pathname))
