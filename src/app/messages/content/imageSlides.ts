@@ -23,7 +23,7 @@ export type ImageSlide = {
 
 type ImageSlidesScope = {
   getSlides: () => readonly ImageSlide[];
-  openViewer?: (slide: ImageSlide) => void;
+  openViewer?: (slide: ImageSlide, attachmentKey: string) => void;
   /** The photo whose shortcuts stay hidden until the viewer closes, even while paging. */
   openingEventId?: string;
 };

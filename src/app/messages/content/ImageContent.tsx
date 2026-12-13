@@ -46,6 +46,7 @@ type RenderImageContentProps = {
 
 type ImageContentProps = {
   body: string;
+  attachmentKey: string;
   mimeType?: string;
   url: string;
   info?: IImageInfo;
@@ -105,6 +106,7 @@ export const ImageContent = as<'div', ImageContentProps>(
   (
     {
       body,
+      attachmentKey,
       url,
       mimeType,
       info,
@@ -248,7 +250,7 @@ export const ImageContent = as<'div', ImageContentProps>(
         encInfo,
         owner,
       };
-      if (imageSlides?.openViewer) imageSlides.openViewer(slide);
+      if (owner && imageSlides?.openViewer) imageSlides.openViewer(slide, attachmentKey);
       else setLocalSlide(slide);
     };
     const showViewerOnEnter = (evt: React.KeyboardEvent<HTMLElement>) => {

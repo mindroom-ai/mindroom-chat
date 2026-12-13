@@ -16,6 +16,7 @@ import {
   MText,
   MVideo,
   UnsupportedContent,
+  imageAttachmentKey,
   readFileName,
   readMediaSource,
 } from './MsgTypeRenderers';
@@ -35,7 +36,6 @@ import { PdfViewer } from '../viewers/PdfViewer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { MessageEditedContent } from './FallbackContent';
-import type { IEncryptedFile, IImageInfo } from '../../matrix/types/common';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { getMediaCaption } from './bodyUrls';
 import {
@@ -351,9 +351,14 @@ function CoreMessageContent({
     />
   );
 
-  const renderImageContent = (image: RenderImageContentArgs, style?: CSSProperties) => (
+  const renderImageContent = (
+    attachmentKey: string,
+    image: RenderImageContentArgs,
+    style?: CSSProperties
+  ) => (
     <ImageContent
       {...image}
+      attachmentKey={attachmentKey}
       style={style}
       showAttachmentShortcuts={eventType !== MessageEvent.Sticker}
       groupedAttachment={groupedAttachment}
@@ -381,25 +386,17 @@ function CoreMessageContent({
   };
 
   if (eventType === MessageEvent.Sticker) {
-    return <MSticker content={content} renderImageContent={renderImageContent} />;
+    return (
+      <MSticker
+        content={content}
+        renderImageContent={(image) => renderImageContent(imageAttachmentKey(content), image)}
+      />
+    );
   }
 
   switch (type) {
     case MsgType.Image: {
-      const file = content.file as IEncryptedFile | undefined;
-      const info = content.info as IImageInfo | undefined;
-      // Attachment changes reset thumbnail and spoiler state; caption changes do not.
-      const imageKey = JSON.stringify([
-        content.url,
-        file?.url,
-        file?.iv,
-        file?.hashes?.sha256,
-        info?.thumbnail_url,
-        info?.thumbnail_file?.url,
-        info?.thumbnail_file?.iv,
-        info?.mimetype,
-        content[MEDIA_SPOILER_PROPERTY] === true,
-      ]);
+      const imageKey = imageAttachmentKey(content);
       const photo = (
         <MImage
           key={imageKey}
@@ -407,7 +404,7 @@ function CoreMessageContent({
           outlined={outlineAttachment}
           renderAsFile={renderFile}
           keepViewerOnFallback={!!albumMore}
-          renderImageContent={renderImageContent}
+          renderImageContent={(image, style) => renderImageContent(imageKey, image, style)}
         />
       );
       return albumMore === undefined ? withCaption(photo) : photo;

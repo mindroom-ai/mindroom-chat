@@ -237,6 +237,56 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   expect(Buffer.concat(chunks).toString()).toBe(notes);
+
+  // A standalone image can change without a click or a gallery step by the reader.
+  await stageFiles(sender, [
+    { name: 'beacon.jpg', mimeType: 'image/jpeg', buffer: await drawPicture(sender, 96, 60) },
+  ]);
+  await sender.locator('[data-editable-name="RoomInput"]').press('Enter');
+  const beaconSelector = 'img[alt="beacon.jpg"]';
+  const beacon = rows.locator(beaconSelector);
+  await expect.poll(() => naturalWidth(beacon)).toBe(96);
+  await beacon.click();
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(96);
+  const beaconOriginal = await viewerImage.getAttribute('src');
+
+  const beaconId = await rows
+    .filter({ has: reader.locator(beaconSelector) })
+    .getAttribute('data-message-id');
+  const senderRow = sender.locator(`[data-message-id="${beaconId}"]`);
+  const editBeacon = async () => {
+    await senderRow.hover();
+    await senderRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  };
+  const save = senderRow.getByRole('button', { name: 'Save', exact: true });
+  await editBeacon();
+  await senderRow.locator('[data-editable-name="MediaMessageEditor"]').fill('Beacon at dusk');
+  await save.click();
+  await expect(reader.getByText('Beacon at dusk', { exact: true })).toBeVisible();
+  await expect(viewerImage).toHaveAttribute('src', beaconOriginal!);
+
+  await editBeacon();
+  await senderRow.locator('input[type="file"]').setInputFiles({
+    name: 'beacon-updated.jpg',
+    mimeType: 'image/jpeg',
+    buffer: await drawPicture(sender, 120, 75),
+  });
+  await save.click();
+  const updated = reader.locator('[data-message-id] img[alt="beacon-updated.jpg"]');
+  await expect.poll(() => naturalWidth(updated)).toBe(120);
+  await expect(viewer, 'replacing the opened attachment dismisses its viewer').toHaveCount(0);
+
+  await updated.click();
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(120);
+  await senderRow.hover();
+  await senderRow.getByRole('button', { name: 'More Options', exact: true }).click();
+  await sender.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await sender
+    .getByRole('dialog', { name: 'Delete Message' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect(updated).toHaveCount(0);
+  await expect(viewer, 'deleting the opened attachment dismisses its viewer').toHaveCount(0);
 });
 
 test('spoilers stay hidden and an oversize file does not hold back the rest', async ({

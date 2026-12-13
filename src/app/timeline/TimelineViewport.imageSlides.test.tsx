@@ -68,11 +68,11 @@ it('reads relation-only edits for both a Classic thread-reply anchor and its fol
       }),
     { initialProps: new Set<string>() }
   );
-  expect(result.current().map((slide) => [slide.body, slide.owner?.revisionId])).toEqual([
+  expect(result.current.getSlides().map((slide) => [slide.body, slide.owner?.revisionId])).toEqual([
     ['edited0.png', '$edit0'],
     ['edited1.png', '$edit1'],
   ]);
   // If the row uses a fork-prefix set, it wins over the grouped member's thread lookup.
   rerender(new Set(['$photo0']));
-  expect(result.current().map((slide) => slide.body)).toEqual(['old0.png', 'edited1.png']);
+  expect(result.current.getSlides().map((slide) => slide.body)).toEqual(['old0.png', 'edited1.png']);
 });
