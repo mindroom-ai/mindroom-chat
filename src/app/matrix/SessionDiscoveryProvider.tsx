@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { usePageResume } from '../lib/hooks/usePageResume';
 import { createMatrixFetchFn } from './client/matrixClientFactory';
 import { autoDiscovery, type AutoDiscoveryInfo } from './cs-api';
 import {
@@ -15,8 +16,9 @@ export function SessionDiscoveryProvider({ children }: { children: ReactNode }) 
     serverName: string;
     info: AutoDiscoveryInfo | undefined;
   }>();
+  const discovery = answer?.serverName === serverName ? answer : undefined;
   useEffect(() => {
-    if (!serverName) return undefined;
+    if (!serverName || discovery) return undefined;
     let cancelled = false;
     void autoDiscovery(createMatrixFetchFn(fetch), serverName).then(([, info]) => {
       if (!cancelled) setAnswer({ serverName, info });
@@ -24,9 +26,13 @@ export function SessionDiscoveryProvider({ children }: { children: ReactNode }) 
     return () => {
       cancelled = true;
     };
+  }, [serverName, discovery]);
+  const retryDiscovery = useCallback(() => {
+    // Reopen a failed check, but leave a verified answer or a request in progress alone.
+    setAnswer((last) => (last?.serverName === serverName && !last.info ? undefined : last));
   }, [serverName]);
+  usePageResume(retryDiscovery);
 
-  const discovery = answer?.serverName === serverName ? answer : undefined;
   const wellKnown = discovery?.info;
   const baseUrl =
     serverName && !discovery ? undefined : (wellKnown?.['m.homeserver'].base_url ?? null);

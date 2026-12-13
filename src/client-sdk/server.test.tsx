@@ -374,19 +374,40 @@ describe('useMindroomDeploymentServer', () => {
     expect(openId.requestToken).not.toHaveBeenCalled();
   });
 
-  it('fails closed when discovery of a listed Matrix server fails', async () => {
-    const discovery = Promise.resolve(new Response(null, { status: 503 }));
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => discovery)
-    );
-    const { result } = renderHook(useMindroomDeploymentServer, {
-      wrapper: wrapper(DEPLOYMENT, ['example.org'], true),
-    });
-    expect(result.current).toEqual({ server: undefined, pending: true });
-    await act(() => discovery);
-    expect(result.current).toEqual({ server: undefined, pending: false });
-  });
+  it.each(['online', 'pageshow'])(
+    'retries failed discovery on %s without remounting',
+    async (event) => {
+      const discovery = Promise.resolve(new Response(null, { status: 503 }));
+      let respond!: (response: Response) => void;
+      const retry = new Promise<Response>((resolve) => {
+        respond = resolve;
+      });
+      const request = vi.fn(() => retry).mockReturnValueOnce(discovery);
+      vi.stubGlobal('fetch', request);
+      const { result } = renderHook(useMindroomDeploymentServer, {
+        wrapper: wrapper(DEPLOYMENT, ['example.org'], true),
+      });
+      expect(result.current).toEqual({ server: undefined, pending: true });
+      await act(() => discovery);
+      expect(result.current).toEqual({ server: undefined, pending: false });
+
+      const resume = () =>
+        act(() => {
+          window.dispatchEvent(new Event(event));
+        });
+      resume();
+      expect(result.current).toEqual({ server: undefined, pending: true });
+      resume();
+      expect(request).toHaveBeenCalledTimes(2);
+
+      await act(async () => respond(json({ 'm.homeserver': { base_url: BASE_URL } })));
+      expect(result.current.server?.origin).toBe(DEPLOYMENT);
+      expect(result.current.pending).toBe(false);
+      resume();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(openId.requestToken).not.toHaveBeenCalled();
+    }
+  );
 
   it('returns no server outside a signed-in client or when the platform cannot reach the origin', () => {
     expect(renderHook(useMindroomDeploymentServer).result.current).toEqual({
