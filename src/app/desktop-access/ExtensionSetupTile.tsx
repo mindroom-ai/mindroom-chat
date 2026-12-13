@@ -9,6 +9,7 @@ import type {
 import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
 import { SettingTile } from '../ui/SettingTile';
+import { KitButton } from '../ui/kit/Button';
 import { openBrowserExtensionDir } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
 import { ExtensionStoreButton } from './ExtensionStoreButton';
@@ -29,6 +30,7 @@ type ExtensionSetupTileProps = {
   extensionPeer?: DesktopAccessExtensionPeer | null;
   disabled?: boolean;
   hideStoreInstall?: boolean;
+  onRetryInstall?: () => void;
 };
 
 const parseExtensionVersion = (version: string | null): bigint[] | null =>
@@ -167,6 +169,7 @@ export function ExtensionSetupTile({
   extensionPeer = null,
   disabled = false,
   hideStoreInstall = false,
+  onRetryInstall,
 }: ExtensionSetupTileProps) {
   const { t } = useTranslation();
   const dt = useDesktopT();
@@ -255,9 +258,18 @@ export function ExtensionSetupTile({
         )}
       </Text>
       {!installed && syncError && (
-        <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-          {syncError}
-        </Text>
+        <>
+          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+            {syncError}
+          </Text>
+          {onRetryInstall && (
+            <Box alignItems="Center">
+              <KitButton size="sm" disabled={disabled} onClick={onRetryInstall}>
+                {dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}
+              </KitButton>
+            </Box>
+          )}
+        </>
       )}
       {installed && (
         <div className={css.ExtensionPanelBody}>

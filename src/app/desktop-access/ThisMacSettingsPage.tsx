@@ -66,6 +66,7 @@ function ThisMacSettings({
     snapshot,
     deviceSnapshot,
     error: loadError,
+    refresh,
   } = useDesktopAccessSnapshot({
     accountKey,
     pollAccessibility: desktopAvailable,
@@ -433,6 +434,7 @@ function ThisMacSettings({
                 extensionPeer={deviceSnapshot.browserExtensionPeer}
                 hideStoreInstall={canSetUpExtension}
                 disabled={busyKey !== null}
+                onRetryInstall={() => void runAction('retryExtensionInstall', refresh)}
               />
             </SettingsSection>
           )}

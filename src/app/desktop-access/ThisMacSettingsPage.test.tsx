@@ -1302,6 +1302,17 @@ describe('ThisMacSettingsPage', () => {
 
       const retry = account.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
       expect(retry.disabled).toBe(false);
+      retry.focus();
+      expect(document.activeElement).toBe(retry);
+      act(() => {
+        pushStatus({
+          ...snapshot,
+          browserExtensionPeer: { ...snapshot.browserExtensionPeer!, state: 'connected' },
+        });
+      });
+      expect(account.queryByRole('button', { name: STORE_INSTALL })).toBeNull();
+      expect(retry.matches(':focus')).toBe(true);
+
       const otherError =
         'MindRoom Browser Control extension is not connected. See https://example.org/support.';
       vi.mocked(access.browserConnect).mockResolvedValueOnce({
@@ -1771,39 +1782,33 @@ describe('ThisMacSettingsPage', () => {
       'Check the extension setup below before trying Connect again.'
     );
     expect(screen.queryByRole('button', { name: STORE_INSTALL })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Copy Path' })).toBeNull();
     expect(document.querySelector('details')).toBeNull();
 
     // When install fails with a syncError, surface the error instead of the update-MindRoom note.
     cleanup();
-    installDesktopAccess(
-      makeSnapshot({
-        status: {
-          ...base.status!,
-          browser: {
-            configured: true,
-            mode: 'extension',
-            cdp_url: null,
-            allow_loopback: null,
-            executable_path: null,
-            user_data_dir: null,
-            runtime: 'available',
-            extension: 'disconnected',
-            reconnect_token_configured: false,
-            last_error: NO_EXTENSION_PEER_ERROR,
-            stable_targeting: false,
-          },
+    const failed = makeSnapshot({
+      status: {
+        ...base.status!,
+        browser: {
+          ...base.status!.browser!,
+          configured: true,
+          mode: 'extension',
+          extension: 'disconnected',
+          last_error: NO_EXTENSION_PEER_ERROR,
         },
-        browserExtension: {
-          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
-          extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
-          installed: false,
-          installedManifestBrowsers: [],
-          syncError: 'EACCES: cannot write browser-extension directory',
-        },
-      })
-    );
+      },
+      browserExtension: {
+        extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+        extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+        installed: false,
+        installedManifestBrowsers: [],
+        syncError: 'EACCES: cannot write browser-extension directory',
+      },
+    });
+    const access = installDesktopAccess(failed);
 
     render(
       <Provider store={createStore()}>
@@ -1828,6 +1833,20 @@ describe('ThisMacSettingsPage', () => {
     ).toBeTruthy();
     expect(screen.queryByText('Update MindRoom to get the browser extension.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
+
+    vi.mocked(access.status).mockClear();
+    vi.mocked(access.status).mockResolvedValueOnce({
+      ok: true,
+      value: {
+        ...failed,
+        browserExtension: { ...failed.browserExtension!, installed: true, syncError: null },
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const install = await screen.findByRole('button', { name: STORE_INSTALL });
+    expect(install.getAttribute('data-open-external')).toBe(CHROME_WEB_STORE_URL);
+    expect(access.status).toHaveBeenCalledExactlyOnceWith();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('hides the extension setup tile while Browser Control is disabled in extension mode and shows it once enabled', async () => {

@@ -300,6 +300,8 @@ export function BrowserControlSection({
   const showNoPeerError = canSetUpExtension && noPeerError;
   const showExtensionInstall = canSetUpExtension && snapshot?.browserExtension?.installed === true;
   const extensionSetupHint = t('featureUi.desktopAccess.browserControl.connectionExtensionSetup');
+  // Don't move a focused Connect button when the shared extension peer comes online.
+  const stackConnectionActions = selectedMode === 'extension';
 
   const connectionActions = (
     <Box alignItems="Center" gap="200" wrap="Wrap">
@@ -483,7 +485,7 @@ export function BrowserControlSection({
               ? t('featureUi.desktopAccess.browserControl.extensionDescription')
               : connectionDescription
         }
-        after={showExtensionInstall ? undefined : connectionActions}
+        after={stackConnectionActions ? undefined : connectionActions}
       >
         {showNoPeerError && (
           <Text size="T200" priority="300" role="alert">
@@ -492,7 +494,7 @@ export function BrowserControlSection({
               : t('featureUi.desktopAccess.browserControl.connectionExtensionSetupBlocked')}
           </Text>
         )}
-        {showExtensionInstall && connectionActions}
+        {stackConnectionActions && connectionActions}
       </SettingTile>
     </SettingsSection>
   );
