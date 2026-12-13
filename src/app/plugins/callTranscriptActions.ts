@@ -7,7 +7,12 @@ import { isPluginEnabled } from './pluginDeploymentConfig';
 import type { RegisteredPlugin } from './registry';
 
 /** The transcript as parsed and validated by the call card, and the room it was posted in. */
-export type CallTranscriptActionProps = { room: Room; transcript: CallTranscript };
+export type CallTranscriptActionProps = {
+  room: Room;
+  transcript: CallTranscript;
+  /** The Matrix event ID of the source message, if available. */
+  readonly eventId?: string;
+};
 
 export type CallTranscriptAction = {
   /** Unique among this plugin's transcript actions. */

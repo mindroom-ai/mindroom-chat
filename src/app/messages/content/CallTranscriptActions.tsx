@@ -15,7 +15,7 @@ export function CallTranscriptActions({
   transcript,
   eventId,
   sender,
-}: CallTranscriptActionProps & { eventId?: string; sender?: string }) {
+}: CallTranscriptActionProps & { sender?: string }) {
   const config = usePluginClientConfig();
   const actions = enabledCallTranscriptActions(registeredPlugins, config);
   if (actions.length === 0) return null;
@@ -34,7 +34,7 @@ export function CallTranscriptActions({
           }}
         >
           <Suspense fallback={null}>
-            <Component room={room} transcript={transcript} />
+            <Component room={room} transcript={transcript} eventId={eventId} />
           </Suspense>
         </ErrorBoundary>
       ))}

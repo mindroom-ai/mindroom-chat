@@ -166,12 +166,16 @@ describe('a voice call transcript message', () => {
     sender = AGENT,
     highlightRegex?: RegExp,
     hydrate: boolean | undefined = undefined,
-    { hasRoom = true, config = {} }: { hasRoom?: boolean; config?: ClientConfig } = {}
+    {
+      hasRoom = true,
+      config = {},
+      eventId = '$call',
+    }: { hasRoom?: boolean; config?: ClientConfig; eventId?: string | null } = {}
   ) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
       room_id: ROOM_ID,
-      event_id: '$call',
+      event_id: eventId ?? undefined,
       sender,
       origin_server_ts: 1,
       content,
@@ -253,7 +257,7 @@ describe('a voice call transcript message', () => {
     act(() => toggle()?.click());
 
     const expected: CallTranscript = { durationSeconds: 125, turns: VALID.turns };
-    expect(renderAction).toHaveBeenCalledWith({ room, transcript: expected });
+    expect(renderAction).toHaveBeenCalledWith({ room, transcript: expected, eventId: '$call' });
     expect(renderAction.mock.lastCall?.[0].room).toBe(room);
     expect(groups()).toHaveLength(4);
     expect(groups()[3]?.parentElement?.nextElementSibling).toBe(action());
@@ -265,6 +269,29 @@ describe('a voice call transcript message', () => {
 
     act(() => toggle()?.click());
     expect(action()).toBeNull();
+  });
+
+  it('passes the Matrix event ID for identical transcripts without relying on IDs in the body', () => {
+    enableActions();
+    const content = { ...transcriptContent(VALID), event_id: '$embedded' };
+    const show = (eventId: string | null) =>
+      render(content, AGENT, /loud/i, undefined, { eventId });
+    show('$first');
+    expect(renderAction.mock.lastCall?.[0].eventId).toBe('$first');
+    act(() => action()?.click());
+    expect(action()?.textContent).toBe('Selected');
+    show('$second');
+    expect(renderAction.mock.lastCall?.[0].eventId).toBe('$second');
+    expect(action()?.textContent).toBe('Select');
+
+    renderAction.mockClear();
+    show('~local');
+    expect(renderAction).toHaveBeenCalled();
+    expect(renderAction.mock.lastCall?.[0].eventId).toBeUndefined();
+    renderAction.mockClear();
+    show(null);
+    expect(renderAction).toHaveBeenCalled();
+    expect(renderAction.mock.lastCall?.[0].eventId).toBeUndefined();
   });
 
   it('resets plugin state only when the transcript changes and respects deployment disablement', () => {

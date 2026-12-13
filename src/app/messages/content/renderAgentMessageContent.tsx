@@ -11,6 +11,7 @@ import {
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
+import { isEventId } from '../../lib/matrixIds';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
@@ -532,12 +533,13 @@ function AgentTextMessage({
     </>
   );
 
+  const sourceEventId = mEvent?.getId();
   return callTranscript ? (
     <CallTranscriptCard
       transcript={callTranscript}
       sender={mEvent?.getSender()}
       roomId={options.roomId ?? mEvent?.getRoomId()}
-      eventId={options.eventId ?? mEvent?.getId()}
+      eventId={isEventId(sourceEventId) ? sourceEventId : undefined}
       partialPreview={!resolved.isCompleteContent}
       fallback={textElement}
       highlightRegex={options.highlightRegex}
