@@ -14,6 +14,7 @@ import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { contentResizeEntries, ingestLiveFrame } from './test-utils/liveEndFixture';
 import {
   computeHeldEndSpacer,
+  isAtHeldListEnd,
   useHeldRowsLayout,
   useThreadOpeningPin,
   useTimelineLiveEnd,
@@ -886,6 +887,105 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => renderer?.unmount());
     liveReplies.clear();
   });
+
+  it('clamps held list end at scrollTop 0 when pending shrink exceeds scrollable range', () => {
+    const { scroller } = createTrackedScroller();
+    scroller.scrollHeight = 592;
+    scroller.clientHeight = 578;
+    scroller.setScrollTopSilent(0);
+    expect(isAtHeldListEnd(scroller as unknown as HTMLElement, true, () => 144)).toBe(true);
+    scroller.setScrollTopSilent(14);
+    expect(isAtHeldListEnd(scroller as unknown as HTMLElement, true, () => 144)).toBe(false);
+    expect(isAtHeldListEnd(scroller as unknown as HTMLElement, false, () => 144)).toBe(false);
+  });
+
+  it.each(['scroll-before-commit', 'commit-before-scroll'] as const)(
+    'keeps an unarmed live pin across a held shrink clamping scrollTop to 0 (%s)',
+    (order) => {
+      const ro = stubResizeObserver();
+      const { scroller } = createTrackedScroller(() => scroller.dispatch('scroll'));
+      scroller.scrollHeight = 592;
+      scroller.clientHeight = 578;
+      scroller.setScrollTopSilent(14);
+      const content = {} as HTMLElement;
+      const contentRef = { current: content };
+      const liveReplies = new LiveReplyStore();
+      const atLiveEndRef = { current: true };
+      const scrollToBottomRef = { current: { count: 0, smooth: false } };
+      const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+      let pendingShrink = 0;
+      let listHeightHeld = false;
+      const virtualizer = {
+        scrollToIndex: vi.fn(() => {
+          const end = Math.max(0, scroller.scrollHeight - scroller.clientHeight - pendingShrink);
+          scroller.scrollTo({ top: end });
+        }),
+        cancelScroll: vi.fn(),
+      };
+
+      function Room({ itemCount }: { itemCount: number }) {
+        useTimelineLiveEnd({
+          surface: 'room',
+          itemCount,
+          virtualizer,
+          listHeightHeld,
+          pendingListShrinkPx: () => pendingShrink,
+          opensAtLatest: true,
+          scrollElement: scroller as unknown as HTMLElement,
+          scrollToBottomRef,
+          committedView: '!room||threaded',
+          contentRef,
+          atLiveEndRef,
+          bottomFollow,
+          liveReplies,
+          roomId: ROOM,
+        });
+        return null;
+      }
+
+      let renderer: ReactTestRenderer | undefined;
+      act(() => {
+        renderer = create(<Room itemCount={6} />);
+      });
+      act(() => ro.resize?.(contentResizeEntries(content, 592)));
+      // Initial open settles and disarms explicit bottomFollow while reader stays at bottom (14 px).
+      act(() => scroller.dispatch('pointerdown'));
+      expect(bottomFollow.isArmed()).toBe(false);
+
+      // Gappy sync reset requests a live bottom pin while an intermediate commit hides RoomIntro
+      // (-144 px) under a held sizer (592 px), clamping scrollTop from 14 to 0 before relink arrives.
+      requestLiveBottomPin(scrollToBottomRef, false);
+      pendingShrink = 144;
+      listHeightHeld = true;
+      if (order === 'scroll-before-commit') {
+        scroller.setScrollTopSilent(0);
+        act(() => scroller.dispatch('scroll'));
+        act(() => renderer?.update(<Room itemCount={6} />));
+      } else {
+        act(() => renderer?.update(<Room itemCount={6} />));
+      }
+      expect(scroller.scrollTop).toBe(0);
+      virtualizer.scrollToIndex.mockClear();
+      scroller.scrollTo.mockClear();
+
+      // Relink commits the gap messages (1770 px): pin must still be alive and scroll to newest row.
+      pendingShrink = 0;
+      listHeightHeld = false;
+      scroller.scrollHeight = 1770;
+      act(() => renderer?.update(<Room itemCount={40} />));
+      expect(virtualizer.scrollToIndex).toHaveBeenCalledWith(39, { align: 'end' });
+      expect(scroller.scrollTop).toBe(1192);
+
+      // Post-paint row measurement growth continues to follow to the live end.
+      scroller.scrollHeight = 1850;
+      act(() => ro.resize?.(contentResizeEntries(content, 1850)));
+      expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 1272, behavior: 'instant' });
+      expect(scroller.scrollTop).toBe(1272);
+
+      act(() => renderer?.unmount());
+      liveReplies.clear();
+    }
+  );
 });
 
 describe('useHeldRowsLayout', () => {

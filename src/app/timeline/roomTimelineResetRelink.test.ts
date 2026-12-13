@@ -4,6 +4,7 @@ import { RoomEvent, type EventTimeline, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
+import type { ScrollToBottomState } from './bottomFollowOwner';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 
 const makeEventTimeline = (): EventTimeline => ({ __timeline: true }) as unknown as EventTimeline;
@@ -32,7 +33,7 @@ type HarnessProps = {
   rebuildTimeline: () => Timeline;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
   atBottom?: boolean;
-  scrollToBottomRef?: { current: { count: number; smooth: boolean } };
+  scrollToBottomRef?: { current: ScrollToBottomState };
 };
 
 const Harness = ({
@@ -134,21 +135,27 @@ describe('useRoomTimelineResetRelink', () => {
   });
 
   it.each([
-    ['pinned', true, 1],
-    ['scrolled up', false, 0],
-  ])('keeps a %s reader bottom-pin state', (_label, atBottom, expectedCount) => {
-    const state = setup();
-    const scrollToBottomRef = { current: { count: 0, smooth: true } };
-    state.mount({ atBottom, scrollToBottomRef });
-    state.setLiveTimeline(state.newLiveTimeline);
+    ['pinned', true, 1, true],
+    ['scrolled up', false, 0, undefined],
+  ])(
+    'keeps a %s reader bottom-pin state',
+    (_label, atBottom, expectedCount, expectedFollowGrowth) => {
+      const state = setup();
+      const scrollToBottomRef: { current: ScrollToBottomState } = {
+        current: { count: 0, smooth: true },
+      };
+      state.mount({ atBottom, scrollToBottomRef });
+      state.setLiveTimeline(state.newLiveTimeline);
 
-    act(() => {
-      state.room.emit(RoomEvent.TimelineReset, state.room, state.timelineSet);
-    });
+      act(() => {
+        state.room.emit(RoomEvent.TimelineReset, state.room, state.timelineSet);
+      });
 
-    expect(scrollToBottomRef.current.count).toBe(expectedCount);
-    expect(scrollToBottomRef.current.smooth).toBe(!atBottom);
-  });
+      expect(scrollToBottomRef.current.count).toBe(expectedCount);
+      expect(scrollToBottomRef.current.smooth).toBe(!atBottom);
+      expect(scrollToBottomRef.current.followGrowth).toBe(expectedFollowGrowth);
+    }
+  );
 
   it('recovers when the live timeline changed before the passive subscription', () => {
     const state = setup();

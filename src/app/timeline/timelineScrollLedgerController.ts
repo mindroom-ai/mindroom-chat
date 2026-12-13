@@ -871,10 +871,11 @@ export const useTimelineScrollLedgerController = ({
   useLayoutEffect(() => {
     anchorSizeCacheRef.current = virtualizer.itemSizeCache;
     anchorRoomRowsRef.current = anchorRoomRows;
-    // Drop a clamped negative hold once at rest at the true start of the list (no older page left).
+    // Drop a clamped negative hold once at rest at the true start of the list: either no older
+    // page remains, or older history lands after an inline boundary rather than above index 0.
     const { scrollElement } = virtualizer;
     if (
-      !canLoadOlder &&
+      (!canLoadOlder || inlineBoundaryKey !== undefined) &&
       scrollElement &&
       scrollElement.scrollTop <= 0 &&
       readVirtualizerHoldOffset(virtualizer) < 0 &&

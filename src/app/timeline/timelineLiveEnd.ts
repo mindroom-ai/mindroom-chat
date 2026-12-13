@@ -56,7 +56,9 @@ export const isAtHeldListEnd = (
 ): boolean => {
   if (!listHeightHeld || !element) return false;
   const heldPx = pendingListShrinkPx?.() ?? 0;
-  return heldPx >= 1 && Math.abs(distanceBelowView(element) - heldPx) < AT_HELD_LIST_END_PX;
+  if (heldPx < 1) return false;
+  const heldEnd = Math.max(0, element.scrollHeight - element.clientHeight - heldPx);
+  return Math.abs(element.scrollTop - heldEnd) < AT_HELD_LIST_END_PX;
 };
 
 /** Net scroll growth to expose outside `contentRef` while `heldList` freezes its height. */
@@ -658,25 +660,37 @@ export const useTimelineLiveEnd = ({
   useEffect(() => {
     if (!scrollElement) return undefined;
     const listEnd = () =>
-      scrollElement.scrollHeight -
-      scrollElement.clientHeight -
-      (latestRef.current.pendingListShrinkPx?.() ?? 0);
+      Math.max(
+        0,
+        scrollElement.scrollHeight -
+          scrollElement.clientHeight -
+          (latestRef.current.pendingListShrinkPx?.() ?? 0)
+      );
     const content = contentRef?.current ?? null;
     const probe = footerProbeRef?.current ?? null;
     const follow = content && liveReplies && atLiveEndRef && roomId !== undefined;
     const frames = () => liveReplies?.frameCountFor(roomId!, latestRef.current.matchesReply) ?? 0;
     const followsNow = () => bottomFollow.isFollowing(scrollElement, latestRef.current.latestAtTop);
     const hasLivePin = () => {
-      const pin = pinRef.current;
-      if (!pin?.followGrowth) return false;
       const cur = latestRef.current;
-      const pinLeft =
-        !bottomFollow.isArmed() &&
-        hasPinLeftEdge(pin, scrollElement, cur.latestAtTop, cur.pendingListShrinkPx);
-      const allowed =
-        !pinLeft && (cur.shouldApplyBottomPin ?? bottomFollow.shouldApply)(pin.count);
-      if (!allowed) pinRef.current = undefined;
-      return allowed;
+      const canApply = cur.shouldApplyBottomPin ?? bottomFollow.shouldApply;
+      const pin = pinRef.current;
+      if (pin?.followGrowth) {
+        const pinLeft =
+          !bottomFollow.isArmed() &&
+          hasPinLeftEdge(pin, scrollElement, cur.latestAtTop, cur.pendingListShrinkPx);
+        const allowed = !pinLeft && canApply(pin.count);
+        if (!allowed) pinRef.current = undefined;
+        return allowed;
+      }
+      const pending = cur.scrollToBottomRef?.current;
+      return (
+        pending !== undefined &&
+        !!pending.followGrowth &&
+        pending.count !== seenCountRef.current &&
+        pending.footerPinDeferred === undefined &&
+        canApply(pending.count)
+      );
     };
     let pinned = followsNow();
     let contentHeight: number | undefined;
@@ -763,7 +777,7 @@ export const useTimelineLiveEnd = ({
               !held
             ) {
               scrollElement.scrollTo({
-                top: latestRef.current.latestAtTop ? 0 : Math.max(0, listEnd()),
+                top: latestRef.current.latestAtTop ? 0 : listEnd(),
                 behavior: 'instant',
               });
               recordPinPosition(pinRef.current, scrollElement);
@@ -782,7 +796,7 @@ export const useTimelineLiveEnd = ({
         }
         if (probe && !held) {
           const end = listEnd();
-          if (scrollElement.scrollTop > end) scrollElement.scrollTop = Math.max(0, end);
+          if (scrollElement.scrollTop > end) scrollElement.scrollTop = end;
         }
       });
       observer.observe(content);

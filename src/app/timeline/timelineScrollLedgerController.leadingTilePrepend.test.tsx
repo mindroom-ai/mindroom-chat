@@ -152,6 +152,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     thread = false,
     latestAtTop = false,
     initialBoundary = false,
+    initialCanLoadOlder,
     suspendThreadHistoryAnchor = false,
     heightFor = () => ROW_HEIGHT,
     estimateHeightFor = (key, height) => height - (key === '$question' ? 18 : 0),
@@ -163,6 +164,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     thread?: boolean;
     latestAtTop?: boolean;
     initialBoundary?: boolean;
+    initialCanLoadOlder?: boolean;
     suspendThreadHistoryAnchor?: boolean;
     heightFor?: (key: string) => number;
     estimateHeightFor?: (key: string, height: number) => number;
@@ -197,6 +199,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     let closed = new Set<string>();
     let virtualizer: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
     let boundary = initialBoundary;
+    let canLoadOlder = initialCanLoadOlder ?? !latestAtTop;
     function Harness({ keys }: { keys: string[] }) {
       const getScrollElement = useCallback(() => scrollElement, []);
       const tileHeight = (key: string) => {
@@ -230,7 +233,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
             : keys[0] === ROOM_INTRO_KEY
               ? 1
               : 0,
-        canLoadOlder: !latestAtTop,
+        canLoadOlder,
       });
       virtualizer = controller.virtualizer;
       totalHeight = virtualizer.getTotalSize();
@@ -278,12 +281,14 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         fold?: string[];
         close?: string[];
         boundary?: boolean;
+        canLoadOlder?: boolean;
         onCommit?: () => void;
       }
     ) => {
       if (options?.fold) folded = new Set(options.fold);
       if (options?.close) closed = new Set(options.close);
       if (options?.boundary !== undefined) boundary = options.boundary;
+      if (options?.canLoadOlder !== undefined) canLoadOlder = options.canLoadOlder;
       render(nextKeys);
       options?.onCommit?.();
       await Promise.resolve();
@@ -927,5 +932,78 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     });
     await flushKeys([ROOM_INTRO_KEY, ...rows.slice(1), rows[0]!]);
     expect(scrollElement.scrollTop).toBe(20);
+  });
+
+  it('clears a clamped negative _holdOffset at scrollTop=0 when thread Load Older is inline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+    const openingReplies = rangeKeys('$ev-', 31);
+    const initialKeys = ['$thread-root', ...openingReplies];
+    const { scrollElement, flushKeys, getVirtualizer, getTileY } = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 1200,
+      rootHeight: 500,
+      thread: true,
+      initialBoundary: true,
+      initialCanLoadOlder: true,
+    });
+    const v = getVirtualizer();
+
+    // During an upward desktop WebKit wheel, a row above shrinks and banks a negative hold.
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    v.resizeItem(1, 20);
+    expect(readVirtualizerHoldOffset(v)).toBe(-80);
+
+    // Reader reaches scrollTop=0 at the root; when wheel quiescence lands, no older page can ever
+    // prepend above index 0 while Load Older is inline after the root, so the hold must clear now.
+    scrollElement.scrollTop = 0;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    await flushKeys(initialKeys);
+    vi.advanceTimersByTime(200);
+    await flushKeys(initialKeys);
+    expect(scrollElement.scrollTop).toBe(0);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+
+    // Placing the reader at scrollTop=20 inside the root and landing the final inline history page
+    // (dropping the inline boundary and setting canLoadOlder=false) must keep the root in place.
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+    scrollElement.scrollTop = 20;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    await flushKeys(initialKeys);
+    const rootYBefore = getTileY('$thread-root');
+
+    vi.advanceTimersByTime(200);
+    await flushKeys(['$thread-root', ...rangeKeys('$older-', 20), ...openingReplies], {
+      boundary: false,
+      canLoadOlder: false,
+    });
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(getTileY('$thread-root')).toBe(rootYBefore);
+  });
+
+  it('keeps a clamped negative _holdOffset at scrollTop=0 while a standalone leading Load Older can still prepend above', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+    const initialKeys = [THREAD_LOAD_OLDER_KEY, ...rangeKeys('$ev-', 31)];
+    const { scrollElement, flushKeys, getVirtualizer } = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 1200,
+      thread: true,
+      initialBoundary: false,
+      initialCanLoadOlder: true,
+    });
+    const v = getVirtualizer();
+
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    v.resizeItem(1, 20);
+    expect(readVirtualizerHoldOffset(v)).toBe(-80);
+
+    scrollElement.scrollTop = 0;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    await flushKeys(initialKeys);
+    vi.advanceTimersByTime(200);
+    await flushKeys(initialKeys);
+    expect(scrollElement.scrollTop).toBe(0);
+    expect(readVirtualizerHoldOffset(v)).toBe(-80);
   });
 });
