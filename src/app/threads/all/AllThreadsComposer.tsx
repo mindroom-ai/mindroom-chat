@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -50,6 +50,7 @@ import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { TextField } from '../../ui/kit/TextField';
 import { RoomDot } from './RoomDot';
 import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
 import { getAllThreadsLastDestinationAtom } from './allThreadsLastDestination';
@@ -86,14 +87,17 @@ function DestinationOptions({
   return (
     <>
       {search && (
-        <input
-          className={css.ComposerRoomSearch}
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('allThreads.composer.searchRooms')}
-          aria-label={t('allThreads.composer.searchRooms')}
-        />
+        // ArrowDown in the composer focus trap must go straight to the first room.
+        <div className={css.ComposerRoomSearch}>
+          <TextField
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t('allThreads.composer.searchRooms')}
+            ariaLabel={t('allThreads.composer.searchRooms')}
+            before={<Icon size="100" src={Icons.Search} aria-hidden />}
+          />
+        </div>
       )}
       {matches.map((item) => (
         <ComposerRadioMenuEntry
@@ -105,7 +109,7 @@ function DestinationOptions({
         />
       ))}
       {matches.length === 0 && (
-        <Text size="T200" role="status">
+        <Text size="T200" role="status" className={css.ComposerRoomSearch}>
           {t('allThreads.composer.noMatches')}
         </Text>
       )}

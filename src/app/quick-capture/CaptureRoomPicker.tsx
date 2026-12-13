@@ -11,6 +11,7 @@ import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { isComposingKey } from '../shortcuts/shortcuts';
 import { ownDirectionLine } from '../ui/directional';
+import { TextField } from '../ui/kit/TextField';
 import type { CaptureClient } from './captureChannel';
 import { captureKeyAction } from './captureKeys';
 import type { CaptureErrorCode, CaptureRoom } from './captureProtocol';
@@ -57,6 +58,10 @@ export function CaptureRoomPicker({
   const found = shown.findIndex((room) => room.id === activeId);
   const activeIndex = found >= 0 || shown.length === 0 ? found : 0;
   const optionId = (index: number) => `${baseId}-${index}`;
+  const search = (next: string) => {
+    setQuery(next);
+    setActiveId(undefined);
+  };
 
   // The field keeps the focus, so the browser scrolls nothing: the highlighted room is brought
   // into view here, or Enter could pick a room scrolled out of sight.
@@ -90,12 +95,10 @@ export function CaptureRoomPicker({
   return (
     <>
       <div className={css.Search}>
-        <Icon size="100" src={Icons.Search} />
-        <input
+        <TextField
           ref={fieldRef}
-          className={css.SearchField}
           role="combobox"
-          aria-label={t('featureUi.quickCapture.room.search')}
+          ariaLabel={t('featureUi.quickCapture.room.search')}
           placeholder={t('featureUi.quickCapture.room.search')}
           aria-expanded
           aria-controls={`${baseId}-rooms`}
@@ -103,19 +106,14 @@ export function CaptureRoomPicker({
           aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
           autoFocus
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActiveId(undefined);
-          }}
+          before={<Icon size="100" src={Icons.Search} className={css.Muted} aria-hidden />}
+          clear={query ? { label: t('sharedUi.kit.clear'), onClear: () => search('') } : undefined}
+          error={error ? captureErrorText(t, error) : undefined}
+          onChange={(event) => search(event.target.value)}
           onKeyDown={onKeyDown}
           onFocus={onFocus}
         />
       </div>
-      {error && (
-        <p className={css.PickerError} role="alert">
-          {captureErrorText(t, error)}
-        </p>
-      )}
       <div className={css.List}>
         <div
           id={`${baseId}-rooms`}

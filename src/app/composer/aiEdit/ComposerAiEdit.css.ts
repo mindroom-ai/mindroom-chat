@@ -1,6 +1,7 @@
-import { createVar, fallbackVar, keyframes, style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { keyframes, style } from '@vanilla-extract/css';
+import { color, config, toRem } from 'folds';
 import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
+import { touchTarget } from '../../ui/styles/touchTarget';
 
 export const Anchor = style({ position: 'relative' });
 export const Docked = style({
@@ -9,8 +10,7 @@ export const Docked = style({
   backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 28%, transparent)`,
   color: color.SurfaceVariant.OnContainer,
 });
-const pillHeight = createVar();
-export const Phone = style({ vars: { [pillHeight]: '28px' } });
+export const Phone = style({ maxInlineSize: '100%' });
 export const FloatingPill = style([
   glassSurface({ level: 'overlay', variant: 'Surface' }),
   glassFloating,
@@ -52,102 +52,22 @@ export const SparkleIcon = style({
   flexShrink: 0,
 });
 
-const Button = style({
-  display: 'inline-flex',
+export const ActionButton = style({
   flexShrink: 0,
-  alignItems: 'center',
-  justifyContent: 'center',
-  borderRadius: config.radii.Pill,
-  border: 'none',
-  backgroundColor: 'transparent',
-  color: color.SurfaceVariant.OnContainer,
-  cursor: 'pointer',
-  userSelect: 'none',
-  whiteSpace: 'nowrap',
-  selectors: {
-    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: 1 },
-  },
+  selectors: { '&&': { borderRadius: config.radii.Pill } },
   '@media': {
-    '(prefers-reduced-motion: no-preference)': {
-      transition: 'background-color 120ms, border-color 120ms, color 120ms, opacity 120ms',
+    '(pointer: coarse)': {
+      selectors: { [`${FloatingPill} &&&`]: { minBlockSize: toRem(28) } },
     },
   },
 });
-const Pill = style([
-  Button,
-  {
-    blockSize: fallbackVar(pillHeight, '26px'),
-    gap: 5,
-    fontSize: '0.8125rem',
-    fontWeight: 500,
-    lineHeight: 1,
-  },
-]);
-export const PrimaryPill = style([
-  Pill,
-  {
-    paddingInline: 11,
-    backgroundColor: color.Primary.Main,
-    color: color.Primary.OnMain,
-    '@media': { '(hover: hover)': { ':hover': { backgroundColor: color.Primary.MainHover } } },
-  },
-]);
-export const GhostPill = style([
-  Pill,
-  {
-    paddingInline: 9,
-    selectors: {
-      [`${FloatingPill} &`]: { color: color.Surface.OnContainer },
-      '&[aria-expanded="true"]': {
-        backgroundColor: color.Primary.Container,
-        color: color.Primary.OnContainer,
-      },
-    },
-    '@media': {
-      '(hover: hover)': {
-        selectors: {
-          '&:hover:not([aria-expanded="true"])': {
-            backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.ContainerHover} 85%, transparent)`,
-          },
-        },
-      },
-    },
-  },
+export const FloatingPillButton = style([
+  ActionButton,
+  touchTarget(toRem(1), '', { blockReach: toRem(8) }),
 ]);
 export const PresetChip = style([
-  Button,
-  {
-    blockSize: 24,
-    paddingInline: 10,
-    gap: 4,
-    fontSize: '0.75rem',
-    fontWeight: 500,
-    lineHeight: 1,
-    border: `1px solid color-mix(in srgb, ${color.SurfaceVariant.ContainerLine} 75%, transparent)`,
-    '@media': {
-      '(hover: hover)': {
-        ':hover': {
-          backgroundColor: color.SurfaceVariant.ContainerHover,
-          borderColor: color.SurfaceVariant.ContainerLine,
-        },
-      },
-    },
-  },
-]);
-export const GhostIcon = style([
-  Button,
-  {
-    inlineSize: 28,
-    blockSize: 28,
-    padding: 0,
-    opacity: 0.75,
-    ':focus-visible': { opacity: 1 },
-    '@media': {
-      '(hover: hover)': {
-        ':hover': { opacity: 1, backgroundColor: color.SurfaceVariant.ContainerHover },
-      },
-    },
-  },
+  ActionButton,
+  { '@media': { 'not (pointer: coarse)': { selectors: { '&&': { minBlockSize: toRem(24) } } } } },
 ]);
 
 export const Prompt = style({
@@ -156,19 +76,13 @@ export const Prompt = style({
   gap: 8,
   padding: '10px 14px 9px',
 });
-export const Command = style({ display: 'flex', alignItems: 'center', gap: 8 });
-export const Input = style({
-  flex: 1,
-  minInlineSize: 0,
-  blockSize: 28,
-  padding: 0,
-  background: 'transparent',
-  border: 0,
-  outline: 0,
-  fontSize: '0.875rem',
-  color: color.SurfaceVariant.OnContainer,
-  '::placeholder': { color: color.SurfaceVariant.OnContainer, opacity: 0.55 },
+export const Command = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: toRem(8),
+  selectors: { [`${Phone} &`]: { gap: toRem(6) } },
 });
+export const InputWrap = style({ flex: 1, minInlineSize: 0 });
 export const Presets = style({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 });
 export const Scope = style({
   marginInlineStart: 'auto',

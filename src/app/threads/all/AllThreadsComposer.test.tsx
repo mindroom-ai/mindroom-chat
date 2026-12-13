@@ -78,6 +78,31 @@ it('offers and sends only to surviving destinations after the chosen room is exc
   expect(screen.getByRole('status').textContent).toContain('No rooms in the current scope.');
 });
 
+it('filters a long destination menu by name or alias and restores it when the query is emptied', () => {
+  const { dock } = makeDock();
+  const rooms = ['!workshop', ...Array.from({ length: 10 }, (_, index) => `!room-${index}`)];
+  const workshop = makeFakeRoom('!workshop', 'Workshop', { canonicalAlias: '#wood:example.org' });
+  render(dock(rooms, rooms, workshop));
+  fireEvent.click(screen.getByRole('button', { name: /^Post to / }));
+  const search = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search destinations' });
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(rooms.length);
+
+  for (const value of ['workshop', '#wood']) {
+    fireEvent.change(search, { target: { value } });
+    expect(screen.getAllByRole('menuitemradio')).toEqual([
+      screen.getByRole('menuitemradio', { name: '!workshop' }),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+  }
+  fireEvent.change(search, { target: { value: 'no destination' } });
+  expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0);
+  expect(screen.getByRole('status').textContent).toBe('No destinations match your search.');
+
+  fireEvent.change(search, { target: { value: '' } });
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(rooms.length);
+});
+
 it.each(['leaves the scope', 'loses send permissions'])(
   'keeps a draft blocked across reopening when its room %s until explicitly moved',
   (reason) => {

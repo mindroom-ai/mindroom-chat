@@ -159,12 +159,4 @@ export const ReadOnlyNotice = style({
   opacity: config.opacity.P400,
 });
 
-export const ComposerRoomSearch = style({
-  padding: config.space.S200,
-  margin: config.space.S100,
-  inlineSize: `calc(100% - 2 * ${config.space.S100})`,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  borderRadius: config.radii.R300,
-  background: color.SurfaceVariant.Container,
-  color: color.SurfaceVariant.OnContainer,
-});
+export const ComposerRoomSearch = style({ padding: config.space.S100 });
