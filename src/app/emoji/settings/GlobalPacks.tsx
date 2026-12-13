@@ -1,23 +1,10 @@
 import { useMemo, useState } from 'react';
-import { FocusTrap } from 'focus-trap-react';
-import type { Options as FocusTrapOptions } from 'focus-trap';
-import {
-  Box,
-  Button,
-  Checkbox,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Text,
-  color,
-  config,
-  toRem,
-} from 'folds';
+import { Box, Checkbox, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { DialogCloseButton } from '../../ui/DialogChrome';
-import { Header, Modal } from '../../ui/glass/GlassPrimitives';
-import { PageScroll } from '../../ui/page/PageScroll';
+import { KitButton } from '../../ui/kit/Button';
+import { FormSheet } from '../../ui/kit/FormSheet';
+import { SheetActions } from '../../ui/kit/PropertyList';
 import { SettingTile } from '../../ui/SettingTile';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -26,7 +13,6 @@ import { type EmoteRoomsContent, ImageUsage } from '../custom/types';
 import { type ImagePack } from '../custom/ImagePack';
 import { getRoomImagePacks } from '../custom/utils';
 import { PackAvatar } from '../packs/PackMetaEditor';
-import { stopPropagation } from '../../lib/keyboard';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { revealDirectionControls } from '../../ui/directional';
@@ -71,11 +57,13 @@ function RoomPackGroup({
   room,
   packs,
   chosen,
+  disabled,
   onToggle,
 }: {
   room: Room;
   packs: ImagePack[];
   chosen: Set<string>;
+  disabled: boolean;
   onToggle: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -99,6 +87,7 @@ function RoomPackGroup({
                   variant="Success"
                   aria-label={label}
                   checked={chosen.has(id)}
+                  disabled={disabled}
                   // folds' Checkbox types leave out onChange; a click toggles the choice.
                   readOnly
                   onClick={() => onToggle(id)}
@@ -111,16 +100,6 @@ function RoomPackGroup({
     </Box>
   );
 }
-
-// Escape (kept from the settings dialog underneath) or a click beside the chooser closes it, and
-// focus goes back to Select.
-const LIGHT_DISMISS = { clickOutsideDeactivates: true, escapeDeactivates: stopPropagation };
-const chooserTrap = (close: () => void): FocusTrapOptions => ({
-  ...LIGHT_DISMISS,
-  initialFocus: false,
-  returnFocusOnDeactivate: true,
-  onDeactivate: close,
-});
 
 /** Picks the room packs to use everywhere; Save writes the choice to the account. */
 function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
@@ -141,6 +120,7 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
     });
 
   const save = () => {
+    if (saving) return;
     const rooms: Record<string, Record<string, object>> = {};
     chosen.forEach((id) => {
       const [roomId, stateKey] = JSON.parse(id) as [string, string];
@@ -154,82 +134,50 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
       .finally(() => setSaving(false));
   };
 
-  const title = (
-    <Header
-      size="500"
-      style={{ paddingBlock: 0, paddingInline: `${config.space.S400} ${config.space.S200}` }}
-    >
-      <Box grow="Yes" style={{ minWidth: 0 }}>
-        <Text size="H4" truncate>
-          {t(`${GLOBAL}.roomPacks`)}
-        </Text>
-      </Box>
-      <DialogCloseButton label={t(`${GLOBAL}.close`)} onClick={requestClose} />
-    </Header>
-  );
-
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <FocusTrap focusTrapOptions={chooserTrap(requestClose)}>
-          <Modal
-            size="300"
-            flexHeight
-            role="dialog"
-            aria-label={t(`${GLOBAL}.roomPacks`)}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              width: `min(calc(100vw - 2 * ${config.space.S400}), ${toRem(480)})`,
-              maxHeight: `calc(100dvh - 2 * ${config.space.S400})`,
-            }}
+    <FormSheet
+      title={t(`${GLOBAL}.roomPacks`)}
+      closeLabel={t(`${GLOBAL}.close`)}
+      onClose={requestClose}
+      busy={saving}
+      footer={
+        <SheetActions>
+          {failed && (
+            <Text size="T200" role="alert" style={{ color: color.Critical.Main, flexGrow: 1 }}>
+              {t(`${GLOBAL}.failedToApplyChangesPleaseTryAgain`)}
+            </Text>
+          )}
+          <KitButton
+            tone="primary"
+            size="sm"
+            disabled={saving || groups.length === 0}
+            onClick={save}
           >
-            <PageScroll header={title}>
-              <Box direction="Column" gap="500" style={{ padding: config.space.S400 }}>
-                {groups.length === 0 ? (
-                  <SettingTile
-                    title={t(`${GLOBAL}.noPacks`)}
-                    description={t(`${GLOBAL}.packFromRoomsWillAppearHereYou`)}
-                  />
-                ) : (
-                  groups.map(({ room, packs }) => (
-                    <RoomPackGroup
-                      key={room.roomId}
-                      room={room}
-                      packs={packs}
-                      chosen={chosen}
-                      onToggle={toggle}
-                    />
-                  ))
-                )}
-              </Box>
-            </PageScroll>
-            <Box
-              shrink="No"
-              gap="200"
-              alignItems="Center"
-              justifyContent="End"
-              style={{ padding: config.space.S400, paddingTop: config.space.S200 }}
-            >
-              {failed && (
-                <Text size="T200" role="alert" style={{ color: color.Critical.Main, flexGrow: 1 }}>
-                  {t(`${GLOBAL}.failedToApplyChangesPleaseTryAgain`)}
-                </Text>
-              )}
-              <Button
-                size="300"
-                radii="300"
-                variant="Success"
-                disabled={saving || groups.length === 0}
-                onClick={save}
-              >
-                <Text size="B300">{t(`${GLOBAL}.save`)}</Text>
-              </Button>
-            </Box>
-          </Modal>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+            {t(`${GLOBAL}.save`)}
+          </KitButton>
+        </SheetActions>
+      }
+    >
+      <Box direction="Column" gap="500">
+        {groups.length === 0 ? (
+          <SettingTile
+            title={t(`${GLOBAL}.noPacks`)}
+            description={t(`${GLOBAL}.packFromRoomsWillAppearHereYou`)}
+          />
+        ) : (
+          groups.map(({ room, packs }) => (
+            <RoomPackGroup
+              key={room.roomId}
+              room={room}
+              packs={packs}
+              chosen={chosen}
+              disabled={saving}
+              onToggle={toggle}
+            />
+          ))
+        )}
+      </Box>
+    </FormSheet>
   );
 }
 
@@ -263,15 +211,9 @@ export function GlobalPacks({ onViewPack }: { onViewPack: (pack: ImagePack) => v
           title={t(`${GLOBAL}.selectPack`)}
           description={t(`${GLOBAL}.pickEmojisAndStickersPackFromRooms`)}
           after={
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
-              onClick={() => setChoosing(true)}
-            >
-              <Text size="B300">{t(`${GLOBAL}.select`)}</Text>
-            </Button>
+            <KitButton size="sm" onClick={() => setChoosing(true)}>
+              {t(`${GLOBAL}.select`)}
+            </KitButton>
           }
         />
         {favorites.map((pack) => (
@@ -281,15 +223,9 @@ export function GlobalPacks({ onViewPack }: { onViewPack: (pack: ImagePack) => v
             before={<PackAvatar mxc={packAvatar(pack)} name={pack.meta.name ?? ''} size="300" />}
             title={pack.meta.name ?? t(`${GLOBAL}.unknown`)}
             after={
-              <Button
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                onClick={() => onViewPack(pack)}
-              >
-                <Text size="B300">{t(`${GLOBAL}.view`)}</Text>
-              </Button>
+              <KitButton size="sm" onClick={() => onViewPack(pack)}>
+                {t(`${GLOBAL}.view`)}
+              </KitButton>
             }
           />
         ))}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Provider } from 'jotai';
 import {
@@ -9,6 +9,7 @@ import {
   type DesktopShellEvent,
 } from '../lib/desktopBridge';
 import { appJotaiStore } from '../lib/state/jotaiStore';
+import { installOverlayFocus } from '../lib/overlayFocus';
 import { desktopProfilesModalAtom, openDesktopProfiles } from './desktopProfilesModal';
 import ProfilesHost from './ProfilesHost';
 
@@ -68,6 +69,7 @@ function setup() {
   const bridge = { onShellEvent } as unknown as DesktopBridge;
   render(
     <Provider store={appJotaiStore}>
+      <button type="button">Manage profiles</button>
       <ProfilesHost bridge={bridge} profiles={profiles} />
     </Provider>
   );
@@ -83,6 +85,8 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
   expect(profiles.list).not.toHaveBeenCalled();
   await act(async () => {
     openDesktopProfiles();
+    // Flush the first lazy load inside act; on a busy runner it can outlast findByText's timeout.
+    await import('./ProfilesDialog');
   });
   await screen.findByText('Work');
   expect(
@@ -142,6 +146,51 @@ it('focuses the name when opening an editor and Cancel when confirming deletion'
 
   fireEvent.click(button('Delete'));
   expect(document.activeElement).toBe(button('Cancel'));
+});
+
+it('selects and moves focus between presets with wrapping and RTL arrow keys', async () => {
+  setup();
+  await act(async () => openDesktopProfiles());
+  await screen.findByText('Work');
+  fireEvent.click(button('New profile'));
+  const group = screen.getByRole('radiogroup');
+  const radios = within(group).getAllByRole('radio');
+  const selected = () => within(group).getByRole('radio', { checked: true });
+  expect(selected()).toBe(radios[0]);
+  selected().focus();
+
+  const move = (key: string, index: number) => {
+    fireEvent.keyDown(selected(), { key });
+    expect(document.activeElement).toBe(radios[index]);
+    expect(selected()).toBe(radios[index]);
+    expect(radios.filter((radio) => radio.tabIndex === 0)).toEqual([radios[index]]);
+  };
+  move('ArrowLeft', 5);
+  move('ArrowDown', 0);
+  group.style.direction = 'rtl';
+  move('ArrowLeft', 1);
+  move('ArrowRight', 0);
+  move('ArrowUp', 5);
+});
+
+it('returns focus to the explicit opener when the lazy sheet closes', async () => {
+  setup();
+  const stop = installOverlayFocus();
+  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue({
+    length: 1,
+  } as DOMRectList);
+  try {
+    const opener = button('Manage profiles');
+    // The account menu that opened the sheet can already be gone when it mounts.
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => openDesktopProfiles(opener));
+    await waitFor(() => expect(document.activeElement).toBe(button('Close')));
+    fireEvent.click(button('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  } finally {
+    rects.mockRestore();
+    stop();
+  }
 });
 
 it('confirms deletion inline and keeps a running-profile rejection through list refreshes', async () => {

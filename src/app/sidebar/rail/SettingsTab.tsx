@@ -1,7 +1,6 @@
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
-import { FocusTrap } from 'focus-trap-react';
-import { Avatar, IconButton, Overlay, OverlayBackdrop, OverlayCenter, Text } from 'folds';
+import { Avatar, IconButton, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +8,7 @@ import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../../ui/sidebar
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { authenticatedAvatarRequest } from '../../avatars/avatarMedia';
 import { Modal500 } from '../../ui/Modal500';
+import { ModalLayer } from '../../ui/ModalLayer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useUserProfile } from '../../members/useUserProfile';
@@ -342,24 +342,13 @@ export function SettingsTab({
           />
         </Modal500>
       )}
-      {leaving && (
-        <Overlay open backdrop={<OverlayBackdrop />}>
-          <OverlayCenter>
-            {/* Escape or a click beside the confirmation keeps the account. */}
-            <FocusTrap
-              focusTrapOptions={{
-                clickOutsideDeactivates: true,
-                onDeactivate: closeLeaving,
-              }}
-            >
-              <LogoutDialog
-                session={leaving === 'active' ? undefined : leaving}
-                handleClose={closeLeaving}
-              />
-            </FocusTrap>
-          </OverlayCenter>
-        </Overlay>
-      )}
+      <ModalLayer open={!!leaving} onClose={closeLeaving} aria-labelledby="logout-dialog-title">
+        <LogoutDialog
+          inModalLayer
+          session={leaving === 'active' ? undefined : leaving}
+          handleClose={closeLeaving}
+        />
+      </ModalLayer>
     </>
   );
 }

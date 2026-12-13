@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Box, Button, Icon, Icons, Input, Text, Tooltip } from 'folds';
+import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Checkbox, Icon, Icons, Text, Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
   DESKTOP_PROFILE_PRESETS,
@@ -7,15 +7,37 @@ import {
   type DesktopProfilesBridge,
   type DesktopProfileSave,
 } from '../lib/desktopBridge';
-import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
-import { InsetField, SheetFooter, SheetTitleBar } from '../ui/DialogChrome.css';
+import { setOverlayOpener } from '../lib/overlayFocus';
+import { KitButton } from '../ui/kit/Button';
+import { FormSheet } from '../ui/kit/FormSheet';
+import { SheetActions } from '../ui/kit/PropertyList';
+import { TextField } from '../ui/kit/TextField';
 import { ownDirectionLine, TooltipProvider } from '../ui/directional';
-import { Modal500 } from '../ui/Modal500';
 import * as css from './ProfilesDialog.css';
 import { type ProfileRow, useDesktopProfiles } from './useDesktopProfiles';
 
 const PREFIX = 'featureUi.desktopProfiles' as const;
 type Draft = Partial<DesktopProfileSave> & { previewDataUrl?: string };
+
+function movePresetFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  const { key, currentTarget } = event;
+  if (currentTarget.disabled) return;
+  const group = currentTarget.closest('[role="radiogroup"]');
+  if (!group) return;
+  let step: number;
+  if (key === 'ArrowDown') step = 1;
+  else if (key === 'ArrowUp') step = -1;
+  else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const rtl = getComputedStyle(group).direction === 'rtl';
+    step = (key === 'ArrowRight') !== rtl ? 1 : -1;
+  } else return;
+
+  event.preventDefault();
+  const radios = group.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  const next = radios[(index + step + radios.length) % radios.length];
+  next?.focus();
+  next?.click();
+}
 
 export default function ProfilesDialog({
   bridge,
@@ -32,7 +54,7 @@ export default function ProfilesDialog({
   const { list, error, busy, run, refresh, clearError } = useDesktopProfiles(bridge, profiles);
   const [draft, setDraft] = useState<Draft>();
   const [confirm, setConfirm] = useState<string>();
-  const nameId = useId();
+  const contentRef = useRef<HTMLDivElement>(null);
   const swatchesId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   const confirmPanel = useRef<HTMLDivElement>(null);
@@ -61,6 +83,10 @@ export default function ProfilesDialog({
   const editorOpen = Boolean(draft && list);
 
   useLayoutEffect(() => {
+    if (opener && contentRef.current) setOverlayOpener(contentRef.current, opener);
+  }, [opener]);
+
+  useLayoutEffect(() => {
     if (editorOpen) {
       nameInput.current?.scrollIntoView?.({ block: 'nearest' });
       nameInput.current?.focus({ preventScroll: true });
@@ -71,267 +97,242 @@ export default function ProfilesDialog({
   }, [editorOpen, draft?.id, removedId]);
 
   return (
-    <Modal500
-      fitContent
-      opener={opener}
-      requestClose={onClose}
-      closeDisabled={busy}
-      className={css.Dialog}
+    <FormSheet
+      title={t(`${PREFIX}.title`)}
+      closeLabel={t(`${PREFIX}.close`)}
+      onClose={onClose}
+      busy={busy}
+      footer={
+        <SheetActions>
+          <KitButton
+            className={css.Control}
+            size="sm"
+            tone={draft ? 'neutral' : 'primary'}
+            fill="Soft"
+            before={<Icon size="100" src={Icons.Plus} aria-hidden />}
+            disabled={!list || busy}
+            onClick={() => startEditing()}
+          >
+            {t(`${PREFIX}.create`)}
+          </KitButton>
+        </SheetActions>
+      }
     >
-      <Box className={SheetTitleBar} alignItems="Center" justifyContent="SpaceBetween">
-        <Text as="h2" size="H5" data-dialog-title className={css.Title}>
-          {t(`${PREFIX}.title`)}
+      <div ref={contentRef} className={css.Content}>
+        <Text size="T300" priority="300" className={css.Description}>
+          {t(`${PREFIX}.description`)}
         </Text>
-        <DialogCloseButton label={t(`${PREFIX}.close`)} onClick={onClose} disabled={busy} />
-      </Box>
-      <SheetScrollArea>
-        <div className={css.Content}>
-          <Text size="T300" priority="300" className={css.Description}>
-            {t(`${PREFIX}.description`)}
-          </Text>
-          {list && (
-            <ul className={css.ProfileList}>
-              {list.profiles.map((row) => (
-                <li className={css.Row} key={row.id}>
-                  <img className={css.Icon} src={row.previewDataUrl} alt="" />
-                  <div className={css.Name}>
-                    <Text size="B400" truncate title={row.name} {...ownDirectionLine}>
-                      {row.name}
+        {list && (
+          <ul className={css.ProfileList}>
+            {list.profiles.map((row) => (
+              <li className={css.Row} key={row.id}>
+                <img className={css.Icon} src={row.previewDataUrl} alt="" />
+                <div className={css.Name}>
+                  <Text size="B400" truncate title={row.name} {...ownDirectionLine}>
+                    {row.name}
+                  </Text>
+                  {row.id === profiles.currentId && (
+                    <Text as="span" size="T200" priority="300" className={css.Current}>
+                      <Icon size="50" src={Icons.Check} aria-hidden />
+                      {t(`${PREFIX}.current`)}
                     </Text>
-                    {row.id === profiles.currentId && (
-                      <Text as="span" size="T200" priority="300" className={css.Current}>
-                        <Icon size="50" src={Icons.Check} aria-hidden />
-                        {t(`${PREFIX}.current`)}
-                      </Text>
-                    )}
-                  </div>
-                  <div className={css.RowActions}>
-                    {row.id !== profiles.currentId && (
-                      <Button
-                        className={css.RowAction}
-                        size="300"
-                        fill="None"
-                        disabled={busy}
-                        onClick={() => void run(() => profiles.open(row.id))}
-                      >
-                        {t(`${PREFIX}.open`)}
-                      </Button>
-                    )}
-                    <Button
-                      className={css.RowAction}
-                      size="300"
-                      variant="Secondary"
+                  )}
+                </div>
+                <div className={css.RowActions}>
+                  {row.id !== profiles.currentId && (
+                    <KitButton
+                      className={css.Control}
+                      size="sm"
                       fill="None"
                       disabled={busy}
-                      onClick={() => startEditing(row)}
+                      onClick={() => void run(() => profiles.open(row.id))}
                     >
-                      {t(`${PREFIX}.edit`)}
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          {draft && list && (
-            <form
-              className={css.Panel}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!name.trim()) return;
-                const { id, icon } = draft;
-                const input: DesktopProfileSave =
-                  id === undefined
-                    ? { name, icon, openOnLaunch }
-                    : { id, name: draft.name, icon, openOnLaunch: draft.openOnLaunch };
-                void run(
-                  () => profiles.save(input),
-                  () => {
-                    closeInline();
-                    void refresh();
-                  }
-                );
-              }}
-            >
-              <Text as="label" htmlFor={nameId} size="B400">
-                {t(`${PREFIX}.name`)}
-              </Text>
-              <Input
-                ref={nameInput}
-                className={InsetField}
-                id={nameId}
-                dir="auto"
-                value={name}
-                maxLength={80}
-                required
-                disabled={busy}
-                onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
-              />
-              <Text id={swatchesId} size="B400">
-                {t(`${PREFIX}.icon`)}
-              </Text>
-              <div role="radiogroup" aria-labelledby={swatchesId} className={css.Actions}>
-                {DESKTOP_PROFILE_PRESETS.map((preset) => {
-                  const label = t(`${PREFIX}.presets.${preset}`);
-                  return (
-                    <TooltipProvider
-                      key={preset}
-                      position="Bottom"
-                      tooltip={<Tooltip>{label}</Tooltip>}
-                    >
-                      {(ref) => (
-                        <label className={css.Swatch}>
-                          <input
-                            ref={ref}
-                            className={css.Radio}
-                            type="radio"
-                            name={swatchesId}
-                            aria-label={label}
-                            checked={selectedPreset === preset}
-                            disabled={busy}
-                            onChange={() => setDraft({ ...draft, icon: { preset } })}
-                          />
-                          <img className={css.Icon} src={list.presets[preset]} alt="" />
-                        </label>
-                      )}
-                    </TooltipProvider>
-                  );
-                })}
-              </div>
-              <div className={css.Actions}>
-                {!selectedPreset && previewDataUrl && (
-                  <img className={css.Icon} src={previewDataUrl} alt="" />
-                )}
-                <Button
-                  className={css.Control}
-                  type="button"
-                  size="300"
-                  variant="Secondary"
-                  fill="Soft"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(profiles.chooseImage, (image) => {
-                      if (image)
-                        setDraft({
-                          ...draft,
-                          icon: { stageToken: image.stageToken },
-                          previewDataUrl: image.previewDataUrl,
-                        });
-                    })
-                  }
-                >
-                  {t(`${PREFIX}.chooseImage`)}
-                </Button>
-              </div>
-              {draft.id !== 'default' && (
-                <Text as="label" className={css.Actions} size="T300">
-                  <input
-                    type="checkbox"
-                    checked={openOnLaunch}
-                    disabled={busy}
-                    onChange={(event) =>
-                      setDraft({ ...draft, openOnLaunch: event.currentTarget.checked })
-                    }
-                  />
-                  {t(`${PREFIX}.openOnLaunch`)}
-                </Text>
-              )}
-              <div className={css.Actions}>
-                {draft.id && draft.id !== 'default' && draft.id !== profiles.currentId && (
-                  <Button
+                      {t(`${PREFIX}.open`)}
+                    </KitButton>
+                  )}
+                  <KitButton
                     className={css.Control}
-                    type="button"
-                    size="300"
-                    variant="Critical"
-                    fill="Soft"
+                    size="sm"
+                    fill="None"
                     disabled={busy}
-                    onClick={() => {
-                      closeInline();
-                      setConfirm(draft.id);
-                    }}
+                    onClick={() => startEditing(row)}
                   >
-                    {t(`${PREFIX}.delete`)}
-                  </Button>
-                )}
-                <Button
-                  className={css.Control}
-                  type="button"
-                  size="300"
-                  variant="Secondary"
-                  fill="Soft"
+                    {t(`${PREFIX}.edit`)}
+                  </KitButton>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {draft && list && (
+          <form
+            className={css.Panel}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!name.trim()) return;
+              const { id, icon } = draft;
+              const input: DesktopProfileSave =
+                id === undefined
+                  ? { name, icon, openOnLaunch }
+                  : { id, name: draft.name, icon, openOnLaunch: draft.openOnLaunch };
+              void run(
+                () => profiles.save(input),
+                () => {
+                  closeInline();
+                  void refresh();
+                }
+              );
+            }}
+          >
+            <TextField
+              ref={nameInput}
+              label={t(`${PREFIX}.name`)}
+              dir="auto"
+              value={name}
+              maxLength={80}
+              required
+              disabled={busy}
+              onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
+            />
+            <Text id={swatchesId} size="B400">
+              {t(`${PREFIX}.icon`)}
+            </Text>
+            <div role="radiogroup" aria-labelledby={swatchesId} className={css.Actions}>
+              {DESKTOP_PROFILE_PRESETS.map((preset, index) => {
+                const label = t(`${PREFIX}.presets.${preset}`);
+                return (
+                  <TooltipProvider
+                    key={preset}
+                    position="Bottom"
+                    tooltip={<Tooltip>{label}</Tooltip>}
+                  >
+                    {(ref) => (
+                      <button
+                        ref={ref}
+                        className={css.Swatch}
+                        type="button"
+                        role="radio"
+                        aria-label={label}
+                        aria-checked={selectedPreset === preset}
+                        tabIndex={
+                          preset === (selectedPreset ?? DESKTOP_PROFILE_PRESETS[0]) ? 0 : -1
+                        }
+                        disabled={busy}
+                        onClick={() => setDraft({ ...draft, icon: { preset } })}
+                        onKeyDown={(event) => movePresetFocus(event, index)}
+                      >
+                        <img className={css.Icon} src={list.presets[preset]} alt="" />
+                      </button>
+                    )}
+                  </TooltipProvider>
+                );
+              })}
+            </div>
+            <div className={css.Actions}>
+              {!selectedPreset && previewDataUrl && (
+                <img className={css.Icon} src={previewDataUrl} alt="" />
+              )}
+              <KitButton
+                className={css.Control}
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void run(profiles.chooseImage, (image) => {
+                    if (image)
+                      setDraft({
+                        ...draft,
+                        icon: { stageToken: image.stageToken },
+                        previewDataUrl: image.previewDataUrl,
+                      });
+                  })
+                }
+              >
+                {t(`${PREFIX}.chooseImage`)}
+              </KitButton>
+            </div>
+            {draft.id !== 'default' && (
+              <Text as="label" className={css.Actions} size="T300">
+                <Checkbox
+                  checked={openOnLaunch}
                   disabled={busy}
-                  onClick={closeInline}
-                >
-                  {t(`${PREFIX}.cancel`)}
-                </Button>
-                <Button
+                  readOnly
+                  onClick={() => setDraft({ ...draft, openOnLaunch: !openOnLaunch })}
+                />
+                {t(`${PREFIX}.openOnLaunch`)}
+              </Text>
+            )}
+            <SheetActions>
+              {draft.id && draft.id !== 'default' && draft.id !== profiles.currentId && (
+                <KitButton
                   className={css.Control}
-                  type="submit"
-                  variant="Primary"
-                  size="300"
-                  disabled={busy || !name.trim()}
-                >
-                  {t(`${PREFIX}.save`)}
-                </Button>
-              </div>
-            </form>
-          )}
-          {removed && (
-            <div className={css.Panel} ref={confirmPanel}>
-              <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
-              <div className={css.Actions}>
-                <Button
-                  className={css.Control}
-                  ref={confirmCancel}
-                  size="300"
-                  variant="Secondary"
-                  fill="Soft"
+                  size="sm"
+                  tone="critical"
                   disabled={busy}
-                  onClick={closeInline}
-                >
-                  {t(`${PREFIX}.cancel`)}
-                </Button>
-                <Button
-                  className={css.Control}
-                  size="300"
-                  variant="Critical"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () => profiles.remove(removed.id),
-                      () => {
-                        closeInline();
-                        void refresh();
-                      }
-                    )
-                  }
+                  onClick={() => {
+                    closeInline();
+                    setConfirm(draft.id);
+                  }}
                 >
                   {t(`${PREFIX}.delete`)}
-                </Button>
-              </div>
-            </div>
-          )}
-          {error && (
-            <Text role="alert" size="T300">
-              {t(
-                `${PREFIX}.${error === 'PROFILE_RUNNING' ? 'running' : error === 'INVALID_IMAGE' ? 'invalidImage' : 'error'}`
+                </KitButton>
               )}
-            </Text>
-          )}
-        </div>
-      </SheetScrollArea>
-      <div className={`${SheetFooter} ${css.Footer}`}>
-        <Button
-          className={css.Control}
-          size="300"
-          variant={draft ? 'Secondary' : 'Primary'}
-          fill="Soft"
-          before={<Icon size="100" src={Icons.Plus} aria-hidden />}
-          disabled={!list || busy}
-          onClick={() => startEditing()}
-        >
-          {t(`${PREFIX}.create`)}
-        </Button>
+              <KitButton className={css.Control} size="sm" disabled={busy} onClick={closeInline}>
+                {t(`${PREFIX}.cancel`)}
+              </KitButton>
+              <KitButton
+                className={css.Control}
+                type="submit"
+                tone="primary"
+                size="sm"
+                disabled={busy || !name.trim()}
+              >
+                {t(`${PREFIX}.save`)}
+              </KitButton>
+            </SheetActions>
+          </form>
+        )}
+        {removed && (
+          <div className={css.Panel} ref={confirmPanel}>
+            <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
+            <SheetActions>
+              <KitButton
+                className={css.Control}
+                ref={confirmCancel}
+                size="sm"
+                disabled={busy}
+                onClick={closeInline}
+              >
+                {t(`${PREFIX}.cancel`)}
+              </KitButton>
+              <KitButton
+                className={css.Control}
+                size="sm"
+                tone="critical"
+                fill="Solid"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () => profiles.remove(removed.id),
+                    () => {
+                      closeInline();
+                      void refresh();
+                    }
+                  )
+                }
+              >
+                {t(`${PREFIX}.delete`)}
+              </KitButton>
+            </SheetActions>
+          </div>
+        )}
+        {error && (
+          <Text role="alert" size="T300">
+            {t(
+              `${PREFIX}.${error === 'PROFILE_RUNNING' ? 'running' : error === 'INVALID_IMAGE' ? 'invalidImage' : 'error'}`
+            )}
+          </Text>
+        )}
       </div>
-    </Modal500>
+    </FormSheet>
   );
 }

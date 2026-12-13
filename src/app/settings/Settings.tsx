@@ -1,8 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Icon, Icons, Overlay, OverlayBackdrop, OverlayCenter, Text, config } from 'folds';
+import { Box, Icon, Icons, Text, config } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
-import { FocusTrap } from 'focus-trap-react';
+import { ModalLayer } from '../ui/ModalLayer';
 import { useTranslation } from 'react-i18next';
 import { PageNav, PageNavHeader, PageRoot } from '../ui/page/Page';
 import { NavCategoryHeader } from '../ui/nav/NavCategoryHeader';
@@ -199,22 +199,6 @@ function LogoutButton() {
   const [confirming, setConfirming] = useState(false);
   const dismiss = () => setConfirming(false);
 
-  const confirmation = (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <FocusTrap
-          focusTrapOptions={{
-            clickOutsideDeactivates: true,
-            initialFocus: false,
-            onDeactivate: dismiss,
-          }}
-        >
-          <LogoutDialog handleClose={dismiss} />
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
-  );
-
   // A row like the menu's, in the danger color, under the menu.
   return (
     <div className={SettingsMenuFooter}>
@@ -230,7 +214,14 @@ function LogoutButton() {
           {t('settings.logout')}
         </Text>
       </MenuItem>
-      {confirming ? confirmation : null}
+      <ModalLayer
+        open={confirming}
+        onClose={dismiss}
+        aria-labelledby="logout-dialog-title"
+        focus={{ initialFocus: false }}
+      >
+        <LogoutDialog inModalLayer handleClose={dismiss} />
+      </ModalLayer>
     </div>
   );
 }

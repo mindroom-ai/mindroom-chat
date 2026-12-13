@@ -3,24 +3,10 @@ import { color, config, toRem } from 'folds';
 
 const rim = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 
-export const Dialog = style({
-  selectors: {
-    '&&': {
-      maxInlineSize: `min(${toRem(390)}, calc(100% - 2 * ${config.space.S400}))`,
-      maxBlockSize: `min(${config.size.ModalHeight500}, calc(100% - 2 * ${config.space.S400}))`,
-    },
-  },
-});
-export const Title = style({
-  overflowWrap: 'anywhere',
-  selectors: { '&&': { fontSize: toRem(17), lineHeight: 1.3 } },
-});
 export const Content = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',
   gap: config.space.S300,
-  paddingBlock: config.space.S200,
-  paddingInline: config.space.S400,
   overflowWrap: 'anywhere',
 });
 export const Description = style({
@@ -73,38 +59,14 @@ export const RowActions = style({
   maxInlineSize: '100%',
   marginInlineStart: 'auto',
 });
-// Override folds' fixed button height so translated labels can wrap without clipping.
+// Keep longer translations inside the sheet, even with zoom.
 export const Control = style({
   selectors: {
     '&&': {
-      height: 'auto',
-      minBlockSize: toRem(32),
-      fontSize: config.fontSize.B400,
-      fontWeight: config.fontWeight.W500,
       lineHeight: 1.25,
       whiteSpace: 'normal',
       overflowWrap: 'anywhere',
       paddingBlock: config.space.S100,
-    },
-  },
-});
-export const RowAction = style([
-  Control,
-  {
-    selectors: {
-      '&&': { fontSize: toRem(13), paddingInline: config.space.S200 },
-      '&&:not(:hover, :focus-visible, :active)': { backgroundColor: 'transparent' },
-    },
-  },
-]);
-export const Footer = style({
-  display: 'flex',
-  justifyContent: 'flex-end',
-  selectors: {
-    '&&': {
-      paddingBlockStart: config.space.S100,
-      borderBlockStart: 0,
-      backgroundColor: 'transparent',
     },
   },
 });
@@ -121,23 +83,18 @@ export const Actions = style({
   gap: config.space.S200,
 });
 export const Swatch = style({
-  position: 'relative',
+  display: 'block',
+  padding: 0,
+  border: 0,
+  background: 'transparent',
   cursor: 'pointer',
   borderRadius: config.radii.R400,
   selectors: {
-    '&:has(input:checked)': { boxShadow: `0 0 0 ${config.borderWidth.B400} ${color.Primary.Main}` },
-    '&:has(input:focus-visible)': {
-      outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
+    '&[aria-checked="true"]': { outline: `${config.borderWidth.B400} solid ${color.Primary.Main}` },
+    '&:focus-visible': {
+      outline: `${config.borderWidth.B400} solid ${color.Other.FocusRing}`,
       outlineOffset: toRem(3),
     },
+    '&:disabled': { opacity: 0.6, cursor: 'not-allowed' },
   },
-});
-export const Radio = style({
-  position: 'absolute',
-  inset: 0,
-  inlineSize: '100%',
-  blockSize: '100%',
-  opacity: 0,
-  margin: 0,
-  cursor: 'pointer',
 });

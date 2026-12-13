@@ -245,6 +245,26 @@ describe('ChangeRecoveryPassword', () => {
     expect(mocks.createRecoveryKeyFromPassphrase).not.toHaveBeenCalled();
   });
 
+  it('shows and hides each new password independently without submitting the form', () => {
+    renderChange(false);
+    const password = screen.getByLabelText<HTMLInputElement>('Recovery password');
+    const confirm = screen.getByLabelText<HTMLInputElement>('Confirm recovery password');
+    const [showPassword, showConfirm] = screen.getAllByRole('button', {
+      name: 'Show password',
+      pressed: false,
+    });
+    fireEvent.click(showPassword!);
+    expect(password.type).toBe('text');
+    expect(confirm.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide password', pressed: true }));
+    fireEvent.click(showConfirm!);
+    expect(password.type).toBe('password');
+    expect(confirm.type).toBe('text');
+    expect(password.autocomplete).toBe('new-password');
+    expect(confirm.autocomplete).toBe('new-password');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the dialog open while running and on the saved step, never otherwise', async () => {
     const onKeepOpenChange = vi.fn();
     render(
