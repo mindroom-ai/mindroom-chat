@@ -66,6 +66,10 @@ import {
   type InlineSecretRequestPlan,
 } from '../messages/inlineSecretRequests';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import {
+  RunErrorReceiptsContext,
+  useRunErrorReceipts,
+} from '../messages/agent-run/runErrorReceipts';
 import { NO_REPLY_CARDS } from './replyCards';
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import { InsetScrollbar } from '../ui/InsetScrollbar';
@@ -505,6 +509,7 @@ export type TimelineViewportProps = {
     | 'forkToRoomDialog'
   >;
   secretRequestPlan?: InlineSecretRequestPlan;
+  runErrorReceiptEvents?: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
   replyAbove?: ReactNode;
@@ -539,6 +544,12 @@ export function TimelineViewport(p: TimelineViewportProps) {
   useEffect(() => () => notifyTimelineRowsChanged(), []);
   const { env, scroll, list, feature, find, minimap, latestAtTop = false } = p;
   const { threadId, timelineSet } = p.tiles;
+  const runErrorReceipts = useRunErrorReceipts(
+    mx,
+    timelineSet.room.roomId,
+    p.runErrorReceiptEvents,
+    p.tiles.rowDataRevision
+  );
   const mediaEditScope = useMediaEditScope(mx, timelineSet.room, threadId, list.ledger.retainRow);
   const hasStickyTop = Boolean(p.stickyTop);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
@@ -650,7 +661,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
                     value={p.secretRequestPlan ?? NO_INLINE_SECRET_REQUESTS}
                   >
                     <FindRevealContext value={reveal}>
-                      <MediaEditScope value={mediaEditScope}>{tiles}</MediaEditScope>
+                      <RunErrorReceiptsContext value={runErrorReceipts}>
+                        <MediaEditScope value={mediaEditScope}>{tiles}</MediaEditScope>
+                      </RunErrorReceiptsContext>
                     </FindRevealContext>
                   </InlineSecretRequestsContext.Provider>
                 </div>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import {
   EventStatus,
@@ -11,11 +11,27 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AiRunErrorInfo } from '../../matrix/protocol/aiRun';
+import { RUN_ERROR_ACTION_KEY, type AiRunErrorInfo } from '../../matrix/protocol/aiRun';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { formatRunErrorCode } from './aiRunDisplay';
 import { RestartSeam, RunErrorCard, type RunErrorCardProps, getRunErrorTone } from './RunErrorCard';
+import { RunErrorReceiptsContext, useRunErrorReceipts } from './runErrorReceipts';
+
+function LoadedConversation({
+  mx,
+  events,
+  revision,
+  children,
+}: {
+  mx: MatrixClient;
+  events: readonly MatrixEvent[] | undefined;
+  revision?: number;
+  children: ReactNode;
+}) {
+  const receipts = useRunErrorReceipts(mx, ROOM_ID, events, revision);
+  return <RunErrorReceiptsContext value={receipts}>{children}</RunErrorReceiptsContext>;
+}
 
 const discardFailedLocalEcho = vi.hoisted(() => vi.fn());
 vi.mock('../../matrix/protocol/pendingLocalEcho', () => ({ discardFailedLocalEcho }));
@@ -33,12 +49,14 @@ const makeEvent = (
     type = EventType.RoomMessage,
     content = { msgtype: MsgType.Text, body: 'text' },
     status = EventStatus.SENT,
+    roomId = ROOM_ID,
   }: {
     sender?: string;
     threadId?: string | null;
     type?: string;
     content?: Record<string, unknown>;
     status?: EventStatus | null;
+    roomId?: string;
   } = {}
 ): MatrixEvent => {
   const fullContent =
@@ -55,7 +73,7 @@ const makeEvent = (
       : content;
   const event = new MatrixEvent({
     event_id: eventId,
-    room_id: ROOM_ID,
+    room_id: roomId,
     sender,
     type,
     origin_server_ts: Date.now(),
@@ -105,6 +123,8 @@ const createMockClient = (
   const mx = {
     getUserId: () => VIEWER,
     getRoom: (id: string) => (room && id === ROOM_ID ? room : null),
+    on: vi.fn(),
+    removeListener: vi.fn(),
     makeTxnId: () => 'txn-1',
     sendMessage,
   } as unknown as MatrixClient;
@@ -225,10 +245,25 @@ describe('RunErrorCard', () => {
     vi.clearAllMocks();
   });
 
-  const renderCard = (props: RunErrorCardProps, mx?: MatrixClient) => {
+  const renderCard = (
+    props: RunErrorCardProps,
+    mx?: MatrixClient,
+    events?: readonly MatrixEvent[],
+    revision?: number
+  ) => {
     const element = <RunErrorCard {...props} />;
     act(() => {
-      root.render(mx ? <MatrixClientProvider value={mx}>{element}</MatrixClientProvider> : element);
+      root.render(
+        mx ? (
+          <MatrixClientProvider value={mx}>
+            <LoadedConversation mx={mx} events={events} revision={revision}>
+              {element}
+            </LoadedConversation>
+          </MatrixClientProvider>
+        ) : (
+          element
+        )
+      );
     });
   };
 
@@ -299,20 +334,18 @@ describe('RunErrorCard', () => {
     expect(container.querySelector('button')).toBeNull();
   });
 
-  it('sends threaded Continue mention with m.mentions and folds to an expandable Resumed receipt', async () => {
+  it('sends a threaded Continue mention and restores the expandable receipt on reopen', async () => {
     const failedEvent = makeEvent('$failed');
-    const room = createMockRoom({ threadEvents: [failedEvent] });
+    const threadEvents = [failedEvent];
+    const room = createMockRoom({ threadEvents });
     const { mx, sendMessage } = createMockClient(room);
-
-    renderCard(
-      {
-        error: STALLED_ERROR,
-        mEvent: failedEvent,
-        roomId: ROOM_ID,
-        threadId: THREAD_ID,
-      },
-      mx
-    );
+    const props = {
+      error: STALLED_ERROR,
+      mEvent: failedEvent,
+      roomId: ROOM_ID,
+      threadId: THREAD_ID,
+    };
+    renderCard(props, mx);
 
     const continueBtn = [...container.querySelectorAll('button')].find((btn) =>
       btn.textContent?.includes('Continue')
@@ -333,6 +366,7 @@ describe('RunErrorCard', () => {
         format: 'org.matrix.custom.html',
         formatted_body: `<a href="https://matrix.to/#/${encodeURIComponent(AGENT)}">DevAgent</a> Continue.`,
         'm.mentions': { user_ids: [AGENT] },
+        [RUN_ERROR_ACTION_KEY]: { action: 'continue', source_event_id: '$failed' },
         'm.relates_to': {
           event_id: THREAD_ID,
           rel_type: RelationType.Thread,
@@ -342,6 +376,18 @@ describe('RunErrorCard', () => {
       },
       'txn-1'
     );
+
+    expect(container.querySelector('[data-run-error-card="resumed"]')).not.toBeNull();
+    threadEvents.push(
+      makeEvent('$sent', {
+        sender: VIEWER,
+        status: null,
+        content: sendMessage.mock.calls[0]?.[2] as Record<string, unknown>,
+      })
+    );
+    act(() => root.render(null));
+    renderCard(props, mx, threadEvents);
+    expect(sendMessage).toHaveBeenCalledOnce();
 
     const receipt = container.querySelector('[data-run-error-card="resumed"]');
     expect(receipt).not.toBeNull();
@@ -397,6 +443,7 @@ describe('RunErrorCard', () => {
         format: 'org.matrix.custom.html',
         formatted_body: `<a href="https://matrix.to/#/${encodeURIComponent(AGENT)}">DevAgent</a> Please try again.`,
         'm.mentions': { user_ids: [AGENT] },
+        [RUN_ERROR_ACTION_KEY]: { action: 'retry', source_event_id: '$failed-room' },
       },
       'txn-1'
     );
@@ -437,6 +484,7 @@ describe('RunErrorCard', () => {
       {
         msgtype: MsgType.Text,
         body: '/compact',
+        [RUN_ERROR_ACTION_KEY]: { action: 'compact', source_event_id: '$failed-compact' },
         'm.relates_to': {
           event_id: THREAD_ID,
           rel_type: RelationType.Thread,
@@ -449,6 +497,47 @@ describe('RunErrorCard', () => {
     const compactReceipt = container.querySelector('[data-run-error-card="resumed"]');
     expect(compactReceipt?.textContent).toContain('Compacted');
     expect(compactReceipt?.textContent).toContain('Context window full');
+  });
+
+  it('restores a room Retry from delayed history and drops it when the send is redacted', () => {
+    const mEvent = makeEvent('$failed', { threadId: null });
+    const props = {
+      mEvent,
+      roomId: ROOM_ID,
+      aiRun: { runId: 'first-run' },
+      error: { ...STALLED_ERROR, action: 'retry' as const },
+    };
+    const { mx } = createMockClient(createMockRoom());
+    renderCard(props, mx, [mEvent]);
+    expect(container.querySelector('[data-run-error-card="open"]')).not.toBeNull();
+
+    const sent = makeEvent('$sent', {
+      threadId: null,
+      sender: VIEWER,
+      content: {
+        msgtype: MsgType.Text,
+        body: 'Recovery',
+        [RUN_ERROR_ACTION_KEY]: {
+          action: 'retry',
+          source_event_id: '$failed',
+          run_id: 'first-run',
+        },
+      },
+    });
+    const history = [mEvent, sent];
+    renderCard(props, mx, history);
+    expect(container.querySelector('[data-run-error-card="resumed"]')?.textContent).toContain(
+      'Retried'
+    );
+
+    renderCard({ ...props, aiRun: { runId: 'second-run' } }, mx, history);
+    expect(container.querySelector('[data-run-error-card="open"]')).not.toBeNull();
+
+    sent.makeRedacted(new MatrixEvent({ type: EventType.RoomRedaction, event_id: '$redaction' }), {
+      getUnfilteredTimelineSet: () => undefined,
+    } as unknown as Room);
+    renderCard(props, mx, history, 1);
+    expect(container.querySelector('[data-run-error-card="open"]')).not.toBeNull();
   });
 
   it('recovers cleanly when Matrix send fails: unfolds card, discards echo, shows inline alert, and allows retry', async () => {
@@ -504,14 +593,31 @@ describe('RunErrorCard', () => {
         'io.mindroom.thread_summary': { version: 1 },
       },
     });
-    const concurrentUserMessage = makeEvent('$user-note', {
-      sender: VIEWER,
-      content: { msgtype: MsgType.Text, body: 'Also check the staging logs please' },
-    });
-    const room = createMockRoom({
-      threadEvents: [failedEvent, threadSummaryNotice, concurrentUserMessage],
-      timelineEvents: [failedEvent, threadSummaryNotice, concurrentUserMessage],
-    });
+    const content = { msgtype: MsgType.Text, body: `${AGENT} Continue.` };
+    const marker = { action: 'continue', source_event_id: '$failed' };
+    const marked = (id: string, options?: Parameters<typeof makeEvent>[1]) =>
+      makeEvent(id, {
+        sender: VIEWER,
+        content: { ...content, [RUN_ERROR_ACTION_KEY]: marker },
+        ...options,
+      });
+    const threadEvents = [
+      failedEvent,
+      threadSummaryNotice,
+      makeEvent('$legacy', { sender: VIEWER, content }),
+      marked('$other-sender', { sender: '@bob:example.org' }),
+      marked('$other-room', { roomId: '!other:example.org' }),
+      marked('$other-thread', { threadId: '$other-thread-root' }),
+      marked('$pending', { status: EventStatus.SENDING }),
+      marked('$failed-send', { status: EventStatus.NOT_SENT }),
+      ...[{ action: 'retry' }, { source_event_id: '$other' }, { action: 'unknown' }].map(
+        (patch, i) =>
+          marked(`$wrong-${i}`, {
+            content: { ...content, [RUN_ERROR_ACTION_KEY]: { ...marker, ...patch } },
+          })
+      ),
+    ];
+    const room = createMockRoom({ threadEvents });
     const { mx } = createMockClient(room);
 
     renderCard(
@@ -521,7 +627,8 @@ describe('RunErrorCard', () => {
         roomId: ROOM_ID,
         threadId: THREAD_ID,
       },
-      mx
+      mx,
+      threadEvents
     );
 
     expect(container.querySelector('[data-run-error-card="open"]')).not.toBeNull();

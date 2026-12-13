@@ -989,6 +989,7 @@ export function RoomRowsTimeline({
       virtualInnerTestId="room-virtual-inner"
       getImageSlides={getImageSlides}
       feature={feature}
+      runErrorReceiptEvents={state.renderableEvents}
       atBottom={state.atBottom}
       onJumpToLatest={handleJumpToLatestTap}
       tiles={{

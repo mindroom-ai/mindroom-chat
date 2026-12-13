@@ -212,21 +212,33 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
   // 3. Click Continue and verify folded 1-line receipt + threaded mention sent.
   await page.setViewportSize(DESKTOP);
   const continueBtn = warnCard.getByRole('button', { name: 'Continue' });
-  await continueBtn.click();
+  const [sent] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' && response.url().includes('/send/m.room.message/'),
+      { timeout: 30_000 }
+    ),
+    continueBtn.click(),
+  ]);
+  expect(sent.ok()).toBe(true);
+  const { event_id: sentId } = (await sent.json()) as { event_id: string };
 
   const receipt = page.locator('[data-run-error-card="resumed"]');
   await expect(receipt).toBeVisible({ timeout: 30_000 });
   await expect(receipt).toContainText('Resumed');
   await expect(receipt).toContainText('Sample Model stopped responding');
-  await expect(page.locator('[data-message-item]').filter({ hasText: 'Continue.' })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(page.locator(`[data-message-id="${sentId}"]`)).toContainText('Continue.');
 
   if (SCREENSHOT) {
     await page.screenshot({ path: `${SCREENSHOT}/desktop-light-resumed.png` });
   }
 
-  // Expanding the folded receipt reveals the original summary and technical details.
+  // A confirmed send restores the collapsed receipt without the prior component state.
+  await page.reload();
+  await expect(receipt).toContainText('Resumed', { timeout: 60_000 });
+  await expect(continueBtn).toHaveCount(0);
+
+  // Expanding the restored receipt reveals the original summary and technical details.
   const receiptToggle = receipt.getByRole('button');
   await receiptToggle.click();
   await expect(receiptToggle).toHaveAttribute('aria-expanded', 'true');

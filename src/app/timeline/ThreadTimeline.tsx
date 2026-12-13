@@ -1476,6 +1476,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadConversationCost={threadConversationCost}
       getImageSlides={getImageSlides}
       feature={feature}
+      runErrorReceiptEvents={ownThreadEvents}
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
       atBottom={atBottom}
