@@ -229,6 +229,7 @@ export type ThreadOpeningPinOptions = Pick<
   | 'threadLatestOpenPending'
   | 'threadOpenedAtLatest'
   | 'threadUserScrolled'
+  | 'widthReflowRef'
 >;
 
 const canPinThreadOpening = (o: ThreadOpeningPinOptions): boolean =>
@@ -267,6 +268,7 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
     ) {
       return;
     }
+    cur.widthReflowRef?.current.noteThreadOpeningPin?.();
     cur.setAtBottom(true);
     pinnedInCommitRef.current = true;
     pinnedPositionRef.current = {
