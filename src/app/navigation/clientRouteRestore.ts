@@ -6,27 +6,15 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { generatePath, matchPath } from 'react-router-dom';
 import { getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
-import {
-  DIRECT_ROOM_PATH,
-  HOME_ROOM_PATH,
-  ROOM_LINK_PATH,
-  SPACE_PATH,
-  SPACE_ROOM_PATH,
-} from '../routes/paths';
+import { DIRECT_ROOM_PATH, HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
 /**
  * The routes whose segments name rooms and spaces, in the order they are tried. The space room
- * pattern takes the remaining paths of two or three segments, the space lobby and search routes
- * among them; their fixed second segment is not an alias, so they come back unchanged.
+ * pattern takes the remaining paths of two or three segments, including /room links. Fixed
+ * segments like `room`, `lobby`, or `search` are not aliases and come back unchanged.
  */
-const ROOM_ROUTE_PATTERNS = [
-  HOME_ROOM_PATH,
-  DIRECT_ROOM_PATH,
-  ROOM_LINK_PATH,
-  SPACE_ROOM_PATH,
-  SPACE_PATH,
-];
+const ROOM_ROUTE_PATTERNS = [HOME_ROOM_PATH, DIRECT_ROOM_PATH, SPACE_ROOM_PATH, SPACE_PATH];
 
 /** The optional segment that focuses an event. Every other segment names a room or space. */
 const EVENT_SEGMENT = 'eventId';

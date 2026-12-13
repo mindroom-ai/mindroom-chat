@@ -64,15 +64,6 @@ import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
 
-/** Servers to join through, from `?via=` (app links) or `?viaServers=` (app routes). */
-const readViaServers = (searchParams: URLSearchParams): string[] | undefined => {
-  const via = [
-    ...searchParams.getAll('via'),
-    ...(searchParams.get('viaServers')?.split(',') ?? []),
-  ].filter(Boolean);
-  return via.length > 0 ? via : undefined;
-};
-
 /**
  * The `/:spaceIdOrAlias/` routes: the joined space as context for its pages.
  * The same shape is the app's room link (`/<room>` and `/<room>/<$event>`,
@@ -90,8 +81,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
-  const viaServers = readViaServers(searchParams);
-  const { threadId } = getRoomSearchParams(searchParams);
+  const { viaServers, threadId } = getRoomSearchParams(searchParams);
 
   // The root would restore the last route, which can be this same invalid address.
   if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getHomePath()} replace />;

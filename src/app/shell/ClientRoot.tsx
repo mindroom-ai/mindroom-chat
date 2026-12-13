@@ -93,22 +93,17 @@ type StartupState =
  */
 type SyncProgress = { reported: boolean; live: boolean; restoredRooms: boolean };
 
-// The states after which the SDK's rooms are ready (Matrix JS SDK `SyncState`).
-const ROOMS_READY_STATES: ReadonlySet<SyncState> = new Set([
-  SyncState.Catchup,
-  SyncState.Prepared,
-  SyncState.Syncing,
-]);
-
 const NO_SYNC_YET: SyncProgress = { reported: false, live: false, restoredRooms: false };
 
 const noteSyncReport = (
   known: SyncProgress,
-  state: SyncState | null,
-  hasRooms: boolean
+  state: SyncState,
+  hasRooms: boolean,
+  data: ISyncStateData | null | undefined
 ): SyncProgress => {
-  if (state === null) return known;
-  const live = known.live || ROOMS_READY_STATES.has(state);
+  const appliedServerSync =
+    (state === SyncState.Prepared || state === SyncState.Syncing) && !data?.fromCache;
+  const live = known.live || appliedServerSync;
   if (known.reported) return known.live === live ? known : { ...known, live };
   return { reported: true, live, restoredRooms: known.restoredRooms || hasRooms };
 };
@@ -554,14 +549,14 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => {
     if (!mx) return undefined;
     const markStartup = clientStartupMarks.get(mx);
-    const noteSync = (state: SyncState | null, _prev?: SyncState | null, data?: ISyncStateData) => {
+    const noteSync = (state: SyncState, _prev: SyncState | null, data?: ISyncStateData | null) => {
       // The SDK emits Prepared again after applying the first live response, before
       // waiting for crypto's onSyncCompleted. Catchup only signals connectivity.
       if (state === SyncState.Prepared && data) {
         markStartup?.(data.fromCache ? 'sync.prepared.cache' : 'sync.first_live');
       }
-      const hasRooms = state !== null && hasCachedClientShell(mx);
-      setSync((known) => noteSyncReport(known, state, hasRooms));
+      const hasRooms = hasCachedClientShell(mx);
+      setSync((known) => noteSyncReport(known, state, hasRooms, data));
     };
     // Every request the server refuses after a logout reports it; the account is removed once.
     const leaveAfterServerLogout = () => {
@@ -572,7 +567,8 @@ function ClientSession({ session, children }: ClientSessionProps) {
         .then(() => removeCurrentClientSessionAndReload(mx, latestSession.current))
         .catch((error: unknown) => setStartup({ status: 'error', mx, error }));
     };
-    noteSync(mx.getSyncState());
+    const state = mx.getSyncState();
+    if (state !== null) noteSync(state, null, mx.getSyncStateData());
     mx.on(ClientEvent.Sync, noteSync);
     mx.on(HttpApiEvent.SessionLoggedOut, leaveAfterServerLogout);
     return () => {

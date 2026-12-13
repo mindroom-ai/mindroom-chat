@@ -3,7 +3,7 @@ import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { ClientEvent, SyncState } from 'matrix-js-sdk';
+import { ClientEvent, KnownMembership, SyncState } from 'matrix-js-sdk';
 import type { ISyncStateData } from 'matrix-js-sdk/lib/sync';
 import { QueryClient, useQueryClient } from '@tanstack/react-query';
 import { ClientRoot, hasCachedClientShell } from './ClientRoot';
@@ -24,6 +24,8 @@ import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity'
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { matchesEnum } from '../lib/matchesEnum';
 import { claimClientStartup } from '../lib/startupTimeline';
+import { useClientStartupContext } from '../matrix/ClientStartupContext';
+import { shouldDeferRoomRouteFallback } from '../navigation/routeVisibility';
 
 const { passthrough } = vi.hoisted(() => ({
   passthrough: 'div',
@@ -179,6 +181,7 @@ type MockClient = {
   removeListener: ReturnType<typeof vi.fn>;
   getRooms: ReturnType<typeof vi.fn>;
   getSyncState: ReturnType<typeof vi.fn>;
+  getSyncStateData: ReturnType<typeof vi.fn>;
   // SyncEngine (ISSUE-207 P3.1) reads these to derive its
   // session id at construction time.
   getHomeserverUrl: ReturnType<typeof vi.fn>;
@@ -200,6 +203,7 @@ const createMockClient = (
   const cachedRooms = options.cachedRooms ?? 0;
   const syncToken = options.syncToken ?? null;
   let syncState: SyncState | null = null;
+  let syncData: ISyncStateData | null = null;
 
   return {
     stopClient: vi.fn(),
@@ -216,6 +220,7 @@ const createMockClient = (
       Array.from({ length: cachedRooms }, (_, index) => ({ roomId: `!room${index}` }))
     ),
     getSyncState: vi.fn(() => syncState),
+    getSyncStateData: vi.fn(() => syncData),
     getHomeserverUrl: vi.fn(() => 'https://example.test'),
     getSafeUserId: vi.fn(() => '@alice:example.test'),
     store: {
@@ -223,6 +228,7 @@ const createMockClient = (
     },
     emitSync: (current = SyncState.Syncing, previous = SyncState.Prepared, data) => {
       syncState = current;
+      syncData = data ?? null;
       syncHandler?.(current, previous, data);
     },
   };
@@ -992,6 +998,74 @@ describe('ClientRoot', () => {
       renderer?.root.findAll((node) => node.props['aria-label'] === 'Startup recovery options')
     ).toHaveLength(0);
   });
+
+  it.each(['event', 'snapshot'])(
+    'waits for a live room after cached Prepared (%s) without hiding cached rooms',
+    async (cacheSignal) => {
+      const client = createMockClient();
+      const makeJoinedRoom = (roomId: string) => ({
+        roomId,
+        getMyMembership: () => KnownMembership.Join,
+      });
+      const rooms = [makeJoinedRoom('!cached:example.org')];
+      client.getRooms.mockReturnValue(rooms);
+      const cachePrepared = () => client.emitSync(SyncState.Prepared, null, { fromCache: true });
+      if (cacheSignal === 'snapshot') cachePrepared();
+
+      currentSession = {
+        sessionId: 'session-a',
+        baseUrl: 'https://example.org',
+        userId: '@alice:example.org',
+        deviceId: 'DEVICE_A',
+        accessToken: 'token-a',
+        lastUsedAt: 1,
+      };
+      vi.mocked(useActiveSession).mockImplementation(() => currentSession);
+      vi.mocked(initClient).mockResolvedValue(client as never);
+      vi.mocked(startClient).mockResolvedValue(undefined);
+
+      function LinkedRoom({ roomId }: { roomId: string }) {
+        const { hasCompletedInitialSync } = useClientStartupContext();
+        const room = rooms.find((candidate) => candidate.roomId === roomId);
+        const pending = shouldDeferRoomRouteFallback({
+          hasCompletedInitialSync,
+          isResolvingAlias: false,
+          room,
+          routedRoomIds: [],
+        });
+        const status = pending ? 'pending' : room ? 'shown' : 'preview';
+        return React.createElement('div', null, `${roomId} ${status}`);
+      }
+      await act(async () => {
+        renderer = create(
+          renderClientRoot(
+            React.createElement(
+              React.Fragment,
+              null,
+              React.createElement(LinkedRoom, { roomId: '!cached:example.org' }),
+              React.createElement(LinkedRoom, { roomId: '!live:example.org' }),
+              React.createElement(LinkedRoom, { roomId: '!missing:example.org' })
+            )
+          )
+        );
+        await flushEffects();
+      });
+      expect(hasRenderedText(renderer, '!cached:example.org shown')).toBe(true);
+      if (cacheSignal === 'event') act(cachePrepared);
+      expect(hasRenderedText(renderer, '!cached:example.org shown')).toBe(true);
+      expect(hasRenderedText(renderer, '!live:example.org pending')).toBe(true);
+
+      act(() => client.emitSync(SyncState.Catchup, SyncState.Prepared));
+      expect(hasRenderedText(renderer, '!live:example.org pending')).toBe(true);
+
+      act(() => {
+        rooms.push(makeJoinedRoom('!live:example.org'));
+        client.emitSync(SyncState.Prepared, SyncState.Catchup, { fromCache: false });
+      });
+      expect(hasRenderedText(renderer, '!live:example.org shown')).toBe(true);
+      expect(hasRenderedText(renderer, '!missing:example.org preview')).toBe(true);
+    }
+  );
 
   it.each([
     {

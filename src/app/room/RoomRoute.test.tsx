@@ -14,8 +14,23 @@ import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { RoomRoute } from './RoomRoute';
 
 vi.mock('../rooms/join/JoinBeforeNavigate', () => ({
-  JoinBeforeNavigate: ({ roomIdOrAlias, eventId }: { roomIdOrAlias: string; eventId?: string }) => (
-    <div data-join-before-navigate={roomIdOrAlias} data-join-event={eventId} />
+  JoinBeforeNavigate: ({
+    roomIdOrAlias,
+    eventId,
+    viaServers,
+    redirectToCanonical,
+  }: {
+    roomIdOrAlias: string;
+    eventId?: string;
+    viaServers?: string[];
+    redirectToCanonical?: boolean;
+  }) => (
+    <div
+      data-join-before-navigate={roomIdOrAlias}
+      data-join-event={eventId}
+      data-join-via={viaServers}
+      data-join-canonical={redirectToCanonical}
+    />
   ),
 }));
 
@@ -226,11 +241,26 @@ describe('/room links', () => {
     const store = createStore();
     if (direct) store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([ROOM_ID]) });
     const event = '$event/x';
-    const suffix = '?threadId=%24thread#focus';
+    const suffix = '?threadId=%24thread&focusEvent=1&via=relay.example&via=backup.example#focus';
     const path = `/room/${encodeURIComponent(ROOM_ID)}/${encodeURIComponent(event)}${suffix}`;
     const renderer = renderRoute(makeClient([makeRoom()]), path, { store });
     const target = direct ? getDirectRoomPath(ROOM_ID, event) : getHomeRoomPath(ROOM_ID, event);
     expect(renderer.root.findByProps({ 'data-landed': `${target}${suffix}` })).toBeDefined();
+  });
+
+  it('passes repeated permalink via servers and legacy viaServers to the join preview', () => {
+    const renderer = renderRoute(
+      makeClient([]),
+      `/room/${ROOM_ID}?via=relay.example&via=backup.example&viaServers=one.example,two.example`
+    );
+    const offer = renderer.root.findByProps({ 'data-join-before-navigate': ROOM_ID });
+    expect(offer.props['data-join-via']).toEqual([
+      'relay.example',
+      'backup.example',
+      'one.example',
+      'two.example',
+    ]);
+    expect(offer.props['data-join-canonical']).toBe(true);
   });
 
   it('shows the room preview after sync and still opens a room that arrives later', () => {

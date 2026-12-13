@@ -9,7 +9,8 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { JoinBeforeNavigate } from '../rooms/join/JoinBeforeNavigate';
 import { getRoomSearchParams } from '../routes/pathSearchParam';
-import { getDirectRoomPath, getHomeRoomPath, getSpacePath } from '../routes/pathUtils';
+import { getSpacePath } from '../routes/pathUtils';
+import { CanonicalRoomLinkRedirect } from '../navigation/CanonicalRoomLinkRedirect';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import { pendingPluginPanelAtom } from '../plugins/sidePanels';
@@ -54,7 +55,7 @@ export function RoomRoute({
     routedRoomIds: joinedRoomIds,
   });
   const showsRoom = !!joined && !space;
-  const { key, search, hash, state } = useLocation();
+  const { key } = useLocation();
   const store = useStore();
   useLayoutEffect(() => {
     // A join preview or space has no Room to take the request. Leave it alone during alias
@@ -65,9 +66,7 @@ export function RoomRoute({
   if (resolving) return <RouteResolving />;
   const isDirect = !!joined && directs.has(joined.roomId);
   if (redirectToCanonical && joined) {
-    const roomPath = isDirect ? getDirectRoomPath : getHomeRoomPath;
-    const pathname = space ? getSpacePath(joined.roomId) : roomPath(joined.roomId, eventId);
-    return <Navigate to={{ pathname, search, hash }} state={state} replace />;
+    return <CanonicalRoomLinkRedirect roomId={joined.roomId} eventId={eventId} isSpace={space} />;
   }
   if (!joined) {
     return (
@@ -75,8 +74,9 @@ export function RoomRoute({
         key={roomIdOrAlias}
         roomIdOrAlias={roomIdOrAlias}
         eventId={eventId}
-        viaServers={viaServers?.split(',').filter(Boolean)}
+        viaServers={viaServers}
         threadId={threadId}
+        redirectToCanonical={redirectToCanonical}
       />
     );
   }

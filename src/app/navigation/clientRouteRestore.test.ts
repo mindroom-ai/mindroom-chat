@@ -69,6 +69,20 @@ describe('clientRouteRestore', () => {
     expect(mx.getRoomIdForAlias).toHaveBeenCalledWith('#room:mindroom.chat');
   });
 
+  it('canonicalizes a room link alias without changing its event or route prefix', async () => {
+    const alias = '#room:example.org';
+    const roomId = '!room:example.org';
+    const path = `/room/${encodeURIComponent(alias)}/%24event%2Fx/`;
+    const canonical = '/room/!room%3Aexample.org/%24event%2Fx';
+    const cached = makeMatrixClient({ rooms: [makeRoom(roomId, alias)] });
+    const uncached = makeMatrixClient({ resolvedAliases: { [alias]: roomId } });
+
+    expect(pathnameContainsAliasRoute(path)).toBe(true);
+    expect(canonicalizeSessionPathname(cached, path)).toBe(canonical);
+    await expect(resolveCanonicalizedPathname(uncached, path)).resolves.toBe(canonical);
+    expect(uncached.getRoomIdForAlias).toHaveBeenCalledExactlyOnceWith(alias);
+  });
+
   describe('the servers the directory names for a room', () => {
     it('are returned per resolved room ID without mutating the cache or the address', async () => {
       const mx = makeMatrixClient({
