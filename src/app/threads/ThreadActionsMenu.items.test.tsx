@@ -656,6 +656,7 @@ describe("ThreadActionsMenu's thread details", () => {
     slashCommands: [],
     roomActions: [],
     messageLinks: [],
+    callTranscriptActions: [],
     threadCardBadges: [],
     threadDetails,
   });

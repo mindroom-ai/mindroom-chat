@@ -164,6 +164,8 @@ export type UseResolvedMessageContentParams = {
 export type ResolvedMessageContent = {
   content: Record<string, unknown>;
   rawHydratedContent: Record<string, unknown> | undefined;
+  /** The current sidecar is hydrated and its content, not a preview, is being rendered. */
+  isDisplayingHydratedContent: boolean;
   toolMetadataStatus: ToolMetadataStatus | undefined;
   showLoadingIndicator: boolean;
   canFold: boolean;
@@ -336,6 +338,7 @@ export const useResolvedMessageContent = ({
   return {
     content: displayContent,
     rawHydratedContent,
+    isDisplayingHydratedContent: hydrate && rawDisplayContent === rawHydratedContent,
     toolMetadataStatus,
     showLoadingIndicator: hasActiveSidecar && loadingIndicatorElapsed && !previewHasText,
     canFold: !hasActiveSidecar || !hasLongTextMetadata(sanitized),

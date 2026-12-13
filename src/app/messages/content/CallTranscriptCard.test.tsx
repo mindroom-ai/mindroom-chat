@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { createRoot, type Root } from 'react-dom/client';
-import { act } from 'react';
+import { act, lazy, useState } from 'react';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
+import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CallTranscript, CallTranscriptActionProps } from '@mindroom/client-sdk/core';
+import { accountSettingsAtom } from '../../matrix/hooks/useAccountSettings';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { ClientConfigProvider } from '../../config/useClientConfig';
+import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { RenderMessageContent } from './RenderMessageContent';
 
 // The sidecar of a long message, as the attachment cache hands it to the long-text renderer.
@@ -13,6 +16,59 @@ vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) =
   ...(await importOriginal<object>()),
   hydrateCachedLongText: hydrateLongText,
 }));
+
+const { renderAction, reportBoundaryError } = vi.hoisted(() => ({
+  renderAction: vi.fn<(props: CallTranscriptActionProps) => void>(),
+  reportBoundaryError: vi.fn(),
+}));
+vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  reportBoundaryError,
+}));
+vi.mock('../../plugins/pluginEntries', () => {
+  function Action(props: CallTranscriptActionProps) {
+    const [selected, setSelected] = useState(false);
+    renderAction(props);
+    return (
+      <button type="button" data-test-action="primary" onClick={() => setSelected(true)}>
+        {selected ? 'Selected' : 'Select'}
+      </button>
+    );
+  }
+  const Broken = (): never => {
+    throw new Error('action failed');
+  };
+  const Waiting = lazy(() => new Promise<never>(() => undefined));
+  return {
+    pluginEntries: [
+      {
+        id: 'transcript-actions',
+        version: '1.0.0',
+        defaultEnabled: false,
+        plugin: { callTranscriptActions: [{ id: 'select', Component: Action }] },
+      },
+      {
+        id: 'more-actions',
+        version: '1.0.0',
+        defaultEnabled: false,
+        plugin: {
+          callTranscriptActions: [
+            { id: 'broken', Component: Broken },
+            { id: 'waiting', Component: Waiting },
+            {
+              id: 'select',
+              Component: () => (
+                <button type="button" data-test-action="secondary">
+                  Select again
+                </button>
+              ),
+            },
+          ],
+        },
+      },
+    ],
+  };
+});
 
 const VIEWER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -87,24 +143,30 @@ const MEMBERS: Record<string, { name?: string; membership: string }> = {
 describe('a voice call transcript message', () => {
   let container: HTMLDivElement;
   let root: Root;
+  let store: ReturnType<typeof createStore>;
 
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    store = createStore();
   });
 
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    renderAction.mockClear();
+    reportBoundaryError.mockClear();
+    vi.restoreAllMocks();
   });
 
   const render = (
     content: IContent,
     sender = AGENT,
     highlightRegex?: RegExp,
-    hydrate: boolean | undefined = undefined
+    hydrate: boolean | undefined = undefined,
+    { hasRoom = true, config = {} }: { hasRoom?: boolean; config?: ClientConfig } = {}
   ) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
@@ -134,7 +196,7 @@ describe('a voice call transcript message', () => {
     };
     const mx = {
       getUserId: () => VIEWER,
-      getRoom: (roomId: string) => (roomId === ROOM_ID ? room : null),
+      getRoom: (roomId: string) => (hasRoom && roomId === ROOM_ID ? room : null),
       getStateEvent: async (roomId: string, type: string, userId: string) => {
         const state = SERVER_MEMBERS[userId];
         if (roomId !== ROOM_ID || type !== 'm.room.member' || !state)
@@ -146,31 +208,100 @@ describe('a voice call transcript message', () => {
     } as unknown as MatrixClient;
     act(() =>
       root.render(
-        <MatrixClientProvider value={mx}>
-          <ClientConfigProvider value={{}}>
-            <RenderMessageContent
-              mEvent={mEvent}
-              roomId={ROOM_ID}
-              displayName="Helper"
-              msgType={content.msgtype as string}
-              ts={1}
-              hydrateLongText={hydrate}
-              getContent={(() => content) as never}
-              urlPreview={false}
-              highlightRegex={highlightRegex}
-              htmlReactParserOptions={{}}
-              linkifyOpts={{}}
-            />
-          </ClientConfigProvider>
-        </MatrixClientProvider>
+        <Provider store={store}>
+          <MatrixClientProvider value={mx}>
+            <ClientConfigProvider value={config}>
+              <RenderMessageContent
+                mEvent={mEvent}
+                roomId={ROOM_ID}
+                displayName="Helper"
+                msgType={content.msgtype as string}
+                ts={1}
+                hydrateLongText={hydrate}
+                getContent={(() => content) as never}
+                urlPreview={false}
+                highlightRegex={highlightRegex}
+                htmlReactParserOptions={{}}
+                linkifyOpts={{}}
+              />
+            </ClientConfigProvider>
+          </MatrixClientProvider>
+        </Provider>
       )
     );
+    return room;
   };
 
   const card = () => container.querySelector<HTMLElement>('[data-call-transcript]');
   const toggle = () => card()?.querySelector<HTMLButtonElement>('button[aria-expanded]') ?? null;
   const groups = () =>
     Array.from(card()?.querySelectorAll<HTMLElement>('[data-call-transcript-group]') ?? []);
+  const action = () => container.querySelector<HTMLButtonElement>('[data-test-action="primary"]');
+  const enableActions = (...pluginIds: string[]) =>
+    act(() =>
+      store.set(accountSettingsAtom, { enabledPlugins: ['transcript-actions', ...pluginIds] })
+    );
+
+  it('mounts enabled actions after the core turns, isolates failures and suspension, and unmounts on collapse', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const room = render(transcriptContent(VALID));
+    act(() => toggle()?.click());
+    expect(renderAction).not.toHaveBeenCalled();
+    act(() => toggle()?.click());
+    enableActions('more-actions');
+    expect(renderAction).not.toHaveBeenCalled();
+    act(() => toggle()?.click());
+
+    const expected: CallTranscript = { durationSeconds: 125, turns: VALID.turns };
+    expect(renderAction).toHaveBeenCalledWith({ room, transcript: expected });
+    expect(renderAction.mock.lastCall?.[0].room).toBe(room);
+    expect(groups()).toHaveLength(4);
+    expect(groups()[3]?.parentElement?.nextElementSibling).toBe(action());
+    expect(action()?.nextElementSibling?.getAttribute('data-test-action')).toBe('secondary');
+    expect(reportBoundaryError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '[plugin more-actions@1.0.0] action failed' }),
+      expect.any(String)
+    );
+
+    act(() => toggle()?.click());
+    expect(action()).toBeNull();
+  });
+
+  it('resets plugin state only when the transcript changes and respects deployment disablement', () => {
+    enableActions();
+    render(transcriptContent(VALID), AGENT, /loud/i);
+    act(() => action()?.click());
+    expect(action()?.textContent).toBe('Selected');
+    render(transcriptContent({ ...VALID }));
+    expect(action()?.textContent).toBe('Selected');
+
+    const edited = transcriptContent({ ...VALID, turns: [{ sender: CALLER, text: 'Edited.' }] });
+    render(edited);
+    expect(action()?.textContent).toBe('Select');
+    expect(renderAction.mock.lastCall?.[0].transcript.turns[0]?.text).toBe('Edited.');
+    renderAction.mockClear();
+    const config = { plugins: { 'transcript-actions': { enabled: false } } } as ClientConfig;
+    render(edited, AGENT, undefined, undefined, { config });
+    expect(action()).toBeNull();
+    expect(renderAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['untrusted sender', VALID, PERSON, true],
+    [
+      'untrusted speaker',
+      { ...VALID, turns: [{ sender: STRANGER, text: 'Preview' }] },
+      AGENT,
+      true,
+    ],
+    ['malformed transcript', { ...VALID, duration_seconds: 'long' }, AGENT, true],
+    ['empty transcript', { ...VALID, turns: [] }, AGENT, true],
+    ['unknown room', { ...VALID, turns: [{ sender: AGENT, text: 'Preview' }] }, AGENT, false],
+  ])('never calls an action for %s', (_, data, sender, hasRoom) => {
+    enableActions();
+    render(transcriptContent(data), sender, /Preview|loud/i, undefined, { hasRoom });
+    expect(renderAction).not.toHaveBeenCalled();
+  });
 
   it('shows a call card with the duration and a closed transcript that names its turns', () => {
     render(transcriptContent(VALID));
@@ -342,7 +473,9 @@ describe('a voice call transcript message', () => {
   describe('of a long call, whose transcript is only in the sidecar', () => {
     const flush = () => act(async () => {});
 
-    beforeEach(() => hydrateLongText.mockReset());
+    beforeEach(() => {
+      hydrateLongText.mockReset();
+    });
 
     it('shows the call card once the sidecar is hydrated', async () => {
       hydrateLongText.mockResolvedValue(transcriptContent(VALID));
@@ -354,6 +487,33 @@ describe('a voice call transcript message', () => {
       expect(toggle()?.textContent).toContain('5 turns');
       act(() => toggle()?.click());
       expect(groups()).toHaveLength(4);
+    });
+
+    it('never invokes actions with a preview transcript, only with the hydrated content', async () => {
+      enableActions();
+      let finish!: (content: IContent) => void;
+      hydrateLongText.mockImplementation(
+        () =>
+          new Promise<IContent>((resolve) => {
+            finish = resolve;
+          })
+      );
+      const preview = { ...sidecarPreview(), 'io.mindroom.call_transcript': VALID };
+      render(preview, AGENT, /loud/i);
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+      expect(renderAction).not.toHaveBeenCalled();
+      await act(async () =>
+        finish(
+          transcriptContent({
+            ...VALID,
+            turns: [{ sender: CALLER, text: 'Hydrated' }],
+          })
+        )
+      );
+      expect(renderAction.mock.lastCall?.[0].transcript.turns[0]?.text).toBe('Hydrated');
+      renderAction.mockClear();
+      render({ ...preview, url: 'mxc://example.org/new-sidecar' }, AGENT, /loud/i);
+      expect(renderAction).not.toHaveBeenCalled();
     });
 
     it('shows the preview while the sidecar is not hydrated', async () => {
@@ -413,6 +573,7 @@ describe('a voice call transcript message', () => {
     };
 
     it('shows the notes as the card\'s text, under "Call" and how long it lasted', () => {
+      enableActions();
       render(notesContent(PEOPLE), ROUTER);
 
       const header = card()?.querySelector('[data-call-transcript-header]');
@@ -423,9 +584,11 @@ describe('a voice call transcript message', () => {
       expect(toggle()?.textContent).toContain('2 turns');
       act(() => toggle()?.click());
       expect(groups()).toHaveLength(2);
+      expect(action()).not.toBeNull();
     });
 
     it('shows the first turns of a transcript past the limits, then how many more there are', () => {
+      enableActions();
       const half = 'word '.repeat(50_000);
       render(
         notesContent({
@@ -444,6 +607,7 @@ describe('a voice call transcript message', () => {
       expect(groups()).toHaveLength(2);
       expect(card()?.textContent).not.toContain('One more thing.');
       expect(card()?.textContent).toContain('1 more turn not shown');
+      expect(renderAction).not.toHaveBeenCalled();
     });
 
     it('keeps the transcript of speakers who were in the room and have left since', () => {
@@ -653,6 +817,11 @@ describe('a voice call transcript message', () => {
       expect(card()).not.toBeNull();
       act(() => toggle()?.click());
       expect(groups()).toHaveLength(2);
+
+      // The old membership answer must not admit the next transcript before it is checked.
+      renderWith({ ...content, 'io.mindroom.call_notes': { call_id: 'call-next' } });
+      expect(getStateEvent).toHaveBeenCalledTimes(2);
+      expect(card()).toBeNull();
     });
   });
 });

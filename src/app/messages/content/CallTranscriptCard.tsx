@@ -28,6 +28,7 @@ import { nameInitials } from '../../lib/common';
 import { ownDirectionLine, textDirection } from '../../ui/directional';
 import { LoneTouchTarget } from '../../ui/styles/TouchTarget.css';
 import { renderTextWithLatex } from '../html/react-custom-html-parser';
+import { CallTranscriptActions } from './CallTranscriptActions';
 import * as css from './CallTranscriptCard.css';
 
 type CallTranscriptCardProps = {
@@ -36,6 +37,9 @@ type CallTranscriptCardProps = {
   sender: string | undefined;
   /** The room whose members name the speakers. */
   roomId?: string;
+  eventId?: string;
+  /** The card may be rendered from a sidecar preview; that preview cannot supply actions. */
+  partialPreview?: boolean;
   /**
    * The message as it renders without the card, shown while the transcript names a speaker the
    * card may not (`callTranscriptSpeakersTrusted`). For a call between people it is the call's
@@ -61,7 +65,6 @@ const useSpeakersFromServer = (
   roomId: string | undefined,
   members: RoomMember[]
 ): ReadonlySet<string> => {
-  const [found, setFound] = useState(NOBODY);
   const { callId, turns } = transcript;
   const trustVersion = useAgentTrustVersion(roomId);
   const unlistedKey = useMemo(() => {
@@ -76,24 +79,33 @@ const useSpeakersFromServer = (
       .sort()
       .join('\0');
   }, [callId, client, members, roomId, sender, trustVersion, turns]);
+  const lookup = useMemo(
+    () => (roomId && unlistedKey ? { client, roomId, callId, unlistedKey } : undefined),
+    [client, roomId, callId, unlistedKey]
+  );
+  const [found, setFound] = useState<{
+    lookup: NonNullable<typeof lookup>;
+    members: ReadonlySet<string>;
+  }>();
   useEffect(() => {
-    if (!roomId || !unlistedKey) return undefined;
+    if (!lookup) return undefined;
     let current = true;
-    const counted = speakerMemberships({ callId });
-    const asked = unlistedKey.split('\0').map((userId) =>
-      client.getStateEvent(roomId, EventType.RoomMember, userId).then(
+    const counted = speakerMemberships({ callId: lookup.callId });
+    const asked = lookup.unlistedKey.split('\0').map((userId) =>
+      lookup.client.getStateEvent(lookup.roomId, EventType.RoomMember, userId).then(
         (content) => (counted.has(String(content.membership)) ? [userId] : []),
         () => []
       )
     );
     void Promise.all(asked).then((answers) => {
-      if (current) setFound(new Set(answers.flat()));
+      if (current) setFound({ lookup, members: new Set(answers.flat()) });
     });
     return () => {
       current = false;
     };
-  }, [callId, client, roomId, unlistedKey]);
-  return found;
+  }, [lookup]);
+  // Old server answers cannot validate speakers while a new lookup is pending.
+  return found && found.lookup === lookup ? found.members : NOBODY;
 };
 
 const matchesAny = (regex: RegExp, texts: readonly string[]): boolean => {
@@ -240,6 +252,8 @@ export function CallTranscriptCard({
   transcript,
   sender,
   roomId,
+  eventId,
+  partialPreview,
   fallback,
   highlightRegex,
   linkifyOpts,
@@ -361,6 +375,14 @@ export function CallTranscriptCard({
         <Text as="p" size="T200" priority="300" data-call-transcript-more-turns="">
           {t('featureUi.calls.transcript.moreTurns', { count: moreTurns })}
         </Text>
+      )}
+      {open && room !== null && turns.length > 0 && moreTurns === undefined && !partialPreview && (
+        <CallTranscriptActions
+          room={room}
+          transcript={transcript}
+          eventId={eventId}
+          sender={sender}
+        />
       )}
       {open && room !== null && turns.length > 0 && (
         <ShareExcerptAction room={room} transcript={transcript} />

@@ -162,6 +162,10 @@ In SDK version 81, `MenuEntry`'s `icon` is optional and normally leads the label
 In `menuitemradio` rows or rows with custom `before` content, the icon still trails the label as a fallback. A non-nullish `after` takes precedence over `trailing` and replaces the icon.
 Use `trailing` to show a value, status or selection indicator after the shortcut without replacing a leading icon. Declare `apiVersion` 81 or higher to omit `icon` or use `trailing`.
 
+#### Saving files
+
+`saveFile(source: Blob | string, fileName: string, mimeType?: string): Promise<boolean>` (since version 82) saves a generated `Blob` or a file URL the client can read. Call it from a user action, such as a button click. It opens the native destination picker in the iOS and Android apps and uses the browser download elsewhere. It returns `false` if the native picker is canceled, `true` if the native save succeeded or the browser download was requested, and rejects on failure.
+
 #### Text as the app shows it
 
 For text, such as an agent's, that a plugin shows as the app does, `ui` also has `useMarkdownHtml(markdown)`, the HTML of `markdown` as the app renders an agent's reply while it streams: sanitized, with the link schemes `messageRendering.additionalAllowedUriSchemes` in `config.json` adds;
@@ -224,7 +228,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 81), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 82), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -309,6 +313,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 - version 80 `ui`'s `useThemePalette` and `ThemePalette`
 - version 81 optional `icon` and `trailing` on `ui`'s `MenuEntry`
+- version 82 `callTranscriptActions`, `CallTranscriptActionProps` and `CallTranscript` in `core`, and `saveFile` in `ui`
 
 ## Page zoom
 
@@ -633,6 +638,14 @@ The thread header slot (`threadHeaderSlot`, `src/app/threads/ThreadHeaderSlot.ts
 A component draws icon-sized controls that match the banner's own buttons (a folds `IconButton`, `SurfaceVariant` without a fill, `2rem` tall, in an `IconTooltip`), also on short screens, where the banner hides its own buttons but More.
 It renders inside the room's page, so `useRoomSidePanel` and `useShownThread` have the room's context, and it mounts afresh for each thread.
 A component that loads its code (a `lazy` component) shows nothing until the code has loaded; one that throws shows nothing, and the failure is logged and reported with `[plugin <id>@<version>]`.
+
+## Call transcript actions
+
+`ClientPlugin.callTranscriptActions` (since version 82) adds controls after the turns in the expanded call transcript card. Declare a list of `{ id, Component }`. Use a nonempty ID without surrounding whitespace, unique among the plugin's transcript actions. If an ID is repeated, only the first valid entry is used.
+
+`Component` gets `CallTranscriptActionProps` from `@mindroom/client-sdk/core`: `{ room, transcript }`, the Matrix `Room` and the parsed `CallTranscript`. Treat the transcript as read-only. Its turns contain the speaker's Matrix user ID, text and, when known, an offset in seconds. The app only mounts actions when the card has a room and a complete, nonempty transcript from a trusted sender with validated speakers. Actions do not show in fallback content, unhydrated previews or transcripts truncated at the card's display limits.
+
+Actions render in build and declaration order for enabled plugins. They unmount on collapse or when the transcript changes. A lazy action shows nothing while loading; an action that throws is hidden and reported under its plugin's tag, without hiding the transcript or the other actions.
 
 ## Turning plugins off
 

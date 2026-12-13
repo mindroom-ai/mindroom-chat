@@ -123,6 +123,7 @@ import {
   usePluginStorage,
   usePluginTranslation,
   useRoomSidePanel,
+  type CallTranscriptActionProps,
   type ClientPlugin,
   type MessageLinkCardProps,
   type MessageLinkHoverCardProps,
@@ -182,6 +183,7 @@ import {
   PopOut,
   pdfFrameUrl,
   replaceMatrixUserIdsWithDisplayNames,
+  saveFile,
   useMarkdownHtml,
   usePanelPresence,
   usePinchSurface,
@@ -1302,6 +1304,25 @@ function GreetingBadge({ room, threadId }: ThreadCardBadgeProps) {
   );
 }
 
+function SaveTranscript({ transcript }: CallTranscriptActionProps) {
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const text = transcript.turns
+          .map(({ sender, text: turn }) => `${sender}: ${turn}`)
+          .join('\n');
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        void saveFile(blob, 'transcript.txt').catch(() =>
+          window.alert('Could not save transcript')
+        );
+      }}
+    >
+      Save example transcript
+    </button>
+  );
+}
+
 const plugin: ClientPlugin = {
   conversationCovers: [
     {
@@ -1423,6 +1444,7 @@ const plugin: ClientPlugin = {
     },
   ],
   threadCardBadges: [{ Component: GreetingBadge }],
+  callTranscriptActions: [{ id: 'save', Component: SaveTranscript }],
   threadHeaderSlot: [GreetingButton],
   threadDetails: [
     {
