@@ -134,6 +134,7 @@ export const AccountRow = style({
 });
 
 export const TextColumn = style({ minInlineSize: 0, flexGrow: 1, textAlign: 'start' });
+export const AccountId = style({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
 export const RowArrow = style([IconShrink, { opacity: config.opacity.P300 }]);
 export const Divider = style({ flexShrink: 0, opacity: config.opacity.P300 });
 

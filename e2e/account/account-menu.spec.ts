@@ -80,7 +80,7 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
 }) => {
   test.slow();
   const stamp = Date.now().toString(36);
-  const first = `menu_a_${stamp}`;
+  const first = `menu_a_profile_for_secondary_id_wrapping_${stamp}`;
   const second = `menu_b_${stamp}`;
   // The rail buttons this spec hides and looks for start on, as for an account that turned them on.
   const firstId = await registerUser(first, 'Avery Menu', {
@@ -225,7 +225,15 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   if (originalViewport) await page.setViewportSize(originalViewport);
 
   await openAccountMenu(page);
-  await menu.getByRole('menuitem', { name: `Switch to account Avery Menu (${firstId})` }).click();
+  const firstAccount = menu.getByRole('menuitem', {
+    name: `Switch to account Avery Menu (${firstId})`,
+  });
+  const firstAccountId = firstAccount.getByText(firstId, { exact: true });
+  await expect(firstAccountId).toBeVisible();
+  await expect
+    .poll(() => firstAccountId.evaluate((id) => id.scrollWidth <= id.clientWidth))
+    .toBe(true);
+  await firstAccount.click();
   await waitForShell(page);
   await expect.poll(() => activeUserId(page)).toBe(firstId);
   await expect(

@@ -263,7 +263,13 @@ export function AccountMenu({
                       <Text as="span" size="B400" truncate {...ownDirectionLine}>
                         {account.displayName}
                       </Text>
-                      <Text as="span" size="T200" priority="300" truncate {...ownDirectionLine}>
+                      <Text
+                        as="span"
+                        size="T200"
+                        priority="300"
+                        className={css.AccountId}
+                        {...ownDirectionLine}
+                      >
                         {account.session.userId}
                       </Text>
                     </Box>
