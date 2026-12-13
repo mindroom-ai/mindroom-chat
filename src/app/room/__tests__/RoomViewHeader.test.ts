@@ -89,14 +89,16 @@ vi.mock('folds', async (importOriginal) => {
     Menu: ({ children, ref }: React.PropsWithChildren & { ref?: React.Ref<HTMLDivElement> }) =>
       reactModule.createElement('div', { ref }, children),
     MenuItem: ({
+      before,
       children,
       after,
       onClick,
     }: {
+      before?: React.ReactNode;
       children: React.ReactNode;
       after?: React.ReactNode;
       onClick?: () => void;
-    }) => reactModule.createElement('button', { type: 'button', onClick }, children, after),
+    }) => reactModule.createElement('button', { type: 'button', onClick }, before, children, after),
     Overlay: ({ children }: { children: React.ReactNode }) =>
       reactModule.createElement('div', null, children),
     OverlayBackdrop: () => reactModule.createElement('div'),
