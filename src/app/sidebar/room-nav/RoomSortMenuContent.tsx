@@ -66,23 +66,25 @@ export type RoomSortInheritOption = {
 
 type RoomSortMenuContentProps = {
   mode: RoomSortMode;
-  showTimes: boolean;
+  showTimes?: boolean;
   hasSavedOrder: boolean;
   onModeChange: (mode: RoomSortMode) => void;
-  onShowTimesChange: (show: boolean) => void;
+  onShowTimesChange?: (show: boolean) => void;
   onClose: () => void;
   inherit?: RoomSortInheritOption;
+  collapsible?: boolean;
 };
 
-/** Shared sort choices and display toggle for the Home, Space and sub-space options menus. */
+/** Shared room sort choices with an optional global activity-times toggle. */
 export function RoomSortMenuContent({
   mode,
-  showTimes,
+  showTimes = false,
   hasSavedOrder,
   onModeChange,
   onShowTimesChange,
   onClose,
   inherit,
+  collapsible = true,
 }: RoomSortMenuContentProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
@@ -91,6 +93,53 @@ export function RoomSortMenuContent({
   const valueId = `${choicesId}-value`;
   const matchSpace =
     inherit && t('featureUi.roomOrder.matchSpace', { mode: t(SHORT_MODE_KEYS[inherit.mode]) });
+  const sortHeading = t('featureUi.roomOrder.sortHeading');
+  const choices = (
+    <>
+      {inherit && matchSpace && (
+        <SortRadioItem
+          label={matchSpace}
+          checked={!inherit.overridden}
+          onSelect={() => {
+            inherit.onReset();
+            onClose();
+          }}
+        />
+      )}
+      {SORT_MODES.map((item) => (
+        <SortRadioItem
+          key={item.id}
+          label={t(item.labelKey)}
+          checked={(!inherit || inherit.overridden) && mode === item.id}
+          detail={
+            item.id === 'manual' && hasSavedOrder && mode !== 'manual'
+              ? t('featureUi.roomOrder.saved')
+              : undefined
+          }
+          onSelect={() => {
+            onModeChange(item.id);
+            onClose();
+          }}
+        />
+      ))}
+    </>
+  );
+  const activityToggle = onShowTimesChange && (
+    <MenuSwitchEntry
+      label={t('featureUi.roomOrder.showActivityTimes')}
+      checked={showTimes}
+      onToggle={() => onShowTimesChange(!showTimes)}
+    />
+  );
+  if (!collapsible) {
+    return (
+      <MenuGroup label={sortHeading}>
+        {choices}
+        {activityToggle}
+      </MenuGroup>
+    );
+  }
+
   return (
     <MenuGroup>
       <MenuItem
@@ -112,7 +161,7 @@ export function RoomSortMenuContent({
         onClick={() => setExpanded((open) => !open)}
       >
         <Text id={labelId} as="span" size="T300" style={labelStyle}>
-          {t('featureUi.roomOrder.sortHeading')}
+          {sortHeading}
         </Text>
         <Text id={valueId} as="span" size="T200" priority="300" style={valueStyle}>
           {inherit && !inherit.overridden ? matchSpace : t(SHORT_MODE_KEYS[mode])}
@@ -127,39 +176,10 @@ export function RoomSortMenuContent({
           gap="100"
           style={{ paddingInlineStart: config.space.S200 }}
         >
-          {inherit && matchSpace && (
-            <SortRadioItem
-              label={matchSpace}
-              checked={!inherit.overridden}
-              onSelect={() => {
-                inherit.onReset();
-                onClose();
-              }}
-            />
-          )}
-          {SORT_MODES.map((item) => (
-            <SortRadioItem
-              key={item.id}
-              label={t(item.labelKey)}
-              checked={(!inherit || inherit.overridden) && mode === item.id}
-              detail={
-                item.id === 'manual' && hasSavedOrder && mode !== 'manual'
-                  ? t('featureUi.roomOrder.saved')
-                  : undefined
-              }
-              onSelect={() => {
-                onModeChange(item.id);
-                onClose();
-              }}
-            />
-          ))}
+          {choices}
         </Box>
       )}
-      <MenuSwitchEntry
-        label={t('featureUi.roomOrder.showActivityTimes')}
-        checked={showTimes}
-        onToggle={() => onShowTimesChange(!showTimes)}
-      />
+      {activityToggle}
     </MenuGroup>
   );
 }

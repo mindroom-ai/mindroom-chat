@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
-import { RelationType, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RelationType, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { Space } from './Space';
 import { type RenderedSpaceRoomSection, SpaceRoomSection } from './SpaceRoomSection';
@@ -26,7 +26,6 @@ import {
 // collapse state, scoped collapsed unread indicators, single shortcut hook, and atomic sort reset.
 
 const {
-  accountData,
   activeSpace,
   activityByRoom,
   categoryButtonStats,
@@ -135,12 +134,18 @@ const {
     screen: { size: 'Desktop' },
     selected: { roomId: undefined as string | undefined },
     shortcutCalls: [] as Array<readonly string[]>,
-    accountData: {
-      content: undefined as Record<string, unknown> | undefined,
-      setAccountData: vi.fn(async () => ({})),
-    },
     passthrough: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   };
+});
+
+const ROOM_ORDER = 'io.mindroom.room_order';
+let roomOrderEvent: MatrixEvent | undefined;
+const storeRoomOrder = (content: Record<string, unknown>) => {
+  roomOrderEvent = new MatrixEvent({ type: ROOM_ORDER, content });
+};
+const setAccountData = vi.fn(async (_type: string, content: Record<string, unknown>) => {
+  storeRoomOrder(content);
+  return {};
 });
 
 const client = {
@@ -148,11 +153,8 @@ const client = {
   getRooms: () => Object.values(rooms.ids).map(rooms.of),
   getUserId: () => '@alice:example.org',
   getSafeUserId: () => '@alice:example.org',
-  getAccountData: (type: string) =>
-    type === 'io.mindroom.room_order' && accountData.content !== undefined
-      ? { getContent: () => accountData.content }
-      : undefined,
-  setAccountData: accountData.setAccountData,
+  getAccountData: (type: string) => (type === ROOM_ORDER ? roomOrderEvent : undefined),
+  setAccountData,
   on: (event: string, listener: (...args: unknown[]) => void) => {
     if (matchesEnum(event, RoomStateEvent.Events)) stateListeners.add(listener);
     if (matchesEnum(event, RoomEvent.Timeline)) timelineListeners.add(listener);
@@ -480,8 +482,8 @@ describe('Space navigation', () => {
     removeSpaceChildMock.mockImplementation(async () => undefined);
     openCreateRoomMock.mockReset();
     openCreateSpaceMock.mockReset();
-    accountData.content = undefined;
-    accountData.setAccountData.mockReset();
+    roomOrderEvent = undefined;
+    setAccountData.mockClear();
     localStorage.clear();
   });
 
@@ -742,14 +744,14 @@ describe('Space navigation', () => {
     expect(store.get(closedAtom).has(categoryId)).toBe(true);
   });
 
-  it('switches sort modes via Space Options while preserving saved custom order', () => {
+  it('switches sort modes via Space Options while preserving saved custom order', async () => {
     const { space, joined, invited, design, designReview, iconSketches } = rooms.ids;
-    accountData.content = {
+    storeRoomOrder({
       lists: {
         [space]: [joined, invited],
         '!unrelated:example.org': ['!other:example.org'],
       },
-    };
+    });
     renderSpace([space, joined, invited, design, designReview, iconSketches], {
       [joined]: [space],
       [invited]: [space],
@@ -769,12 +771,12 @@ describe('Space navigation', () => {
     const aToZ = sortChoices(headerOptions()).find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
     );
-    act(() => {
+    await act(async () => {
       aToZ.props.onClick();
     });
     expect(renderer!.root.findAllByProps({ 'data-nav-options': 'Sort rooms' })).toHaveLength(0);
 
-    expect(accountData.setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
+    expect(setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
       lists: {
         [space]: [joined, invited],
         '!unrelated:example.org': ['!other:example.org'],
@@ -793,7 +795,7 @@ describe('Space navigation', () => {
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Custom order')
     );
     expect(textOf(custom)).toContain('Saved');
-    act(() => {
+    await act(async () => {
       custom.props.onClick();
     });
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([
@@ -804,7 +806,7 @@ describe('Space navigation', () => {
     ]);
   });
 
-  it('sorts by Recent activity with sub-room lifting, live timeline updates ignoring edits/backfill, and sub-space overrides', () => {
+  it('sorts by Recent activity with sub-room lifting, live timeline updates ignoring edits/backfill, and sub-space overrides', async () => {
     const { space, joined, invited, nestedSub, design, designReview, iconSketches } = rooms.ids;
     activityByRoom.set(invited, 2000);
     activityByRoom.set(joined, 1000);
@@ -824,13 +826,13 @@ describe('Space navigation', () => {
 
     // Enable Show activity times and switch to Recent activity via Space Options.
     const showTimesRow = headerOptions().find((node) => node.props.role === 'menuitemcheckbox');
-    act(() => {
+    await act(async () => {
       showTimesRow.props.onClick();
     });
     const recentItem = sortChoices(headerOptions()).find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
     );
-    act(() => {
+    await act(async () => {
       recentItem.props.onClick();
     });
 
@@ -918,15 +920,12 @@ describe('Space navigation', () => {
     );
     expect(matchSpaceRadio.props['aria-checked']).toBe(true);
 
-    // Override Design Team: turn off Show activity times (explicit false) and set A to Z.
-    const subShowTimes = subMenu().find((node) => node.props.role === 'menuitemcheckbox');
-    act(() => {
-      subShowTimes.props.onClick();
-    });
+    // The override changes only Design Team's sort, not its activity times.
+    expect(subMenu().findAllByProps({ role: 'menuitemcheckbox' })).toHaveLength(0);
     const subAToZ = subMenu().find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
     );
-    act(() => {
+    await act(async () => {
       subAToZ.props.onClick();
     });
 
@@ -941,7 +940,7 @@ describe('Space navigation', () => {
     ).toBe('false');
     expect(
       rows().find((node) => node.props['data-row-room'] === designReview)!.props['data-activity-ts']
-    ).toBeUndefined();
+    ).toBe(1500);
     expect(
       rows().find((node) => node.props['data-row-room'] === invited)!.props['data-activity-ts']
     ).toBe(9000);
@@ -952,7 +951,7 @@ describe('Space navigation', () => {
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Match space (Recent)')
     );
     expect(resetMatch.props['aria-checked']).toBe(false);
-    act(() => {
+    await act(async () => {
       resetMatch.props.onClick();
     });
 
@@ -965,15 +964,20 @@ describe('Space navigation', () => {
     expect(
       rows().find((node) => node.props['data-row-room'] === iconSketches)!.props['data-activity-ts']
     ).toBe(4000);
+
+    await act(async () => {
+      showTimesRow.props.onClick();
+    });
+    expect(rows().every((node) => node.props['data-activity-ts'] === undefined)).toBe(true);
   });
 
-  it('inherits sort mode and showTimes from the parent space when viewing a sub-space standalone', () => {
+  it('inherits sort mode and uses global activity times when viewing a sub-space standalone', () => {
     const { space, design, designReview, iconSketches } = rooms.ids;
     activeSpace.roomId = design;
-    accountData.content = {
+    storeRoomOrder({
       modes: { [space]: 'recent' },
-      showTimes: { [space]: true },
-    };
+      showTimes: true,
+    });
     activityByRoom.set(designReview, 1000);
     activityByRoom.set(iconSketches, 4000);
 
@@ -997,13 +1001,13 @@ describe('Space navigation', () => {
     expect(showTimes.props['aria-checked']).toBe(true);
   });
 
-  it('inherits sort mode and showTimes across a hidden empty organizer sub-space', () => {
+  it('inherits sort mode across a hidden empty organizer and shows global activity times', () => {
     const { space, organizer, research, readingList, interviews } = rooms.ids;
     // Organizer is empty and non-editable (hidden from rendered sections), while Research sits under it.
-    accountData.content = {
+    storeRoomOrder({
       modes: { [space]: 'recent' },
-      showTimes: { [space]: true },
-    };
+      showTimes: true,
+    });
     // A to Z order in research: Field Interviews, Reading List. Recent order reverses them.
     activityByRoom.set(interviews, 1000);
     activityByRoom.set(readingList, 5000);
@@ -1015,7 +1019,7 @@ describe('Space navigation', () => {
       [interviews]: [research],
     });
 
-    // Organizer is hidden, yet Research inherits Recent and showTimes from root space!
+    // Organizer is hidden, yet Research inherits Recent and shows the global activity times.
     expect(spaceNameButtons().map(spaceNameText)).toEqual(['Research Group']);
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([readingList, interviews]);
     expect(
@@ -1220,11 +1224,11 @@ describe('Space navigation', () => {
     editableSpaces.add(design);
     editableSpaces.add(research);
     const archivedDesignRoom = '!archived-design:example.org';
-    accountData.content = {
+    storeRoomOrder({
       lists: {
         [design]: [iconSketches, archivedDesignRoom, designReview],
       },
-    };
+    });
     renderSpace(
       [space, joined, design, designReview, iconSketches, research, readingList, nestedSub],
       {
@@ -1256,7 +1260,7 @@ describe('Space navigation', () => {
       expect.objectContaining({ roomId: research }),
       joined
     );
-    expect(accountData.setAccountData).not.toHaveBeenCalled();
+    expect(setAccountData).not.toHaveBeenCalled();
 
     // Moving into a manually ordered target (design) preserves hidden/archived saved IDs and
     // appends the moved room once.
@@ -1284,8 +1288,8 @@ describe('Space navigation', () => {
       resolveMove();
       await firstMove;
     });
-    expect(accountData.setAccountData).toHaveBeenCalledTimes(1);
-    expect(accountData.setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
+    expect(setAccountData).toHaveBeenCalledTimes(1);
+    expect(setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
       lists: {
         [design]: [iconSketches, archivedDesignRoom, designReview, joined],
       },
@@ -1653,10 +1657,8 @@ describe('Space navigation', () => {
       sort: {
         mode: 'name',
         inherit: parentSpaceId ? { mode: 'name', overridden: false, onReset: vi.fn() } : undefined,
-        showTimes: false,
         hasSavedOrder: false,
         onModeChange: vi.fn(),
-        onShowTimesChange: vi.fn(),
       },
     });
 

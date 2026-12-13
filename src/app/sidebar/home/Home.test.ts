@@ -393,7 +393,7 @@ vi.mock('../room-nav/roomOrder', () => ({
       sortState.savedList ? [...sortState.savedList] : [...roomIds],
     modeOf: () => sortState.mode,
     hasExplicitMode: () => sortState.mode !== 'name',
-    showTimesOf: () => sortState.showTimes,
+    showTimes: sortState.showTimes,
     hasSavedOrder: () => Boolean(sortState.savedList?.length),
     save: sortState.save,
     setMode: sortState.setMode,
@@ -710,6 +710,7 @@ const openHomeOptions = (renderer: ReactTestRenderer) => {
   act(() => {
     trigger.props.onClick(fakeAnchorEvent);
   });
+  return renderer.root.findByProps({ role: 'menu', 'aria-label': 'Home Options' });
 };
 
 const expectPopulatedAddRoomsMenuWorks = (renderer: ReactTestRenderer) => {
@@ -812,11 +813,12 @@ describe('Home', () => {
   const isSortRoomsTrigger = (node: ReactTestInstance) =>
     node.type === 'button' && textOf(node).startsWith('Sort rooms');
 
-  const expectNoHomeSort = (renderer: ReactTestRenderer) => {
-    openHomeOptions(renderer);
-    const menu = renderer.root.findByProps({ role: 'menu', 'aria-label': 'Home Options' });
-    expect(menu.findAll(isSortRoomsTrigger)).toHaveLength(0);
-  };
+  const activitySwitch = (node: ReactTestInstance) =>
+    node.type === 'div' &&
+    node.props.role === 'menuitemcheckbox' &&
+    textOf(node).includes('Show activity times');
+
+  const outsideOptions = { 'aria-label': 'Outside spaces options' };
 
   const selectTab = (renderer: ReactTestRenderer, id: string) => {
     const tab = renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
@@ -986,7 +988,7 @@ describe('Home', () => {
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(1);
     expect(findAllThreadsLinks(renderer)).toHaveLength(1);
-    expectNoHomeSort(renderer);
+    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(0);
     expectEmptyRoomActionsWork(renderer);
     const [createSpace] = homeActions(renderer, 'create-space');
     expect(textOf(createSpace!).trim()).toBe('Create Space');
@@ -1071,7 +1073,7 @@ describe('Home', () => {
     }
   );
 
-  it('opens a single-space all-spaced Home expanded by default with an empty Rooms drop target and no Home sort', () => {
+  it('opens a single-space all-spaced Home expanded with an empty drop target and global activity times', () => {
     const { renderer } = renderHome(
       [
         '!work:example.org',
@@ -1090,7 +1092,13 @@ describe('Home', () => {
     expect(
       renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
-    expectNoHomeSort(renderer);
+    expect(renderer.root.findAllByProps(outsideOptions)).toHaveLength(0);
+    const menu = openHomeOptions(renderer);
+    expect(menu.findAll(isSortRoomsTrigger)).toHaveLength(0);
+    act(() => {
+      menu.find(activitySwitch).props.onClick();
+    });
+    expect(sortState.setShowTimes).toHaveBeenCalledWith(true);
 
     const sections = renderer.root.findAll(
       (node) => typeof node.type === 'string' && 'data-space-section' in node.props
@@ -1165,7 +1173,6 @@ describe('Home', () => {
     expect(
       renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
-    expectNoHomeSort(renderer);
 
     // Top-level spaces start collapsed; nested Design Team stays hidden inside collapsed Work.
     const sections = renderer.root.findAll(
@@ -1297,7 +1304,7 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
-  it('sorts rooms and toggles activity times through Home Options', () => {
+  it('sorts in Outside spaces options and toggles activity times in Home Options', () => {
     const { renderer, store } = renderHome(['!room:example.org', '!beta:example.org']);
 
     expect(
@@ -1312,23 +1319,29 @@ describe('Home', () => {
       ['!beta:example.org', ''],
     ]);
 
-    // Home Options holds both the sort choices and Show activity times.
-    const expandSort = () => {
-      const sort = renderer.root.find(isSortRoomsTrigger);
-      act(() => {
-        sort.props.onClick();
-      });
-    };
-    openHomeOptions(renderer);
-    const showTimesItem = renderer.root.find((node) => node.props.role === 'menuitemcheckbox');
-    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
+    const homeMenu = openHomeOptions(renderer);
+    expect(homeMenu.findAll(isSortRoomsTrigger)).toHaveLength(0);
     act(() => {
-      showTimesItem.props.onClick();
+      homeMenu.find(activitySwitch).props.onClick();
     });
-    expect(sortState.setShowTimes).toHaveBeenCalledWith('home', true);
+    expect(sortState.setShowTimes).toHaveBeenCalledWith(true);
+    act(() => focusTrapState.options?.onDeactivate?.());
 
-    expandSort();
-    const recentItem = renderer.root.find(
+    const openSort = () => {
+      const button = renderer.root.find(
+        (node) =>
+          node.type === 'button' && node.props['aria-label'] === outsideOptions['aria-label']
+      );
+      act(() => {
+        button.props.onClick(fakeAnchorEvent);
+      });
+      expect(button.props['aria-expanded']).toBe(true);
+      return renderer.root.findByProps({ role: 'menu', ...outsideOptions });
+    };
+    const outsideMenu = openSort();
+    expect(outsideMenu.findAll(isSortRoomsTrigger)).toHaveLength(0);
+    expect(outsideMenu.findAll(activitySwitch)).toHaveLength(0);
+    const recentItem = outsideMenu.find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
     );
     act(() => {
@@ -1358,9 +1371,7 @@ describe('Home', () => {
     ]);
 
     // Switching to Custom order from Recent freezes the current order.
-    openHomeOptions(renderer);
-    expandSort();
-    const customItem = renderer.root.find(
+    const customItem = openSort().find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Custom order')
     );
     act(() => {
@@ -1373,6 +1384,37 @@ describe('Home', () => {
 
     act(() => renderer.unmount());
   });
+
+  it('keeps Outside spaces options closed when an unspaced room returns', () => {
+    const roomId = '!room:example.org';
+    const spaceId = '!work:example.org';
+    const { renderer, store } = renderHome([roomId, spaceId]);
+    const buttons = () =>
+      renderer.root.findAll(
+        (node) => node.type === 'button' && node.props['aria-label'] === outsideOptions['aria-label']
+      );
+    const menuProps = { role: 'menu', ...outsideOptions };
+    const updateSpaceChildren = (children: string[]) =>
+      act(() =>
+        store.set(roomToParentsAtom, { type: 'PUT', parent: spaceId, children, chatRoom: false })
+      );
+
+    act(() => {
+      buttons()[0]!.props.onClick(fakeAnchorEvent);
+    });
+    expect(renderer.root.findByProps(menuProps)).toBeDefined();
+
+    updateSpaceChildren([roomId]);
+    expect(buttons()).toHaveLength(0);
+    expect(renderer.root.findAllByProps(menuProps)).toHaveLength(0);
+
+    updateSpaceChildren([]);
+    expect(renderer.root.findAllByProps(menuProps)).toHaveLength(0);
+    expect(buttons()[0]!.props['aria-expanded']).toBe(false);
+
+    act(() => renderer.unmount());
+  });
+
   it('keeps one creation action per header when Outside spaces and Spaces are folded', () => {
     const { renderer, store } = renderHome(['!room:example.org', '!work:example.org']);
     const header = (name: string) =>
@@ -1448,12 +1490,15 @@ describe('Home', () => {
       },
     ];
 
+    sortState.showTimes = true;
     const { renderer } = renderHome(['!room:example.org']);
 
     expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ 'data-testid': 'home-agents-section' })).toHaveLength(0);
     expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
     selectTab(renderer, 'dms');
+    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(0);
+    act(() => focusTrapState.options?.onDeactivate?.());
     const dmSection = renderer.root.findByProps({ 'data-testid': 'home-direct-section' });
     expect(
       dmSection
@@ -1462,10 +1507,21 @@ describe('Home', () => {
           id: n.props['data-room-nav-item'],
           link: n.props['data-link-path'],
           direct: n.props['data-direct'],
+          time: n.props['data-activity-ts'],
         }))
     ).toEqual([
-      { id: '!dm-maya:example.org', link: '/home/!dm-maya:example.org', direct: 'true' },
-      { id: '!dm-group:example.org', link: '/home/!dm-group:example.org', direct: 'true' },
+      {
+        id: '!dm-maya:example.org',
+        link: '/home/!dm-maya:example.org',
+        direct: 'true',
+        time: undefined,
+      },
+      {
+        id: '!dm-group:example.org',
+        link: '/home/!dm-group:example.org',
+        direct: 'true',
+        time: undefined,
+      },
     ]);
 
     expect(shortcutCalls.at(-1)).toEqual(['!dm-maya:example.org', '!dm-group:example.org']);
@@ -1480,6 +1536,7 @@ describe('Home', () => {
           link: n.props['data-link-path'],
           name: n.props['data-name-override'],
           direct: n.props['data-direct'],
+          time: n.props['data-activity-ts'],
         }))
     ).toEqual([
       {
@@ -1487,6 +1544,7 @@ describe('Home', () => {
         link: '/home/!dm-dev:example.org',
         name: 'DevAgent',
         direct: 'true',
+        time: undefined,
       },
     ]);
 
@@ -1499,7 +1557,7 @@ describe('Home', () => {
     ).toHaveLength(1);
 
     expect(shortcutCalls.at(-1)).toEqual(['!dm-dev:example.org']);
-    openHomeOptions(renderer);
+    expect(openHomeOptions(renderer).findAll(activitySwitch)).toHaveLength(0);
     expect(
       renderer.root.findByProps({
         'data-mark-read-rooms':

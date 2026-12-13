@@ -49,7 +49,7 @@ const row = (page: Page, nav: string, roomId: string) =>
 type SavedRoomOrder = {
   lists?: Record<string, unknown>;
   modes?: Record<string, unknown>;
-  showTimes?: Record<string, unknown>;
+  showTimes?: boolean;
 };
 
 /** The stored `io.mindroom.room_order` account data, straight from the homeserver. */
@@ -185,14 +185,14 @@ test('a room dragged above another keeps its place after a reload and on a secon
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, cedar, birch]);
   await expect.poll(() => savedLists(account)).toEqual({ home: [alder, cedar, birch] });
 
-  // Sort rooms in Home Options switches back to A to Z without discarding the Custom order.
-  const homeOptions = page.getByRole('button', { name: 'Home Options', exact: true });
-  await expect(page.getByRole('button', { name: 'Sort rooms', exact: true })).toHaveCount(0);
-  await homeOptions.click();
-  const sortRooms = page.getByRole('menuitem', { name: /^Sort rooms/ });
-  await expect(sortRooms).toHaveText(/Custom/);
-  await sortRooms.click();
-  await page.getByRole('menuitemradio', { name: 'A to Z' }).click();
+  // Outside spaces offers sort choices immediately and leaves the saved Custom order intact.
+  const outsideOptions = page.getByRole('button', { name: 'Outside spaces options', exact: true });
+  const sortMenu = page.getByRole('menu', { name: 'Outside spaces options', exact: true });
+  const customOrder = sortMenu.getByRole('menuitemradio', { name: /Custom order/ });
+  await outsideOptions.click();
+  await expect(customOrder).toHaveAttribute('aria-checked', 'true');
+  await expect(sortMenu.getByRole('menuitemcheckbox')).toHaveCount(0);
+  await sortMenu.getByRole('menuitemradio', { name: 'A to Z' }).click();
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, birch, cedar]);
   await expect
     .poll(() => savedRoomOrder(account))
@@ -202,10 +202,9 @@ test('a room dragged above another keeps its place after a reload and on a secon
     });
 
   // Switching back to Custom order restores the preserved custom list.
-  await homeOptions.click();
-  await sortRooms.click();
-  await expect(page.getByRole('menuitemradio', { name: /Custom order/ })).toContainText('Saved');
-  await page.getByRole('menuitemradio', { name: /Custom order/ }).click();
+  await outsideOptions.click();
+  await expect(customOrder).toContainText('Saved');
+  await customOrder.click();
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, cedar, birch]);
 });
 
@@ -422,7 +421,7 @@ test('sorts by recent activity with activity times, preserves custom order, and 
     .toEqual({
       lists: { [grove]: [birch, alder], [canopy]: [dahlia, cedar] },
       modes: { [grove]: 'manual', [canopy]: 'inherit' },
-      showTimes: { [grove]: true },
+      showTimes: true,
     });
 
   // Reload preserves the mode and activity times.
@@ -432,4 +431,24 @@ test('sorts by recent activity with activity times, preserves custom order, and 
     .toEqual([birch, alder, dahlia, cedar]);
   await page.mouse.move(0, 0);
   await expect(row(page, 'Grove', birch).locator('[data-room-activity-time]')).toBeVisible();
+
+  // The preference set in Space Options is on in Home; turning it off there clears it globally.
+  await page
+    .getByRole('navigation', { name: 'Main', exact: true })
+    .getByRole('button', { name: 'Home', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Home Options', exact: true }).click();
+  await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
+  await showTimesToggle.click();
+  await expect(showTimesToggle).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => savedRoomOrder(account))
+    .toEqual({
+      lists: { [grove]: [birch, alder], [canopy]: [dahlia, cedar] },
+      modes: { [grove]: 'manual', [canopy]: 'inherit' },
+    });
+  await page.locator('button[data-space-focus]', { hasText: 'Grove' }).click();
+  await expect(row(page, 'Grove', birch)).toBeVisible();
+  await expect(row(page, 'Grove', birch).locator('[data-room-activity-time]')).toHaveCount(0);
 });

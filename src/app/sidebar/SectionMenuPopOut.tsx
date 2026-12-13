@@ -10,6 +10,8 @@ export type SectionMenuPopOutProps = {
   anchor: RectCords;
   position?: 'Bottom' | 'Right';
   align?: 'Start' | 'End';
+  menuRole?: string;
+  label?: string;
   /** Focus target restored only when Escape closes the menu (outside clicks never steal focus). */
   returnFocusTo?: HTMLElement | null;
   onClose: () => void;
@@ -25,6 +27,8 @@ export function SectionMenuPopOut({
   anchor,
   position = 'Bottom',
   align = 'Start',
+  menuRole,
+  label,
   returnFocusTo,
   onClose,
   children,
@@ -68,6 +72,8 @@ export function SectionMenuPopOut({
           }}
         >
           <Menu
+            role={menuRole}
+            aria-label={menuRole ? label : undefined}
             className={scrollableMenuCss.ScrollableMenu}
             style={{ width: '100vw', maxWidth: toRem(220) }}
           >
