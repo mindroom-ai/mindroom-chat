@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useDirectSelected } from '../../routes/useDirectSelected';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { getDirectPath } from '../../routes/pathUtils';
+import { MenuGroup } from '../../ui/MenuEntry';
 import { useDirectRoomIds } from '../direct/useDirectRooms';
 import { SectionTab } from './SectionTab';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
@@ -27,7 +28,11 @@ export function DirectTab({ onSelect }: DirectTabProps) {
       label={t('nav.directMessages')}
       icon={Icons.User}
       rooms={roomIds}
-      menu={(close) => <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />}
+      menu={(close) => (
+        <MenuGroup>
+          <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />
+        </MenuGroup>
+      )}
       personal
       onSelect={onSelect}
       contextMenuProps={contextMenuProps}

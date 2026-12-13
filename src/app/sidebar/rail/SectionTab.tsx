@@ -8,7 +8,6 @@ import {
   SidebarItemBadge,
   SidebarItemTooltip,
 } from '../../ui/sidebar/SidebarItem';
-import { MenuGroup } from '../../ui/MenuEntry';
 import { UnreadBadge } from '../../ui/UnreadBadge';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { phoneNavDrawerOpenAtom } from '../../navigation/phoneNavDrawer';
@@ -37,7 +36,7 @@ type SectionTabProps = {
   atRoot?: boolean;
   /** The rooms its unread badge counts. */
   rooms: string[];
-  /** The menu's entries (Mark as Read for the same rooms); `close` dismisses it. */
+  /** The local menu's content, including any groups; `close` dismisses it. */
   menu: (close: () => void) => ReactNode;
   /** Direct messages are personal, so any unread one stands out like a mention. */
   personal?: boolean;
@@ -115,7 +114,7 @@ export function SectionTab({
       )}
       {!contextMenuProps && (
         <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu}>
-          <MenuGroup>{menu(closeMenu)}</MenuGroup>
+          {menu(closeMenu)}
         </SidebarContextMenu>
       )}
     </SidebarItem>
