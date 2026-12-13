@@ -2314,6 +2314,39 @@ it('updates offscreen plaintext reply text and proof without hydrating the origi
   }
 });
 
+it('keeps a cleared plaintext reply preview over the original after sync is gone', async () => {
+  const warm = setup().roomById.get(ORCHARD)!;
+  const original = reply('$reply', 200, 'Clay pot', { 'm.mentions': { user_ids: [ME] } });
+  await warm.addLiveEvents([root(), original], { addToState: false, fromCache: true });
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    captureLive(warm, liveEntry(warm)),
+  ]);
+  const { mx, page } = setup();
+  const stop = keepSyncedEdits(mx);
+  try {
+    const view = render(page(false));
+    await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Clay pot'));
+    const edit = reply('$clear', 300, '* ---', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { msgtype: 'm.text', body: '---' },
+    });
+    act(() => {
+      mx.emit(ClientEvent.Event, edit);
+    });
+    view.unmount();
+  } finally {
+    stop();
+  }
+  const saved = await savedRow();
+  expect(saved?.replyEdit?.eventId).toBe('$clear');
+  expect(saved?.presentation?.preview).toBeUndefined();
+  const read = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
+  const row = read(saved, undefined, { reply: new MatrixEvent(original.event) }).entry!;
+  expect.soft(row.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
+  expect.soft(row.searchableText).not.toContain('clay pot');
+  expect(row.isForUser).toBe(false);
+});
+
 it('refreshes a mounted detached reply on sync before the thread loads', async () => {
   const warm = setup().roomById.get(ORCHARD)!;
   const original = reply('$reply', 200, 'Lavender');
