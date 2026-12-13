@@ -1,9 +1,9 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 
-// The staged-uploads panel floats above the composer. Its anchor takes no clicks, so the
-// timeline under the empty area stays usable; only the panel itself (below) takes them.
+// Upload panels float above the composer. Their shared anchor takes no clicks, so the
+// timeline under the empty area stays usable; only the cards themselves take them.
 export const UploadBoardBase = style([
   DefaultReset,
   { pointerEvents: 'none', position: 'relative' },
@@ -11,18 +11,30 @@ export const UploadBoardBase = style([
 
 // In a room view the dock of the typing strip, background jobs and approvals floats between the
 // timeline and the composer; its height is the footer inset minus the composer's
-// (ConversationLayout). The panel rises above the dock, so neither covers the other's controls.
+// (ConversationLayout). The panels rise above the dock without covering its controls.
 const dockHeight = 'calc(var(--room-footer-height, 0px) - var(--room-composer-height, 0px))';
+const panelGutter = config.space.S200;
 
-/** Spans the anchor's width S200 above it (and above the dock) and pushes the panel to the end. */
+/** Stacks the panels at the inline end above the dock, clear of the room header. */
 export const UploadBoardContainer = style([
   DefaultReset,
   {
     display: 'flex',
-    justifyContent: 'flex-end',
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    gap: panelGutter,
     position: 'absolute',
-    insetInline: 0,
-    bottom: `calc(${config.space.S200} + ${dockHeight})`,
+    bottom: dockHeight,
+    // Leave room for the cards' shadows without moving them out of line with the composer.
+    insetInline: `calc(-1 * ${panelGutter})`,
+    padding: panelGutter,
+    boxSizing: 'border-box',
+    // The room's size container shrinks with the keyboard even when the layout viewport doesn't.
+    maxHeight: `min(calc(50dvh + 2 * ${panelGutter}), calc(100cqh - var(--room-header-height, 0px) - var(--room-footer-height, 0px)))`,
+    // The lists shrink first. Scroll the stack only when even the controls don't fit.
+    overflowX: 'hidden',
+    overflowY: 'auto',
+    overscrollBehaviorY: 'contain',
   },
 ]);
 
@@ -36,6 +48,7 @@ export const UploadBoard = style([
     // so the newest messages stay visible above it while files upload.
     maxWidth: config.size.DialogWidth,
     maxHeight: '50vh',
+    minHeight: 0,
     display: 'flex',
     borderRadius: config.radii.R400,
     flexFlow: 'column',
@@ -45,6 +58,11 @@ export const UploadBoard = style([
     pointerEvents: 'auto',
   },
 ]);
+
+const floatingBoard = `${UploadBoardContainer} > ${UploadBoard}`;
+export const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
+
+globalStyle(floatingBoard, { minBlockSize: boardHeaderHeight });
 
 /** In-flow variant above composers without a timeline (Home): full width, spaced above the field. */
 export const UploadBoardInline = style({
@@ -71,3 +89,12 @@ export const UploadBoardContent = style({
   flexDirection: 'column',
   gap: config.space.S200,
 });
+
+// An expanded board must keep enough of its list scrollport for the file name and actions.
+// If that minimum won't fit, the floating stack scrolls instead of clipping the list.
+globalStyle(`${floatingBoard}:has(> ${UploadBoardContent})`, {
+  minBlockSize: `calc(${boardHeaderHeight} + 3rem)`,
+});
+
+// Give any remaining shrinkage to the list viewport, not to the individual file cards.
+globalStyle(`${floatingBoard} > ${UploadBoardContent} > *`, { flexShrink: 0 });
