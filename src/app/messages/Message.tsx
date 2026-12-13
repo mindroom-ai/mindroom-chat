@@ -571,6 +571,8 @@ export type MessageProps = MessageSubject &
     canReplyInThread?: boolean;
     /** A message shown in a thread it does not belong to (a fork's prefix): opens it in its own. */
     onOpenInOriginalThread?: () => void;
+    /** The owning row identifies this message as a thread root even without SDK metadata. */
+    sourceIsThreadRoot?: boolean;
     /** Starts a fork of the message's thread that holds the thread up to this message. */
     onForkClick?: (eventId: string) => void;
     /** Opens the target-room picker to fork the message's thread up to this message into another room. */
@@ -989,6 +991,7 @@ export function Message({
   onReplyClick,
   canReplyInThread = true,
   onOpenInOriginalThread,
+  sourceIsThreadRoot,
   onForkClick,
   onForkToRoomClick,
   onReactionToggle,
@@ -1742,6 +1745,7 @@ export function Message({
           <ForwardMessageDialog
             room={room}
             event={mEvent}
+            sourceIsThreadRoot={sourceIsThreadRoot}
             opener={menuOpener.current?.element}
             onClose={() => {
               setForwardOpen(false);

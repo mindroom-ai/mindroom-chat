@@ -381,6 +381,26 @@ it('links a thread root, without mistaking a reply fallback for its thread', asy
   });
 });
 
+it('links a cached fork-prefix root without an SDK thread only when opted in', async () => {
+  const event = makeUiEvent(
+    {},
+    { event_id: '$cachedRoot', content: { msgtype: 'm.text', body: 'Parent root' } }
+  );
+  const { mx, source, send, args } = setup(event);
+  expect(event.isThreadRoot).toBe(false);
+  expect(source.getThread('$cachedRoot')).toBeNull();
+  const options = { ...args, sourceIsThreadRoot: true, targetThreadRootId: '$targetRoot' };
+  const sourceKey = 'io.mindroom.forward_source';
+  await sendForward(mx, options);
+  await sendForward(mx, { ...options, includeSourceLink: true });
+  expect(send.mock.calls[0]?.[2]).not.toHaveProperty([sourceKey]);
+  expect(send.mock.calls[1]?.[2]).toHaveProperty([sourceKey], {
+    room_id: source.roomId,
+    event_id: '$cachedRoot',
+    thread_root_id: '$cachedRoot',
+  });
+});
+
 it('links a plain reply in the thread where the SDK placed it', async () => {
   const event = makeUiEvent(
     {},

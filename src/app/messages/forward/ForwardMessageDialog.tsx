@@ -88,11 +88,13 @@ function TargetAvatar({ target, useAuth }: { target: ForwardTarget; useAuth: boo
 export function ForwardMessageDialog({
   room,
   event,
+  sourceIsThreadRoot,
   opener,
   onClose,
 }: {
   room: Room;
   event: MatrixEvent;
+  sourceIsThreadRoot?: boolean;
   opener?: HTMLElement;
   onClose: () => void;
 }) {
@@ -183,7 +185,9 @@ export function ForwardMessageDialog({
       hydrated,
       toolRows,
       targetThreadRootId: threadId || undefined,
-      sourceRef: includeSourceLink ? getForwardSourceRef(room, currentEvent) : undefined,
+      sourceRef: includeSourceLink
+        ? getForwardSourceRef(room, currentEvent, sourceIsThreadRoot)
+        : undefined,
       linkSchemes,
     };
     preview = prepareForwardContent(source, options).previewBody;
@@ -247,6 +251,7 @@ export function ForwardMessageDialog({
     try {
       await sendForward(mx, {
         sourceEvent: currentEvent,
+        sourceIsThreadRoot,
         targetRoomId: sendTarget.room.roomId,
         targetThreadRootId: threadId || undefined,
         note,

@@ -1055,6 +1055,7 @@ export const useTimelineMessageFeature = ({
             messageSpacing={messageSpacing}
             onReplyClick={readOnly ? undefined : handleReplyClick}
             canReplyInThread={!threadId}
+            sourceIsThreadRoot={prefixThreadId === eventId}
             onOpenInOriginalThread={
               prefixThreadId
                 ? () => navigateRoomThread(eventRoom.roomId, prefixThreadId, eventId)

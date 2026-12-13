@@ -27,6 +27,7 @@ export async function sendForward(
   mx: MatrixClient,
   {
     sourceEvent,
+    sourceIsThreadRoot,
     targetRoomId,
     targetThreadRootId,
     note,
@@ -39,6 +40,7 @@ export async function sendForward(
     onDispatch,
   }: {
     sourceEvent: MatrixEvent;
+    sourceIsThreadRoot?: boolean;
     targetRoomId: string;
     targetThreadRootId?: string;
     note?: string;
@@ -66,7 +68,9 @@ export async function sendForward(
       throw new ForwardError('invalidSource');
     const source = getForwardSource(room, event);
     if (!source || event.getId() !== eventId) throw new ForwardError('invalidSource');
-    const sourceRef = includeSourceLink ? getForwardSourceRef(room, event) : undefined;
+    const sourceRef = includeSourceLink
+      ? getForwardSourceRef(room, event, sourceIsThreadRoot)
+      : undefined;
     const sourceEncrypted = isEncryptedForwardSource(room, event, source);
     if (sourceEncrypted && source.kind === 'text') throw new ForwardError('encryptedText');
     const target = mx.getRoom(targetRoomId);
