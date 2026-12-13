@@ -29,6 +29,32 @@ const pathFor = (room: string, thread?: string, event?: string) =>
 const rowFor = (scope: Page | Locator, event: string) =>
   scope.locator(`[data-message-id="${event}"]`).first();
 
+async function deliverForward(
+  page: Page,
+  dialog: Locator,
+  destination: string,
+  accessToken: string,
+  send: () => Promise<void>
+) {
+  const received = page.waitForResponse(
+    (res) =>
+      res.request().method() === 'PUT' &&
+      decodeURIComponent(new URL(res.url()).pathname).includes(
+        `/rooms/${destination}/send/m.room.message/`
+      ) &&
+      res.ok()
+  );
+  await send();
+  const { event_id: eventId } = (await (await received).json()) as { event_id: string };
+  await expect(dialog).toBeHidden();
+  const { content } = await matrixFetch<{ content: unknown }>(
+    HOMESERVER,
+    `/rooms/${encode(destination)}/event/${encode(eventId)}`,
+    { accessToken }
+  );
+  return { eventId, content };
+}
+
 async function fixture(page: Page, run: string, withDestinations = false) {
   const suffix = `${run}_${Date.now().toString(36)}`;
   const viewer = await registerDisposableUser(`sf_viewer_${suffix}`, PASSWORD);
@@ -275,21 +301,12 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
       await sourceLink.click();
     }
     if (note) await dialog.getByRole('textbox', { name: 'Add a note (optional)' }).fill(note);
-    const received = page.waitForResponse(
-      (res) =>
-        res.request().method() === 'PUT' &&
-        decodeURIComponent(new URL(res.url()).pathname).includes(
-          `/rooms/${destination}/send/m.room.message/`
-        ) &&
-        res.ok()
-    );
-    await dialog.getByRole('button', { name: 'Send', exact: true }).click();
-    const { event_id: eventId } = (await (await received).json()) as { event_id: string };
-    await expect(dialog).toBeHidden();
-    const { content } = await matrixFetch<{ content: unknown }>(
-      HOMESERVER,
-      `/rooms/${encode(destination)}/event/${encode(eventId)}`,
-      { accessToken: peer.accessToken }
+    const { eventId, content } = await deliverForward(
+      page,
+      dialog,
+      destination,
+      peer.accessToken,
+      () => dialog.getByRole('button', { name: 'Send', exact: true }).click()
     );
     expect(content).toEqual({
       msgtype: 'm.text',
@@ -520,21 +537,8 @@ test.describe('Forward on a short touch viewport', () => {
       await note.clear();
       await expect(send).toBeEnabled();
       await expectPinnedFooter();
-      const received = page.waitForResponse(
-        (res) =>
-          res.request().method() === 'PUT' &&
-          decodeURIComponent(new URL(res.url()).pathname).includes(
-            `/rooms/${target}/send/m.room.message/`
-          ) &&
-          res.ok()
-      );
-      await send.tap();
-      const { event_id: eventId } = (await (await received).json()) as { event_id: string };
-      await expect(dialog).toBeHidden();
-      const { content } = await matrixFetch<{ content: unknown }>(
-        HOMESERVER,
-        `/rooms/${encode(target)}/event/${encode(eventId)}`,
-        { accessToken: viewer.accessToken }
+      const { content } = await deliverForward(page, dialog, target, viewer.accessToken, () =>
+        send.tap()
       );
       expect(content).toMatchObject({
         body: '> Morning survey\n> Afternoon walk\n> Evening report',

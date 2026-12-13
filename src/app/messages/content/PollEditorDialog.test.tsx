@@ -37,7 +37,7 @@ describe('PollEditorDialog', () => {
     expect(document.activeElement === question).toBe(size === ScreenSize.Desktop);
     expect(action('Create poll').form).toBe(form);
     expect(form.contains(action('Create poll'))).toBe(false);
-    fireEvent.keyDown(action('Close'), { key: 'Escape' });
+    fireEvent.keyDown(action('Close poll editor'), { key: 'Escape' });
     expect(close).toHaveBeenCalledOnce();
   });
 

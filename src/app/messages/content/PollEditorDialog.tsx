@@ -60,11 +60,10 @@ export function PollEditorDialog({
   const [requestError, setRequestError] = useState<'createError' | 'editError'>();
   const [busy, setBusy] = useState(false);
   const [multiple, setMultiple] = useState(draft.maxSelections > 1);
-  const validation = useMemo(() => {
-    const issue =
-      multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft, mode);
-    return issue;
-  }, [draft, mode, multiple]);
+  const validation = useMemo(
+    () => (multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft, mode)),
+    [draft, mode, multiple]
+  );
   const error = attempted ? validation : undefined;
   const update = (patch: Partial<PollDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const setAnswer = (id: string, text: string) =>
@@ -75,7 +74,6 @@ export function PollEditorDialog({
   };
   const moveAnswer = (index: number, offset: -1 | 1) => {
     const target = index + offset;
-    if (target < 0 || target >= draft.answers.length) return;
     const answers = [...draft.answers];
     const first = answers[index];
     const second = answers[target];
@@ -105,6 +103,35 @@ export function PollEditorDialog({
       setBusy(false);
     }
   };
+  const renderRadios = <Value extends string | boolean>(
+    label: string,
+    selected: Value,
+    options: readonly (readonly [value: Value, label: string])[],
+    onSelect: (value: Value) => void
+  ) => (
+    <div className={segmented.Segments} role="radiogroup" aria-label={label}>
+      {options.map(([value, text]) => (
+        <KitButton
+          key={String(value)}
+          className={css.Segment}
+          size="sm"
+          fill="None"
+          role="radio"
+          aria-checked={selected === value}
+          tabIndex={selected === value ? 0 : -1}
+          onKeyDown={arrowToggle}
+          disabled={busy}
+          onClick={() => onSelect(value)}
+        >
+          {text}
+        </KitButton>
+      ))}
+    </div>
+  );
+  const answerLabels = (number: number) => {
+    const label = t('featureUi.polls.answer', { number });
+    return { ariaLabel: label, placeholder: label };
+  };
   const heading =
     mode === 'create' ? t('featureUi.polls.createTitle') : t('featureUi.polls.editTitle');
 
@@ -113,10 +140,10 @@ export function PollEditorDialog({
       title={heading}
       onClose={onClose}
       busy={busy}
-      closeLabel={t('sharedUi.textViewer.close')}
+      closeLabel={t('featureUi.polls.editorClose')}
       footer={
         <SheetActions>
-          <KitButton type="button" onClick={onClose} disabled={busy}>
+          <KitButton onClick={onClose} disabled={busy}>
             {t('featureUi.polls.cancel')}
           </KitButton>
           <KitButton type="submit" form={formId} tone="primary" disabled={busy || !!disabledReason}>
@@ -149,8 +176,7 @@ export function PollEditorDialog({
               <div className={css.AnswerRow} key={answer.id}>
                 <TextField
                   disabled={busy}
-                  ariaLabel={t('featureUi.polls.answer', { number: index + 1 })}
-                  placeholder={t('featureUi.polls.answer', { number: index + 1 })}
+                  {...answerLabels(index + 1)}
                   {...ownDirectionLine}
                   value={answer.text}
                   onChange={(event) => setAnswer(answer.id, event.currentTarget.value)}
@@ -210,28 +236,15 @@ export function PollEditorDialog({
         </fieldset>
         <fieldset className={css.Fieldset}>
           <legend className={css.Legend}>{t('featureUi.polls.selection')}</legend>
-          <div
-            className={segmented.Segments}
-            role="radiogroup"
-            aria-label={t('featureUi.polls.selection')}
-          >
-            {[false, true].map((value) => (
-              <KitButton
-                key={String(value)}
-                className={css.Segment}
-                size="sm"
-                fill="None"
-                role="radio"
-                aria-checked={multiple === value}
-                tabIndex={multiple === value ? 0 : -1}
-                onKeyDown={arrowToggle}
-                disabled={busy}
-                onClick={() => changeMultiple(value)}
-              >
-                {value ? t('featureUi.polls.multipleChoice') : t('featureUi.polls.singleChoice')}
-              </KitButton>
-            ))}
-          </div>
+          {renderRadios(
+            t('featureUi.polls.selection'),
+            multiple,
+            [
+              [false, t('featureUi.polls.singleChoice')],
+              [true, t('featureUi.polls.multipleChoice')],
+            ],
+            changeMultiple
+          )}
           {multiple && (
             <TextField
               label={t('featureUi.polls.maxSelections')}
@@ -246,30 +259,15 @@ export function PollEditorDialog({
         </fieldset>
         <fieldset className={css.Fieldset}>
           <legend className={css.Legend}>{t('featureUi.polls.visibility')}</legend>
-          <div
-            className={segmented.Segments}
-            role="radiogroup"
-            aria-label={t('featureUi.polls.visibility')}
-          >
-            {(['disclosed', 'undisclosed'] as const).map((kind) => (
-              <KitButton
-                key={kind}
-                className={css.Segment}
-                size="sm"
-                fill="None"
-                role="radio"
-                disabled={busy}
-                aria-checked={draft.kind === kind}
-                tabIndex={draft.kind === kind ? 0 : -1}
-                onKeyDown={arrowToggle}
-                onClick={() => update({ kind })}
-              >
-                {kind === 'disclosed'
-                  ? t('featureUi.polls.disclosed')
-                  : t('featureUi.polls.undisclosed')}
-              </KitButton>
-            ))}
-          </div>
+          {renderRadios<PollDraft['kind']>(
+            t('featureUi.polls.visibility'),
+            draft.kind,
+            [
+              ['disclosed', t('featureUi.polls.disclosed')],
+              ['undisclosed', t('featureUi.polls.undisclosed')],
+            ],
+            (kind) => update({ kind })
+          )}
           <p className={css.Note}>{t(`featureUi.polls.visibilityNote.${draft.kind}`)}</p>
         </fieldset>
         {(error || disabledReason || requestError) && (

@@ -104,7 +104,6 @@ export function ForwardMessageDialog({
   const { t } = useTranslation();
   const screenSize = useScreenSizeContext();
   const [focusSearch] = useState(screenSize !== ScreenSize.Mobile);
-  const groupId = useId();
   const mx = useMatrixClient();
   const active = useLatestRef(mx);
   const roomIds = useAtomValue(navigationRoomsAtom);
@@ -297,7 +296,7 @@ export function ForwardMessageDialog({
       closeLabel={
         sending && !dispatched
           ? t('featureUi.forwardMessage.cancel')
-          : t('sharedUi.textViewer.close')
+          : t('featureUi.forwardMessage.close')
       }
       footer={
         <div className={css.Fields}>
@@ -352,16 +351,12 @@ export function ForwardMessageDialog({
           {[false, true].map((dm) => {
             const group = filtered.filter((target) => target.dm === dm);
             if (!group.length) return null;
-            const labelId = `${groupId}-${dm ? 'directs' : 'rooms'}`;
+            const label = dm
+              ? t('featureUi.forwardMessage.directs')
+              : t('featureUi.forwardMessage.rooms');
             return (
-              <section key={labelId} aria-labelledby={labelId} className={css.Group}>
-                <div id={labelId}>
-                  <SectionLabel>
-                    {dm
-                      ? t('featureUi.forwardMessage.directs')
-                      : t('featureUi.forwardMessage.rooms')}
-                  </SectionLabel>
-                </div>
+              <section key={String(dm)} aria-label={label} className={css.Group}>
+                <SectionLabel>{label}</SectionLabel>
                 {group.map((target) => {
                   const id = target.room.roomId;
                   const chosen = id === roomId;

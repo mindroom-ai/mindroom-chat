@@ -258,7 +258,7 @@ export function ForkToRoomDialog({
       evt.preventDefault();
       setActiveIndex(filtered.length - 1);
     } else if (evt.key === 'Enter') {
-      const chosen = clampedIndex >= 0 ? filtered[clampedIndex] : undefined;
+      const chosen = filtered[clampedIndex];
       if (!chosen) return;
       evt.preventDefault();
       onSelect(chosen.room.roomId);
@@ -304,7 +304,6 @@ export function ForkToRoomDialog({
               <KitButton
                 key={item.room.roomId}
                 id={optionId(index)}
-                type="button"
                 role="option"
                 aria-selected={active}
                 data-fork-room-id={item.room.roomId}
