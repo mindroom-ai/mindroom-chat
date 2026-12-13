@@ -169,6 +169,24 @@ it('preserves the literal image reference and its preview URL alongside a captio
   expect(content).not.toHaveProperty('io.mindroom.edit_as_source');
 });
 
+it('keeps configured link destinations in v3 quotes without allowing forbidden schemes', () => {
+  const link = 'obsidian://open?vault=Demo&file=Notes';
+  const escaped = link.replace('&', '&amp;');
+  const forbidden = 'data:text/plain,example';
+  const body = `[Project notes](${link}) and [Sample](${forbidden})`;
+  const html = `<p><a href="${escaped}">Project notes</a> and <a href="${forbidden}">Sample</a></p>`;
+  const options = { sourceEncrypted: false, toolRows: true, linkSchemes: ['obsidian', 'data'] };
+  const { content } = prepareForwardContent(
+    { kind: 'text', msgtype: 'm.text', content: restoreToolReply(body, html) },
+    options
+  );
+
+  expect(content.body).toBe(`> ${body}`);
+  expect(content.formatted_body).toBe(
+    `<blockquote><p><a href="${escaped}">Project notes</a> and <a>Sample</a></p></blockquote>`
+  );
+});
+
 it('does not try to recover HTML shared by a legacy marker and visible text', () => {
   const { content } = prepare({
     msgtype: 'm.text',

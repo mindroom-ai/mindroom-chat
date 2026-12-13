@@ -29,6 +29,7 @@ export async function sendForward(
     targetRoomId,
     targetThreadRootId,
     note,
+    linkSchemes,
     allowAgentTrigger,
     uploadLimit,
     getActiveClient,
@@ -39,6 +40,7 @@ export async function sendForward(
     targetRoomId: string;
     targetThreadRootId?: string;
     note?: string;
+    linkSchemes?: readonly string[];
     allowAgentTrigger?: boolean;
     uploadLimit?: number;
     getActiveClient: () => MatrixClient | undefined;
@@ -95,7 +97,8 @@ export async function sendForward(
       if (current.target !== target) throw new ForwardError('invalidTarget');
     }
     const txnId = mx.makeTxnId();
-    let content = buildForwardContent(current.source, { ...current, note, targetThreadRootId });
+    const options = { note, targetThreadRootId, linkSchemes };
+    let content = buildForwardContent(current.source, { ...current, ...options });
     if (current.source.kind === 'media') {
       const identity = mediaIdentity(current.source.content);
       const targetEncrypted = current.targetEncrypted;
@@ -117,7 +120,7 @@ export async function sendForward(
         beforeUpload: revalidate,
       });
       current = revalidate();
-      content = buildForwardContent(current.source, { ...current, note, targetThreadRootId });
+      content = buildForwardContent(current.source, { ...current, ...options });
       if ('file' in media) content.file = media.file;
       else {
         content.url = media.url;

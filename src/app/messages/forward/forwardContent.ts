@@ -255,9 +255,14 @@ const hasQuoteContent = (nodes: ChildNode[]): boolean =>
   });
 
 /** Retain sender HTML only when every proved marker occupies its own v3-style paragraph. */
-const recoverToolQuoteHtml = (html: string, markerCount: number): string => {
+const recoverToolQuoteHtml = (
+  html: string,
+  markerCount: number,
+  linkSchemes?: readonly string[]
+): string => {
   let dropsImage = false;
   const sanitized = sanitizeCustomHtml(html, {
+    additionalAllowedUriSchemes: linkSchemes,
     imageSource: () => {
       dropsImage = true;
       return undefined;
@@ -274,7 +279,7 @@ const recoverToolQuoteHtml = (html: string, markerCount: number): string => {
   if (paragraphs.length !== markerCount) return '';
   paragraphs.forEach((paragraph) => paragraph.remove());
 
-  const formatted = sanitizeComposedHtml(template.innerHTML).trim();
+  const formatted = sanitizeComposedHtml(template.innerHTML, linkSchemes).trim();
   const nodes = parseHtmlToDom(formatted);
   // Wrapping a literal [!NOTE] in a blockquote would reinterpret it as an alert.
   return hasQuoteContent(nodes) && !extractCallout(nodes) ? formatted : '';
@@ -365,12 +370,14 @@ export function prepareForwardContent(
     hydrated,
     toolRows = false,
     targetThreadRootId,
+    linkSchemes,
   }: {
     note?: string;
     sourceEncrypted: boolean;
     hydrated?: Record<string, unknown>;
     toolRows?: boolean;
     targetThreadRootId?: string;
+    linkSchemes?: readonly string[];
   }
 ): { content: ForwardContent; previewBody: string } {
   const caption = note.trim();
@@ -439,7 +446,11 @@ export function prepareForwardContent(
       if (markers) {
         // Don't compare drafts across representations or recover from HTML used as a fallback.
         if (html && !source.longText && !needsReasoningCleanup) {
-          recoveredToolHtml = recoverToolQuoteHtml(html, markers.toolRefs.filter(Boolean).length);
+          recoveredToolHtml = recoverToolQuoteHtml(
+            html,
+            markers.toolRefs.filter(Boolean).length,
+            linkSchemes
+          );
         }
         body = stripToolMarkerLines(markers);
         html = '';
