@@ -59,24 +59,32 @@ import {
 } from './allThreadsRoomSnapshot';
 
 import type { ThreadRecord } from '../../event-store/threads/types';
-import type { ThreadHistory } from '../../event-store/threads/threadRecord';
+import type { ThreadHistory, threadRecordInputs } from '../../event-store/threads/threadRecord';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
-import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
+import {
+  hasCompleteServerThreadList,
+  roomThreadListHasFirstPage,
+} from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
 const CHECKPOINT_INTERVAL_MS = 250;
 const EMPTY_LIVE: readonly CrossRoomThreadIndexEntry[] = [];
 const NO_PRIORITY: readonly string[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
+type RecordInputs = NonNullable<ReturnType<typeof threadRecordInputs>>;
 type Compact = {
+  resolutions: ReadonlyMap<string, RecordInputs['threadResolution']>;
+  schedules: ReadonlyMap<string, RecordInputs['scheduledStatus']>;
   revisions: ReadonlyMap<string, number>;
   records: ReadonlyMap<string, ThreadRecord>;
   history: ReadonlyMap<string, ThreadHistory>;
   summaries: ReadonlyMap<string, ThreadSummaryInfo>;
 };
 type Projection = {
+  resolution?: RecordInputs['threadResolution'];
+  schedule?: RecordInputs['scheduledStatus'];
   threadVersion?: number;
   listed?: boolean;
   live?: CrossRoomThreadIndexEntry;
@@ -142,10 +150,9 @@ export function useAllThreadsCheckpoint({
   searchRoomIds?: ReadonlySet<string>;
 }) {
   const providedEngine = useOptionalSyncEngine();
+  const compactRoom = compact && roomById.get(scopeKey);
   const engine =
-    global !== undefined &&
-    providedEngine?.isStarted?.() &&
-    (!compact || joined(mx, roomById.get(scopeKey)))
+    global !== undefined && providedEngine?.isStarted?.() && (!compact || joined(mx, compactRoom))
       ? providedEngine
       : undefined;
   const compactRoomId = compact && scopeKey;
@@ -311,11 +318,12 @@ export function useAllThreadsCheckpoint({
     return () => work.abort();
   }, [mx, paused, roomById, searchRoomIds, sessionId, visit]);
 
-  // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
+  // Completing a server listing can disprove saved roots without any event for those roots.
+  const fullyListed = !!engine && !!compactRoom && hasCompleteServerThreadList(compactRoom);
   const projections = useMemo(() => {
-    void [invalidation, revision, roomById, metadata, pinnedByRoom];
+    void [invalidation, revision, roomById, metadata, pinnedByRoom, fullyListed];
     return new WeakMap<Room, RoomProjections>();
-  }, [invalidation, revision, roomById, metadata, pinnedByRoom]);
+  }, [invalidation, revision, roomById, metadata, pinnedByRoom, fullyListed]);
   const currentProjections = useLatestRef(projections);
   const invalidateRoom = useCallback(
     (room: Room) => {
@@ -378,8 +386,10 @@ export function useAllThreadsCheckpoint({
         const { fact, local, replies } = row ?? {};
         const summary = room.getThread(id)?.serverThreadSummary;
         const listed = !compact && !live && discovered.has(id);
-        // A checkpoint-only root has no base record to replace on a threaded receipt.
+        // Saved-only roots have no base record to replace on receipts, tags, pins or schedules.
         const threadVersion = compact?.revisions.get(id);
+        const resolution = compact?.resolutions.get(id);
+        const schedule = compact?.schedules.get(id);
         const record = compact?.records.get(id);
         const history = compact?.history.get(id);
         const title = compact?.summaries.get(id);
@@ -389,6 +399,8 @@ export function useAllThreadsCheckpoint({
           cached.live !== live ||
           cached.listed !== listed ||
           cached.threadVersion !== threadVersion ||
+          cached.resolution !== resolution ||
+          cached.schedule !== schedule ||
           cached.record !== record ||
           cached.history !== history ||
           cached.title !== title ||
@@ -408,6 +420,8 @@ export function useAllThreadsCheckpoint({
             live,
             listed,
             threadVersion,
+            resolution,
+            schedule,
             record,
             history,
             title,

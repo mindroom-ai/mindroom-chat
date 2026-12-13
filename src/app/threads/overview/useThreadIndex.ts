@@ -809,14 +809,18 @@ export const useThreadIndex = ({
   // Keep reusable room inputs separate. Saved cards neither manufacture timeline events
   // nor count as real roots for cleanup, metadata adoption or downloaded coverage.
   const roomById = useMemo(() => new Map([[room.roomId, room]]), [room]);
+  const { rows: history } = cachedMetadata;
+  const { threads: revisions } = overviewChanges;
   const compact = useMemo(
     () => ({
       records: baseRecordMaps.compactThreadRecordMap,
-      history: cachedMetadata.rows,
+      history,
       summaries: summaryMap,
-      revisions: overviewChanges.threads,
+      revisions,
+      resolutions: threadResolutionMap,
+      schedules: scheduledStatusMap,
     }),
-    [baseRecordMaps, cachedMetadata.rows, summaryMap, overviewChanges.threads]
+    [baseRecordMaps, history, summaryMap, revisions, threadResolutionMap, scheduledStatusMap]
   );
   const filter = requestedThreadFilterState;
   const needsEvidence =

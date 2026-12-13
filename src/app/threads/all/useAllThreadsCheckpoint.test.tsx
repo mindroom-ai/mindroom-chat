@@ -33,6 +33,8 @@ import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
 import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
+import { clearPendingThreadTag, setPendingThreadTag } from '../tags/threadTagPending';
+import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { useRoomStaleThreads } from '../overview/useRoomStaleThreads';
 import { useThreadOverviewRefreshCounter } from '../overview/threadOverviewRefreshCounter';
 import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThreadSummaryState';
@@ -3248,7 +3250,6 @@ const coldVisit = () => {
       hideMembershipEvents: false,
       hideNickAvatarEvents: false,
       showHiddenEvents: false,
-      threadResolutionMap: new Map(),
       currentUserId: ME,
       requestedThreadFilterState: createDefaultThreadFilterState(),
       threadSortFreezeState: null,
@@ -3263,6 +3264,7 @@ const coldVisit = () => {
         return useThreadIndex({
           ...options,
           ...useThreadOverviewRefreshCounter(room, undefined),
+          threadResolutionMap: useRoomThreadResolutionMap(room),
           summaryMap,
           onStoreThreadSummary: storeThreadSummary,
         });
@@ -3653,3 +3655,105 @@ it('keeps checkpoint-only Compact cards out of stale cleanup and its scoped dial
     cleanup.result.current.classifyForDays(14, new Set(compactThreadRecordMap.keys())).eligibleIds
   ).toEqual(live);
 });
+
+it('drops an omitted Compact checkpoint thread only when the server listing finishes', async () => {
+  const { room, compact } = coldVisit();
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$gone', 'Gone'), indexed: true },
+    fact('$kept', 'Kept'),
+  ]);
+  const previous = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    const list = new EventTimelineSet(room);
+    list.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+    const sets: EventTimelineSet[] = room.threadsTimelineSets;
+    sets.push(list);
+    let finish!: () => void;
+    vi.mocked(room.fetchRoomThreads).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const view = compact();
+    await waitFor(() => expect(view.result.current.totalThreadCount).toBe(2));
+    expect(view.result.current.threadListReady).toBe(false);
+    await act(async () => finish());
+    await waitFor(() => expect(view.result.current.threadListReady).toBe(true));
+    expect.soft(view.result.current.overviewThreadRootIds).toEqual(['$kept']);
+    view.unmount();
+    expect(await savedIds(ORCHARD)).toEqual(['$kept']);
+  } finally {
+    Thread.hasServerSideListSupport = previous;
+  }
+});
+
+it.each(['pin', 'pending tag', 'schedule'])(
+  'refreshes the affected Compact checkpoint card after a %s change',
+  async (change) => {
+    const { room, compact } = coldVisit();
+    const mx = room.client;
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      fact('$root', 'Bench'),
+      fact('$other', 'Gate'),
+    ]);
+    const tag = { set_by: ME, set_at: new Date().toISOString() };
+    if (change === 'pin') {
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          room_id: ORCHARD,
+          event_id: '$powers',
+          type: StateEvent.RoomPowerLevels,
+          state_key: '',
+          sender: ME,
+          content: { users: { [ME]: 100 } },
+        }),
+        new MatrixEvent({
+          room_id: ORCHARD,
+          event_id: '$resolved',
+          type: MINDROOM_THREAD_TAGS_EVENT,
+          state_key: JSON.stringify(['$root', RESOLVED_TAG]),
+          sender: ME,
+          content: tag,
+        }),
+      ]);
+      vi.spyOn(mx, 'getStateEvent').mockResolvedValue({ pinned: [] });
+      vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$pins' });
+    }
+    const { result } = compact();
+    const status = () => result.current.threadRecordMap.get('$root')?.status;
+    await waitFor(() => expect(status()?.isResolved).toBe(change === 'pin'));
+    const other = result.current.threadRecordMap.get('$other');
+    if (change === 'pin') {
+      await act(() => setRoomEventPinned(mx, room, '$root', true));
+      expect(result.current.pinnedEventIds).toEqual(['$root']);
+      expect(status()?.isResolved).toBe(false);
+    } else if (change === 'pending tag') {
+      try {
+        act(() => setPendingThreadTag(ORCHARD, '$root', 'planting', tag));
+        expect(result.current.availableRoomTags).toContain('planting');
+        expect(status()?.tags).toContain('planting');
+      } finally {
+        act(() => clearPendingThreadTag(ORCHARD, '$root', 'planting'));
+      }
+      expect(status()?.tags).not.toContain('planting');
+    } else {
+      act(() =>
+        room.currentState.setStateEvents([
+          new MatrixEvent({
+            room_id: ORCHARD,
+            event_id: '$schedule',
+            state_key: 'task',
+            sender: '@mindroom_router:example.org',
+            type: MINDROOM_SCHEDULED_TASK_EVENT,
+            content: { status: 'pending', thread_id: '$root' },
+          }),
+        ])
+      );
+      expect(result.current.scheduledStatusMap.get('$root')?.scheduledTaskCount).toBe(1);
+      expect(status()?.scheduledTaskCount).toBe(1);
+    }
+    expect(result.current.compactThreadRootData.ids).toEqual([]);
+    expect(result.current.threadRecordMap.get('$other')).toBe(other);
+  }
+);
