@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { ClearButton } from '../../ui/kit/Fields.css';
 import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
 
 const PillBase = style({
@@ -160,3 +161,7 @@ export const ReadOnlyNotice = style({
 });
 
 export const ComposerRoomSearch = style({ padding: config.space.S100 });
+export const ComposerSearchClear = style([
+  ClearButton,
+  { selectors: { '&&': { inlineSize: toRem(22), blockSize: toRem(22) } } },
+]);

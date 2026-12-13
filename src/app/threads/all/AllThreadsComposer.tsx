@@ -50,7 +50,6 @@ import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { ClearButton } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
 import { RoomDot } from './RoomDot';
 import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
@@ -108,7 +107,7 @@ function DestinationOptions({
                   variant="Surface"
                   fill="None"
                   radii="Pill"
-                  className={ClearButton}
+                  className={css.ComposerSearchClear}
                   aria-label={t('sharedUi.kit.clear')}
                   onClick={() => {
                     setQuery('');
