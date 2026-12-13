@@ -2,9 +2,7 @@
 export const LEGACY_RAW_CONTROL_FILES = [
   'src/app/account/auth/AuthLayout.tsx',
   'src/app/account/encryption/NewRecoveryPasswordFields.tsx',
-  'src/app/agent-audit/AgentActivityFilters.tsx',
   'src/app/approvals/SecretRequestCard.tsx',
-  'src/app/command-palette/CommandPalette.tsx',
   'src/app/composer/aiEdit/ComposerAiEdit.tsx',
   'src/app/computer/ComputerPanel.tsx',
   'src/app/computer/ComputerScreen.tsx',
@@ -14,7 +12,6 @@ export const LEGACY_RAW_CONTROL_FILES = [
   'src/app/messages/content/voice/VoiceWaveform.tsx',
   'src/app/messages/forward/ForwardMessageDialog.tsx',
   'src/app/messages/viewers/EventSourceViewer.tsx',
-  'src/app/models/ModelPicker.tsx',
   'src/app/quick-capture/CaptureInput.tsx',
   'src/app/quick-capture/CaptureList.tsx',
   'src/app/quick-capture/CaptureRoomPicker.tsx',
@@ -28,14 +25,12 @@ export const LEGACY_RAW_CONTROL_FILES = [
   'src/app/threads/overview/ThreadSearchBar.tsx',
   'src/app/threads/overview/ThreadTimeFilter.tsx',
   'src/app/threads/tags/ThreadTagPicker.tsx',
-  'src/app/timeline/find/TimelineFindBar.tsx',
   'src/app/usage/UsagePage.tsx',
 ];
 
 export const LEGACY_FOLDS_OVERLAY_FILES = [
   'src/app/account/verification/SecurityOverlay.tsx',
   'src/app/approvals/ApprovalReviewDialog.tsx',
-  'src/app/command-palette/CommandPaletteRenderer.tsx',
   'src/app/composer/voice/VoiceRecorderDialog.tsx',
   'src/app/emoji/settings/GlobalPacks.tsx',
   'src/app/members/ResizableMembersPanel.tsx',

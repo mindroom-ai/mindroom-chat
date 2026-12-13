@@ -35,23 +35,10 @@ export const Bar = style({
 export const Field = style({
   flex: `1 1 ${toRem(136)}`,
   minInlineSize: 0,
-  paddingInlineStart: config.space.S200,
-  display: 'flex',
-  alignItems: 'center',
-  gap: config.space.S200,
 });
 
 export const Input = style({
-  minInlineSize: 0,
-  inlineSize: '100%',
-  background: 'transparent',
-  border: 0,
-  borderRadius: config.radii.R400,
-  paddingBlock: config.space.S100,
-  paddingInline: config.space.S100,
-  font: 'inherit',
-  color: 'inherit',
-  selectors: { '&:focus-visible': { outlineColor: color.Other.FocusRing } },
+  selectors: { '&&&': { borderRadius: config.radii.Pill } },
 });
 
 export const Status = style({

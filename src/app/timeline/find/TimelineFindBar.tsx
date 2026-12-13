@@ -6,6 +6,7 @@ import { hasOpenOverlay } from '../../lib/openOverlay';
 import { ariaShortcut, isComposingKey } from '../../shortcuts/shortcuts';
 import { Chip, IconButton, Surface } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
+import { TextField } from '../../ui/kit/TextField';
 import * as css from './TimelineFindBar.css';
 
 export type TimelineFindBarProps = {
@@ -79,13 +80,18 @@ export function TimelineFindBar({
       onKeyDown={onKeyDown}
     >
       <div className={css.Field}>
-        <Icon src={Icons.Search} size="100" aria-hidden />
-        <input
+        <TextField
           ref={inputRef}
           className={css.Input}
           type="text"
           role="searchbox"
           aria-label={t('timelineFind.label')}
+          before={<Icon src={Icons.Search} size="100" aria-hidden />}
+          clear={
+            query.length > 0
+              ? { label: t('commandPalette.clearSearch'), onClear: () => onQueryChange('') }
+              : undefined
+          }
           placeholder={t('timelineFind.placeholder')}
           autoComplete="off"
           spellCheck={false}

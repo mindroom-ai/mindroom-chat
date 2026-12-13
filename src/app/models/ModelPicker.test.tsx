@@ -2,6 +2,7 @@
 
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,6 +23,7 @@ import {
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ModelIcon } from './ModelIcon';
+import '../ui/__tests__/kitSetup';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,12 +83,7 @@ vi.mock('./ModelPicker.css', () => ({
   RoomDefaultDetail: 'RoomDefaultDetail',
   RuntimeLabel: 'RuntimeLabel',
   RuntimeRow: 'RuntimeRow',
-  RuntimeSelect: 'RuntimeSelect',
-  SearchIcon: 'SearchIcon',
-  SearchInput: 'SearchInput',
-  SearchRow: 'SearchRow',
   StatusRow: 'StatusRow',
-  TextButton: 'TextButton',
   Trigger: 'Trigger',
   TriggerDivider: 'TriggerDivider',
   UsageFooter: 'UsageFooter',
@@ -100,6 +97,7 @@ vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
   return {
     useTranslation: () => ({
+      i18n: { language: 'en' },
       t: (key: string, options?: Record<string, unknown>) => {
         const strings: Record<string, string> = {
           'mindroomUi.models.modelPicker.chooseModel': 'Choose model',
@@ -124,29 +122,27 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-vi.mock('folds', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  PopOut: ({
-    children,
-    content,
-    anchor,
-  }: {
-    children?: React.ReactNode;
-    content?: React.ReactNode;
-    anchor?: unknown;
-  }) => {
-    mocks.anchors.push(anchor);
-    return (
-      <div>
-        {children}
-        {content}
-      </div>
-    );
-  },
-  Spinner: () => <span role="progressbar" aria-label="Loading" />,
-}));
+vi.mock('folds', async (importOriginal) => {
+  const folds = await importOriginal<typeof import('folds')>();
+  return {
+    ...folds,
+    PopOut: (props: React.ComponentProps<typeof folds.PopOut>) => {
+      // Keep the outer picker inline for these tests, but use the real portal for Runtime.
+      if (props.position !== 'Top') return <folds.PopOut {...props} />;
+      mocks.anchors.push(props.anchor);
+      return (
+        <div>
+          {props.children}
+          {props.content}
+        </div>
+      );
+    },
+    Spinner: () => <span role="progressbar" aria-label="Loading" />,
+  };
+});
 
-vi.mock('../ui/glass/GlassPrimitives', () => ({
+vi.mock('../ui/glass/GlassPrimitives', async () => ({
+  MenuItem: (await import('folds')).MenuItem,
   Menu: ({ children, ref, ...props }: React.ComponentPropsWithRef<'div'>) => (
     <div ref={ref} data-glass-menu="" {...props}>
       {children}
@@ -181,10 +177,6 @@ vi.mock('../ui/IconTooltip', () => ({
 }));
 
 vi.mock('../lib/user-agent', () => ({ mobileOrTablet: () => mocks.touch }));
-
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getUserId: () => '@viewer:example.org' }),
@@ -715,42 +707,52 @@ describe('composer model picker', () => {
     }
   });
 
-  it.each([true, false])(
-    'keeps the verified runtime chooser usable (loading=%s)',
-    async (loading) => {
-      const secondRuntime = {
-        ...runtime,
-        id: 'runtime-two',
-        userId: '@second-runtime:example.org',
-        deviceId: 'MOBILE',
-      };
-      const state = createState({
-        runtimes: [runtime, secondRuntime],
-        runtime: undefined,
-        loading,
-        canMutate: false,
-        models: [],
-        inherited: [],
-      });
-      await open(state);
+  it('dismisses the nested Runtime menu with Escape or a choice without closing the picker', async () => {
+    const secondRuntime = {
+      ...runtime,
+      id: 'runtime-two',
+      userId: '@second-runtime:example.org',
+      deviceId: 'MOBILE',
+    };
+    const state = createState({
+      runtimes: [runtime, secondRuntime],
+      runtime: undefined,
+      loading: true,
+      canMutate: false,
+      models: [],
+      inherited: [],
+    });
+    await open(state);
 
-      const chooser = container.querySelector('select[aria-label="Runtime"]') as HTMLSelectElement;
-      expect(chooser.textContent).toContain('@runtime:example.org on DESKTOP');
-      expect(chooser.textContent).toContain('@second-runtime:example.org on MOBILE');
-      if (loading) {
-        expect(container.textContent).not.toContain('No matching models');
-      } else {
-        expect(optionNamed('Default').getAttribute('aria-selected')).toBe('false');
-        expect(trigger().hasAttribute('aria-labelledby')).toBe(false);
-      }
+    const chooser = screen.getByRole('button', { name: 'Runtime' });
+    expect(chooser.textContent).toBe('Choose a runtime');
+    const openRuntime = () => {
+      fireEvent.click(chooser);
+      return screen.getByRole('menu', { name: 'Runtime' });
+    };
+    const menu = openRuntime();
+    expect(menu.closest('[data-layer-host]')?.parentElement?.contains(list())).toBe(true);
+    expect(
+      within(menu).getByRole('menuitemradio', { name: '@runtime:example.org on DESKTOP' })
+    ).toBeTruthy();
+    await keyDown(menu, 'Escape');
+    expect(screen.queryByRole('menu', { name: 'Runtime' })).toBeNull();
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(chooser));
 
-      act(() => {
-        chooser.value = 'runtime-two';
-        chooser.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      expect(state.chooseRuntime).toHaveBeenCalledWith('runtime-two');
-    }
-  );
+    const choice = within(openRuntime()).getByRole('menuitemradio', {
+      name: '@second-runtime:example.org on MOBILE',
+    });
+    fireEvent.pointerDown(choice);
+    fireEvent.mouseDown(choice);
+    fireEvent.click(choice);
+    expect(state.chooseRuntime).toHaveBeenCalledExactlyOnceWith('runtime-two');
+    expect(screen.queryByRole('menu', { name: 'Runtime' })).toBeNull();
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(chooser));
+    await keyDown(chooser, 'Escape');
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+  });
 
   it('revalidates a usable model list without reserving space for loading status', async () => {
     const state = createState({ loading: true });

@@ -167,8 +167,8 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   const first = auditView.getByRole('button', { name: /Read the checklist/ });
   await expect(first).toBeVisible();
   expect(hits.list).toHaveLength(1);
-  const room = auditView.getByRole('combobox', { name: 'Room' });
-  await room.selectOption({ label: roomName });
+  await auditView.getByRole('button', { name: 'Room', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: roomName, exact: true }).click();
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('room_id')).toBe(roomId);
   await auditView.getByRole('textbox', { name: 'Agent name' }).fill('Workshop helper');
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('agent_name')).toBe('Workshop helper');
@@ -199,6 +199,9 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   await expect(second).toHaveCount(0);
   expect(hits.list).toHaveLength(7);
   expect(hits.list[6]?.searchParams.has('cursor')).toBe(false);
+
+  await auditView.getByLabel('Until', { exact: true }).fill('2030-01-01T12:00');
+  await expect.poll(() => hits.list.at(-1)?.searchParams.has('until')).toBe(true);
 
   await first.click();
   const dialog = page.getByRole('dialog', { name: 'Action detail' });

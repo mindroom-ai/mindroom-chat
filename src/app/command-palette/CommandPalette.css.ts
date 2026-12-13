@@ -1,25 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { SheetFooter } from '../ui/DialogChrome.css';
-import { glassSurface } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
-
-export const Shell = style([
-  glassSurface({ level: 'overlay', variant: 'Surface' }),
-  {
-    selectors: {
-      '&&': {
-        border: `1px solid color-mix(in srgb, ${color.Surface.OnContainer} 14%, transparent)`,
-      },
-    },
-  },
-]);
-
-export const Backdrop = style({
-  selectors: {
-    '&&': { background: `color-mix(in srgb, ${color.Other.Overlay} 25%, transparent)` },
-  },
-});
 
 export const Palette = style({
   display: 'flex',
@@ -30,54 +12,24 @@ export const Palette = style({
 });
 
 export const Search = style({
-  display: 'flex',
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) auto',
   alignItems: 'center',
-  gap: 12,
-  padding: '18px 20px 12px',
+  gap: config.space.S300,
+  paddingBlock: `${toRem(18)} ${config.space.S300}`,
+  paddingInline: toRem(20),
   flexShrink: 0,
-  color: color.SurfaceVariant.OnContainer,
 });
 
 export const Input = style({
-  flex: '1 1 auto',
-  minWidth: 0,
-  padding: '8px 0',
-  border: 0,
-  outline: 'none',
-  background: 'transparent',
-  color: color.Surface.OnContainer,
-  font: 'inherit',
-  fontSize: toRem(16),
-  lineHeight: toRem(24),
-  '::placeholder': { color: color.SurfaceVariant.OnContainer },
-  ':focus-visible': { boxShadow: `0 1px 0 ${color.Primary.Main}` },
-  // 44 px tall to a finger; the field is see-through, so it looks the same.
-  '@media': { '(pointer: coarse)': { minBlockSize: 44, paddingBlock: 10, marginBlock: -2 } },
+  // Keep iOS from zooming into the search when it gains focus.
+  selectors: { '&&&': { fontSize: toRem(16), minBlockSize: toRem(40) } },
+  '@media': { '(pointer: coarse)': { selectors: { '&&&': { minBlockSize: toRem(44) } } } },
 });
 
-export const Close = style({
-  display: 'flex',
-  alignItems: 'center',
-  placeContent: 'center',
-  flex: 'none',
-  minWidth: 36,
-  minHeight: 36,
-  padding: 6,
-  border: 0,
-  borderRadius: config.radii.R300,
-  background: 'none',
-  color: color.SurfaceVariant.OnContainer,
-  cursor: 'pointer',
-  ':hover': { background: color.Surface.ContainerHover },
-  ':focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: 2 },
-  '@media': { '(max-width: 480px)': { minWidth: 44, minHeight: 44 } },
-});
-
-// The open page's title before the text; a click goes back. 12 px from its neighbours, so to a
-// finger it reaches 6 px out to each side and is 44 px tall. A long title leaves the field most
-// of a phone's width: the chip takes at most 45 % and cuts the title short.
+// Truncate long page titles so the query still has room on narrow screens.
 export const PageChip = style([
-  touchTarget('6px'),
+  touchTarget('4px'),
   {
     display: 'inline-flex',
     alignItems: 'center',
@@ -158,8 +110,6 @@ export const Tab = style([
     '@media': { '(max-width: 480px)': { minHeight: 40 } },
   },
 ]);
-
-export const ClearSearch = style([Tab, { border: `1px solid ${color.Surface.ContainerLine}` }]);
 
 export const Results = style({
   padding: '8px 10px 12px',
