@@ -1,12 +1,21 @@
-import i18n from '../../../i18n/i18n';
 // @vitest-environment jsdom
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
+import i18n from '../../../i18n/i18n';
+import ar from '../../../i18n/locales/additions/ar.json';
+import { localDigits } from '../../../lib/localDigits';
 import { getMatrixToRoom, getMatrixToRoomEvent } from '../../../matrix/matrix-to';
 import { getMemberDisplayName } from '../../../matrix/room';
 import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
+import {
+  getReactCustomHtmlParser,
+  LINKIFY_OPTS,
+} from '../../../messages/html/react-custom-html-parser';
+import { parseHtml } from '../../../rich-text/parseHtml';
 import { getHomeRoomPath, getSpaceRoomPath } from '../../../routes/pathUtils';
 import { excerptSpeakerResolver, formatExcerpt, needsLongTextSidecar } from './formatExcerpt';
+import { createInitialDrafts } from './segments';
 import {
   AGENT,
   ME,
@@ -50,6 +59,30 @@ describe('excerpt formatting', () => {
         '<h3>Call excerpt</h3>\n<p>Call duration: 2 min</p>\n<p><strong>Reader (0:00):</strong> Opening point</p>\n<p><strong>Reader:</strong> Follow-up detail</p>\n<p><strong>Reader (1:00):</strong> Discussion point</p>',
       'm.mentions': {},
     });
+  });
+
+  it('shares the Arabic title and duration without isolates, leaving spoken text intact', () => {
+    const locale = i18n.cloneInstance({ forkResourceStore: true });
+    locale.addResourceBundle('ar', 'translation', ar);
+    const t = locale.getFixedT('ar');
+    const mx = makeClient();
+    const room = makeRoom(mx, SOURCE, 'Private planning room');
+    const text = 'Spoken \u2068aside\u2069';
+    const result = formatExcerpt(
+      t,
+      room,
+      { ...transcript, turns: [{ sender: ME, text }] },
+      createInitialDrafts(t, 1)[0]!
+    );
+    const title = `المقتطف ${localDigits('1', 'ar')}`;
+    const duration = 'مدة المكالمة: 2 min';
+    expect(result.body).toBe(`### ${title}\n\n${duration}\n\n**Reader:** ${text}`);
+
+    const options = getReactCustomHtmlParser(mx, room.roomId, { linkifyOpts: LINKIFY_OPTS });
+    const rendered = renderToStaticMarkup(parseHtml(result.formatted_body, options));
+    expect(rendered).toContain(`<h3>${title}</h3>`);
+    expect(rendered).toContain(`<p>${duration}</p>`);
+    expect(rendered).toContain('Spoken &lt;U+2068&gt;aside&lt;U+2069&gt;');
   });
 
   it('scrubs source metadata, standalone identifiers and permalinks from all editable and spoken content', () => {

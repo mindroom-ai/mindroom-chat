@@ -4,7 +4,7 @@ import { useState, type ComponentProps } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent } from 'matrix-js-sdk';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   crossRoomThreadIndexAtom,
@@ -19,6 +19,7 @@ import type { RegisteredPlugin } from '../plugins/registry';
 import { matrixRoute, reminder } from '../messages/reminders/__tests__/fixtures';
 import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { allInvitesAtom } from '../matrix/state/inviteList';
+import { getActivityPath } from '../routes/pathUtils';
 import { buildActivityRows, type ActivityRow, type ActivityRowsResult } from './activityRows';
 import { activityRowsAtom, activityShowAutomationsAtom } from './activityState';
 import { useOpenMessage } from './useOpenMessage';
@@ -225,6 +226,18 @@ function CurrentPath() {
   return <output aria-label="Current path">{`${pathname}${search}`}</output>;
 }
 
+function ActivityHistory() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <Link to={getActivityPath('saved')}>Go to Saved</Link>
+      <button type="button" onClick={() => void navigate(-1)}>
+        History back
+      </button>
+    </>
+  );
+}
+
 const renderList = (
   result: ActivityRowsResult,
   bootstrapped = true,
@@ -245,6 +258,7 @@ const renderList = (
             <ActivityList variant={variant} {...callbacks} />
             <CurrentPath />
             <OpenSavedMessage />
+            <ActivityHistory />
           </MemoryRouter>
         </ScreenSizeProvider>
       </ClientConfigProvider>
@@ -557,18 +571,32 @@ describe('ActivityList', () => {
     expect(store.get(activityShowAutomationsAtom)).toBe(true);
   });
 
-  it('opens a row in the Activity section without resetting the list filter', () => {
+  it('keeps the local filter when opening a row and going Back', () => {
     renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', '/activity/');
     fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
     const mentions = screen.getByRole('tab', { name: /^Mentions/ });
     fireEvent.click(mentions);
     expect(mentions.getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByText('✉️ Launch email draft'));
-    expect(screen.getByRole('status', { name: 'Current path' }).textContent).toBe(
-      '/activity/!m%3Ax?threadId=%24m-root'
-    );
+    const current = screen.getByLabelText('Current path');
+    expect(current.textContent).toBe('/activity/!m%3Ax?threadId=%24m-root');
+    expect(mentions.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }));
+    expect(current.textContent).toBe('/activity/');
     expect(mentions.getAttribute('aria-selected')).toBe('true');
   });
+
+  it.each(['/activity/', '/activity/!m%3Ax?threadId=%24m-root'])(
+    'leaves Saved when Back returns to %s without a tab',
+    (path) => {
+      renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', path);
+      fireEvent.click(screen.getByRole('link', { name: 'Go to Saved' }));
+      expect(screen.getByRole('tab', { name: 'Saved', selected: true })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'History back' }));
+      expect(screen.getByLabelText('Current path').textContent).toBe(path);
+      expect(screen.getByRole('tab', { name: 'All', selected: true })).toBeTruthy();
+    }
+  );
 
   it('marks the row of the thread shown beside the list', () => {
     renderList({ rows: ROWS, hiddenAutomations: 0 });

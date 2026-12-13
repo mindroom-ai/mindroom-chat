@@ -12,6 +12,7 @@ import {
   splitUserIdSuffix,
   withoutNameDisguises,
 } from '../../../matrix/room';
+import { stripBidiControls } from '../../../rich-text/linkDestination';
 import { renderComposerMarkdown } from '../../../rich-text/markdown/composerMarkdown';
 import { getOrderedSelectedTurns, type ExcerptDraft } from './segments';
 
@@ -277,22 +278,22 @@ export const formatExcerpt = (
   const title =
     literal(draft.title.trim().replace(/\s+/g, ' ')) ||
     literalMarkdown(t('featureUi.transcriptSharing.defaultTitle'));
+  // The timeline exposes bidi controls in messages as visible code points. Omit the translation's
+  // isolates from this generated line, but leave the user's note and transcript text alone.
+  const duration = stripBidiControls(
+    t('featureUi.transcriptSharing.duration', {
+      duration: formatCallDuration(transcript.durationSeconds),
+    })
+  );
   const note = literal(draft.note.trim());
   const turns = getOrderedSelectedTurns(transcript.turns, draft.selectedIndices).map((turn) => {
     const time =
       turn.offsetSeconds === undefined ? '' : ` (${formatCallOffset(turn.offsetSeconds)})`;
     return `**${literalMarkdown(redactName(speaker(turn.sender)))}${time}:** ${literal(turn.text)}`;
   });
-  const body = [
-    `### ${title}`,
-    literalMarkdown(
-      t('featureUi.transcriptSharing.duration', {
-        duration: formatCallDuration(transcript.durationSeconds),
-      })
-    ),
-    ...(note ? [note] : []),
-    ...turns,
-  ].join('\n\n');
+  const body = [`### ${title}`, literalMarkdown(duration), ...(note ? [note] : []), ...turns].join(
+    '\n\n'
+  );
   return {
     msgtype: 'm.text',
     body,

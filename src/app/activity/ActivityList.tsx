@@ -12,13 +12,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { useAtom, useAtomValue } from 'jotai';
 import { Button, Icon, Icons, Spinner, Text } from 'folds';
 import { IconListSearch } from '@tabler/icons-react';
-import {
-  Link,
-  NavigationType,
-  useLocation,
-  useNavigate,
-  useNavigationType,
-} from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -31,10 +25,8 @@ import { useSetting } from '../preferences/useSetting';
 import { getActivitySearchParams } from '../routes/pathSearchParam';
 import {
   getActivityInvitesPath,
-  getActivityPath,
   getActivityRoomPath,
   getAuditPath,
-  matchesIndexPath,
   withSearchParam,
 } from '../routes/pathUtils';
 import type { MindroomTransport } from '../computer/mindroomTransport';
@@ -143,26 +135,18 @@ function ActivityListContent({
   const auditAvailable = useAgentAuditAvailable();
   const location = useLocation();
   const navigate = useNavigate();
-  const navigationType = useNavigationType();
   const searchTab =
     variant === 'page'
       ? getActivitySearchParams(new URLSearchParams(location.search)).tab
       : undefined;
-  // Back or a link to the unfiltered index chooses All. A replace may be our own tab switch.
-  const bareRootEntry =
-    variant === 'page' &&
-    !searchTab &&
-    navigationType !== NavigationType.Replace &&
-    matchesIndexPath(location.pathname, getActivityPath())
-      ? location.key
-      : undefined;
   const [view, setView] = useState<ActivityView>(searchTab ?? 'all');
-  const [previous, setPrevious] = useState({ tab: searchTab, bareRootEntry });
-  // A row can change the permalink without choosing a different list filter.
-  if (previous.tab !== searchTab || previous.bareRootEntry !== bareRootEntry) {
-    setPrevious({ tab: searchTab, bareRootEntry });
+  const [previousTab, setPreviousTab] = useState(searchTab);
+  if (previousTab !== searchTab) {
+    setPreviousTab(searchTab);
     if (searchTab) setView(searchTab);
-    else if (bareRootEntry !== undefined) setView('all');
+    // Back can leave a supplemental tab at any Activity URL. An explicit local filter switch
+    // already set the ordinary view before removing the tab parameter, so keep that selection.
+    else if (isSupplementalView(view)) setView('all');
   }
   const replaceTab = useCallback(
     (tab: typeof searchTab) => {

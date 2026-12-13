@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import type { CallTranscriptTurn } from '../../../matrix/protocol/callTranscript';
+import { stripBidiControls } from '../../../rich-text/linkDestination';
 
 export type ExcerptDraft = {
   id: number;
@@ -52,7 +53,8 @@ export const selectUnassignedTurns = (
 
 const makeDraft = (t: TFunction, id: number, turnCount: number): ExcerptDraft => ({
   id,
-  title: t('featureUi.transcriptSharing.excerptTitle', { number: id }),
+  // Strip only the generated title's UI isolates, not anything the person types into the draft.
+  title: stripBidiControls(t('featureUi.transcriptSharing.excerptTitle', { number: id })),
   note: '',
   selectedIndices: selectAllTurns(turnCount),
   destinationRoomId: null,
