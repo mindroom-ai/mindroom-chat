@@ -26,6 +26,9 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { claimClientStartup } from '../lib/startupTimeline';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import { shouldDeferRoomRouteFallback } from '../navigation/routeVisibility';
+import { RoomRoute } from '../room/RoomRoute';
+import { HOME_ROOM_PATH } from '../routes/paths';
+import { getHomeRoomPath } from '../routes/pathUtils';
 
 const { passthrough } = vi.hoisted(() => ({
   passthrough: 'div',
@@ -141,9 +144,9 @@ vi.mock('../matrix/hooks/useMediaConfig', () => ({
     React.createElement('div', null, children),
 }));
 
-vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  MatrixClientProvider: ({ children }: { children: React.ReactNode }) =>
-    React.createElement('div', null, children),
+vi.mock('../rooms/join/JoinBeforeNavigate', () => ({
+  JoinBeforeNavigate: ({ roomIdOrAlias }: { roomIdOrAlias: string }) =>
+    React.createElement('div', null, `Join preview for ${roomIdOrAlias}`),
 }));
 
 vi.mock('./SpecVersions', () => ({
@@ -179,6 +182,7 @@ type MockClient = {
   on: ReturnType<typeof vi.fn>;
   once: ReturnType<typeof vi.fn>;
   removeListener: ReturnType<typeof vi.fn>;
+  getRoom: ReturnType<typeof vi.fn>;
   getRooms: ReturnType<typeof vi.fn>;
   getSyncState: ReturnType<typeof vi.fn>;
   getSyncStateData: ReturnType<typeof vi.fn>;
@@ -216,6 +220,7 @@ const createMockClient = (
         syncHandler = undefined;
       }
     }),
+    getRoom: vi.fn(() => null),
     getRooms: vi.fn(() =>
       Array.from({ length: cachedRooms }, (_, index) => ({ roomId: `!room${index}` }))
     ),
@@ -239,11 +244,14 @@ const flushEffects = async () => {
   await Promise.resolve();
 };
 
-const renderClientRoot = (children: React.ReactNode = React.createElement('div', null, 'child')) =>
+const renderClientRoot = (
+  children: React.ReactNode = React.createElement('div', null, 'child'),
+  path = '/home/'
+) =>
   React.createElement(
     MemoryRouter,
     {
-      initialEntries: ['/home/'],
+      initialEntries: [path],
     },
     React.createElement(
       Routes,
@@ -999,6 +1007,53 @@ describe('ClientRoot', () => {
     ).toHaveLength(0);
   });
 
+  it('shows the cached invite preview when offline on reload', async () => {
+    const client = createMockClient();
+    const roomId = '!invite:example.org';
+    const invite = { roomId, getMyMembership: () => KnownMembership.Invite };
+    client.getRooms.mockReturnValue([invite]);
+    client.getRoom.mockImplementation((id: string) => (id === roomId ? invite : null));
+
+    currentSession = {
+      sessionId: 'session-a',
+      baseUrl: 'https://example.org',
+      userId: '@alice:example.org',
+      deviceId: 'DEVICE_A',
+      accessToken: 'token-a',
+      lastUsedAt: 1,
+    };
+    vi.mocked(useActiveSession).mockImplementation(() => currentSession);
+    vi.mocked(initClient).mockResolvedValue(client as never);
+    vi.mocked(startClient).mockResolvedValue(undefined);
+
+    await act(async () => {
+      renderer = create(
+        renderClientRoot(
+          React.createElement(
+            Routes,
+            null,
+            React.createElement(Route, {
+              path: HOME_ROOM_PATH,
+              element: React.createElement(RoomRoute, { children: 'joined room' }),
+            })
+          ),
+          getHomeRoomPath(roomId)
+        )
+      );
+      await flushEffects();
+    });
+
+    const preview = `Join preview for ${roomId}`;
+    act(() => client.emitSync(SyncState.Prepared, null, { fromCache: true }));
+    const previewAfterCache = hasRenderedText(renderer, preview);
+    act(() =>
+      client.emitSync(SyncState.Error, SyncState.Prepared, { error: new Error('offline') })
+    );
+    expect(hasRenderedText(renderer, preview)).toBe(true);
+    expect(previewAfterCache).toBe(true);
+    expect(hasRenderedText(renderer, 'joined room')).toBe(false);
+  });
+
   it.each(['event', 'snapshot'])(
     'waits for a live room after cached Prepared (%s) without hiding cached rooms',
     async (cacheSignal) => {
@@ -1031,7 +1086,6 @@ describe('ClientRoot', () => {
           hasCompletedInitialSync,
           isResolvingAlias: false,
           room,
-          routedRoomIds: [],
         });
         const status = pending ? 'pending' : room ? 'shown' : 'preview';
         return React.createElement('div', null, `${roomId} ${status}`);

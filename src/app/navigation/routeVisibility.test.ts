@@ -23,13 +23,12 @@ describe('routeVisibility', () => {
     expect(isJoinedRoom(undefined)).toBe(false);
   });
 
-  it('defers room fallbacks until initial sync has completed', () => {
+  it('defers fallbacks for missing rooms until initial sync has completed', () => {
     expect(
       shouldDeferRoomRouteFallback({
         hasCompletedInitialSync: false,
         isResolvingAlias: false,
         room: undefined,
-        routedRoomIds: [],
       })
     ).toBe(true);
 
@@ -38,7 +37,6 @@ describe('routeVisibility', () => {
         hasCompletedInitialSync: true,
         isResolvingAlias: false,
         room: undefined,
-        routedRoomIds: [],
       })
     ).toBe(false);
   });
