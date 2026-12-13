@@ -537,10 +537,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Profiller",
-      "manage": "Profiller…",
       "close": "Kapat",
-      "description": "Her profil kendi uygulama simgesi (macOS’te Dock’ta) ve hesapları olan ayrı bir MindRoom örneği olarak çalışır. Bir profil içinde oturum değiştirmek için Hesaplar’ı kullanın.",
-      "current": "Bu profil",
+      "description": "Her profil kendi simgesi ve hesapları olan ayrı bir uygulama açar.",
+      "current": "Geçerli",
       "open": "Aç",
       "edit": "Düzenle",
       "name": "Profil adı",
@@ -798,7 +797,9 @@
     },
     "spaceNav": {
       "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
-      "allThreadsIn": "{{name}} içindeki tüm ileti dizileri",
+      "allThreadsIn": "{{name}} alanındaki tüm iş parçacıkları",
+      "overview": "Genel bakış",
+      "overviewOf": "{{name}} alanına genel bakış",
       "options": "Alan seçenekleri",
       "subspaceUnread": "{{name}}, okunmamış mesajlar",
       "backToParent": "{{name}} alanına dön",
@@ -964,12 +965,11 @@
     "accountMenu": {
       "open": "{{name}} için hesap menüsünü aç",
       "otherAccounts": "Diğer hesaplar",
-      "manage": "Yönet"
+      "manage": "Yönet",
+      "logOut": "Çıkış yap"
     },
     "roomOrder": {
-      "sortRooms": "Odaları sırala",
       "sortHeading": "Odaları sırala",
-      "displayHeading": "Görünüm",
       "recentActivity": "Son etkinlik",
       "aToZ": "A’dan Z’ye",
       "customOrder": "Özel sıra",
@@ -1831,6 +1831,10 @@
       "forward": "İleri"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "İlk eki sil",
+        "deleteFirstAttachmentDescription": "Yalnızca ilk ek ({{filename}}) silinecek. İletinin geri kalanı kalacak. Bu işlem geri alınamaz."
+      },
       "mindroomMessage": {
         "copySection": "Kopyala",
         "copyAndForkSection": "Kopyala ve ayır"

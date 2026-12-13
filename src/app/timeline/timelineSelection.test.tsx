@@ -142,6 +142,29 @@ const mount = (thread = false, leading = thread ? ['load'] : [], canLoadOlder = 
   };
 };
 
+it.each([false, true])(
+  'retains only the editor row across scroll and prepend (thread: %s)',
+  (thread) => {
+    const { getLedger, prepend, scrollTo, tile } = mount(thread);
+    const editorRow = tile('row-2');
+    expect(editorRow).not.toBeNull();
+    let release!: () => void;
+    act(() => {
+      release = getLedger().retainRow('row-2');
+    });
+    act(() => scrollTo(120));
+    expect(tile('row-1')).toBeNull();
+    expect(tile('row-2')).toBe(editorRow);
+    prepend();
+    expect(tile('row-2')).toBe(editorRow);
+    const index = thread ? 53 : 52;
+    expect(getLedger().getPinnedSelectionRange()).toEqual({ start: index, end: index + 1 });
+    act(release);
+    expect(tile('row-2')).toBeNull();
+    expect(getLedger().getPinnedSelectionRange()).toBeUndefined();
+  }
+);
+
 it('keeps native DOM endpoints by key across a 50-row prepend and ignores them for thread back-pagination', () => {
   const { text, tile, scrollTo, prepend, getLedger, paginateBack } = mount(true);
   const anchor = text('row-1');

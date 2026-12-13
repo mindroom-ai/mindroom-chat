@@ -405,7 +405,7 @@ function DividerLabel({
 }) {
   const lineColor = unread ? color.Success.ContainerLine : color.SurfaceVariant.ContainerLine;
   const rule = <span style={{ height: 1, background: lineColor }} />;
-  const labelColor = unread ? color.Success.Main : color.SurfaceVariant.OnContainer;
+  const labelColor = unread ? color.Success.OnContainer : color.SurfaceVariant.OnContainer;
   return (
     <div ref={separatorRef} role="separator" style={{ ...dividerStyle, color: labelColor }}>
       {rule}
@@ -475,6 +475,7 @@ export const isTimelineRowHidden = (
       replyCards,
       modelChanges,
       pasteAttachments,
+      attachmentSends,
       workflowRunShelves,
       pluginGroups,
     },
@@ -486,7 +487,12 @@ export const isTimelineRowHidden = (
       Partial<
         Pick<
           TimelineMessageData,
-          'modelChanges' | 'replyCards' | 'pasteAttachments' | 'workflowRunShelves' | 'pluginGroups'
+          | 'modelChanges'
+          | 'replyCards'
+          | 'pasteAttachments'
+          | 'attachmentSends'
+          | 'workflowRunShelves'
+          | 'pluginGroups'
         >
       >;
     ignoredUsersSet: ReadonlySet<string>;
@@ -498,7 +504,8 @@ export const isTimelineRowHidden = (
   if (
     approvalTimeline.hiddenEventIds.has(id) ||
     voiceTranscripts.hiddenEventIds.has(id) ||
-    !!pasteAttachments?.hiddenEventIds.has(id) ||
+    (!!pasteAttachments?.hiddenEventIds.has(id) && !attachmentSends?.byAnchor.has(id)) ||
+    !!attachmentSends?.hiddenEventIds.has(id) ||
     !!modelChanges?.hiddenEventIds.has(id) ||
     !!replyCards?.hiddenEventIds.has(id) ||
     !!workflowRunShelves?.hiddenEventIds.has(id) ||

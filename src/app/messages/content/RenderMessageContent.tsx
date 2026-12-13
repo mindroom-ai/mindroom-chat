@@ -31,6 +31,8 @@ import { Image, Video } from '../../ui/media/Media';
 import { PdfViewer } from '../viewers/PdfViewer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
+import { MessageEditedContent } from './FallbackContent';
+import type { IEncryptedFile, IImageInfo } from '../../matrix/types/common';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { getMediaCaption } from './bodyUrls';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
@@ -311,6 +313,12 @@ function CoreMessageContent({
             mimeType={file.mimeType}
             renderAsPdfFile={() => (
               <ReadPdfFile
+                key={JSON.stringify([
+                  file.url,
+                  file.encInfo?.iv,
+                  file.encInfo?.hashes?.sha256,
+                  file.mimeType,
+                ])}
                 owner={owner}
                 {...file}
                 iconOnly
@@ -335,27 +343,51 @@ function CoreMessageContent({
     />
   );
 
-  const withCaption = (media: ReactNode, wrapCaption?: typeof wrapFileCaption) => (
-    <Box direction="Column" gap="200">
-      {media}
-      {renderCaption(wrapCaption)}
-    </Box>
-  );
+  const withCaption = (media: ReactNode, wrapCaption?: typeof wrapFileCaption) => {
+    const caption = renderCaption(wrapCaption);
+    return (
+      <Box direction="Column" gap="200">
+        {media}
+        {caption ??
+          ((renderStateSuffix || showEdited) && (
+            <span data-find-ignore="true">
+              {renderStateSuffix ? renderStateSuffix() : <MessageEditedContent />}
+            </span>
+          ))}
+      </Box>
+    );
+  };
 
   if (eventType === MessageEvent.Sticker) {
     return <MSticker content={content} renderImageContent={renderImageContent} />;
   }
 
   switch (type) {
-    case MsgType.Image:
+    case MsgType.Image: {
+      const file = content.file as IEncryptedFile | undefined;
+      const info = content.info as IImageInfo | undefined;
+      // Attachment changes reset load, viewer and spoiler state; caption changes do not.
+      const imageKey = JSON.stringify([
+        content.url,
+        file?.url,
+        file?.iv,
+        file?.hashes?.sha256,
+        info?.thumbnail_url,
+        info?.thumbnail_file?.url,
+        info?.thumbnail_file?.iv,
+        info?.mimetype,
+        content[MEDIA_SPOILER_PROPERTY] === true,
+      ]);
       return withCaption(
         <MImage
+          key={imageKey}
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
           renderImageContent={renderImageContent}
         />
       );
+    }
     case MsgType.Video:
       return withCaption(
         <MVideo

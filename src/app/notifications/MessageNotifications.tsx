@@ -50,6 +50,7 @@ import { raiseOnce } from './notifiedOnce';
 import {
   MESSAGE_NOTIFY_MAX_AGE_MS,
   isEditEvent,
+  messageNoticeDedupId,
   isNoticeOnScreen,
   readMessageNotice,
   type MessageNotice,
@@ -237,7 +238,7 @@ export function MessageNotificationsFeature() {
       const now = Date.now();
       const notice = readMessageNotice(client, room, event, now);
       if (!notice || isMutedByThreadIgnore(notice, event, room)) return;
-      raiseOnce(client.getUserId() ?? '', [notice.eventId], () => {
+      raiseOnce(client.getUserId() ?? '', [messageNoticeDedupId(notice, event)], () => {
         if (!isEditEvent(event)) {
           showNotice(client, notice, settings, activeByRoom);
           return;

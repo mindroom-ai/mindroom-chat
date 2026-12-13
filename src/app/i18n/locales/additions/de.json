@@ -537,10 +537,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Profile",
-      "manage": "Profile…",
       "close": "Schließen",
-      "description": "Jedes Profil läuft als eigene MindRoom-Instanz mit einem eigenen App-Symbol (im Dock unter macOS) und eigenen Konten. Unter Konten wechselst du zwischen Anmeldungen innerhalb eines Profils.",
-      "current": "Dieses Profil",
+      "description": "Jedes Profil öffnet eine eigene App mit eigenem Symbol und eigenen Konten.",
+      "current": "Aktuell",
       "open": "Öffnen",
       "edit": "Bearbeiten",
       "name": "Profilname",
@@ -799,6 +798,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Räume in {{name}} ein- oder ausblenden",
       "allThreadsIn": "Alle Threads in {{name}}",
+      "overview": "Übersicht",
+      "overviewOf": "Übersicht über {{name}}",
       "options": "Space-Optionen",
       "subspaceUnread": "{{name}}, ungelesene Nachrichten",
       "backToParent": "Zurück zu {{name}}",
@@ -964,12 +965,11 @@
     "accountMenu": {
       "open": "Kontomenü für {{name}} öffnen",
       "otherAccounts": "Andere Konten",
-      "manage": "Verwalten"
+      "manage": "Verwalten",
+      "logOut": "Abmelden"
     },
     "roomOrder": {
-      "sortRooms": "Räume sortieren",
       "sortHeading": "Räume sortieren",
-      "displayHeading": "Anzeige",
       "recentActivity": "Letzte Aktivität",
       "aToZ": "A bis Z",
       "customOrder": "Eigene Reihenfolge",
@@ -1831,6 +1831,10 @@
       "forward": "Vorwärts"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Ersten Anhang löschen",
+        "deleteFirstAttachmentDescription": "Nur der erste Anhang ({{filename}}) wird gelöscht. Der Rest der Nachricht bleibt erhalten. Das lässt sich nicht rückgängig machen."
+      },
       "mindroomMessage": {
         "copySection": "Kopieren",
         "copyAndForkSection": "Kopieren & Abzweigen"

@@ -5,7 +5,7 @@ import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
 import { createMarkdownDecorate } from '../../editor/markdownDecorations';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { renderComposerMarkdown } from '../../rich-text/markdown/composerMarkdown';
-import { getEditedContent, getEditorDocument, isUnchanged } from './MessageEditor';
+import { getEditedContent, getEditorDocument, isUnchanged } from './editorContent';
 
 const ME = '@me:example.org';
 

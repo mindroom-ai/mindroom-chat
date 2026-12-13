@@ -185,8 +185,10 @@ test('a room dragged above another keeps its place after a reload and on a secon
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, cedar, birch]);
   await expect.poll(() => savedLists(account)).toEqual({ home: [alder, cedar, birch] });
 
-  // Home's Sort rooms menu switches back to A to Z while preserving the saved Custom order.
-  await page.getByRole('button', { name: 'Sort rooms' }).click();
+  // Sort rooms in Home Options switches back to A to Z without discarding the Custom order.
+  const homeOptions = page.getByRole('button', { name: 'Home Options', exact: true });
+  await expect(page.getByRole('button', { name: 'Sort rooms', exact: true })).toHaveCount(0);
+  await homeOptions.click();
   await page.getByRole('menuitemradio', { name: 'A to Z' }).click();
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, birch, cedar]);
   await expect
@@ -197,7 +199,7 @@ test('a room dragged above another keeps its place after a reload and on a secon
     });
 
   // Switching back to Custom order restores the preserved custom list.
-  await page.getByRole('button', { name: 'Sort rooms' }).click();
+  await homeOptions.click();
   await expect(page.getByRole('menuitemradio', { name: /Custom order/ })).toContainText('Saved');
   await page.getByRole('menuitemradio', { name: /Custom order/ }).click();
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, cedar, birch]);
@@ -340,9 +342,11 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   await expect.poll(() => rowOrder(page, 'Grove')).toEqual([birch, alder, cedar, dahlia]);
   await expect.poll(() => savedLists(account)).toEqual({ [grove]: [birch, alder] });
 
-  // Open Grove's Sort rooms menu: enable Show activity times, then switch to Recent activity.
+  // In Space Options, enable Show activity times, then switch to Recent activity.
   const groveNav = page.getByRole('navigation', { name: 'Grove', exact: true });
-  await groveNav.getByRole('button', { name: 'Sort rooms' }).click();
+  const spaceOptions = groveNav.getByRole('button', { name: 'Space Options', exact: true });
+  await expect(groveNav.getByRole('button', { name: 'Sort rooms', exact: true })).toHaveCount(0);
+  await spaceOptions.click();
   const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
   await showTimesToggle.click();
   await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
@@ -400,7 +404,7 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   await expect.poll(() => rowOrder(page, 'Grove')).toEqual([alder, birch, dahlia, cedar]);
 
   // Switching Grove back to Custom order restores Grove's [birch, alder] and freezes Canopy's [dahlia, cedar].
-  await groveNav.getByRole('button', { name: 'Sort rooms' }).click();
+  await spaceOptions.click();
   await expect(page.getByRole('menuitemradio', { name: /Custom order/ })).toContainText('Saved');
   await page.getByRole('menuitemradio', { name: /Custom order/ }).click();
   await expect.poll(() => rowOrder(page, 'Grove')).toEqual([birch, alder, dahlia, cedar]);

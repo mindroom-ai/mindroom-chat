@@ -24,7 +24,7 @@ import {
 } from '../../matrix/protocol/threadSummary';
 import { isCompleteFetchedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadUtils';
 import type { FetchedRelationOverviewUpdateOptions } from '../overview/threadOverviewCacheHydration';
 
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';

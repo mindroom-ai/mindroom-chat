@@ -42,7 +42,7 @@ const removeAsksThenLogsOut = async (page: Page, browserName: string) => {
   await loginWithPassword(page, { homeserver: HOMESERVER, ...leaving });
   const { deviceId } = await getStoredSessionByUsername(page, leaving.username);
   expect(await deviceIds(leaving)).toContain(deviceId);
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, { homeserver: HOMESERVER, ...staying, addAccount: true });
 
   await chooseFromAccountMenu(page, 'Manage');

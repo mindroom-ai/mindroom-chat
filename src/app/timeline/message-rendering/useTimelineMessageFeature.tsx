@@ -63,8 +63,8 @@ import { MessageLayout, settingsAtom, type Settings } from '../../preferences/se
 import { composerReplyDraftAtom } from '../../composer/roomInputDrafts';
 import { ConversationViewContext } from '../../navigation/conversationView';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
+import { canEditMessageEvent } from '../../messages/edit/canEditMessageEvent';
 import {
-  canEditEvent,
   getEditedEvent,
   getEventReactions,
   getLatestMessageContent,
@@ -75,6 +75,7 @@ import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
+import { useMessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { CollapsibleMessage, CollapsibleMessageStateProvider } from '../CollapsibleMessage';
 import {
@@ -103,11 +104,13 @@ import { renderThreadBadge } from '../ThreadBadge';
 import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
+import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPrefixTimelineSet';
 import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
+import { displayThreadReplyCount } from '../../threads/threadBadgeViewModel';
 import { canPinRoomEvents } from '../../event-store/threads/threadPinning';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
@@ -123,6 +126,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
 import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
+import { renderAttachmentSendContent } from './renderAttachmentSendContent';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 
 const roomStateVersions = new WeakMap<RoomState, number>();
@@ -157,15 +161,15 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
 };
 
 /**
- * The user's latest text message among `events` (newest last), a long text sent as a file
- * included, when the server has confirmed it. While the latest is still sending there is none:
+ * The user's latest editable message among `events` (newest last), when the server has
+ * confirmed it. While the latest is still sending there is none:
  * the message before it is not the one the user means, and an edit would overwrite it.
  */
 const latestConfirmedOwnMessage = (
   client: MatrixClient,
   events: MatrixEvent[]
 ): MatrixEvent | undefined => {
-  const latest = [...events].reverse().find((event) => canEditEvent(client, event));
+  const latest = [...events].reverse().find((event) => canEditMessageEvent(client, event));
   return latest && isConfirmedMatrixEventId(latest.getId()) ? latest : undefined;
 };
 
@@ -194,7 +198,7 @@ const shouldShowReply = (
 const UNFOLDED_MEDIA_MSGTYPES: ReadonlySet<string> = new Set(['m.image', 'm.video']);
 
 /**
- * Whether a room row starts a thread with at least one reply, which earns it the thread chip.
+ * Whether a room row starts a thread with at least one native reply, for grouping boundaries.
  * The record's count is the loaded replies once all of them are, and before that the larger of
  * the loaded replies and the server's `m.thread` count.
  */
@@ -471,7 +475,7 @@ export const useTimelineMessageFeature = ({
   const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const [editingEventId, setEditingEventId] = useState<string>();
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
   const internalExpansionState = useTimelineExpansionState();
   const { liveExpansion, manualExpansionState, expandAll, toggleExpandAll } =
     expansionState ?? internalExpansionState;
@@ -520,7 +524,7 @@ export const useTimelineMessageFeature = ({
       evt.preventDefault();
       setEditingEventId(targetId);
     },
-    [editor, findLatestEditableEvent]
+    [editor, findLatestEditableEvent, setEditingEventId]
   );
   useKeyDown(window, editLatestOnArrowUp);
 
@@ -664,6 +668,8 @@ export const useTimelineMessageFeature = ({
       const { event, eventId, collapse, highlighted } = row;
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
+      const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
+      const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
@@ -817,6 +823,11 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
+      const replyThreadId = event.threadRootId;
+      const replyThreadRecord =
+        !threadId && replyEventId && replyThreadId
+          ? data.threadRecordMap.get(replyThreadId)
+          : undefined;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -857,6 +868,20 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
       };
+      const attachmentContent =
+        attachmentSend &&
+        renderAttachmentSendContent({
+          group: attachmentSend,
+          room: eventRoom,
+          timelineSet,
+          template: contentProps,
+          pasteAttachments: data.pasteAttachments,
+          renderedEvents,
+          editDraft: editing ? editDraft : undefined,
+          liveExpansionIds,
+          consumeLiveExpansion,
+          isAgentReply,
+        });
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (
         <PasteAttachmentsContext
@@ -906,17 +931,29 @@ export const useTimelineMessageFeature = ({
         eventRoom.roomId === forkDestRoom.roomId ||
         !eventEncrypted ||
         !!forkDestRoom.hasEncryptionStateEvent?.();
-      const messageForkTarget = threadId ? forkTargetFor(event, room.roomId) : undefined;
+      // Both fork actions include the whole send, in the same order as the history cutoff.
+      const forkPoint =
+        attachmentSend?.members.reduce(
+          (last, member) => (compareThreadRenderOrder(last, member) < 0 ? member : last),
+          event
+        ) ?? event;
+      const messageForkTarget = threadId ? forkTargetFor(forkPoint, room.roomId) : undefined;
       const forkTarget =
         messageForkTarget && forksAnswered && canForkIntoDestRoom ? messageForkTarget : undefined;
       // The forks made at this message, under it in the thread they were forked from: not on the
       // parent's rows shown in a fork, where they would repeat the chip the parent's own view shows.
       const forks = readOnly ? undefined : forksByPoint.get(eventId);
-      // Room rows show the thread they start under their reactions once it has a reply; a message
-      // without one, resolved or not, shows none (Reply in Thread on its toolbar starts one). An
-      // open thread shows none, and neither does the classic view, which shows the replies.
+      // Keep the native thread reachable when unread, even if the only replies are folded parts.
+      // An unfolded send keeps its native thread link; Classic already shows the replies.
+      const threadRecord = data.threadRecordMap.get(eventId);
+      const showThreadBadge =
+        threadRecord &&
+        threadRecord.status.replyCount > 0 &&
+        (!attachmentSend ||
+          threadRecord.status.isUnread ||
+          displayThreadReplyCount(threadRecord) > 0);
       const threadBadge =
-        threadId || showThreadRepliesInRoom || !hasThreadReplies(data.threadRecordMap.get(eventId))
+        threadId || showThreadRepliesInRoom || !showThreadBadge
           ? null
           : renderThreadBadge({
               eventId,
@@ -937,7 +974,11 @@ export const useTimelineMessageFeature = ({
             collapse={collapse}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            edit={editable && editingEventId === eventId ? true : undefined}
+            edit={editable && editing ? true : undefined}
+            editDraft={editable && editing ? editDraft : undefined}
+            inlineCaption={attachmentContent?.caption}
+            firstAttachmentName={attachmentContent?.firstAttachmentName}
+            midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}
             onEditId={editable ? setEditingEventId : undefined}
             canDelete={canDelete}
             canSendReaction={canSendReaction}
@@ -949,7 +990,12 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
-                  threadRootId={event.threadRootId}
+                  threadRootId={replyThreadId}
+                  threadReplyCount={
+                    replyThreadRecord?.foldedAttachmentReplies
+                      ? displayThreadReplyCount(replyThreadRecord)
+                      : undefined
+                  }
                   timelineSet={timelineSet}
                   hideThreadIndicator={!!threadId}
                   data-event-id={replyEventId}
@@ -1038,18 +1084,19 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {shelved
-                ? shelved.receipt
-                : foldCaptionOnly || foldTextBody || inlinePastes
-                  ? renderContent(true)
-                  : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
+              {attachmentContent?.node ??
+                (shelved
+                  ? shelved.receipt
+                  : foldCaptionOnly || foldTextBody || inlinePastes
+                    ? renderContent(true)
+                    : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent)))}
               {voiceTranscript}
               {cards && <ReplyCards cards={cards} />}
               {isAgentReply &&
                 kind === 'message' &&
                 !editNotDecrypted &&
                 shouldShowSteeredSeam(content) && <SteeredSeam />}
-              {editNotDecrypted && (
+              {!attachmentSend && editNotDecrypted && (
                 <div>
                   <MessageEditNotDecryptedContent />
                 </div>
@@ -1080,6 +1127,7 @@ export const useTimelineMessageFeature = ({
       canSendRedaction,
       consumeLiveExpansion,
       dateFormatString,
+      editDraft,
       editingEventId,
       forkDestRoom,
       forkTargetRoom,
@@ -1109,6 +1157,7 @@ export const useTimelineMessageFeature = ({
       roomStateModifiedAt,
       roomStateVersion,
       client,
+      setEditingEventId,
       showThreadRepliesInRoom,
       startFork,
       threadId,

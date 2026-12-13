@@ -523,10 +523,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "配置档",
-      "manage": "配置档…",
       "close": "关闭",
-      "description": "每个配置档作为独立的 MindRoom 应用实例运行，并拥有自己的图标（在 macOS 程序坞中显示）和账号。如需在同一配置档内切换登录，请使用“账号”。",
-      "current": "此配置档",
+      "description": "每个配置档都会打开一个独立的应用，拥有自己的图标和账号。",
+      "current": "当前",
       "open": "打开",
       "edit": "编辑",
       "name": "配置档名称",
@@ -783,6 +782,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "展开或折叠 {{name}} 中的房间",
       "allThreadsIn": "{{name}} 中的所有话题",
+      "overview": "概览",
+      "overviewOf": "{{name}} 的概览",
       "options": "空间选项",
       "subspaceUnread": "{{name}}，有未读消息",
       "backToParent": "返回 {{name}}",
@@ -944,12 +945,11 @@
     "accountMenu": {
       "open": "打开 {{name}} 的账户菜单",
       "otherAccounts": "其他账户",
-      "manage": "管理"
+      "manage": "管理",
+      "logOut": "退出登录"
     },
     "roomOrder": {
-      "sortRooms": "排序房间",
       "sortHeading": "排序房间",
-      "displayHeading": "显示",
       "recentActivity": "最近活跃",
       "aToZ": "A 到 Z",
       "customOrder": "自定义顺序",
@@ -1799,6 +1799,10 @@
       "forward": "前进"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "删除第一个附件",
+        "deleteFirstAttachmentDescription": "只会删除第一个附件（{{filename}}）。消息的其余部分会保留。此操作无法撤销。"
+      },
       "mindroomMessage": {
         "copySection": "复制",
         "copyAndForkSection": "复制与分支"

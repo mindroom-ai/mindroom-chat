@@ -565,10 +565,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Профили",
-      "manage": "Профили…",
       "close": "Закрыть",
-      "description": "Каждый профиль запускается как отдельный экземпляр MindRoom со своим значком (в Dock на macOS) и своими аккаунтами. Чтобы переключаться между аккаунтами внутри одного профиля, откройте «Аккаунты».",
-      "current": "Этот профиль",
+      "description": "Каждый профиль открывается в отдельном приложении со своим значком и аккаунтами.",
+      "current": "Текущий",
       "open": "Открыть",
       "edit": "Изменить",
       "name": "Имя профиля",
@@ -830,7 +829,9 @@
     },
     "spaceNav": {
       "toggleSpaceRooms": "Показать или скрыть комнаты в {{name}}",
-      "allThreadsIn": "Все ветки в {{name}}",
+      "allThreadsIn": "Все треды в пространстве «{{name}}»",
+      "overview": "Обзор",
+      "overviewOf": "Обзор пространства «{{name}}»",
       "options": "Параметры пространства",
       "subspaceUnread": "{{name}}, непрочитанные сообщения",
       "backToParent": "Назад в {{name}}",
@@ -1004,12 +1005,11 @@
     "accountMenu": {
       "open": "Открыть меню учётной записи {{name}}",
       "otherAccounts": "Другие учётные записи",
-      "manage": "Управлять"
+      "manage": "Управлять",
+      "logOut": "Выйти"
     },
     "roomOrder": {
-      "sortRooms": "Сортировка комнат",
       "sortHeading": "Сортировка комнат",
-      "displayHeading": "Отображение",
       "recentActivity": "Недавняя активность",
       "aToZ": "От А до Я",
       "customOrder": "Свой порядок",
@@ -1895,6 +1895,10 @@
       "forward": "Вперёд"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Удалить первое вложение",
+        "deleteFirstAttachmentDescription": "Будет удалено только первое вложение ({{filename}}). Остальная часть сообщения сохранится. Это действие нельзя отменить."
+      },
       "mindroomMessage": {
         "copySection": "Копировать",
         "copyAndForkSection": "Копировать и ответвить"

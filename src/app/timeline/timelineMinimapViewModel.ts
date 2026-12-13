@@ -3,6 +3,7 @@ import { EventType } from 'matrix-js-sdk';
 import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
 import { getLocalizedThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
 import { matchesEnum } from '../lib/matchesEnum';
+import type { AttachmentSendRows } from './attachmentSendRows';
 
 export const TIMELINE_MINIMAP_ITEM_SPACING = 8;
 export const TIMELINE_MINIMAP_MIN_ITEMS = 2;
@@ -105,9 +106,20 @@ const resolveMinimapPreviewText = (mEvent: TimelineMinimapEvent, t?: TFunction):
  * user/assistant turn pairing).
  */
 export const deriveTimelineMinimapItems = (
-  events: readonly TimelineMinimapEvent[],
-  t?: TFunction
+  loadedEvents: readonly TimelineMinimapEvent[],
+  t?: TFunction,
+  attachmentSends?: AttachmentSendRows
 ): TimelineMinimapItem[] => {
+  const hidden = attachmentSends?.hiddenEventIds;
+  const events = hidden?.size
+    ? loadedEvents.filter((event) => !hidden.has(event.getId() ?? ''))
+    : loadedEvents;
+  const previewText = (event: TimelineMinimapEvent) => {
+    const caption = attachmentSends?.byAnchor.get(event.getId() ?? '')?.caption;
+    return (
+      (caption && resolveMinimapPreviewText(caption, t)) ?? resolveMinimapPreviewText(event, t)
+    );
+  };
   const kinds = events.map(resolveMinimapSourceKind);
   const items: TimelineMinimapItem[] = [];
 
@@ -130,7 +142,7 @@ export const deriveTimelineMinimapItems = (
     let agentText: string | null = null;
     for (let cursor = turnEnd - 1; cursor > index; cursor -= 1) {
       if (kinds[cursor] !== 'agent') continue;
-      const preview = resolveMinimapPreviewText(events[cursor]!, t);
+      const preview = previewText(events[cursor]!);
       if (preview !== null) {
         agentText = preview;
         break;
@@ -139,7 +151,7 @@ export const deriveTimelineMinimapItems = (
 
     items.push({
       id: eventId,
-      userText: resolveMinimapPreviewText(mEvent, t),
+      userText: previewText(mEvent),
       agentText,
     });
   }

@@ -551,10 +551,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Perfiles",
-      "manage": "Perfiles…",
       "close": "Cerrar",
-      "description": "Cada perfil se ejecuta en una instancia independiente de MindRoom, con su propio icono (en el Dock de macOS) y sus propias cuentas. Usa Cuentas para cambiar de sesión dentro de un perfil.",
-      "current": "Este perfil",
+      "description": "Cada perfil abre una aplicación independiente con su propio icono y sus propias cuentas.",
+      "current": "Actual",
       "open": "Abrir",
       "edit": "Editar",
       "name": "Nombre del perfil",
@@ -815,6 +814,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Mostrar u ocultar las salas de {{name}}",
       "allThreadsIn": "Todos los hilos de {{name}}",
+      "overview": "Resumen",
+      "overviewOf": "Resumen de {{name}}",
       "options": "Opciones del espacio",
       "subspaceUnread": "{{name}}, mensajes sin leer",
       "backToParent": "Volver a {{name}}",
@@ -984,12 +985,11 @@
     "accountMenu": {
       "open": "Abrir el menú de la cuenta de {{name}}",
       "otherAccounts": "Otras cuentas",
-      "manage": "Gestionar"
+      "manage": "Gestionar",
+      "logOut": "Cerrar sesión"
     },
     "roomOrder": {
-      "sortRooms": "Ordenar salas",
       "sortHeading": "Ordenar salas",
-      "displayHeading": "Visualización",
       "recentActivity": "Actividad reciente",
       "aToZ": "De la A a la Z",
       "customOrder": "Orden personalizado",
@@ -1863,6 +1863,10 @@
       "forward": "Adelante"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Eliminar el primer archivo adjunto",
+        "deleteFirstAttachmentDescription": "Solo se eliminará el primer archivo adjunto ({{filename}}). El resto del mensaje se conservará. Esta acción no se puede deshacer."
+      },
       "mindroomMessage": {
         "copySection": "Copiar",
         "copyAndForkSection": "Copiar y bifurcar"

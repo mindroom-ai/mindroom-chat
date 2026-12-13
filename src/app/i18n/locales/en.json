@@ -211,7 +211,7 @@
     "openSettingsAria": "Open settings for {{name}}",
     "switchAria": "Switch to account {{name}} ({{userId}})",
     "manageAccounts": "Manage accounts",
-    "addAccount": "Add Account",
+    "addAccount": "Add account",
     "addAccountAria": "Add account"
   },
   "commandPalette": {

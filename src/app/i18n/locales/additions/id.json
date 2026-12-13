@@ -523,10 +523,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Profil",
-      "manage": "Profil…",
       "close": "Tutup",
-      "description": "Setiap profil berjalan sebagai instans MindRoom terpisah dengan ikon aplikasi sendiri (di Dock pada macOS) dan akun tersendiri. Gunakan Akun untuk beralih sesi dalam satu profil.",
-      "current": "Profil ini",
+      "description": "Setiap profil membuka aplikasi terpisah dengan ikon dan akunnya sendiri.",
+      "current": "Saat ini",
       "open": "Buka",
       "edit": "Edit",
       "name": "Nama profil",
@@ -783,6 +782,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
       "allThreadsIn": "Semua utas di {{name}}",
+      "overview": "Ikhtisar",
+      "overviewOf": "Ikhtisar {{name}}",
       "options": "Opsi space",
       "subspaceUnread": "{{name}}, pesan belum dibaca",
       "backToParent": "Kembali ke {{name}}",
@@ -944,12 +945,11 @@
     "accountMenu": {
       "open": "Buka menu akun untuk {{name}}",
       "otherAccounts": "Akun lain",
-      "manage": "Kelola"
+      "manage": "Kelola",
+      "logOut": "Keluar"
     },
     "roomOrder": {
-      "sortRooms": "Urutkan ruang",
       "sortHeading": "Urutkan ruang",
-      "displayHeading": "Tampilan",
       "recentActivity": "Aktivitas terbaru",
       "aToZ": "A ke Z",
       "customOrder": "Urutan kustom",
@@ -1799,6 +1799,10 @@
       "forward": "Maju"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Hapus lampiran pertama",
+        "deleteFirstAttachmentDescription": "Hanya lampiran pertama ({{filename}}) yang akan dihapus. Bagian lain dari pesan akan tetap ada. Tindakan ini tidak dapat dibatalkan."
+      },
       "mindroomMessage": {
         "copySection": "Salin",
         "copyAndForkSection": "Salin & Cabangkan"

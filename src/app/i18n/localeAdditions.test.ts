@@ -50,6 +50,14 @@ describe('language overlays (locales/additions/<code>.json)', () => {
     (code) => {
       const values = new Map(leaves(readTree(`${ADDITIONS_DIR}${code}.json`)));
       expect(values.get('featureUi.homeNav.outsideSpaces')).toBeTruthy();
+      const overview = values.get('featureUi.spaceNav.overview');
+      expect(overview).toBeTruthy();
+      const overviewOf = values.get('featureUi.spaceNav.overviewOf');
+      expect(overviewOf?.toLocaleLowerCase(code)).toContain(overview?.toLocaleLowerCase(code));
+      expect(overviewOf).toContain('{{name}}');
+      expect(values.get('featureUi.spaceNav.allThreadsIn')?.toLocaleLowerCase(code)).toContain(
+        values.get('home.recent.allThreads')?.toLocaleLowerCase(code)
+      );
       expect(values.get('threadNav.live.title')).toBeTruthy();
       expect(values.get('thread.workflow.needsYou')).toBeTruthy();
       expect(values.get('thread.workflow.working')).toBeTruthy();

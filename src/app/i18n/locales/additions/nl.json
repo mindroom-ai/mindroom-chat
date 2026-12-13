@@ -537,10 +537,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Profielen",
-      "manage": "Profielen…",
       "close": "Sluiten",
-      "description": "Elk profiel draait als een apart MindRoom-exemplaar met een eigen app-pictogram (in het Dock op macOS) en eigen accounts. Gebruik Accounts om binnen één profiel van aanmelding te wisselen.",
-      "current": "Dit profiel",
+      "description": "Elk profiel opent een aparte app met een eigen pictogram en eigen accounts.",
+      "current": "Huidig",
       "open": "Openen",
       "edit": "Bewerken",
       "name": "Profielnaam",
@@ -799,6 +798,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Kamers in {{name}} tonen of verbergen",
       "allThreadsIn": "Alle threads in {{name}}",
+      "overview": "Overzicht",
+      "overviewOf": "Overzicht van {{name}}",
       "options": "Opties voor space",
       "subspaceUnread": "{{name}}, ongelezen berichten",
       "backToParent": "Terug naar {{name}}",
@@ -964,12 +965,11 @@
     "accountMenu": {
       "open": "Accountmenu voor {{name}} openen",
       "otherAccounts": "Andere accounts",
-      "manage": "Beheren"
+      "manage": "Beheren",
+      "logOut": "Uitloggen"
     },
     "roomOrder": {
-      "sortRooms": "Kamers sorteren",
       "sortHeading": "Kamers sorteren",
-      "displayHeading": "Weergave",
       "recentActivity": "Recente activiteit",
       "aToZ": "A tot Z",
       "customOrder": "Aangepaste volgorde",
@@ -1831,6 +1831,10 @@
       "forward": "Vooruit"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Eerste bijlage verwijderen",
+        "deleteFirstAttachmentDescription": "Alleen de eerste bijlage ({{filename}}) wordt verwijderd. De rest van het bericht blijft staan. Dit kan niet ongedaan worden gemaakt."
+      },
       "mindroomMessage": {
         "copySection": "Kopiëren",
         "copyAndForkSection": "Kopiëren & afsplitsen"

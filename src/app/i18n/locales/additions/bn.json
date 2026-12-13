@@ -537,10 +537,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "প্রোফাইল",
-      "manage": "প্রোফাইল…",
       "close": "বন্ধ করুন",
-      "description": "প্রতিটি প্রোফাইল আলাদা MindRoom অ্যাপ হিসেবে চলে। এর নিজস্ব আইকন (macOS-এ Dock-এ) ও অ্যাকাউন্ট থাকে। একই প্রোফাইলের সাইন-ইন বদলাতে অ্যাকাউন্ট ব্যবহার করুন।",
-      "current": "এই প্রোফাইল",
+      "description": "প্রতিটি প্রোফাইল নিজস্ব আইকন ও অ্যাকাউন্টসহ একটি আলাদা অ্যাপ খোলে।",
+      "current": "বর্তমান",
       "open": "খুলুন",
       "edit": "সম্পাদনা",
       "name": "প্রোফাইলের নাম",
@@ -799,6 +798,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "{{name}}-এর রুম দেখান বা লুকান",
       "allThreadsIn": "{{name}}-এর সব থ্রেড",
+      "overview": "সংক্ষিপ্ত বিবরণ",
+      "overviewOf": "{{name}}-এর সংক্ষিপ্ত বিবরণ",
       "options": "স্পেস বিকল্প",
       "subspaceUnread": "{{name}}, অপঠিত বার্তা",
       "backToParent": "{{name}}-এ ফিরে যান",
@@ -964,12 +965,11 @@
     "accountMenu": {
       "open": "{{name}} এর জন্য অ্যাকাউন্ট মেনু খুলুন",
       "otherAccounts": "অন্যান্য অ্যাকাউন্ট",
-      "manage": "পরিচালনা করুন"
+      "manage": "পরিচালনা করুন",
+      "logOut": "লগআউট"
     },
     "roomOrder": {
-      "sortRooms": "রুম সাজান",
       "sortHeading": "রুম সাজান",
-      "displayHeading": "প্রদর্শন",
       "recentActivity": "সাম্প্রতিক কার্যকলাপ",
       "aToZ": "এ থেকে জেড",
       "customOrder": "নিজস্ব ক্রম",
@@ -1831,6 +1831,10 @@
       "forward": "সামনে"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "প্রথম সংযুক্তি মুছুন",
+        "deleteFirstAttachmentDescription": "শুধু প্রথম সংযুক্তিটি ({{filename}}) মুছে ফেলা হবে। বার্তার বাকি অংশ অপরিবর্তিত থাকবে। এই কাজটি পূর্বাবস্থায় ফেরানো যাবে না।"
+      },
       "mindroomMessage": {
         "copySection": "কপি",
         "copyAndForkSection": "কপি ও শাখা তৈরি"
