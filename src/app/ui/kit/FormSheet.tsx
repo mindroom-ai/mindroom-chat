@@ -58,12 +58,12 @@ function SideSheet({
             event.defaultPrevented ||
             event.nativeEvent.isComposing ||
             event.keyCode === 229 ||
-            busy ||
             menusRef.current?.hasChildNodes()
           )
             return;
+          event.preventDefault();
           event.stopPropagation();
-          onClose();
+          if (!busy) onClose();
         }}
       >
         <PopOutContainerProvider value={menus ?? undefined}>{children}</PopOutContainerProvider>

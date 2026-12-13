@@ -125,12 +125,16 @@
     "kit": {
       "add": "+ जोड़ें",
       "apply": "लागू करें",
+      "calendar": "कैलेंडर",
       "choose": "एक विकल्प चुनें",
       "clear": "साफ़ करें",
       "datePlaceholder": "एक तारीख चुनें",
+      "nextMonth": "अगला महीना",
       "noOptions": "कोई विकल्प नहीं",
+      "previousMonth": "पिछला महीना",
       "remove": "{{label}} हटाएँ",
-      "search": "विकल्प खोजें"
+      "search": "विकल्प खोजें",
+      "today": "आज"
     },
     "pageScroll": {
       "scrollbar": "स्क्रॉल करें"

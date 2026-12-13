@@ -121,12 +121,16 @@
     "kit": {
       "add": "+ 新增",
       "apply": "套用",
+      "calendar": "月曆",
       "choose": "選擇一個選項",
       "clear": "清除",
       "datePlaceholder": "選擇日期",
+      "nextMonth": "下個月",
       "noOptions": "沒有選項",
+      "previousMonth": "上個月",
       "remove": "移除{{label}}",
-      "search": "搜尋選項"
+      "search": "搜尋選項",
+      "today": "今天"
     },
     "pageScroll": {
       "scrollbar": "捲動"

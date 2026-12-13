@@ -125,12 +125,16 @@
     "kit": {
       "add": "+ Toevoegen",
       "apply": "Toepassen",
+      "calendar": "Kalender",
       "choose": "Kies een optie",
       "clear": "Wissen",
       "datePlaceholder": "Kies een datum",
+      "nextMonth": "Volgende maand",
       "noOptions": "Geen opties",
+      "previousMonth": "Vorige maand",
       "remove": "{{label}} verwijderen",
-      "search": "Zoek opties"
+      "search": "Zoek opties",
+      "today": "Vandaag"
     },
     "pageScroll": {
       "scrollbar": "Scrollen"

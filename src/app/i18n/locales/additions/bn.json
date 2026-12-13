@@ -125,12 +125,16 @@
     "kit": {
       "add": "+ যোগ করুন",
       "apply": "প্রয়োগ করুন",
+      "calendar": "ক্যালেন্ডার",
       "choose": "একটি বিকল্প বেছে নিন",
       "clear": "মুছুন",
       "datePlaceholder": "একটি তারিখ বেছে নিন",
+      "nextMonth": "পরের মাস",
       "noOptions": "কোনো বিকল্প নেই",
+      "previousMonth": "আগের মাস",
       "remove": "{{label}} সরান",
-      "search": "বিকল্প খুঁজুন"
+      "search": "বিকল্প খুঁজুন",
+      "today": "আজ"
     },
     "pageScroll": {
       "scrollbar": "স্ক্রোল"

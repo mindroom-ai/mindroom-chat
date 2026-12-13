@@ -121,12 +121,16 @@
     "kit": {
       "add": "+ 追加",
       "apply": "適用",
+      "calendar": "カレンダー",
       "choose": "オプションを選択",
       "clear": "クリア",
       "datePlaceholder": "日付を選択",
+      "nextMonth": "翌月",
       "noOptions": "オプションがありません",
+      "previousMonth": "前月",
       "remove": "{{label}}を削除",
-      "search": "オプションを検索"
+      "search": "オプションを検索",
+      "today": "今日"
     },
     "pageScroll": {
       "scrollbar": "スクロール"

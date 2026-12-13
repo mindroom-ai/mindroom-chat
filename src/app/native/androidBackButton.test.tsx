@@ -17,6 +17,7 @@ import { createAndroidBackButtonDelegates } from '../shell/androidBackDelegates'
 import { BottomSheet } from '../ui/BottomSheet';
 import { ModalLayer } from '../ui/ModalLayer';
 import { PopOut } from '../ui/directional';
+import { FormSheet } from '../ui/kit/FormSheet';
 import { handleAndroidBackButton, installAndroidBackButton } from './androidBackButton';
 
 const previousHistoryPathnameMock = vi.hoisted(() => vi.fn<() => string | undefined>());
@@ -624,14 +625,14 @@ describe('androidBackButton', () => {
     }
   });
 
-  it.each(['ModalLayer', 'BottomSheet'])(
+  it.each(['ModalLayer', 'BottomSheet', 'SideSheet'] as const)(
     'consumes Back in a busy %s and dismisses it only after unlocking',
     (layer) => {
       const delegates = createAndroidBackButtonDelegates(createStore());
       const onClose = vi.fn();
-      const rectsSpy = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
-        new DOMRect(0, 0, 40, 20),
-      ] as unknown as DOMRectList);
+      const rectsSpy = vi
+        .spyOn(HTMLElement.prototype, 'getClientRects')
+        .mockReturnValue([new DOMRect(0, 0, 40, 20)] as unknown as DOMRectList);
       vi.stubGlobal(
         'ResizeObserver',
         class {
@@ -648,26 +649,47 @@ describe('androidBackButton', () => {
           setOpen(false);
         };
         const button = <button type="button">OK</button>;
-        return layer === 'ModalLayer' ? (
-          <ModalLayer aria-label="Details" busy={busy} onClose={close}>
-            {button}
-          </ModalLayer>
-        ) : (
-          <BottomSheet busy={busy} title="Details" closeLabel="Close" requestClose={close}>
-            {button}
-          </BottomSheet>
-        );
+        switch (layer) {
+          case 'ModalLayer':
+            return (
+              <ModalLayer aria-label="Details" busy={busy} onClose={close}>
+                {button}
+              </ModalLayer>
+            );
+          case 'BottomSheet':
+            return (
+              <BottomSheet busy={busy} title="Details" closeLabel="Close" requestClose={close}>
+                {button}
+              </BottomSheet>
+            );
+          case 'SideSheet':
+            return (
+              <FormSheet
+                busy={busy}
+                placement="side"
+                title="Details"
+                closeLabel="Close"
+                onClose={close}
+              >
+                {button}
+              </FormSheet>
+            );
+        }
       }
 
       try {
         const { rerender } = render(<LayerHarness busy />);
-        handleAndroidBackButton({ canGoBack: true }, delegates);
+        React.act(() => {
+          handleAndroidBackButton({ canGoBack: true }, delegates);
+        });
         expect(screen.getByRole('dialog')).toBeTruthy();
         expect(onClose).not.toHaveBeenCalled();
         expect(historyBackSpy).not.toHaveBeenCalled();
 
         rerender(<LayerHarness busy={false} />);
-        handleAndroidBackButton({ canGoBack: true }, delegates);
+        React.act(() => {
+          handleAndroidBackButton({ canGoBack: true }, delegates);
+        });
         expect(onClose).toHaveBeenCalledOnce();
         expect(screen.queryByRole('dialog')).toBeNull();
         expect(historyBackSpy).not.toHaveBeenCalled();

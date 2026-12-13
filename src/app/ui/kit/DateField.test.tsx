@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { DateField } from './DateField';
@@ -180,4 +182,81 @@ it('disables calendar days outside the inclusive min and max dates', () => {
   expect(onChange).not.toHaveBeenCalled();
   fireEvent.click(day(11));
   expect(onChange).toHaveBeenCalledExactlyOnceWith('2030-05-11');
+});
+
+it.each([
+  ['de', 29],
+  ['en-US', 28],
+] as const)('starts the weekdays and the grid on the first weekday of %s', async (code, day) => {
+  const language = i18next.cloneInstance();
+  await language.changeLanguage(code);
+  render(
+    <I18nextProvider i18n={language}>
+      <DateField ariaLabel="Due" value="2030-05-15" onChange={vi.fn()} variant="popover" />
+    </I18nextProvider>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const calendar = within(screen.getByRole('group'));
+  const firstDate = new Date(2030, 3, day, 12);
+  const weekday = new Intl.DateTimeFormat(code, { weekday: 'short' }).format(firstDate);
+  expect(calendar.getByText(weekday).previousElementSibling).toBeNull();
+  const firstCell = calendar.getAllByRole('button', { pressed: false })[0];
+  expect(firstCell?.getAttribute('aria-label')).toBe(
+    new Intl.DateTimeFormat(code, { dateStyle: 'long' }).format(firstDate)
+  );
+});
+
+it('keeps one day in the Tab order and moves focus across days, weeks and months', () => {
+  const onChange = vi.fn();
+  render(<DateField ariaLabel="Due" value="2030-01-31" onChange={onChange} variant="popover" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const calendar = screen.getByRole('group', { name: 'Calendar' });
+  const findDay = (name: string) =>
+    within(calendar).getByRole<HTMLButtonElement>('button', { name });
+  const selected = findDay('January 31, 2030');
+  const tabStops = () => [...calendar.querySelectorAll('button[aria-pressed][tabindex="0"]')];
+  expect(tabStops()).toEqual([selected]);
+  act(() => selected.focus());
+  const navigation = [
+    ['ArrowRight', 'February 1, 2030', 'February 2030'],
+    ['ArrowDown', 'February 8, 2030', 'February 2030'],
+    ['ArrowLeft', 'February 7, 2030', 'February 2030'],
+    ['Home', 'February 3, 2030', 'February 2030'],
+    ['End', 'February 9, 2030', 'February 2030'],
+    ['ArrowUp', 'February 2, 2030', 'February 2030'],
+    ['PageUp', 'January 2, 2030', 'January 2030'],
+    ['PageDown', 'February 2, 2030', 'February 2030'],
+  ] as const;
+  let focused = selected;
+  for (const [key, date, month] of navigation) {
+    expect(fireEvent.keyDown(focused, { key })).toBe(false);
+    focused = findDay(date);
+    expect(document.activeElement).toBe(focused);
+    expect(tabStops()).toEqual([focused]);
+    expect(within(calendar).getByText(month)).toBeTruthy();
+  }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('does not offer Clear or commit an empty draft when a date is required', () => {
+  const onChange = vi.fn();
+  render(
+    <DateField
+      ariaLabel="Due"
+      value="2030-05-04"
+      onChange={onChange}
+      variant="popover"
+      required
+      clearable
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const popup = screen.getByRole('dialog', { name: 'Due' });
+  expect(within(popup).queryByRole('button', { name: 'Clear' })).toBeNull();
+  const field = within(popup).getByLabelText<HTMLInputElement>('Due');
+  fireEvent.change(field, { target: { value: '' } });
+  fireEvent.click(within(popup).getByRole('button', { name: 'Apply' }));
+  expect(field.validity.valueMissing).toBe(true);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(popup.isConnected).toBe(true);
 });

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { Select } from './Select';
@@ -69,4 +71,31 @@ it('lets callers clear the current selection independently of choosing a row', (
   expect(onClear).toHaveBeenCalledTimes(1);
   expect(onChange).not.toHaveBeenCalled();
   expect(screen.queryByRole('menu')).toBeNull();
+});
+
+it('folds Turkish dotless I using the app language', async () => {
+  const language = i18next.cloneInstance();
+  await language.changeLanguage('tr');
+  render(
+    <I18nextProvider i18n={language}>
+      <Select
+        ariaLabel="Lighting"
+        searchable
+        onChange={vi.fn()}
+        options={[
+          { value: 'light', label: 'IŞIK' },
+          { value: 'lamp', label: 'Lamba', detail: 'ışık' },
+          { value: 'sun', label: 'Güneş' },
+        ]}
+      />
+    </I18nextProvider>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Lighting' }));
+  const search = screen.getByRole('searchbox');
+  for (const value of ['ışık', 'IŞIK']) {
+    fireEvent.change(search, { target: { value } });
+    expect(screen.getByRole('menuitemradio', { name: 'IŞIK' })).toBeTruthy();
+    expect(screen.getByRole('menuitemradio', { name: /Lamba/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitemradio', { name: 'Güneş' })).toBeNull();
+  }
 });

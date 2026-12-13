@@ -34,11 +34,11 @@ export function PickerOptions({
   multiple?: boolean;
   onClear?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = query.trim().toLocaleLowerCase(i18n.language);
   const matches = options.filter(({ label, detail }) =>
-    `${label} ${detail ?? ''}`.toLocaleLowerCase().includes(needle)
+    `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
   );
   return (
     <>

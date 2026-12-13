@@ -1,7 +1,15 @@
-import { type ComponentPropsWithRef, useId, useRef, useState } from 'react';
+import {
+  type ComponentPropsWithRef,
+  type KeyboardEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Icon, Icons } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
+import { documentIsRightToLeft } from '../directional';
 import { KitButton } from './Button';
 import { FieldChrome, type FieldFeedback } from './FieldChrome';
 import { PickerPopover, usePicker } from './PickerPopover';
@@ -82,6 +90,52 @@ const parseLocalValue = (value: string, mode: DateFieldProps['mode']) => {
   return isoDay(date) === `${year}-${month}-${day}` ? { date, time } : undefined;
 };
 
+type WeekInfo = { firstDay: number };
+
+const firstWeekday = (language: string): number => {
+  const locale = new Intl.Locale(language) as Intl.Locale & {
+    getWeekInfo?: () => WeekInfo;
+    weekInfo?: WeekInfo;
+  };
+  const day = locale.getWeekInfo?.().firstDay ?? locale.weekInfo?.firstDay;
+  return (day ?? (locale.maximize().region === 'US' ? 7 : 1)) % 7;
+};
+
+const weekdayOffset = (date: Date, weekStart: number): number =>
+  (date.getDay() - weekStart + 7) % 7;
+
+function calendarKeyTarget(date: Date, key: string, weekStart: number): Date | undefined {
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  const day = date.getDate();
+  const shiftDays = (delta: number) => localDate(year, month, day + delta);
+  switch (key) {
+    case 'ArrowLeft':
+      return shiftDays(documentIsRightToLeft() ? 1 : -1);
+    case 'ArrowRight':
+      return shiftDays(documentIsRightToLeft() ? -1 : 1);
+    case 'ArrowUp':
+      return shiftDays(-7);
+    case 'ArrowDown':
+      return shiftDays(7);
+    case 'Home':
+      return shiftDays(-weekdayOffset(date, weekStart));
+    case 'End':
+      return shiftDays(6 - weekdayOffset(date, weekStart));
+    case 'PageUp':
+    case 'PageDown': {
+      const next = month + (key === 'PageUp' ? -1 : 1);
+      const lastDay = localDate(year, next + 1, 0).getDate();
+      return localDate(year, next, Math.min(day, lastDay));
+    }
+    default:
+      return undefined;
+  }
+}
+
+const firstCalendarDay = localDate(1, 0, 1);
+const lastCalendarDay = localDate(9999, 11, 31);
+
 function MonthCalendar({
   month,
   onMonthChange,
@@ -100,10 +154,11 @@ function MonthCalendar({
   const { t, i18n } = useTranslation();
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
-  const start = 1 - localDate(year, monthIndex, 1).getDay();
+  const locale = i18n.language ?? 'en';
+  const weekStart = firstWeekday(locale);
+  const start = 1 - weekdayOffset(localDate(year, monthIndex, 1), weekStart);
   const today = isoDay(new Date());
   const picked = selected && isoDay(selected);
-  const locale = i18n.language;
   const heading = new Intl.DateTimeFormat(locale, {
     calendar: 'gregory',
     month: 'long',
@@ -111,6 +166,50 @@ function MonthCalendar({
   }).format(localDate(year, monthIndex, 15));
   const weekdayFormat = new Intl.DateTimeFormat(locale, { weekday: 'short' });
   const dateFormat = new Intl.DateTimeFormat(locale, { calendar: 'gregory', dateStyle: 'long' });
+  const [activeDay, setActiveDay] = useState<string>();
+  const tabStopRef = useRef<HTMLButtonElement>(null);
+  const focusOnRender = useRef(false);
+  const earliest = min ?? firstCalendarDay;
+  const latest = max ?? lastCalendarDay;
+  const days = Array.from({ length: 42 }, (_, index) => {
+    const date = localDate(year, monthIndex, start + index);
+    return { date, isoDate: isoDay(date), disabled: date < earliest || date > latest };
+  });
+  const available = days.filter((day) => !day.disabled);
+  const tabStop =
+    [activeDay, picked, today].find((isoDate) =>
+      available.some((day) => day.isoDate === isoDate)
+    ) ?? (available.find(({ date }) => date.getMonth() === monthIndex) ?? available[0])?.isoDate;
+
+  useLayoutEffect(() => {
+    if (!focusOnRender.current) return;
+    focusOnRender.current = false;
+    tabStopRef.current?.focus();
+  }, [activeDay, month]);
+
+  const pageMonth = (delta: number) => {
+    setActiveDay(undefined);
+    onMonthChange(localDate(year, monthIndex + delta, 15));
+  };
+  const moveDayFocus = (event: KeyboardEvent<HTMLButtonElement>, date: Date) => {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return;
+    const target = calendarKeyTarget(date, event.key, weekStart);
+    if (!target) return;
+    event.preventDefault();
+    const next = target < earliest ? earliest : target > latest ? latest : target;
+    if (next.getTime() === date.getTime()) return;
+    focusOnRender.current = true;
+    setActiveDay(isoDay(next));
+    if (next.getMonth() !== monthIndex || next.getFullYear() !== year) onMonthChange(next);
+  };
   const dayNumber = new Intl.NumberFormat(locale);
   return (
     <div className={css.Calendar} role="group" aria-label={t('sharedUi.kit.calendar')}>
@@ -121,7 +220,7 @@ function MonthCalendar({
           className={css.MonthButton}
           aria-label={t('sharedUi.kit.previousMonth')}
           disabled={year === 1 && monthIndex === 0}
-          onClick={() => onMonthChange(localDate(year, monthIndex - 1, 15))}
+          onClick={() => pageMonth(-1)}
         >
           <Icon size="100" src={Icons.ChevronLeft} data-directional aria-hidden />
         </KitButton>
@@ -132,7 +231,7 @@ function MonthCalendar({
           className={css.MonthButton}
           aria-label={t('sharedUi.kit.nextMonth')}
           disabled={year === 9999 && monthIndex === 11}
-          onClick={() => onMonthChange(localDate(year, monthIndex + 1, 15))}
+          onClick={() => pageMonth(1)}
         >
           <Icon size="100" src={Icons.ChevronRight} data-directional aria-hidden />
         </KitButton>
@@ -143,29 +242,27 @@ function MonthCalendar({
         ))}
       </div>
       <div className={css.Days}>
-        {Array.from({ length: 42 }, (_, index) => {
-          const day = localDate(year, monthIndex, start + index);
-          const isoDate = isoDay(day);
+        {days.map(({ date, isoDate, disabled }) => {
           const isToday = isoDate === today;
-          const disabled =
-            day.getFullYear() < 1 ||
-            day.getFullYear() > 9999 ||
-            (min !== undefined && day < min) ||
-            (max !== undefined && day > max);
+          const isTabStop = isoDate === tabStop;
           return (
             <button
               key={isoDate}
+              ref={isTabStop ? tabStopRef : undefined}
               className={css.Day}
               type="button"
-              aria-label={dateFormat.format(day)}
+              tabIndex={isTabStop ? 0 : -1}
+              aria-label={dateFormat.format(date)}
               aria-pressed={isoDate === picked}
               aria-current={isToday ? 'date' : undefined}
               title={isToday ? t('sharedUi.kit.today') : undefined}
-              data-outside-month={day.getMonth() !== monthIndex ? '' : undefined}
+              data-outside-month={date.getMonth() !== monthIndex ? '' : undefined}
               disabled={disabled}
+              onFocus={() => setActiveDay(isoDate)}
+              onKeyDown={(event) => moveDayFocus(event, date)}
               onClick={() => onChoose(isoDate)}
             >
-              {dayNumber.format(day.getDate())}
+              {dayNumber.format(date.getDate())}
             </button>
           );
         })}
@@ -184,6 +281,7 @@ function DatePopover({
   displayValue,
   presets,
   clearable,
+  required,
   disabled,
   mode,
   ...inputProps
@@ -202,6 +300,7 @@ function DatePopover({
     if (nextDate) setMonth(nextDate);
   };
   const commit = (next: string) => {
+    if (required && !next) return;
     onChange(next);
     close();
   };
@@ -289,6 +388,7 @@ function DatePopover({
             {...inputProps}
             ref={inputRef}
             mode={mode}
+            required={required}
             ariaLabel={ariaLabel}
             value={draft}
             onChange={(event) => changeDraft(event.currentTarget.value)}
@@ -300,7 +400,7 @@ function DatePopover({
             }}
           />
           <SheetActions>
-            {clearable && (
+            {clearable && !required && (
               <KitButton size="sm" onClick={() => commit('')}>
                 {t('sharedUi.kit.clear')}
               </KitButton>

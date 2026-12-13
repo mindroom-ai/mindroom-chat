@@ -121,12 +121,16 @@
     "kit": {
       "add": "+ Tambahkan",
       "apply": "Terapkan",
+      "calendar": "Kalender",
       "choose": "Pilih opsi",
       "clear": "Kosongkan",
       "datePlaceholder": "Pilih tanggal",
+      "nextMonth": "Bulan berikutnya",
       "noOptions": "Tidak ada opsi",
+      "previousMonth": "Bulan sebelumnya",
       "remove": "Hapus {{label}}",
-      "search": "Cari opsi"
+      "search": "Cari opsi",
+      "today": "Hari ini"
     },
     "pageScroll": {
       "scrollbar": "Gulir"

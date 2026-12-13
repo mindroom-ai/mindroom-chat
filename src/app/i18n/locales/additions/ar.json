@@ -141,12 +141,16 @@
     "kit": {
       "add": "+ إضافة",
       "apply": "تطبيق",
+      "calendar": "التقويم",
       "choose": "اختر خيارًا",
       "clear": "مسح",
       "datePlaceholder": "اختر تاريخًا",
+      "nextMonth": "الشهر التالي",
       "noOptions": "لا توجد خيارات",
+      "previousMonth": "الشهر السابق",
       "remove": "إزالة ⁨{{label}}⁩",
-      "search": "البحث في الخيارات"
+      "search": "البحث في الخيارات",
+      "today": "اليوم"
     },
     "pageScroll": {
       "scrollbar": "تمرير"

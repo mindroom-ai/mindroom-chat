@@ -121,12 +121,16 @@
     "kit": {
       "add": "+ 추가",
       "apply": "적용",
+      "calendar": "달력",
       "choose": "옵션 선택",
       "clear": "지우기",
       "datePlaceholder": "날짜 선택",
+      "nextMonth": "다음 달",
       "noOptions": "옵션이 없습니다",
+      "previousMonth": "이전 달",
       "remove": "{{label}} 제거",
-      "search": "옵션 검색"
+      "search": "옵션 검색",
+      "today": "오늘"
     },
     "pageScroll": {
       "scrollbar": "스크롤"

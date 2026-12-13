@@ -106,6 +106,14 @@ for (const phone of [false, true]) {
     });
 
     if (phone) {
+      test('focuses the BottomSheet without focusing its editable title on open @webkit', async ({
+        page,
+      }) => {
+        const sheet = inspector(page);
+        await expect(sheet).toBeFocused();
+        await expect(sheet.getByRole('textbox', { name: 'Trail title' })).not.toBeFocused();
+      });
+
       test('advances every Tab once inside a picker in the BottomSheet FocusScope @webkit', async ({
         page,
       }) => {

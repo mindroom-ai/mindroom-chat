@@ -78,18 +78,19 @@ export function BottomSheet({
     // Consume Escape even when busy so Android Back cannot fall through to navigation.
     modalProps.onKeyDown?.(event);
   };
+  // useDialog focuses the sheet itself, without bringing up a keyboard for editable headers.
   const { dialogProps } = useDialog({ 'aria-label': title }, dialogRef);
   // Global shortcuts wait while it is open: a layer they opened over it would be inert.
   useEffect(() => holdModalSheet(), []);
 
   return (
     <Overlay open backdrop={<OverlayBackdrop />}>
-      <div
-        ref={dialogRef}
-        className={css.SheetContainer}
-        {...mergeProps(dialogProps, { ...modalProps, onKeyDown })}
-      >
-        <FocusScope contain restoreFocus autoFocus>
+      <FocusScope contain restoreFocus>
+        <div
+          ref={dialogRef}
+          className={css.SheetContainer}
+          {...mergeProps(dialogProps, { ...modalProps, onKeyDown })}
+        >
           <PopOutContainerProvider value={menus ?? undefined}>
             <Modal
               size="500"
@@ -121,8 +122,8 @@ export function BottomSheet({
             </Modal>
             <div ref={mountMenus} />
           </PopOutContainerProvider>
-        </FocusScope>
-      </div>
+        </div>
+      </FocusScope>
     </Overlay>
   );
 }
