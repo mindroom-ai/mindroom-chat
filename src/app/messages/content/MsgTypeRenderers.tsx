@@ -474,23 +474,25 @@ export function MFile(props: MFileProps) {
 
   const renderRow = (actions: ReactNode) => (
     <div className={fileCss.FileRow}>
-      <div className={fileCss.FileTile} aria-hidden="true">
-        {extension || <Icon size="100" src={Icons.File} />}
-      </div>
-      <div className={fileCss.FileInfo}>
-        <Text
-          as="span"
-          size="T300"
-          className={fileCss.FileName}
-          truncate
-          title={shownName}
-          data-find-searchable="body"
-        >
-          {shownName}
-        </Text>
-        <Text as="span" size="T200" priority="300" truncate>
-          {detail}
-        </Text>
+      <div className={fileCss.FileIdentity}>
+        <div className={fileCss.FileTile} aria-hidden="true">
+          {extension || <Icon size="100" src={Icons.File} />}
+        </div>
+        <div className={fileCss.FileInfo}>
+          <Text
+            as="span"
+            size="T300"
+            className={fileCss.FileName}
+            truncate
+            title={shownName}
+            data-find-searchable="body"
+          >
+            {shownName}
+          </Text>
+          <Text as="span" size="T200" priority="300" truncate>
+            {detail}
+          </Text>
+        </div>
       </div>
       {actions}
     </div>

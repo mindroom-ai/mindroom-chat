@@ -27,6 +27,7 @@ vi.mock('./VoiceAudioContent', () => ({
 vi.mock('./FileRow.css', () => ({
   FileCard: 'FileCard',
   FileRow: 'FileRow',
+  FileIdentity: 'FileIdentity',
   FileTile: 'FileTile',
   FileInfo: 'FileInfo',
   FileName: 'FileName',
@@ -111,6 +112,8 @@ describe('MFile', () => {
     expect(text).toContain('release-notes.txt');
     expect(text).toContain('Text file · 2.4 KB');
     expect(text).toContain('"TXT"');
+    const identity = renderer.root.findByProps({ className: 'FileIdentity' });
+    expect(identity.findAllByType('button')).toHaveLength(0);
     expect(
       renderer.root.findAllByType('button').map((button) => button.props['aria-label'])
     ).toEqual(['Download release-notes.txt']);

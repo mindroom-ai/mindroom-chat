@@ -15,9 +15,19 @@ export const FileCard = style([
 export const FileRow = style({
   display: 'flex',
   alignItems: 'center',
+  flexWrap: 'wrap',
+  justifyContent: 'flex-end',
   gap: config.space.S300,
   paddingBlock: config.space.S200,
   paddingInline: `${config.space.S300} ${config.space.S200}`,
+});
+
+export const FileIdentity = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S300,
+  flex: '1 1 auto',
+  minInlineSize: 0,
 });
 
 export const FilePreview = style({
