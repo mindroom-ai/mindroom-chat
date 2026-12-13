@@ -15,6 +15,12 @@ const prepare = (content: Record<string, unknown>, note = '') =>
     { sourceEncrypted: false, toolRows: true, note }
   );
 
+const reforward = (content: Record<string, unknown>, note: string) =>
+  prepareForwardContent(
+    { kind: 'text', msgtype: 'm.text', content },
+    { sourceEncrypted: false, toolRows: false, note }
+  ).content;
+
 const restoreToolReply = (body: string, formatted_body: string) =>
   sanitizeContent(
     {
@@ -58,6 +64,18 @@ const richHtml =
 const richReply = () => restoreToolReply(richBody.join('\n'), richHtml);
 const quotedRichBody = richBody.map((line) => `> ${line}`).join('\n');
 
+const expectSavedQuote = (html: string | undefined, selector: string) => {
+  const template = document.createElement('template');
+  template.innerHTML = html ?? '';
+  const quote = template.content.querySelector(selector);
+  expect([...(quote?.querySelectorAll('ul > li') ?? [])].map((li) => li.textContent)).toEqual([
+    'Plan with Ada',
+    'Guide',
+  ]);
+  expect(quote?.querySelector('li > strong')?.textContent).toBe('Plan');
+  expect(quote?.querySelector('pre > code.language-sh')?.textContent).toBe('  echo hello\n');
+};
+
 it('sends visible v3 formatting without forwarding tool or reasoning metadata', () => {
   const restored = richReply();
   expect(restored.body).toContain('🔧 `sample_check` [1]');
@@ -89,6 +107,31 @@ it.each([false, true])(
     const edited = getEditedContent(editor, markdown, 'm.text');
     expect(edited?.body).toBe(`Updated Sample note\n\n${quotedRichBody}`);
     expect(edited?.['m.mentions']).toEqual({});
+    if (markdown) expectSavedQuote(edited?.formatted_body, 'blockquote');
+  }
+);
+
+it.each([false, true])(
+  'edits a second forward note without pinging Ada or losing quote source (Markdown: %s)',
+  (markdown) => {
+    const first = prepare(richReply()).content;
+    const second = reforward(first, 'Sample note');
+    const quote = richBody.map((line) => `> > ${line}`).join('\n');
+    expect(second.body).toBe(`Sample note\n\n${quote}`);
+    expect(second.formatted_body).toBe(
+      `<p>Sample note</p><blockquote>${first.formatted_body}</blockquote>`
+    );
+    expect(second['io.mindroom.edit_as_source']).toBe(true);
+
+    const editor = withInlineElements(createEditor());
+    editor.children = getEditorDocument(second, markdown);
+    Transforms.insertText(editor, 'Updated ', { at: { path: [0, 0], offset: 0 } });
+    const edited = getEditedContent(editor, markdown, 'm.text');
+
+    expect(edited?.['m.mentions']).toEqual({});
+    expect(edited?.body).toBe(`Updated Sample note\n\n${quote}`);
+    if (markdown) expectSavedQuote(edited?.formatted_body, 'blockquote > blockquote');
+    else expect(edited?.formatted_body).toBeUndefined();
   }
 );
 
@@ -130,24 +173,23 @@ it.each([
   [
     '<think>Draft</think>\n\n**Answer**',
     '<p>&lt;think&gt;Draft&lt;/think&gt;</p><p><strong>Answer</strong></p>',
-    '**Answer**',
+    ['**Answer**'],
   ],
   [
     '<think>Draft</think>\n\n**Answer**',
     '<think>Draft</think><p><strong>Answer</strong></p>',
-    '**Answer**',
+    ['**Answer**'],
   ],
-  ['[!WARNING]\nDetails', '<p>[!WARNING]</p><p>Details</p>', '[!WARNING]|Details'],
+  ['[!WARNING]\nDetails', '<p>[!WARNING]</p><p>Details</p>', ['[!WARNING]', 'Details']],
   [
     '![Diagram](https://example.org/sample.png)',
     '<p><img src="https://example.org/sample.png" alt="Diagram"></p>',
-    '![Diagram](https://example.org/sample.png)',
+    ['![Diagram](https://example.org/sample.png)'],
   ],
-])('keeps unsafe or invisible recovery literal: %s / %s', (body, html, literal) => {
+])('keeps unsafe or invisible recovery literal: %s / %s', (body, html, lines) => {
   const { content } = prepare(restoreToolReply(body, html));
   expect(content.formatted_body).toBe(
-    `<blockquote><p>${literal
-      .split('|')
+    `<blockquote><p>${lines
       .map((line) => `<span style="white-space:pre-wrap">${line}</span>`)
       .join('<br>')}</p></blockquote>`
   );
@@ -214,4 +256,24 @@ it('uses a literal quote when adding the edit hint would make an otherwise fitti
     '<p>N</p><blockquote><p><span style="white-space:pre-wrap">Guide</span></p></blockquote>'
   );
   expect(content).not.toHaveProperty('io.mindroom.edit_as_source');
+});
+
+it('keeps an oversized second forward literal, not rich without its edit hint', () => {
+  const path = 'x'.repeat(39_730);
+  const first = prepare(
+    restoreToolReply('Guide', `<p><a href="https://example.org/${path}">Guide</a></p>`)
+  ).content;
+  expect(first['io.mindroom.edit_as_source']).toBe(true);
+
+  const second = reforward(first, 'N');
+  expect(second.body).toBe('N\n\n> > Guide');
+  expect(second.formatted_body).toBe(
+    '<p>N</p><blockquote><p><span style="white-space:pre-wrap">&gt; Guide</span></p></blockquote>'
+  );
+  expect(second).not.toHaveProperty('io.mindroom.edit_as_source');
+
+  // The rich event would fit without the hint. A truthy impostor does not get the hint.
+  const unmarked = reforward({ ...first, 'io.mindroom.edit_as_source': 'true' }, 'N');
+  expect(unmarked.formatted_body).toBe(`<p>N</p><blockquote>${first.formatted_body}</blockquote>`);
+  expect(unmarked).not.toHaveProperty('io.mindroom.edit_as_source');
 });

@@ -470,17 +470,21 @@ export function prepareForwardContent(
         format: 'org.matrix.custom.html',
         formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(quote)}`,
       });
-      const recovered = recoveredToolHtml && {
-        ...withQuote(recoveredToolHtml),
-        [EDIT_AS_SOURCE_KEY]: true,
-      };
-      if (recovered && contentBytes(recovered) <= MAX_EVENT_CONTENT_BYTES) {
-        content = recovered;
+      const formatted = recoveredToolHtml || (html && sanitizeComposedHtml(html));
+      const editAsSource =
+        !!recoveredToolHtml || (!toolRows && original[EDIT_AS_SOURCE_KEY] === true);
+      const marked = editAsSource &&
+        formatted && {
+          ...withQuote(formatted),
+          [EDIT_AS_SOURCE_KEY]: true,
+        };
+      if (marked && contentBytes(marked) <= MAX_EVENT_CONTENT_BYTES) {
+        content = marked;
       } else {
-        // If recovery doesn't fit, the same literal or body-only forward as before can still fit.
-        const formatted = html && sanitizeComposedHtml(html);
-        const formattedContent = withQuote(formatted || textParagraph(body, true));
-        if (formatted || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
+        // If the rich quote needs the hint but doesn't fit, fall back to literal or body-only.
+        const unmarkedHtml = editAsSource ? '' : formatted;
+        const formattedContent = withQuote(unmarkedHtml || textParagraph(body, true));
+        if (unmarkedHtml || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
           content = formattedContent;
         }
       }
