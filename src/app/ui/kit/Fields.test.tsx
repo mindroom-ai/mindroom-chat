@@ -27,10 +27,12 @@ it('defaults to an inset field and keeps the quiet appearance prop off the DOM',
   );
   const inset = screen.getByRole('textbox', { name: 'Default' }).parentElement!;
   const quiet = screen.getByRole('textbox', { name: 'Inline' }).parentElement!;
-  expect(inset.classList.contains(Inset)).toBe(true);
-  expect(inset.classList.contains(Quiet)).toBe(false);
-  expect(quiet.classList.contains(Quiet)).toBe(true);
-  expect(quiet.classList.contains(Inset)).toBe(false);
+  const insetClasses = expect.arrayContaining(Inset.split(' '));
+  const quietClasses = expect.arrayContaining(Quiet.split(' '));
+  expect([...inset.classList]).toEqual(insetClasses);
+  expect([...inset.classList]).not.toEqual(quietClasses);
+  expect([...quiet.classList]).toEqual(quietClasses);
+  expect([...quiet.classList]).not.toEqual(insetClasses);
   expect(container.querySelector('[appearance]')).toBeNull();
 });
 
