@@ -347,9 +347,10 @@ const createPendingAutoZip = (
   optsRef: OptsRef,
   rawFile: File,
   targetRoom: Room,
-  roomId: string
+  roomId: string,
+  options?: { ignoreMinSize?: boolean }
 ): PendingBackgroundCompression | undefined => {
-  if (!isEligibleFileForAutoZip(rawFile)) return undefined;
+  if (!isEligibleFileForAutoZip(rawFile, options)) return undefined;
   const isOversized =
     optsRef.current.maxUploadSize !== undefined && rawFile.size > optsRef.current.maxUploadSize;
   return createPendingBackgroundCompression(
@@ -488,8 +489,12 @@ export const useMediaCompression = (options: UseMediaCompressionOptions) => {
         runInlineImageCompression(optsRef, files, preset),
       createPendingVideo: (file: File, preset: MediaCompressionPreset, room: Room, id: string) =>
         createPendingVideo(optsRef, file, preset, room, id),
-      createPendingAutoZip: (file: File, room: Room, id: string) =>
-        createPendingAutoZip(optsRef, file, room, id),
+      createPendingAutoZip: (
+        file: File,
+        room: Room,
+        id: string,
+        options?: { ignoreMinSize?: boolean }
+      ) => createPendingAutoZip(optsRef, file, room, id, options),
       useOriginal: (item: TUploadItem) => restoreOriginalItem(optsRef, item),
       compressToZip: (item: TUploadItem) => compressItemToZip(optsRef, item),
     }),

@@ -5,6 +5,8 @@ import { createEditor, Transforms } from 'slate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
 import { resetEditor } from '../editor/utils';
+import * as dom from '../lib/dom';
+import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import {
   composerUploadItemsAtom,
   roomUploadAtomFamily,
@@ -70,6 +72,13 @@ vi.mock('folds', () => {
 });
 
 const ROOM_ID = '!attachments:example.org';
+const OTHER_ROOM = '!other:example.org';
+const DIAGNOSTICS_FILE = 'mindroom-diagnostics-example.json';
+const SAMPLE_LOGS = `{"sample":"${'x'.repeat(8192)}"}`;
+const diagnosticsExport = (text: string) => ({
+  fileName: DIAGNOSTICS_FILE,
+  blob: new Blob([text], { type: 'application/json' }),
+});
 const createUploadItem = (name: string): TUploadItem => {
   const file = new File(['content'], name, { type: 'text/plain' });
   return { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } };
@@ -88,6 +97,8 @@ afterEach(() => {
   act(() => {
     renderers.splice(0).forEach((renderer) => renderer.unmount());
   });
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const makeTestRoom = (roomId: string, encrypted = false) =>
@@ -97,6 +108,9 @@ const makeTestRoom = (roomId: string, encrypted = false) =>
     hasEncryptionStateEvent: () => encrypted,
     getMembers: () => [],
   }) as unknown as Room;
+
+const preparePlainFiles = (files: File[]) =>
+  uploadPreparation.createRoomUploadItems(files, makeTestRoom(ROOM_ID));
 
 const renderHarness = (
   prepare: Parameters<typeof useRoomInputAttachments>[0]['createUploadItems'] = async () => [],
@@ -317,35 +331,76 @@ describe('attachment staging ownership', () => {
     expect(harness.feature.access.snapshot(ROOM_ID).staged).toHaveLength(0);
   });
 
-  it('attaches app logs as a JSON file, staged like a picked one', async () => {
-    diagnostics.buildDiagnosticsExport.mockResolvedValue({
-      fileName: 'mindroom-diagnostics-2026-11-17T10-00-00-000Z.json',
-      blob: new Blob(['{"metadata":{}}'], { type: 'application/json' }),
-    });
-    const prepare = vi.fn(async (files: File[]) =>
-      files.map((file) => ({
-        file,
-        originalFile: file,
-        encInfo: undefined,
-        metadata: { markedAsSpoiler: false },
-      }))
-    );
-    const harness = renderHarness(prepare);
+  it('auto-zips sub-1-MB app logs even with the general auto-zip setting off', async () => {
+    diagnostics.buildDiagnosticsExport.mockResolvedValue(diagnosticsExport(SAMPLE_LOGS));
+    const harness = renderHarness(preparePlainFiles);
+    const staged = () => harness.feature.access.snapshot().staged;
+    expect(harness.store.get(settingsAtom).autoZipLargeFiles).toBe(false);
 
     await act(async () => {
       harness.feature.attachAppLogs();
-      await vi.waitFor(() => expect(harness.feature.access.snapshot().staged).toHaveLength(1));
+      await vi.waitFor(() =>
+        expect(staged()).toMatchObject([
+          {
+            file: { name: `${DIAGNOSTICS_FILE}.zip`, type: 'application/zip' },
+            compression: {
+              status: 'compressed',
+              sourceFile: { name: DIAGNOSTICS_FILE, type: 'application/json' },
+            },
+          },
+        ])
+      );
     });
+    const compression = staged()[0]!.compression;
+    expect(compression?.status === 'compressed' && (await compression.sourceFile?.text())).toBe(
+      SAMPLE_LOGS
+    );
+  });
 
-    const [file] = prepare.mock.calls[0]![0];
-    expect(file).toBeInstanceOf(File);
-    expect(file!.name).toMatch(/^mindroom-diagnostics-.*\.json$/);
-    expect(file!.type).toBe('application/json');
-    await expect(file!.text()).resolves.toBe('{"metadata":{}}');
-    expect(harness.feature.access.snapshot().staged[0]!.file).toBe(file);
+  it.each(['no-savings', 'no CompressionStream'])('stages raw app logs with %s', async (reason) => {
+    const unsupported = reason === 'no CompressionStream';
+    if (unsupported) vi.stubGlobal('CompressionStream', undefined);
+    const text = unsupported ? SAMPLE_LOGS : '{}';
+    diagnostics.buildDiagnosticsExport.mockResolvedValue(diagnosticsExport(text));
+    const prepare = vi.fn(preparePlainFiles);
+    const harness = renderHarness(prepare);
+    const staged = () => harness.feature.access.snapshot().staged;
+
+    await act(async () => {
+      harness.feature.attachAppLogs();
+      await vi.waitFor(() => {
+        expect(staged()).toMatchObject([
+          { file: { name: DIAGNOSTICS_FILE, type: 'application/json' } },
+        ]);
+        expect(staged()[0]!.compression).toBeUndefined();
+      });
+    });
+    await expect(staged()[0]!.file.text()).resolves.toBe(text);
+    expect(prepare).toHaveBeenCalledTimes(unsupported ? 1 : 0);
+  });
+
+  it.each([false, true])('stages a picked 1.024 MB file with auto-zip %s', async (enabled) => {
+    const file = new File([`"${'x'.repeat(1_024_000 - 2)}"`], 'example.json', {
+      type: 'application/json',
+    });
+    vi.spyOn(dom, 'selectFile').mockResolvedValueOnce([file]);
+    const harness = renderHarness(preparePlainFiles);
+    harness.store.set(settingsAtom, { ...DEFAULT_SETTINGS, autoZipLargeFiles: enabled });
+
+    await act(async () => {
+      harness.feature.pickFiles();
+      await vi.waitFor(() => {
+        const staged = harness.feature.access.snapshot().staged;
+        expect(staged).toHaveLength(1);
+        expect(staged[0]!.compression?.status).toBe(enabled ? 'compressed' : undefined);
+        expect(staged[0]!.file.name).toBe(enabled ? `${file.name}.zip` : file.name);
+        if (!enabled) expect(staged[0]!.file).toBe(file);
+      });
+    });
   });
 
   it('drops app logs whose file is still being prepared as the composer moves to another thread', async () => {
+    vi.stubGlobal('CompressionStream', undefined);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     diagnostics.buildDiagnosticsExport.mockResolvedValue({
       fileName: 'mindroom-diagnostics-x.json',
@@ -384,6 +439,7 @@ describe('attachment staging ownership', () => {
   });
 
   it('attaches app logs only in the room they were asked for in, never in another', async () => {
+    vi.stubGlobal('CompressionStream', undefined);
     let finishExport!: (built: { fileName: string; blob: Blob }) => void;
     diagnostics.buildDiagnosticsExport.mockReturnValue(
       new Promise((resolve) => {
@@ -406,7 +462,6 @@ describe('attachment staging ownership', () => {
         })
     );
     const harness = renderHarness(prepare);
-    const OTHER_ROOM = '!other:example.org';
 
     // Asked in A, the composer moves to B while the export runs, then back to A while the file
     // is prepared.
@@ -430,26 +485,26 @@ describe('attachment staging ownership', () => {
     );
   });
 
-  it('drops >= 1 MiB app logs when autoZipLargeFiles is enabled and the conversation changed', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const { DEFAULT_SETTINGS, settingsAtom } = await import('../preferences/settings');
-    let finishExport!: (built: { fileName: string; blob: Blob }) => void;
-    diagnostics.buildDiagnosticsExport.mockReturnValue(new Promise((r) => (finishExport = r)));
-    const harness = renderHarness();
-    harness.store.set(settingsAtom, { ...DEFAULT_SETTINGS, autoZipLargeFiles: true });
-    harness.changeThread('$asked');
-    act(() => harness.feature.attachAppLogs());
-    harness.changeThread('$other');
-    await act(async () => {
-      finishExport({
-        fileName: 'mindroom-diagnostics-large.json',
-        blob: new Blob(['{"a":1}\n'.repeat(160_000)], { type: 'application/json' }),
+  it.each(['room', 'thread'])(
+    'cancels app log auto-zip when the %s changes during export',
+    async (scope) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      let finishExport!: (built: ReturnType<typeof diagnosticsExport>) => void;
+      diagnostics.buildDiagnosticsExport.mockReturnValue(new Promise((r) => (finishExport = r)));
+      const harness = renderHarness(preparePlainFiles);
+      act(() => harness.feature.attachAppLogs());
+      if (scope === 'room') harness.changeRoom(OTHER_ROOM);
+      else harness.changeThread('$other');
+      const abort = vi.spyOn(AbortController.prototype, 'abort');
+      await act(async () => {
+        finishExport(diagnosticsExport(SAMPLE_LOGS));
+        await vi.waitFor(() => expect(abort).toHaveBeenCalledOnce());
       });
-      await vi.waitFor(() => expect(warn).toHaveBeenCalled());
-    });
-    expect(harness.feature.access.snapshot(ROOM_ID).staged).toHaveLength(0);
-    warn.mockRestore();
-  });
+      expect(warn).toHaveBeenCalledWith('[composer] files not attached: the conversation changed');
+      expect(harness.store.get(composerUploadItemsAtom(ROOM_ID, undefined))).toEqual([]);
+      expect(harness.store.get(composerUploadItemsAtom(OTHER_ROOM, undefined))).toEqual([]);
+    }
+  );
 
   it('stages nothing when the app logs cannot be built', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
