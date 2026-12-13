@@ -22,7 +22,6 @@ import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteCachedThreadSnapshot,
   isCompleteFetchedThreadSnapshot,
-  resolveExpectedThreadReplyCount,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import { readSdkBackwardToken } from '../../event-store/sdk/threadBootstrapSdk';
@@ -84,17 +83,16 @@ export const hydrateThreadFromCache = async (
   const liveRootMatrixEvent = getThreadRootCandidate(room, expectedThreadId) ?? undefined;
   const cachedRootMatrixEvent =
     cachedEvents.find((mEvent) => mEvent.getId() === expectedThreadId) ?? undefined;
-  const authoritativeExpectedReplyCount = resolveExpectedThreadReplyCount(
-    getAuthoritativeCachedThreadReplyCount({
-      rootEvent: liveRootMatrixEvent,
-      cachedRootEvent: cachedRootMatrixEvent,
-      expectedReplyCount: cachedPage.expectedReplyCount,
-    }),
-    room.getThread(expectedThreadId)?.length
-  );
+  const authoritativeExpectedReplyCount = getAuthoritativeCachedThreadReplyCount({
+    rootEvent: liveRootMatrixEvent,
+    cachedRootEvent: cachedRootMatrixEvent,
+    expectedReplyCount: cachedPage.expectedReplyCount,
+  });
   const snapshotComplete = isCompleteCachedThreadSnapshot({
     room,
     threadId: expectedThreadId,
+    rootEvent: liveRootMatrixEvent,
+    cachedRootEvent: cachedRootMatrixEvent,
     cachedEvents,
     beforeToken: cachedPage.beforeToken,
     hasMoreBefore: cachedPage.hasMoreBefore,

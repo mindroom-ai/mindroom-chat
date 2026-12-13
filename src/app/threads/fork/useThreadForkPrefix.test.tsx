@@ -4,14 +4,16 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   ClientEvent,
   createClient,
+  EventStatus,
   EventType,
+  PendingEventOrdering,
+  Thread,
   MatrixEvent,
   RelationType,
   Room,
   RoomEvent,
   type IEvent,
   type MatrixClient,
-  type Thread,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -32,18 +34,36 @@ const cache = vi.hoisted(() => ({
   byRoom: new Map<string, MatrixEvent[]>(),
   load: vi.fn(),
 }));
+const snapshotMock = vi.hoisted(() => ({
+  useReal: false,
+}));
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
   loadThreadCachedSnapshot: cache.load.mockImplementation(
     async ({ roomId: reqRoomId }: { roomId: string }) => {
       const list = cache.byRoom.get(reqRoomId) ?? cache.events;
-      return list ? { events: list } : undefined;
+      return list
+        ? {
+            events: list,
+            beforeToken: null,
+            hasMoreBefore: false,
+            expectedReplyCount: list.filter((event) => event.getId() !== '$p').length,
+            snapshotComplete: true,
+            tailLoaded: true,
+          }
+        : undefined;
     }
   ),
 }));
-vi.mock('../../event-store/cache/threadCacheSnapshot', () => ({
-  isCompleteCachedThreadSnapshot: () => true,
-}));
+vi.mock('../../event-store/cache/threadCacheSnapshot', async (original) => {
+  const actual = await original<typeof import('../../event-store/cache/threadCacheSnapshot')>();
+  return {
+    ...actual,
+    isCompleteCachedThreadSnapshot: (
+      ...args: Parameters<typeof actual.isCompleteCachedThreadSnapshot>
+    ) => (snapshotMock.useReal ? actual.isCompleteCachedThreadSnapshot(...args) : true),
+  };
+});
 
 const roomId = '!room:example.org';
 const bob = '@bob:example.org';
@@ -106,6 +126,7 @@ afterEach(() => {
   session.value = undefined;
   cache.events = undefined;
   cache.byRoom.clear();
+  snapshotMock.useReal = false;
 });
 
 const newClient = () => createClient({ baseUrl: 'https://example.org', userId: '@me:example.org' });
@@ -166,7 +187,9 @@ describe('useThreadForkPrefix', () => {
       new MatrixEvent({
         ...raw(id, 20),
         type: EventType.Reaction,
-        content: { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: target, key: '+' } },
+        content: {
+          'm.relates_to': { rel_type: RelationType.Annotation, event_id: target, key: '+' },
+        },
       });
     const parentReactions = () =>
       room
@@ -381,6 +404,46 @@ describe('useThreadForkPrefix', () => {
     expect(ids(edited.events)).toEqual(['$p', '$a', '$b']);
     expect(edited.events[2]!.getContent().body).toBe('edited');
     await view.unmount();
+  });
+
+  it('keeps the complete cached parent prefix offline when the parent thread has a failed NOT_SENT local echo', async () => {
+    snapshotMock.useReal = true;
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = 2;
+    const mx = newClient();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const fetchRelations = vi
+      .spyOn(mx, 'relations')
+      .mockRejectedValue(new Error('offline: no network'));
+    const room = new Room(roomId, mx, '@me:example.org', {
+      pendingEventOrdering: PendingEventOrdering.Detached,
+    });
+    const parentRoot = message('$p', 1);
+    const r1 = message('$a', 2, '$p');
+    const r2 = message('$b', 3, '$p');
+    const thread = room.createThread('$p', parentRoot, [r1, r2], false);
+    const failedReply = message('~local-failed', 4, '$p');
+    failedReply.setTxnId('txn-failed');
+    failedReply.setStatus(EventStatus.SENDING);
+    failedReply.setThreadId('$p');
+    room.addPendingEvent(failedReply, 'txn-failed');
+    room.updatePendingEvent(failedReply, EventStatus.NOT_SENT);
+    expect(thread.length).toBe(3);
+
+    const fork = forkRoot();
+    await room.addLiveEvents([fork], { addToState: false });
+    cacheParent([parentRoot, r1, r2]);
+    cache.load.mockClear();
+
+    const scheduler = createBackfillScheduler();
+    const view = await renderPrefix(room, mx, scheduler, fork);
+    try {
+      expect(ids(view.results.at(-1)!.events)).toEqual(['$p', '$a', '$b']);
+      expect(fetchRelations).not.toHaveBeenCalled();
+    } finally {
+      await view.unmount();
+      Thread.hasServerSideSupport = prevSupport;
+    }
   });
 });
 

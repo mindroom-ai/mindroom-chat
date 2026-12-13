@@ -2,6 +2,7 @@ import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-j
 import { afterNextPaint } from '../../lib/nextPaint';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
+import { confirmedSdkThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import {
   getAuthoritativeCachedThreadReplyCount,
   resolveExpectedThreadReplyCount,
@@ -51,7 +52,10 @@ export const threadSeedHasGap = (
     rootEvent: getThreadRootCandidate(room, threadId, thread ?? null),
     expectedReplyCount: coverage?.expectedReplyCount,
   });
-  const expectedReplyCount = resolveExpectedThreadReplyCount(knownReplyCount, thread?.length);
+  const expectedReplyCount = resolveExpectedThreadReplyCount(
+    knownReplyCount,
+    confirmedSdkThreadReplyCount(thread)
+  );
   return hasUnloadedOlderThreadSlice({
     coverage,
     loadedReplyCount: countLoadedThreadReplies(

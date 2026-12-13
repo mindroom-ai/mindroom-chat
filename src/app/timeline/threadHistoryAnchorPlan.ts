@@ -23,6 +23,7 @@ type Options = {
   holdOffset: number;
   anchorSkipLeading: number;
   prependAnchor?: RowKey;
+  foldsChanged?: boolean;
 };
 
 type HistoryAnchor = {
@@ -158,9 +159,10 @@ const resolveDefaultAnchorIndex = ({
 };
 
 /**
- * O(1) fast path for transitions with unchanged fold contents and boundary where the default
- * anchor (and any active prepend anchor) stays at the same index, such as ordinary live tail
- * appends or renders with fresh `Set`/`getItemKey` references.
+ * Fast path avoiding full-history key allocation and `estimateSize` scans when boundary and fold
+ * contents are unchanged and the default anchor (plus any active prepend anchor) stays at the same
+ * index — runs in O(min(|cached|, |foldedRowKeys|)) plus anchor checks rather than O(N) over the
+ * full thread length.
  */
 export const canSkipThreadHistoryAnchorPlan = ({
   before,
@@ -176,6 +178,7 @@ export const canSkipThreadHistoryAnchorPlan = ({
   holdOffset,
   anchorSkipLeading,
   prependAnchor,
+  foldsChanged,
 }: {
   before: ThreadHistoryFolds;
   after: ThreadHistoryFolds;
@@ -190,12 +193,13 @@ export const canSkipThreadHistoryAnchorPlan = ({
   holdOffset: number;
   anchorSkipLeading: number;
   prependAnchor?: { key: RowKey; index: number };
+  foldsChanged?: boolean;
 }): boolean => {
-  if (
-    before.inlineBoundaryKey !== after.inlineBoundaryKey ||
-    !sameRowKeySet(before.foldedRowKeys, after.foldedRowKeys) ||
-    !sameRowKeySet(before.closedBreakKeys, after.closedBreakKeys)
-  ) {
+  const hasFoldChanges =
+    foldsChanged ??
+    (!sameRowKeySet(before.foldedRowKeys, after.foldedRowKeys) ||
+      !sameRowKeySet(before.closedBreakKeys, after.closedBreakKeys));
+  if (before.inlineBoundaryKey !== after.inlineBoundaryKey || hasFoldChanges) {
     return false;
   }
   if (cached.size < after.foldedRowKeys.size) {
@@ -251,8 +255,9 @@ export const planThreadHistoryAnchor = (options: Options) => {
     prependAnchor,
   } = options;
   const foldsChanged =
-    !sameRowKeySet(before.foldedRowKeys, after.foldedRowKeys) ||
-    !sameRowKeySet(before.closedBreakKeys, after.closedBreakKeys);
+    options.foldsChanged ??
+    (!sameRowKeySet(before.foldedRowKeys, after.foldedRowKeys) ||
+      !sameRowKeySet(before.closedBreakKeys, after.closedBreakKeys));
   const staleKeys = foldSizeEvictions(before, after, cached, foldsChanged);
   // When fold-set contents are unchanged, no neighbor was hidden or revealed by a fold.
   const reheaderedKeys = foldsChanged ? reheaderedRows(options, staleKeys) : new Set<RowKey>();

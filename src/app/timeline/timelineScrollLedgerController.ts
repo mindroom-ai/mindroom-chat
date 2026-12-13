@@ -633,6 +633,7 @@ export const useTimelineScrollLedgerController = ({
         holdOffset,
         anchorSkipLeading,
         prependAnchor: prependAnchorRef.current,
+        foldsChanged,
       });
     if (!skipPlan) {
       historyPlan = planThreadHistoryAnchor({
@@ -649,6 +650,7 @@ export const useTimelineScrollLedgerController = ({
         holdOffset,
         anchorSkipLeading,
         prependAnchor: prependAnchorRef.current?.key,
+        foldsChanged,
       });
     }
   }

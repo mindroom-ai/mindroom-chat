@@ -1,4 +1,5 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { confirmedSdkThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
 
 export const getRoomDerivedThreadSnapshotState = ({
@@ -58,19 +59,22 @@ export const isCompleteCachedThreadSnapshot = ({
     return false;
   }
 
-  const authoritativeExpectedReplyCount = resolveExpectedThreadReplyCount(
-    getAuthoritativeCachedThreadReplyCount({
-      rootEvent,
-      cachedRootEvent,
-      expectedReplyCount,
-    }),
-    room.getThread?.(threadId)?.length
-  );
+  const loadedReplyCount = buildThreadReplyCountMap(cachedEvents).get(threadId) ?? 0;
+  const confirmedSdkReplyCount = confirmedSdkThreadReplyCount(room.getThread?.(threadId));
+  // Live SDK reply counts can disprove a stale cache, never promote a count-less incomplete tail.
+  if (confirmedSdkReplyCount !== undefined && loadedReplyCount < confirmedSdkReplyCount) {
+    return false;
+  }
+
+  const authoritativeExpectedReplyCount = getAuthoritativeCachedThreadReplyCount({
+    rootEvent,
+    cachedRootEvent,
+    expectedReplyCount,
+  });
   if (typeof authoritativeExpectedReplyCount !== 'number') {
     return snapshotComplete;
   }
 
-  const loadedReplyCount = buildThreadReplyCountMap(cachedEvents).get(threadId) ?? 0;
   return loadedReplyCount >= authoritativeExpectedReplyCount;
 };
 

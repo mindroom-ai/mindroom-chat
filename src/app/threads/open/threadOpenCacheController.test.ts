@@ -2,6 +2,7 @@ import { Direction, MatrixEvent } from 'matrix-js-sdk';
 import type { EventTimeline, MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
+import { reconcileCachedThreadBackwardToken } from './threadOpenSdkBootstrap';
 import {
   loadThreadCachedSnapshot,
   type ThreadCachedSnapshot,
@@ -210,8 +211,62 @@ describe('hydrateThreadFromCache', () => {
 
     expect(hydrated?.cacheCoverage).toMatchObject({
       snapshotComplete: false,
-      expectedReplyCount: 4,
+      expectedReplyCount: 0,
       backwardToken: undefined,
     });
+  });
+
+  it('keeps an explicitly incomplete count-less cached tail incomplete and preserves the SDK cursor when thread.length is 0', async () => {
+    const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
+    const cachedReplies = Array.from({ length: 30 }, (_, index) =>
+      makeMessageEvent(`$reply-${index + 1}:example.org`, 2_000 + index, THREAD_ID)
+    );
+    const timeline = makeTimeline('valid-server-older');
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce({
+      events: cachedReplies,
+      cachedPage: {
+        events: cachedReplies.map((event) => event.event),
+        rootEvent: rootEvent.event,
+        beforeToken: undefined,
+        hasMoreBefore: false,
+        expectedReplyCount: undefined,
+        snapshotComplete: false,
+        relationSnapshotComplete: false,
+        tailLoaded: true,
+      },
+    } as unknown as ThreadCachedSnapshot);
+
+    const room = {
+      roomId: ROOM_ID,
+      getThread: vi.fn((threadId: string) =>
+        threadId === THREAD_ID ? { id: THREAD_ID, length: 0, events: [], rootEvent } : null
+      ),
+      findEventById: vi.fn((eventId: string) => (eventId === THREAD_ID ? rootEvent : undefined)),
+    } as unknown as Room;
+    const mx = {
+      getEventMapper: () => (event: ConstructorParameters<typeof MatrixEvent>[0]) =>
+        new MatrixEvent(event),
+    } as unknown as MatrixClient;
+
+    const hydrated = await hydrateThreadFromCache(
+      { mx, room, sessionId: 'session', isCurrentThread: () => true },
+      THREAD_ID
+    );
+
+    expect(hydrated?.cacheCoverage).toMatchObject({
+      snapshotComplete: false,
+      expectedReplyCount: undefined,
+      backwardToken: undefined,
+    });
+
+    reconcileCachedThreadBackwardToken({
+      earliestCachedEvent: hydrated?.events[0],
+      backwardToken: hydrated?.cacheCoverage.backwardToken,
+      firstThreadTimeline: timeline,
+      threadEvents: [cachedReplies[29]!],
+      threadId: THREAD_ID,
+    });
+
+    expect(timeline.getPaginationToken(Direction.Backward)).toBe('valid-server-older');
   });
 });

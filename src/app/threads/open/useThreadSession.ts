@@ -18,6 +18,7 @@ import {
   isCompleteThreadCacheCoverage,
 } from '../../event-store/cache/threadCacheCoverage';
 import { buildThreadReplyCountMap } from '../../event-store/threads/threadUtils';
+import { confirmedSdkThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
 import {
@@ -405,8 +406,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         let cacheComplete = false;
         let cacheReplyCount = 0;
         const cacheCoversThreadLength = () => {
-          const threadLength = room.getThread(threadId)?.length;
-          return threadLength === undefined || cacheReplyCount >= threadLength;
+          const confirmedReplyCount = confirmedSdkThreadReplyCount(room.getThread(threadId));
+          return confirmedReplyCount === undefined || cacheReplyCount >= confirmedReplyCount;
         };
         const cacheCompleteForWindow = () =>
           cacheComplete && cacheRoomWindow === room.getLiveTimeline() && cacheCoversThreadLength();
@@ -759,10 +760,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     !!failedBackward?.retryableCursor &&
     failedBackward.start === backwardStart &&
     hasSdkBackwardCursor;
+  const confirmedSdkReplyCount = confirmedSdkThreadReplyCount(thread);
   const completeCacheValid =
     !!completeCacheProof &&
     completeCacheProof.roomWindow === runtimeRef.current?.room.getLiveTimeline() &&
-    (thread?.length === undefined || completeCacheProof.replyCount >= thread.length);
+    (confirmedSdkReplyCount === undefined ||
+      completeCacheProof.replyCount >= confirmedSdkReplyCount);
   const backwardBoundaryConfirmed =
     !hasSdkBackwardCursor &&
     (confirmedBackwardStart === null ||

@@ -1,6 +1,7 @@
 import type { ThreadSessionSnapshot } from '../threads/open/threadSessionTypes';
 import { useMemo } from 'react';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
+import { confirmedSdkThreadReplyCount } from '../matrix/client/threadReplyCounts';
 import {
   getAuthoritativeCachedThreadReplyCount,
   resolveExpectedThreadReplyCount,
@@ -46,7 +47,10 @@ export const showThreadLoadOlderMessages = (o: {
     cachedRootEvent: o.cachedRoot,
     expectedReplyCount: cacheCoverage?.expectedReplyCount,
   });
-  const expectedReplyCount = resolveExpectedThreadReplyCount(knownReplyCount, o.thread?.length);
+  const expectedReplyCount = resolveExpectedThreadReplyCount(
+    knownReplyCount,
+    confirmedSdkThreadReplyCount(o.thread)
+  );
   if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
   return (
     hasMoreCachedBack ||

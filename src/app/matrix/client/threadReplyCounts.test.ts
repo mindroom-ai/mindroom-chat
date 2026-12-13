@@ -3,6 +3,7 @@ import {
   createClient,
   Direction,
   EventStatus,
+  PendingEventOrdering,
   type IEvent,
   type MatrixClient,
   MatrixEvent,
@@ -21,7 +22,11 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { buildThreadRecord, getThreadReplyCount } from '../../event-store/threads/threadRecord';
-import { keepThreadReplyCounts, reconcileThreadReplyCount } from './threadReplyCounts';
+import {
+  confirmedSdkThreadReplyCount,
+  keepThreadReplyCounts,
+  reconcileThreadReplyCount,
+} from './threadReplyCounts';
 import { defined } from '../../../test/utils/defined';
 
 const roomId = '!room:example.org';
@@ -541,4 +546,57 @@ it('reconciles lists without a latest event and excludes redacted and pending re
   Object.assign(thread, { serverThreadSummary: { count: 0 } });
   root.setUnsigned(summarizedRoot([reply(1)]).unsigned);
   expect(reconcileThreadReplyCount(thread)?.count).toBe(1);
+});
+
+describe('confirmedSdkThreadReplyCount', () => {
+  it('excludes pending and failed local echoes in Detached, Chronological, and mock threads', async () => {
+    expect(confirmedSdkThreadReplyCount(null)).toBeUndefined();
+    expect(confirmedSdkThreadReplyCount(undefined)).toBeUndefined();
+
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      for (const ordering of [PendingEventOrdering.Detached, PendingEventOrdering.Chronological]) {
+        const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+        vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+        const room = new Room(roomId, mx, userId, { pendingEventOrdering: ordering });
+        const root = new MatrixEvent(message(rootId, 1));
+        const r1 = new MatrixEvent(reply(1));
+        const r2 = new MatrixEvent(reply(2));
+        const thread = room.createThread(rootId, root, [r1, r2], false);
+
+        const pending = new MatrixEvent(reply(3));
+        pending.setTxnId('txn-pending');
+        pending.setStatus(EventStatus.SENDING);
+        pending.setThreadId(rootId);
+        if (ordering === PendingEventOrdering.Detached) {
+          room.addPendingEvent(pending, 'txn-pending');
+          room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+        } else {
+          pending.setStatus(EventStatus.NOT_SENT);
+          thread.addEvent(pending, false);
+        }
+
+        expect(thread.length).toBeGreaterThan(2);
+        expect(confirmedSdkThreadReplyCount(thread)).toBe(2);
+      }
+
+      const mockRoot = new MatrixEvent(message(rootId, 1));
+      const mockR1 = new MatrixEvent(reply(1));
+      const mockR2 = new MatrixEvent(reply(2));
+      const mockQueued = new MatrixEvent(reply(3));
+      mockQueued.setStatus(EventStatus.QUEUED);
+      const mockThreadWithEvents = {
+        id: rootId,
+        length: 3,
+        events: [mockRoot, mockR1, mockR2, mockQueued],
+      } as unknown as Thread;
+      expect(confirmedSdkThreadReplyCount(mockThreadWithEvents)).toBe(2);
+
+      const mockThreadCountOnly = { length: 5 } as unknown as Thread;
+      expect(confirmedSdkThreadReplyCount(mockThreadCountOnly)).toBe(5);
+    } finally {
+      Thread.hasServerSideSupport = prevSupport;
+    }
+  });
 });
