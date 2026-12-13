@@ -11,7 +11,10 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord, buildThreadRecordMap } from './threadRecord';
 import type { CachedThreadReply } from './threadPresentation';
-import { resolveFetchedRelationOverviewUpdate } from '../../threads/overview/threadOverviewCacheHydration';
+import {
+  resolveCachedOverviewUpdate,
+  resolveFetchedRelationOverviewUpdate,
+} from '../../threads/overview/threadOverviewCacheHydration';
 import {
   applyThreadOverviewCachedMetadataUpdates,
   createEmptyThreadOverviewCachedMetadata,
@@ -339,17 +342,36 @@ describe('buildThreadRecord', () => {
         retainedAttachmentReplies: [first, retainedText, tail],
         fallbackReplyMap,
       }).get('$root');
-    const fromFetchedCache = (event: MatrixEvent) => {
-      const update = resolveFetchedRelationOverviewUpdate({
+    const cacheRoom = new Room(
+      room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
+    const fromCache = (event: MatrixEvent, source: 'fetched' | 'disk') => {
+      const options = {
         rootId: '$root',
-        room: retainedOptions.room,
-        events: [event],
-      })!;
-      expect(update.nextReply?.eventId).toBe(event.getId());
+        room: cacheRoom,
+        currentRecord: withCachedReplies(new Map()),
+      };
+      const edit = event.replacingEvent();
+      const update =
+        source === 'fetched'
+          ? resolveFetchedRelationOverviewUpdate({ ...options, events: [event] })
+          : resolveCachedOverviewUpdate({
+              ...options,
+              mapper: (raw) => new MatrixEvent(raw),
+              cachedPage: {
+                events: edit ? [event.event, edit.event] : [event.event],
+                hasMoreBefore: false,
+              },
+              showCompactRoomView: true,
+              compactCachedThreadRootBodyMap: new Map(),
+              compactThreadRootBodyMap: new Map(),
+            });
       return withCachedReplies(
         applyThreadOverviewCachedMetadataUpdates(
           createEmptyThreadOverviewCachedMetadata(),
-          [update],
+          update ? [update] : [],
           {
             includeCompactRootBody: false,
           }
@@ -357,17 +379,21 @@ describe('buildThreadRecord', () => {
       );
     };
     const ownerPreview = { latestReplyPreviewText: 'Edited reply', latestReplyTs: 4000 };
-    expect(fromFetchedCache(tail)?.presentation).toMatchObject(ownerPreview);
-    expect(fromFetchedCache(editedOwner('First edit', 3000))?.presentation).toMatchObject(
-      ownerPreview
-    );
     const sameSenderReply = new MatrixEvent({
       ...text.event,
       event_id: '$same-sender',
       origin_server_ts: 3000,
       content: { ...text.getContent(), body: 'Newer reply from the same sender' },
     });
-    expect(fromFetchedCache(sameSenderReply)?.presentation).toMatchObject({
+    const read = (event: MatrixEvent) => {
+      const fromFetched = fromCache(event, 'fetched')?.presentation;
+      const fromDisk = fromCache(event, 'disk')?.presentation;
+      expect(fromDisk).toEqual(fromFetched);
+      return fromFetched;
+    };
+    expect(read(tail)).toMatchObject(ownerPreview);
+    expect(read(editedOwner('First edit', 3000))).toMatchObject(ownerPreview);
+    expect(read(sameSenderReply)).toMatchObject({
       latestReplyPreviewText: 'Newer reply from the same sender',
       latestReplyTs: 3000,
     });

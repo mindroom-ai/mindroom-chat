@@ -137,16 +137,35 @@ export const buildCachedOverviewCoverage = (
   });
 };
 
-const cacheReply = ({
-  replySource,
-  latestReplyPreviewText,
-  latestReplyTs,
-  lastSenderId,
-}: ThreadPresentationSnapshot) =>
-  replySource ??
-  (latestReplyPreviewText || lastSenderId
-    ? { text: latestReplyPreviewText, ts: latestReplyTs, senderId: lastSenderId }
-    : undefined);
+const cacheReply = (
+  { replySource, latestReplyPreviewText, latestReplyTs, lastSenderId }: ThreadPresentationSnapshot,
+  current: ThreadPresentationSnapshot | undefined,
+  activityTs: number | undefined,
+  liveActivityTs: number
+) => {
+  const currentSource = current?.replySource;
+  // An edit changes the text of one reply, not its place among other replies.
+  const compareActivity =
+    replySource?.ts !== undefined &&
+    currentSource?.ts !== undefined &&
+    replySource.eventId !== currentSource.eventId &&
+    replySource.ts !== currentSource.ts;
+  const candidateTs = compareActivity ? replySource.ts : latestReplyTs;
+  const currentTs = compareActivity ? currentSource.ts : current?.latestReplyTs;
+  const behind =
+    currentTs === undefined
+      ? activityTs === undefined || activityTs < liveActivityTs
+      : candidateTs === undefined || candidateTs < currentTs;
+  if (current?.latestReplyPreviewText && behind) return undefined;
+  // Keep the source even when its preview is already shown, since another copy of the root
+  // might not carry the bundle the card is showing.
+  return (
+    replySource ??
+    (latestReplyPreviewText || lastSenderId
+      ? { text: latestReplyPreviewText, ts: latestReplyTs, senderId: lastSenderId }
+      : undefined)
+  );
+};
 
 export const resolveFetchedRelationOverviewUpdate = ({
   rootId,
@@ -173,21 +192,14 @@ export const resolveFetchedRelationOverviewUpdate = ({
     thread: { room, events, timeline: events },
     rootEvent: rootEvent ?? undefined,
   });
-  const currentPresentation = currentRecord?.presentation;
-  // Reply against reply when the card shows a dated reply; else, as before, activity against
-  // activity: a later title raises the live activity above any reply's time.
-  const currentReplyTs = currentPresentation?.latestReplyTs;
-  const shouldUseFetchedReplyMetadata =
-    (currentReplyTs !== undefined
-      ? cachedPresentation.latestReplyTs !== undefined &&
-        cachedPresentation.latestReplyTs >= currentReplyTs
-      : fetchedActivityTs !== undefined && fetchedActivityTs >= liveActivityTs) ||
-    !currentPresentation?.latestReplyPreviewText;
-  // Stored even when the card shows the same reply: it may show it from a bundle on its root event,
-  // which another copy of the root does not carry. The metadata keeps an equal value as it is.
-  const nextReply = shouldUseFetchedReplyMetadata ? cacheReply(cachedPresentation) : undefined;
+  const nextReply = cacheReply(
+    cachedPresentation,
+    currentRecord?.presentation,
+    fetchedActivityTs,
+    liveActivityTs
+  );
   const currentMessageCount =
-    currentPresentation?.messageCount ?? currentRecord?.status.replyCount ?? 0;
+    currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =
     cachedPresentation.messageCount > 0 && cachedPresentation.messageCount > currentMessageCount
       ? cachedPresentation.messageCount
@@ -286,20 +298,14 @@ export const resolveCachedOverviewUpdate = ({
     thread: { room, events: cachedEvents, timeline: cachedEvents },
     rootEvent: cachedEvents.find((event) => event.getId() === rootId) ?? currentRootEvent,
   });
-  const currentPresentation = currentRecord?.presentation;
-  // As for fetched relations: reply against reply, else activity against activity.
-  const currentReplyTs = currentPresentation?.latestReplyTs;
-  const shouldUseCachedReplyMetadata =
-    (currentReplyTs !== undefined
-      ? cachedPresentation.latestReplyTs !== undefined &&
-        cachedPresentation.latestReplyTs >= currentReplyTs
-      : cachedActivityTs !== undefined && cachedActivityTs >= liveActivityTs) ||
-    !currentPresentation?.latestReplyPreviewText;
-  // Stored even when the card shows the same reply: it may show it from a bundle on its root event,
-  // which another copy of the root does not carry. The metadata keeps an equal value as it is.
-  const nextReply = shouldUseCachedReplyMetadata ? cacheReply(cachedPresentation) : undefined;
+  const nextReply = cacheReply(
+    cachedPresentation,
+    currentRecord?.presentation,
+    cachedActivityTs,
+    liveActivityTs
+  );
   const currentMessageCount =
-    currentPresentation?.messageCount ?? currentRecord?.status.replyCount ?? 0;
+    currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =
     cachedPresentation.messageCount > 0 && cachedPresentation.messageCount > currentMessageCount
       ? cachedPresentation.messageCount
