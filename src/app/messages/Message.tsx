@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FocusEvent,
   type KeyboardEventHandler,
   type MouseEvent,
@@ -46,7 +47,7 @@ import { useMemberEventParser } from './useMemberEventParser';
 import { describeRoomStateChange, RoomStateSentence } from './roomStateChange';
 import { Time } from './Time';
 import type { ReplyTiming } from './replyTiming';
-import { LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
+import { LONG_PRESS_MS, LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
 import { today } from '../lib/time';
 import {
   AvatarBase,
@@ -81,6 +82,7 @@ import { MidTurnLiveChip } from './agent-run/MidTurnLiveChip';
 import {
   isKeyboardFocus,
   MessageInlineCanvasContext,
+  useReadingToolbarFit,
   useToolbarClearance,
 } from './hoverToolbarPlacement';
 import { getSenderNameTone } from './senderNameTone';
@@ -932,6 +934,10 @@ const popOutMaxHeight = (anchor: RectCords, side: 'Top' | 'Bottom'): string => {
  */
 const ROW_FOCUSABLE =
   'a, button, input, textarea, select, summary, [role="button"], [contenteditable="true"], [tabindex]';
+const isDirectPointer = (pointer?: string): boolean => pointer === 'touch' || pointer === 'pen';
+const isReadingBody = (target: Element): boolean =>
+  target.closest('[data-reading-body]') !== null &&
+  !target.closest('audio[controls], video[controls]');
 
 /** A zero-size anchor at one viewport point, so a pop-out opens next to the pointer. */
 const pointRect = (left: number, top: number): RectCords => ({
@@ -990,9 +996,16 @@ export function Message({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const grouped = Boolean(groupedEventIds?.length);
+  const reading = usePhoneReadingLayout(messageLayout) && !embedded;
+  // A tap starts with its fallback menu anchor, then holds the fitted identity width.
+  const [phoneTap, setPhoneTap] = useState<RectCords | number>();
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
-  const menuOpener = useRef<HTMLElement>(undefined);
+  const menuOpener = useRef<{ element: HTMLElement; fromTap: boolean }>(undefined);
+  const openMenu = useCallback((at: RectCords, element: HTMLElement, fromTap = false) => {
+    menuOpener.current = { element, fromTap };
+    setMenuAnchor(at);
+  }, []);
   const [forwardOpen, setForwardOpen] = useState(false);
   const [remindOpen, setRemindOpen] = useState<MindroomTransport>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
@@ -1019,7 +1032,10 @@ export function Message({
   });
   const { focusWithinProps } = useFocusWithin({
     onFocusWithinChange: (inside: boolean) => {
-      if (!inside) setFocusInside(false);
+      if (!inside) {
+        setFocusInside(false);
+        setPhoneTap(undefined);
+      }
     },
   });
   // The pointer and where it pressed, until the press gives focus, clicks or is cancelled.
@@ -1029,8 +1045,8 @@ export function Message({
   // Control click on macOS) went down, until its contextmenu event. Safari selects the word
   // under the pointer between the two; that word is the click's, not the reader's selection.
   const selectedAtMenuPress = useRef<boolean>(undefined);
-  // Whether a touch or pen press went down while the focus showed the toolbar, until its click.
-  const tapWhileShown = useRef(false);
+  // The existing click either toggles a focus toolbar or answers a plain reading body tap.
+  const tapIntent = useRef<true | { x: number; y: number; time: number }>(undefined);
   const noteRowPointer = (evt: PointerEvent<HTMLDivElement>) => {
     // The row's portaled dialogs do not press or focus the row itself.
     if (!evt.currentTarget.contains(evt.target as Node)) return;
@@ -1044,8 +1060,22 @@ export function Message({
     if (grouped) return;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
-    tapWhileShown.current =
-      !hasInlineCanvas && evt.pointerType !== 'mouse' && focusInside && !edit && !hasSelectedText();
+    tapIntent.current = undefined;
+    if (!edit && evt.pointerType !== 'mouse' && !hasSelectedText()) {
+      if (reading && isDirectPointer(evt.pointerType)) {
+        if (
+          evt.isPrimary &&
+          evt.button === 0 &&
+          !onControl &&
+          pressTarget &&
+          isReadingBody(pressTarget)
+        ) {
+          tapIntent.current = { x: evt.clientX, y: evt.clientY, time: evt.timeStamp };
+        }
+      } else if (!hasInlineCanvas && focusInside) {
+        tapIntent.current = true;
+      }
+    }
     const opensMenu = evt.button === 2 || (evt.button === 0 && evt.ctrlKey);
     selectedAtMenuPress.current = opensMenu ? hasSelectedText() : undefined;
   };
@@ -1064,6 +1094,11 @@ export function Message({
     // A nested control tap can move focus from Reply back to the row on WebKit. Keep a toolbar
     // that focus was already showing in this row, without opening one that was closed.
     const keepOpen = focusInside && row.contains(evt.relatedTarget);
+    if (reading && isDirectPointer(pointer)) {
+      // Touch focus precedes click. Do not briefly apply the legacy toolbar's body clearance.
+      setFocusInside(keepOpen);
+      return;
+    }
     const tapped =
       (evt.target === row && (!fromControl || keepOpen)) ||
       !!toolbarRef.current?.contains(evt.target);
@@ -1095,13 +1130,13 @@ export function Message({
   // on one of the row's controls, on the toolbar or inside the row's pop-outs, which React
   // passes up through their portals, keeps it, as do the tap that ends a text selection and a
   // menu or an emoji board left open.
-  const hideToolbarOnTap = (evt: MouseEvent<HTMLDivElement>) => {
-    const shownAtPress = tapWhileShown.current;
-    tapWhileShown.current = false;
+  const handleRowTap = (evt: MouseEvent<HTMLDivElement>) => {
+    const intent = tapIntent.current;
+    tapIntent.current = undefined;
     const row = evt.currentTarget;
     const target = evt.target as Element;
     if (
-      !shownAtPress ||
+      !intent ||
       menuAnchor ||
       emojiAnchor ||
       hasSelectedText() ||
@@ -1110,13 +1145,36 @@ export function Message({
       target.closest(ROW_FOCUSABLE) !== row
     )
       return;
+    if (intent !== true) {
+      if (
+        !reading ||
+        edit ||
+        evt.defaultPrevented ||
+        !evt.detail ||
+        !isReadingBody(target) ||
+        evt.timeStamp - intent.time >= LONG_PRESS_MS ||
+        Math.hypot(evt.clientX - intent.x, evt.clientY - intent.y) > LONG_PRESS_SLOP
+      )
+        return;
+      setPointerInside(false);
+      if (!phoneTap) {
+        row.focus({ preventScroll: true });
+        setFocusInside(false);
+        setPhoneTap(pointRect(evt.clientX, evt.clientY));
+        return;
+      }
+      setPhoneTap(undefined);
+    }
     setFocusInside(false);
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
   const rowActive =
     !edit &&
-    (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor || forwardOpen || !!remindOpen);
+    (pointerInside ||
+      focusInside ||
+      (!(reading && menuOpener.current?.fromTap) &&
+        (!!menuAnchor || !!emojiAnchor || forwardOpen || !!remindOpen)));
   const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
@@ -1129,7 +1187,20 @@ export function Message({
     [ref]
   );
 
-  const clearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible);
+  const readingToolbar = reading && !edit && !grouped && !!phoneTap;
+  const identityWidth =
+    readingToolbar && !hasInlineCanvas && typeof phoneTap === 'number' ? phoneTap : undefined;
+  const fitReadingToolbar = useCallback(
+    (width?: number) => {
+      setPhoneTap(width);
+      if (width === undefined && typeof phoneTap === 'object' && baseRef.current) {
+        openMenu(phoneTap, baseRef.current, true);
+      }
+    },
+    [phoneTap, openMenu]
+  );
+  useReadingToolbarFit(baseRef, toolbarRef, readingToolbar ? fitReadingToolbar : undefined);
+  const clearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible && !readingToolbar);
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
@@ -1165,9 +1236,9 @@ export function Message({
   const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
   const dismissMenu = () => setMenuAnchor(undefined);
   const restoreMenuOpener = () => {
-    setFocusInside(true);
+    if (!menuOpener.current?.fromTap) setFocusInside(true);
     requestAnimationFrame(() => {
-      const opener = menuOpener.current;
+      const opener = menuOpener.current?.element;
       (opener?.isConnected ? opener : baseRef.current)?.focus({ preventScroll: true });
     });
   };
@@ -1189,8 +1260,7 @@ export function Message({
     evt.preventDefault();
     // The word the click selected would stay highlighted under the menu.
     if (hasSelectedText()) document.getSelection()?.removeAllRanges();
-    menuOpener.current = evt.currentTarget;
-    setMenuAnchor(pointRect(evt.clientX, evt.clientY));
+    openMenu(pointRect(evt.clientX, evt.clientY), evt.currentTarget);
   };
   // Handle the menu shortcuts directly: Chromium on macOS does not emit contextmenu for Shift+F10.
   const openMenuFromKey: KeyboardEventHandler<HTMLDivElement> = (evt) => {
@@ -1208,12 +1278,11 @@ export function Message({
     evt.stopPropagation();
     document.getSelection()?.removeAllRanges();
     const row = evt.currentTarget;
-    menuOpener.current = row;
     const rect = row.getBoundingClientRect();
     const end = getComputedStyle(row).direction === 'rtl' ? rect.left : rect.right;
     const top = Math.min(window.innerHeight, Math.max(0, rect.top));
     const bottom = Math.min(window.innerHeight, Math.max(0, rect.bottom));
-    setMenuAnchor(pointRect(Math.min(window.innerWidth, Math.max(0, end)), (top + bottom) / 2));
+    openMenu(pointRect(Math.min(window.innerWidth, Math.max(0, end)), (top + bottom) / 2), row);
   };
   // A long press opens it where the finger rests, on touch screens whose browser fires no
   // contextmenu for one (iOS Safari). Touches inside the row's own pop-outs, which React passes
@@ -1223,8 +1292,7 @@ export function Message({
   // not hold a press off the text back; the menu clears it when it opens.
   const longPress = useLongPress(
     (x, y) => {
-      menuOpener.current = baseRef.current ?? undefined;
-      setMenuAnchor(pointRect(x, y));
+      if (baseRef.current) openMenu(pointRect(x, y), baseRef.current);
     },
     (evt) =>
       !edit &&
@@ -1246,7 +1314,6 @@ export function Message({
     ? (mxcUrlToHttp(client, avatarMxc, useAuthentication, 96, 96, 'crop') ?? undefined)
     : undefined;
 
-  const reading = usePhoneReadingLayout(messageLayout) && !embedded;
   const modelBadge =
     aiRunInfo && getAiRunCompactModelLabel(aiRunInfo) ? (
       <ModelBadge info={aiRunInfo} inline={reading} />
@@ -1293,10 +1360,15 @@ export function Message({
         </Text>
       </Username>
     );
-    const header = (
+    const renderHeader = () => (
       <Box
         className={classNames(css.SenderLine, reading && css.ReadingSenderLine)}
         data-message-sender-line=""
+        style={
+          identityWidth === undefined
+            ? undefined
+            : ({ '--reading-identity-width': `${identityWidth}px` } as CSSProperties)
+        }
         gap="200"
         justifyContent="Start"
         alignItems="Center"
@@ -1316,6 +1388,7 @@ export function Message({
         >
           <Time
             ts={mEvent.getTs()}
+            className={identityWidth === undefined ? undefined : css.ReadingTimeHidden}
             compact={compactLayout}
             stacked={reading}
             timing={replyTiming}
@@ -1336,6 +1409,7 @@ export function Message({
           />
           {!grouped && confirmed && <SavedIndicator eventId={eventId} />}
         </Box>
+        {readingToolbar && !hasInlineCanvas && options}
       </Box>
     );
     // The quoted reply, then the editor or the content, then the reaction chips.
@@ -1487,9 +1561,14 @@ export function Message({
       <div
         ref={toolbarRef}
         data-find-ignore="true"
-        className={classNames(css.MessageOptionsBase, toolbarAnchorClass)}
+        className={classNames(
+          css.MessageOptionsBase,
+          readingToolbar ? css.ReadingToolbar : toolbarAnchorClass
+        )}
         style={
-          clearance?.offset === undefined ? undefined : { insetBlockStart: `${clearance.offset}px` }
+          readingToolbar
+            ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
+            : { insetBlockStart: clearance?.offset }
         }
       >
         <Menu
@@ -1515,6 +1594,7 @@ export function Message({
               confirmed &&
               onReactionToggle &&
               toolbarVisible &&
+              !readingToolbar &&
               canHover() &&
               !isCoarsePointer() && (
                 <MessageToolbarQuickReactions
@@ -1530,7 +1610,10 @@ export function Message({
                 label={t('mindroomUi.messages.mindroomMessage.addReaction')}
                 icon={Icons.SmilePlus}
                 pressed={!!emojiAnchor}
-                onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
+                onClick={(evt: MouseEvent<HTMLButtonElement>) => {
+                  menuOpener.current = { element: evt.currentTarget, fromTap: readingToolbar };
+                  setEmojiAnchor(getAnchor(evt));
+                }}
               />
             )}
             {canCopyText && (
@@ -1578,10 +1661,9 @@ export function Message({
               label={t('mindroomUi.messages.mindroomMessage.moreOptions')}
               icon={Icons.VerticalDots}
               pressed={!!menuAnchor}
-              onClick={(evt: MouseEvent<HTMLButtonElement>) => {
-                menuOpener.current = evt.currentTarget;
-                setMenuAnchor(getAnchor(evt));
-              }}
+              onClick={(evt: MouseEvent<HTMLButtonElement>) =>
+                openMenu(getAnchor(evt), evt.currentTarget, readingToolbar)
+              }
             />
           </Box>
         </Menu>
@@ -1605,11 +1687,11 @@ export function Message({
     const layout = embedded ? (
       body
     ) : messageLayout === MessageLayout.Compact ? (
-      <CompactLayout before={header}>{body}</CompactLayout>
+      <CompactLayout before={renderHeader()}>{body}</CompactLayout>
     ) : messageLayout === MessageLayout.Bubble ? (
       <BubbleLayout
         before={renderAvatar()}
-        header={showHeader && header}
+        header={showHeader && renderHeader()}
         own={senderId === client.getUserId()}
       >
         {body}
@@ -1617,9 +1699,9 @@ export function Message({
     ) : (
       <ModernLayout
         reading={reading}
-        bodyInset={toolbarVisible ? clearance?.bodyInset : undefined}
+        bodyInset={toolbarVisible && !readingToolbar ? clearance?.bodyInset : undefined}
         before={showHeader ? renderAvatar() : !reading && collapsedTime}
-        header={showHeader && header}
+        header={showHeader && renderHeader()}
       >
         {body}
         {reading && collapsedTime}
@@ -1640,22 +1722,34 @@ export function Message({
         onKeyDown={grouped ? onKeyDown : openMenuFromKey}
         {...(!grouped && longPress)}
         onPointerDownCapture={noteRowPointer}
-        onPointerCancelCapture={clearRowPress}
+        onPointerCancelCapture={() => {
+          tapIntent.current = undefined;
+          clearRowPress();
+        }}
+        onMouseDownCapture={(evt) => {
+          // Suppress the compatibility mouse event's focusing, not the touch or selection gesture.
+          if (
+            typeof tapIntent.current === 'object' &&
+            pressedPointer.current?.pointerType === 'touch'
+          ) {
+            evt.preventDefault();
+          }
+        }}
         onFocusCapture={noteRowFocus}
         onClickCapture={clearRowPress}
-        onClick={grouped ? undefined : hideToolbarOnTap}
+        onClick={grouped ? undefined : handleRowTap}
         {...hoverProps}
         {...focusWithinProps}
         {...props}
       >
-        {toolbarVisible && options}
+        {toolbarVisible && !readingToolbar && options}
         {menuPopOut}
         {emojiBoard}
         {forwardOpen && (
           <ForwardMessageDialog
             room={room}
             event={mEvent}
-            opener={menuOpener.current}
+            opener={menuOpener.current?.element}
             onClose={() => {
               setForwardOpen(false);
               restoreMenuOpener();
@@ -1671,7 +1765,7 @@ export function Message({
               event_id: eventId,
               thread_root_id: mEvent.threadRootId === eventId ? undefined : mEvent.threadRootId,
             }}
-            opener={menuOpener.current}
+            opener={menuOpener.current?.element}
             onClose={() => {
               setRemindOpen(undefined);
               restoreMenuOpener();

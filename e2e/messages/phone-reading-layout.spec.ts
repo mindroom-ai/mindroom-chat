@@ -101,7 +101,6 @@ const openSample = async (page: Page, sticky = false) => {
     invite: [agent.userId, shortName.userId],
   });
   await Promise.all([join(agent, roomId), join(shortName, roomId)]);
-  // Leave room above the follow-up for the toolbar, even under the taller zoomed room header.
   await say(shortName, roomId, 'Meet at the trail map beside the main entrance before our walk.');
   const root = await say(reader, roomId, HUMAN);
   const followUp = await say(reader, roomId, 'Thanks!');
@@ -238,7 +237,8 @@ test('a long date does not clip the clock on a narrow, zoomed phone', async ({ p
   expect(clock.end).toBeCloseTo(0, 0);
 
   await row(root).getByText(HUMAN, { exact: true }).tap();
-  await row(root).getByRole('button', { name: 'More Options', exact: true }).tap();
+  await expect(row(root).locator('[data-message-toolbar]')).toHaveCount(0);
+  await expect(time).toBeVisible();
   const menuTime = page.getByRole('menu').locator('time');
   await expect(menuTime).toBeVisible();
   await expect(menuTime).toHaveText(await time.innerText());
@@ -276,77 +276,83 @@ test('a long agent name leaves room for the full timestamp on a zoomed phone', a
   expect(clockEndInset).toBeCloseTo(0, 0);
 });
 
-const checkToolbar = async (row: Locator, text: string, label: string, stickyGap?: number) => {
-  const message = row.getByText(text, { exact: true });
-  await message.evaluate((node) => node.scrollIntoView({ block: 'center' }));
-  const headerGap = (target?: number) =>
-    row.evaluate((node, desired) => {
-      let scroll = node.parentElement;
-      while (scroll && !/auto|scroll/.test(getComputedStyle(scroll).overflowY)) {
-        scroll = scroll.parentElement;
-      }
-      if (!scroll) throw new Error('Missing timeline scroller');
-      const boundary =
-        scroll.getBoundingClientRect().top +
-        parseFloat(getComputedStyle(scroll).scrollPaddingTop) -
-        Number(scroll.getAttribute('data-thread-header-bottom-gap'));
-      const gap = Math.floor(node.getBoundingClientRect().top - boundary);
-      if (desired !== undefined && gap !== desired) {
-        scroll.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-        scroll.dispatchEvent(new Event('pointerup', { bubbles: true }));
-        scroll.scrollTop += gap - desired;
-      }
-      return gap;
-    }, target);
-  if (stickyGap !== undefined) await expect.poll(() => headerGap(stickyGap)).toBe(stickyGap);
-  await message.tap();
-  await expect(row.locator('[data-message-toolbar]')).toBeVisible();
-  if (stickyGap !== undefined && stickyGap < 0) expect(await headerGap()).toBe(stickyGap);
-  const placement = await row.evaluate((node) => {
-    const origin = node.getBoundingClientRect();
-    const box = (selector: string) => node.querySelector(selector)?.getBoundingClientRect();
-    const pill = box('[data-message-toolbar]');
-    const body = box('[data-message-fold]');
-    const time = box('[data-message-sender-line] time');
-    if (!pill || !body) throw new Error('Incomplete toolbar geometry');
+const stableGeometry = (row: Locator) =>
+  row.evaluate((node) => {
+    const rect = (element?: Element | null) => {
+      const box = element?.getBoundingClientRect();
+      return box && [box.x, box.y, box.width, box.height];
+    };
+    const rows = [
+      ...(node.closest('[data-timeline-rows]')?.querySelectorAll('[data-message-id]') ?? []),
+    ];
     return {
-      pillTop: pill.top - origin.top,
-      pillBottom: pill.bottom - origin.top,
-      senderBottom: box('[data-message-sender-line]')?.bottom,
-      rowTop: origin.top,
-      bodyTop: body.top - origin.top,
-      timeTop: time && time.top - origin.top,
-      pillLeft: pill.left - origin.left,
-      pillRight: pill.right - origin.right,
+      row: rect(node),
+      avatar: rect(node.querySelector('[data-user-id]:not(button)')),
+      header: rect(node.querySelector('[data-message-sender-line]')),
+      body: rect(node.querySelector('[data-message-fold]')),
+      next: rect(rows[rows.indexOf(node) + 1]),
     };
   });
-  expect
-    .soft(placement.pillBottom, label)
-    .toBeLessThanOrEqual(
-      Math.min(
-        stickyGap !== undefined ? Infinity : (placement.timeTop ?? Infinity),
-        placement.bodyTop
-      ) + 2
-    );
-  if (stickyGap === 0 && placement.senderBottom !== undefined) {
-    expect
-      .soft(placement.pillTop, label)
-      .toBeGreaterThanOrEqual(placement.senderBottom - placement.rowTop);
-  }
-  expect.soft(placement.pillLeft, label).toBeGreaterThanOrEqual(0);
-  expect.soft(placement.pillRight, label).toBeLessThanOrEqual(0);
-};
 
-test('a phone tap keeps the message toolbar above its text and in the viewport', async ({
+const shiftHeader = (row: Locator, desired: number) =>
+  row.evaluate((node, gap) => {
+    let scroll = node.parentElement;
+    while (scroll && !/auto|scroll/.test(getComputedStyle(scroll).overflowY)) {
+      scroll = scroll.parentElement;
+    }
+    const header = node.querySelector('[data-message-sender-line]');
+    if (!scroll || !header) throw new Error('Missing timeline scroll geometry');
+    const top =
+      scroll.getBoundingClientRect().top +
+      parseFloat(getComputedStyle(scroll).scrollPaddingTop) -
+      Number(scroll.getAttribute('data-thread-header-bottom-gap'));
+    const actual = Math.round(header.getBoundingClientRect().top - top);
+    if (actual !== gap) {
+      scroll.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      scroll.dispatchEvent(new Event('pointerup', { bubbles: true }));
+      scroll.scrollTop += actual - gap;
+    }
+    return actual;
+  }, desired);
+
+test('a phone tap swaps the clock in place and keeps the RTL header controls usable', async ({
   page,
 }) => {
-  const { room, thread, row, followUp, roomReply, shortReply, threadReply } = await openSample(
-    page,
-    true
-  );
+  const { room, roomReply, shortReply, row } = await openSample(page, true);
   await page.goto(room);
-  await checkToolbar(row(roomReply), AGENT, 'room-long-name');
-  await checkToolbar(row(shortReply), AGENT, 'room-short-name');
+  await setLook(page, 'light', 'rtl');
+  const reply = row(roomReply);
+  const message = reply.getByText(AGENT, { exact: true });
+  await expect(row(shortReply)).toBeInViewport();
+  await message.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  const before = await stableGeometry(reply);
+  const header = reply.locator('[data-message-sender-line]');
+  const toolbar = header.locator('[data-message-toolbar]');
+  const time = header.locator('time');
+  await message.tap();
+  await expect(toolbar).toBeVisible();
+  await expect(time).toBeHidden();
+  expect(await stableGeometry(reply)).toEqual(before);
+  expect((await toolbar.boundingBox())?.x).toBeCloseTo((await header.boundingBox())!.x, 0);
+  const sender = reply.locator('button[data-find-searchable="sender"]');
+  const label = sender.locator('span').first();
+  await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+  expect(await label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  await reply.getByRole('button', { name: /Stub Large Model/ }).tap();
+  await expect(page.getByRole('tooltip')).toContainText('Stub Large Model');
+  await message.tap();
+  await expect(toolbar).toHaveCount(0);
+  await expect(time).toBeVisible();
+  expect(await stableGeometry(reply)).toEqual(before);
+  await message.tap();
+  await sender.tap();
+  await expect(page.getByRole('dialog', { name: /Field Notes and Wildflower/ })).toBeVisible();
+});
+
+test('timed replies keep their details and require a new tap after scrolling out', async ({
+  page,
+}) => {
+  const { thread, row, threadReply } = await openSample(page, true);
   await page.goto(thread);
   const reply = row(threadReply);
   const time = reply.locator('[data-message-sender-line] time');
@@ -366,50 +372,41 @@ test('a phone tap keeps the message toolbar above its text and in the viewport',
   expect((await time.boundingBox())?.height).toBeLessThan(56);
   await time.tap();
   await expect(time).not.toHaveAttribute('data-open');
-  await checkToolbar(reply, AGENT, 'thread-flush-with-sticky-header', 0);
-  await reply.getByRole('button', { name: 'Reply details' }).tap();
-  await expect(page.getByRole('dialog', { name: 'Reply details' })).toBeVisible();
+  const message = reply.getByText(AGENT, { exact: true });
+  await expect.poll(() => shiftHeader(reply, 3)).toBe(3);
+  const before = await stableGeometry(reply);
+  await message.tap();
+  const toolbar = reply.locator('[data-message-toolbar]');
+  await expect(toolbar).toBeVisible();
+  await expect(time).toBeHidden();
+  expect(await stableGeometry(reply)).toEqual(before);
 
-  await page.setViewportSize({ width: 360, height: 844 });
-  await page.evaluate(() => {
-    const stored = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
-    localStorage.setItem('settings', JSON.stringify({ ...stored, pageZoom: 150 }));
-  });
-  await page.goto(room);
-  await readingGeometry(row(roomReply), 360, { agent: true, zoom: 1.5 });
-  const followUpRow = row(followUp);
-  // At this zoom the sticky room header can clip the row; only check horizontal fit here.
-  await followUpRow.getByText('Thanks!', { exact: true }).tap();
-  const toolbar = followUpRow.locator('[data-message-toolbar]');
-  await expect(toolbar.locator('button')).toHaveCount(6);
-  await expect(toolbar.locator('time')).toHaveCount(0);
-  const bounds = await toolbar.boundingBox();
-  if (!bounds) throw new Error('Missing zoomed follow-up toolbar');
-  expect(bounds.x).toBeGreaterThanOrEqual(0);
-  expect(bounds.x + bounds.width).toBeLessThanOrEqual(360);
-  await followUpRow.getByRole('button', { name: 'More Options', exact: true }).tap();
-  await expect(page.getByRole('menu').locator('time')).toBeVisible();
+  await expect.poll(() => shiftHeader(reply, -25)).toBe(-25);
+  await expect(toolbar).toHaveCount(0);
+  await expect(time).toBeVisible();
+  const menu = page.getByRole('menu');
+  await expect(menu).toHaveCount(0);
+  const partial = await stableGeometry(reply);
+  const box = (await message.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(menu).toBeVisible();
+  await expect(toolbar).toHaveCount(0);
+  expect(await stableGeometry(reply)).toEqual(partial);
+  await menu.getByRole('menuitem', { name: 'Reply details' }).tap();
+  await expect(page.getByRole('dialog', { name: 'Reply details' })).toBeVisible();
 });
 
-test('a phone toolbar clears a short-name sender just under the room header', async ({ page }) => {
-  test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
-  await seedSettings(page, { hour24Clock: true });
-  const author = await register(`sticky_${randomUUID().slice(0, 8)}`, 'Riley');
-  const room = await createRoom(HOMESERVER, author.token, { name: 'Field notes' });
-  const target = await say(author, room, HUMAN);
-  for (let i = 0; i < 18; i += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    await say(author, room, `Trail note ${i}: ${HUMAN}`);
-  }
-  await page.addInitScript((id) => {
-    localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('classic'));
-  }, room);
-  await loginWithPassword(page, {
-    homeserver: HOMESERVER,
-    username: author.username,
-    password: PASSWORD,
-  });
-  await page.goto(`/home/${encodeURIComponent(room)}`);
-  const row = page.locator(`[data-message-id="${target}"]`).last();
-  await checkToolbar(row, HUMAN, 'room-partly-under-header', -6);
+test('a headerless follow-up opens the full message menu at phone zoom', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await seedSettings(page, { pageZoom: 150 });
+  const { room, row, followUp } = await openSample(page);
+  await page.goto(room);
+  const reply = row(followUp);
+  await expect(reply.locator('[data-message-sender-line]')).toHaveCount(0);
+  await reply.getByText('Thanks!', { exact: true }).tap();
+  await expect(reply.locator('[data-message-toolbar]')).toHaveCount(0);
+  const menu = page.getByRole('menu');
+  await expect(menu.locator('time')).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Reply', exact: true })).toBeInViewport();
+  await expect(menu.getByRole('menuitem', { name: 'Copy Text', exact: true })).toBeVisible();
 });

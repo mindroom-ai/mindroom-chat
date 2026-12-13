@@ -13,6 +13,7 @@ import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUt
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
+import * as readingLayout from './layout/usePhoneReadingLayout';
 import { matrixRoute } from './reminders/__tests__/fixtures';
 import { useRemindersTransports } from './reminders/useRemindersTransport';
 import type { MessageProps } from './Message';
@@ -176,10 +177,11 @@ const press = async (
     // jsdom has no PointerEvent.
     const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
     Object.defineProperty(down, 'pointerType', { value: pointerType });
+    Object.defineProperty(down, 'isPrimary', { value: true });
     target.dispatchEvent(down);
     focus?.focus();
     beforeClick?.();
-    fireEvent.click(target);
+    fireEvent.click(target, { detail: 1 });
   });
 };
 
@@ -205,6 +207,25 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it('keeps keyboard focus on the legacy path and uses the menu for a pen tap without a visible header', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const { text } = await mountMessage(false, undefined, undefined, { collapse: true });
+    act(() => row().focus());
+    expect(toolbarShown()).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+    act(() => row().blur());
+
+    const selection = document.getSelection();
+    selection?.selectAllChildren(text);
+    await press(text, 'pen', row(), () => selection?.removeAllRanges());
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    await press(text, 'pen');
+    expect(toolbarShown()).toBe(false);
+    expect(screen.getByRole('menuitem', { name: 'Reply' })).toBeTruthy();
+  });
+
   it('offers Save or Remove from Saved through the phone toolbar menu', async () => {
     allowMenuFocus();
     const { mx, text } = await mountMessage();
