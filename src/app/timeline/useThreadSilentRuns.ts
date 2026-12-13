@@ -307,7 +307,7 @@ export const projectThreadSilentRuns = (
     (event) =>
       !ignored.has(event.getSender() ?? '') &&
       !!readSilentRun(event) &&
-      (!forkEnd || compareThreadRenderOrder(event, forkEnd) < 0)
+      (!forkEnd || compareThreadRenderOrder(event, forkEnd, rootId) < 0)
   );
   const events = [
     ...ordinary.slice(0, rootAt + 1),
