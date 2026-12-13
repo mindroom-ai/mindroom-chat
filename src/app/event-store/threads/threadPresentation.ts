@@ -235,8 +235,6 @@ export const resolveThreadPresentationSnapshot = ({
           : getThreadReplyActivityTs(event, finishOf(event)) > bundleLatest.ts)
     );
   const bundledReply = outgrown ? undefined : bundle.reply;
-  const bundledId = bundledReply?.getId() ?? '';
-  const bundledFileFolded = originalTextByFile?.has(bundledId);
   const visibleCount =
     exactMessageCount ?? getVisibleThreadMessageCount(thread, fallbackMessageCount, replyEvents);
   // A cached preview can predate grouping. If the root's parts account for the whole count,
@@ -333,27 +331,36 @@ export const resolveThreadPresentationSnapshot = ({
   }
   for (const id of remaining) if (id) consider(id);
 
-  // Legacy overview text carries no ID. It can outrank a bundle by time, never a loaded
-  // reply just because an undated cache entry exists.
+  // Project a current bundle's file to its displayed owner, not to the ID-less cache.
+  const cacheAnchorId = (event?: MatrixEvent) => {
+    if (!event) return undefined;
+    const id = event.getId()!;
+    const owner = originalTextByFile?.get(id);
+    if (!owner) return id;
+    return !outgrown &&
+      (event === bundledReply || id === bundleLatest?.id) &&
+      cachedReplyTs !== undefined &&
+      isVisibleThreadReplyEvent(event, room) &&
+      !hasLoadedEveryThreadReply(thread)
+      ? owner.getId()
+      : undefined;
+  };
   const revisionTs = reply?.edit ? Math.max(reply.ts ?? 0, reply.edit.ts) : reply?.ts;
   const allowFallback = !onlyRootParts && !cachedSupersededByFoldedSecret;
-  // A folded bundled file can still date the cache until the SDK has the complete history.
-  const bundleDatesCache =
-    bundledReply &&
-    !rootMemberIds?.has(bundledId) &&
-    !knownReplies.some((event) => event?.getId() === bundledId && isFolded(event)) &&
-    (!bundledFileFolded ||
-      (isVisibleThreadReplyEvent(bundledReply, room) && !hasLoadedEveryThreadReply(thread)));
+  const datedRetainedOwner = retainedOwner && fallbackLatestReplyTs !== undefined;
+  // Only a known different sender rules out an older edit of the retained owner.
+  const distinctSender =
+    reply?.senderId && fallbackLastSenderId && reply.senderId !== fallbackLastSenderId;
+  const comparisonTs = datedRetainedOwner && distinctSender ? reply?.ts : revisionTs;
   if (
     allowFallback &&
     fallbackLatestReplyPreviewText &&
     reply &&
-    (retainedOwner && fallbackLatestReplyTs !== undefined
-      ? fallbackLatestReplyTs > (reply.ts ?? 0)
-      : (bundleDatesCache || reply.eventId === summaryReply?.getId()) &&
-        (cachedReplyTs === undefined
-          ? !bundledFileFolded && !replyEvents.length
-          : cachedReplyTs > (revisionTs ?? 0)))
+    (cachedReplyTs === undefined ? !replyEvents.length : cachedReplyTs > (comparisonTs ?? 0)) &&
+    (datedRetainedOwner ||
+      reply.eventId === cacheAnchorId(summaryReply) ||
+      (cacheAnchorId(bundledReply) &&
+        !knownReplies.some((event) => event?.getId() === bundledReply?.getId() && isFolded(event))))
   )
     reply = undefined;
   const fallback = !reply && allowFallback;
@@ -363,7 +370,8 @@ export const resolveThreadPresentationSnapshot = ({
     !text &&
     !placeholder &&
     replyEvents.findLast(
-      (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isSendPart(event.getId())
+      (event) =>
+        !!getThreadParticipantSenderId(event) && !isFolded(event) && !isSendPart(event.getId())
     );
   const display = reply ?? decryptionPlaceholder(placeholder);
   const lastSenderId =

@@ -150,6 +150,7 @@ describe('buildThreadRecord', () => {
       type: 'm.room.message',
       room_id: '!room:server',
       sender: '@sender:server',
+      origin_server_ts: 1000,
       content: {
         msgtype: 'm.file',
         body: 'notes.txt',
@@ -187,8 +188,13 @@ describe('buildThreadRecord', () => {
     const loaded = [root, caption];
     const thread = Object.assign(makeSdkThread(root, loaded, 1), { replyToEvent: caption });
     const room = makeRoom({ rootEvent: root, thread });
-    const build = (fallbackLatestReplyPreviewText?: string) =>
-      buildThreadRecord({ room, threadRootId: '$root', fallbackLatestReplyPreviewText });
+    const build = (fallbackLatestReplyPreviewText?: string, fallbackLatestReplyTs?: number) =>
+      buildThreadRecord({
+        room,
+        threadRootId: '$root',
+        fallbackLatestReplyPreviewText,
+        fallbackLatestReplyTs,
+      });
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,
       status: { replyCount: 1 },
@@ -218,13 +224,41 @@ describe('buildThreadRecord', () => {
       messageCount: 1,
     });
     expect(restored.presentation.replySource).toBeUndefined();
-    loaded.push(...makeReplies(1));
+    // An independent reply can arrive between the root and the final part of the send.
+    const independent = new MatrixEvent({
+      ...caption.event,
+      event_id: '$independent',
+      sender: '@other:server',
+      origin_server_ts: 1250,
+      content: {
+        msgtype: 'm.text',
+        body: 'Early reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
+    loaded.splice(1, 0, independent);
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,
       status: { replyCount: 2 },
-      presentation: { latestReplyPreviewText: 'Reply 0' },
+      presentation: { latestReplyPreviewText: 'Early reply' },
     });
-    loaded.splice(1, 1);
+    Object.assign(thread, {
+      findEventById: (id: string) => loaded.find((e) => e.getId() === id),
+    });
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': {
+          count: 2,
+          latest_event: caption.event,
+          'io.mindroom.latest_reply': caption.event,
+        },
+      },
+    });
+    expect(build('Newer cached reply', 3000).presentation).toMatchObject({
+      rootPreviewText: 'The notes',
+      latestReplyPreviewText: 'Newer cached reply',
+    });
+    loaded.splice(2, 1);
     expect(build().foldedAttachmentReplies).toBeUndefined();
   });
 
@@ -298,6 +332,10 @@ describe('buildThreadRecord', () => {
         fallbackLastSenderIdMap: new Map([['$root', sender]]),
       }).get('$root');
     expect(withCachedReply('Last', 2000, '@sender:server')?.presentation).toMatchObject({
+      latestReplyPreviewText: 'Edited reply',
+      latestReplyTs: 4000,
+    });
+    expect(withCachedReply('First edit', 3000, '@sender:server')?.presentation).toMatchObject({
       latestReplyPreviewText: 'Edited reply',
       latestReplyTs: 4000,
     });

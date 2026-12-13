@@ -67,7 +67,7 @@ const summaryShape = () => {
   };
 };
 
-const fixture = (bundle = summaryShape()) => {
+const fixture = (bundle: Partial<ReturnType<typeof summaryShape>> = summaryShape()) => {
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
   const room = new Room(roomId, mx, userId, { timelineSupport: true });
   mx.store.storeRoom(room);
@@ -391,7 +391,7 @@ describe('dated cached previews with related files', () => {
     vi.restoreAllMocks();
   });
 
-  const setup = async () => {
+  const setup = async (extended = true) => {
     const key = 'org.example.source_id';
     const text = reply('$description', 'Older description', 2000);
     text.content[key] = 'pair';
@@ -412,9 +412,10 @@ describe('dated cached previews with related files', () => {
     };
     // The server bundle and loaded page predate the reply held in the overview cache.
     const { room, root, mx } = fixture({
-      ...summaryShape(),
+      count: 2,
+      current_user_participated: true,
       latest_event: file,
-      'io.mindroom.latest_reply': file,
+      ...(extended && { 'io.mindroom.latest_reply': file }),
     });
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     vi.spyOn(mx, 'getRoom').mockReturnValue(room);
@@ -451,16 +452,18 @@ describe('dated cached previews with related files', () => {
   };
 
   it.each([false, true])(
-    'keeps the newer dated cache over a loaded bundled file (related attachments: %s)',
-    async (useRelated) => {
-      const { record } = await setup();
-      const result = record(useRelated);
-      if (useRelated) expect(result.foldedAttachmentReplies).toBe(1);
-      expect(result.presentation).toMatchObject({
+    'keeps the newer dated cache over a folded summary file (extended bundle: %s)',
+    async (extended) => {
+      const { thread, record } = await setup(extended);
+      expect(thread.replyToEvent?.getId()).toBe('$file');
+      expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+      const expected = {
         latestReplyPreviewText: 'Newer ordinary reply',
         latestReplyTs: 3000,
         lastSenderId: '@writer:example.org',
-      });
+      };
+      expect(record(false).presentation).toMatchObject(expected);
+      expect(record()).toMatchObject({ foldedAttachmentReplies: 1, presentation: expected });
     }
   );
 
@@ -504,17 +507,20 @@ describe('dated cached previews with related files', () => {
     });
   });
 
-  it('does not revive a stale cached reply after it is redacted from fully loaded history', async () => {
-    const { mx, thread, newer, ingest, redactNewer, record } = await setup();
-    await ingest(newer);
-    await mx.paginateEventTimeline(thread.liveTimeline, { backwards: true });
-    await redactNewer();
-    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
-    expect(record()).toMatchObject({
-      foldedAttachmentReplies: 1,
-      presentation: { latestReplyPreviewText: 'Older description', latestReplyTs: 2000 },
-    });
-  });
+  it.each([false, true])(
+    'does not revive a redacted cached reply from fully loaded history (extended bundle: %s)',
+    async (extended) => {
+      const { mx, thread, newer, ingest, redactNewer, record } = await setup(extended);
+      await ingest(newer);
+      await mx.paginateEventTimeline(thread.liveTimeline, { backwards: true });
+      await redactNewer();
+      expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+      expect(record()).toMatchObject({
+        foldedAttachmentReplies: 1,
+        presentation: { latestReplyPreviewText: 'Older description', latestReplyTs: 2000 },
+      });
+    }
+  );
 });
 
 // A redaction of a reply's edit that names an event the client does not hold reaches the copies of
