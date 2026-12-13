@@ -74,4 +74,18 @@ describe('e2e client config', () => {
         : undefined
     ).toBe(new URL(String(playwrightConfig.use?.baseURL)).origin);
   });
+
+  it.each([
+    { ci: '', video: 'on-first-retry' },
+    { ci: '1', video: 'retain-on-failure' },
+  ])("uses '$video' for Playwright video when CI='$ci'", async ({ ci, video }) => {
+    vi.stubEnv('CI', ci);
+    try {
+      vi.resetModules();
+      const { default: config } = await import('../../playwright.config');
+      expect(config.use?.video).toBe(video);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
