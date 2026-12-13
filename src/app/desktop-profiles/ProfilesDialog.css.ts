@@ -5,7 +5,10 @@ const rim = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 
 export const Dialog = style({
   selectors: {
-    '&&': { maxInlineSize: `min(${toRem(390)}, calc(100% - 2 * ${config.space.S400}))` },
+    '&&': {
+      maxInlineSize: `min(${toRem(390)}, calc(100% - 2 * ${config.space.S400}))`,
+      maxBlockSize: `min(${config.size.ModalHeight500}, calc(100% - 2 * ${config.space.S400}))`,
+    },
   },
 });
 export const Title = style({
