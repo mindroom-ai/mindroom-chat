@@ -84,11 +84,11 @@ export type ThreadPageCommit =
   | {
       kind: 'back-cache';
       events: MatrixEvent[];
-      hasMoreCachedBack: boolean;
+      unbackedBackwardGap: boolean;
       hasOlderCachedPages: boolean;
       confirmedBackwardStart?: EventTimeline;
     }
-  | { kind: 'back-network'; hasMoreCachedBack: boolean; confirmedBackwardStart?: EventTimeline }
+  | { kind: 'back-network'; confirmedBackwardStart?: EventTimeline }
   | { kind: 'front-network'; tailLoaded: boolean };
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;

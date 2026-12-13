@@ -12,7 +12,6 @@ import {
   getFirstLinkedTimeline,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
-import { reconcileThreadBackwardPagination } from '../../event-store/timeline/threadPaginationUtils';
 import {
   createPreferLiveEventMapper,
   loadThreadCachedSnapshot,
@@ -133,7 +132,6 @@ export const hydrateThreadFromCache = async (
 };
 type ThreadLatestSlice = {
   events: MatrixEvent[];
-  hasMoreCachedBack?: boolean;
   confirmedBackwardStart?: EventTimeline;
 };
 export const refreshLatestThreadSlice = async (
@@ -226,10 +224,12 @@ export const refreshLatestThreadSlice = async (
     );
   }
 
-  let hasMoreCachedBack: boolean | undefined;
-  reconcileThreadBackwardPagination(firstThreadTimeline, backwardToken, (value) => {
-    hasMoreCachedBack = value;
-  });
+  if (
+    backwardToken === null &&
+    firstThreadTimeline.getPaginationToken(Direction.Backward) !== null
+  ) {
+    firstThreadTimeline.setPaginationToken(null, Direction.Backward);
+  }
 
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-complete', {
     snapshotComplete,
@@ -240,7 +240,6 @@ export const refreshLatestThreadSlice = async (
   });
   return {
     events: allEvents,
-    hasMoreCachedBack,
     confirmedBackwardStart: backwardToken === null ? firstThreadTimeline : undefined,
   };
 };

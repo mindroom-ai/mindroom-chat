@@ -1,5 +1,5 @@
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
-import { startTransition, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { startTransition, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   Direction,
   type EventTimeline,
@@ -64,7 +64,7 @@ const initialState = {
   },
   openInFlight: false,
   history: {
-    hasMoreCachedBack: false,
+    unbackedBackwardGap: false,
     hasOlderCachedPages: false,
     tailLoaded: false,
   },
@@ -120,105 +120,46 @@ const resolveConfirmedBackwardStart = (
   previous: EventTimeline | null | undefined
 ) => (reported === currentStart ? currentStart : previous);
 
-/** State initializes before indexes and viewport consumers; opening installs separately. */
-type EventEmitterLike = {
-  on?: (...args: never[]) => unknown;
-  removeListener?: (...args: never[]) => unknown;
+const bindListeners = <E extends string>(
+  target:
+    | {
+        on(event: E, listener: (...args: never[]) => void): unknown;
+        removeListener(event: E, listener: (...args: never[]) => void): unknown;
+      }
+    | null
+    | undefined,
+  entries: ReadonlyArray<readonly [E, (...args: never[]) => void]>
+) => {
+  if (typeof target?.on !== 'function' || typeof target.removeListener !== 'function') return;
+  entries.forEach(([event, listener]) => target.on(event, listener));
+  return () => entries.forEach(([event, listener]) => target.removeListener(event, listener));
 };
 
-const isEmitter = (target: EventEmitterLike | null | undefined): boolean =>
-  typeof target?.on === 'function' && typeof target.removeListener === 'function';
-
-type ConfirmedSdkReplyCountCache = {
-  thread: Thread;
-  timelineRevision: number;
-  sdkVersion: number;
-  eventsRef: readonly MatrixEvent[] | undefined;
-  eventsLength: number;
-  rawLength: number;
-  pendingCounter: number;
-  pendingEvents: MatrixEvent[];
-  count: number;
-};
-
-/**
- * Memoizes the confirmed SDK reply count across scroll-only re-renders while invalidating
- * on thread/room SDK mutations and pending-to-confirmed local echo status changes.
- */
-const useConfirmedSdkThreadReplyCount = ({
-  room,
-  thread,
-  threadId,
-  timelineRevision,
-  enabled,
-}: {
-  room: Room | undefined;
-  thread: Thread | null | undefined;
-  threadId: string | undefined;
-  timelineRevision: number;
-  enabled: boolean;
-}): number | undefined => {
-  const sdkVersionRef = useRef(0);
-  const cacheRef = useRef<ConfirmedSdkReplyCountCache | undefined>(undefined);
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
-  const timelineRevisionRef = useRef(timelineRevision);
-  timelineRevisionRef.current = timelineRevision;
-  const [, bumpRevision] = useReducer((revision: number) => revision + 1, 0);
-
-  const read = (target: Thread | null | undefined): number | undefined => {
-    if (!target || typeof target.length !== 'number') return undefined;
-    const events = Array.isArray(target.events) ? target.events : undefined;
-    const eventsLength = events?.length ?? 0;
-    const rawLength = target.length;
-    const pendingCounter = pendingThreadReplyCount(target);
-    const currentTimelineRevision = timelineRevisionRef.current;
-    const cached = cacheRef.current;
-    if (
-      cached &&
-      cached.thread === target &&
-      cached.timelineRevision === currentTimelineRevision &&
-      cached.sdkVersion === sdkVersionRef.current &&
-      cached.eventsRef === events &&
-      cached.eventsLength === eventsLength &&
-      cached.rawLength === rawLength &&
-      cached.pendingCounter === pendingCounter &&
-      cached.pendingEvents.every((event) => event.status != null)
-    ) {
-      return cached.count;
-    }
-    const snapshot = readConfirmedSdkThreadReplyCount(target);
-    if (!snapshot) return undefined;
-    cacheRef.current = {
-      thread: target,
-      timelineRevision: currentTimelineRevision,
-      sdkVersion: sdkVersionRef.current,
-      eventsRef: events,
-      eventsLength,
-      rawLength,
-      pendingCounter,
-      pendingEvents: snapshot.pendingEvents,
-      count: snapshot.count,
-    };
-    return snapshot.count;
-  };
-
-  const count = enabled ? read(thread) : undefined;
-  const pendingEvents =
-    enabled && thread && cacheRef.current?.thread === thread ? cacheRef.current.pendingEvents : [];
-  const pendingEventsKey =
-    pendingEvents.length === 0
-      ? ''
-      : pendingEvents.map((event, index) => event.getId() ?? `pending:${index}`).join('|');
+/** Scroll renders only compare scalars and the SDK's event array identity. */
+const useConfirmedSdkThreadReplyCount = (
+  room: Room | undefined,
+  thread: Thread | null | undefined,
+  threadId: string | undefined,
+  timelineRevision: number,
+  enabled: boolean
+) => {
+  const [sdkVersion, invalidate] = useReducer((version: number) => version + 1, 0);
+  const rawLength = enabled ? thread?.length : undefined;
+  const pendingCounter = enabled ? pendingThreadReplyCount(thread) : 0;
+  const events = enabled ? thread?.events : undefined;
+  const eventsLength = events?.length;
+  const snapshot = useMemo(
+    () => (enabled ? readConfirmedSdkThreadReplyCount(thread) : undefined),
+    [enabled, thread, rawLength, pendingCounter, events, eventsLength, timelineRevision, sdkVersion]
+  );
 
   useLayoutEffect(() => {
-    if (!threadId) return undefined;
-    const invalidate = () => {
-      sdkVersionRef.current += 1;
-      cacheRef.current = undefined;
-      if (enabledRef.current) bumpRevision();
-    };
-    const onLocalEchoUpdated = (event?: MatrixEvent) => {
+    if (!enabled || !threadId) return undefined;
+    const stopThread = bindListeners<ThreadEvent.Update | ThreadEvent.NewReply>(thread, [
+      [ThreadEvent.Update, invalidate],
+      [ThreadEvent.NewReply, invalidate],
+    ]);
+    const onLocalEcho = (event?: MatrixEvent) => {
       if (!event || event.threadRootId === threadId) invalidate();
     };
     const onRedaction = (_event?: MatrixEvent, _room?: Room, redactionThreadId?: string) => {
@@ -235,60 +176,33 @@ const useConfirmedSdkThreadReplyCount = ({
         !event ||
         event.threadRootId === threadId ||
         data?.timeline?.getTimelineSet().thread?.id === threadId
-      ) {
+      )
         invalidate();
-      }
     };
-    const hasThreadEmitter = isEmitter(thread);
-    const hasRoomEmitter = isEmitter(room);
-    if (hasThreadEmitter && thread) {
-      thread.on(ThreadEvent.Update, invalidate);
-      thread.on(ThreadEvent.NewReply, invalidate);
-    }
-    if (hasRoomEmitter && room) {
-      room.on(RoomEvent.LocalEchoUpdated, onLocalEchoUpdated);
-      room.on(RoomEvent.Redaction, onRedaction);
-      room.on(RoomEvent.RedactionCancelled, invalidate);
-      room.on(RoomEvent.TimelineReset, invalidate);
-      room.on(RoomEvent.Timeline, onTimeline);
-    }
+    const stopRoom = bindListeners<RoomEvent>(room, [
+      [RoomEvent.LocalEchoUpdated, onLocalEcho],
+      [RoomEvent.Redaction, onRedaction],
+      [RoomEvent.Timeline, onTimeline],
+      [RoomEvent.RedactionCancelled, invalidate],
+      [RoomEvent.TimelineReset, invalidate],
+    ]);
     return () => {
-      if (hasThreadEmitter && thread) {
-        thread.removeListener(ThreadEvent.Update, invalidate);
-        thread.removeListener(ThreadEvent.NewReply, invalidate);
-      }
-      if (hasRoomEmitter && room) {
-        room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEchoUpdated);
-        room.removeListener(RoomEvent.Redaction, onRedaction);
-        room.removeListener(RoomEvent.RedactionCancelled, invalidate);
-        room.removeListener(RoomEvent.TimelineReset, invalidate);
-        room.removeListener(RoomEvent.Timeline, onTimeline);
-      }
+      stopThread?.();
+      stopRoom?.();
     };
-  }, [room, thread, threadId]);
+  }, [enabled, room, thread, threadId]);
 
+  const pendingEvents = snapshot?.pendingEvents;
+  // Status events wake the hook; also handle an in-place status update without an emission.
+  if (pendingEvents?.some((event) => event.status == null)) invalidate();
   useLayoutEffect(() => {
-    if (!pendingEventsKey) return undefined;
-    const subscribed = (cacheRef.current?.pendingEvents ?? []).filter((event) =>
-      isEmitter(event as unknown as EventEmitterLike)
+    if (!pendingEvents?.length) return undefined;
+    const stops = pendingEvents.map((event) =>
+      bindListeners<MatrixEventEvent>(event, [[MatrixEventEvent.Status, invalidate]])
     );
-    if (subscribed.length === 0) return undefined;
-    const onStatus = () => {
-      sdkVersionRef.current += 1;
-      cacheRef.current = undefined;
-      if (enabledRef.current) bumpRevision();
-    };
-    for (const event of subscribed) {
-      event.on(MatrixEventEvent.Status, onStatus);
-    }
-    return () => {
-      for (const event of subscribed) {
-        event.removeListener(MatrixEventEvent.Status, onStatus);
-      }
-    };
-  }, [pendingEventsKey, thread]);
-
-  return count;
+    return () => stops.forEach((stop) => stop?.());
+  }, [pendingEvents]);
+  return snapshot?.count;
 };
 
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
@@ -393,7 +307,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             backwardStart,
             current.history.confirmedBackwardStart
           ),
-          hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
+          unbackedBackwardGap: result.confirmedBackwardStart
+            ? false
+            : current.history.unbackedBackwardGap,
           tailLoaded: true,
         },
       }));
@@ -446,7 +362,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 ? { ...next.history, tailLoaded: page.tailLoaded }
                 : {
                     ...next.history,
-                    hasMoreCachedBack: page.hasMoreCachedBack,
+                    unbackedBackwardGap:
+                      page.kind === 'back-cache' ? page.unbackedBackwardGap : false,
                     hasOlderCachedPages:
                       page.kind === 'back-cache'
                         ? page.hasOlderCachedPages
@@ -471,7 +388,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           ...current,
           history: {
             ...current.history,
-            hasMoreCachedBack: false,
+            unbackedBackwardGap: false,
             hasOlderCachedPages: false,
             confirmedBackwardStart: backwardStart,
           },
@@ -637,7 +554,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               cacheComplete = complete;
               const coverage = hydratedPage?.cacheCoverage;
               const hasOlderCachedPages = hydratedPage ? hydratedPage.hasMoreBefore : false;
-              const hasMoreCachedBack = !!coverage && hasThreadCacheBackwardGap(coverage);
+              const cacheBackwardGap = !!coverage && hasThreadCacheBackwardGap(coverage);
               const confirmed =
                 (complete ||
                   (!!coverage &&
@@ -650,40 +567,33 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               const completeForWindow = cacheCompleteForWindow();
               const cacheHasTail = completeForWindow && !liveProgressed;
               const reviseTimeline = complete || cacheChangedRows;
-              publish((current) => {
-                const openBackwardStart = readOpenBackwardStart();
-                const hasOpenBackwardCursor =
-                  typeof openBackwardStart?.getPaginationToken(Direction.Backward) === 'string';
-                const boundaryAlreadyConfirmed =
-                  !hasOpenBackwardCursor &&
-                  (current.history.confirmedBackwardStart === null ||
-                    current.history.confirmedBackwardStart === openBackwardStart);
-                const clearsCachedBack =
-                  completeForWindow && !(liveProgressed && hasOpenBackwardCursor);
-                return {
-                  ...current,
-                  timelineRevision: current.timelineRevision + Number(reviseTimeline),
-                  open: {
-                    ...current.open,
-                    initialCacheHydrated: true,
-                    latestPending: cacheHasTail ? false : current.open.latestPending,
-                  },
-                  history: {
-                    ...current.history,
-                    cacheCoverage: coverage,
-                    failedBackward: clearsCachedBack ? undefined : current.history.failedBackward,
-                    hasOlderCachedPages,
-                    tailLoaded: current.history.tailLoaded || cacheHasTail,
-                    completeCacheProof: confirmed
-                      ? { roomWindow: cacheRoomWindow, replyCount: cacheReplyCount }
-                      : undefined,
-                    hasMoreCachedBack:
-                      !clearsCachedBack &&
-                      !boundaryAlreadyConfirmed &&
-                      (current.history.hasMoreCachedBack || hasMoreCachedBack),
-                  },
-                };
-              });
+              const cacheCanRecoverFailure =
+                completeForWindow &&
+                (!liveProgressed ||
+                  typeof readOpenBackwardStart()?.getPaginationToken(Direction.Backward) !==
+                    'string');
+              publish((current) => ({
+                ...current,
+                timelineRevision: current.timelineRevision + Number(reviseTimeline),
+                open: {
+                  ...current.open,
+                  initialCacheHydrated: true,
+                  latestPending: cacheHasTail ? false : current.open.latestPending,
+                },
+                history: {
+                  ...current.history,
+                  cacheCoverage: coverage,
+                  failedBackward: cacheCanRecoverFailure
+                    ? undefined
+                    : current.history.failedBackward,
+                  hasOlderCachedPages,
+                  tailLoaded: current.history.tailLoaded || cacheHasTail,
+                  completeCacheProof: confirmed
+                    ? { roomWindow: cacheRoomWindow, replyCount: cacheReplyCount }
+                    : undefined,
+                  unbackedBackwardGap: current.history.unbackedBackwardGap || cacheBackwardGap,
+                },
+              }));
             },
           }).then((result) => {
             cacheResult = result;
@@ -738,17 +648,19 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                     timelineRevision: current.timelineRevision + 1,
                   }));
                 } else {
-                  const start = observation.confirmedBackwardStart;
-                  if (start !== undefined) sdkBackwardStart = start;
-                  const complete = cacheCompleteForWindow();
+                  if (observation.kind === 'backward-boundary') {
+                    sdkBackwardStart = observation.confirmedBackwardStart;
+                  }
                   publish((current) => ({
                     ...current,
-                    history: {
-                      ...current.history,
-                      hasMoreCachedBack: !complete && observation.hasMoreCachedBack,
-                      confirmedBackwardStart:
-                        start !== undefined ? start : current.history.confirmedBackwardStart,
-                    },
+                    history:
+                      observation.kind === 'backward-boundary'
+                        ? {
+                            ...current.history,
+                            unbackedBackwardGap: false,
+                            confirmedBackwardStart: observation.confirmedBackwardStart,
+                          }
+                        : { ...current.history, unbackedBackwardGap: true },
                   }));
                 }
               },
@@ -788,14 +700,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               });
             }
             if (cacheOnly) {
-              const keptSdkCursor =
-                typeof firstTimeline?.getPaginationToken(Direction.Backward) === 'string';
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
-                history: keptSdkCursor
-                  ? { ...current.history, hasMoreCachedBack: true }
-                  : current.history,
                 timelineRevision: current.timelineRevision + 1,
               }));
               return;
@@ -881,7 +788,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   });
   const {
     openInFlight,
-    history: { confirmedBackwardStart, completeCacheProof, failedBackward, ...history },
+    history: {
+      confirmedBackwardStart,
+      completeCacheProof,
+      failedBackward,
+      unbackedBackwardGap,
+      ...history
+    },
     ...rest
   } = state;
   const thread = route.threadId ? runtimeRef.current?.room.getThread(route.threadId) : undefined;
@@ -906,7 +819,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             history: {
               ...recovered.history,
               confirmedBackwardStart: hasCursor ? undefined : start,
-              hasMoreCachedBack: hasCursor,
+              unbackedBackwardGap: false,
             },
           };
         });
@@ -952,19 +865,24 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     (confirmedBackwardStart === null || confirmedBackwardStart === backwardStart);
   const needsConfirmedSdkReplyCount =
     !hasSdkBackwardCursor && !confirmedByBoundary && (hasMatchingCompleteCache || !loadError);
-  const confirmedSdkReplyCount = useConfirmedSdkThreadReplyCount({
+  const confirmedSdkReplyCount = useConfirmedSdkThreadReplyCount(
     room,
     thread,
-    threadId: route.threadId,
-    timelineRevision: rest.timelineRevision,
-    enabled: needsConfirmedSdkReplyCount,
-  });
+    route.threadId,
+    rest.timelineRevision,
+    needsConfirmedSdkReplyCount
+  );
   const completeCacheValid =
     !hasSdkBackwardCursor &&
     hasMatchingCompleteCache &&
     (confirmedSdkReplyCount === undefined ||
       completeCacheProof.replyCount >= confirmedSdkReplyCount);
   const backwardBoundaryConfirmed = confirmedByBoundary || completeCacheValid;
+  const hasMoreCachedBack =
+    !backwardBoundaryConfirmed &&
+    (((rest.open.sdkReady || !hasMatchingCompleteCache) && hasSdkBackwardCursor) ||
+      history.hasOlderCachedPages ||
+      unbackedBackwardGap);
   return {
     snapshot: {
       ...rest,
@@ -972,6 +890,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       route,
       history: {
         ...history,
+        hasMoreCachedBack,
         backwardBoundaryConfirmed,
         loadError,
         retryableLoadError,

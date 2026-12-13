@@ -6,7 +6,6 @@ import {
   makeRoom,
   makeTimeline,
 } from '../../timeline/test-utils/RoomTimeline.test.shared';
-import { reconcileThreadBackwardPagination } from '../../event-store/timeline/threadPaginationUtils';
 import { runThreadOpenSdkBootstrap } from './threadOpenSdkBootstrap';
 import { deferred } from './test-utils/deferred';
 
@@ -180,21 +179,9 @@ describe('runThreadOpenSdkBootstrap', () => {
           .mockResolvedValue({ chunk: hasChunk ? [reply.event] : [], next_batch: nextBatch }),
         getEventMapper: () => () => reply,
       };
-      const actualPagination = await vi.importActual<
-        typeof import('../../event-store/timeline/threadPaginationUtils')
-      >('../../event-store/timeline/threadPaginationUtils');
-      vi.mocked(reconcileThreadBackwardPagination).mockImplementationOnce(
-        actualPagination.reconcileThreadBackwardPagination
-      );
-      // Simulate a partial cache with a backward cursor hydrated before bootstrap runs.
-      let hasMoreCachedBack = true;
       const persistThreadEventCache = vi.fn();
       const setSupplementalThreadEvents = vi.fn();
-      const onBootstrap = vi.fn((observation) => {
-        if (observation.kind === 'backward-availability') {
-          hasMoreCachedBack = observation.hasMoreCachedBack;
-        }
-      });
+      const onBootstrap = vi.fn();
 
       const result = await runThreadOpenSdkBootstrap(
         makeOptions(mx, room, {
@@ -218,12 +205,11 @@ describe('runThreadOpenSdkBootstrap', () => {
         expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
         expect(persistThreadEventCache).not.toHaveBeenCalled();
       }
-      expect(onBootstrap).toHaveBeenCalledWith({
-        kind: 'backward-availability',
-        hasMoreCachedBack: expectedHasMore,
-        confirmedBackwardStart: expectedConfirmed,
-      });
-      expect(hasMoreCachedBack).toBe(expectedHasMore);
+      expect(onBootstrap).toHaveBeenCalledExactlyOnceWith(
+        expectedHasMore
+          ? { kind: 'no-model-cursor' }
+          : { kind: 'backward-boundary', confirmedBackwardStart: expectedConfirmed }
+      );
     }
   );
 
@@ -251,10 +237,7 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(result).toBe(true);
     expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
     expect(persistThreadEventCache).not.toHaveBeenCalled();
-    expect(reconcileThreadBackwardPagination).not.toHaveBeenCalled();
-    expect(onBootstrap).not.toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'backward-availability' })
-    );
+    expect(onBootstrap).not.toHaveBeenCalled();
   });
 
   it.each(['context', 'missing-thread-relations', 'empty-thread-relations'])(

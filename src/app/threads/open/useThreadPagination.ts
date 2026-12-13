@@ -12,10 +12,7 @@ import {
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
-import {
-  findEarliestLoadedThreadReplyByCacheOrder,
-  reconcileThreadBackwardPagination,
-} from '../../event-store/timeline/threadPaginationUtils';
+import { findEarliestLoadedThreadReplyByCacheOrder } from '../../event-store/timeline/threadPaginationUtils';
 import {
   createPreferLiveEventMapper,
   loadThreadCachedPaginationSnapshot,
@@ -39,7 +36,6 @@ type ThreadPaginationRuntime = {
   beginThreadCacheWrite: () => PersistThreadEventCache;
   thread: Thread | null | undefined;
   threadEvents: MatrixEvent[];
-  threadHasMoreCachedBack: boolean;
   loadError?: boolean;
   retryableLoadError?: boolean;
   viewport: ThreadPrependViewportPort;
@@ -201,7 +197,10 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
             const committed = session.commitPage(lease, {
               kind: 'back-cache',
               events: cached.events,
-              hasMoreCachedBack: cached.hasMoreCachedBack,
+              unbackedBackwardGap:
+                typeof beforeToken === 'string' &&
+                liveSdkCursor == null &&
+                (!cachedTimeline || !canUpdateSdkCursor),
               hasOlderCachedPages: cached.cachedPage.hasMoreBefore,
               confirmedBackwardStart: backwardBoundaryConfirmed ? cachedTimeline : undefined,
             });
@@ -224,13 +223,11 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         if (live !== paginatedWindow) return false;
         const backwardStart = getFirstLinkedTimeline(live, Direction.Backward);
         const token = readSdkBackwardToken(thread, backwardStart, true);
-        let hasMoreCachedBack = current.threadHasMoreCachedBack;
-        reconcileThreadBackwardPagination(backwardStart, token, (value) => {
-          hasMoreCachedBack = value;
-        });
+        if (token === null && backwardStart.getPaginationToken(Direction.Backward) !== null) {
+          backwardStart.setPaginationToken(null, Direction.Backward);
+        }
         const committed = session.commitPage(lease, {
           kind: 'back-network',
-          hasMoreCachedBack,
           confirmedBackwardStart: token === null ? backwardStart : undefined,
         });
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');

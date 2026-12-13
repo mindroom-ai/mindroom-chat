@@ -9,6 +9,7 @@ import {
   EventStatus,
   type IEvent,
   MatrixEvent,
+  MatrixEventEvent,
   PendingEventOrdering,
   Room,
   RoomEvent,
@@ -680,7 +681,7 @@ describe('thread session opening', () => {
         view.session.commands.commitPage(lease, {
           kind: 'back-cache',
           events: [fixture.reply],
-          hasMoreCachedBack: true,
+          unbackedBackwardGap: false,
           hasOlderCachedPages: true,
         })
       ).toBe(true);
@@ -1331,6 +1332,7 @@ describe('thread session first paint', () => {
     const cursorView = renderOpen(cursorFixture.runtime);
     try {
       await act(async () => undefined);
+      expect(cursorFixture.thread.on).not.toHaveBeenCalled();
       const relationSpies = cursorReplies.map((event) => vi.spyOn(event, 'isRelation'));
       const redactedSpies = cursorReplies.map((event) => vi.spyOn(event, 'isRedacted'));
       for (let i = 0; i < 20; i += 1) {
@@ -1490,6 +1492,56 @@ describe('thread session first paint', () => {
       expect(cacheView.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
     } finally {
       cacheView.unmount();
+    }
+  });
+
+  it('tracks replacement pending event objects even when the event ID is unchanged', async () => {
+    const fixture = openFixture();
+    const pending = extraReply(fixture, '~pending', 10);
+    const replacement = extraReply(fixture, '~pending', 10);
+    pending.setStatus(EventStatus.NOT_SENT);
+    replacement.setStatus(EventStatus.NOT_SENT);
+    const events = [fixture.reply, pending];
+    const thread = Object.assign(fixture.thread, { id: '$a', length: 2, events });
+    const emitter = new EventEmitter();
+    Object.assign(thread, {
+      on: emitter.on.bind(emitter),
+      removeListener: emitter.removeListener.bind(emitter),
+    });
+    fixture.thread.initialize = () => new Promise(() => {});
+    const view = renderOpen(fixture.runtime);
+    try {
+      await act(async () => undefined);
+      expect(view.session.snapshot.history.confirmedSdkReplyCount).toBe(1);
+      act(() => {
+        events[1] = replacement;
+        emitter.emit(ThreadEvent.Update);
+      });
+      expect(pending.listenerCount(MatrixEventEvent.Status)).toBe(0);
+      expect(replacement.listenerCount(MatrixEventEvent.Status)).toBe(1);
+      expect(view.session.snapshot.history.confirmedSdkReplyCount).toBe(1);
+      act(() => replacement.setStatus(null));
+      expect(view.session.snapshot.history.confirmedSdkReplyCount).toBe(2);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('refreshes a pending reply count after an in-place status change without an SDK emission', async () => {
+    const fixture = openFixture();
+    const pending = extraReply(fixture, '~pending', 10);
+    pending.setStatus(EventStatus.SENDING);
+    Object.assign(fixture.thread, { id: '$a', length: 2, events: [fixture.reply, pending] });
+    fixture.thread.initialize = () => new Promise(() => {});
+    const view = renderOpen(fixture.runtime);
+    try {
+      await act(async () => undefined);
+      expect(view.session.snapshot.history.confirmedSdkReplyCount).toBe(1);
+      pending.status = null;
+      view.rerender({ roomId: fixture.runtime.room.roomId, threadId: '$a' });
+      expect(view.session.snapshot.history.confirmedSdkReplyCount).toBe(2);
+    } finally {
+      view.unmount();
     }
   });
 

@@ -615,6 +615,26 @@ describe('confirmedSdkThreadReplyCount', () => {
     }
   });
 
+  it('keeps the confirmed event floor when a detached SDK counter lags the loaded replies', () => {
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const room = new Room(roomId, mx, userId, {
+        pendingEventOrdering: PendingEventOrdering.Detached,
+      });
+      const root = new MatrixEvent(message(rootId, 1));
+      const replies = [new MatrixEvent(reply(1)), new MatrixEvent(reply(2))];
+      const thread = room.createThread(rootId, root, replies, false);
+      expect(thread.events).toEqual(expect.arrayContaining(replies));
+      vi.spyOn(thread, 'length', 'get').mockReturnValue(1);
+      expect(confirmedSdkThreadReplyCount(thread)).toBe(2);
+    } finally {
+      Thread.hasServerSideSupport = prevSupport;
+    }
+  });
+
   it('does not double-subtract chronological local echoes on partial timelines with keepThreadReplyCounts or opened threads', async () => {
     const prevSupport = Thread.hasServerSideSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
@@ -735,7 +755,14 @@ describe('confirmedSdkThreadReplyCount', () => {
           const pending = makePending('~local:detached', 120, EventStatus.SENDING);
           detached.room.addPendingEvent(pending, 'txn-~local:detached');
           expect(detached.thread.length).toBe(12);
+          const relationReads = detached.thread.events.map((event) =>
+            vi.spyOn(event, 'isRelation')
+          );
           expect(confirmedSdkThreadReplyCount(detached.thread)).toBe(11);
+          relationReads.forEach((spy) => {
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+          });
           detached.room.updatePendingEvent(pending, EventStatus.NOT_SENT);
           expect(detached.thread.length).toBe(12);
           expect(confirmedSdkThreadReplyCount(detached.thread)).toBe(11);

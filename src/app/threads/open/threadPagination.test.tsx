@@ -100,7 +100,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       beginThreadCacheWrite: runtime.beginCacheWrite,
       thread: withThread ? thread : undefined,
       threadEvents: renderedEvents,
-      threadHasMoreCachedBack: true,
       loadError: failedOpen || session.snapshot.history.loadError,
       viewport,
     });
@@ -259,7 +258,7 @@ describe('thread pagination request ownership', () => {
         expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
           kind: 'back-cache',
           events: cached.events,
-          hasMoreCachedBack: false,
+          unbackedBackwardGap: false,
           hasOlderCachedPages: false,
           confirmedBackwardStart: undefined,
         });
@@ -352,7 +351,6 @@ describe('thread pagination request ownership', () => {
           );
           expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
             kind: 'back-network',
-            hasMoreCachedBack: false,
             confirmedBackwardStart: live,
           });
         } else {

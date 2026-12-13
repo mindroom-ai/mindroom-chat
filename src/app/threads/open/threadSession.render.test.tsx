@@ -138,7 +138,6 @@ const mountThreadSession = async ({
       beginThreadCacheWrite: runtime.beginCacheWrite,
       thread: timeline.thread,
       threadEvents: timeline.ownThreadEvents,
-      threadHasMoreCachedBack: history.hasMoreCachedBack,
       loadError: history.loadError,
       retryableLoadError: history.retryableLoadError,
       viewport: { begin: () => true, waitForQuiescence: async () => undefined, finish: () => {} },

@@ -16,7 +16,6 @@ import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCac
 import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';
-import { reconcileThreadBackwardPagination } from '../../event-store/timeline/threadPaginationUtils';
 import {
   getFirstLinkedTimeline,
   getLinkedTimelines,
@@ -40,11 +39,8 @@ import type { PersistThreadEventCache } from '../../event-store/engine/enginePer
 type ThreadBootstrapObservation =
   | { kind: 'root-ready'; empty?: boolean }
   | { kind: 'load-error'; retryableCursor?: boolean }
-  | {
-      kind: 'backward-availability';
-      hasMoreCachedBack: boolean;
-      confirmedBackwardStart?: EventTimeline | null;
-    };
+  | { kind: 'backward-boundary'; confirmedBackwardStart: EventTimeline | null }
+  | { kind: 'no-model-cursor' };
 type RunThreadOpenSdkBootstrapOptions = {
   debugTraceId: string | undefined;
   isMounted: () => boolean;
@@ -171,14 +167,10 @@ export const runThreadOpenSdkBootstrap = async ({
           backwardToken
         );
       }
-      if (mappedEvents.length > 0 || backwardToken === null) {
-        reconcileThreadBackwardPagination(undefined, backwardToken, (hasMoreCachedBack) =>
-          onBootstrap({
-            kind: 'backward-availability',
-            hasMoreCachedBack,
-            confirmedBackwardStart: backwardToken === null ? null : undefined,
-          })
-        );
+      if (backwardToken === null) {
+        onBootstrap({ kind: 'backward-boundary', confirmedBackwardStart: null });
+      } else if (backwardToken && mappedEvents.length) {
+        onBootstrap({ kind: 'no-model-cursor' });
       }
       if (mappedEvents.length) {
         logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-relations-fallback', {
@@ -317,13 +309,12 @@ export const runThreadOpenSdkBootstrap = async ({
     threadModel.rootEvent,
     sdkBackwardToken
   );
-  reconcileThreadBackwardPagination(firstThreadTimeline, sdkBackwardToken, (hasMoreCachedBack) =>
-    onBootstrap({
-      kind: 'backward-availability',
-      hasMoreCachedBack,
-      confirmedBackwardStart: sdkBackwardToken === null ? firstThreadTimeline : undefined,
-    })
-  );
+  if (sdkBackwardToken === null) {
+    if (firstThreadTimeline.getPaginationToken(Direction.Backward) !== null) {
+      firstThreadTimeline.setPaginationToken(null, Direction.Backward);
+    }
+    onBootstrap({ kind: 'backward-boundary', confirmedBackwardStart: firstThreadTimeline });
+  }
 
   // Newly created models still need the caller's history refresh to exhaust
   // fallback pagination cursors and settle the open-thread render state.

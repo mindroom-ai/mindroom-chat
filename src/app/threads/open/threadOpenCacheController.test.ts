@@ -110,7 +110,7 @@ describe('refreshLatestThreadSlice', () => {
       expect(beforeToken).toBeNull();
       expect(tailLoaded).toBe(true);
       expect(snapshotComplete).toBe(true);
-      expect(result?.hasMoreCachedBack).toBe(false);
+      expect(result?.confirmedBackwardStart?.getPaginationToken(Direction.Backward)).toBeNull();
     }
   );
 
@@ -119,7 +119,7 @@ describe('refreshLatestThreadSlice', () => {
 
     const result = await refresh();
 
-    expect(result?.hasMoreCachedBack).toBe(false);
+    expect(result?.confirmedBackwardStart?.getPaginationToken(Direction.Backward)).toBeNull();
     expect(paginateEventTimeline).not.toHaveBeenCalled();
     expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
   });
@@ -160,7 +160,6 @@ describe('refreshLatestThreadSlice', () => {
     expect(paginateEventTimeline).toHaveBeenCalledTimes(2);
     expect(result).toEqual({
       events: [replyEvent],
-      hasMoreCachedBack: undefined,
       confirmedBackwardStart: undefined,
     });
     expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(

@@ -1,5 +1,6 @@
 import {
   MatrixEventEvent,
+  PendingEventOrdering,
   RoomEvent,
   THREAD_RELATION_TYPE,
   ThreadEvent,
@@ -23,6 +24,7 @@ type ThreadSummary = IThreadBundledRelationship;
 type ThreadReplyCounter = {
   replyCount: number;
   pendingReplyCount: number;
+  pendingEventOrdering: PendingEventOrdering;
   summaryLatest?: { id: string; ts: number };
 };
 
@@ -49,13 +51,6 @@ const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): 
 
 const impliedReplyCount = (thread: Thread, summary: ThreadSummary): number =>
   summary.count + countRepliesAfterSummary(confirmedReplies(thread), summary);
-
-/** Mirrors `Thread.isCountedBySummary` in matrix-js-sdk. */
-const isCountedByThreadSummary = (
-  summaryLatest: ThreadReplyCounter['summaryLatest'],
-  event: MatrixEvent
-): boolean =>
-  !!summaryLatest && (event.getId() === summaryLatest.id || event.getTs() < summaryLatest.ts);
 
 /** The SDK folds pending (including detached) echoes into length, not its confirmed counter. */
 export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
@@ -86,7 +81,17 @@ export const readConfirmedSdkThreadReplyCount = (
   const pendingCounter = counter.pendingReplyCount ?? 0;
   const hasSdkReplyCounter =
     typeof counter.replyCount === 'number' && typeof counter.pendingReplyCount === 'number';
+  const sdkReplyCount = thread.length - pendingCounter;
   const events = Array.isArray(thread.events) ? thread.events : [];
+  // The SDK counter can lag loaded events. The event count bounds the confirmed floor
+  // without a scan; a zero chronological pending counter alone cannot rule out local echoes.
+  if (
+    hasSdkReplyCounter &&
+    (events.length === 0 || counter.pendingEventOrdering === PendingEventOrdering.Detached) &&
+    events.length <= Math.max(0, sdkReplyCount)
+  ) {
+    return { count: Math.max(0, sdkReplyCount), pendingEvents: [] };
+  }
   let confirmedInEvents = 0;
   const pendingEvents: MatrixEvent[] = [];
   for (const event of events) {
@@ -106,7 +111,6 @@ export const readConfirmedSdkThreadReplyCount = (
       pendingEvents,
     };
   }
-  const sdkReplyCount = thread.length - pendingCounter;
   if (pendingEvents.length === 0) {
     return {
       count: Math.max(confirmedInEvents, sdkReplyCount),
@@ -114,8 +118,13 @@ export const readConfirmedSdkThreadReplyCount = (
     };
   }
   let pendingCountedInReplyCount = 0;
+  const { summaryLatest } = counter;
   for (const event of pendingEvents) {
-    if (!isCountedByThreadSummary(counter.summaryLatest, event)) {
+    // Mirrors the SDK's Thread.isCountedBySummary.
+    if (!(
+      summaryLatest &&
+      (event.getId() === summaryLatest.id || event.getTs() < summaryLatest.ts)
+    )) {
       pendingCountedInReplyCount += 1;
     }
   }
