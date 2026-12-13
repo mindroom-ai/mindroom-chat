@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { ClientEvent, createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -183,23 +184,39 @@ describe('resolveCachedOverviewUpdate', () => {
         [older, newer],
       ] as const) {
         const room = makeRosteredRoom();
-        const copy = (edit: typeof older) => {
+        const copy = (edit?: typeof older) => {
           const event = new MatrixEvent({
             ...cachedEditedRootPage.rootEvent,
             room_id: room.roomId,
           });
-          event.makeReplaced(new MatrixEvent({ ...edit, room_id: room.roomId }));
+          if (edit) event.makeReplaced(new MatrixEvent({ ...edit, room_id: room.roomId }));
           return event;
         };
         const rootEvent = copy(live);
+        const readCache = () =>
+          resolveCachedOverviewUpdate({
+            rootId,
+            room,
+            mapper: (raw) => new MatrixEvent(raw),
+            cachedPage: { ...cachedEditedRootPage, events: [cached] },
+          })!;
+        expect(readCache().root?.edit?.eventId).toBe(cached.event_id);
+
+        const mx = room.client;
+        const stop = keepSyncedEdits(mx);
+        onTestFinished(() => {
+          stop();
+          keepSyncedEdits(mx)();
+        });
+        mx.emit(ClientEvent.Event, new MatrixEvent({ ...newer, room_id: room.roomId }));
+        expect(getSyncedEdit(rootId, mx)?.getId()).toBe('$newer');
+        // Without an independently observed edit, sync still replaces the original.
+        const lone = buildThreadRecord({ room, threadRootId: rootId, threadRootEvent: copy() });
+        expect(lone.presentation.rootSource?.edit?.eventId).toBe('$newer');
+
         room.getUnfilteredTimelineSet().addLiveEvent(rootEvent, { addToState: false });
-        const history = resolveCachedOverviewUpdate({
-          rootId,
-          room,
-          mapper: (raw) => new MatrixEvent(raw),
-          cachedPage: { ...cachedEditedRootPage, events: [cached] },
-        })!;
-        expect(history.root?.edit?.eventId).toBe(cached.event_id);
+        const history = readCache();
+        if (live === newer) expect.soft(history.root?.edit?.eventId).toBe(editId);
         const record = buildThreadRecord({ room, threadRootId: rootId, history });
         const read = createCheckpointRoomReader(room, room.myUserId);
         const { next } = read(undefined, undefined, undefined, undefined, { record, history });
@@ -222,6 +239,9 @@ describe('resolveCachedOverviewUpdate', () => {
         });
         const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [history, fetched]);
         expect.soft(rows.get(rootId)?.root?.edit?.eventId).toBe(editId);
+
+        room.redactedBundledEdits.add(older.event_id);
+        expect(readCache().root?.edit?.eventId).toBe('$newer');
       }
     }
   );

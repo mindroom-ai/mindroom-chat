@@ -1,5 +1,6 @@
 import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { getSerializedReplacementEventId } from '../../matrix/editEvent';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import {
   compareReplacementRevision,
@@ -115,20 +116,7 @@ export const resolveThreadRevision = (
     saved?.eventId === id && (!saved.edit || !isThreadEventRemoved(room, saved.edit.eventId, page))
       ? { source: saved }
       : undefined;
-  for (const event of copies) {
-    if (event?.getId?.() !== id || event === best?.event || isUnreadableYet(event)) continue;
-    if (event.isRedacted?.()) return undefined;
-    if (room.roomId && event.getRoomId?.() && event.getRoomId() !== room.roomId) continue;
-    const sender = best?.source.senderId;
-    if (sender && event.getSender?.() !== sender) continue;
-    const candidates =
-      event instanceof MatrixEvent
-        ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client))
-        : [];
-    if (page?.edits?.length) candidates.push(...page.edits);
-    const edits = candidates.filter((edit) =>
-      threadEditRevision(room, id, event.getSender(), edit, event.getType(), page)
-    );
+  const observe = (event: MatrixEvent, edits: MatrixEvent[]) => {
     const { shown, content } = edits.length
       ? resolveMessageEdits(event, edits)
       : {
@@ -155,9 +143,39 @@ export const resolveThreadRevision = (
         threadPreviewSource(candidate),
         threadPreviewSource(best)
       );
-      if (order < 0 || (order === 0 && best.event)) continue;
+      if (order < 0 || (order === 0 && best.event)) return;
     }
     best = candidate;
+  };
+  for (const event of copies) {
+    if (event?.getId?.() !== id || event === best?.event || isUnreadableYet(event)) continue;
+    if (event.isRedacted?.()) return undefined;
+    if (room.roomId && event.getRoomId?.() && event.getRoomId() !== room.roomId) continue;
+    const sender = best?.source.senderId;
+    if (sender && event.getSender?.() !== sender) continue;
+    const candidates =
+      event instanceof MatrixEvent
+        ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client))
+        : [];
+    if (page?.edits?.length) candidates.push(...page.edits);
+    const edits = candidates.filter((edit) =>
+      threadEditRevision(room, id, event.getSender(), edit, event.getType(), page)
+    );
+    observe(event, edits);
+    // Sync or timeline relations can mask a copy's completed edit. Keep the copy's
+    // own observation in the same comparison, never the unedited original.
+    if (
+      edits.length > 1 &&
+      event instanceof MatrixEvent &&
+      edits.some((edit) => edit.getId() !== edits[0]?.getId())
+    ) {
+      const bundled = getSerializedReplacementEventId(event);
+      const own = edits.filter(
+        (edit) =>
+          edit === event.replacingEvent() || edit.getId() === bundled || page?.edits?.includes(edit)
+      );
+      if (own.length && own.length < edits.length) observe(event, own);
+    }
   }
   return best;
 };
