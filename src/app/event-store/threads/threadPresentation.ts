@@ -14,7 +14,6 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
-import type { ReplacementRevision } from '../../matrix/eventRevision';
 import { resolveThreadRevision, threadPreviewSource, type ThreadRevision, type ThreadSource } from './threadRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { getMemberDisplayName } from '../../matrix/room';
@@ -50,8 +49,7 @@ export type ThreadPresentationSnapshot = {
   lastSenderDisplayName: string | undefined;
   messageCount: number;
   /** Matrix revisions that actually supplied the displayed text (not the newest thread event). */
-  rootEdit?: ReplacementRevision;
-  rootEncrypted?: boolean;
+  rootSource?: ThreadSource;
   captionSource?: ThreadSource;
   replySource?: ThreadSource;
 };
@@ -103,8 +101,7 @@ const resolveRootPreview = ({
   });
   return {
     rootPreviewText,
-    rootEdit: rootPreviewText === source?.text ? source?.edit : undefined,
-    ...(source?.encrypted && { rootEncrypted: true }),
+    rootSource: rootPreviewText === source?.text ? source : undefined,
   };
 };
 
@@ -127,10 +124,9 @@ export const resolveThreadPrimaryPresentation = (
     thread,
   });
   const rootPreview = resolveRootPreview(options);
-  const rootPreviewLocalization = getThreadPreviewLocalization(
-    getEventPreviewContent(rootEvent),
-    rootPreview.rootPreviewText
-  );
+  const rootPreviewLocalization = rootPreview.rootSource
+    ? rootPreview.rootSource.localization
+    : getThreadPreviewLocalization(getEventPreviewContent(rootEvent), rootPreview.rootPreviewText);
   return {
     summaryInfo,
     summaryText: summaryInfo?.summaryText,
@@ -255,6 +251,9 @@ export const resolveThreadPresentationSnapshot = ({
     const extra = remaining.delete(id);
     const isCaption = id === rootCaptionId;
     if (!isCaption && rootMemberIds?.has(id)) return;
+    // An ordinary edit cannot move an older loaded event ahead of the displayed reply.
+    const activity = loaded && getThreadReplyActivityTs(loaded, finishOf(loaded));
+    if (!extra && reply && activity !== undefined && activity <= (reply.ts ?? 0)) return;
     const retained = isCaption ? evidence?.caption : saved;
     const revision = resolveThreadRevision(
       room,
@@ -270,7 +269,7 @@ export const resolveThreadPresentationSnapshot = ({
       return;
     }
     if (event && (!isVisibleThreadReplyEvent(event, room) || isFolded(event) || isThreadSummaryContent(content ?? {}))) return;
-    const ts = event ? getThreadReplyActivityTs(event, finishOf(event)) : source.ts;
+    const ts = event ? (event === loaded ? activity : getThreadReplyActivityTs(event, finishOf(event))) : source.ts;
     if (reply && (ts ?? 0) <= (reply.ts ?? 0)) return;
     const preview = threadPreviewSource(revision);
     if (preview.text) reply = { ...preview, ts };
@@ -284,11 +283,12 @@ export const resolveThreadPresentationSnapshot = ({
   // Legacy overview text carries no ID. It can outrank a bundle by time, never a loaded
   // reply just because an undated cache entry exists.
   const revisionTs = reply && Math.max(reply.ts ?? 0, reply.edit?.ts ?? 0);
-  if (!onlyRootParts && !cachedSupersededByFoldedSecret && fallbackLatestReplyPreviewText &&
-      (reply?.eventId === bundledReply?.getId() || reply?.eventId === summaryReply?.getId() || bundledReply) &&
+  const allowFallback = !onlyRootParts && !cachedSupersededByFoldedSecret;
+  if (allowFallback && fallbackLatestReplyPreviewText && reply &&
+      (bundledReply || reply.eventId === summaryReply?.getId()) &&
       (cachedReplyTs === undefined ? !replyEvents.length : cachedReplyTs > (revisionTs ?? 0)))
     reply = undefined;
-  const fallback = !reply && !onlyRootParts && !cachedSupersededByFoldedSecret;
+  const fallback = !reply && allowFallback;
   const text = reply?.text ?? (fallback ? fallbackLatestReplyPreviewText : undefined);
   const lastEvent = !text && replyEvents.findLast(
     (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
@@ -330,7 +330,7 @@ export const resolveThreadPresentationSnapshot = ({
     }),
     latestReplyPreviewText: text,
     ...(reply && { replySource: reply }),
-    latestReplyTs: reply ? revisionTs || undefined : fallback ? fallbackLatestReplyTs : undefined,
+    latestReplyTs: reply ? revisionTs : fallback ? fallbackLatestReplyTs : undefined,
     ...(reply?.localization && { latestReplyPreviewLocalization: reply.localization }),
     lastSenderId,
     lastSenderDisplayName,

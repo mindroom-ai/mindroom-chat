@@ -86,7 +86,7 @@ export const resolveThreadRevision = (
         eventId: id,
         edit,
         senderId: event.getSender?.(),
-        encrypted: !!(event.isEncrypted?.() || shown?.isEncrypted()),
+        encrypted: !!event.isEncrypted?.() || edits.some((edit) => edit.isEncrypted()),
       },
     };
   }

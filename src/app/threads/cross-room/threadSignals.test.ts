@@ -43,9 +43,10 @@ type EventSpec = {
   sender?: string;
   type?: string;
   content?: Record<string, unknown>;
+  editOf?: string;
 };
 
-const event = ({ id, ts, sender = BOB, type = 'm.room.message', content }: EventSpec) =>
+const event = ({ id, ts, sender = BOB, type = 'm.room.message', content, editOf }: EventSpec) =>
   new MatrixEvent({
     event_id: id,
     room_id: ROOM_ID,
@@ -55,7 +56,7 @@ const event = ({ id, ts, sender = BOB, type = 'm.room.message', content }: Event
     content: {
       ...(type === 'm.room.message' ? { msgtype: 'm.text', body: id } : {}),
       ...content,
-      ...(id === ROOT ? {} : { 'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT } }),
+      ...(id !== ROOT && { 'm.relates_to': { rel_type: editOf ? RelationType.Replace : RelationType.Thread, event_id: editOf ?? ROOT } }),
     },
   });
 
@@ -139,28 +140,6 @@ const setup = async (
   return { mx, room, thread };
 };
 
-/** A MindRoom edit: the whole new content at the top level and in m.new_content. */
-const edit = (
-  id: string,
-  targetId: string,
-  ts: number,
-  content: Record<string, unknown>,
-  sender = AGENT
-) =>
-  new MatrixEvent({
-    event_id: id,
-    room_id: ROOM_ID,
-    sender,
-    type: 'm.room.message',
-    origin_server_ts: ts,
-    content: {
-      msgtype: 'm.text',
-      body: `* ${String(content.body ?? '')}`,
-      ...content,
-      'm.new_content': { msgtype: 'm.text', ...content },
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: targetId },
-    },
-  });
 describe('readThreadSignals', () => {
   let previousThreadSupport: FeatureSupport;
 
@@ -649,9 +628,18 @@ describe('readThreadSignals', () => {
 
     const long = event({ id: '$long', ts: 2000, sender: AGENT });
     long.makeReplaced(
-      edit('$long-edit', '$long', 2000 + FINISHED_AFTER_MS + 30_000, {
-        body: 'Done',
-        'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+      event({
+        id: '$long-edit',
+        editOf: '$long',
+        ts: 2000 + FINISHED_AFTER_MS + 30_000,
+        sender: AGENT,
+        content: {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Done',
+            'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+          },
+        },
       })
     );
     const { room: finished } = await setup(ME, [long]);
@@ -663,9 +651,18 @@ describe('readThreadSignals', () => {
 
     const quick = event({ id: '$quick', ts: 2000, sender: AGENT });
     quick.makeReplaced(
-      edit('$quick-edit', '$quick', 12_000, {
-        body: 'Done',
-        'io.mindroom.ai_run': { version: 1, status: 'completed' },
+      event({
+        id: '$quick-edit',
+        editOf: '$quick',
+        ts: 12_000,
+        sender: AGENT,
+        content: {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Done',
+            'io.mindroom.ai_run': { version: 1, status: 'completed' },
+          },
+        },
       })
     );
     const { room: fast } = await setup(ME, [quick]);
@@ -709,10 +706,19 @@ describe('readThreadSignals', () => {
 
     const finishedWithPendingRun = event({ id: '$finish-pending-run', ts: 2000, sender: AGENT });
     finishedWithPendingRun.makeReplaced(
-      edit('$finish-pending-run-edit', '$finish-pending-run', 2000 + FINISHED_AFTER_MS + 10_000, {
-        body: 'Done',
-        'io.mindroom.ai_run': { ...earlyRun, status: 'pending' },
-        'io.mindroom.stream_status': 'completed',
+      event({
+        id: '$finish-pending-run-edit',
+        editOf: '$finish-pending-run',
+        ts: 2000 + FINISHED_AFTER_MS + 10_000,
+        sender: AGENT,
+        content: {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Done',
+            'io.mindroom.ai_run': { ...earlyRun, status: 'pending' },
+            'io.mindroom.stream_status': 'completed',
+          },
+        },
       })
     );
     const { room: r3 } = await setup(ME, [finishedWithPendingRun]);
@@ -877,6 +883,29 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });
+
+  /** A MindRoom edit: the whole new content at the top level and in m.new_content. */
+  const edit = (
+    id: string,
+    targetId: string,
+    ts: number,
+    content: Record<string, unknown>,
+    sender = AGENT
+  ) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: ROOM_ID,
+      sender,
+      type: 'm.room.message',
+      origin_server_ts: ts,
+      content: {
+        msgtype: 'm.text',
+        body: `* ${String(content.body ?? '')}`,
+        ...content,
+        'm.new_content': { msgtype: 'm.text', ...content },
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: targetId },
+      },
+    });
 
   it('previews the finish of an older reply without changing what counts as news', async () => {
     const reply = event({ id: '$stream', ts: 2000, sender: AGENT });

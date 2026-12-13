@@ -414,7 +414,7 @@ export const createCheckpointRoomReader = (
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =
       encrypted ||
-      p.rootEncrypted ||
+      p.rootSource?.encrypted ||
       localTitle?.isEncrypted() ||
       p.replySource?.encrypted ||
       p.captionSource?.encrypted;
@@ -444,9 +444,9 @@ export const createCheckpointRoomReader = (
       unread: !pointersOnly || rootSender ? !!rootUnread : undefined,
       unreadReply: !pointersOnly || rootSender ? unreadReply : undefined,
       rootEdit:
-        pointersOnly && compareReplacementRevision(p.rootEdit, fact?.rootEdit) < 0
+        pointersOnly && compareReplacementRevision(p.rootSource?.edit, fact?.rootEdit) < 0
           ? fact?.rootEdit
-          : p.rootEdit,
+          : p.rootSource?.edit,
       titleId: keepTitle ? fact?.titleId : title?.eventId,
       titleTs: keepTitle ? fact?.titleTs : title?.eventTs,
       titleEditId: keepTitle ? fact?.titleEditId : title?.replacingEventId,
@@ -499,7 +499,7 @@ export const createCheckpointRoomReader = (
         people: p.peopleIds ?? [],
         participants: p.participantIds,
         title,
-        root: p.rootPreviewText,
+        root: (p.captionSource ?? p.rootSource)?.text,
         caption: p.captionSource && {
           eventId: p.captionSource.eventId,
           edit: p.captionSource.edit,
