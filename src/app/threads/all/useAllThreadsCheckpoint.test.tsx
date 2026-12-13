@@ -406,6 +406,49 @@ const editCaption = (id: string, ts: number, body: string) =>
     'm.new_content': { msgtype: 'm.text', body },
   });
 
+it('updates an offscreen folded caption from sync without replacing its answer', async () => {
+  const { file, text } = foldedSend();
+  const answer = reply('$answer', 300, 'Bring a spade', { 'm.mentions': { user_ids: [ME] } });
+  answer.event.sender = '@helper:example.org';
+  const warm = setup().roomById.get(ORCHARD)!;
+  await warm.addLiveEvents([file, text, answer], { addToState: false, fromCache: true });
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    captureLive(warm, liveEntry(warm)),
+  ]);
+  const { mx, page, roomById, entry } = setup(false, 'Rosemary');
+  const room = roomById.get(ORCHARD)!;
+  const stop = keepSyncedEdits(mx);
+  try {
+    const view = render(page(false));
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(entry(ORCHARD)?.summaryText).toBe('Lavender'));
+    const edit = editCaption('$new', 400, 'Rosemary');
+    await act(async () => {
+      await room.addLiveEvents([edit], { addToState: false });
+      mx.emit(ClientEvent.Event, edit);
+    });
+    expect(room.findEventById('$caption')).toBeFalsy();
+    expect.soft(status.dataset).toMatchObject({
+      localRoots: '0',
+      count: '1',
+      preview: 'Bring a spade',
+    });
+    expect.soft(entry(ORCHARD)?.summaryText).toBe('Rosemary');
+    expect.soft(entry(ORCHARD)?.searchableText).not.toContain('lavender');
+    view.unmount();
+    expect(await savedRow()).toMatchObject({
+      replyId: '$answer',
+      presentation: {
+        root: 'Rosemary',
+        caption: { eventId: '$caption', edit: { eventId: '$new' } },
+        replyParticipation: { eventId: '$answer', senderId: answer.getSender() },
+      },
+    });
+  } finally {
+    stop();
+  }
+});
+
 it.each(['latest_event', 'io.mindroom.latest_reply'])(
   'recaptures a folded caption edited only in %s on a partial listing',
   async (key) => {
@@ -2303,6 +2346,44 @@ it('refreshes a mounted detached reply on sync before the thread loads', async (
   } finally {
     stop();
   }
+});
+
+it('keeps a newer bundled root edit and its mention after the cached event scrolls away', async () => {
+  const warm = setup().roomById.get(ORCHARD)!;
+  await warm.addLiveEvents([root(), reply('$answer', 200, 'Bring a spade')], {
+    addToState: false,
+    fromCache: true,
+  });
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    captureLive(warm, liveEntry(warm)),
+  ]);
+  const edit = reply('$edit', 300, '* Rosemary', {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+    'm.new_content': { msgtype: 'm.text', body: 'Rosemary', 'm.mentions': { user_ids: [ME] } },
+  });
+  const cached = root();
+  cached.setUnsigned({ 'm.relations': { 'm.replace': edit.event } });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [cached.event]);
+  await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const { page, entry, reportViewport, roomById } = setup(false, 'Rosemary');
+  const view = render(page(false));
+  const status = screen.getByRole('status');
+  const edited = { rootPreviewText: 'Rosemary', isInvolved: true, isForUser: true };
+  await waitFor(() => expect(entry(ORCHARD)).toMatchObject(edited));
+  expect(roomById.get(ORCHARD)!.findEventById('$root')).toBeFalsy();
+  const show = (key: string) =>
+    act(() => reportViewport({ scrollTop: 0, anchors: [{ key, offset: 0 }] }));
+  show(entry(ORCHARD)!.key);
+  show(getCrossRoomThreadIndexKey(GARDEN, '$offscreen'));
+  view.rerender(page(false, [], 1));
+  expect(status.dataset.localRoots).toBe('0');
+  expect.soft(status.dataset.count).toBe('1');
+  expect.soft(entry(ORCHARD)).toMatchObject(edited);
+  view.unmount();
+  expect(await savedRow()).toMatchObject({
+    rootEdit: { eventId: '$edit', ts: 300 },
+    presentation: { root: 'Rosemary', involved: true, preview: 'Bring a spade' },
+  });
 });
 
 it.each([
