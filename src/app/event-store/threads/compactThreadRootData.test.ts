@@ -863,13 +863,7 @@ describe('buildCompactThreadRootData', () => {
       mapper: (rawEvent) => new MatrixEvent(rawEvent),
     });
 
-    expect(preview).toEqual({
-      previewText: 'Edited root',
-      sourceTs: 2,
-      editedEvent: expect.any(MatrixEvent),
-    });
-    expect(preview?.editedEvent?.getId()).toBe('$thread-a-edit');
-    expect(preview?.editedEvent?.getTs()).toBe(2);
+    expect(preview).toEqual({ previewText: 'Edited root', sourceTs: 2 });
   });
 
   it.each(['bundled with the root', 'a row of its own'])(

@@ -40,7 +40,6 @@ export type CompactThreadRootData = {
 export type CompactThreadRootPreviewInfo = {
   previewText: string;
   sourceTs: number;
-  editedEvent?: MatrixEvent;
 };
 
 export type CompactThreadRootEntry = {
@@ -186,7 +185,6 @@ export const getCompactThreadRootPreviewInfo = (
   return {
     previewText,
     sourceTs: Number.isFinite(sourceTs) ? sourceTs : 0,
-    editedEvent,
   };
 };
 
