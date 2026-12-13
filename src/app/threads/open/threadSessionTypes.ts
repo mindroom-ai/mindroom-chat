@@ -22,6 +22,8 @@ export type ThreadSessionSnapshot = Readonly<{
     /** The first paint waits for the replies the open's first rows would leave out. */
     firstPaintHeld: boolean;
     editResetEpoch: number;
+    /** A verified permalink row, not evidence of loaded thread history. */
+    detachedTarget?: MatrixEvent;
   }>;
   history: Readonly<{
     hasMoreCachedBack: boolean;
@@ -78,6 +80,7 @@ export type ThreadOpenRuntime = {
   render: ThreadRenderPort;
   viewport: ThreadOpenViewportPort;
   debugTraceId?: string;
+  isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
 };
 export type ThreadPageCommit =

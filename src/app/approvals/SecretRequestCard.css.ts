@@ -1,5 +1,5 @@
 import { globalStyle, style, type GlobalStyleRule } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
+import { color, config } from 'folds';
 import { SectionHeader, SectionTitle } from './ThreadApprovals.css';
 
 /** "GitHub key": a long service name ends in an ellipsis before it pushes the chip out. */
@@ -47,12 +47,10 @@ globalStyle(`${Masked} input`, { WebkitTextSecurity: 'disc' } as unknown as Glob
  */
 export const Link = style({
   selectors: {
-    // Twice, to stand above the height a button has for its size.
     '&&': {
       alignSelf: 'flex-start',
       maxInlineSize: '100%',
-      blockSize: 'auto',
-      minBlockSize: toRem(32),
+      whiteSpace: 'normal',
       paddingBlock: config.space.S100,
       textDecoration: 'none',
     },
@@ -70,19 +68,21 @@ export const Keep = style({
   display: 'flex',
   flexDirection: 'column',
   gap: config.space.S100,
-  margin: 0,
-  padding: 0,
-  border: 'none',
   minInlineSize: 0,
 });
 
-/** One option: its radio button and its text, which wraps beside the button. */
 export const KeepOption = style({
-  display: 'flex',
-  alignItems: 'baseline',
-  gap: config.space.S200,
-  cursor: 'pointer',
+  minInlineSize: 0,
+  selectors: {
+    '&&': {
+      justifyContent: 'flex-start',
+      textAlign: 'start',
+      whiteSpace: 'normal',
+      lineHeight: 1.4,
+    },
+  },
 });
+globalStyle(`${KeepOption} > svg`, { flexShrink: 0 });
 
 /**
  * The live region that says what an answer did. It stays mounted while the card is open and

@@ -151,4 +151,18 @@ test('customizes rail buttons from right-click menus on buttons and empty rail s
   await expect(restoreThreads).toHaveAttribute('aria-checked', 'true');
   await expect(threadsButton).toBeVisible();
   await expect(menu).toBeVisible();
+
+  // 6. Hide Direct Messages, then open its list from Home with the panel collapsed.
+  await menu.getByRole('menuitemcheckbox', { name: 'Direct Messages', exact: true }).click();
+  await expect(directButton).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await rail(page).getByRole('button', { name: 'Collapse navigation panel' }).click();
+  await expect(rail(page).getByRole('button', { name: 'Expand navigation panel' })).toBeVisible();
+  await rail(page).getByRole('button', { name: 'Home', exact: true }).click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Direct Messages', exact: true }).click();
+  await expect(page).toHaveURL(/\/direct\/$/);
+  await expect(page.getByRole('navigation', { name: 'Direct Messages', exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
 });

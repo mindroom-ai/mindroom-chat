@@ -1,9 +1,32 @@
 import { style } from '@vanilla-extract/css';
 import { globalTouchTarget, touchTarget } from '../../ui/styles/touchTarget';
 
+// An empty pill, a pixel taller than the tags (19.7px) to set the banner's tag row height.
+export const AddTag = style([
+  touchTarget('6px'),
+  {
+    paddingBlock: 0,
+    paddingInline: '0.4rem',
+    display: 'inline-flex',
+    alignItems: 'center',
+    border: '1px dashed currentColor',
+    borderRadius: '0.5rem',
+    background: 'none',
+    color: 'inherit',
+    opacity: 0.6,
+    font: 'inherit',
+    fontSize: '0.65rem',
+    lineHeight: 1.7,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+]);
+export const Popover = style({
+  selectors: { '&&': { inlineSize: 'min(16rem, calc(100vi - 2rem))' } },
+});
+
 // The thread banner's tag controls are small: to a finger each is 44 px tall and 44 px wide, but
 // the last tag's ✕ and the "+ tag" button share the 12 px between them, halfway each.
-export const AddTag = style(touchTarget('6px'));
 globalTouchTarget('[data-thread-context-banner] .thread-tag-pill-remove', '22px');
 globalTouchTarget(
   '[data-thread-context-banner] .thread-tag-pill:has(+ button) .thread-tag-pill-remove',

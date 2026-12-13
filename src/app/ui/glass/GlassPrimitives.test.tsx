@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { Text } from 'folds';
 import { act, createRef } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  Chip,
   Dialog,
   Header,
   IconButton,
@@ -14,7 +16,13 @@ import {
   Surface,
 } from './GlassPrimitives';
 import { ScrollHeaderProvider } from './SurfaceContext';
-import { iconButtonSurface, menuDividerSurface, menuItemSurface, menuSurface } from './Surface.css';
+import {
+  iconButtonSurface,
+  menuDividerSurface,
+  menuItemSurface,
+  menuSurface,
+  overlaySurface,
+} from './Surface.css';
 
 vi.unmock('./GlassPrimitives');
 vi.mock('../styles/ContainerColor.css', () => ({
@@ -100,6 +108,73 @@ describe('shared surface appearance', () => {
     ]);
   });
 
+  describe.each(['glass', 'plain', 'inherit'] as const)(
+    'Surface with %s appearance',
+    (appearance) => {
+      it('applies the overlay shape before the caller class for default and explicit overlay levels', () => {
+        act(() =>
+          root.render(
+            <>
+              <Surface appearance={appearance} className="caller-style" />
+              <Surface appearance={appearance} level="overlay" className="caller-style" />
+            </>
+          )
+        );
+        expect(
+          Array.from(container.children, (element) => element.className.split(' ').slice(-2))
+        ).toEqual([
+          [overlaySurface, 'caller-style'],
+          [overlaySurface, 'caller-style'],
+        ]);
+      });
+
+      it.each(['panel', 'control'] as const)('omits the overlay shape at level %s', (level) => {
+        act(() => root.render(<Surface appearance={appearance} level={level} />));
+        expect(container.firstElementChild?.classList.contains(overlaySurface)).toBe(false);
+      });
+    }
+  );
+
+  it.each([
+    [undefined, '400'],
+    ['400', '400'],
+    ['500', '500'],
+  ] as const)(
+    'styles a bare-string chip with size %s before the caller class',
+    (size, expected) => {
+      act(() =>
+        root.render(
+          <Chip size={size} className="caller-style">
+            Trail filter
+          </Chip>
+        )
+      );
+      const chip = container.querySelector('button')!;
+      expect(chip.className.split(' ').slice(-2)).toEqual([
+        `chip-surface-${expected}`,
+        'caller-style',
+      ]);
+      expect(chip.textContent).toBe('Trail filter');
+      expect(chip.children).toHaveLength(0);
+      expect(chip.hasAttribute('size')).toBe(false);
+    }
+  );
+
+  it('keeps an explicit Text child without leaking styling props', () => {
+    act(() =>
+      root.render(
+        <Chip size="500" variant="Primary" radii="300">
+          <Text as="span" size="B300">
+            Export GPX
+          </Text>
+        </Chip>
+      )
+    );
+    const chip = container.querySelector('button')!;
+    expect(chip.children).toHaveLength(1);
+    expect(chip.querySelector(':scope > span')?.textContent).toBe('Export GPX');
+    for (const prop of ['size', 'variant', 'radii']) expect(chip.hasAttribute(prop)).toBe(false);
+  });
   it.each(['glass', 'plain', 'inherit'] as const)('applies the menu shape in %s', (appearance) => {
     act(() => root.render(<Menu appearance={appearance} className="caller-style" />));
     expect(container.firstElementChild?.className.split(' ').slice(-2)).toEqual([

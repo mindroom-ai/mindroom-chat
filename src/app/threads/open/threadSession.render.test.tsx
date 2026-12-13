@@ -14,6 +14,7 @@ import { useThreadPagination } from './useThreadPagination';
 import { useThreadSession } from './useThreadSession';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
+import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
 import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
@@ -68,6 +69,7 @@ const useRenderedThreadSession = ({
     threadInitialSdkLoaded: session.snapshot.open.sdkReady,
     threadFirstPaintHeld: session.snapshot.open.firstPaintHeld,
     timelineRevision: session.snapshot.timelineRevision,
+    detachedTarget: session.snapshot.open.detachedTarget,
   });
   const runtime = useMemo<ThreadOpenRuntime>(
     () => ({
@@ -103,7 +105,10 @@ const useRenderedThreadSession = ({
       timeline.getThreadRenderEvents,
     ]
   );
-  useEffect(() => session.commands.startOpen(runtime), [session.commands, runtime, threadId]);
+  useEffect(
+    () => session.commands.startOpen(runtime),
+    [session.commands, runtime, threadId, eventId]
+  );
   return { route, session, timeline, runtime };
 };
 
@@ -155,6 +160,28 @@ const mountThreadSession = async ({
       loadedReplyCount: timeline.loadedReplyCount,
       targetedOpen: !!eventId,
     });
+    useRoomLiveRenderController({
+      mx,
+      room,
+      threadId,
+      atBottomRef: { current: false },
+      atLiveEndRef: { current: false },
+      timelineAtLiveEnd: false,
+      hideActivity: false,
+      hideMembershipEvents: false,
+      hideNickAvatarEvents: false,
+      ignoredUsersSet: new Set(),
+      markLiveExpansionCandidate: () => {},
+      onStoreThreadSummary: () => {},
+      scrollRef: { current: null },
+      scrollToBottomRef: { current: { count: 0, smooth: false } },
+      setTimeline: () => {},
+      setSupplementalThreadEvents: timeline.setSupplementalThreadEvents,
+      notifyThreadEventsChanged: session.commands.notifyEventsChanged,
+      threadEventIndexMapRef: timeline.ownThreadEventIndexMapRef,
+      showHiddenEvents: false,
+    });
+    const target = session.targets.getPending();
     return (
       <div
         data-sdk-ready={session.snapshot.open.sdkReady}
@@ -164,6 +191,10 @@ const mountThreadSession = async ({
         data-show-older={showOlder}
         data-load-error={session.snapshot.open.loadError}
         data-retryable-load-error={history.retryableLoadError}
+        data-highlight={
+          target?.highlight && timeline.threadEventIndexMap.has(target.eventId) && target.eventId
+        }
+        data-history={timeline.ownThreadEvents.map((event) => event.getId()).join(' ')}
       >
         {renderBodies(timeline.threadEvents)}
       </div>
@@ -175,6 +206,8 @@ const mountThreadSession = async ({
   return {
     bodies: () => readBodies(renderer),
     sdkReady: () => renderer.root.findByType('div').props['data-sdk-ready'] === true,
+    history: () => renderer.root.findByType('div').props['data-history'] as string,
+    highlight: () => renderer.root.findByType('div').props['data-highlight'] as string | undefined,
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
     backwardBoundaryConfirmed: () =>
       renderer.root.findByType('div').props['data-backward-boundary-confirmed'] === true,
@@ -501,6 +534,148 @@ it.each([true, false])(
       firstPage?.resolve();
       Thread.hasServerSideSupport = support;
     }
+  }
+);
+
+const hiddenRootCases = [
+  ['no model', 404],
+  ['empty model', 404],
+  ['newer reply in sync', 404],
+  ['SDK page available', 404],
+  ['no model', 403],
+  ['empty model', 403],
+  ['newer reply in sync', 403],
+] as const;
+
+it.each(hiddenRootCases)(
+  'shows a readable permalink to a hidden root with %s (history HTTP %i)',
+  async (mode, historyStatus) => {
+    const sdkPageAvailable = mode === 'SDK page available';
+    const newerInSync = mode === 'newer reply in sync' || sdkPageAvailable;
+    const sender = '@alice:example.org';
+    const roomId = '!room:example.org';
+    const older = {
+      event_id: '$reply',
+      room_id: roomId,
+      sender,
+      type: 'm.room.message',
+      origin_server_ts: 1,
+      content: {
+        body: 'Readable reply',
+        msgtype: 'm.text',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    const newer = {
+      ...older,
+      event_id: '$newer',
+      origin_server_ts: 2,
+      content: { ...older.content, body: 'Newer reply' },
+    };
+    const requestPaths: string[] = [];
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: '@reader:example.org',
+      timelineSupport: true,
+      fetchFn: async (input) => {
+        const path = decodeURIComponent(new URL(String(input)).pathname);
+        requestPaths.push(path);
+        const body = path.endsWith('/event/$reply')
+          ? older
+          : path.endsWith('/context/$reply')
+            ? {
+                event: older,
+                events_before: [],
+                events_after: [],
+                state: [],
+                start: 'before',
+                end: 'after',
+              }
+            : sdkPageAvailable && path.endsWith('/relations/$root')
+              ? { chunk: [newer, older] }
+              : undefined;
+        const errcode = historyStatus === 403 ? 'M_FORBIDDEN' : 'M_NOT_FOUND';
+        return new Response(JSON.stringify(body ?? { errcode }), {
+          status: body ? 200 : historyStatus,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+    const room = new Room(roomId, mx, '@reader:example.org', { timelineSupport: true });
+    mx.store.storeRoom(room);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    const support = Thread.hasServerSideSupport;
+    const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
+    let view: Awaited<ReturnType<typeof mountThreadSession>> | undefined;
+    try {
+      if (newerInSync) {
+        await room.addLiveEvents([new MatrixEvent(structuredClone(newer))], { addToState: false });
+      } else if (mode === 'empty model') {
+        room.createThread('$root', undefined, [], false, true);
+      }
+      const thread = room.getThread('$root');
+      expect(thread?.events.map((event) => event.getId()) ?? []).toEqual(
+        newerInSync ? ['$newer'] : []
+      );
+      expect(thread?.rootEvent).toBeUndefined();
+      view = await mountThreadSession({ mx, room, eventId: '$reply' });
+      if (thread) {
+        expect(requestPaths.some((path) => path.endsWith('/relations/$root'))).toBe(true);
+      }
+      expect(view.bodies()).toEqual(
+        newerInSync ? ['Readable reply', 'Newer reply'] : ['Readable reply']
+      );
+      expect(view.highlight()).toBe('$reply');
+      expect(room.getThread('$root')).toBe(thread);
+      expect(view.tailLoaded()).toBe(newerInSync);
+      if (sdkPageAvailable) {
+        expect(thread?.events.map((event) => event.getId())).toEqual(['$reply', '$newer']);
+        expect(view.history()).toBe('$reply $newer');
+        expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(false);
+        return;
+      }
+      if (newerInSync) {
+        expect(requestPaths.some((path) => path.endsWith('/context/$reply'))).toBe(true);
+      }
+      expect(view.history()).toBe(newerInSync ? '$newer' : '');
+      expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(true);
+      expect(room.getTimelineForEvent('$reply')).toBeNull();
+      expect(thread?.findEventById('$reply')).toBeUndefined();
+
+      if (newerInSync) {
+        await act(() =>
+          room.addLiveEvents([new MatrixEvent(structuredClone(older))], { addToState: false })
+        );
+        expect(thread?.findEventById('$reply')).toBeDefined();
+        expect(view.history()).toBe('$reply $newer');
+        expect(view.bodies()).toEqual(['Readable reply', 'Newer reply']);
+      }
+
+      const redaction = mx.getEventMapper()({
+        event_id: '$redaction',
+        room_id: room.roomId,
+        sender,
+        type: 'm.room.redaction',
+        origin_server_ts: 3,
+        redacts: '$reply',
+        content: {},
+      });
+      await act(() => room.addLiveEvents([redaction], { addToState: false }));
+
+      expect(view.bodies()).not.toContain('Readable reply');
+      expect(room.findEventById('$reply')?.isRedacted()).toBe(true);
+      expect(room.findEventById('$root')).toBeUndefined();
+      if (mode !== 'empty model') expect(room.getThread('$root')).toBe(thread);
+      expect(view.tailLoaded()).toBe(newerInSync);
+    } finally {
+      await view?.unmount();
+      Thread.hasServerSideSupport = support;
+      Thread.hasServerSideFwdPaginationSupport = forwardSupport;
+    }
+    expect(room.getKnownEvent('$reply')).toBeUndefined();
   }
 );
 

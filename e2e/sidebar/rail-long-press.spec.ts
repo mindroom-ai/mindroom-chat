@@ -132,12 +132,8 @@ const spaceButton = (page: Page, spaceId: string): RailButton => ({
   entries: ENTRIES,
 });
 
-/** Home marks its rooms read; Direct Messages also includes Sidebar settings below its switches. */
-const sectionButton = (
-  page: Page,
-  label: string,
-  entries: string[] = ['Mark as Read']
-): RailButton => ({
+/** Home offers hidden rail shortcuts; Direct Messages offers sidebar customization. */
+const sectionButton = (page: Page, label: string, entries: string[]): RailButton => ({
   name: label.toLowerCase().replace(/\s+/g, '-'),
   button: page.getByRole('button', { name: label, exact: true }),
   menu: page.getByRole('menu').filter({ hasText: 'Mark as Read' }),
@@ -282,7 +278,11 @@ const checkScheme = async (page: Page, tag: string) => {
   await expect.poll(async () => (await railOrder(page)).length, { timeout: 60_000 }).toBe(3);
   const [first, , third] = (await railOrder(page)) as [string, string, string];
   await checkLongPress(page, spaceButton(page, first), tag);
-  await checkLongPress(page, sectionButton(page, 'Home'), tag);
+  await checkLongPress(
+    page,
+    sectionButton(page, 'Home', ['Mark as Read', 'Threads', 'Explore Community', 'Create Space']),
+    tag
+  );
   await checkLongPress(
     page,
     sectionButton(page, 'Direct Messages', ['Mark as Read', 'Sidebar settings…']),

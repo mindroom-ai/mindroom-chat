@@ -877,6 +877,9 @@ vi.mock('../../messages/viewers/ImageViewer', () => ({
   ImageViewer: passthrough,
 }));
 
+// The Node harness has no DOM for the fork dialog's focus listeners.
+vi.mock('../../threads/fork/ForkToRoomDialog', () => ({ ForkToRoomDialog: () => null }));
+
 vi.mock('../../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),
   markRoomAndThreadsAsRead: vi.fn(),
@@ -1193,6 +1196,7 @@ vi.mock('../useThreadRenderState', () => ({
     getThreadRenderEvents: () =>
       threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEvents: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
+    ownThreadRows: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEventIndexMapRef: threadRenderStateMock.ownThreadEvents
       ? {
           current: new Map(

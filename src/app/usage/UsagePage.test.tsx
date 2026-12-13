@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
 import React, { act } from 'react';
+import { fireEvent, screen } from '@testing-library/react';
+import '../ui/__tests__/kitSetup';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import contractFixture from './__fixtures__/providerUsageContract.json';
@@ -37,7 +39,7 @@ vi.mock('../i18n/useRelativeTime', () => ({
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
+  return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
 });
 
 vi.mock('../ui/page/Page', () => ({
@@ -609,7 +611,7 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     });
     const runtimes = [
       { id: '@mindroom_a:x:D1', userId: '@mindroom_a:x', deviceId: 'D1', curveKey: 'c1' },
-      { id: '@mindroom_b:x:D2', userId: '@mindroom_b:x', deviceId: 'D2', curveKey: 'c2' },
+      { id: '@mindroom_a:x:D2', userId: '@mindroom_a:x', deviceId: 'D2', curveKey: 'c2' },
     ];
     const runtimeA = makeUsageState({
       snapshot: snap,
@@ -631,22 +633,24 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     ).toBe('true');
     expect(container.querySelector('[data-idle-account="ollama:local"]')).not.toBeNull();
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Runtime"]')!;
-    expect(select.options).toHaveLength(2);
-    act(() => {
-      select.value = '@mindroom_b:x:D2';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(runtimeA.selectRuntime).toHaveBeenCalledWith('@mindroom_b:x:D2');
+    const picker = screen.getByRole('button', { name: 'Runtime' });
+    expect(picker.textContent).toBe('@mindroom_a:x (D1)');
+    fireEvent.click(picker);
+    expect(screen.getByRole('menuitemradio', { checked: true }).textContent).toBe(
+      '@mindroom_a:x (D1)'
+    );
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '@mindroom_a:x (D2)' }));
+    expect(runtimeA.selectRuntime).toHaveBeenCalledWith('@mindroom_a:x:D2');
 
     // Switching selectedRuntimeId cleanly resets hideDominant and showIdle.
     renderPage(
       makeUsageState({
         snapshot: snap,
         runtimes,
-        selectedRuntimeId: '@mindroom_b:x:D2',
+        selectedRuntimeId: '@mindroom_a:x:D2',
       })
     );
+    expect(picker.textContent).toBe('@mindroom_a:x (D2)');
     expect(
       container.querySelector('[data-testid="hide-dominant-btn"]')?.getAttribute('aria-pressed')
     ).toBe('false');

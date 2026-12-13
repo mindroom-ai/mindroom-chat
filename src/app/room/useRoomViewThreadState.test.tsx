@@ -47,6 +47,7 @@ import {
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
+import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
 import { bumpRecentThread } from '../event-store/threads/recentThreads';
 import { getCompactRoomSectionsAtom } from '../threads/overview/compactRoomSections';
 import {
@@ -150,6 +151,7 @@ const mountThreadState = ({
   ...options
 }: {
   columnsAvailable?: boolean;
+  eventId?: string;
   hasMindroomAgents?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
@@ -296,14 +298,14 @@ describe('useRoomViewThreadState', () => {
   it('opens a thread this room does not hold in the joined room that holds its root', () => {
     const other = roomHolding('!other:example.org', ['$elsewhere']);
     joinedRooms.list = [room, other];
-    const { current } = mountThreadState({ threadId: '$elsewhere' });
+    const { current } = mountThreadState({ threadId: '$elsewhere', eventId: '$reply' });
 
     act(() => current().handleThreadLoadError('$elsewhere'));
 
     expect(navigation.navigateRoomThreadDirect).toHaveBeenCalledWith(
       '!other:example.org',
       '$elsewhere',
-      undefined,
+      '$reply',
       { replace: true }
     );
     expect(current().threadNotFound).toBe(false);
@@ -322,6 +324,42 @@ describe('useRoomViewThreadState', () => {
     expect(navigation.navigateRoomThreadDirect).not.toHaveBeenCalled();
     expect(current().threadNotFound).toBe(true);
   });
+
+  it.each([undefined, '$unreadable'])(
+    'lets a readable reply open in the same thread after a failed open with target %s',
+    async (eventId) => {
+      const { current, rerender } = mountThreadState({ threadId: '$root', eventId });
+
+      await act(async () => current().handleThreadLoadError('$root'));
+      expect(current().threadNotFound).toBe(true);
+
+      rerender({ eventId: '$readable' });
+      expect(current().effectiveThreadId).toBe('$root');
+      expect(current().threadNotFound).toBe(false);
+    }
+  );
+
+  it.each(['resolves empty', 'rejects'])(
+    'ignores the cache read for a failed target that %s after navigating to a different reply',
+    async (outcome) => {
+      let finishRead!: () => void;
+      vi.mocked(loadLatestCachedThreadEvents).mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          finishRead = () => {
+            if (outcome === 'rejects') reject(new Error('Cache unavailable'));
+            else resolve({ events: [], hasMoreBefore: false });
+          };
+        })
+      );
+      const { current, rerender } = mountThreadState({ threadId: '$root', eventId: '$unreadable' });
+      act(() => current().handleThreadLoadError('$root'));
+      expect(loadLatestCachedThreadEvents).toHaveBeenCalledOnce();
+
+      rerender({ eventId: '$readable' });
+      await act(async () => finishRead());
+      expect(current().threadNotFound).toBe(false);
+    }
+  );
 
   it.each([
     ['its root', { rootEvent: { event_id: '$cached' }, events: [] }],

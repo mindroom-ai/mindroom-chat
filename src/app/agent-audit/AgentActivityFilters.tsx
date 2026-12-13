@@ -1,6 +1,12 @@
 import { useTranslation } from 'react-i18next';
 import { useId, type KeyboardEvent } from 'react';
-import { Button, Text } from 'folds';
+import { Icon, Icons } from 'folds';
+import { isComposingKey } from '../lib/keyboard';
+import { KitButton } from '../ui/kit/Button';
+import { DateField } from '../ui/kit/DateField';
+import { Field, Label } from '../ui/kit/Fields.css';
+import { Select, type SelectProps } from '../ui/kit/Select';
+import { TextField } from '../ui/kit/TextField';
 import {
   ACTION_CATEGORIES,
   ACTION_STATUSES,
@@ -24,6 +30,17 @@ type Props = {
   refreshDisabled: boolean;
 };
 
+function FilterSelect(props: SelectProps) {
+  return (
+    <div className={Field}>
+      <span className={Label} aria-hidden>
+        {props.ariaLabel}
+      </span>
+      <Select {...props} variant="field" />
+    </div>
+  );
+}
+
 export function AgentActivityFilters({
   origins,
   origin,
@@ -40,7 +57,7 @@ export function AgentActivityFilters({
   const { t } = useTranslation();
   const errorId = useId();
   const applyOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || isComposingKey(event)) return;
     event.preventDefault();
     applyText();
   };
@@ -55,106 +72,81 @@ export function AgentActivityFilters({
     >
       <div className={css.FilterGrid}>
         {origins.length > 1 && (
-          <label className={css.Field}>
-            {t('featureUi.agentAudit.server')}
-            <select
-              className={css.Control}
-              value={origin}
-              onChange={(event) => selectOrigin(event.target.value)}
-            >
-              {origins.map((url) => (
-                <option key={url} value={url}>
-                  {url}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FilterSelect
+            ariaLabel={t('featureUi.agentAudit.server')}
+            value={origin}
+            onChange={selectOrigin}
+            options={origins.map((url) => ({ value: url, label: url }))}
+          />
         )}
-        <label className={css.Field}>
-          {t('featureUi.agentAudit.room')}
-          <select
-            className={css.Control}
-            value={draft.room_id ?? ''}
-            onChange={(event) => update({ room_id: event.target.value })}
-          >
-            <option value="">{t('featureUi.agentAudit.allRooms')}</option>
-            {rooms.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={css.Field}>
-          {t('featureUi.agentAudit.agent')}
-          <input
-            className={css.Control}
-            maxLength={128}
-            value={draft.agent_name ?? ''}
-            onChange={(event) => update({ agent_name: event.target.value })}
-            onKeyDown={applyOnEnter}
-          />
-        </label>
-        <label className={css.Field}>
-          {t('featureUi.agentAudit.search')}
-          <input
-            className={css.Control}
-            type="search"
-            maxLength={128}
-            value={draft.q ?? ''}
-            onChange={(event) => update({ q: event.target.value })}
-            onKeyDown={applyOnEnter}
-          />
-        </label>
-        <label className={css.Field}>
-          {t('featureUi.agentAudit.category')}
-          <select
-            className={css.Control}
-            value={draft.category ?? ''}
-            onChange={(event) => {
-              const value = event.target.value;
-              update({ category: isActionCategory(value) ? value : undefined });
-            }}
-          >
-            <option value="">{t('featureUi.agentAudit.allCategories')}</option>
-            {ACTION_CATEGORIES.map((value) => (
-              <option key={value} value={value}>
-                {t(`featureUi.agentAudit.categories.${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={css.Field}>
-          {t('featureUi.agentAudit.status')}
-          <select
-            className={css.Control}
-            value={draft.status ?? ''}
-            onChange={(event) => {
-              const value = event.target.value;
-              update({ status: isActionStatus(value) ? value : undefined });
-            }}
-          >
-            <option value="">{t('featureUi.agentAudit.allStatuses')}</option>
-            {ACTION_STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {t(`featureUi.agentAudit.statuses.${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {(['since', 'until'] as const).map((key) => (
-          <label key={key} className={css.Field}>
-            {t(`featureUi.agentAudit.${key}`)}
-            <input
-              className={css.Control}
-              type="datetime-local"
-              value={draft[key] ?? ''}
-              aria-invalid={Boolean(filterError)}
+        <FilterSelect
+          ariaLabel={t('featureUi.agentAudit.room')}
+          value={draft.room_id ?? ''}
+          searchable={rooms.length > 6}
+          onChange={(room_id) => update({ room_id })}
+          options={[{ value: '', label: t('featureUi.agentAudit.allRooms') }, ...rooms]}
+        />
+        <TextField
+          label={t('featureUi.agentAudit.agent')}
+          maxLength={128}
+          value={draft.agent_name ?? ''}
+          onChange={(event) => update({ agent_name: event.currentTarget.value })}
+          onKeyDown={applyOnEnter}
+        />
+        <TextField
+          label={t('featureUi.agentAudit.search')}
+          type="search"
+          before={<Icon src={Icons.Search} size="100" aria-hidden />}
+          clear={
+            draft.q
+              ? { label: t('commandPalette.clearSearch'), onClear: () => update({ q: '' }) }
+              : undefined
+          }
+          maxLength={128}
+          value={draft.q ?? ''}
+          onChange={(event) => update({ q: event.currentTarget.value })}
+          onKeyDown={applyOnEnter}
+        />
+        <FilterSelect
+          ariaLabel={t('featureUi.agentAudit.category')}
+          value={draft.category ?? ''}
+          onChange={(value) => update({ category: isActionCategory(value) ? value : undefined })}
+          options={[
+            { value: '', label: t('featureUi.agentAudit.allCategories') },
+            ...ACTION_CATEGORIES.map((value) => ({
+              value,
+              label: t(`featureUi.agentAudit.categories.${value}`),
+            })),
+          ]}
+        />
+        <FilterSelect
+          ariaLabel={t('featureUi.agentAudit.status')}
+          value={draft.status ?? ''}
+          onChange={(value) => update({ status: isActionStatus(value) ? value : undefined })}
+          options={[
+            { value: '', label: t('featureUi.agentAudit.allStatuses') },
+            ...ACTION_STATUSES.map((value) => ({
+              value,
+              label: t(`featureUi.agentAudit.statuses.${value}`),
+            })),
+          ]}
+        />
+        {(['since', 'until'] as const).map((key) => {
+          const label = t(`featureUi.agentAudit.${key}`);
+          return (
+            <DateField
+              key={key}
+              label={label}
+              ariaLabel={label}
+              aria-invalid={filterError ? true : undefined}
               aria-describedby={filterError ? errorId : undefined}
-              onChange={(event) => update({ [key]: event.target.value })}
+              variant="field"
+              mode="datetime"
+              value={draft[key] ?? ''}
+              onChange={(value) => update({ [key]: value })}
             />
-          </label>
-        ))}
+          );
+        })}
       </div>
       {filterError && (
         <p id={errorId} role="alert" className={css.Error}>
@@ -162,19 +154,10 @@ export function AgentActivityFilters({
         </p>
       )}
       <div className={css.Inline}>
-        <Button type="button" variant="Secondary" fill="Soft" radii="300" onClick={reset}>
-          <Text size="B400">{t('featureUi.agentAudit.reset')}</Text>
-        </Button>
-        <Button
-          type="button"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          disabled={refreshDisabled}
-          onClick={refresh}
-        >
-          <Text size="B400">{t('featureUi.agentAudit.refresh')}</Text>
-        </Button>
+        <KitButton onClick={reset}>{t('featureUi.agentAudit.reset')}</KitButton>
+        <KitButton disabled={refreshDisabled} onClick={refresh}>
+          {t('featureUi.agentAudit.refresh')}
+        </KitButton>
       </div>
     </form>
   );

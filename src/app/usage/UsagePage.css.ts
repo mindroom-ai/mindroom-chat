@@ -85,18 +85,7 @@ export const ColorDot = style({
   display: 'inline-block',
 });
 
-export const RuntimeSelect = style({
-  font: 'inherit',
-  fontSize: config.fontSize.T200,
-  color: color.Surface.OnContainer,
-  backgroundColor: color.SurfaceVariant.Container,
-  border,
-  borderRadius: config.radii.R300,
-  paddingBlock: config.space.S100,
-  paddingInline: config.space.S200,
-  maxInlineSize: toRem(220),
-  selectors: { '&:focus-visible': focusRing },
-});
+export const RuntimePicker = style({ maxInlineSize: toRem(240), minInlineSize: 0 });
 
 export const ActionButton = style({
   display: 'inline-flex',

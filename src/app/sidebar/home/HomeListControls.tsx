@@ -1,11 +1,12 @@
-import { useMemo, useRef } from 'react';
-import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import { useMemo } from 'react';
+import { Icon, Icons, Text } from 'folds';
 import { atom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { getCollapsedSectionUnread } from '../../navigation/spaceRoomSections';
 import { localDigits } from '../../lib/localDigits';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import { ownDirectionLine } from '../../ui/directional';
+import { TextField } from '../../ui/kit/TextField';
 import { UnreadBadge } from '../../ui/UnreadBadge';
 import * as css from './HomeSections.css';
 
@@ -110,30 +111,24 @@ export function HomePeopleFilter({
   onChange: (value: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const inputRef = useRef<HTMLInputElement>(null);
   const label =
     list === 'dms' ? t('featureUi.homeNav.filterDms') : t('featureUi.homeNav.filterAgents');
   return (
-    <div className={css.PeopleFilter}>
-      <Icon src={Icons.Filter} size="50" aria-hidden="true" />
-      <input
-        ref={inputRef}
-        type="text"
-        className={css.PeopleInput}
-        aria-label={label}
-        aria-keyshortcuts={value ? 'Escape' : undefined}
-        placeholder={label}
-        value={value}
-        {...ownDirectionLine}
-        onChange={(event) => onChange(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape' || !value || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          event.stopPropagation();
-          onChange('');
-        }}
-      />
-      <Box alignItems="Center" gap="100" shrink="No">
+    <TextField
+      before={<Icon src={Icons.Filter} size="50" aria-hidden="true" />}
+      ariaLabel={label}
+      aria-keyshortcuts={value ? 'Escape' : undefined}
+      placeholder={label}
+      value={value}
+      {...ownDirectionLine}
+      onChange={(event) => onChange(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !value || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onChange('');
+      }}
+      after={
         <Text
           as="span"
           size="T200"
@@ -142,22 +137,10 @@ export function HomePeopleFilter({
         >
           {localDigits(String(count), i18n?.language)}
         </Text>
-        {value && (
-          <IconButton
-            size="300"
-            radii="300"
-            variant="Background"
-            fill="None"
-            aria-label={t('commandPalette.clearSearch')}
-            onClick={() => {
-              onChange('');
-              inputRef.current?.focus();
-            }}
-          >
-            <Icon src={Icons.Cross} size="100" />
-          </IconButton>
-        )}
-      </Box>
-    </div>
+      }
+      clear={
+        value ? { label: t('commandPalette.clearSearch'), onClear: () => onChange('') } : undefined
+      }
+    />
   );
 }

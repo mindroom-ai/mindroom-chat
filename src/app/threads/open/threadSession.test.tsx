@@ -7,12 +7,14 @@ import {
   EventTimeline,
   EventTimelineSet,
   EventStatus,
-  type IEvent,
+  KnownMembership,
+  MatrixError,
   MatrixEvent,
   MatrixEventEvent,
   PendingEventOrdering,
   Room,
   RoomEvent,
+  type IEvent,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { countLoadedThreadReplies } from '../../event-store/threads/threadUtils';
@@ -29,6 +31,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import * as attachmentRepository from '../../event-store/cache/attachmentRepository';
 import { hydrateLongTextSource } from '../../matrix/protocol/longText';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
 import { deferred } from './test-utils/deferred';
 import { createRendererCleanup, threadMessage } from './test-utils/threadOpenFixtures';
@@ -116,6 +119,22 @@ const openFixture = () => {
       },
     }) as unknown as ThreadCachedSnapshot;
   return { runtime, root, reply, timeline, bootstrap, context, rendered, cache, getThread, thread };
+};
+
+const historyError = (status: 403 | 404) =>
+  new MatrixError({ errcode: status === 403 ? 'M_FORBIDDEN' : 'M_NOT_FOUND' }, status);
+
+const missingContextFixture = (status: 403 | 404 = 404) => {
+  vi.mocked(loadThreadCachedSnapshot).mockReset().mockResolvedValue(undefined);
+  const fixture = openFixture();
+  fixture.getThread.mockReturnValue(null);
+  vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
+  fixture.context.mockRejectedValue(historyError(status));
+  const route = { roomId: fixture.runtime.room.roomId, threadId: '$a', eventId: '$reply' };
+  const fetchTarget = vi.spyOn(fixture.runtime.mx, 'fetchRoomEvent');
+  const onThreadLoadError = vi.fn();
+  fixture.runtime.onThreadLoadError = onThreadLoadError;
+  return { ...fixture, route, fetchTarget, onThreadLoadError };
 };
 
 /** With `concurrent`, React renders state updates later, batched, as the app's root does. */
@@ -719,6 +738,175 @@ describe('thread session opening', () => {
     expect(fixture.runtime.reconcile).toHaveBeenCalledTimes(1);
     view.unmount();
   });
+
+  it.each([
+    [403, 403],
+    [403, 404],
+    [404, 403],
+    [404, 404],
+    [403, undefined],
+  ] as const)('keeps root HTTP %i handling when target failure is %s', async (root, target) => {
+    const { runtime, route, fetchTarget, onThreadLoadError } = missingContextFixture(root);
+    if (target) fetchTarget.mockRejectedValue(historyError(target));
+    const view = renderOpen(runtime, { ...route, eventId: target ? route.eventId : undefined });
+    try {
+      await act(async () => undefined);
+      if (target) expect(fetchTarget).toHaveBeenCalledExactlyOnceWith(route.roomId, route.eventId);
+      else expect(fetchTarget).not.toHaveBeenCalled();
+      if (root === 404) expect(onThreadLoadError).toHaveBeenCalledExactlyOnceWith(route.threadId);
+      else expect(onThreadLoadError).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.loadError).toBe(true);
+      expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+      expect(view.session.targets.getPending()).toBeUndefined();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each<[string, Partial<IEvent>]>([
+    [
+      'redacted',
+      {
+        unsigned: {
+          redacted_because: {
+            event_id: '$redaction',
+            room_id: '!room:example.org',
+            sender: '@user:example.org',
+            type: 'm.room.redaction',
+            origin_server_ts: 3,
+            content: { redacts: '$reply' },
+            unsigned: {},
+          },
+        },
+      },
+    ],
+    ['hidden', { type: SILENT_SCHEDULE_RUN_EVENT_TYPE }],
+    ['from a different room', { room_id: '!other:example.org' }],
+    ['a different event', { event_id: '$other' }],
+    [
+      'in a different thread',
+      { content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$other' } } },
+    ],
+    [
+      'a reference, not a reply',
+      { content: { 'm.relates_to': { rel_type: 'm.reference', event_id: '$a' } } },
+    ],
+  ])('reports the missing thread when the target is %s', async (_, overrides) => {
+    const { runtime, route, reply, fetchTarget, onThreadLoadError } = missingContextFixture();
+    fetchTarget.mockResolvedValue({ ...reply.event, ...overrides });
+    const view = renderOpen(runtime, route);
+    try {
+      await act(async () => undefined);
+      expect(fetchTarget).toHaveBeenCalledExactlyOnceWith(route.roomId, route.eventId);
+      expect(onThreadLoadError).toHaveBeenCalledExactlyOnceWith(route.threadId);
+      expect(runtime.render.append).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+      expect(view.session.targets.getPending()).toBeUndefined();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each(['untargeted', 'root-targeted', 'fork draft', 'wrong room'])(
+    'keeps existing missing-thread handling for a %s open',
+    async (kind) => {
+      const { runtime, route, reply, root, fetchTarget, onThreadLoadError } =
+        missingContextFixture();
+      if (kind === 'fork draft') runtime.isForkDraft = true;
+      if (kind === 'wrong room') {
+        const owner = new Room('!other:example.org', runtime.mx, '@user:example.org');
+        vi.spyOn(owner, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+        vi.spyOn(owner, 'findEventById').mockReturnValue(root);
+        vi.spyOn(runtime.mx, 'getRooms').mockReturnValue([runtime.room, owner]);
+      }
+      fetchTarget.mockResolvedValue(reply.event);
+      const view = renderOpen(runtime, {
+        ...route,
+        eventId:
+          kind === 'untargeted'
+            ? undefined
+            : kind === 'root-targeted'
+              ? route.threadId
+              : route.eventId,
+      });
+      try {
+        await act(async () => undefined);
+        expect(fetchTarget).not.toHaveBeenCalled();
+        expect(onThreadLoadError).toHaveBeenCalledExactlyOnceWith(route.threadId);
+        expect(runtime.render.append).not.toHaveBeenCalled();
+        expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+        expect(view.session.targets.getPending()).toBeUndefined();
+      } finally {
+        view.unmount();
+      }
+    }
+  );
+
+  it('discards a reply that arrives after the route changes to a different target', async () => {
+    const { runtime, route, reply, fetchTarget, onThreadLoadError } = missingContextFixture();
+    const read = deferred<Partial<IEvent>>();
+    fetchTarget.mockReturnValue(read.promise);
+    const view = renderSession(route);
+    let cleanup!: () => void;
+    try {
+      await act(async () => {
+        cleanup = view.session.commands.startOpen(runtime);
+      });
+      expect(fetchTarget).toHaveBeenCalledExactlyOnceWith(route.roomId, route.eventId);
+      // Changing just the target does not retire the data lease, and effect cleanup has not run.
+      view.rerender({ ...route, eventId: '$new-target' });
+      await act(async () => read.resolve(reply.event));
+      expect(runtime.render.append).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+      expect(onThreadLoadError).not.toHaveBeenCalled();
+      expect(view.session.targets.getPending()).toBeUndefined();
+    } finally {
+      cleanup();
+      view.unmount();
+    }
+  });
+
+  it.each(['target', 'thread', 'local echo', 'room'] as const)(
+    'hides a verified fallback and its scroll request immediately on a %s switch',
+    async (switchKind) => {
+      const { runtime, route, reply, fetchTarget, onThreadLoadError } = missingContextFixture();
+      fetchTarget.mockResolvedValue(reply.event);
+      const view = renderSession(route);
+      let cleanup!: () => void;
+      try {
+        await act(async () => {
+          cleanup = view.session.commands.startOpen(runtime);
+        });
+        expect(view.session.snapshot.open.detachedTarget?.getId()).toBe(route.eventId);
+        expect(view.session.targets.getPending()?.eventId).toBe(route.eventId);
+        expect(view.session.snapshot.history).toMatchObject({ ...EMPTY_HISTORY, loadError: true });
+        expect(runtime.render.append).not.toHaveBeenCalled();
+        expect(runtime.beginCacheWrite()).not.toHaveBeenCalled();
+        expect(onThreadLoadError).not.toHaveBeenCalled();
+
+        const lease = view.session.commands.captureLease()!;
+        const nextRoute = {
+          target: { ...route, eventId: '$next' },
+          thread: { ...route, threadId: '$b' },
+          'local echo': { ...route, threadId: '~local' },
+          room: { ...route, roomId: '!other:example.org' },
+        }[switchKind];
+        // No effect reset has run. A detached row and pending jump belong to one permalink visit.
+        view.rerender(nextRoute);
+        expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+        expect(view.session.targets.getPending()).toBeUndefined();
+        expect(view.session.commands.isCurrent(lease)).toBe(switchKind === 'target');
+
+        view.rerender(route);
+        expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+        expect(view.session.targets.getPending()).toBeUndefined();
+      } finally {
+        cleanup();
+        view.unmount();
+      }
+      expect(runtime.room.getKnownEvent('$reply')).toBeUndefined();
+    }
+  );
 
   it('resets and seeds local echo roots without cache/bootstrap requests', () => {
     const log = vi.spyOn(timelineDebug, 'logTimelineDebug');

@@ -36,8 +36,7 @@ import {
   EMPTY_ATTACHMENT_SEND_ROWS,
   expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
-  loadedAttachmentSendChildren,
-  ownsAttachmentSendRow,
+  loadedRoomAttachmentSiblings,
 } from './attachmentSendRows';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { hasGroupRenderers } from '../plugins/messageRenderers';
@@ -100,10 +99,7 @@ import type { RoomSurfaceState } from './RoomSurface';
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const getRoomRowContent = (event: MatrixEvent) =>
-  getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)) as Record<
-    string,
-    unknown
-  >;
+  getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined));
 
 export function RoomRowsTimeline({
   props,
@@ -114,6 +110,7 @@ export function RoomRowsTimeline({
 }) {
   const { room, eventId, viewMode } = props;
   const { env, threadIndex, windowState, latestAtTop, compactCards, trusted } = state;
+  const { renderableEvents } = state;
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
   const showThreadRepliesInRoom = viewMode === 'classic';
@@ -237,7 +234,7 @@ export function RoomRowsTimeline({
     focusEventId
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
-  const { threadReplyCountMap } = threadIndex;
+  const { threadReplyCountMap, pinnedEventIds, relatedAttachments } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
     () =>
@@ -334,55 +331,69 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
+  const attachmentPins = relatedAttachments ? pinnedEventIds : undefined;
+  const attachmentThreadRecords = relatedAttachments ? threadIndex.threadRecordMap : undefined;
+  const attachmentEditId = relatedAttachments ? feature.editingEventId : undefined;
   const attachmentSends = useMemo(() => {
-    void rowDataRevision;
+    void [rowDataRevision, attachmentPins];
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
-    const pinned = new Set(membershipPinnedIds);
-    if (findResultId) pinned.add(findResultId);
+    const rows = state.loadedWindowRows;
     return attachmentSendRows({
       room,
-      rows: state.loadedWindowRows,
-      loadedChildren: showThreadRepliesInRoom
-        ? undefined
-        : (event) => loadedAttachmentSendChildren(room, event),
-      getContent: getRoomRowContent,
+      rows,
+      relatedAttachments: relatedAttachments && {
+        ...relatedAttachments,
+        threadRecords: attachmentThreadRecords,
+        // Ordered rows exclude ignored IDs, but the loaded peer scan can still find them.
+        keepIgnoredFilesStandalone: threadIndex.roomOverviewOrderActive,
+      },
+      loadedPeers:
+        relatedAttachments &&
+        loadedRoomAttachmentSiblings(
+          room,
+          rows,
+          relatedAttachments.keys,
+          showThreadRepliesInRoom ? renderableEvents : undefined
+        ),
+      includeNativeChildren: !showThreadRepliesInRoom,
       isHidden: (event) =>
         isHiddenWithoutPastes(event) ||
         voiceTranscripts.byVoiceId.has(event.getId() ?? '') ||
         voiceTranscripts.pendingVoiceIds.has(event.getId() ?? ''),
-      keepsRow: (event) =>
-        ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, feature.forksByPoint),
+      editingEventId: attachmentEditId,
+      keepIds: findResultId ? new Set([...membershipPinnedIds, findResultId]) : membershipPinnedIds,
     });
   }, [
-    feature.forksByPoint,
+    attachmentEditId,
+    attachmentPins,
+    attachmentThreadRecords,
     findResultId,
     findSearching,
     isHiddenWithoutPastes,
     membershipPinnedIds,
+    relatedAttachments,
+    renderableEvents,
     room,
     rowDataRevision,
-    rowTimelineSet,
     showThreadRepliesInRoom,
     state.loadedWindowRows,
+    threadIndex.roomOverviewOrderActive,
     voiceTranscripts,
   ]);
   const roomRowsWithAttachmentMembers = useMemo(
-    () =>
-      showThreadRepliesInRoom
-        ? loadedRoomRows
-        : expandAttachmentSendRows(loadedRoomRows, attachmentSends),
-    [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]
+    () => expandAttachmentSendRows(loadedRoomRows, attachmentSends),
+    [attachmentSends, loadedRoomRows]
   );
   const imageSlideSource = useTimelineImageSlides({
     room,
-    events: loadedRoomRows,
+    events: roomRowsWithAttachmentMembers,
     timelineSetForRow,
     attachmentSends,
     isHiddenByPlugin: isHiddenByThreadIgnore,
     ignoredUsersSet,
   });
   const { pasteAttachments, isHiddenBeforeFolding: isHiddenWithPastes } = usePasteAttachmentPlan({
-    events: roomRowsWithAttachmentMembers,
+    events: showThreadRepliesInRoom ? loadedRoomRows : roomRowsWithAttachmentMembers,
     // Unlike thread row content, this getter has no revision for in-place SDK changes.
     getContent: (event) => getRoomRowContent(event),
     isHidden: isHiddenWithoutPastes,

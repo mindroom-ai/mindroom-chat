@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ClientEvent, createClient, RoomEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { closeClient } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { AgentAuditPage } from './AgentAuditPage';
+import '../ui/__tests__/kitSetup';
 import { action, page, roomId, userId } from './agentAudit.test.shared';
 
 const serverA = 'https://audit.example.test';
@@ -72,9 +73,17 @@ beforeEach(() => {
   mocks.urls = [serverA];
 });
 afterEach(() => {
-  cleanup();
   clients.splice(0).forEach(closeClient);
 });
+
+const filterTrigger = (name: string) => screen.getByRole('button', { name });
+const openFilter = (name: string) => {
+  fireEvent.click(filterTrigger(name));
+  return within(screen.getByRole('menu', { name }));
+};
+const chooseFilter = (name: string, option: string) => {
+  fireEvent.click(openFilter(name).getByRole('menuitemradio', { name: option }));
+};
 
 it('shows Agent actions and lists only joined rooms that are not spaces', async () => {
   renderAudit();
@@ -82,12 +91,12 @@ it('shows Agent actions and lists only joined rooms that are not spaces', async 
   expect(audit.getByRole('heading', { level: 1, name: 'Agent actions' })).toBeTruthy();
   expect(audit.queryByRole('button', { name: 'Back' })).toBeNull();
   expect(await audit.findByRole('button', { name: /Read the checklist/ })).toBeTruthy();
-  const picker = audit.getByRole('combobox', { name: 'Room' });
-  expect(
-    within(picker)
-      .getAllByRole('option')
-      .map((option) => option.textContent)
-  ).toEqual(['All rooms', 'Annex', 'Workshop']);
+  const roomMenu = openFilter('Room');
+  expect(roomMenu.getAllByRole('menuitemradio').map((option) => option.textContent)).toEqual([
+    'All rooms',
+    'Annex',
+    'Workshop',
+  ]);
 });
 
 it('renders an expired approval and requests only expired actions when filtered', async () => {
@@ -108,12 +117,7 @@ it('renders an expired approval and requests only expired actions when filtered'
   const row = await screen.findByRole('button', { name: /Review the sketch/ });
   expect(within(row).getByText('Expired')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Read the checklist/ })).toBeTruthy();
-  const picker = screen.getByRole('combobox', { name: 'Status' });
-  expect(within(picker).getByRole('option', { name: 'Expired' })).toHaveProperty(
-    'value',
-    'expired'
-  );
-  fireEvent.change(picker, { target: { value: 'expired' } });
+  chooseFilter('Status', 'Expired');
   await waitFor(() => expect(mocks.send.mock.lastCall?.[0]).toContain('status=expired'));
   expect(await screen.findByRole('button', { name: /Review the sketch/ })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Read the checklist/ })).toBeNull();
@@ -140,14 +144,12 @@ it.each(['leaves', 'is deleted'] as const)(
   async (change) => {
     const { mx } = renderAudit();
     await screen.findByRole('button', { name: /Read the checklist/ });
-    const picker = screen.getByRole('combobox', { name: 'Room' });
+    const picker = filterTrigger('Room');
     const lastQuery = () =>
       new URL(mocks.send.mock.lastCall?.[0] ?? '', 'https://audit.example.test').searchParams;
-    fireEvent.change(picker, { target: { value: roomId } });
+    chooseFilter('Room', 'Workshop');
     await waitFor(() => expect(lastQuery().get('room_id')).toBe(roomId));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), {
-      target: { value: 'completed' },
-    });
+    chooseFilter('Status', 'Completed');
     await waitFor(() => expect(lastQuery().get('status')).toBe('completed'));
     act(() => {
       const left = makeRoom(roomId, 'Workshop', 'leave');
@@ -155,8 +157,8 @@ it.each(['leaves', 'is deleted'] as const)(
       if (change === 'leaves') mx.emit(RoomEvent.MyMembership, left, 'leave', 'join');
       else mx.emit(ClientEvent.DeleteRoom, roomId);
     });
-    expect(picker).toHaveProperty('value', '');
-    expect(within(picker).queryByRole('option', { name: 'Workshop' })).toBeNull();
+    expect(picker.textContent).toBe('All rooms');
+    expect(openFilter('Room').queryByRole('menuitemradio', { name: 'Workshop' })).toBeNull();
     await waitFor(() => expect(lastQuery().has('room_id')).toBe(false));
     expect(lastQuery().get('status')).toBe('completed');
     expect(mocks.send).toHaveBeenCalledTimes(4);
@@ -166,19 +168,31 @@ it.each(['leaves', 'is deleted'] as const)(
 it('blocks invalid date ranges and applies text filters on Enter', async () => {
   renderAudit();
   await screen.findByRole('button', { name: /Read the checklist/ });
-  fireEvent.change(screen.getByLabelText('Since'), { target: { value: '2026-12-02T00:00' } });
+  const since = screen.getByLabelText('Since');
+  const until = screen.getByLabelText('Until');
+  fireEvent.change(since, { target: { value: '2026-12-02T00:00' } });
   await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
-  fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-01T00:00' } });
-  expect(screen.getByRole('alert').textContent).toBe('Since must be at or before Until.');
+  fireEvent.change(until, { target: { value: '2026-12-01T00:00' } });
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe('Since must be at or before Until.');
+  for (const field of [since, until]) {
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(field.getAttribute('data-invalid')).toBe('');
+    expect(field.getAttribute('aria-describedby')).toBe(alert.id);
+  }
   expect(mocks.send).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
   await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(3));
   const input = screen.getByRole('searchbox', { name: 'Search activity' });
   fireEvent.change(input, { target: { value: ' checklist ' } });
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
   expect(mocks.send).toHaveBeenCalledTimes(3);
   fireEvent.keyDown(input, { key: 'Enter' });
   await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(4));
   expect(mocks.send.mock.lastCall?.[0]).toContain('q=checklist');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+  expect(input).toHaveProperty('value', '');
+  expect(document.activeElement).toBe(input);
 });
 
 it('does not send applied or pending filters to a new origin after server discovery changes', async () => {
@@ -190,11 +204,8 @@ it('does not send applied or pending filters to a new origin after server discov
   try {
     mocks.urls = [serverA, serverB];
     const { rerender } = renderAudit();
-    expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
-      'value',
-      serverA
-    );
-    fireEvent.change(screen.getByRole('combobox', { name: 'Room' }), { target: { value: roomId } });
+    expect(filterTrigger('MindRoom server').textContent).toBe(serverA);
+    chooseFilter('Room', 'Workshop');
     fireEvent.change(screen.getByRole('textbox', { name: 'Agent name' }), {
       target: { value: 'Workshop helper' },
     });
@@ -212,10 +223,7 @@ it('does not send applied or pending filters to a new origin after server discov
     fireEvent.change(search, { target: { value: 'pending draft' } });
     mocks.urls = [serverB, serverA];
     rerender();
-    expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
-      'value',
-      serverA
-    );
+    expect(filterTrigger('MindRoom server').textContent).toBe(serverA);
     expect(screen.getByRole('searchbox', { name: 'Search activity' })).toHaveProperty(
       'value',
       'pending draft'
@@ -223,10 +231,7 @@ it('does not send applied or pending filters to a new origin after server discov
 
     mocks.urls = [serverB, serverC];
     rerender();
-    expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
-      'value',
-      serverB
-    );
+    expect(filterTrigger('MindRoom server').textContent).toBe(serverB);
     await act(() => vi.advanceTimersByTimeAsync(300));
     expect(requestsTo(serverB)).toEqual([{ limit: '50' }]);
     expect(screen.getByRole('searchbox', { name: 'Search activity' })).toHaveProperty('value', '');

@@ -166,20 +166,24 @@ test.describe('command palette', () => {
       await expect(input).toBeFocused();
       await expect(dialog.getByRole('button', { name: 'Close command palette' })).toBeInViewport();
       await expect(dialog.getByRole('status')).toBeInViewport();
-      const bounds = await dialog.boundingBox();
-      expect(bounds!.x).toBeGreaterThanOrEqual(0);
-      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
+      await expect(input).toBeInViewport({ ratio: 1 });
       const shellCornerRadii = await dialog.evaluate((element) => {
-        const shell = element.parentElement;
+        const shell =
+          element.querySelector('[data-command-palette-shell]') ?? element.parentElement;
         if (!shell) throw new Error('Command palette shell is missing');
+        const { left, right } = shell.getBoundingClientRect();
         const style = getComputedStyle(shell);
         return {
+          left,
+          right,
           topLeft: Number.parseFloat(style.borderTopLeftRadius),
           topRight: Number.parseFloat(style.borderTopRightRadius),
           bottomLeft: Number.parseFloat(style.borderBottomLeftRadius),
           bottomRight: Number.parseFloat(style.borderBottomRightRadius),
         };
       });
+      expect(shellCornerRadii.left).toBeGreaterThanOrEqual(0);
+      expect(shellCornerRadii.right).toBeLessThanOrEqual(viewport.width);
       expect(shellCornerRadii.bottomLeft).toBeGreaterThan(0);
       expect(shellCornerRadii.bottomRight).toBeGreaterThan(0);
       expect(shellCornerRadii.bottomLeft).toBe(shellCornerRadii.topLeft);

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { createRef, type ComponentProps, type ReactNode } from 'react';
 import {
+  createClient,
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  Room,
   RoomState,
-  type Room,
   type EventTimelineSet,
   type Relations,
 } from 'matrix-js-sdk';
@@ -58,6 +59,7 @@ const forksByPoint = vi.hoisted(() => ({
   empty: new Map(),
 }));
 vi.mock('../../threads/fork/useThreadForks', () => ({
+  useRoomThreadForks: () => undefined,
   useThreadForks: (room: { roomId: string }, threadId: string | undefined) => {
     forksByPoint.asked.push([room.roomId, threadId]);
     return threadId ? forksByPoint.value : forksByPoint.empty;
@@ -1000,49 +1002,112 @@ describe('timeline message feature', () => {
     }
   );
 
-  it('quotes a grouped caption only when another message separates it from the reply', async () => {
-    const events = ['$file', '$caption', '$first', '$aside', '$later'].map((id, index) => {
-      const isReply = id === '$first' || id === '$later';
-      return new MatrixEvent({
-        event_id: id,
-        type: MessageEvent.RoomMessage,
-        room_id: '!room:example.org',
-        sender: '@reader:example.org',
-        origin_server_ts: Date.UTC(2026, 5, 1, 12, 0, index),
-        content: {
-          msgtype: index === 0 ? 'm.file' : 'm.text',
-          body: index === 0 ? 'harbor.txt' : id,
-          ...(index === 0 && { url: 'mxc://example.org/harbor' }),
-          ...(index < 2 && {
-            [SUBMISSION_CONTENT_KEY]: {
-              id: 'send',
-              version: 2,
-              more: index === 0,
-              index,
-              total: 2,
-              role: index === 0 ? 'attachment' : 'caption',
+  it.each(['native', 'related'])(
+    'quotes a grouped %s part only when another message separates it from the reply',
+    async (kind) => {
+      const related = kind === 'related';
+      const key = 'org.example.source_id';
+      const room = new Room(
+        '!room:example.org',
+        createClient({ baseUrl: 'https://example.org' }),
+        '@viewer:example.org'
+      );
+      const events = ['$anchor', '$part', '$first', '$aside', '$later'].map((id, index) => {
+        const isReply = id === '$first' || id === '$later';
+        const media = index === (related ? 1 : 0);
+        return new MatrixEvent({
+          event_id: id,
+          type: MessageEvent.RoomMessage,
+          room_id: room.roomId,
+          sender: '@reader:example.org',
+          origin_server_ts: Date.UTC(2026, 5, 1, 12, 0, related && index < 2 ? 0 : index),
+          content: {
+            msgtype: media ? 'm.file' : 'm.text',
+            body: media ? 'harbor.txt' : id,
+            ...(media && { url: 'mxc://example.org/harbor' }),
+            ...(index < 2 &&
+              (related
+                ? { [key]: 'send' }
+                : {
+                    [SUBMISSION_CONTENT_KEY]: {
+                      id: 'send',
+                      version: 2,
+                      more: index === 0,
+                      index,
+                      total: 2,
+                      role: media ? 'attachment' : 'caption',
+                    },
+                  })),
+            'm.relates_to': {
+              rel_type: 'm.thread',
+              event_id: '$root',
+              is_falling_back: !isReply,
+              ...(isReply && { 'm.in_reply_to': { event_id: '$part' } }),
             },
-          }),
-          'm.relates_to': {
-            rel_type: 'm.thread',
-            event_id: '$root',
-            is_falling_back: !isReply,
-            ...(isReply && { 'm.in_reply_to': { event_id: '$caption' } }),
           },
-        },
+        });
       });
-    });
-    const { renderer } = await mountFeature(
-      events.map((event, index) => rowFor(event, index)),
-      '$root',
-      undefined,
-      { tilePlacement: { start: 0 }, attachmentSends: attachmentSendRows({ rows: events }) }
-    );
-    const reply = (id: string) => renderer.root.findByProps({ 'data-message-id': id }).props.reply;
-    expect(renderer.root.findAllByProps({ 'data-message-id': '$caption' })).toHaveLength(0);
-    expect(reply('$later')?.props.replyEventId).toBe('$caption');
-    expect(reply('$first')).toBeUndefined();
-  });
+      const { renderer } = await mountFeature(
+        events.map((event, index) => rowFor(event, index)),
+        '$root',
+        undefined,
+        {
+          tilePlacement: { start: 0 },
+          attachmentSends: attachmentSendRows({
+            room,
+            rows: events,
+            relatedAttachments: related ? { keys: [key] } : undefined,
+          }),
+        }
+      );
+      const reply = (id: string) =>
+        renderer.root.findByProps({ 'data-message-id': id }).props.reply;
+      expect(renderer.root.findAllByProps({ 'data-message-id': '$part' })).toHaveLength(0);
+      expect(reply('$later')?.props.replyEventId).toBe('$part');
+      expect(reply('$first')).toBeUndefined();
+    }
+  );
+
+  it.each([
+    { sender: '@mindroom_agent:example.org', liveIds: ['$caption'] },
+    { sender: '@member:example.org', liveIds: [] },
+  ])(
+    'uses the live renderer only for a trusted related caption ($sender)',
+    async ({ sender, liveIds }) => {
+      const room = new Room(
+        '!room:example.org',
+        createClient({ baseUrl: 'https://example.org' }),
+        '@viewer:example.org'
+      );
+      const key = 'org.example.source_id';
+      const rows = [
+        { msgtype: 'm.text', body: 'Draft', 'io.mindroom.stream_status': 'streaming' },
+        { msgtype: 'm.file', body: 'notes.txt', url: 'mxc://example.org/file' },
+      ].map(
+        (content, index) =>
+          new MatrixEvent({
+            event_id: index === 0 ? '$caption' : '$file',
+            type: MessageEvent.RoomMessage,
+            room_id: room.roomId,
+            sender,
+            origin_server_ts: 1000,
+            content: { ...content, [key]: 'send' },
+          })
+      );
+      const sends = attachmentSendRows({ room, rows, relatedAttachments: { keys: [key] } });
+      expect(sends.hiddenEventIds.has('$file')).toBe(true);
+      const { renderer } = await mountFeature([rowFor(rows[0]!)], undefined, undefined, {
+        room,
+        attachmentSends: sends,
+      });
+      expect(
+        renderer.root.findAllByType(LiveReplyMessageContent).map(({ props }) => props.eventId)
+      ).toEqual(liveIds);
+      expect(
+        renderedContent(renderer).find(({ props }) => props.eventId === '$file')?.props
+      ).toMatchObject({ groupedAttachment: true });
+    }
+  );
 
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
     // Keep the room state construction and sender profile update in the same millisecond.
@@ -1253,6 +1318,44 @@ describe('timeline message feature', () => {
 
     expect(renderer.root.findAllByType(FailedSendActions).map((node) => node.props.event)).toEqual([
       reply,
+    ]);
+  });
+
+  it.each([
+    { view: 'room', threadId: undefined, related: true },
+    { view: 'thread reply', threadId: '$thread', related: true },
+    { view: 'open root', threadId: '$anchor', related: true },
+    { view: 'native caption', threadId: undefined, related: false },
+  ])('shows one failed grouped edit action in $view', async ({ threadId, related }) => {
+    const { FailedSendActions } = await import('../../messages/FailedSendActions');
+    const failedEdit = Object.assign(
+      makeEvent('~edit', { content: { body: 'Revised caption', msgtype: 'm.text' } }),
+      { status: EventStatus.NOT_SENT }
+    ) as unknown as MatrixEvent;
+    const threadRootId = threadId === '$thread' ? threadId : undefined;
+    const file = makeEvent(related ? '$file' : '$anchor', {
+      threadRootId,
+      content: { body: 'Photo', msgtype: 'm.image', url: 'mxc://example.org/photo' },
+    }) as unknown as MatrixEvent;
+    const caption = Object.assign(
+      makeEvent(related ? '$anchor' : '$caption', {
+        threadRootId,
+        content: { body: 'Caption', msgtype: 'm.text' },
+      }),
+      { __editedEvent: failedEdit }
+    ) as unknown as MatrixEvent;
+    const anchor = related ? caption : file;
+    const members = related ? [caption, file] : [file, caption];
+    const { renderer } = await mountFeature([rowFor(anchor)], threadId, undefined, {
+      attachmentSends: {
+        byAnchor: new Map([['$anchor', { anchor, caption, members }]]),
+        anchorByTail: new Map([[members[1]!.getId()!, '$anchor']]),
+        hiddenEventIds: new Set([members[1]!.getId()!]),
+      },
+    });
+
+    expect(renderer.root.findAllByType(FailedSendActions).map(({ props }) => props.event)).toEqual([
+      failedEdit,
     ]);
   });
 
@@ -1776,6 +1879,31 @@ describe("a fork's rows of its parent thread", () => {
   });
 });
 
+it.each(['thread', 'room'])(
+  'marks the cached thread root, not a reply, as a forward source root in the %s view',
+  async (view) => {
+    const { Message } = await import('../../messages/Message');
+    // The SDK does not know either row's thread yet.
+    const rows = [makeEvent('$thread'), makeEvent('$reply')] as unknown as MatrixEvent[];
+    const { renderer, data, update } = await mountFeature(
+      rows.map((event, index) => rowFor(event, index)),
+      view === 'thread' ? '$thread' : undefined
+    );
+    if (view === 'room') {
+      data.threadRecordMap.set('$thread', {
+        roomId: '!room:example.org',
+        threadRootId: '$thread',
+        status: { isKnownThreadRoot: true, replyCount: 1, isResolved: false },
+        presentation: { replyParticipantIds: [] },
+      });
+      update();
+    }
+    expect(
+      renderer.root.findAllByType(Message).map(({ props }) => props.sourceIsThreadRoot)
+    ).toEqual([true, false]);
+  }
+);
+
 describe('Fork from here', () => {
   const forkRefs = () => startFork.mock.calls.map(([ref]) => ref as unknown);
 
@@ -1807,6 +1935,102 @@ describe('Fork from here', () => {
       { threadId: '$fork', eventId: '$fork' },
       { threadId: '$fork', eventId: '$r1' },
     ]);
+  });
+
+  it.each([
+    { textAnchor: true, threadRootId: '$thread' },
+    { textAnchor: true, threadRootId: undefined },
+    { textAnchor: false, threadRootId: '$thread' },
+    { textAnchor: false, threadRootId: undefined },
+  ])('preserves the cutoff and member edit set (%j)', async ({ textAnchor, threadRootId }) => {
+    const { Message } = await import('../../messages/Message');
+    const room = makeRoom() as unknown as Room;
+    const anchorId = threadRootId ? '$answer' : '$thread';
+    const fileId = '$z-file';
+    const anchor = makeEvent(anchorId, {
+      ts: 1,
+      threadRootId,
+      content: textAnchor
+        ? { msgtype: 'm.text', body: 'Caption' }
+        : { msgtype: 'm.file', body: 'First file', url: 'mxc://example.org/first' },
+    }) as unknown as MatrixEvent;
+    // At the same timestamp, the file sorts after both the anchor and an unrelated reply.
+    const file = makeEvent(fileId, {
+      ts: 1,
+      threadRootId,
+      content: { msgtype: 'm.file', body: 'Old filename', url: 'mxc://example.org/file' },
+    }) as unknown as MatrixEvent;
+    const caption = textAnchor ? anchor : undefined;
+    const edit = new MatrixEvent({
+      event_id: '$edit',
+      type: 'm.room.message',
+      sender: file.getSender(),
+      origin_server_ts: 4,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: fileId },
+        'm.new_content': {
+          msgtype: 'm.file',
+          body: 'Updated filename',
+          url: 'mxc://example.org/file',
+        },
+      },
+    });
+    const relations = {
+      getChildEventsForEvent: (id: string, relation: string) =>
+        id === fileId && relation === 'm.replace' ? { getRelations: () => [edit] } : undefined,
+    };
+    if (threadRootId) {
+      vi.spyOn(room, 'getThread').mockReturnValue({
+        timelineSet: { relations },
+      } as unknown as ReturnType<Room['getThread']>);
+    } else {
+      Object.assign(room.getUnfilteredTimelineSet(), { relations });
+    }
+    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
+    const content = vi
+      .spyOn(roomEdits, 'getLatestMessageContent')
+      .mockImplementation(actual.getLatestMessageContent);
+    try {
+      const rows = [rowFor(anchor)];
+      if (threadRootId) {
+        const middle = makeEvent('$middle', {
+          ts: 1,
+          threadRootId,
+          content: { msgtype: 'm.text', body: 'Unrelated reply' },
+        }) as unknown as MatrixEvent;
+        rows.push(rowFor(middle, 1));
+      }
+      const { renderer, feature } = await mountFeature(rows, '$thread', undefined, {
+        room,
+        attachmentSends: {
+          byAnchor: new Map([[anchorId, { anchor, caption, members: [anchor, file] }]]),
+          anchorByTail: new Map([[fileId, anchorId]]),
+          hiddenEventIds: new Set([fileId]),
+        },
+      });
+      const message = renderer.root.findAllByType(Message)[0]!;
+      expect(message.props.firstAttachmentName).toBe(textAnchor ? undefined : 'First file');
+      expect(
+        renderedContent(renderer)
+          .find(({ props }) => props.eventId === fileId)
+          ?.props.getContent().body
+      ).toBe('Updated filename');
+      startFork.mockClear();
+      act(() => {
+        message.props.onForkClick?.(anchorId);
+        message.props.onForkToRoomClick?.(anchorId);
+      });
+      const targetRoomId = '!destination:example.org';
+      const dialogProps = feature().forkToRoomDialog?.props as
+        { onSelect: (roomId: string) => void } | undefined;
+      act(() => dialogProps?.onSelect(targetRoomId));
+      const ref = { threadId: '$thread', eventId: !textAnchor && threadRootId ? fileId : anchorId };
+      expect(startFork.mock.calls).toEqual([[ref], [ref, targetRoomId]]);
+    } finally {
+      edited.mockRestore();
+      content.mockRestore();
+    }
   });
 
   it('is offered on messages the server confirmed inside a thread, and nowhere else', async () => {

@@ -1,27 +1,15 @@
 import { useTranslation } from 'react-i18next';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { FocusTrap } from 'focus-trap-react';
-import {
-  Box,
-  Button,
-  Icon,
-  IconButton,
-  Icons,
-  Input,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Text,
-} from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { groupApprovalRecords, ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 import { IsolatedText } from '../ui/directional';
-import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
-import { PageScroll } from '../ui/page/PageScroll';
-import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
-import { LoneTouchTarget } from '../ui/styles/TouchTarget.css';
+import { KitButton } from '../ui/kit/Button';
+import { FormSheet } from '../ui/kit/FormSheet';
+import { TextAreaField } from '../ui/kit/TextAreaField';
 import { getApprovalCapabilities } from './approvalActions';
 import { ApprovalArgumentFields } from './ApprovalArgumentFields';
 import {
@@ -67,72 +55,44 @@ export function ApprovalDialog({
 }) {
   const { t } = useTranslation();
   const context = useThreadApprovals();
-  const titleId = useId();
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const fallbackRef = useRef<(() => void) | undefined>(undefined);
-  fallbackRef.current = fallbackFocus ?? context?.focusConversation;
+  const restoreFocus = useLatestRef(() => {
+    if (returnFocus.current?.isConnected) returnFocus.current.focus({ preventScroll: true });
+    else (fallbackFocus ?? context?.focusConversation)?.();
+  });
+  const restoreTimer = useRef<number>(undefined);
+  useEffect(() => {
+    const restore = () => restoreFocus.current();
+    window.clearTimeout(restoreTimer.current);
+    return () => {
+      // Let the sheet release its focus trap and React finish removing any old trigger.
+      restoreTimer.current = window.setTimeout(restore, 0);
+    };
+  }, [restoreFocus]);
+  // FormSheet names the dialog with aria-label; unlike the heading, it cannot render <bdi>.
+  const accessibleTitle = title.replace(/\p{Bidi_Control}/gu, '');
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <FocusTrap
-          focusTrapOptions={{
-            setReturnFocus: () => (returnFocus.current?.isConnected ? returnFocus.current : false),
-            onDeactivate: () => onCloseRef.current(),
-            // Closing can also remove the trigger. Restore focus after React commits the close.
-            checkCanReturnFocus: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
-            onPostDeactivate: () => {
-              if (!returnFocus.current?.isConnected) fallbackRef.current?.();
-            },
-            clickOutsideDeactivates: true,
-          }}
-        >
-          <Dialog
-            className={glassDenseOverBackdrop}
-            variant="Background"
-            role="dialog"
-            aria-modal="true"
-            style={{ width: '40rem', maxWidth: 'calc(100vw - 24px)' }}
-            aria-labelledby={titleId}
-          >
-            <PageScroll
-              className={css.DialogScroll}
-              header={
-                <Header
-                  size={subtitle ? '600' : '500'}
-                  variant="Surface"
-                  style={{ padding: '0 12px' }}
-                >
-                  <Box grow="Yes" alignItems="Center" gap="300">
-                    {leading}
-                    <Box direction="Column" className={css.DialogHeading}>
-                      <Text id={titleId} size={subtitle ? 'H5' : 'H4'}>
-                        <IsolatedText text={title} />
-                      </Text>
-                      {subtitle && (
-                        <Text size="T200" priority="300">
-                          <IsolatedText text={subtitle} />
-                        </Text>
-                      )}
-                    </Box>
-                  </Box>
-                  <IconButton
-                    size="300"
-                    className={LoneTouchTarget}
-                    aria-label={t('mindroomUi.messages.threadApprovalControls.close')}
-                    onClick={onClose}
-                  >
-                    <Icon src={Icons.Cross} />
-                  </IconButton>
-                </Header>
-              }
-            >
-              <div className={css.DialogBody}>{children}</div>
-            </PageScroll>
-          </Dialog>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <FormSheet
+      title={accessibleTitle}
+      closeLabel={t('mindroomUi.messages.threadApprovalControls.close')}
+      onClose={onClose}
+      headerContent={
+        <Box alignItems="Center" gap="300">
+          {leading}
+          <Box direction="Column" className={css.DialogHeading}>
+            <Text as="h2" size={subtitle ? 'H5' : 'H4'}>
+              <IsolatedText text={title} />
+            </Text>
+            {subtitle && (
+              <Text size="T200" priority="300">
+                <IsolatedText text={subtitle} />
+              </Text>
+            )}
+          </Box>
+        </Box>
+      }
+    >
+      <div className={css.DialogBody}>{children}</div>
+    </FormSheet>
   );
 }
 
@@ -167,7 +127,9 @@ export function ApprovalReviewGroup({
   const room = useApprovalRoom();
   const [reason, setReason] = useState('');
   const [denyingAll, setDenyingAll] = useState(false);
-  const reasonInput = useRef<HTMLInputElement>(null);
+  const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const denyTrigger = useRef<HTMLButtonElement>(null);
+  const restoreDenyFocus = useRef(false);
   const callsId = useId();
   const records0 = records[0];
   const availableCount = context
@@ -181,6 +143,10 @@ export function ApprovalReviewGroup({
   const [showCalls, setShowCalls] = useState(availableCount <= 1);
   useEffect(() => {
     if (denyingAll) reasonInput.current?.focus();
+    else if (restoreDenyFocus.current) {
+      restoreDenyFocus.current = false;
+      denyTrigger.current?.focus();
+    }
   }, [denyingAll]);
   if (!context || !records0) return null;
   const { approval } = records0;
@@ -238,71 +204,55 @@ export function ApprovalReviewGroup({
                 captions={approvalPreviewCaptions(approvals, t)}
               />
             )}
-            <Button
-              type="button"
-              size="300"
-              variant="Secondary"
-              fill="Soft"
-              radii="300"
+            <KitButton
+              size="sm"
               className={css.CallsToggle}
               aria-expanded={showCalls}
               aria-controls={callsId}
               onClick={() => setShowCalls((value) => !value)}
-              before={<Icon size="50" src={showCalls ? Icons.ChevronTop : Icons.ChevronBottom} />}
-              outlined
+              before={
+                <Icon
+                  size="50"
+                  src={showCalls ? Icons.ChevronTop : Icons.ChevronBottom}
+                  aria-hidden
+                />
+              }
             >
-              <Text size="B300">
-                {showCalls
-                  ? t('mindroomUi.messages.threadApprovalControls.hideCalls')
-                  : t('mindroomUi.messages.threadApprovalControls.showCalls', {
-                      count: records.length,
-                    })}
-              </Text>
-            </Button>
+              {showCalls
+                ? t('mindroomUi.messages.threadApprovalControls.hideCalls')
+                : t('mindroomUi.messages.threadApprovalControls.showCalls', {
+                    count: records.length,
+                  })}
+            </KitButton>
             {showCalls && <div id={callsId}>{calls}</div>}
           </>
         )}
         {bulk && !denyingAll && (
           <div className={css.Actions}>
             {approvable.length > 1 && (
-              <Button
-                size="300"
-                variant="Primary"
-                fill="Soft"
+              <KitButton
+                tone="primary"
                 onClick={() => {
                   approvable.forEach((record) => {
                     void context.submit(record, { status: 'approved' });
                   });
                 }}
-                outlined
-                radii="300"
               >
-                <Text size="B300">
-                  {t('mindroomUi.messages.threadApprovalControls.approveAllOnce', {
-                    count: approvable.length,
-                  })}
-                </Text>
-              </Button>
-            )}
-            <Button
-              size="300"
-              variant="Critical"
-              fill="Soft"
-              onClick={() => setDenyingAll(true)}
-              outlined
-              radii="300"
-            >
-              <Text size="B300">
-                {t('mindroomUi.messages.threadApprovalControls.denyAll', {
-                  count: available.length,
+                {t('mindroomUi.messages.threadApprovalControls.approveAllOnce', {
+                  count: approvable.length,
                 })}
-              </Text>
-            </Button>
+              </KitButton>
+            )}
+            <KitButton ref={denyTrigger} tone="critical" onClick={() => setDenyingAll(true)}>
+              {t('mindroomUi.messages.threadApprovalControls.denyAll', {
+                count: available.length,
+              })}
+            </KitButton>
           </div>
         )}
         {bulk && denyingAll && (
           <form
-            className={css.DenyRow}
+            className={css.Stack}
             onSubmit={(event) => {
               event.preventDefault();
               available.forEach((record) => {
@@ -312,9 +262,10 @@ export function ApprovalReviewGroup({
               setReason('');
             }}
           >
-            <Input
+            <TextAreaField
               ref={reasonInput}
-              aria-label={t(
+              rows={2}
+              ariaLabel={t(
                 'mindroomUi.messages.threadApprovalControls.reasonForDenyingAllOptional'
               )}
               placeholder={t('mindroomUi.messages.approvalDecisionControls.denialReasonOptional')}
@@ -322,27 +273,20 @@ export function ApprovalReviewGroup({
               onChange={(event) => setReason(event.currentTarget.value)}
             />
             <div className={css.Actions}>
-              <Button type="submit" size="300" variant="Critical" fill="Soft" outlined radii="300">
-                <Text size="B300">
-                  {t('mindroomUi.messages.threadApprovalControls.confirmDenyAll', {
-                    count: available.length,
-                  })}
-                </Text>
-              </Button>
-              <Button
-                type="button"
-                size="300"
-                variant="Secondary"
-                fill="Soft"
-                outlined
+              <KitButton type="submit" tone="critical">
+                {t('mindroomUi.messages.threadApprovalControls.confirmDenyAll', {
+                  count: available.length,
+                })}
+              </KitButton>
+              <KitButton
                 onClick={() => {
+                  restoreDenyFocus.current = true;
                   setDenyingAll(false);
                   setReason('');
                 }}
-                radii="300"
               >
-                <Text size="B300">{t('mindroomUi.messages.approvalDecisionControls.cancel')}</Text>
-              </Button>
+                {t('mindroomUi.messages.approvalDecisionControls.cancel')}
+              </KitButton>
             </div>
           </form>
         )}

@@ -1,5 +1,11 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Browser, type BrowserContextOptions } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContextOptions,
+  type Route,
+} from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createPrivateRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import {
@@ -10,10 +16,10 @@ import {
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // After a reload the app draws from its store and says "Catching up..." until the first syncs
-// come back. Its pill floats over the top of the app: the rail, the room list and the room stay
+// come back. Its status floats over the top of the app: the rail, the room list and the room stay
 // where they are while it shows and when it goes (a band once pushed them 24 px down and back up
 // after every load). Here the first two /sync responses are held for 3 s, and the room list's top is read
-// on every animation frame. Set CATCHING_UP_SHOTS=<directory> to save the view with the pill.
+// on every animation frame. Set CATCHING_UP_SHOTS=<directory> to save the view with the status.
 const PASSWORD = 'catching-up-overlay-spec-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SHOTS = process.env.CATCHING_UP_SHOTS;
@@ -67,7 +73,8 @@ const check = async (
 
     // Hold the first two syncs after the reload, and record every frame from the first paint.
     let held = 0;
-    await page.route(/\/_matrix\/client\/v3\/sync/, async (route) => {
+    const sync = /\/_matrix\/client\/v3\/sync/;
+    const hold = async (route: Route) => {
       if (held < 2) {
         held += 1;
         await new Promise((resolve) => {
@@ -75,7 +82,8 @@ const check = async (
         });
       }
       await route.continue();
-    });
+    };
+    await page.route(sync, hold);
     await page.addInitScript(() => {
       const frames: { band: boolean; top: number | null }[] = [];
       (window as unknown as { catchUpFrames: typeof frames }).catchUpFrames = frames;
@@ -92,7 +100,8 @@ const check = async (
     await page.reload();
     const band = page.getByTestId('client-sync-status');
     await expect(band).toBeVisible({ timeout: 30_000 });
-    await expect(band).toHaveText('Catching up...');
+    const announcement = page.locator('[data-sync-status-announcement]');
+    await expect(options.isMobile ? announcement : band).toHaveText('Catching up...');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
     await expect(band).toHaveCount(0, { timeout: 60_000 });
     await page.waitForTimeout(1_000);
@@ -108,6 +117,63 @@ const check = async (
     expect(listed.some((frame) => !frame.band)).toBe(true);
     const tops = [...new Set(listed.map((frame) => frame.top))];
     expect(tops, 'the room list top on every frame').toHaveLength(1);
+
+    if (options.isMobile) {
+      await page.close();
+      held = 0;
+      const threads = await context.newPage();
+      const forcedColors = browser.browserType().name() === 'chromium';
+      if (forcedColors)
+        await threads.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+      await threads.route(sync, hold);
+      await threads.goto('/threads/');
+      const header = threads.locator('[data-all-threads-layer="threads"] header');
+      const title = header.getByText('All threads', { exact: true });
+      const measure = () =>
+        title.evaluate((text) => {
+          const header = text.closest('header');
+          const topBar = document.querySelector('[data-phone-top-bar]');
+          const badge = header?.querySelector('[data-space-rooms-badge]');
+          if (!header || !topBar || !badge) throw new Error('Missing phone chrome');
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const rect = (target: Element | Range) => {
+            const { x, y, width, height } = target.getBoundingClientRect();
+            return [x, y, width, height] as const;
+          };
+          const controls = [header, topBar].flatMap((el) => [
+            ...el.querySelectorAll('button, a[href], [role="button"]'),
+          ]);
+          const status = document.querySelector('[data-testid="client-sync-status"]');
+          return {
+            bar: rect(topBar),
+            content: [range, badge, ...controls].map(rect),
+            line: status && rect(status),
+          };
+        });
+      const lineStatus = threads.getByTestId('client-sync-status');
+      await expect(title).toBeVisible();
+      await expect(header.locator('[data-space-rooms-badge]')).toContainText('26 rooms');
+      await expect(lineStatus).toBeVisible();
+      await expect(threads.locator('[data-sync-status-announcement]')).toHaveText('Catching up...');
+      await expect(lineStatus).toHaveCSS('opacity', '1');
+      if (forcedColors) {
+        const [track, indicator] = await lineStatus.evaluate((line) => [
+          getComputedStyle(line).backgroundColor,
+          getComputedStyle(line, '::after').backgroundColor,
+        ]);
+        expect(indicator, 'forced-colors indicator must differ from the track').not.toBe(track);
+        if (SHOTS) await threads.screenshot({ path: `${SHOTS}/${name}-forced-colors.png` });
+      }
+      const during = await measure();
+      const [x, y, width, height] = during.bar;
+      const seam = y + height;
+      expect(during.line).toEqual([x, seam, width, 2]);
+      expect(during.content.length).toBeGreaterThan(2);
+      expect(during.content.filter(([, top, , h]) => top < seam + 2 && top + h > seam)).toEqual([]);
+      await expect(lineStatus).toHaveCount(0, { timeout: 60_000 });
+      expect(await measure()).toEqual({ ...during, line: null });
+    }
   } finally {
     await context.close();
   }

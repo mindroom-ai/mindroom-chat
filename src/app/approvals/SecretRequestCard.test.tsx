@@ -146,7 +146,7 @@ const render = (value: SecretRequest = request(), readOnly?: boolean) => {
   );
 };
 
-const input = () => host.querySelector<HTMLInputElement>('input:not([type="radio"])');
+const input = () => host.querySelector<HTMLInputElement>('input');
 const button = (label: string) =>
   [...host.querySelectorAll('button')].find(
     (node) => node.textContent === label || node.getAttribute('aria-label') === label
@@ -198,7 +198,7 @@ const answer = (status: number, body?: unknown) =>
   });
 
 const radio = (keep: string) =>
-  host.querySelector<HTMLInputElement>(`input[type="radio"][value="${keep}"]`);
+  host.querySelector<HTMLButtonElement>(`[role="radio"][data-keep="${keep}"]`);
 const sentBody = (): unknown => JSON.parse(env.send.mock.calls[0]?.[1]?.body as string);
 
 /** Saves `key` and lets the answer arrive. */
@@ -1041,7 +1041,8 @@ describe('SecretRequestCard', () => {
   });
 
   it('offers only Decline for a new service this client cannot read', async () => {
-    env.send.mockResolvedValue(answer(204));
+    const detail = 'Try declining again.';
+    env.send.mockResolvedValueOnce(answer(403, { detail })).mockResolvedValueOnce(answer(204));
     render(request({ newService: null, url: 'https://github.com/settings/tokens' }));
 
     expect(text()).toContain('GitHub key');
@@ -1053,7 +1054,11 @@ describe('SecretRequestCard', () => {
     await act(async () => button('Decline')?.click());
 
     expect(env.send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ decline: true }));
-    await settle();
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(detail);
+    expect(button('Decline')?.getAttribute('aria-describedby')).toBe(alert?.id);
+    expect(input()).toBeNull();
+    await act(async () => button('Decline')?.click());
     expect(status()?.textContent).toBe('Declined, waiting for the agent');
   });
 
@@ -1071,11 +1076,12 @@ describe('SecretRequestCard', () => {
     expect(input()?.getAttribute('aria-label')).toBe('Secret for SUDO_PASSWORD');
     expect(input()?.getAttribute('placeholder')).toBe('Paste or type the secret');
     expect(input()?.parentElement?.classList.contains(css.Masked)).toBe(true);
-    expect(host.querySelector('fieldset legend')?.textContent).toBe('Keep for');
-    expect(radio('memory')?.checked).toBe(true);
-    expect(radio('memory')?.closest('label')?.textContent).toBe('15 minutes, in memory only');
-    expect(radio('disk')?.checked).toBe(false);
-    expect(radio('disk')?.closest('label')?.textContent).toBe('24 hours, in a file on the server');
+    const keepLabel = host.querySelector('[role="radiogroup"]')?.getAttribute('aria-labelledby');
+    expect(document.getElementById(keepLabel!)?.textContent).toBe('Keep for');
+    expect(radio('memory')?.getAttribute('aria-checked')).toBe('true');
+    expect(radio('memory')?.textContent).toBe('15 minutes, in memory only');
+    expect(radio('disk')?.getAttribute('aria-checked')).toBe('false');
+    expect(radio('disk')?.textContent).toBe('24 hours, in a file on the server');
     expect(button('Send')).toBeDefined();
     expect(button('Save')).toBeUndefined();
     expect(button('Show secret')).toBeDefined();
@@ -1140,8 +1146,8 @@ describe('SecretRequestCard', () => {
     render(temporary({ keep: { disk: 3_600 } }));
 
     expect(radio('memory')).toBeNull();
-    expect(radio('disk')?.checked).toBe(true);
-    expect(radio('disk')?.closest('label')?.textContent).toBe('1 hour, in a file on the server');
+    expect(radio('disk')?.getAttribute('aria-checked')).toBe('true');
+    expect(radio('disk')?.textContent).toBe('1 hour, in a file on the server');
   });
 
   it('sends a temporary secret to be kept in memory unless the person chooses the file', async () => {
@@ -1163,13 +1169,53 @@ describe('SecretRequestCard', () => {
   it('sends the keep the person chose', async () => {
     env.send.mockResolvedValue(answer(204));
     render(temporary());
-    act(() => radio('disk')?.click());
+    radio('memory')!.focus();
+    for (const [key, keep] of [
+      ['ArrowDown', 'disk'],
+      ['ArrowUp', 'memory'],
+      ['ArrowLeft', 'disk'],
+      ['ArrowRight', 'memory'],
+      ['ArrowRight', 'disk'],
+    ] as const) {
+      act(() => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      });
+      const selected = radio(keep);
+      expect(document.activeElement).toBe(selected);
+      expect(selected?.getAttribute('aria-checked')).toBe('true');
+      expect(selected?.tabIndex).toBe(0);
+      expect(radio(keep === 'memory' ? 'disk' : 'memory')?.tabIndex).toBe(-1);
+    }
     type('hunter2');
-
     await pressEnter();
-
-    expect(radio('disk')?.checked ?? true).toBe(true);
     expect(sentBody()).toEqual({ secret: 'hunter2', keep: 'disk' });
+  });
+
+  it('leaves Alt+ArrowDown available to the room navigation shortcut', () => {
+    render(temporary());
+    const memory = radio('memory')!;
+    memory.focus();
+    const onKeyDown = vi.fn();
+    const event = new KeyboardEvent('keydown', {
+      key: 'ArrowDown',
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    const preventDefault = vi.spyOn(event, 'preventDefault');
+    window.addEventListener('keydown', onKeyDown);
+    try {
+      act(() => {
+        memory.dispatchEvent(event);
+      });
+      expect(document.activeElement).toBe(memory);
+      expect(memory.getAttribute('aria-checked')).toBe('true');
+      expect(radio('disk')?.getAttribute('aria-checked')).toBe('false');
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(onKeyDown).toHaveBeenCalledExactlyOnceWith(event);
+    } finally {
+      window.removeEventListener('keydown', onKeyDown);
+    }
   });
 
   it('declines a temporary secret with no keep', async () => {

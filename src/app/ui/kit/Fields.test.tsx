@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { KitButton } from './Button';
 import { Button } from './Button.css';
+import { Inset, Quiet } from './Fields.css';
 import { TextField } from './TextField';
 import { TextAreaField } from './TextAreaField';
 import { NativeSelect } from './NativeSelect';
@@ -15,6 +16,24 @@ vi.unmock('../glass/GlassPrimitives');
 it('associates a numeric zero label with its field', () => {
   render(<TextField label={0} />);
   expect(screen.getByRole('textbox', { name: '0' })).toBeTruthy();
+});
+
+it('defaults to an inset field and keeps the quiet appearance prop off the DOM', () => {
+  const { container } = render(
+    <>
+      <TextField ariaLabel="Default" />
+      <TextField ariaLabel="Inline" appearance="quiet" />
+    </>
+  );
+  const inset = screen.getByRole('textbox', { name: 'Default' }).parentElement!;
+  const quiet = screen.getByRole('textbox', { name: 'Inline' }).parentElement!;
+  const insetClasses = expect.arrayContaining(Inset.split(' '));
+  const quietClasses = expect.arrayContaining(Quiet.split(' '));
+  expect([...inset.classList]).toEqual(insetClasses);
+  expect([...inset.classList]).not.toEqual(quietClasses);
+  expect([...quiet.classList]).toEqual(quietClasses);
+  expect([...quiet.classList]).not.toEqual(insetClasses);
+  expect(container.querySelector('[appearance]')).toBeNull();
 });
 
 it('connects text labels, descriptions and clear action to the actual input', () => {
@@ -33,6 +52,85 @@ it('connects text labels, descriptions and clear action to the actual input', ()
   fireEvent.click(screen.getByRole('button', { name: 'Clear title' }));
   expect(onClear).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(input);
+});
+
+it.each([
+  ['prefix', 0],
+  [0, 'suffix'],
+  [1, 2],
+])('renders primitive slots %s and %s as adjacent elements', (before, after) => {
+  render(<TextField label="Title" before={before} after={after} />);
+  const input = screen.getByRole('textbox', { name: 'Title' });
+  expect(input.previousElementSibling?.tagName).toBe('SPAN');
+  expect(input.previousElementSibling?.textContent).toBe(String(before));
+  expect(input.nextElementSibling?.tagName).toBe('SPAN');
+  expect(input.nextElementSibling?.textContent).toBe(String(after));
+});
+
+it.each([undefined, null, false, true, ''])(
+  'omits absent slots (%s) and a read-only clear button',
+  (slot) => {
+    render(
+      <TextField
+        label="Title"
+        before={slot}
+        after={slot}
+        readOnly
+        clear={{ label: 'Clear title', onClear: vi.fn() }}
+      />
+    );
+    const input = screen.getByRole('textbox', { name: 'Title' });
+    expect(input.previousSibling).toBeNull();
+    expect(input.nextSibling).toBeNull();
+    expect(input.parentElement?.hasAttribute('data-ui-before')).toBe(false);
+    expect(input.parentElement?.hasAttribute('data-ui-after')).toBe(false);
+  }
+);
+
+it.each([false, true])('keeps element slots direct and ordered with readOnly=%s', (readOnly) => {
+  render(
+    <TextField
+      label="Title"
+      before={<strong>Prefix</strong>}
+      after={<em>Suffix</em>}
+      readOnly={readOnly}
+      clear={{ label: 'Clear title', onClear: vi.fn() }}
+    />
+  );
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
+  const suffix = screen.getByText('Suffix');
+  expect(input.readOnly).toBe(readOnly);
+  expect(input.previousElementSibling).toBe(screen.getByText('Prefix'));
+  expect(input.nextElementSibling).toBe(suffix);
+  if (readOnly) {
+    expect(suffix.nextElementSibling).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear title' })).toBeNull();
+  } else {
+    expect(suffix.nextElementSibling).toBe(screen.getByRole('button', { name: 'Clear title' }));
+  }
+});
+
+it.each(['appears', 'disappears'])('preserves the suffix selection when clear %s', (transition) => {
+  const showClear = transition === 'appears';
+  const clear = { label: 'Clear distance', onClear: vi.fn() };
+  const after = (
+    <select aria-label="Unit" defaultValue="km">
+      <option value="km">Kilometers</option>
+      <option value="mi">Miles</option>
+    </select>
+  );
+  const field = (clearVisible: boolean) => (
+    <TextField label="Distance" after={after} clear={clearVisible ? clear : undefined} />
+  );
+  const { rerender } = render(field(!showClear));
+  const unit = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Unit' });
+  fireEvent.change(unit, { target: { value: 'mi' } });
+
+  rerender(field(showClear));
+
+  const currentUnit = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Unit' });
+  expect(currentUnit.value).toBe('mi');
+  expect(currentUnit).toBe(unit);
 });
 
 it('keeps the full textarea draft and describes rich errors and caller-owned counts', () => {

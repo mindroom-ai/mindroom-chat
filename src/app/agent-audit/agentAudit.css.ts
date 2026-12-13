@@ -25,33 +25,8 @@ export const Filters = style({
 export const FilterGrid = style({
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))',
+  alignItems: 'start',
   gap: '0.75rem',
-});
-
-export const Field = style({
-  display: 'grid',
-  gap: '0.25rem',
-  minInlineSize: 0,
-  alignContent: 'start',
-  fontSize: config.fontSize.T300,
-  fontWeight: config.fontWeight.W500,
-});
-
-export const Control = style({
-  inlineSize: '100%',
-  minInlineSize: 0,
-  minBlockSize: '2.5rem',
-  paddingBlock: '0.375rem',
-  paddingInline: '0.5rem',
-  border: line,
-  borderRadius: config.radii.R300,
-  font: 'inherit',
-  backgroundColor: color.Background.Container,
-  color: color.Background.OnContainer,
-  selectors: {
-    '&:focus-visible': focusRing,
-    '&[aria-invalid="true"]': { borderColor: color.Critical.Main },
-  },
 });
 
 export const Inline = style({

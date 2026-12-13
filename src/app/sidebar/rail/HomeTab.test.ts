@@ -137,6 +137,8 @@ vi.mock('../direct/useDirectRooms', () => ({
   useDirectRoomIds: () => state.directRooms,
 }));
 
+vi.mock('../home/HiddenRailPages', () => ({ HiddenRailPages: () => null }));
+
 vi.mock('../../ui/sidebar/SidebarItem', () => ({
   SidebarItem: ({ children }: { children: React.ReactNode }) =>
     React.createElement('div', null, children),

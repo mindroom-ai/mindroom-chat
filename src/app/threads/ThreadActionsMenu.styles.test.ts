@@ -9,6 +9,7 @@ import {
   menuItemSurface,
   menuRadius,
   menuSurface,
+  overlaySurface,
 } from '../ui/glass/Surface.css';
 import {
   ThreadMenu,
@@ -33,6 +34,12 @@ vi.mock('@vanilla-extract/css', async (original) => ({
     return name;
   },
 }));
+
+it('gives floating surfaces only an overridable radius, without clipping or menu vars', () => {
+  expect(rules.get(overlaySurface)).toStrictEqual({
+    selectors: { ':where(&)': { borderRadius: menuRadius } },
+  });
+});
 
 it('shares concentric rem corners and divider insets across menus and toolbar popovers', () => {
   expect(menuRadius).toBe('0.875rem');

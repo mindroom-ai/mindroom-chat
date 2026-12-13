@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Badge, Button, Spinner, Text } from 'folds';
+import { Badge, Spinner, Text } from 'folds';
 import { IconAlertTriangle, IconGauge, IconRefresh } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { KitButton } from '../ui/kit/Button';
+import { Select } from '../ui/kit/Select';
 import { Page, PageContent, PageHeader } from '../ui/page/Page';
 import { PageScroll } from '../ui/page/PageScroll';
 import { ProviderModelIcon } from '../ui/ProviderModelIcon';
@@ -186,19 +188,18 @@ export function UsagePage() {
           </div>
           <div className={css.RowWrap}>
             {usage.runtimes.length > 1 && (
-              <select
-                className={css.RuntimeSelect}
-                aria-label={t('mindroomUi.usage.runtimeLabel')}
-                title={t('mindroomUi.usage.runtimeLabel')}
-                value={usage.selectedRuntimeId ?? ''}
-                onChange={(event) => usage.selectRuntime(event.target.value)}
-              >
-                {usage.runtimes.map((runtime) => (
-                  <option key={runtime.id} value={runtime.id}>
-                    {runtime.userId} ({runtime.deviceId})
-                  </option>
-                ))}
-              </select>
+              <div className={css.RuntimePicker}>
+                <Select
+                  ariaLabel={t('mindroomUi.usage.runtimeLabel')}
+                  size="sm"
+                  value={usage.selectedRuntimeId}
+                  onChange={usage.selectRuntime}
+                  options={usage.runtimes.map((runtime) => ({
+                    value: runtime.id,
+                    label: `${runtime.userId} (${runtime.deviceId})`,
+                  }))}
+                />
+              </div>
             )}
             {relativeUpdated && (
               <span className={css.MutedText}>
@@ -243,9 +244,9 @@ export function UsagePage() {
               <Text size="T300" priority="300">
                 {t('mindroomUi.usage.unavailableBody')}
               </Text>
-              <Button variant="Secondary" radii="300" onClick={() => usage.refresh(true)}>
-                <Text size="B400">{t('mindroomUi.usage.retry')}</Text>
-              </Button>
+              <KitButton onClick={() => usage.refresh(true)}>
+                {t('mindroomUi.usage.retry')}
+              </KitButton>
             </div>
           ) : (
             <div className={css.PageStack}>

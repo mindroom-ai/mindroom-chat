@@ -7,6 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import {
   getKnownThreadReplyCount,
   getThreadRootCandidate,
@@ -49,7 +50,7 @@ type RunThreadOpenSdkBootstrapOptions = {
   hasCompleteCache?: () => boolean;
   missingKnownReplies?: () => boolean;
   mx: MatrixClient;
-  onThreadLoadError?: (threadId: string) => void;
+  onHistoryUnavailable?: (reportMissing: boolean) => Promise<void>;
   persistThreadEventCache: PersistThreadEventCache;
   pinThreadToBottomOnOpen: () => void;
   room: Room;
@@ -73,7 +74,7 @@ export const runThreadOpenSdkBootstrap = async ({
   hasCompleteCache = () => false,
   missingKnownReplies = () => threadSeedHasGap(room, threadId, []),
   mx,
-  onThreadLoadError,
+  onHistoryUnavailable,
   persistThreadEventCache,
   pinThreadToBottomOnOpen,
   room,
@@ -134,10 +135,12 @@ export const runThreadOpenSdkBootstrap = async ({
     }
   }
 
-  const failMissingModel = (error: unknown, phase: 'context' | 'relations'): false => {
+  const failMissingModel = async (error: unknown, phase: 'context' | 'relations') => {
     logTimelineDebug(debugTraceId, `thread-sdk-bootstrap-${phase}-error`, { threadId });
     onBootstrap({ kind: 'load-error' });
-    if (isThreadNotFoundError(error)) onThreadLoadError?.(threadId);
+    if (isThreadHistoryUnavailable(error)) {
+      await onHistoryUnavailable?.(isThreadNotFoundError(error));
+    }
     return false;
   };
   if (!threadModel) {
@@ -243,16 +246,17 @@ export const runThreadOpenSdkBootstrap = async ({
       logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-get-thread-timeline-error', {
         threadId,
       });
-      // A newly created standalone model has no SDK history to preserve. Its existing
-      // relations fallback can still deliver the page, even if it is the last one.
-      if (!usableOfflineRoot()) {
-        const retryableCursor =
-          live === loadedThreadTimelineSet.getLiveTimeline() &&
-          firstPageLoaded &&
-          typeof first?.getPaginationToken(Direction.Backward) === 'string';
+      const retryableCursor =
+        live === loadedThreadTimelineSet.getLiveTimeline() &&
+        firstPageLoaded &&
+        typeof first?.getPaginationToken(Direction.Backward) === 'string';
+      // The relations fallback can still deliver a page for a standalone model or a permalink
+      // with a hidden root. Keep an existing retry cursor rather than restarting it unanchored.
+      if (!usableOfflineRoot() && (root || shouldScrollToLatestOnOpen || retryableCursor)) {
         onBootstrap(
           retryableCursor ? { kind: 'load-error', retryableCursor } : { kind: 'load-error' }
         );
+        if (isThreadHistoryUnavailable(err)) await onHistoryUnavailable?.(false);
         return false;
       }
     } else {
@@ -279,6 +283,7 @@ export const runThreadOpenSdkBootstrap = async ({
       if (usableOfflineRoot()) {
         if (!publishedRootReady) onBootstrap({ kind: 'root-ready' });
       } else onBootstrap({ kind: 'load-error' });
+      if (isThreadHistoryUnavailable(relErr)) await onHistoryUnavailable?.(false);
       return false;
     }
     if (relData?.chunk) {

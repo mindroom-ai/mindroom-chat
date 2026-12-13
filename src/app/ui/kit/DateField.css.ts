@@ -106,7 +106,9 @@ export const Day = style([
     fontVariantNumeric: 'tabular-nums',
     cursor: 'pointer',
     selectors: {
-      '&[data-outside-month]': { opacity: 0.36 },
+      '&[data-outside-month]:where(:not(:disabled))': {
+        color: `color-mix(in srgb, ${color.Surface.OnContainer} 65%, transparent)`,
+      },
       '&[aria-current="date"]': {
         boxShadow: `inset 0 0 0 1px ${color.Primary.Main}`,
         color: color.Primary.Main,
@@ -125,6 +127,7 @@ export const Day = style([
     '@media': {
       '(forced-colors: active)': {
         selectors: {
+          '&[data-outside-month]:where(:not(:disabled))': { border: '1px dashed ButtonBorder' },
           '&[aria-current="date"]': { border: '1px solid Highlight' },
           '&[aria-pressed="true"]': { border: '1px solid ButtonText' },
         },

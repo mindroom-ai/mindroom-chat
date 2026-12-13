@@ -166,7 +166,7 @@ const readHop = async (
     if (id && id !== threadId && isThreadHistoryEvent(row, threadId)) rowsById.set(id, row);
   }
   if (root) rowsById.set(threadId, root);
-  const rows = [...rowsById.values()].sort(compareThreadRenderOrder);
+  const rows = [...rowsById.values()].sort((a, b) => compareThreadRenderOrder(a, b, threadId));
   const batch = [
     ...remote,
     ...rows,

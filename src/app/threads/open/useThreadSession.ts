@@ -37,7 +37,7 @@ import {
   reconcileCachedThreadBackwardToken,
   runThreadOpenSdkBootstrap,
 } from './threadOpenSdkBootstrap';
-import { runThreadOpenTargetEvent } from './threadOpenTargetEvent';
+import { createThreadOpenTargetSession } from './threadOpenTargetEvent';
 import {
   createThreadContentWarmup,
   createThreadFirstPaintGate,
@@ -71,6 +71,7 @@ const initialState = {
 
 type ThreadSessionState = typeof initialState & {
   cacheCoverage?: ThreadCacheCoverage;
+  detachedTarget?: { route: ThreadRoute; event: MatrixEvent };
   /** Complete cache is independent of first-page initialization, but not a room sync gap or newer SDK state. */
   completeCacheProof?: { roomWindow: EventTimeline; replyCount: number };
   /** The oldest segment that proved exhaustion, or null for an empty root without a model. */
@@ -220,11 +221,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const routeRef = useRef(route);
   const lifetime = useRef({ generation: 0, alive: true });
   const runtimeRef = useRef<ThreadOpenRuntime>(undefined);
-  if (routeRef.current.roomId !== route.roomId || routeRef.current.threadId !== route.threadId) {
+  const threadChanged =
+    routeRef.current.roomId !== route.roomId || routeRef.current.threadId !== route.threadId;
+  if (threadChanged) {
     lifetime.current.generation += 1;
     runtimeRef.current = undefined;
   }
-  routeRef.current = route;
+  // Each permalink visit has its own identity without invalidating same-thread history leases.
+  if (threadChanged || routeRef.current.eventId !== route.eventId) routeRef.current = { ...route };
   useLayoutEffect(() => {
     const currentLifetime = lifetime.current;
     currentLifetime.alive = true;
@@ -240,44 +244,50 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       const { generation } = lifetime.current;
       setPublished((current) => update(scopeOpenState(current, generation)));
     };
-    let pending: PendingThreadTarget | undefined;
-    let pendingCallback: ((success: boolean) => void) | undefined;
+    let pending:
+      | {
+          route: ThreadRoute;
+          target: PendingThreadTarget;
+          onScroll?: (success: boolean) => void;
+        }
+      | undefined;
     let nextRequestId = 0;
     let editResetEpoch = 0;
     let didStartOpen = false;
-    const clearPendingTarget = () => {
-      pending = undefined;
-      pendingCallback = undefined;
-    };
+    const readPending = () => (pending?.route === routeRef.current ? pending : undefined);
     const targets: ThreadTargetCommands = {
-      getPending: () => pending,
+      getPending: () => readPending()?.target,
       queue: ({ onScroll, ...input }) => {
-        pending = { ...input, requestId: ++nextRequestId, attempts: 0 };
-        pendingCallback = onScroll;
+        pending = {
+          route: routeRef.current,
+          target: { ...input, requestId: ++nextRequestId, attempts: 0 },
+          onScroll,
+        };
         publish((current) => ({ ...current, targetRevision: current.targetRevision + 1 }));
       },
       complete: (requestId, success) => {
-        if (pending?.requestId !== requestId) return;
-        const callback = pendingCallback;
-        clearPendingTarget();
-        callback?.(success);
+        const request = readPending();
+        if (request?.target.requestId !== requestId) return;
+        pending = undefined;
+        request.onScroll?.(success);
       },
       discard: (requestId) => {
-        if (pending?.requestId !== requestId) return;
-        clearPendingTarget();
+        if (readPending()?.target.requestId === requestId) pending = undefined;
       },
       advanceAttempt: (requestId) => {
-        if (pending?.requestId !== requestId) return;
-        pending = { ...pending, attempts: pending.attempts + 1 };
+        const request = readPending();
+        if (request?.target.requestId !== requestId) return;
+        const { target } = request;
+        pending = { ...request, target: { ...target, attempts: target.attempts + 1 } };
       },
       wakeRetry: (requestId) => {
-        if (pending?.requestId !== requestId) return;
+        if (readPending()?.target.requestId !== requestId) return;
         publish((current) => ({ ...current, targetRevision: current.targetRevision + 1 }));
       },
     };
     const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
       const epoch = ++editResetEpoch;
-      clearPendingTarget();
+      pending = undefined;
       publish((current) => ({
         ...resetOpenState(current, current.generation),
         openInFlight,
@@ -413,8 +423,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         runtime.render.reset(undefined);
       },
       startOpen: (runtime, deferWork) => {
-        const { threadId, eventId } = routeRef.current;
+        const openRoute = routeRef.current;
+        const { threadId, eventId } = openRoute;
         if (!threadId) return () => undefined;
+        const { generation } = lifetime.current;
         runtimeRef.current = runtime;
         didStartOpen = true;
         const { room, mx, render, viewport, debugTraceId } = runtime;
@@ -435,8 +447,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const isCurrentThreadOpen = () =>
           mounted &&
           lifetime.current.alive &&
-          routeRef.current.roomId === room.roomId &&
-          routeRef.current.threadId === threadId;
+          lifetime.current.generation === generation &&
+          openRoute.roomId === room.roomId;
         const pinThreadToBottomOnOpen = () => {
           if (isCurrentThreadOpen()) viewport.requestLatestPin();
         };
@@ -582,6 +594,20 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (cacheCompleteForWindow()) firstPaint.ready();
           });
 
+        const targetSession = createThreadOpenTargetSession({
+          eventId,
+          isForkDraft: runtime.isForkDraft,
+          isCurrentThreadOpen: () => isCurrentThreadOpen() && routeRef.current === openRoute,
+          mx,
+          room,
+          threadId,
+          notifyEventsChanged,
+          targets,
+          onThreadLoadError: runtime.onThreadLoadError,
+          showDetachedTarget: (event) =>
+            publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
+        });
+
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
         const load = async () => {
@@ -596,7 +622,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               hasCompleteCache: cacheCompleteForWindow,
               missingKnownReplies,
               pinThreadToBottomOnOpen,
-              onThreadLoadError: runtime.onThreadLoadError,
+              onHistoryUnavailable: targetSession.onHistoryUnavailable,
               persistThreadEventCache,
               setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {
@@ -698,18 +724,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
-            if (eventId && eventId !== threadId) {
-              await runThreadOpenTargetEvent({
-                eventId,
-                notifyEventsChanged,
-                isCurrentThreadOpen,
-                mx,
-                room,
-                targets,
-                shouldScrollToLatestOnOpen,
-                threadId,
-              });
-            }
+            if (!shouldScrollToLatestOnOpen) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
               current: isCurrentThreadOpen(),
@@ -740,6 +755,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           warmup.cancel();
           firstPaint.cancel();
           threadOpenSeedSession.cleanup();
+          targetSession.cleanup();
         };
       },
     };
@@ -755,6 +771,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     latestPending,
     firstPaintHeld,
     editResetEpoch,
+    detachedTarget,
     openInFlight,
     confirmedBackwardStart,
     completeCacheProof,
@@ -858,6 +875,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         firstPaintHeld,
         editResetEpoch,
         loadError,
+        detachedTarget:
+          detachedTarget?.route === routeRef.current ? detachedTarget.event : undefined,
       },
       history: {
         hasOlderCachedPages,

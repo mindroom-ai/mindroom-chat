@@ -1,5 +1,5 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
-import { color, config, DefaultReset, toRem } from 'folds';
+import { color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { glassFlat, glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
@@ -116,37 +116,6 @@ export const HomeTab = style([
         color: `color-mix(in srgb, ${color.Primary.Main} 80%, ${color.Surface.OnContainer})`,
         fontWeight: 600,
       },
-    },
-  },
-]);
-
-export const PeopleFilter = style({
-  display: 'flex',
-  flex: 'none',
-  alignItems: 'center',
-  gap: config.space.S200,
-  minBlockSize: toRem(34),
-  paddingInline: config.space.S100,
-  color: color.Background.OnContainer,
-  fontSize: config.fontSize.T200,
-  borderBlockEnd: `1px solid ${color.Background.ContainerLine}`,
-  selectors: { '&:focus-within': { borderBlockEndColor: color.Primary.Main } },
-});
-
-export const PeopleInput = style([
-  DefaultReset,
-  {
-    minInlineSize: 0,
-    flexGrow: 1,
-    minBlockSize: toRem(30),
-    paddingInline: toRem(2),
-    background: 'transparent',
-    color: 'inherit',
-    font: 'inherit',
-    textAlign: 'start',
-    selectors: {
-      '&::placeholder': { color: 'inherit', opacity: 0.89 },
-      '&:focus-visible': { outline: `${toRem(2)} solid ${color.Primary.Main}`, outlineOffset: 0 },
     },
   },
 ]);

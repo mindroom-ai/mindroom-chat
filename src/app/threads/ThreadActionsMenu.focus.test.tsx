@@ -6,10 +6,6 @@ import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThreadActionsMenu } from './ThreadActionsMenu';
 
-vi.mock('./ThreadContextBanner.css', () => ({
-  TagPickerInput: 'input',
-  TagPickerInputContainer: 'container',
-}));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
@@ -66,8 +62,12 @@ vi.mock('focus-trap-react', async (original) => {
 });
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content, anchor }: { content: React.ReactNode; anchor: unknown }) =>
-    anchor ? content : null,
+  PopOut: ({ children, content, anchor }: React.ComponentProps<typeof import('folds').PopOut>) => (
+    <>
+      {children}
+      {anchor ? content : null}
+    </>
+  ),
   Overlay: ({ children }: { children: React.ReactNode }) => children,
 }));
 
