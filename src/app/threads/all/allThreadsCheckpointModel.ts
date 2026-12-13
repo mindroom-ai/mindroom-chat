@@ -290,7 +290,7 @@ export const createCheckpointRoomReader = (
     const bundledPreviews = getBundledThreadPreviews(room, root, threadBundle);
     const bundle = complete ? undefined : bundledPreviews.reply;
     // A listing can revise the saved reply before either the timeline or viewport loads it.
-    const retainedReply = savedReply?.text ? savedReply : undefined;
+    const retainedReply = saved && (savedReply?.text || savedReply?.edit) ? savedReply : undefined;
     // A handoff can advance the saved preview before the viewport replaces its older copy.
     const replyId = retainedReply?.eventId ?? cachedReply?.getId();
     const selectedReply = replyId
