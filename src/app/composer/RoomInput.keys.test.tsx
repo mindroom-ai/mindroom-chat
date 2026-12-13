@@ -19,6 +19,7 @@ import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import { roomIdToReplyDraftAtomFamily } from './roomInputDrafts';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import type { SlashCommand } from './commands/useCommands';
+import type { RoomInputProps } from './RoomInput';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
 import { ComposerIconButton } from './ComposerIconButton';
@@ -291,6 +292,7 @@ type ComposerProps = {
   threadId?: string;
   forkFrom?: { roomId?: string; threadId: string; eventId: string };
   threadingEnabled?: boolean;
+  onPollOpenerChange?: RoomInputProps['onPollOpenerChange'];
   /** The key of the conversation view the composer is in, other than the room page. */
   view?: string;
 };
@@ -372,6 +374,36 @@ describe('composer', () => {
     expect(
       renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
     ).toHaveLength(0);
+  });
+
+  it('revokes captured poll openers when eligibility or the thread changes', async () => {
+    const store = createStore();
+    const room = {
+      roomId: '!room:example.org',
+      name: 'Room',
+      findEventById: () => undefined,
+    } as unknown as Room;
+    const onPollOpenerChange = vi.fn<NonNullable<RoomInputProps['onPollOpenerChange']>>();
+    const props = { store, room, onPollOpenerChange };
+    const hasDialog = (threadId: string) =>
+      renderer?.root.findAllByProps({ 'data-open-poll-for': threadId }).length;
+
+    await mountComposer([], { ...props, threadId: '$first' });
+    const first = onPollOpenerChange.mock.lastCall?.[0];
+    expect(first).toBeTypeOf('function');
+    await mountComposer([], { ...props, threadId: '~pending' });
+    expect(onPollOpenerChange).toHaveBeenLastCalledWith(undefined);
+    await mountComposer([], { ...props, threadId: '$second' });
+    await act(async () => first?.());
+    expect(hasDialog('$first')).toBe(0);
+    expect(hasDialog('$second')).toBe(0);
+
+    const second = onPollOpenerChange.mock.lastCall?.[0];
+    expect(second).toBeTypeOf('function');
+    await act(async () => second?.());
+    expect(hasDialog('$second')).toBe(1);
+    act(() => store.set(conversationBehindPanelAtom, true));
+    expect(onPollOpenerChange).toHaveBeenLastCalledWith(undefined);
   });
 
   it.each([false, true])(

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 
-/** An action of the open room's header, which the command palette offers. */
+/** An action for the open room, which the command palette offers. */
 export type RoomCommand = {
   id: string;
   label: string;
@@ -10,6 +10,9 @@ export type RoomCommand = {
   /** For a toggle: whether it is on. */
   pressed?: boolean;
   shortcut?: ShortcutId;
+  keywords?: readonly string[];
+  /** Do not run a replacement callback if this command was offered for another target. */
+  requiresSameRun?: boolean;
   run: () => void;
 };
 

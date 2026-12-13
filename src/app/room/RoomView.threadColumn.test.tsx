@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import {
   conversationBehindPanelAtom,
+  conversationCoveredAtom,
   conversationHiddenAtom,
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
@@ -43,6 +44,7 @@ import type { RoomInputProps } from '../composer/RoomInput';
 import type { RoomHeaderSlotComponent } from '../plugins/registry';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { RoomView, type RoomViewProps } from './RoomView';
+import type { RoomViewHeaderProps } from './RoomViewHeader';
 import type { ThreadView } from './ThreadView';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import type { LiveRoomPeekFocus } from './useRoomViewThreadState';
@@ -73,6 +75,7 @@ const state = vi.hoisted(() => ({
   // How often the thread's view and the plugin cover mounted.
   viewMounts: 0,
   viewRenders: 0,
+  pollTarget: vi.fn<(target: string) => void>(),
   coverMounts: 0,
   // The room composer's report of a sent room message.
   roomMessageSent: undefined as ((eventId: string) => boolean | void) | undefined,
@@ -143,7 +146,7 @@ vi.mock('./useRoomViewThreadState', () => ({
   },
 }));
 vi.mock('./RoomViewHeader', () => ({
-  RoomViewHeader: (props: { passive?: boolean; openThreadId?: string; threadId?: string }) => {
+  RoomViewHeader: (props: RoomViewHeaderProps) => {
     state.headerProps.push({
       passive: props.passive,
       openThreadId: props.openThreadId,
@@ -155,7 +158,13 @@ vi.mock('./RoomViewHeader', () => ({
         data-passive={props.passive ? 'true' : 'false'}
         data-open-thread-id={props.openThreadId ?? ''}
         data-thread-id={props.threadId ?? ''}
-      />
+      >
+        {props.openPoll && !props.passive && (
+          <button type="button" onClick={props.openPoll}>
+            Run poll command
+          </button>
+        )}
+      </div>
     );
   },
 }));
@@ -261,7 +270,7 @@ vi.mock('../threads/ThreadContextBanner', () => ({
 // The column's view, which reports its last thread as it unmounts, and whose composer takes the
 // files dropped on the element the page names, else on the view.
 vi.mock('./ThreadView', async () => {
-  const { useCallback, useEffect, useRef } = await import('react');
+  const { useCallback, useEffect, useLayoutEffect, useRef } = await import('react');
   const { useFileDropZone } = await import('../lib/hooks/useFileDrop');
   return {
     ThreadView: ({
@@ -277,6 +286,7 @@ vi.mock('./ThreadView', async () => {
       focusRef,
       fileDropContainerRef,
       roomHeader,
+      onPollOpenerChange,
     }: ComponentProps<typeof ThreadView>) => {
       state.viewRenders += 1;
       const reply = useRef<HTMLDivElement>(null);
@@ -306,6 +316,11 @@ vi.mock('./ThreadView', async () => {
           last.current.onUnmount?.(last.current.threadId);
         };
       }, []);
+      useLayoutEffect(() => {
+        if (!onPollOpenerChange) return undefined;
+        onPollOpenerChange(() => state.pollTarget(threadId));
+        return () => onPollOpenerChange(undefined);
+      }, [onPollOpenerChange, threadId]);
       state.columnLoadError = onThreadLoadError;
       return (
         <div
@@ -334,11 +349,22 @@ vi.mock('./ThreadView', async () => {
 });
 // The composer is its Slate text box, and takes the files dropped on the element it is given.
 vi.mock('../composer/RoomInput', async () => {
+  const { useLayoutEffect } = await import('react');
   const { useFileDropZone } = await import('../lib/hooks/useFileDrop');
   const dropToRoom = () => state.dropped.push('room');
   return {
-    RoomInput: ({ editor, fileDropContainerRef, onRoomMessageSent }: RoomInputProps) => {
+    RoomInput: ({
+      editor,
+      fileDropContainerRef,
+      onRoomMessageSent,
+      onPollOpenerChange,
+    }: RoomInputProps) => {
       useFileDropZone(fileDropContainerRef, dropToRoom);
+      useLayoutEffect(() => {
+        if (!onPollOpenerChange) return undefined;
+        onPollOpenerChange(() => state.pollTarget('room'));
+        return () => onPollOpenerChange(undefined);
+      }, [onPollOpenerChange]);
       state.roomMessageSent = onRoomMessageSent;
       return (
         <Slate editor={editor} initialValue={[{ type: 'paragraph', children: [{ text: '' }] }]}>
@@ -382,6 +408,7 @@ beforeEach(() => {
   state.onThreadViewUnmount = undefined;
   state.timelineMounts = 0;
   state.viewMode = 'compact';
+  state.pollTarget.mockClear();
   state.threadColumns = false;
   state.headerProps = [];
   localStorage.clear();
@@ -411,6 +438,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   getDefaultStore().set(conversationBehindPanelAtom, false);
+  getDefaultStore().set(conversationCoveredAtom, false);
 });
 
 // The room's Escape handler (Room.tsx), which reads the open thread or the room's messages.
@@ -473,6 +501,31 @@ it("shows the plugins' header slot once, under the header people see, as the col
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   expect(screen.getByTestId('thread-column').dataset.filled).toBeUndefined();
   expect(slotInColumn()).toBe(false);
+});
+
+it('offers the poll action for only the visible foreground composer', () => {
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));
+  state.thread = undefined;
+  const { rerender } = renderView();
+  const run = (destination: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Run poll command' }));
+    expect(state.pollTarget).toHaveBeenLastCalledWith(destination);
+  };
+  run('room');
+  state.thread = '$thread';
+  rerenderView(rerender);
+  run('$thread');
+  fireEvent.click(screen.getByRole('button', { name: 'Full' }));
+  run('$thread');
+  act(() => getDefaultStore().set(conversationCoveredAtom, true));
+  expect(screen.queryByRole('button', { name: 'Run poll command' })).toBeNull();
+  act(() => getDefaultStore().set(conversationCoveredAtom, false));
+  rerender(tree({ forkAt: '$point' }));
+  expect(screen.queryByRole('button', { name: 'Run poll command' })).toBeNull();
+  rerenderView(rerender);
+  fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
+  rerender(tree({ forkAt: '$point' }));
+  run('room');
 });
 
 it('opens every thread in the column, filling the page with the layout full', () => {

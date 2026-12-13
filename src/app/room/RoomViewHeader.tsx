@@ -78,6 +78,7 @@ import type { SidePanel } from '../plugins/sidePanels';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import type { RoomViewMode } from '../navigation/roomViewMode';
+import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import {
@@ -118,6 +119,7 @@ export type RoomViewHeaderProps = {
   onFocusComposer?: (targetThreadId?: string) => void;
   /** False when the active view has no eligible composer to receive an edit command. */
   canEditSchedule?: boolean;
+  openPoll?: () => void;
   computerAvailable?: boolean;
   computerOpen?: boolean;
   /** Whether an agent or the user showed the computer in this conversation before. */
@@ -250,6 +252,7 @@ export function RoomViewHeader({
   threadSections: grouped = false,
   onFocusComposer,
   canEditSchedule = true,
+  openPoll,
   computerAvailable,
   computerOpen,
   computerShown,
@@ -691,6 +694,12 @@ export function RoomViewHeader({
     showFiles && {
       id: 'files',
       label: t('featureUi.roomFiles.title'),
+      // The palette shows the room's name beside the action, so the title can be shorter.
+      commandLabel: t('featureUi.roomFiles.files'),
+      keywords: [
+        t('featureUi.roomFiles.title'),
+        ...splitLocalizedKeywords(t('featureUi.roomFiles.commandKeywords')),
+      ],
       icon: Icons.File,
       placement: 'auto',
       pressed: shownPanel === 'files',
@@ -727,17 +736,18 @@ export function RoomViewHeader({
     })),
   ];
   const entries = listed.filter((entry): entry is RoomHeaderEntry => !!entry);
-  // The command palette offers the actions the header draws, bar the ones that need their button's
-  // place, plus the room menu's tool-calls toggle in rooms with agents.
+  // The palette offers header actions that do not need their button's position, the tool-calls
+  // toggle in rooms with agents, and the active composer's poll action.
   const commands: RoomCommand[] = entries
     .filter(drawnByHeader)
     .filter((entry) => !entry.popup)
-    .map(({ id, label, icon, pressed, shortcut, run }) => ({
+    .map(({ id, label, commandLabel, icon, pressed, shortcut, keywords, run }) => ({
       id,
-      label,
+      label: commandLabel ?? label,
       icon,
       pressed,
       shortcut,
+      keywords,
       run: () => run(undefined),
     }));
   if (hasMindroomAgents) {
@@ -747,6 +757,16 @@ export function RoomViewHeader({
       icon: Icons.Terminal,
       pressed: showToolCalls,
       run: () => setShowToolCalls(!showToolCalls),
+    });
+  }
+  if (openPoll) {
+    commands.push({
+      id: 'createPoll',
+      label: t('featureUi.polls.createTitle'),
+      icon: Icons.UnorderList,
+      keywords: splitLocalizedKeywords(t('featureUi.polls.commandKeywords')),
+      requiresSameRun: true,
+      run: openPoll,
     });
   }
   useRoomCommands(commands, !passive);

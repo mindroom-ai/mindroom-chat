@@ -26,6 +26,8 @@ export type RoomHeaderAction = {
   label: string;
   icon: IconSrc;
   placement: HeaderActionPlacement;
+  commandLabel?: string;
+  keywords?: readonly string[];
   /** Tints its button, for a mode that is on. */
   active?: boolean;
   /** For a toggle: its button is pressed and its menu entry checked while it is on. */

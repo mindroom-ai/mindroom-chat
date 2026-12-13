@@ -625,6 +625,8 @@ const all: CorpusCase[] = [
   { group: 'all', tab: 'all', query: 'activity', first: 'go-activity' },
   { group: 'fields', tab: 'actions', query: 'bookmarks', first: 'go-saved' },
   { group: 'fields', tab: 'actions', query: 'remind me', first: 'go-reminders' },
+  { group: 'fields', tab: 'actions', query: 'documents', first: 'room-command:files' },
+  { group: 'fields', tab: 'actions', query: 'survey', first: 'room-command:createPoll' },
   { group: 'all', tab: 'all', query: 'audit', shown: ['go-agent-actions'] },
   { group: 'all', tab: 'all', query: 'agent actions', shown: ['go-agent-actions'] },
   { group: 'all', tab: 'all', query: 'tool calls', shown: ['go-agent-actions'] },

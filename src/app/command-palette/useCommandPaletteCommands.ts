@@ -262,9 +262,19 @@ export const useCommandPaletteCommands = ({
     // palette: it was read once, so the palette could not show what the command changed. It runs
     // what the header offers under its name at that moment, and nothing once the header is gone:
     // what was read as the palette opened may belong to a room that is no longer the open one.
+    // Destination-bound commands, like Create Poll, never retarget the selection.
     const roomCommandRows = inRoom
       ? roomCommands.map(
-          ({ id, label, icon, shortcut, pressed }): Executable<CommandPaletteActionItem> => ({
+          ({
+            id,
+            label,
+            icon,
+            shortcut,
+            pressed,
+            keywords,
+            run,
+            requiresSameRun,
+          }): Executable<CommandPaletteActionItem> => ({
             id: `room-command:${id}`,
             kind: 'action',
             title: label,
@@ -273,10 +283,11 @@ export const useCommandPaletteCommands = ({
             shortcut,
             state: pressed === undefined ? undefined : pressed ? 'on' : 'off',
             sortRank: 45,
-            onSelect: () =>
-              getRoomCommands()
-                .find((command) => command.id === id)
-                ?.run(),
+            keywords,
+            onSelect: () => {
+              const live = getRoomCommands().find((command) => command.id === id);
+              if (live && (!requiresSameRun || live.run === run)) live.run();
+            },
           })
         )
       : [];

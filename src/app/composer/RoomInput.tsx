@@ -143,6 +143,7 @@ const CreatePollDialog = React.lazy(async () => ({
 
 export type RoomInputProps = {
   pendingThread?: ReturnType<typeof usePendingThread>;
+  onPollOpenerChange?: (open: (() => void) | undefined) => void;
   editor: Editor;
   /** The area that accepts dropped files, usually the whole room view. */
   fileDropContainerRef: RefObject<HTMLElement | null>;
@@ -285,6 +286,7 @@ export function RoomInput({
   threadingEnabled = true,
   onRoomMessageSent,
   pendingThread,
+  onPollOpenerChange,
   forkFrom,
   stagedDraftKey,
   pauseModelDiscovery,
@@ -421,6 +423,20 @@ export function RoomInput({
     !waitingForRoot &&
     (!threadId || isConfirmedMatrixEventId(threadId)) &&
     (!replyThread || isConfirmedMatrixEventId(replyThread));
+  const publishedPollOpener = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    if (!onPollOpenerChange || !pollAllowed || conversationHidden) return undefined;
+    // Invalidate captured commands on cleanup, including when this composer changes destination.
+    const open = () => {
+      if (publishedPollOpener.current === open) openPollEditor();
+    };
+    publishedPollOpener.current = open;
+    onPollOpenerChange(open);
+    return () => {
+      publishedPollOpener.current = undefined;
+      onPollOpenerChange(undefined);
+    };
+  }, [conversationHidden, onPollOpenerChange, openPollEditor, pollAllowed]);
   const commands = useCommands(
     room,
     mindroomCommands,
