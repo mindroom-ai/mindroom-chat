@@ -70,11 +70,11 @@ export const useTimelineMinimapInView = (
     if (!active || !scrollElement) return undefined;
 
     let frame = 0;
-    const triggerSchedule = () => {
-      scheduleRef.current?.();
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(update);
     };
     const resizeObserver =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(triggerSchedule);
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
     let observed = new Set<Element>();
     let observedContent: Element | null = null;
     let observedDirty = true;
@@ -133,9 +133,6 @@ export const useTimelineMinimapInView = (
         const next = inViewSlots.has(slotIndex) ? 'true' : 'false';
         if (strip.dataset.inView !== next) strip.dataset.inView = next;
       }
-    };
-    const schedule = () => {
-      if (frame === 0) frame = requestAnimationFrame(update);
     };
 
     scheduleRef.current = schedule;

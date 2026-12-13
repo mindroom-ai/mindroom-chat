@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  canSkipThreadHistoryAnchorPlan,
-  planThreadHistoryAnchor,
-  type ThreadHistoryFolds,
-} from './threadHistoryAnchorPlan';
+import { planThreadHistoryAnchor, type ThreadHistoryFolds } from './threadHistoryAnchorPlan';
 
 type Options = Parameters<typeof planThreadHistoryAnchor>[0];
 const noFolds: ThreadHistoryFolds = { foldedRowKeys: new Set(), closedBreakKeys: new Set() };
@@ -19,12 +15,16 @@ const sizes: [string, number][] = [
   ['$answer', 52],
   ['$reader', 120],
 ];
-const plan = (rows: [string, number][], overrides: Partial<Options>) => {
+const plan = (
+  rows: [string, number][],
+  { keys = rows.map(([key]) => key), ...overrides }: Partial<Options> & { keys?: string[] }
+) => {
   let end = 0;
   return planThreadHistoryAnchor({
     before: noFolds,
     after: folded,
-    keys: rows.map(([key]) => key),
+    itemCount: keys.length,
+    getItemKey: (i) => keys[i]!,
     measurements: rows.map(([key, size]) => {
       const start = end;
       end += size;
@@ -39,7 +39,7 @@ const plan = (rows: [string, number][], overrides: Partial<Options>) => {
     anchorSkipLeading: 1,
     firstIndex: 1,
     ...overrides,
-  });
+  })!;
 };
 
 describe('planThreadHistoryAnchor', () => {
@@ -52,6 +52,7 @@ describe('planThreadHistoryAnchor', () => {
     expect(result.survivingAnchor).toEqual({
       key: '$reader',
       oldIndex: 5,
+      newIndex: 6,
       oldStart: 292,
       anchorOffset: -182,
       baseOffset: 110,
@@ -82,7 +83,7 @@ describe('planThreadHistoryAnchor', () => {
     expect(result.staleKeys).toEqual(new Set(['$root']));
     expect(result.survivingAnchor?.key).toBe('$220');
     expect(result.replaceCoreAnchor).toBe(true);
-    expect(result.prependAnchorKey).toBe('$220');
+    expect(result.savePrependAnchor).toBe(true);
   });
 
   it('ignores an inserted rowless event between a newly unfolded row and its answer', () => {
@@ -105,11 +106,11 @@ describe('planThreadHistoryAnchor', () => {
   it('skips the earlier insertion when the delayed fold reheaders the saved prepend anchor', () => {
     const result = plan([['$root', 100], ['$question', 150], ...sizes.slice(1)], {
       baseOffset: 140,
-      prependAnchor: '$answer',
+      prependAnchor: { key: '$answer', index: 5 },
     });
     expect(result.replaceCoreAnchor).toBe(true);
     expect(result.survivingAnchor?.key).toBe('$reader');
-    expect(result.prependAnchorKey).toBe('$reader');
+    expect(result.savePrependAnchor).toBe(true);
   });
 
   it('falls back to the reheadered answer if it is the last visible survivor', () => {
@@ -131,6 +132,7 @@ describe('planThreadHistoryAnchor', () => {
     const cached = new Map(keys.slice(0, 40).map((key) => [key, key === '$row-5' ? 0 : 100]));
     const estimateSize = vi.fn(() => 100);
 
+    const getItemKey = vi.fn((i: number) => keys[i]!);
     const result = planThreadHistoryAnchor({
       before: {
         foldedRowKeys: new Set(['$row-5']),
@@ -140,7 +142,8 @@ describe('planThreadHistoryAnchor', () => {
         foldedRowKeys: new Set(['$row-5']),
         closedBreakKeys: new Set(['$row-4']),
       },
-      keys,
+      itemCount: count,
+      getItemKey,
       measurements,
       cached,
       estimateSize,
@@ -153,8 +156,8 @@ describe('planThreadHistoryAnchor', () => {
     });
 
     expect(estimateSize).not.toHaveBeenCalled();
-    expect(result.reheaderedKeys.size).toBe(0);
-    expect(result.replaceCoreAnchor).toBe(false);
+    expect(getItemKey).toHaveBeenCalledExactlyOnceWith(5_000);
+    expect(result).toBeUndefined();
   });
 
   it('fast-paths unchanged fold-set contents and tail appends without skipping prepends or folds', () => {
@@ -183,30 +186,32 @@ describe('planThreadHistoryAnchor', () => {
       anchorSkipLeading: 1,
     };
 
+    const estimateSize = vi.fn(() => 100);
     // Pure tail append with fresh identical fold Sets skips planning in O(1).
     const withTail = [...keys, '$row-10000'];
+    const getItemKey = vi.fn((i: number) => withTail[i]!);
     expect(
-      canSkipThreadHistoryAnchorPlan({
-        ...base,
-        itemCount: withTail.length,
-        getItemKey: (i) => withTail[i]!,
-      })
-    ).toBe(true);
+      planThreadHistoryAnchor({ ...base, estimateSize, itemCount: withTail.length, getItemKey })
+    ).toBeUndefined();
+    expect(getItemKey).toHaveBeenCalledExactlyOnceWith(5_000);
+    expect(estimateSize).not.toHaveBeenCalled();
 
     // Prepending an older row shifts the default anchor key -> must NOT skip.
     const withPrepend = ['$row-0', '$older', ...keys.slice(1)];
     expect(
-      canSkipThreadHistoryAnchorPlan({
+      planThreadHistoryAnchor({
         ...base,
+        estimateSize,
         itemCount: withPrepend.length,
         getItemKey: (i) => withPrepend[i]!,
       })
-    ).toBe(false);
+    ).toBeDefined();
 
     // Changing fold-set contents or inline boundary -> must NOT skip.
     expect(
-      canSkipThreadHistoryAnchorPlan({
+      planThreadHistoryAnchor({
         ...base,
+        estimateSize,
         after: {
           foldedRowKeys: new Set(['$row-5', '$row-6']),
           closedBreakKeys: new Set(['$row-4']),
@@ -214,14 +219,15 @@ describe('planThreadHistoryAnchor', () => {
         itemCount: keys.length,
         getItemKey: (i) => keys[i]!,
       })
-    ).toBe(false);
+    ).toBeDefined();
     expect(
-      canSkipThreadHistoryAnchorPlan({
+      planThreadHistoryAnchor({
         ...base,
-        after: { ...base.after, inlineBoundaryKey: '$row-0' },
+        estimateSize,
+        after: { ...base.after, inlineBoundaryKey: '$row-4' },
         itemCount: keys.length,
         getItemKey: (i) => keys[i]!,
       })
-    ).toBe(false);
+    ).toBeDefined();
   });
 });

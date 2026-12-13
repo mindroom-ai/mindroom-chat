@@ -202,6 +202,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     let closed = new Set<string>();
     let virtualizer: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
     let boundary = initialBoundary;
+    let explicitFoldIntent: object | undefined;
     let canLoadOlder = initialCanLoadOlder ?? !latestAtTop;
     function Harness({ keys }: { keys: string[] }) {
       const getScrollElement = useCallback(() => scrollElement, []);
@@ -230,6 +231,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
             },
         foldedRowKeys: folded,
         closedBreakKeys: closed,
+        explicitFoldIntent,
         inlineBoundaryKey: boundary ? '$thread-root' : undefined,
         getItemKey: stableKeyExtractor ? stableGetItemKey : (index) => keys[index] ?? index,
         getScrollElement,
@@ -295,9 +297,11 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         close?: string[];
         boundary?: boolean;
         canLoadOlder?: boolean;
+        explicitFold?: boolean;
         onCommit?: () => void;
       }
     ) => {
+      if (options?.explicitFold) explicitFoldIntent = {};
       if (options?.fold) folded = new Set(options.fold);
       if (options?.close) closed = new Set(options.close);
       if (options?.boundary !== undefined) boundary = options.boundary;
@@ -600,6 +604,24 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       expect(readVirtualizerHoldOffset(virtualizer)).toBe(0);
     }
   );
+
+  it('keeps a reader partway through a tall root steady when inline boundary ends (suspended=false, explicit fold)', async () => {
+    const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
+    const view = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 150,
+      initialBoundary: true,
+      rootHeight: 900,
+      thread: true,
+      estimateHeightFor: (key, height) => (key === '$thread-root' ? height + 100 : height),
+    });
+    expect(view.getTileY('$thread-root')).toBe(-150);
+    // An explicit fold bypasses the automatic anchor plan but still evicts the inline boundary.
+    await view.flushKeys(initialKeys, { boundary: false, fold: ['$reply-3'], explicitFold: true });
+    expect(view.getTileY('$thread-root')).toBe(-150);
+    expect(view.scrollElement.scrollTop).toBe(150);
+    expect(readVirtualizerHoldOffset(view.getVirtualizer())).toBe(0);
+  });
 
   it.each([
     { estimateDelta: -100, held: false },
@@ -1020,7 +1042,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     expect(readVirtualizerHoldOffset(v)).toBe(-80);
   });
 
-  it('skips thread history planning and unmeasured re-estimation on unchanged fold Sets and tail appends', async () => {
+  it('skips full thread history planning and unmeasured re-estimation on unchanged fold Sets and tail appends', async () => {
     const initialKeys = ['$thread-root', ...rangeKeys('$ev-', 500)];
     const estimateSpy = vi.fn((_key: string, height: number) => height);
     const planSpy = vi.spyOn(threadHistoryAnchorPlan, 'planThreadHistoryAnchor');
@@ -1037,7 +1059,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       estimateSpy.mockClear();
       planSpy.mockClear();
       await flushKeys(initialKeys, { fold: [], close: [] });
-      expect(planSpy).not.toHaveBeenCalled();
+      expect(planSpy.mock.results.map(({ value }) => value)).toEqual([undefined]);
       expect(estimateSpy).not.toHaveBeenCalled();
 
       // Appending a single reply at the tail must skip full-history planning (no extra reheader pass).
@@ -1045,7 +1067,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       planSpy.mockClear();
       const withTail = [...initialKeys, '$tail-new'];
       await flushKeys(withTail, { fold: [], close: [] });
-      expect(planSpy).not.toHaveBeenCalled();
+      expect(planSpy.mock.results.map(({ value }) => value)).toEqual([undefined]);
       const callsByKey = new Map<string, number>();
       for (const [key] of estimateSpy.mock.calls) {
         callsByKey.set(key, (callsByKey.get(key) ?? 0) + 1);
