@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import { Avatar, Box, Checkbox, Icon, Icons, Text } from 'folds';
+import { Avatar, Box, Checkbox, Icon, Icons, Switch, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { UserAvatar } from '../../avatars/UserAvatar';
@@ -20,6 +20,7 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
+import { SheetScrollArea } from '../../ui/DialogChrome';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
 import { FormSheet } from '../../ui/kit/FormSheet';
@@ -31,6 +32,7 @@ import {
   ForwardError,
   type ForwardErrorCode,
   getForwardSource,
+  getForwardSourceRef,
   isEncryptedForwardSource,
   prepareForwardContent,
 } from './forwardContent';
@@ -89,11 +91,13 @@ function TargetAvatar({ target, useAuth }: { target: ForwardTarget; useAuth: boo
 export function ForwardMessageDialog({
   room,
   event,
+  sourceIsThreadRoot,
   opener,
   onClose,
 }: {
   room: Room;
   event: MatrixEvent;
+  sourceIsThreadRoot?: boolean;
   opener?: HTMLElement;
   onClose: () => void;
 }) {
@@ -112,6 +116,8 @@ export function ForwardMessageDialog({
   const [roomId, setRoomId] = useState<string>();
   const [threadId, setThreadId] = useState('');
   const [note, setNote] = useState('');
+  const [sourceLinkChoice, setSourceLinkChoice] = useState<boolean>();
+  const sourceDisclosureId = useId();
   const [agentConsent, setAgentConsent] = useState<{ room: Room; threadId: string }>();
   const agentDisclosureId = useId();
   const [sending, setSending] = useState(false);
@@ -155,6 +161,27 @@ export function ForwardMessageDialog({
   const resolved = useLongTextResolvedContent(longText, !sourceEncrypted);
   const hydrated = longText && getCachedLongTextContent(longText, mx);
   const toolRows = isTrustedMindroomAgent(currentEvent.getSender(), mx.getUserId(), room);
+  const filtered = useMemo(
+    () => getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query),
+    [mx, roomIds, dmIds, sourceEncrypted, query]
+  );
+  const selected = filtered.find((target) => target.room.roomId === roomId);
+  const targetRoom = selected?.room;
+  const sameRoom = targetRoom?.roomId === room.roomId;
+  const includeSourceLink = !!targetRoom && (sourceLinkChoice ?? sameRoom);
+  const members = useRoomMembers(mx, targetRoom?.roomId);
+  useAgentTrustVersion(targetRoom?.roomId, mx);
+  const agentRoom = hasActiveRoomAgentForForward(targetRoom, members) ? targetRoom : undefined;
+  const allowAgentTrigger =
+    !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
+  if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);
+  const selectRoom = (id?: string) => {
+    if (roomId !== id || threadId) setSourceLinkChoice(undefined);
+    setRoomId(id);
+    setThreadId('');
+    setError(undefined);
+  };
+  if (roomId && !selected) selectRoom();
   let warning: ForwardErrorCode | undefined;
   let preview: string | undefined;
   try {
@@ -169,29 +196,15 @@ export function ForwardMessageDialog({
       linkSchemes,
     };
     preview = prepareForwardContent(source, options).previewBody;
-    if (note.trim()) prepareForwardContent(source, { ...options, note });
+    const sourceRef = includeSourceLink
+      ? getForwardSourceRef(room, currentEvent, sourceIsThreadRoot)
+      : undefined;
+    // Keep the preview even when the note or source reference makes the outgoing event too large.
+    if (sourceRef || note.trim()) prepareForwardContent(source, { ...options, note, sourceRef });
   } catch (problem) {
     warning = problem instanceof ForwardError ? problem.code : 'failed';
   }
 
-  const filtered = useMemo(
-    () => getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query),
-    [mx, roomIds, dmIds, sourceEncrypted, query]
-  );
-  const selected = filtered.find((target) => target.room.roomId === roomId);
-  const targetRoom = selected?.room;
-  const members = useRoomMembers(mx, targetRoom?.roomId);
-  useAgentTrustVersion(targetRoom?.roomId, mx);
-  const agentRoom = hasActiveRoomAgentForForward(targetRoom, members) ? targetRoom : undefined;
-  const allowAgentTrigger =
-    !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
-  if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);
-  const selectRoom = (id?: string) => {
-    setRoomId(id);
-    setThreadId('');
-    setError(undefined);
-  };
-  if (roomId && !selected) selectRoom();
   const [threadRevision, setThreadRevision] = useState(0);
   useEffect(() => {
     if (!targetRoom || selected?.blockedReason) return undefined;
@@ -226,6 +239,7 @@ export function ForwardMessageDialog({
     !warning && !unavailableThread && !selected?.blockedReason && (!agentRoom || allowAgentTrigger)
       ? selected
       : undefined;
+  const feedback = warning ?? error;
   const close = () => {
     const current = attempt.current;
     if (current?.dispatched) return;
@@ -247,11 +261,13 @@ export function ForwardMessageDialog({
     try {
       await sendForward(mx, {
         sourceEvent: currentEvent,
+        sourceIsThreadRoot,
         targetRoomId: sendTarget.room.roomId,
         targetThreadRootId: threadId || undefined,
         note,
         linkSchemes,
         allowAgentTrigger,
+        includeSourceLink,
         uploadLimit: mediaConfig['m.upload.size'],
         getActiveClient: () => active.current,
         signal: controller.signal,
@@ -285,61 +301,89 @@ export function ForwardMessageDialog({
       }
       footer={
         <div className={css.Fields}>
-          {selected && (
-            <Select
-              ariaLabel={t('featureUi.forwardMessage.thread')}
-              value={threadId}
-              disabled={sending}
-              onChange={setThreadId}
-              searchable={(threads?.length ?? 0) > 5}
-              options={[
-                { value: '', label: t('featureUi.forwardMessage.timeline') },
-                ...(unavailableThread
-                  ? [{ value: threadId, label: t(errorKeys.invalidTarget), disabled: true }]
-                  : []),
-                ...(threads ?? []).map(({ id, title }) => ({
-                  value: id,
-                  label: title
-                    ? revealDirectionControls(title)
-                    : t('featureUi.forwardMessage.untitledThread'),
-                })),
-              ]}
-            />
-          )}
-          <TextField
-            dir="auto"
-            ariaLabel={t('featureUi.forwardMessage.note')}
-            placeholder={t('featureUi.forwardMessage.note')}
-            value={note}
-            disabled={sending}
-            onChange={(e) => setNote(e.currentTarget.value)}
-          />
-          {agentRoom && (
-            <Box direction="Column" gap="100">
-              <Text id={agentDisclosureId} size="T200">
-                {t('featureUi.forwardMessage.agentDisclosure')}
-              </Text>
-              <Box as="label" alignItems="Center" gap="200">
-                <Checkbox
-                  variant="Primary"
-                  size="200"
-                  checked={allowAgentTrigger}
+          <SheetScrollArea className={css.Options}>
+            <div className={css.OptionFields}>
+              {selected && (
+                <Select
+                  ariaLabel={t('featureUi.forwardMessage.thread')}
+                  value={threadId}
                   disabled={sending}
-                  aria-describedby={agentDisclosureId}
-                  readOnly
-                  onClick={() =>
-                    setAgentConsent(allowAgentTrigger ? undefined : { room: agentRoom, threadId })
-                  }
+                  onChange={(id) => {
+                    if (id === threadId) return;
+                    setThreadId(id);
+                    setSourceLinkChoice(undefined);
+                  }}
+                  searchable={(threads?.length ?? 0) > 5}
+                  options={[
+                    { value: '', label: t('featureUi.forwardMessage.timeline') },
+                    ...(unavailableThread
+                      ? [{ value: threadId, label: t(errorKeys.invalidTarget), disabled: true }]
+                      : []),
+                    ...(threads ?? []).map(({ id, title }) => ({
+                      value: id,
+                      label: title
+                        ? revealDirectionControls(title)
+                        : t('featureUi.forwardMessage.untitledThread'),
+                    })),
+                  ]}
                 />
-                <Text as="span" size="T200">
-                  {t('featureUi.forwardMessage.allowAgentTrigger')}
-                </Text>
-              </Box>
-            </Box>
+              )}
+              <TextField
+                dir="auto"
+                ariaLabel={t('featureUi.forwardMessage.note')}
+                placeholder={t('featureUi.forwardMessage.note')}
+                value={note}
+                disabled={sending}
+                onChange={(e) => setNote(e.currentTarget.value)}
+              />
+              {selected && (
+                <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
+                  <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
+                  <Switch
+                    variant="Primary"
+                    aria-label={t('featureUi.forwardMessage.includeSourceLink')}
+                    aria-describedby={sameRoom ? undefined : sourceDisclosureId}
+                    value={includeSourceLink}
+                    onChange={setSourceLinkChoice}
+                    disabled={sending}
+                  />
+                </Box>
+              )}
+              {agentRoom && (
+                <Box direction="Column" gap="100">
+                  <Text id={agentDisclosureId} size="T200">
+                    {t('featureUi.forwardMessage.agentDisclosure')}
+                  </Text>
+                  <Box as="label" alignItems="Center" gap="200">
+                    <Checkbox
+                      variant="Primary"
+                      size="200"
+                      checked={allowAgentTrigger}
+                      disabled={sending}
+                      aria-describedby={agentDisclosureId}
+                      readOnly
+                      onClick={() =>
+                        setAgentConsent(
+                          allowAgentTrigger ? undefined : { room: agentRoom, threadId }
+                        )
+                      }
+                    />
+                    <Text as="span" size="T200">
+                      {t('featureUi.forwardMessage.allowAgentTrigger')}
+                    </Text>
+                  </Box>
+                </Box>
+              )}
+            </div>
+          </SheetScrollArea>
+          {selected && !sameRoom && (
+            <Text size="T200" priority="300" id={sourceDisclosureId}>
+              {t('featureUi.forwardMessage.sourceLinkDisclosure')}
+            </Text>
           )}
-          {error && (
-            <Text size="T200" role="alert" className={css.Warning}>
-              {t(errorKeys[error])}
+          {feedback && (
+            <Text size="T200" role={warning ? 'status' : 'alert'} className={css.Warning}>
+              {t(errorKeys[feedback])}
             </Text>
           )}
           <SheetActions>
@@ -362,11 +406,6 @@ export function ForwardMessageDialog({
             {...ownDirectionLine}
           >
             {revealDirectionControls(preview)}
-          </Text>
-        )}
-        {warning && (
-          <Text size="T200" role="status" className={css.Warning}>
-            {t(errorKeys[warning])}
           </Text>
         )}
         <TextField

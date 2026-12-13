@@ -7,6 +7,9 @@ export const Fields = style({
   gridTemplateColumns: 'minmax(0, 1fr)',
   gap: config.space.S200,
 });
+// Give the destination list and the options room to scroll independently above the pinned actions.
+export const Options = style({ maxBlockSize: 'clamp(3.5rem, calc(50svh - 5rem), 18rem)' });
+export const OptionFields = style([Fields, { padding: toRem(4) }]);
 export const Group = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',

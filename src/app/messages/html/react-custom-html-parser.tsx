@@ -38,7 +38,6 @@ import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
 import { Callout } from '../../rich-text/Callout';
 import { extractCallout } from '../../rich-text/extractCallout';
 import { TaskListItem, extractTaskListItem, hasTaskListMarker } from '../../rich-text/TaskList';
-import { useDetailsRevealOnOpen } from '../../ui/disclosureReveal';
 import { stripBidiControls } from '../../rich-text/linkDestination';
 import { revealDirectionControls } from '../../ui/directional';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
@@ -481,15 +480,14 @@ export function CodeBlock({ children = [], opts, highlightRegex }: CodeBlockProp
   );
 }
 
-/** Native `<details>` disclosure with clamped scroll reveal when opened by the reader. */
+/** Styles native `<details>` so the summary and body align, without scrolling on open. */
 function RevealDetails({ children, className, ...props }: ComponentPropsWithoutRef<'details'>) {
-  const revealRef = useDetailsRevealOnOpen();
   const nodes = React.Children.toArray(children);
   const summaryEnd =
     nodes.findIndex((child) => React.isValidElement(child) && child.type === 'summary') + 1;
   const body = nodes.slice(summaryEnd);
   return (
-    <details {...props} className={classNames(disclosureCss.Disclosure, className)} ref={revealRef}>
+    <details {...props} className={classNames(disclosureCss.Disclosure, className)}>
       {nodes.slice(0, summaryEnd)}
       {body.length > 0 && <div className={disclosureCss.Body}>{body}</div>}
     </details>

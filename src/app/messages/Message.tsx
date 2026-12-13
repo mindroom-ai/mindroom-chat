@@ -69,6 +69,7 @@ import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
+import { FORWARD_SOURCE_KEY, readForwardSourceRef } from '../matrix/protocol/forwardSource';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { canEditMessageEvent } from './edit/canEditMessageEvent';
 import { MessageEditor } from './edit/MessageEditor';
@@ -112,6 +113,7 @@ import { RemindMeDialog } from './reminders/RemindMeDialog';
 import { MessageSaveItem } from './saved/MessageSaveItem';
 import { SavedIndicator } from './saved/SavedIndicator';
 import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
+import { ForwardSourceLabel } from './forward/ForwardSourceLabel';
 import { getForwardSource } from './forward/forwardContent';
 
 type ToolbarActionProps = {
@@ -569,6 +571,8 @@ export type MessageProps = MessageSubject &
     canReplyInThread?: boolean;
     /** A message shown in a thread it does not belong to (a fork's prefix): opens it in its own. */
     onOpenInOriginalThread?: () => void;
+    /** The owning row identifies this message as a thread root even without SDK metadata. */
+    sourceIsThreadRoot?: boolean;
     /** Starts a fork of the message's thread that holds the thread up to this message. */
     onForkClick?: (eventId: string) => void;
     /** Opens the target-room picker to fork the message's thread up to this message into another room. */
@@ -987,6 +991,7 @@ export function Message({
   onReplyClick,
   canReplyInThread = true,
   onOpenInOriginalThread,
+  sourceIsThreadRoot,
   onForkClick,
   onForkToRoomClick,
   onReactionToggle,
@@ -1434,10 +1439,19 @@ export function Message({
         {readingToolbar && !hasInlineCanvas && options}
       </Box>
     );
+    // Provenance belongs to the original event. A replacement may change the body, not the link.
+    const rawForwardSource: unknown = mEvent.getOriginalContent()[FORWARD_SOURCE_KEY];
+    const forwardSource =
+      rawForwardSource !== undefined &&
+      mEvent.getType() === 'm.room.message' &&
+      !mEvent.isRedacted()
+        ? readForwardSourceRef(rawForwardSource)
+        : undefined;
     // The quoted reply, then the editor or the content, then the reaction chips.
     const body = (
       <>
         {reply}
+        {forwardSource && <ForwardSourceLabel source={forwardSource} />}
         {onEditId && edit && !inlineCaption ? (
           <MessageEditor
             room={room}
@@ -1731,6 +1745,7 @@ export function Message({
           <ForwardMessageDialog
             room={room}
             event={mEvent}
+            sourceIsThreadRoot={sourceIsThreadRoot}
             opener={menuOpener.current?.element}
             onClose={() => {
               setForwardOpen(false);

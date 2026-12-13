@@ -283,3 +283,22 @@ it('keeps an oversized second forward literal, not rich without its edit hint', 
   expect(unmarked.formatted_body).toBe(`<p>N</p><blockquote>${first.formatted_body}</blockquote>`);
   expect(unmarked).not.toHaveProperty('io.mindroom.edit_as_source');
 });
+
+it('counts the source link before deciding whether the recent rich quote and its edit hint fit', () => {
+  const source = restoreToolReply(
+    'Guide',
+    `<p><a href="https://example.org/${'x'.repeat(39_730)}">Guide</a></p>`
+  );
+  const sourceRef = { room_id: '!original:example.org', event_id: '$original' };
+  expect(prepare(source).content['io.mindroom.edit_as_source']).toBe(true);
+  const forward = prepareForwardContent(
+    { kind: 'text', msgtype: 'm.text', content: source },
+    { sourceEncrypted: false, toolRows: true, sourceRef }
+  );
+  expect(forward.content).toMatchObject({
+    body: '> Guide',
+    'io.mindroom.forward_source': sourceRef,
+  });
+  expect(forward.content).not.toHaveProperty(['io.mindroom.edit_as_source']);
+  expect(forward.content.formatted_body).not.toContain('<a');
+});
