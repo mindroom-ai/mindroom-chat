@@ -218,7 +218,6 @@ export type ThreadOpeningPinOptions = Pick<
   | 'readMeasurementCorrectionPx'
   | 'registerLiveEndPin'
   | 'startAligned'
-  | 'widthReflowRef'
   | 'isThreadOpenBottomPinSuppressed'
   | 'requestThreadOpenBottomPin'
   | 'scrollRef'
@@ -317,7 +316,6 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
       const cur = optsRef.current;
       const scrollArea = cur.scrollRef.current;
       if (!cur.threadId || !scrollArea || !canPinThreadOpening(cur)) return false;
-      if (cur.widthReflowRef?.current.ownsHeldOffset?.()) return false;
       const prev = pinnedPositionRef.current;
       if (!prev) return false;
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
@@ -444,7 +442,7 @@ export const useTimelineLiveEnd = ({
         requestRef.current ||
         (cur.scrollToBottomRef !== undefined &&
           cur.scrollToBottomRef.current.count !== seenCountRef.current);
-      if (!hasRequest || cur.widthReflowRef?.current.ownsHeldOffset?.()) return false;
+      if (!hasRequest) return false;
       followDirectLiveEnd(ctx, cur.contentRef?.current ?? null, cur.startAligned);
       return true;
     });

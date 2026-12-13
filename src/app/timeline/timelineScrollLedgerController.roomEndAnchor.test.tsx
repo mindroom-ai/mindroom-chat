@@ -11,6 +11,7 @@ import {
   type WidthReflowControl,
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
+import { domRect, installControllableResizeObserver } from './test-utils/virtualizerScrollFixture';
 import {
   canWriteScroll,
   markItemSizeCacheInvalidated,
@@ -35,67 +36,6 @@ const stubUserAgent = (userAgent: string, platform = 'MacIntel', maxTouchPoints 
     configurable: true,
   });
   _resetIOSDetectionForTests();
-};
-
-type ObservedResize = {
-  callback: ResizeObserverCallback;
-  targets: Set<Element>;
-};
-
-const installControllableResizeObserver = () => {
-  const instances: ObservedResize[] = [];
-  class StubResizeObserver {
-    private readonly record: ObservedResize;
-    constructor(callback: ResizeObserverCallback) {
-      this.record = { callback, targets: new Set() };
-      instances.push(this.record);
-    }
-    observe(target: Element) {
-      this.record.targets.add(target);
-    }
-    unobserve(target: Element) {
-      this.record.targets.delete(target);
-    }
-    disconnect() {
-      this.record.targets.clear();
-    }
-  }
-  vi.stubGlobal('ResizeObserver', StubResizeObserver);
-  const fireRowBatch = (entries: { target: Element; height: number }[]) => {
-    const observer = instances.find((inst) => entries.every((e) => inst.targets.has(e.target)));
-    if (!observer) throw new Error('No ResizeObserver observing batch targets');
-    const roEntries = entries.map(({ target, height }) => {
-      Object.defineProperty(target, 'offsetHeight', { value: height, configurable: true });
-      target.getBoundingClientRect = () => ({
-        top: 0,
-        bottom: height,
-        left: 0,
-        right: 390,
-        width: 390,
-        height,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      });
-      return {
-        target,
-        borderBoxSize: [{ blockSize: height, inlineSize: 390 }],
-        contentRect: { height, width: 390 },
-      } as unknown as ResizeObserverEntry;
-    });
-    observer.callback(roEntries, observer as unknown as ResizeObserver);
-  };
-  const fireElementResize = (target: Element, width: number, height: number) => {
-    const matching = instances.filter((inst) => inst.targets.has(target));
-    if (matching.length === 0) throw new Error('No ResizeObserver observing target');
-    const entry = {
-      target,
-      borderBoxSize: [{ blockSize: height, inlineSize: width }],
-      contentRect: { height, width },
-    } as unknown as ResizeObserverEntry;
-    matching.forEach((observer) => observer.callback([entry], observer as unknown as ResizeObserver));
-  };
-  return { fireRowBatch, fireElementResize };
 };
 
 describe('oldest-first room anchoring with real virtualizer', () => {
@@ -187,17 +127,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         configurable: true,
       },
     });
-    scrollElement.getBoundingClientRect = () => ({
-      top: 0,
-      bottom: VIEWPORT_HEIGHT,
-      left: 0,
-      right: scrollWidth,
-      width: scrollWidth,
-      height: VIEWPORT_HEIGHT,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    scrollElement.getBoundingClientRect = () => domRect(0, VIEWPORT_HEIGHT, scrollWidth);
     scrollElement.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
       if (typeof options === 'object' && options.top !== undefined) {
         const max = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
@@ -291,7 +221,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         listHeightHeld: heldLayout.listHeightHeld,
         pendingListShrinkPx: heldLayout.pendingListShrinkPx,
         registerLiveEndPin: controller.registerLiveEndPin,
-        widthReflowRef,
       });
 
       useTimelineLiveEnd({
@@ -319,17 +248,8 @@ describe('oldest-first room anchoring with real virtualizer', () => {
             ref={(node) => {
               controller.virtualInnerRef.current = node;
               if (node) {
-                node.getBoundingClientRect = () => ({
-                  top: -scrollElement.scrollTop,
-                  bottom: totalHeight - scrollElement.scrollTop,
-                  left: 0,
-                  right: scrollWidth,
-                  width: scrollWidth,
-                  height: totalHeight,
-                  x: 0,
-                  y: -scrollElement.scrollTop,
-                  toJSON: () => ({}),
-                });
+                node.getBoundingClientRect = () =>
+                  domRect(-scrollElement.scrollTop, totalHeight, scrollWidth);
               }
             }}
             style={{ position: 'relative', height: totalHeight }}
@@ -346,17 +266,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
                       value: rowHeight,
                       configurable: true,
                     });
-                    node.getBoundingClientRect = () => ({
-                      top: 0,
-                      bottom: rowHeight,
-                      left: 0,
-                      right: scrollWidth,
-                      width: scrollWidth,
-                      height: rowHeight,
-                      x: 0,
-                      y: 0,
-                      toJSON: () => ({}),
-                    });
+                    node.getBoundingClientRect = () => domRect(0, rowHeight, scrollWidth);
                   }
                   controller.measureElement(node);
                 }}
@@ -944,47 +854,50 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
   });
 
-  it('does not infer live-end pin ownership from proximity after reader takeover or during inertia', async () => {
+  it('does not infer live-end pin ownership from proximity after reader takeover', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
     });
-    // Part 1: reader takeover while still positioned at the bottom releases pin ownership.
     const takenOver = await mountRoom({
       initialScrollTop: 3400,
       opensAtLatest: true,
       withHeldEndSpacer: true,
       clampScrollTop: true,
     });
-    const row38a = takenOver.scrollElement.querySelector('[data-index="38"]')!;
+    const row38 = takenOver.scrollElement.querySelector('[data-index="38"]')!;
     takenOver.getVirtualizer().itemSizeCache.set('$ev-38', ROW_HEIGHT);
     takenOver.scrollElement.dispatchEvent(new Event('wheel'));
-    const rendersBeforeA = takenOver.getRenderCount();
+    const rendersBefore = takenOver.getRenderCount();
 
-    takenOver.fireRowBatch([{ target: row38a, height: ROW_HEIGHT + 60 }]);
+    takenOver.fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
     await Promise.resolve();
 
-    expect(takenOver.getRenderCount()).toBe(rendersBeforeA);
+    expect(takenOver.getRenderCount()).toBe(rendersBefore);
     expect(takenOver.getSpacer()!.style.height).toBe('0px');
     expect(takenOver.scrollElement.scrollTop).toBe(3400);
     expect(takenOver.getTileTop('$ev-39')).toBe(3960);
+  });
 
-    // Part 2: active pin respects inertia guard (!canWriteScroll) before release.
+  it('does not apply direct live-end pin follow while scroll writes are held during inertia', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
     const inertia = await mountRoom({
       initialScrollTop: 3400,
       opensAtLatest: true,
       withHeldEndSpacer: true,
       clampScrollTop: true,
     });
-    const vB = inertia.getVirtualizer();
-    const row38b = inertia.scrollElement.querySelector('[data-index="38"]')!;
-    vB.itemSizeCache.set('$ev-38', ROW_HEIGHT);
-    Object.defineProperty(vB, '_canWriteScroll', { value: () => false, configurable: true });
-    const rendersBeforeB = inertia.getRenderCount();
+    const v = inertia.getVirtualizer();
+    const row38 = inertia.scrollElement.querySelector('[data-index="38"]')!;
+    v.itemSizeCache.set('$ev-38', ROW_HEIGHT);
+    Object.defineProperty(v, '_canWriteScroll', { value: () => false, configurable: true });
+    const rendersBefore = inertia.getRenderCount();
 
-    inertia.fireRowBatch([{ target: row38b, height: ROW_HEIGHT + 60 }]);
+    inertia.fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
     await Promise.resolve();
 
-    expect(inertia.getRenderCount()).toBe(rendersBeforeB);
+    expect(inertia.getRenderCount()).toBe(rendersBefore);
     expect(inertia.getSpacer()!.style.height).toBe('0px');
     expect(inertia.scrollElement.scrollTop).toBe(3400);
     expect(inertia.getTileTop('$ev-39')).toBe(3960);

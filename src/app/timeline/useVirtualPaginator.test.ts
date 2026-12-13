@@ -715,10 +715,7 @@ describe('useVirtualPaginator', () => {
       disconnect = disconnect;
     }
     vi.stubGlobal('ResizeObserver', StubResizeObserver);
-    let backVisible = true;
-    const onRangeChange = vi.fn(() => {
-      backVisible = false;
-    });
+    const onRangeChange = vi.fn();
     const scrollElement = {
       offsetTop: 0,
       offsetHeight: 100,
@@ -732,7 +729,7 @@ describe('useVirtualPaginator', () => {
     let paginator: ReturnType<typeof useVirtualPaginator> | undefined;
     const backAnchor = {
       setAttribute: vi.fn(),
-      getBoundingClientRect: () => makeRect(backVisible ? 10 : -50, 10),
+      getBoundingClientRect: () => makeRect(10, 10),
     } as unknown as HTMLElement;
     let renderer!: ReturnType<typeof create>;
     try {
@@ -767,7 +764,6 @@ describe('useVirtualPaginator', () => {
 
       // Unmounting cancels any pending ResizeObserver macrotask recheck.
       onRangeChange.mockClear();
-      backVisible = true;
       act(() => {
         roCallback!([], {} as ResizeObserver);
         expect(vi.getTimerCount()).toBe(1);

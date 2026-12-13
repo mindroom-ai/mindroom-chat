@@ -46,7 +46,7 @@ import {
   readVirtualizerMeasurements,
   retryVirtualizerClampedAdjustment,
 } from './virtualizerPort';
-import { widthChangedFrom } from './widthReflowAnchor';
+import { unshiftedListHeight, widthChangedFrom } from './widthReflowAnchor';
 
 export type { WidthReflowControl } from './useWidthReflowAnchor';
 
@@ -313,12 +313,7 @@ export const useTimelineScrollLedgerController = ({
         }
         const renderedHeight = Number.parseFloat(inner.style.height) || 0;
         if (renderedHeight <= 0) return false;
-        const { paddingStart, paddingEnd, scrollMargin } = v.options;
-        const last = readVirtualizerMeasurements(v).at(-1);
-        const unshiftedHeight = Math.max(
-          0,
-          (last ? last.end - scrollMargin : paddingStart) + paddingEnd
-        );
+        const unshiftedHeight = unshiftedListHeight(v.options, readVirtualizerMeasurements(v));
         const currentSpacer = Number.parseFloat(spacer.style.height) || 0;
         const remainingGrowth = Math.max(0, unshiftedHeight - renderedHeight - currentSpacer);
         const deficit = Math.min(
@@ -331,32 +326,31 @@ export const useTimelineScrollLedgerController = ({
     placeDirectTiles(v);
     if (growDirectSpacer(readVirtualizerClampedDeficit(v))) retryVirtualizerClampedAdjustment(v);
     if (
-      !reflowOwns &&
-      !latestAtTopRef.current &&
-      liveEndPinOwnersRef.current.size > 0 &&
-      canWriteScroll(v) &&
-      readVirtualizerHoldOffset(v) === 0 &&
-      !hasPendingVirtualizerAnchor(v)
+      reflowOwns ||
+      latestAtTopRef.current ||
+      liveEndPinOwnersRef.current.size === 0 ||
+      !canWriteScroll(v) ||
+      readVirtualizerHoldOffset(v) !== 0 ||
+      hasPendingVirtualizerAnchor(v)
     ) {
-      const scrollElement = getScrollElement();
-      const virtualInner = virtualInnerRef.current;
-      if (scrollElement && virtualInner) {
-        const measurements = readVirtualizerMeasurements(v);
-        const ctx = {
-          scrollElement,
-          virtualInner,
-          measurements,
-          setSpacerHeight: setDirectSpacerHeight,
-          writeScrollTop: (target: number) => {
-            const written = reflow.writeTop(scrollElement, target);
-            v.scrollOffset = written;
-            return written;
-          },
-        };
-        for (const follow of liveEndPinOwnersRef.current) {
-          if (follow(ctx)) break;
-        }
-      }
+      return;
+    }
+    const scrollElement = getScrollElement();
+    const virtualInner = virtualInnerRef.current;
+    if (!scrollElement || !virtualInner) return;
+    const ctx = {
+      scrollElement,
+      virtualInner,
+      measurements: readVirtualizerMeasurements(v),
+      setSpacerHeight: setDirectSpacerHeight,
+      writeScrollTop: (target: number) => {
+        const written = reflow.writeTop(scrollElement, target);
+        v.scrollOffset = written;
+        return written;
+      },
+    };
+    for (const follow of liveEndPinOwnersRef.current) {
+      if (follow(ctx)) break;
     }
   }, [getScrollElement, growDirectSpacer, placeDirectTiles, reflow, setDirectSpacerHeight]);
   // A row that changes size in view or wraps anew moves sibling rows or the list end, which
@@ -370,25 +364,19 @@ export const useTimelineScrollLedgerController = ({
     queueMicrotask(() => {
       if (unrenderedRowMoveRef.current) {
         const inRowReport = unrenderedInRowReportRef.current;
-        if (inRowReport && !unrenderedRewrapRef.current) {
-          const tx = rowReportRef.current;
-          enterPass();
-          try {
+        if (inRowReport) enterPass();
+        try {
+          if (inRowReport && !unrenderedRewrapRef.current) {
             applyDirectRowMoves();
-            tx.held = true;
+            rowReportRef.current.held = true;
             unrenderedRowMoveRef.current = false;
             unrenderedInRowReportRef.current = false;
             unrenderedRowMovesPxRef.current = 0;
-          } finally {
-            leavePass();
-          }
-        } else {
-          if (inRowReport) enterPass();
-          try {
+          } else {
             flushSync(requestCommit);
-          } finally {
-            if (inRowReport) leavePass();
           }
+        } finally {
+          if (inRowReport) leavePass();
         }
       }
       unrenderedRewrapRef.current = false;

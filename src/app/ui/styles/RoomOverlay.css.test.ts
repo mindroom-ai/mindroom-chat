@@ -1,30 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { withCssRules } from '../../../test/utils/cssRules';
 
 vi.unmock('./RoomOverlay.css');
-
-type CssRule = {
-  selector: string;
-  rule?: Record<string, unknown>;
-};
-
-const withCssRules = async (run: (rules: CssRule[]) => Promise<void>) => {
-  vi.resetModules();
-  const adapter = await import('@vanilla-extract/css/adapter');
-  const rules: CssRule[] = [];
-  adapter.setAdapter({
-    appendCss: (css) => rules.push(css as unknown as CssRule),
-    registerClassName: () => undefined,
-    registerComposition: () => undefined,
-    markCompositionUsed: () => undefined,
-    onEndFileScope: () => undefined,
-    getIdentOption: () => 'debug',
-  });
-  try {
-    await run(rules);
-  } finally {
-    adapter.removeAdapter();
-  }
-};
 
 describe('RoomOverlay scroll classes', () => {
   it('opts out of native scroll anchoring on timeline Scroll while keeping it enabled for Compact View', async () => {

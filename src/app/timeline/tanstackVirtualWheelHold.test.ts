@@ -11,6 +11,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginMessageGroup, PluginMessageGroupPlan } from './pluginMessageGroups';
+import { installControllableResizeObserver } from './test-utils/virtualizerScrollFixture';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import {
   applyVirtualizerScrollAdjustment,
@@ -622,89 +623,73 @@ describe('virtualizerPort contract against real patched Virtualizer', () => {
   });
 
   it('passes sync=false from ResizeObserver notifications when deferResizeObserverSync is enabled', () => {
-    const observers: { cb: ResizeObserverCallback; targets: Set<Element> }[] = [];
-    class StubRO {
-      private readonly rec: { cb: ResizeObserverCallback; targets: Set<Element> };
-      constructor(cb: ResizeObserverCallback) {
-        this.rec = { cb, targets: new Set() };
-        observers.push(this.rec);
-      }
-      observe(target: Element) {
-        this.rec.targets.add(target);
-      }
-      unobserve(target: Element) {
-        this.rec.targets.delete(target);
-      }
-      disconnect() {
-        this.rec.targets.clear();
-      }
-    }
-    vi.stubGlobal('ResizeObserver', StubRO);
-    try {
-      const mount = (deferResizeObserverSync: boolean) => {
-        const el = document.createElement('div');
-        Object.defineProperties(el, {
-          clientWidth: { value: 300, configurable: true },
-          clientHeight: { value: 300, configurable: true },
-          scrollHeight: { value: 2000, configurable: true },
-        });
-        el.scrollTo = vi.fn((o?: ScrollToOptions | number, y?: number) => {
-          const top = (typeof o === 'number' ? y : o?.top) ?? el.scrollTop;
-          el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, Math.max(0, top));
-        });
-        let onRectCb: ((rect: { width: number; height: number }) => void) | undefined;
-        const onChange = vi.fn();
-        const v = new Virtualizer<HTMLDivElement, HTMLElement>({
-          count: 20,
-          estimateSize: () => 100,
-          getScrollElement: () => el,
-          initialOffset: 500,
-          deferResizeObserverSync,
-          observeElementRect: (_inst, cb) => {
-            onRectCb = cb;
-            cb({ width: 300, height: 300 });
-            return () => undefined;
-          },
-          observeElementOffset,
-          scrollToFn: elementScroll,
-          onChange,
-        });
-        document.body.append(el);
-        const stop = v._didMount();
-        v._willUpdate();
-        const row = document.createElement('div');
-        row.dataset.index = '1';
-        Object.defineProperty(row, 'offsetHeight', { value: 100, configurable: true });
-        el.append(row);
-        v.measureElement(row);
-        onChange.mockClear();
-        const rowRo = observers.find((o) => o.targets.has(row))!;
-        Object.defineProperty(row, 'offsetHeight', { value: 160, configurable: true });
-        rowRo.cb(
-          [{ target: row, borderBoxSize: [{ blockSize: 160, inlineSize: 300 }] } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver
-        );
-        const rowSyncArgs = onChange.mock.calls.map(([, sync]) => sync);
-        const scrollAfterRow = el.scrollTop;
-        onChange.mockClear();
-        v.isScrolling = true;
-        onRectCb!({ width: 300, height: 500 });
-        const rectSyncArgs = onChange.mock.calls.map(([, sync]) => sync);
-        stop();
-        el.remove();
-        return { rowSyncArgs, rectSyncArgs, scrollAfterRow };
-      };
+    const { instances } = installControllableResizeObserver();
+    const mount = (deferResizeObserverSync: boolean) => {
+      const el = document.createElement('div');
+      Object.defineProperties(el, {
+        clientWidth: { value: 300, configurable: true },
+        clientHeight: { value: 300, configurable: true },
+        scrollHeight: { value: 2000, configurable: true },
+      });
+      el.scrollTo = vi.fn((o?: ScrollToOptions | number, y?: number) => {
+        const top = (typeof o === 'number' ? y : o?.top) ?? el.scrollTop;
+        el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, Math.max(0, top));
+      });
+      let onRectCb: ((rect: { width: number; height: number }) => void) | undefined;
+      const onChange = vi.fn();
+      const v = new Virtualizer<HTMLDivElement, HTMLElement>({
+        count: 20,
+        estimateSize: () => 100,
+        getScrollElement: () => el,
+        initialOffset: 500,
+        deferResizeObserverSync,
+        observeElementRect: (_inst, cb) => {
+          onRectCb = cb;
+          cb({ width: 300, height: 300 });
+          return () => undefined;
+        },
+        observeElementOffset,
+        scrollToFn: elementScroll,
+        onChange,
+      });
+      document.body.append(el);
+      const stop = v._didMount();
+      v._willUpdate();
+      const row = document.createElement('div');
+      row.dataset.index = '1';
+      Object.defineProperty(row, 'offsetHeight', { value: 100, configurable: true });
+      el.append(row);
+      v.measureElement(row);
+      onChange.mockClear();
+      const rowRo = instances.find((o) => o.targets.has(row))!;
+      Object.defineProperty(row, 'offsetHeight', { value: 160, configurable: true });
+      rowRo.callback(
+        [
+          {
+            target: row,
+            borderBoxSize: [{ blockSize: 160, inlineSize: 300 }],
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver
+      );
+      const rowSyncArgs = onChange.mock.calls.map(([, sync]) => sync);
+      const scrollAfterRow = el.scrollTop;
+      onChange.mockClear();
+      v.isScrolling = true;
+      onRectCb!({ width: 300, height: 500 });
+      const rectSyncArgs = onChange.mock.calls.map(([, sync]) => sync);
+      stop();
+      el.remove();
+      return { rowSyncArgs, rectSyncArgs, scrollAfterRow };
+    };
 
-      const deferred = mount(true);
-      expect(deferred.scrollAfterRow).toBe(560);
-      expect(deferred.rowSyncArgs).toEqual([false]);
-      expect(deferred.rectSyncArgs).toEqual([false]);
+    const deferred = mount(true);
+    expect(deferred.scrollAfterRow).toBe(560);
+    expect(deferred.rowSyncArgs).toEqual([false]);
+    expect(deferred.rectSyncArgs).toEqual([false]);
 
-      const immediate = mount(false);
-      expect(immediate.rowSyncArgs).toEqual([true]);
-      expect(immediate.rectSyncArgs).toEqual([true]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const immediate = mount(false);
+    expect(immediate.rowSyncArgs).toEqual([true]);
+    expect(immediate.rectSyncArgs).toEqual([true]);
   });
 });

@@ -112,13 +112,12 @@ export const readVirtualizerMeasurements = (
   readInternals(virtualizer)?.getMeasurements?.() ?? virtualizer.measurementsCache;
 
 export const readVirtualizerClampedDeficit = (virtualizer: unknown): number => {
-  const internal = readInternals(virtualizer);
-  const clamp = internal?._clampedAdjustment;
+  const clamp = readInternals(virtualizer)?._clampedAdjustment;
   if (
     !clamp ||
-    internal?._holdOffset ||
-    internal?.pendingScrollAnchor != null ||
-    internal?._canWriteScroll?.() === false
+    readVirtualizerHoldOffset(virtualizer) !== 0 ||
+    hasPendingVirtualizerAnchor(virtualizer) ||
+    !canWriteScroll(virtualizer)
   ) {
     return 0;
   }

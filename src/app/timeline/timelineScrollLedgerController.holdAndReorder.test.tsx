@@ -8,6 +8,7 @@ import { EXPAND_ALL_LINE_ESTIMATE_PX, ROOM_INTRO_KEY } from './roomTimelineRows'
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { domRect, installControllableResizeObserver } from './test-utils/virtualizerScrollFixture';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 
 const ROW_HEIGHT = 100;
@@ -20,57 +21,6 @@ const stubUserAgent = (userAgent: string) => {
   Object.defineProperty(navigator, 'userAgent', { value: userAgent, configurable: true });
   Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
   Object.defineProperty(navigator, 'maxTouchPoints', { value: 0, configurable: true });
-};
-
-type ObservedResize = {
-  callback: ResizeObserverCallback;
-  targets: Set<Element>;
-};
-
-const installControllableResizeObserver = () => {
-  const instances: ObservedResize[] = [];
-  class StubResizeObserver {
-    private readonly record: ObservedResize;
-    constructor(callback: ResizeObserverCallback) {
-      this.record = { callback, targets: new Set() };
-      instances.push(this.record);
-    }
-    observe(target: Element) {
-      this.record.targets.add(target);
-    }
-    unobserve(target: Element) {
-      this.record.targets.delete(target);
-    }
-    disconnect() {
-      this.record.targets.clear();
-    }
-  }
-  vi.stubGlobal('ResizeObserver', StubResizeObserver);
-  const fireRowBatch = (entries: { target: Element; height: number }[]) => {
-    const observer = instances.find((inst) => entries.every((e) => inst.targets.has(e.target)));
-    if (!observer) throw new Error('No ResizeObserver observing batch targets');
-    const roEntries = entries.map(({ target, height }) => {
-      Object.defineProperty(target, 'offsetHeight', { value: height, configurable: true });
-      target.getBoundingClientRect = () => ({
-        top: 0,
-        bottom: height,
-        left: 0,
-        right: 390,
-        width: 390,
-        height,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      });
-      return {
-        target,
-        borderBoxSize: [{ blockSize: height, inlineSize: 390 }],
-        contentRect: { height, width: 390 },
-      } as unknown as ResizeObserverEntry;
-    });
-    observer.callback(roEntries, observer as unknown as ResizeObserver);
-  };
-  return { fireRowBatch };
 };
 
 describe('oldest-first room anchoring with real virtualizer', () => {
@@ -134,17 +84,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         configurable: true,
       },
     });
-    scrollElement.getBoundingClientRect = () => ({
-      top: 0,
-      bottom: VIEWPORT_HEIGHT,
-      left: 0,
-      right: 390,
-      width: 390,
-      height: VIEWPORT_HEIGHT,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    scrollElement.getBoundingClientRect = () => domRect(0, VIEWPORT_HEIGHT);
     scrollElement.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
       if (typeof options === 'object' && options.top !== undefined) {
         const max = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);

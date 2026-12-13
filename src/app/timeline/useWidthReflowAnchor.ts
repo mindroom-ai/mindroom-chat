@@ -45,6 +45,7 @@ export type WidthReflowControl = {
 };
 
 type TimelineVirtualizer = ReactVirtualizer<HTMLDivElement, Element>;
+type OnClampedWrite = (top: number, scrollEl: HTMLDivElement, inner: HTMLDivElement) => boolean;
 type Options = {
   virtualizerRef: RefObject<TimelineVirtualizer>;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
@@ -150,7 +151,7 @@ export const useWidthReflowAnchor = ({
       options: {
         viewTop?: number;
         commitOnHoldAdjustment: boolean;
-        onClampedWrite?: (desiredTop: number) => boolean;
+        onClampedWrite?: OnClampedWrite;
       }
     ) => {
       const measurements = readVirtualizerMeasurements(v);
@@ -201,7 +202,7 @@ export const useWidthReflowAnchor = ({
         } else {
           const desiredTop = Math.max(0, target - held);
           let written = writeTop(scrollEl, desiredTop);
-          if (written < desiredTop - 0.5 && options.onClampedWrite?.(desiredTop)) {
+          if (written < desiredTop - 0.5 && options.onClampedWrite?.(desiredTop, scrollEl, inner)) {
             written = writeTop(scrollEl, desiredTop);
           }
           v.scrollOffset = written + held;
@@ -212,23 +213,14 @@ export const useWidthReflowAnchor = ({
     [latestAtTopRef, requestCommit, writeTop]
   );
   const applyDirectAnchor = useCallback(
-    (
-      v: TimelineVirtualizer,
-      onClampedWrite?: (
-        desiredTop: number,
-        scrollEl: HTMLDivElement,
-        inner: HTMLDivElement
-      ) => boolean
-    ) => {
+    (v: TimelineVirtualizer, onClampedWrite: OnClampedWrite) => {
       const session = sessionRef.current;
       const scrollEl = getScrollElement();
       const inner = virtualInnerRef.current;
       if (!session || !ownsOffset() || !scrollEl || !inner) return;
       applySessionAnchor(v, scrollEl, inner, session, {
         commitOnHoldAdjustment: false,
-        onClampedWrite: onClampedWrite
-          ? (desiredTop) => onClampedWrite(desiredTop, scrollEl, inner)
-          : undefined,
+        onClampedWrite,
       });
     },
     [applySessionAnchor, getScrollElement, ownsOffset, virtualInnerRef]
