@@ -25,7 +25,7 @@ and the meaning of individual marks.
 
 Space Threads and All threads combine live discoveries with summaries from the session event cache before filtering. Compact contributes server listings, including offscreen threads, and standalone roots. It reads its own event cache and SDK list, not the summary index. Downloaded pages and writer backfill can improve the room view without changing a shared reply count, preview or participant. A merged SDK bundle is not a fresh listing. Share confirmed replies and observed removals, not guesses about which reply a lower count displaced.
 
-Compact inserts missing summaries. A first server listing can promote a standalone under the same key, retaining a newer root edit. It cannot replace an already indexed thread. Live Space and All records refresh that thread, including sync, completed history and listing corrections. Durable event removal also scrubs it independently of which view is open.
+Compact and Space insert missing summaries from server listings and standalone roots. A first listing can promote a standalone under the same key, retaining a newer root edit. Neither view replaces an indexed thread with its local record. Space may display a cached SDK reply without sharing it. Only All refreshes summaries from its ordinary live records. As before, these can include SDK cache replays before a new listing arrives. Synced edits and durable event removal still apply independently of discovery.
 
 Event copies and detached relations use the same revision resolver. Only actual history loaders adopt SDK roots or establish downloaded coverage. The sidebar index stays independent. Title notices retain their own store.
 

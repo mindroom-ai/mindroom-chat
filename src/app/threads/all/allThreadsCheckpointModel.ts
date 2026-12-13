@@ -187,17 +187,26 @@ const plaintextReplySource = (
   visible: MatrixEvent[],
   selected: ThreadRevision | undefined,
   summary: MatrixEvent | undefined,
-  bundle: MatrixEvent | undefined
+  bundle: MatrixEvent | undefined,
+  retained?: NonNullable<AllThreadsFact['presentation']>['replyParticipation']
 ) => {
   const direct = findInvolvedReply(visible, room.myUserId, selected);
   if (direct) return direct;
-  const relay = [...visible, selected?.event, summary, bundle].findLast(
-    (event) =>
-      event &&
+  if (retained && !retained.agentId) return retained;
+  const relays = [...visible, selected?.event, summary, bundle].filter(
+    (event): event is MatrixEvent =>
+      !!event &&
       isVisibleThreadReplyEvent(event, room) &&
       !isThreadSummaryEvent(event) &&
       event.getOriginalContent()?.[ORIGINAL_SENDER_KEY] === room.myUserId
   );
+  // Keep a claim for future roster changes, but never displace trusted proof
+  // with an untrusted sender. Projection checks current trust again on every read.
+  const trusted = relays.findLast((event) =>
+    isTrustedMindroomAgent(event.getSender(), room.myUserId, room)
+  );
+  if (!trusted && retained) return retained;
+  const relay = trusted ?? relays.at(-1);
   if (relay)
     return { eventId: relay.getId()!, senderId: relay.getSender(), agentId: relay.getSender() };
   return undefined;
@@ -679,8 +688,14 @@ export const createCheckpointRoomReader = (
     } else {
       const rootEvent = missingRoot ? undefined : root;
       const summary = complete ? undefined : summaryReply;
-      const proof =
-        plaintextReplySource(room, visible, selectedReply, summary, bundle) ?? replyParticipation;
+      const proof = plaintextReplySource(
+        room,
+        visible,
+        selectedReply,
+        summary,
+        bundle,
+        replyParticipation
+      );
       if (proof?.senderId === room.myUserId) next.ownReplyId = proof.eventId;
       next.presentation = {
         mentionsViewer: rootMentions,

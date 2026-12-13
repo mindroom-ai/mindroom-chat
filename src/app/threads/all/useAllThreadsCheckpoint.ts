@@ -62,6 +62,7 @@ import {
   type AllThreadsRow,
 } from './allThreadsRoomSnapshot';
 
+import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
 import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
@@ -339,7 +340,8 @@ export function useAllThreadsCheckpoint({
         const key = live?.key ?? getCrossRoomThreadIndexKey(roomId, id);
         const row = rows.get(id);
         const { fact, local, replies } = row ?? {};
-        const summary = room.getThread(id)?.serverThreadSummary;
+        const thread = room.getThread(id);
+        const summary = thread?.serverThreadSummary;
         let cached = fact && cachedRows.get(fact);
         if (
           !cached ||
@@ -349,13 +351,21 @@ export function useAllThreadsCheckpoint({
           cached.summary !== summary
         ) {
           read ??= createCheckpointRoomReader(room, userId, statusMap, snapshot.removed);
-          const thread = listed && !fact?.indexed ? room.getThread(id) : undefined;
-          const listing =
-            thread?.rootEvent &&
-            (discover ??= createThreadDiscoveryReader(room))(thread.rootEvent, thread);
-          const discovery = listing && promoteDiscovery(fact, listing);
+          // Space may show a replayed SDK tail, even one that advances a retained
+          // count. Only All refreshes stored threads from ordinary live records.
+          let discovery: AllThreadsFact | undefined;
+          if ((!global || listed) && !fact?.indexed) {
+            const root = thread
+              ? summary && thread.rootEvent
+              : !fact && live && room.getUnfilteredTimelineSet().findEventById(id);
+            if (root && (thread || hasNoKnownReplies(room, thread, root))) {
+              discover ??= createThreadDiscoveryReader(room);
+              const candidate = discover(root, thread ?? undefined);
+              discovery = candidate && promoteDiscovery(fact, candidate);
+            }
+          }
           const result = read(discovery ?? fact, live, local, replies);
-          if (discovery && !result.removed) result.next = { fact: discovery };
+          if (!global || listed) result.next = discovery ? { fact: discovery } : undefined;
           cached = { live, listed, restored: local, summary, result };
           const key = result.next?.fact ?? fact;
           if (key) cachedRows.set(key, cached);
@@ -369,6 +379,7 @@ export function useAllThreadsCheckpoint({
     });
     return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
   }, [
+    global,
     live,
     memberVersion,
     ready,

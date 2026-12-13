@@ -10,7 +10,7 @@ Space and All read the shared summaries for their eligible rooms. Compact publis
 
 Share reply details from a server listing, real sync or complete history. Honor observed removals. A partial page, backfilled writers, the displayed card and an SDK root's merged unsigned bundle do not establish new reply facts. Publish a standalone discovery as a root only, never as proof that a stored thread has lost its replies. A lower count does not identify a deleted event. Do not compare a finish timestamp with an original event timestamp to choose a survivor.
 
-Compact and listings outside the live multi-room index contribute discoveries, not refreshes. Insert a missing key or promote a standalone on the first confirmed listing without losing its newer root revision. A later listing in Compact alone does not replace that shared thread. Its next live Space or All observation can update it. Durable deletion remains independent of these visits.
+Compact, Space and listings outside the live All index contribute discoveries, not refreshes. Insert a missing key or promote a standalone on the first confirmed listing without losing its newer root revision. A later listing in Compact or Space alone does not replace that shared thread. A cached SDK tail in Space is not a new discovery, even if its projected count looks confirmed. Only All refreshes rows from its ordinary live records. This preserves existing All behavior, including checkpointing its own cached SDK observations before a new listing arrives. Synced edits and durable deletion remain independent of discovery. Prefer trusted relay evidence when multiple agents claim the same user, and recheck trust on read.
 
 ## Bound the work, not the history
 

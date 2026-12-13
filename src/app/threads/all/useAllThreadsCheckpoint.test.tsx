@@ -3543,6 +3543,50 @@ it('shares a Compact listing and standalone, not the cached tail or its writer',
   }
 });
 
+it.each(['bare', 'bundled'])('keeps a %s cache replay in Space out of cold All', async (kind) => {
+  const bare = kind === 'bare';
+  const cached = reply('$cached', 300, 'Bring the tray', { 'm.mentions': { user_ids: [ME] } });
+  const event = root();
+  if (bare) {
+    const first = coldVisit();
+    listRoot(first.room, root(), reply('$listed', 200, 'Use compost'));
+    const compact = first.compact();
+    await waitFor(async () => expect((await savedRow())?.replyId).toBe('$listed'));
+    compact.unmount();
+  } else
+    event.setUnsigned({ 'm.relations': { 'm.thread': { count: 2, latest_event: cached.event } } });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event]);
+  await saveThreadEventsToCache(SESSION, ORCHARD, '$root', [
+    bare ? cached.event : reply('$listed', 200, 'Use compost').event,
+  ]);
+  const visit = coldVisit();
+  const index = renderHook(useCrossRoomThreadIndex, { wrapper: visit.wrapper });
+  const compact = visit.compact();
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  await waitFor(() =>
+    expect(visit.store.get(crossRoomThreadIndexAtom).entries.has(key)).toBe(true)
+  );
+  compact.unmount();
+  const space = visit.multi('space');
+  await waitFor(() => expect(space.result.current.displayKeys).toContain(key));
+  expect(visit.room.getThread('$root')?.serverThreadSummary).toBeUndefined();
+  space.unmount();
+  index.unmount();
+  const row = await savedRow();
+  if (!bare) expect(row).toBeUndefined();
+  else {
+    expect(row).toMatchObject({
+      replyCount: 1,
+      replyId: '$listed',
+      confirmedCount: { eventId: '$listed' },
+    });
+    const cold = coldVisit();
+    const all = cold.multi('all');
+    await waitFor(() => expect(all.result.current.displayKeys).toContain(key));
+    expect(viewerMatches(cold.room, all.result.current.result.entryByKey.get(key)!)[0]).toBe(false);
+  }
+});
+
 it.each(['space', 'all'] as const)(
   'reopens %s discoveries in the other multi-room list',
   async (scope) => {
