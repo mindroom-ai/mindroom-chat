@@ -635,15 +635,17 @@ test('two inline pastes keep their own event links beside Download', async ({ pa
   await send(footer);
   const files = await Promise.all(filenames.map((name) => eventByBody(world, name.trim())));
   const row = rowOf(page, files[0]!.event_id);
-  await expect(row.locator('[data-paste-preview]')).toHaveCount(2);
+  // Let both excerpts finish loading before interacting with their headers.
+  const previews = row.locator('[data-paste-preview]');
+  await expect(previews.locator('code')).toHaveCount(2);
   for (const file of files) {
     const filename = String(file.content.body);
     const label = { name: `Download ${filename}`, exact: true };
     await expect(row.getByRole('button', label)).toHaveCount(1);
-    const preview = row.locator('[data-paste-preview]').filter({
+    const preview = previews.filter({
       has: page.getByRole('button', label),
     });
-    await copyFileLink(preview, filename).click();
+    await copyFileLink(preview, filename).press('Enter');
     await expect(copyFileLink(row, filename)).toHaveCount(1);
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
@@ -655,7 +657,7 @@ test('two inline pastes keep their own event links beside Download', async ({ pa
   const filename = String(first.content.body);
   await sendReaction(HOMESERVER, world.accessToken, world.roomId, first.event_id, '👍');
   await expect(row.locator('[data-reaction-chip]')).toBeVisible();
-  await expect(row.locator('[data-paste-preview]')).toHaveCount(2);
+  await expect(previews.locator('code')).toHaveCount(2);
   const card = row.locator('[data-file-actions]');
   await expect(copyFileLink(row, filename)).toHaveCount(1);
   await expect(card.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
