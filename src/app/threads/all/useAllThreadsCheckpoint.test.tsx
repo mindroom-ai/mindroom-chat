@@ -2151,6 +2151,40 @@ it.each(['plaintext', 'encrypted title'])(
   }
 );
 
+it('refreshes a mounted detached reply on sync before the thread loads', async () => {
+  const warm = setup().roomById.get(ORCHARD)!;
+  const original = reply('$reply', 200, 'Lavender');
+  await warm.addLiveEvents([root(), original], { addToState: false, fromCache: true });
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    captureLive(warm, liveEntry(warm)),
+  ]);
+  await saveRoomEventsToCache(SESSION, ORCHARD, [original.event]);
+  await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const { mx, page, roomById, entry } = setup(false, 'Rosemary');
+  const room = roomById.get(ORCHARD)!;
+  const stop = keepSyncedEdits(mx);
+  try {
+    const view = render(page(false));
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status.dataset.preview).toBe('Lavender'));
+    const edit = reply('$edit', 300, '* Rosemary', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { msgtype: 'm.text', body: 'Rosemary', 'm.mentions': { user_ids: [ME] } },
+    });
+    await act(async () => {
+      await room.addLiveEvents([edit], { addToState: false });
+      mx.emit(ClientEvent.Event, edit);
+    });
+    expect(room.findEventById('$reply')).toBeFalsy();
+    expect.soft(status.dataset).toMatchObject({ preview: 'Rosemary', count: '1' });
+    expect.soft(entry(ORCHARD)?.isForUser).toBe(true);
+    view.unmount();
+    expect((await savedRow())?.replyEdit?.eventId).toBe('$edit');
+  } finally {
+    stop();
+  }
+});
+
 it.each([
   ['hydrated', true, false, 'Harvest the plums'],
   ['hydrated', false, false, 'Harvest the plums'],
