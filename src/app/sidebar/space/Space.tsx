@@ -107,6 +107,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
       hasCompletedInitialSync,
       isResolvingAlias,
       room,
+      routedRoomIds: joinedRoomIds,
     })
   ) {
     return <RouteResolving />;

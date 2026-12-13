@@ -11,13 +11,15 @@ export const canRenderRoutedRoom = (
   routedRoomIds: string[]
 ): boolean => !!room && (routedRoomIds.includes(room.roomId) || isJoinedRoom(room));
 
-/** Wait for missing rooms, but let a cached room supply a preview even while offline. */
 export const shouldDeferRoomRouteFallback = ({
   hasCompletedInitialSync,
   isResolvingAlias,
   room,
+  routedRoomIds,
 }: {
   hasCompletedInitialSync: boolean;
   isResolvingAlias: boolean;
   room: RoutedRoom | null | undefined;
-}): boolean => isResolvingAlias || (!hasCompletedInitialSync && !room);
+  routedRoomIds: string[];
+}): boolean =>
+  isResolvingAlias || (!hasCompletedInitialSync && !canRenderRoutedRoom(room, routedRoomIds));

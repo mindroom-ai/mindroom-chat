@@ -52,6 +52,7 @@ export function RoomRoute({
     hasCompletedInitialSync,
     isResolvingAlias,
     room,
+    routedRoomIds: joinedRoomIds,
   });
   const showsRoom = !!joined && !space;
   const { key } = useLocation();
