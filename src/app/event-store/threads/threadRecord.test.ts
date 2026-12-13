@@ -214,11 +214,16 @@ describe('buildThreadRecord', () => {
     const loaded = [root, caption];
     const thread = Object.assign(makeSdkThread(root, loaded, 1), { replyToEvent: caption });
     const room = makeRoom({ rootEvent: root, thread });
-    const build = (text?: string) =>
+    const build = (text?: string, edit?: { eventId: string; ts: number }) =>
       buildThreadRecord({
         room,
         threadRootId: '$root',
-        history: { reply: text ? { eventId: '$caption', ts: 1500, text } : undefined },
+        history: {
+          reply:
+            text || edit
+              ? { eventId: '$caption', ts: 1500, text, edit, senderId: caption.getSender() }
+              : undefined,
+        },
       });
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,
@@ -226,6 +231,21 @@ describe('buildThreadRecord', () => {
       presentation: { rootPreviewText: 'The notes', latestReplyPreviewText: undefined },
     });
     expect(build('The notes').presentation.latestReplyPreviewText).toBeUndefined();
+    const edit = { eventId: '$change', ts: 2000 };
+    const revised = build('Revised caption', edit);
+    expect(revised).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: {
+        rootPreviewText: 'Revised caption',
+        latestReplyPreviewText: undefined,
+        captionSource: { edit: { eventId: '$change' } },
+      },
+    });
+    expect(threadRecordSearchText(revised)).not.toContain('The notes');
+    expect(build(undefined, edit)).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { rootPreviewText: 'notes.txt', latestReplyPreviewText: undefined },
+    });
     const restored = buildThreadRecord({
       room,
       threadRootId: '$root',

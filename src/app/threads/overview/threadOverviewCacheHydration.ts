@@ -17,7 +17,6 @@ import {
   loadLatestCachedThreadEventsBatch,
 } from '../../event-store/cache/eventRepository';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
-import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
 import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import type {
@@ -109,29 +108,21 @@ const overviewUpdate = (
   const edits = events.filter(
     (event) => event instanceof MatrixEvent && event.getRelation()?.rel_type === 'm.replace'
   );
-  const pageEdits = edits.length ? edits : undefined;
+  // Hydration applies accepted redactions on detached events, not on the SDK timeline.
+  const confirmed = (event: MatrixEvent) => event.isRedacted() && !event.localRedactionEvent?.();
+  const tombstones = events.filter(confirmed);
+  if (rootEvent && confirmed(rootEvent)) tombstones.push(rootEvent);
+  const removed = tombstones.length ? tombstones.map((event) => event.getId()!) : undefined;
   const { rootSource, replySource, messageCount, summaryInfo } = resolveThreadPresentationSnapshot({
     room,
     threadRootId: rootId,
     thread: { room, events },
     rootEvent: root,
-    pageEdits,
-    evidence:
-      root && pageEdits
-        ? {
-            root: resolveThreadRevision(
-              room,
-              rootId,
-              [root],
-              undefined,
-              room.getUnfilteredTimelineSet?.(),
-              pageEdits
-            ),
-          }
-        : undefined,
+    page: { edits, removed },
   });
   return {
     rootId,
+    removed,
     root: rootSource,
     reply: replySource,
     messageCount,
@@ -278,7 +269,7 @@ export const useThreadOverviewCacheHydration = ({
       if (changedThreads.has(rootId) || inheritedRootIdsRef.current.has(rootId)) return true;
       const row = rows.get(rootId);
       if (!row?.coverage) return true;
-      if (!showCompactRoomView || row.root) return false;
+      if (!showCompactRoomView || row.root || row.removed?.includes(rootId)) return false;
       const preview = threadRecordMap.get(rootId)?.presentation.rootPreviewText;
       const attempts = compactRootPreviewAttemptCountsRef.current.get(rootId) ?? 0;
       return attempts < (!preview || hasLikelyIncompleteStreamingBody(preview) ? 3 : 1);

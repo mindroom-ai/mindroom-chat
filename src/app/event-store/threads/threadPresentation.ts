@@ -14,14 +14,15 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import {
+  isThreadEventRemoved,
   mergeThreadSources,
   resolveThreadRevision,
   threadPreviewSource,
   type ThreadRevision,
+  type ThreadRevisionPage,
   type ThreadSource,
 } from './threadRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
   getRetainedThreadSummaryReply,
@@ -77,6 +78,7 @@ type ResolveThreadRootPreviewTextOptions = {
   room: Room;
   rootEvent?: MatrixEvent;
   rootRevision?: ThreadRevision;
+  page?: ThreadRevisionPage;
   threadRootId: string;
 };
 
@@ -89,7 +91,9 @@ const resolveRootPreview = ({
   threadRootId,
   rootEvent,
   rootRevision,
+  page,
 }: ResolveThreadRootPreviewTextOptions) => {
+  if (page?.removed?.includes(threadRootId)) return { rootPreviewText: undefined };
   const revision =
     rootRevision ??
     (rootEvent &&
@@ -98,7 +102,8 @@ const resolveRootPreview = ({
         threadRootId,
         [rootEvent],
         undefined,
-        room.getUnfilteredTimelineSet?.()
+        room.getUnfilteredTimelineSet?.(),
+        page
       ));
   const source = revision && threadPreviewSource(revision);
   const preview = source ?? decryptionPlaceholder(rootEvent);
@@ -146,7 +151,7 @@ export type ThreadPreviewEvidence = {
 type ResolveThreadPresentationSnapshotOptions = {
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   historyReply?: ThreadSource;
-  pageEdits?: readonly MatrixEvent[];
+  page?: ThreadRevisionPage;
   fallbackMessageCount?: number;
   exactMessageCount?: number;
   minimumMessageCount?: number;
@@ -173,7 +178,7 @@ export const resolveThreadPresentationSnapshot = ({
   rootMemberIds,
   preferredSummaryInfo,
   historyReply,
-  pageEdits,
+  page,
   fallbackMessageCount,
   exactMessageCount,
   minimumMessageCount = 0,
@@ -245,9 +250,9 @@ export const resolveThreadPresentationSnapshot = ({
       room,
       id,
       copies,
-      history && saved ? mergeThreadSources(room, saved, history) : (saved ?? history),
+      history && saved ? mergeThreadSources(room, saved, history, page) : (saved ?? history),
       thread?.timelineSet,
-      pageEdits
+      page
     );
     if (isCaption) {
       if (revision) caption = threadPreviewSource(revision);
@@ -266,7 +271,7 @@ export const resolveThreadPresentationSnapshot = ({
     if (!revision) {
       if (
         event &&
-        !isKnownRedactedEventId(room, id) &&
+        !isThreadEventRemoved(room, id, page) &&
         event.getTs() > (failedReply?.getTs() ?? -Infinity)
       )
         failedReply = event;
@@ -321,6 +326,7 @@ export const resolveThreadPresentationSnapshot = ({
     threadRootId,
     rootEvent,
     rootRevision: evidence?.root,
+    page,
     thread,
     preferredSummaryInfo,
     bundledPreviews: bundle,

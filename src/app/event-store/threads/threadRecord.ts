@@ -57,6 +57,7 @@ type ThreadResolutionLike = {
 
 /** Value-only observations of a history page. Coverage belongs to that page, not a card. */
 export type ThreadHistory = {
+  removed?: readonly string[];
   root?: ThreadSource;
   reply?: ThreadSource;
   activity?: number;
@@ -425,14 +426,16 @@ export const resolveThreadRootRevision = (
   room: Room,
   id: string,
   root?: MatrixEvent,
-  saved?: ThreadSource
+  saved?: ThreadSource,
+  history?: ThreadHistory
 ) =>
   resolveThreadRevision(
     room,
     id,
     [room.getThread(id)?.rootEvent, room.findEventById?.(id), getThreadListRoot(room, id), root],
     saved,
-    room.getUnfilteredTimelineSet?.()
+    room.getUnfilteredTimelineSet?.(),
+    history
   );
 
 export const buildThreadRecord = ({
@@ -460,14 +463,18 @@ export const buildThreadRecord = ({
   const thread = room.getThread(threadRootId);
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
-  const visibleReplyEvents = getPreferredVisibleThreadReplyEvents(thread);
+  const loaded = getPreferredVisibleThreadReplyEvents(thread);
+  const removed = history?.removed;
+  const visibleReplyEvents = removed
+    ? loaded.filter((event) => !removed.includes(event.getId()!))
+    : loaded;
   const resolvedThreadRootEvent =
-    threadRootEvent === null
+    threadRootEvent === null || removed?.includes(threadRootId)
       ? undefined
       : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   const selected = evidence?.preview?.root;
   const rootRevision =
-    selected && !history?.root
+    selected && !history?.root && !removed
       ? selected
       : threadRootEvent === null
         ? undefined
@@ -476,8 +483,9 @@ export const buildThreadRecord = ({
             threadRootId,
             selected?.event ?? resolvedThreadRootEvent,
             selected && !selected.event
-              ? mergeThreadSources(room, selected.source, history?.root)
-              : history?.root
+              ? mergeThreadSources(room, selected.source, history?.root, history)
+              : history?.root,
+            history
           );
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
@@ -546,13 +554,20 @@ export const buildThreadRecord = ({
           ? [resolvedThreadRootEvent, ...visibleReplyEvents]
           : visibleReplyEvents,
         {
+          // Validate roles against loaded content. A history preview can supply the caption's
+          // text but has no message type or media to validate a submission slot.
           getContent: (event) => {
             const id = event.getId()!;
-            const revision = id === threadRootId ? rootRevision : evidence?.preview?.reply;
-            if (revision?.source.eventId === id) return revision.content ?? {};
+            const root = id === threadRootId;
             return (
-              resolveThreadRevision(room, id, [event], historyReply, thread?.timelineSet)
-                ?.content ?? {}
+              resolveThreadRevision(
+                room,
+                id,
+                [event, root ? selected?.event : evidence?.preview?.reply?.event],
+                undefined,
+                root ? room.getUnfilteredTimelineSet?.() : thread?.timelineSet,
+                history
+              )?.content ?? {}
             );
           },
         }
@@ -584,6 +599,7 @@ export const buildThreadRecord = ({
     rootCaptionId,
     rootMemberIds,
     historyReply,
+    page: history,
     fallbackMessageCount: serverCounted
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),

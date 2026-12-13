@@ -12,6 +12,8 @@ import { expect, it, vi } from 'vitest';
 import {
   clearRoomCachedContent,
   loadCachedRoomEvent,
+  loadLatestCachedThreadEventsBatch,
+  saveThreadEventsToCache,
   saveRoomEventsToCache,
 } from '../../event-store/cache/db';
 import * as cacheStoreDb from '../../event-store/cache/db/cacheStoreDb';
@@ -29,7 +31,16 @@ import {
 } from '../../event-store/threads/roomStandaloneRoots';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import * as clientClose from '../../matrix/client/closeClient';
-import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
+import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
+import {
+  mapCachedPagesForOverview,
+  resolveCachedOverviewUpdate,
+  resolveFetchedRelationOverviewUpdate,
+} from './threadOverviewCacheHydration';
+import {
+  applyThreadOverviewCachedMetadataUpdates,
+  useThreadOverviewCachedMetadata,
+} from './threadOverviewCacheMetadata';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { withStandaloneThreadRoots } from './useThreadIndex';
 import {
@@ -266,6 +277,82 @@ it('reconciles edits and redactions in committed gap pages for a remote-only roo
     executor.stop();
   }
 });
+
+it('does not retain a pending redaction after the SDK reverses it', () => {
+  const { room } = setup();
+  const rootId = '$root';
+  const rootEvent = new MatrixEvent(text(rootId, 100));
+  rootEvent.markLocallyRedacted(new MatrixEvent(redaction(rootId)));
+  const pending = resolveFetchedRelationOverviewUpdate({ room, rootId, rootEvent, events: [] });
+  rootEvent.unmarkLocallyRedacted();
+  const record = buildThreadRecord({
+    room,
+    threadRootId: rootId,
+    threadRootEvent: rootEvent,
+    history: pending,
+  });
+  expect(record.presentation.rootPreviewText).toBe('Sample question');
+});
+
+it.each(['$root', '$reply', '$edit-$root', '$edit-$reply'])(
+  'keeps the offline tombstone for %s ahead of stale SDK and history copies without installing it',
+  async (removed) => {
+    const { room, mx } = setup();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const rootId = '$root';
+    const question = text(rootId, 100);
+    const answer = {
+      ...text('$reply', 110),
+      content: {
+        msgtype: 'm.text',
+        body: 'Sample answer',
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      },
+    };
+    const root = new MatrixEvent(question);
+    const reply = new MatrixEvent(answer);
+    await room.addLiveEvents([root, reply], { addToState: false, fromCache: true });
+    const target = removed.endsWith(rootId) ? root : reply;
+    const change = edit(target.getId()!, 'Withdrawn');
+    target.makeReplaced(new MatrixEvent(change));
+    const before = buildThreadRecord({ room, threadRootId: rootId });
+    expect(threadRecordSearchText(before)).toContain('Withdrawn');
+    const stale = resolveFetchedRelationOverviewUpdate({
+      room,
+      rootId,
+      rootEvent: root,
+      events: [reply],
+    });
+    const events = [removed === '$reply' ? tombstone(answer) : answer];
+    if (removed === change.event_id) events.push(tombstone(change));
+    await saveThreadEventsToCache(
+      sessionId,
+      roomId,
+      rootId,
+      events,
+      removed === rootId ? tombstone(question) : question
+    );
+    const pages = await loadLatestCachedThreadEventsBatch(sessionId, roomId, [rootId], 32);
+    const cachedPage = pages.get(rootId)!;
+    const mapper = await mapCachedPagesForOverview(mx, room, [cachedPage]);
+    const update = resolveCachedOverviewUpdate({ room, rootId, cachedPage, mapper })!;
+    const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [stale, update, stale]);
+    const history = rows.get(rootId)!;
+    expect(history.removed).toEqual([removed]);
+    expect(history.reply?.text).not.toBe('Withdrawn');
+    expect(history.root?.text).not.toBe('Withdrawn');
+    const record = buildThreadRecord({ room, threadRootId: rootId, history });
+    expect(threadRecordSearchText(record)).not.toContain('Withdrawn');
+    expect(record.presentation.rootPreviewText).toBe(
+      removed === rootId ? undefined : 'Sample question'
+    );
+    expect(record.presentation.latestReplyPreviewText).toBe(
+      removed === '$reply' ? undefined : 'Sample answer'
+    );
+    expect(target.isRedacted()).toBe(false);
+    expect(target.getContent().body).toBe('Withdrawn');
+  }
+);
 
 it('re-reads updated cache rows and drops tombstones without dropping older scanned roots', async () => {
   const { room, request, wrapper, commit } = setup();

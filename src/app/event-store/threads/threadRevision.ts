@@ -23,16 +23,26 @@ export type ThreadSource = {
   localization?: ThreadPreviewLocalization;
 };
 
+/** Only confirmed tombstone IDs survive a page read. Raw edits stay in this pass. */
+export type ThreadRevisionPage = {
+  removed?: readonly string[];
+  edits?: readonly MatrixEvent[];
+};
+
+export const isThreadEventRemoved = (room: Room, id: string, page?: ThreadRevisionPage) =>
+  page?.removed?.includes(id) || isKnownRedactedEventId(room, id);
+
 /** Compare observations of one event by edit, distinct replies by their activity. */
 export const mergeThreadSources = (
   room: Room,
   current?: ThreadSource,
-  incoming?: ThreadSource
+  incoming?: ThreadSource,
+  page?: ThreadRevisionPage
 ): ThreadSource | undefined => {
   const usable = (source?: ThreadSource) =>
     source &&
-    !isKnownRedactedEventId(room, source.eventId) &&
-    (!source.edit || !isKnownRedactedEventId(room, source.edit.eventId));
+    !isThreadEventRemoved(room, source.eventId, page) &&
+    (!source.edit || !isThreadEventRemoved(room, source.edit.eventId, page));
   if (!current || !usable(current)) return usable(incoming) ? incoming : undefined;
   if (!incoming || !usable(incoming)) return current;
   if (current.eventId !== incoming.eventId)
@@ -48,7 +58,8 @@ export const threadEditRevision = (
   id: string,
   sender: string | undefined,
   edit: MatrixEvent,
-  type = 'm.room.message'
+  type = 'm.room.message',
+  page?: ThreadRevisionPage
 ) => {
   const revision = getReplacementRevision(sender, edit.event);
   const target = edit.getRelation();
@@ -59,7 +70,7 @@ export const threadEditRevision = (
     edit.getType() === type &&
     (!room.roomId || !edit.getRoomId() || edit.getRoomId() === room.roomId) &&
     !edit.isRedacted() &&
-    !isKnownRedactedEventId(room, revision.eventId) &&
+    !isThreadEventRemoved(room, revision.eventId, page) &&
     isReadableEdit(edit)
   )
     return revision;
@@ -81,11 +92,11 @@ export const resolveThreadRevision = (
   copies: readonly (MatrixEvent | undefined | null)[],
   saved?: ThreadSource,
   timeline?: EventTimelineSet,
-  pageEdits?: readonly MatrixEvent[]
+  page?: ThreadRevisionPage
 ): ThreadRevision | undefined => {
-  if (!id || isKnownRedactedEventId(room, id)) return undefined;
+  if (!id || isThreadEventRemoved(room, id, page)) return undefined;
   let best: ThreadRevision | undefined =
-    saved?.eventId === id && (!saved.edit || !isKnownRedactedEventId(room, saved.edit.eventId))
+    saved?.eventId === id && (!saved.edit || !isThreadEventRemoved(room, saved.edit.eventId, page))
       ? { source: saved }
       : undefined;
   for (const event of copies) {
@@ -98,9 +109,9 @@ export const resolveThreadRevision = (
       event instanceof MatrixEvent
         ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client))
         : [];
-    if (pageEdits) candidates.push(...pageEdits);
+    if (page?.edits?.length) candidates.push(...page.edits);
     const edits = candidates.filter((edit) =>
-      threadEditRevision(room, id, event.getSender(), edit, event.getType())
+      threadEditRevision(room, id, event.getSender(), edit, event.getType(), page)
     );
     const { shown, content } = edits.length
       ? resolveMessageEdits(event, edits)

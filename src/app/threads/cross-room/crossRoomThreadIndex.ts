@@ -320,12 +320,14 @@ export const buildCrossRoomThreadIndexEntry = ({
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
   const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
   // Checkpoint evidence is only used in the global merge, never in the shared reverse index.
+  // Authorship is on the wire even when no readable revision can supply mentions.
+  const rootSenderId = resolvedRootEvent?.getSender?.() ?? evidence?.rootSender;
   const involvement = resolveThreadInvolvement({
     room,
     threadRootId,
     thread,
     rootEvent: root?.event ?? null,
-    rootSenderId: evidence?.rootSender,
+    rootSenderId,
     rootContent: root?.content,
     userId: currentUserId,
     visibleReplies,
@@ -380,7 +382,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     threadRootId,
     indexedEventIds: Array.from(indexedEventIds),
     threadRecord,
-    rootSenderId: resolvedRootEvent?.getSender?.() ?? evidence?.rootSender,
+    rootSenderId,
     ...(rootTs !== undefined ? { rootTs } : {}),
     lastActivityTs,
     isUnread: threadRecord.status.isUnread,

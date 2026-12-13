@@ -37,9 +37,15 @@ export const applyThreadOverviewCachedMetadataUpdates = (
   for (const update of updates) {
     const { rootId } = update;
     const current = (rows ?? previous).get(rootId);
+    // A partial read cannot undo an earlier tombstone, even if its source arrives later.
+    const removed = update.removed
+      ? [...new Set([...(current?.removed ?? []), ...update.removed])]
+      : current?.removed;
+    const page = { removed };
     const next: ThreadHistory = {
-      root: mergeThreadSources(room, current?.root, update.root),
-      reply: mergeThreadSources(room, current?.reply, update.reply),
+      removed,
+      root: mergeThreadSources(room, current?.root, update.root, page),
+      reply: mergeThreadSources(room, current?.reply, update.reply, page),
       activity: Math.max(current?.activity ?? 0, update.activity ?? 0) || undefined,
       messageCount: Math.max(current?.messageCount ?? 0, update.messageCount ?? 0) || undefined,
       coverage: update.coverage ?? current?.coverage,
