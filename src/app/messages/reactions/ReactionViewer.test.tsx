@@ -78,7 +78,7 @@ it('starts with the first-used reaction, switches pills, and lists each sender o
   render(<ReactionsDialog open room={room} relations={relations} onDismiss={vi.fn()} />);
 
   expect(dialog().closest('[data-modal-layer]')).not.toBeNull();
-  expect(dialog().dataset.flexHeight).toBe('true');
+  expect(dialog().querySelector('[data-flex-height="true"]')).not.toBeNull();
   expect(within(dialog()).getByRole('heading').textContent).toBe('Reactions');
   const tabs = within(dialog()).getByRole('tablist');
   const [first, second] = within(tabs).getAllByRole('tab');
