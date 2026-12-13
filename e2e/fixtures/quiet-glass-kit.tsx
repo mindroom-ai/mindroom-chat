@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Box, Text, color, config, type RectCords } from 'folds';
+import { Box, Text, color, toRem, type RectCords } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
@@ -168,8 +168,10 @@ function Gallery() {
       <main
         style={{
           overflowY: 'auto',
+          flex: 1,
           minBlockSize: 0,
           padding: 'clamp(0.75rem, 4vi, 2.5rem)',
+          background: `radial-gradient(ellipse at 25% 0%, color-mix(in srgb, ${color.Primary.Main} 7%, transparent), transparent 70%) ${color.Background.Container}`,
           color: color.Background.OnContainer,
         }}
       >
@@ -177,7 +179,12 @@ function Gallery() {
           <Text as="h1" size="H2">
             Quiet Glass pattern kit
           </Text>
-          <Text size="T300">
+          <Text
+            size="T300"
+            style={{
+              color: `color-mix(in srgb, ${color.Background.OnContainer} 66%, transparent)`,
+            }}
+          >
             An example trail board for comparing fields, menus and sheets across themes.
           </Text>
           <Box gap="200" wrap="Wrap">
@@ -216,10 +223,7 @@ function Gallery() {
               </Chip>
             </PopOut>
           </Box>
-          <Surface
-            level="panel"
-            style={{ padding: config.space.S400, borderRadius: config.radii.R400 }}
-          >
+          <Surface level="panel" style={{ padding: toRem(20), borderRadius: toRem(18) }}>
             <Box direction="Column" gap="300">
               <SectionLabel>Field samples</SectionLabel>
               <TextField

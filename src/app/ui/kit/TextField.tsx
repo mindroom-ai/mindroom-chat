@@ -1,7 +1,6 @@
 import { type ComponentPropsWithRef, type ReactNode, useRef } from 'react';
 import { Icon, Icons, Input } from 'folds';
 import classNames from 'classnames';
-import { IconButton } from '../glass/GlassPrimitives';
 import { FieldChrome, type FieldFeedback } from './FieldChrome';
 import * as css from './Fields.css';
 
@@ -56,9 +55,9 @@ export function TextField({
               <>
                 {after}
                 {clear && !readOnly && (
-                  <IconButton
+                  <button
                     type="button"
-                    size="300"
+                    className={css.ClearButton}
                     aria-label={clear.label}
                     disabled={disabled}
                     onClick={() => {
@@ -66,8 +65,8 @@ export function TextField({
                       inputRef.current?.focus();
                     }}
                   >
-                    <Icon size="50" src={Icons.Cross} />
-                  </IconButton>
+                    <Icon size="50" src={Icons.Cross} aria-hidden />
+                  </button>
                 )}
               </>
             ) : undefined

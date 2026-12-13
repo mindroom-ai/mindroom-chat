@@ -26,6 +26,7 @@ function TrappedPicker({
   label,
   role,
   id,
+  panelClassName,
   children,
 }: {
   contentRef: RefObject<HTMLDivElement | null>;
@@ -34,6 +35,7 @@ function TrappedPicker({
   label: string;
   role: 'menu' | 'dialog';
   id: string;
+  panelClassName?: string;
   children: ReactNode;
 }) {
   const latestClose = useLatestRef(close);
@@ -64,7 +66,11 @@ function TrappedPicker({
         role={role}
         aria-label={label}
         tabIndex={-1}
-        className={classNames(css.Menu, ScrollableMenu)}
+        className={classNames(
+          role === 'dialog' ? css.DialogPanel : css.Menu,
+          ScrollableMenu,
+          panelClassName
+        )}
         onKeyDown={(event) => {
           // Focus-trap handles wrapping in capture. Don't give the same Tab to FocusScope.
           if (event.key === 'Tab') event.stopPropagation();

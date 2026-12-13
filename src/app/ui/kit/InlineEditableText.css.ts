@@ -15,27 +15,35 @@ export const Text = style([
     textOverflow: 'ellipsis',
     background: 'transparent',
     border: '1px solid transparent',
-    borderRadius: config.radii.R300,
+    borderRadius: toRem(8),
     color: 'inherit',
     font: 'inherit',
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S200,
+    paddingBlock: toRem(3),
+    paddingInline: toRem(6),
     selectors: {
       '&:not(:disabled):not([readonly]):is(input):hover': {
-        borderColor: color.Surface.ContainerLine,
+        backgroundColor: `color-mix(in srgb, ${color.Surface.ContainerHover} 65%, transparent)`,
       },
-      '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: -2 },
+      '&:focus-visible': {
+        outline: 'none',
+        boxShadow: `inset 0 0 0 1px ${color.Primary.Main}, 0 0 0 3px ${color.Other.FocusRing}`,
+      },
       '&:disabled': { opacity: 0.6 },
     },
     '@media': {
       '(forced-colors: active)': {
-        selectors: { '&:focus-visible': { outlineColor: 'Highlight' } },
+        selectors: { '&:focus-visible': { outline: '2px solid Highlight' } },
       },
     },
   },
 ]);
 export const Size = styleVariants({
-  title: { fontSize: toRem(22), fontWeight: config.fontWeight.W600, lineHeight: 1.3 },
-  subtitle: { fontSize: toRem(16), fontWeight: config.fontWeight.W600, lineHeight: 1.3 },
-  body: { fontSize: toRem(14), lineHeight: 1.3 },
+  title: {
+    fontSize: toRem(17),
+    letterSpacing: '-0.015em',
+    fontWeight: config.fontWeight.W600,
+    lineHeight: 1.3,
+  },
+  subtitle: { fontSize: toRem(15), fontWeight: config.fontWeight.W600, lineHeight: 1.3 },
+  body: { fontSize: toRem(13.5), lineHeight: 1.3 },
 });

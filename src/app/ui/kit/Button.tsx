@@ -1,38 +1,35 @@
-import { type ComponentProps, type Ref } from 'react';
-import { Button, type ContainerColor } from 'folds';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import classNames from 'classnames';
-import { TouchControl } from './Fields.css';
+import * as css from './Button.css';
 
-const variants = {
-  neutral: 'Secondary',
-  primary: 'Primary',
-  critical: 'Critical',
-} satisfies Record<string, ContainerColor>;
-
-export type KitButtonProps = Omit<
-  ComponentProps<typeof Button>,
-  'variant' | 'size' | 'radii' | 'as'
-> & {
-  ref?: Ref<HTMLButtonElement>;
-  tone?: keyof typeof variants;
+export type KitButtonProps = Omit<ComponentPropsWithRef<'button'>, 'color'> & {
+  tone?: 'neutral' | 'primary' | 'critical';
   size?: 'sm' | 'md';
+  fill?: 'Solid' | 'Soft' | 'None';
+  before?: ReactNode;
+  after?: ReactNode;
 };
 
 export function KitButton({
   tone = 'neutral',
   size = 'md',
-  className,
+  fill = tone === 'primary' ? 'Solid' : 'Soft',
   type = 'button',
+  className,
+  before,
+  after,
+  children,
   ...props
 }: KitButtonProps) {
   return (
-    <Button
+    <button
       {...props}
       type={type}
-      variant={variants[tone]}
-      size={size === 'sm' ? '300' : '400'}
-      radii="300"
-      className={classNames(TouchControl, className)}
-    />
+      className={classNames(css.Button({ tone, size, fill }), className)}
+    >
+      {before}
+      {children}
+      {after}
+    </button>
   );
 }

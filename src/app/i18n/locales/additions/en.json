@@ -125,12 +125,16 @@
     "kit": {
       "add": "+ Add",
       "apply": "Apply",
+      "calendar": "Calendar",
       "choose": "Choose an option",
       "clear": "Clear",
       "datePlaceholder": "Choose a date",
+      "nextMonth": "Next month",
       "noOptions": "No options",
+      "previousMonth": "Previous month",
       "remove": "Remove {{label}}",
-      "search": "Search options"
+      "search": "Search options",
+      "today": "Today"
     },
     "pageScroll": {
       "scrollbar": "Scroll"

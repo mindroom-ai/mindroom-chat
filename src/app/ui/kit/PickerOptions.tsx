@@ -5,6 +5,7 @@ import classNames from 'classnames';
 import { MenuItem } from '../glass/GlassPrimitives';
 import { moveMenuFocus } from '../glass/menuBehaviour';
 import { ScrollableMenuRows } from '../ScrollableMenu.css';
+import { Description } from './Fields.css';
 import { TextField } from './TextField';
 import * as css from './Picker.css';
 
@@ -89,7 +90,7 @@ export function PickerOptions({
                   {label}
                 </Text>
                 {detail && (
-                  <Text size="T200" as="span" priority="300">
+                  <Text size="T200" as="span" className={Description}>
                     {detail}
                   </Text>
                 )}

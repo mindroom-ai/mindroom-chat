@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css';
-import { config } from 'folds';
+import { color, config, toRem } from 'folds';
 
 // Keep docking on the wrapper, since the glass surface may need its own relative positioning.
 export const Side = style({
@@ -16,8 +16,8 @@ export const Sheet = style({
   inlineSize: 'min(30rem, calc(100vi - 2rem))',
   maxBlockSize: 'calc(100dvb - 2rem)',
   overflow: 'hidden',
-  borderRadius: config.radii.R400,
   selectors: {
+    '&&': { borderRadius: toRem(18) },
     [`${Side} > &`]: { blockSize: '100%', maxBlockSize: '100%' },
   },
 });
@@ -25,5 +25,14 @@ export const Header = style({
   display: 'flex',
   justifyContent: 'space-between',
   alignItems: 'center',
+  selectors: {
+    '&&': {
+      blockSize: 'auto',
+      minBlockSize: toRem(52),
+      paddingBlock: toRem(10),
+      paddingInline: toRem(18),
+      borderBlockEnd: `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 48%, transparent)`,
+    },
+  },
 });
-export const Content = style({ padding: config.space.S400 });
+export const Content = style({ paddingBlock: toRem(16), paddingInline: toRem(18) });

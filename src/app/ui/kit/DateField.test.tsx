@@ -102,3 +102,82 @@ it('rejects presets that violate the native input constraints without closing th
   expect(onChange).toHaveBeenCalledExactlyOnceWith('2030-05-06');
   expect(popup.isConnected).toBe(false);
 });
+
+it('selects and commits a calendar day immediately in date mode', () => {
+  const onChange = vi.fn();
+  render(<DateField ariaLabel="Due" value="2030-05-04" onChange={onChange} variant="popover" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const calendar = within(screen.getByRole('group', { name: 'Calendar' }));
+  expect(calendar.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe(
+    'May 4, 2030'
+  );
+  fireEvent.click(calendar.getByRole('button', { name: 'May 15, 2030' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('2030-05-15');
+  expect(screen.queryByRole('dialog', { name: 'Due' })).toBeNull();
+});
+
+it('keeps the time and moves to the new month when choosing a datetime day', () => {
+  const onChange = vi.fn();
+  render(
+    <DateField
+      ariaLabel="Meet at"
+      mode="datetime"
+      value="2030-05-04T10:30"
+      onChange={onChange}
+      variant="popover"
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Meet at' }));
+  const popup = within(screen.getByRole('dialog', { name: 'Meet at' }));
+  fireEvent.click(popup.getByRole('button', { name: 'June 1, 2030' }));
+  expect(popup.getByText('June 2030')).toBeTruthy();
+  expect(popup.getByRole('button', { name: 'June 1, 2030', pressed: true })).toBeTruthy();
+  expect(popup.getByLabelText<HTMLInputElement>('Meet at').value).toBe('2030-06-01T10:30');
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(popup.getByRole('button', { name: 'Apply' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('2030-06-01T10:30');
+});
+
+it('pages previous and next months without changing the draft or grid height', () => {
+  const onChange = vi.fn();
+  render(<DateField ariaLabel="Due" value="2030-01-31" onChange={onChange} variant="popover" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const popup = within(screen.getByRole('dialog', { name: 'Due' }));
+  const calendar = within(popup.getByRole('group', { name: 'Calendar' }));
+  expect(calendar.getAllByRole('button', { pressed: false })).toHaveLength(41);
+  fireEvent.click(calendar.getByRole('button', { name: 'Previous month' }));
+  expect(calendar.getByText('December 2029')).toBeTruthy();
+  fireEvent.click(calendar.getByRole('button', { name: 'Next month' }));
+  fireEvent.click(calendar.getByRole('button', { name: 'Next month' }));
+  expect(calendar.getByText('February 2030')).toBeTruthy();
+  expect(calendar.getAllByRole('button', { pressed: false })).toHaveLength(41);
+  expect(popup.getByLabelText<HTMLInputElement>('Due').value).toBe('2030-01-31');
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('disables calendar days outside the inclusive min and max dates', () => {
+  const onChange = vi.fn();
+  render(
+    <DateField
+      ariaLabel="Due"
+      value="2030-05-10"
+      min="2030-05-09"
+      max="2030-05-11"
+      onChange={onChange}
+      variant="popover"
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const calendar = within(screen.getByRole('group', { name: 'Calendar' }));
+  const day = (date: number) =>
+    calendar.getByRole<HTMLButtonElement>('button', { name: `May ${date}, 2030` });
+  expect(day(8).disabled).toBe(true);
+  expect(day(9).disabled).toBe(false);
+  expect(day(11).disabled).toBe(false);
+  expect(day(12).disabled).toBe(true);
+  fireEvent.click(day(8));
+  fireEvent.click(day(12));
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(day(11));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('2030-05-11');
+});

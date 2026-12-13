@@ -41,9 +41,9 @@ export function FieldChrome({
   return (
     <div className={css.Field}>
       {label && (
-        <Text as="label" htmlFor={controlId} size="L400">
+        <label htmlFor={controlId} className={css.Label}>
           {label}
-        </Text>
+        </label>
       )}
       {children({
         id: controlId,
@@ -53,24 +53,32 @@ export function FieldChrome({
         'aria-invalid': error || count?.overLimit ? true : undefined,
         'data-invalid': error || count?.overLimit ? '' : undefined,
       })}
-      {hint && (
-        <Text as="div" id={hintId} size="T200" className={css.Description}>
-          {hint}
-        </Text>
-      )}
-      {error && (
-        <Text as="div" role="alert" id={errorId} size="T200" className={css.ErrorText}>
-          {error}
-        </Text>
-      )}
-      {count && (
-        <Text
-          id={countId}
-          size="T200"
-          className={classNames(css.Count, count.overLimit ? css.ErrorText : css.Description)}
-        >
-          {count.text}
-        </Text>
+      {(hint || error || count) && (
+        <div className={css.FooterRow}>
+          {(hint || error) && (
+            <div className={css.Feedback}>
+              {hint && (
+                <Text as="div" id={hintId} size="T200" className={css.Description}>
+                  {hint}
+                </Text>
+              )}
+              {error && (
+                <Text as="div" role="alert" id={errorId} size="T200" className={css.ErrorText}>
+                  {error}
+                </Text>
+              )}
+            </div>
+          )}
+          {count && (
+            <Text
+              id={countId}
+              size="T200"
+              className={classNames(css.Count, count.overLimit && css.ErrorText)}
+            >
+              {count.text}
+            </Text>
+          )}
+        </div>
       )}
     </div>
   );

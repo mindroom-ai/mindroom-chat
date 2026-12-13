@@ -1,6 +1,4 @@
 import type { ReactNode } from 'react';
-import { Text } from 'folds';
-import { SheetSectionLabel } from '../DialogChrome.css';
 import * as css from './PropertyList.css';
 
 export type PropertyListProps = { children: ReactNode };
@@ -15,20 +13,14 @@ export function PropertyList({ children }: PropertyListProps) {
 export function PropertyRow({ label, children }: PropertyRowProps) {
   return (
     <div className={css.Row}>
-      <Text as="dt" size="T300" className={css.Term}>
-        {label}
-      </Text>
+      <dt className={css.Term}>{label}</dt>
       <dd className={css.Value}>{children}</dd>
     </div>
   );
 }
 
 export function SectionLabel({ children }: SectionLabelProps) {
-  return (
-    <Text as="h3" size="L400" className={SheetSectionLabel}>
-      {children}
-    </Text>
-  );
+  return <h3 className={css.SectionLabel}>{children}</h3>;
 }
 
 export function SheetActions({ children }: SheetActionsProps) {

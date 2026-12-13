@@ -1,9 +1,6 @@
 import { useId } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
-import classNames from 'classnames';
-import { IconButton } from '../glass/GlassPrimitives';
-import { TouchControl } from './Fields.css';
 import { PickerOptions, type SelectOption } from './PickerOptions';
 import { PickerPopover, usePicker } from './PickerPopover';
 import * as css from './Picker.css';
@@ -39,11 +36,9 @@ export function MultiSelect({
           <span key={item} className={css.Token}>
             <span className={css.Label}>{label}</span>
             {!disabled && (
-              <IconButton
+              <button
                 type="button"
-                size="300"
-                radii="Pill"
-                className={TouchControl}
+                className={css.TokenRemove}
                 aria-label={t('sharedUi.kit.remove', { label })}
                 onClick={() => {
                   remove(item);
@@ -51,7 +46,7 @@ export function MultiSelect({
                 }}
               >
                 <Icon src={Icons.Cross} size="50" aria-hidden />
-              </IconButton>
+              </button>
             )}
           </span>
         );
@@ -71,7 +66,7 @@ export function MultiSelect({
             aria-haspopup="menu"
             aria-expanded={open}
             aria-controls={open ? id : undefined}
-            className={classNames(css.Trigger, css.Small)}
+            className={css.AddToken}
             onClick={() => setOpen(!open)}
           >
             {addLabel ?? t('sharedUi.kit.add')}

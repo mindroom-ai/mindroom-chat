@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { KitButton } from './Button';
+import { Button } from './Button.css';
 import { TextField } from './TextField';
 import { TextAreaField } from './TextAreaField';
 import { NativeSelect } from './NativeSelect';
@@ -85,4 +87,50 @@ it('leaves native selection and form submission semantics intact', () => {
   expect(submit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it('applies KitButton tone defaults and lets callers override the fill', () => {
+  render(
+    <>
+      <KitButton>Neutral</KitButton>
+      <KitButton tone="primary">Primary</KitButton>
+      <KitButton tone="critical">Critical</KitButton>
+      <KitButton tone="primary" fill="Soft">
+        Tinted
+      </KitButton>
+      <KitButton tone="critical" fill="None" size="sm">
+        Ghost
+      </KitButton>
+    </>
+  );
+  const expectClasses = (name: string, variants: Parameters<typeof Button>[0]) => {
+    const button = screen.getByRole('button', { name });
+    expect([...button.classList].sort()).toEqual(Button(variants).split(' ').sort());
+  };
+  expectClasses('Neutral', { tone: 'neutral', fill: 'Soft', size: 'md' });
+  expectClasses('Primary', { tone: 'primary', fill: 'Solid', size: 'md' });
+  expectClasses('Critical', { tone: 'critical', fill: 'Soft', size: 'md' });
+  expectClasses('Tinted', { tone: 'primary', fill: 'Soft', size: 'md' });
+  expectClasses('Ghost', { tone: 'critical', fill: 'None', size: 'sm' });
+});
+
+it('renders KitButton slots in order and forwards native props and ref', () => {
+  const ref = createRef<HTMLButtonElement>();
+  render(
+    <KitButton
+      ref={ref}
+      className="caller-class"
+      before={<span aria-hidden>+</span>}
+      after={<span aria-hidden>→</span>}
+      disabled
+    >
+      Add
+    </KitButton>
+  );
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Add' });
+  expect(ref.current).toBe(button);
+  expect(button.classList.contains('caller-class')).toBe(true);
+  expect(button.getAttribute('type')).toBe('button');
+  expect(button.disabled).toBe(true);
+  expect(button.textContent).toBe('+Add→');
 });

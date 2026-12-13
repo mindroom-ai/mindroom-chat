@@ -23,15 +23,7 @@ type ActionDialogProps = {
 export function ActionDialog({ label, onClose, busy, initialFocus, children }: ActionDialogProps) {
   return (
     <ModalLayer aria-label={label} onClose={onClose} busy={busy} focus={{ initialFocus }}>
-      <Dialog
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          width: 'min(28rem, calc(100vw - 2rem))',
-          maxHeight: 'calc(100dvh - 2rem)',
-          padding: '1rem',
-        }}
-      >
+      <Dialog className={css.DialogShell}>
         <Box className={css.Body} direction="Column" gap="300">
           <Text size="H4">{label}</Text>
           {children}
