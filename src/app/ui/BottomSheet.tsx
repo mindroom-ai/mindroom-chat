@@ -69,12 +69,13 @@ export function BottomSheet({
   // A menu the content opened takes Escape itself: its focus trap closes just the menu.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
-      !canDismiss() ||
+      menusRef.current?.hasChildNodes() ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
       event.keyCode === 229
     )
       return;
+    // Consume Escape even when busy so Android Back cannot fall through to navigation.
     modalProps.onKeyDown?.(event);
   };
   const { dialogProps } = useDialog({ 'aria-label': title }, dialogRef);

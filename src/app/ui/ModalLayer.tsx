@@ -75,10 +75,7 @@ export function ModalLayer({
           focusTrapOptions={{
             ...focus,
             escapeDeactivates: (event) =>
-              !menusRef.current?.hasChildNodes() &&
-              !latest.current.busy &&
-              stopPropagation(event) &&
-              dismiss(),
+              !menusRef.current?.hasChildNodes() && stopPropagation(event) && dismiss(),
             clickOutsideDeactivates: () =>
               !menusRef.current?.hasChildNodes() && !hadMenuOnPress.current && dismiss(),
           }}

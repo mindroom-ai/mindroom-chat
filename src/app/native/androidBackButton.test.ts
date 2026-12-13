@@ -4,7 +4,7 @@ import React from 'react';
 import { App, type BackButtonListener } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { createStore } from 'jotai';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
@@ -14,6 +14,7 @@ import { SWIPE_PRIORITY, useInteractiveSwipe } from '../navigation/interactiveSw
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { registerSettingsStepBack, settingsModalAtom } from '../navigation/settingsModal';
 import { createAndroidBackButtonDelegates } from '../shell/androidBackDelegates';
+import { BottomSheet } from '../ui/BottomSheet';
 import { ModalLayer } from '../ui/ModalLayer';
 import { PopOut } from '../ui/directional';
 import { handleAndroidBackButton, installAndroidBackButton } from './androidBackButton';
@@ -623,53 +624,65 @@ describe('androidBackButton', () => {
     }
   });
 
-  it('dismisses a real ModalLayer dialog on Back without navigating or minimizing', () => {
-    const store = createStore();
-    const delegates = createAndroidBackButtonDelegates(store);
-    const onClose = vi.fn();
-    const rectsSpy = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
-      () =>
-        ({
-          length: 1,
-          0: new DOMRect(0, 0, 40, 20),
-          item: () => new DOMRect(0, 0, 40, 20),
-          [Symbol.iterator]: function* rects() {
-            yield new DOMRect(0, 0, 40, 20);
-          },
-        }) as unknown as DOMRectList
-    );
-
-    function ModalLayerHarness() {
-      const [open, setOpen] = React.useState(true);
-      const ModalLayerForCreateElement = ModalLayer as React.ComponentType<
-        Omit<React.ComponentProps<typeof ModalLayer>, 'children'>
-      >;
-      return React.createElement(
-        ModalLayerForCreateElement,
-        {
-          open,
-          onClose: () => {
-            onClose();
-            setOpen(false);
-          },
-        },
-        React.createElement('div', null, React.createElement('button', { type: 'button' }, 'OK'))
+  it.each(['ModalLayer', 'BottomSheet'])(
+    'consumes Back in a busy %s and dismisses it only after unlocking',
+    (layer) => {
+      const delegates = createAndroidBackButtonDelegates(createStore());
+      const onClose = vi.fn();
+      const rectsSpy = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+        new DOMRect(0, 0, 40, 20),
+      ] as unknown as DOMRectList);
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          disconnect() {}
+        }
       );
-    }
 
-    const { unmount } = render(React.createElement(ModalLayerHarness));
-    try {
-      expect(document.querySelector('[data-modal-layer]')).not.toBeNull();
-      handleAndroidBackButton({ canGoBack: false }, delegates);
-      expect(onClose).toHaveBeenCalledOnce();
-      expect(document.querySelector('[data-modal-layer]')).toBeNull();
-      expect(historyBackSpy).not.toHaveBeenCalled();
-      expect(App.minimizeApp).not.toHaveBeenCalled();
-    } finally {
-      unmount();
-      rectsSpy.mockRestore();
+      function LayerHarness({ busy }: { busy: boolean }) {
+        const [open, setOpen] = React.useState(true);
+        if (!open) return null;
+        const close = () => {
+          onClose();
+          setOpen(false);
+        };
+        const button = React.createElement('button', { type: 'button' }, 'OK');
+        return layer === 'ModalLayer'
+          ? React.createElement(ModalLayer, {
+              busy,
+              onClose: close,
+              children: React.createElement('div', { role: 'dialog' }, button),
+            })
+          : React.createElement(BottomSheet, {
+              busy,
+              title: 'Details',
+              closeLabel: 'Close',
+              requestClose: close,
+              children: button,
+            });
+      }
+
+      try {
+        const { rerender } = render(React.createElement(LayerHarness, { busy: true }));
+        handleAndroidBackButton({ canGoBack: true }, delegates);
+        expect(screen.getByRole('dialog')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(historyBackSpy).not.toHaveBeenCalled();
+
+        rerender(React.createElement(LayerHarness, { busy: false }));
+        handleAndroidBackButton({ canGoBack: true }, delegates);
+        expect(onClose).toHaveBeenCalledOnce();
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(historyBackSpy).not.toHaveBeenCalled();
+        expect(App.minimizeApp).not.toHaveBeenCalled();
+      } finally {
+        cleanup();
+        rectsSpy.mockRestore();
+        vi.unstubAllGlobals();
+      }
     }
-  });
+  );
 
   it.each(['drag', 'settle'])(
     'aborts a body swipe during %s before handling Back',
