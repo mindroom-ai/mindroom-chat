@@ -168,6 +168,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         itemCount: keys.length,
         canLoadOlder,
         roomId: '!room:example.org',
+        threadId: withThreadOpeningPin ? '$thread-1' : undefined,
         widthReflowRef,
       });
       mounted.virtualizer = controller.virtualizer;
@@ -272,7 +273,12 @@ describe('oldest-first room anchoring with real virtualizer', () => {
                       value: rowHeight,
                       configurable: true,
                     });
-                    node.getBoundingClientRect = () => domRect(0, rowHeight, scrollWidth);
+                    node.getBoundingClientRect = () =>
+                      domRect(
+                        Number.parseFloat(node.style.top) - scrollElement.scrollTop,
+                        node.offsetHeight,
+                        scrollWidth
+                      );
                   }
                   controller.measureElement(node);
                 }}
@@ -934,7 +940,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
   });
 
-  it('keeps an opening thread bottom pin stationary on direct RO growth and stops after suppression', async () => {
+  it('keeps the newest reply stationary through held shrink and growth while the thread opening pin owns the end', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
     });
@@ -958,30 +964,56 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     const row37 = scrollElement.querySelector('[data-index="37"]')!;
     v.itemSizeCache.set('$ev-38', ROW_HEIGHT);
     v.itemSizeCache.set('$ev-37', ROW_HEIGHT);
-    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+    const newestY = () => getTileTop('$ev-39')! - scrollElement.scrollTop;
+    expect(newestY()).toBe(500);
     const rendersBefore = getRenderCount();
-
-    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
-    await Promise.resolve();
-
     const spacer = getSpacer()!;
+
+    // Earlier visible media shrinks; the tile moves before React can shorten the sizer.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT - 60 }]);
+    await Promise.resolve();
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('0px');
+    expect(newestY()).toBe(500);
+
+    // A preview grows before release, first filling some of the shrink, then needing a spacer.
+    fireRowBatch([{ target: row37, height: ROW_HEIGHT + 30 }]);
+    await Promise.resolve();
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('0px');
+    expect(newestY()).toBe(500);
+
+    fireRowBatch([{ target: row37, height: ROW_HEIGHT + 120 }]);
+    await Promise.resolve();
     expect(getRenderCount()).toBe(rendersBefore);
     expect(getInnerHeight()).toBe('4000px');
     expect(spacer.style.height).toBe('60px');
     expect(scrollElement.scrollTop).toBe(3460);
-    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+    expect(newestY()).toBe(500);
 
     vi.advanceTimersByTime(0);
     await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
     expect(getInnerHeight()).toBe('4060px');
-    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+    expect(newestY()).toBe(500);
 
-    // After reader gesture suppresses the opening pin, further RO growth does not pull to bottom.
+    // Suppression alone stops direct follow, even at the bottom.
     suppressThreadOpeningPin();
-    fireRowBatch([{ target: row37, height: ROW_HEIGHT + 40 }]);
+    fireRowBatch([{ target: row37, height: ROW_HEIGHT + 140 }]);
     await Promise.resolve();
     expect(spacer.style.height).toBe('0px');
     expect(scrollElement.scrollTop).toBe(3460);
-    expect(getTileTop('$ev-39')).toBe(4000);
+    expect(newestY()).toBe(520);
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(getInnerHeight()).toBe('4080px'));
+
+    // A later in-view resize must not follow after the reader scrolls away either.
+    scrollElement.scrollTop = 3260;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT - 20 }]);
+    await Promise.resolve();
+    expect(spacer.style.height).toBe('0px');
+    expect(scrollElement.scrollTop).toBe(3260);
+    expect(getTileTop('$ev-39')).toBe(4020);
   });
 });

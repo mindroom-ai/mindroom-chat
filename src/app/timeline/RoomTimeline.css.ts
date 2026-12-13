@@ -1,9 +1,14 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { footerInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { touchTarget } from '../ui/styles/touchTarget';
+
+// Give the scroll writer and browser the same geometry in a single layout, even when
+// reduced motion supplies a nonzero transition duration to every element.
+export const VirtualGeometry = style({ transitionProperty: 'none' });
+globalStyle(`${VirtualGeometry} > [data-index]`, { transitionProperty: 'none' });
 
 /** A control that hovers over the timeline, centered at its top or bottom edge. */
 export const TimelineFloat = recipe({

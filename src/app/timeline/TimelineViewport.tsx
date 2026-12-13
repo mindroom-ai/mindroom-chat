@@ -107,6 +107,7 @@ import type { useTimelineMessageFeature } from './message-rendering/useTimelineM
 import type { TimelineMessageData } from './message-rendering/types';
 import type { ThreadRecord } from '../event-store/threads/types';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
+import { VirtualGeometry } from './RoomTimeline.css';
 import { JumpToLatestAction, footerProbeStyle } from './RoomTimelineOverlays';
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -700,6 +701,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
               {feature.wrapExpansion(
                 <div
                   ref={list.ledger.virtualInnerRef}
+                  className={VirtualGeometry}
                   // This timeline's rows, for a row that looks for another (SecretRequestCard.tsx).
                   data-timeline-rows=""
                   data-thread-count={p.threadCount}
@@ -734,6 +736,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
         {!latestAtTop && (
           <div
             ref={list.ledger.heldEndSpacerRef}
+            className={VirtualGeometry}
             aria-hidden
             data-held-end-spacer={list.heldLayout.heldEndSpacer > 0 ? '' : undefined}
             style={{ height: list.heldLayout.heldEndSpacer, flexShrink: 0 }}

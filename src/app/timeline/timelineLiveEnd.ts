@@ -204,9 +204,13 @@ const followDirectLiveEnd = (
     startAligned
   );
   setSpacerHeight(targetSpacer);
-  const pendingShrink = () => listShrinkNotRendered(virtualInner, measurements);
-  if (isAtHeldListEnd(scrollElement, true, pendingShrink)) return undefined;
-  const bottom = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+  // Direct placement has moved the tiles, but the held sizer still includes any pending shrink.
+  const pendingShrink = listShrinkNotRendered(virtualInner, measurements);
+  if (isAtHeldListEnd(scrollElement, true, () => pendingShrink)) return undefined;
+  const bottom = Math.max(
+    0,
+    scrollElement.scrollHeight - scrollElement.clientHeight - pendingShrink
+  );
   return writeScrollTop(bottom);
 };
 
