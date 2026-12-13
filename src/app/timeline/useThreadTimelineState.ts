@@ -12,6 +12,7 @@ export type UseThreadTimelineStateOptions = {
   /** The open holds its first paint: no rows yet. */
   threadFirstPaintHeld?: boolean;
   timelineRevision?: number;
+  detachedTarget?: MatrixEvent;
   debugTraceId?: string;
   /** A fork's parent messages up to its fork point, shown before its own. */
   prefixEvents?: MatrixEvent[];
@@ -27,6 +28,7 @@ export const useThreadTimelineState = ({
   threadInitialSdkLoaded,
   threadFirstPaintHeld,
   timelineRevision,
+  detachedTarget,
   debugTraceId,
   prefixEvents,
   forkAt,
@@ -54,6 +56,7 @@ export const useThreadTimelineState = ({
     threadInitialSdkLoaded,
     threadFirstPaintHeld,
     timelineRevision,
+    detachedTarget,
     debugTraceId,
     prefixEvents,
     forkAt,

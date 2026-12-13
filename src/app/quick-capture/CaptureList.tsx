@@ -16,6 +16,8 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { formatCompactRelativeTime } from '../lib/time';
 import { isComposingKey, keyCapsOf } from '../shortcuts/shortcuts';
 import { ownDirectionBlock, ownDirectionLine, revealDirectionControls } from '../ui/directional';
+import { KitButton } from '../ui/kit/Button';
+import { TextField } from '../ui/kit/TextField';
 import type { CaptureClient } from './captureChannel';
 import { captureKeyAction, type CaptureKeyAction } from './captureKeys';
 import type { CaptureErrorCode, CaptureItem } from './captureProtocol';
@@ -392,10 +394,10 @@ export function CaptureList({
                   )}
                 </div>
                 {!isPending(item) && (
-                  <input
+                  <TextField
                     ref={replyRef}
                     className={css.ReplyField}
-                    aria-label={t('featureUi.quickCapture.peek.reply')}
+                    ariaLabel={t('featureUi.quickCapture.peek.reply')}
                     placeholder={t('featureUi.quickCapture.peek.reply')}
                     dir="auto"
                     value={replyDraft}
@@ -425,9 +427,8 @@ type PeekButtonProps = {
 /** A button of the peek. Its key is in its tooltip, where a Mac app says a button's key. */
 function PeekButton({ keyCap, disabled, onClick, children }: PeekButtonProps) {
   return (
-    <button
-      type="button"
-      className={css.SmallButton}
+    <KitButton
+      size="sm"
       title={`${children} (${keyCap})`}
       disabled={disabled}
       // A click leaves the focus on the row or the reply field, where the keys go on.
@@ -435,7 +436,7 @@ function PeekButton({ keyCap, disabled, onClick, children }: PeekButtonProps) {
       onClick={onClick}
     >
       {children}
-    </button>
+    </KitButton>
   );
 }
 
