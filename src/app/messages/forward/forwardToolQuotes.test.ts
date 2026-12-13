@@ -10,6 +10,21 @@ const prepare = (content: Record<string, unknown>, note = '') =>
     { sourceEncrypted: false, toolRows: true, note }
   );
 
+const restoreToolReply = (body: string, formatted_body: string) =>
+  sanitizeContent(
+    {
+      msgtype: 'm.text',
+      body,
+      format: 'org.matrix.custom.html',
+      formatted_body,
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [{ type: 'tool_call_completed', tool_name: 'sample_check', body_line: 0, at: 0 }],
+      },
+    },
+    true
+  );
+
 it('forwards rich text from a v3 tool reply like the same message without tool calls', () => {
   const body = '- **Plan**\n- [Guide](https://example.org/guide)\n\nRun `demo`.';
   const control = {
@@ -95,6 +110,40 @@ it.each([undefined, '<p>🔧 <code>sample_check</code> [1] ⏳<br><br></p>\n'])(
     });
   }
 );
+
+it('quotes the Markdown image literally when sanitization leaves an empty paragraph', () => {
+  const body = '![Diagram](https://example.org/diagram.png)';
+  const content = restoreToolReply(
+    body,
+    '<p><img src="https://example.org/diagram.png" alt="Diagram"></p>'
+  );
+  expect(prepare(content).content).toMatchObject({
+    body: `> ${body}`,
+    formatted_body: `<blockquote><p><span style="white-space:pre-wrap">${body}</span></p></blockquote>`,
+  });
+});
+
+it.each([
+  ['![Diagram](mxc://example.org/diagram)', '<p><img src="mxc://example.org/diagram" /></p>'],
+  ['$x^2$', '<p><span data-mx-maths="x^2"></span></p>'],
+  ['---', '<hr />'],
+])('keeps rich quotes with visible non-text content: %s', (body, html) => {
+  expect(prepare(restoreToolReply(body, html)).content.formatted_body).toBe(
+    `<blockquote>${html}</blockquote>`
+  );
+});
+
+it.each([
+  ['<p>[!WARNING]</p>', '<p><span>[!WARNING]</span></p>'],
+  ['[!WARNING]<br>', '<span>[!WARNING]</span><br>'],
+])('keeps a leading alert marker literal in a rich quote: %s', (opening, literal) => {
+  const rest = '<p><strong>Sample</strong> details.</p>';
+  const content = restoreToolReply('[!WARNING]\n\n**Sample** details.', opening + rest);
+  expect(prepare(content).content).toMatchObject({
+    body: '> [!WARNING]\n> \n> **Sample** details.',
+    formatted_body: `<blockquote>${literal}${rest}</blockquote>`,
+  });
+});
 
 it('uses a literal quote if the recovered rich HTML with a note exceeds the send limit', () => {
   const content = {

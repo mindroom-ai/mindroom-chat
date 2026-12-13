@@ -1,3 +1,5 @@
+import { render } from 'dom-serializer';
+import { Element, isTag, isText, type ChildNode } from 'domhandler';
 import MarkdownIt from 'markdown-it';
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { htmlToEditorInput } from '../../editor/input';
@@ -15,7 +17,9 @@ import {
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { extractCallout } from '../../rich-text/Callout';
 import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
+import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import {
   customHtmlSanitizerPolicy,
   sanitizeComposedHtml,
@@ -237,6 +241,35 @@ const textParagraph = (value: string, quoted = false): string => {
 const quoteText = (body: string): string => `> ${body.replace(LINE_BREAK, '$&> ')}`;
 const quoteHtml = (html: string): string => `<blockquote>${html}</blockquote>`;
 
+const hasQuoteContent = (nodes: ChildNode[]): boolean =>
+  nodes.some((node) => {
+    if (isText(node)) return node.data.trim() !== '';
+    return (
+      isTag(node) &&
+      (node.name === 'img' ||
+        node.name === 'hr' ||
+        !!node.attribs['data-mx-maths']?.trim() ||
+        hasQuoteContent(node.children))
+    );
+  });
+
+const prepareRecoveredToolHtml = (html: string): string => {
+  const nodes = parseHtmlToDom(html);
+  // Sanitization can leave empty wrappers, for example after dropping a remote image.
+  if (!hasQuoteContent(nodes)) return '';
+  if (!extractCallout(nodes)) return html;
+
+  // The generated blockquote must not turn a literal alert marker into a callout.
+  const nonBlank = (node: ChildNode) => !isText(node) || node.data.trim() !== '';
+  const first = nodes.find(nonBlank);
+  const opening = first && isTag(first) && first.name === 'p' ? first.children : nodes;
+  const index = opening.findIndex(nonBlank);
+  const marker = opening[index];
+  if (!marker || !isText(marker)) return html;
+  opening[index] = new Element('span', {}, [marker]);
+  return render(nodes, { encodeEntities: 'utf8' });
+};
+
 const unquoteText = (body: string): string | undefined => {
   const lines = body.split(LINE_BREAK);
   if (!lines.every((line) => line.startsWith('> '))) return undefined;
@@ -406,7 +439,9 @@ export function prepareForwardContent(
     content.body = caption ? `${quoteNote ? quoteText(caption) : caption}\n\n${quoted}` : quoted;
     // A sidecar is forwarded as text, never as its original file or nested content.
     if (!source.longText) {
-      const formatted = html && sanitizeComposedHtml(html);
+      const sanitized = html && sanitizeComposedHtml(html);
+      const formatted =
+        preservedToolHtml && sanitized ? prepareRecoveredToolHtml(sanitized) : sanitized;
       const noteHtml = caption ? textParagraph(caption, quoteNote) : '';
       const withQuote = (quote: string) => ({
         ...content,
