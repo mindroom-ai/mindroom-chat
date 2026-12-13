@@ -130,26 +130,34 @@ describe('RoomTimeline thread chip', () => {
   });
 });
 
-it('uses loaded thread history for a run error on a room root, including after reopen', async () => {
+it.each(['inline', 'sidecar'])('restores room root receipts (%s)', async (source) => {
   const rootId = '$failed';
   const root = makeEvent(rootId, {
     ts: 10,
     isThreadRoot: true,
     threadRootId: rootId,
     sender: '@agent:example.org',
-    content: {
-      msgtype: 'm.text',
-      body: 'Context window full',
-      [AI_RUN_METADATA_KEY]: {
-        version: 1,
-        error: {
-          kind: 'context_window',
-          title: 'Context window full',
-          summary: 'Compact to continue.',
-          action: 'compact',
-        },
-      },
-    },
+    content:
+      source === 'inline'
+        ? {
+            msgtype: 'm.text',
+            body: 'Context window full',
+            [AI_RUN_METADATA_KEY]: {
+              version: 1,
+              error: {
+                kind: 'context_window',
+                title: 'Context window full',
+                summary: 'Compact to continue.',
+                action: 'compact',
+              },
+            },
+          }
+        : {
+            msgtype: 'm.file',
+            body: 'Long output.txt',
+            url: 'mxc://example.org/long-text',
+            'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+          },
   });
   const room = makeRoom({ liveEvents: [root] });
   const sent = Object.assign(

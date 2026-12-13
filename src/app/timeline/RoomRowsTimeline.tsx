@@ -48,6 +48,7 @@ import {
 } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { getLongTextMxcUri } from '../matrix/protocol/longText';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
@@ -523,7 +524,8 @@ export function RoomRowsTimeline({
       const id = event.getId();
       if (!id || id !== event.threadRootId) continue;
       const content = getLatestMessageContent(event, getEditedEvent(id, event, rowTimelineSet));
-      const thread = getAiRunInfo(content)?.error?.action && room.getThread(id);
+      if (!getAiRunInfo(content)?.error?.action && !getLongTextMxcUri(content)) continue;
+      const thread = room.getThread(id);
       if (thread) events.push(...getThreadTimelineEvents(thread));
     }
     return showThreadRepliesInRoom ? events.concat(state.renderableEvents) : events;
