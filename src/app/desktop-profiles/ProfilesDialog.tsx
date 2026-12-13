@@ -90,7 +90,7 @@ export default function ProfilesDialog({
             {t(`${PREFIX}.description`)}
           </Text>
           {list && (
-            <ul className={css.ProfileList} role="list">
+            <ul className={css.ProfileList}>
               {list.profiles.map((row) => (
                 <li className={css.Row} key={row.id}>
                   <img className={css.Icon} src={row.previewDataUrl} alt="" />

@@ -73,7 +73,7 @@ const Control = style({
     '&:active': { backgroundColor: color.Surface.ContainerActive },
     '&:focus-visible': {
       outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
-      outlineOffset: `-${config.borderWidth.B400}`,
+      outlineOffset: `calc(0px - ${config.borderWidth.B400})`,
     },
   },
 });
@@ -91,6 +91,7 @@ export const ActionButton = style([
     padding: `${config.space.S100} ${toRem(5)}`,
     border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
     backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 32%, transparent)`,
+    selectors: { [`${PairedActions} &`]: { paddingInline: toRem(1) } },
   },
 ]);
 
