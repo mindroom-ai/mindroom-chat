@@ -36,7 +36,7 @@ test('propagates active-account switches across tabs without crashing', async ({
     password: primaryCredentials.password,
   });
   await expectLoggedInShellStable(page);
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
 
   await loginWithPassword(page, {
     homeserver,
@@ -84,7 +84,7 @@ test('propagates logout fallback across tabs without crashing', async ({ page, c
     password: primaryCredentials.password,
   });
   await expectLoggedInShellStable(page);
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
 
   await loginWithPassword(page, {
     homeserver,

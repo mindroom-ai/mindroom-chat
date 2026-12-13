@@ -74,7 +74,7 @@ const logoutRestoresAndClears = async (page: Page, browserName: string) => {
   await page.goto(`/home/${encodeURIComponent(room)}`);
   await expect(page.locator('[data-editable-name="RoomInput"]')).toBeVisible({ timeout: 60_000 });
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, { homeserver: HOMESERVER, ...second, addAccount: true });
   await expectActiveStoredUsername(page, second.username);
 

@@ -158,7 +158,7 @@ test('leaves an abandoned add-account flow for the current account', async ({ pa
   await page.goto('/home/create/');
   await expect(page).toHaveURL(/\/home\/create\/?$/);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await expect(page).toHaveURL(/addAccount=1/);
   await page.getByRole('link', { name: 'Back to current account' }).click();
   await expect(page).toHaveURL(/\/home\/create\/?$/);

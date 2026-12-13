@@ -27,7 +27,7 @@ test('adds a second account without leaving the add-account flow', async ({ page
 
   await expectAccountRailCount(page, 2);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await expect(page).toHaveURL(/addAccount=1/);
   await expect(page.locator('input[name="serverInput"]')).toHaveValue(homeserver);
 

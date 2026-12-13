@@ -56,6 +56,41 @@ async function confirmDelete(dialog: Locator, name: string): Promise<void> {
 
 test.afterEach(assertNoUnexpectedViolations);
 
+test('the Profiles dialog keeps Close and New profile in view at 150% zoom', async () => {
+  const { app, page, close } = await launchDesktop({ offline: true });
+  try {
+    await expect(page.locator('input[name="serverInput"]')).toBeVisible();
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(490, 560);
+    });
+    await page.evaluate(async () => {
+      // Page Zoom scales rem without changing the viewport size.
+      document.documentElement.style.fontSize = '150%';
+      const profiles = window.mindroomDesktop?.profiles;
+      for (let i = 2; i <= 6; i += 1) {
+        const result = await profiles?.save({ name: `Profile ${i}`, openOnLaunch: false });
+        if (!result?.ok) throw new Error(`Could not seed profile ${i}`);
+      }
+    });
+    expect(await manage(app)).toBe(true);
+    const dialog = page.getByRole('dialog', { name: 'Profiles' });
+    const closeButton = dialog.getByRole('button', { name: 'Close' });
+    const createButton = dialog.getByRole('button', { name: 'New profile' });
+    const lastEdit = dialog.getByRole('button', { name: 'Edit' }).last();
+    await expect(dialog.getByRole('listitem')).toHaveCount(6);
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect(closeButton).toBeInViewport({ ratio: 1 });
+    await expect(createButton).toBeInViewport({ ratio: 1 });
+    await expect(lastEdit).not.toBeInViewport({ ratio: 1 });
+    await lastEdit.scrollIntoViewIfNeeded();
+    await expect(lastEdit).toBeInViewport({ ratio: 1 });
+    await expect(closeButton).toBeInViewport({ ratio: 1 });
+    await expect(createButton).toBeInViewport({ ratio: 1 });
+  } finally {
+    await close();
+  }
+});
+
 test('desktop profiles isolate instances and live-sync independent native identities', async () => {
   test.setTimeout(90_000);
   // Chromium's Unix singleton socket should use short paths on macOS.

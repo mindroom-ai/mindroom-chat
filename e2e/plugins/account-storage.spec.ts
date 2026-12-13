@@ -144,7 +144,7 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     await shot(page, 'bob-after-alice');
 
     // Alice, back in the same browser, starts over too.
-    await chooseFromAccountMenu(page, 'Add Account');
+    await chooseFromAccountMenu(page, 'Add account');
     await loginWithPassword(page, { homeserver: HOMESERVER, ...alice, addAccount: true });
     await expect(await openSeenMark(page)).toHaveCount(0);
     await shot(page, 'alice-again');
