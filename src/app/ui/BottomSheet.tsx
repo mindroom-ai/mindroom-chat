@@ -1,21 +1,14 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Box, config, Overlay, OverlayBackdrop, PopOutContainerProvider, Text } from 'folds';
 import { FocusScope, mergeProps, useDialog, useModalOverlay } from 'react-aria';
-import { observeLayerHost } from '../lib/overlayFocus';
 import { holdModalSheet } from '../lib/portalOverlay';
 import { DialogCloseButton } from './DialogChrome';
 import { PageScroll } from './page/PageScroll';
 import { Header, Modal } from './glass/GlassPrimitives';
+import { useNestedMenuHost } from './useNestedMenuHost';
 import * as css from './BottomSheet.css';
 
-type BottomSheetProps = {
+export type BottomSheetProps = {
   /** The sheet's title, which also names the dialog. */
   title: string;
   /** The close button's label. */
@@ -23,6 +16,9 @@ type BottomSheetProps = {
   requestClose: () => void;
   /** Only as tall as its content, up to the usual height. */
   fitContent?: boolean;
+  headerContent?: ReactNode;
+  footer?: ReactNode;
+  busy?: boolean;
   children: ReactNode;
 };
 
@@ -48,27 +44,41 @@ export function BottomSheet({
   closeLabel,
   requestClose,
   fitContent,
+  headerContent,
+  footer,
+  busy = false,
   children,
 }: BottomSheetProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const [menus, setMenus] = useState<HTMLDivElement | null>(null);
+  const { menus, mountMenus, menusRef, hadMenuOnPress } = useNestedMenuHost();
+  const canDismiss = () => !busy && !menusRef.current?.hasChildNodes();
+  const canDismissOnPress = () => canDismiss() && !hadMenuOnPress.current;
   // Modal to assistive tech too: what is outside the sheet (and its menus) is hidden and inert.
   const { modalProps } = useModalOverlay(
-    { isDismissable: true },
+    { isDismissable: !busy, shouldCloseOnInteractOutside: canDismissOnPress },
     // It reads only these two of an overlay's state.
-    { isOpen: true, close: requestClose } as Parameters<typeof useModalOverlay>[1],
+    {
+      isOpen: true,
+      close: () => {
+        if (canDismissOnPress()) requestClose();
+      },
+    } as Parameters<typeof useModalOverlay>[1],
     dialogRef
   );
   // A menu the content opened takes Escape itself: its focus trap closes just the menu.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) =>
-    menus?.hasChildNodes() || modalProps.onKeyDown?.(event);
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      !canDismiss() ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
+    modalProps.onKeyDown?.(event);
+  };
   const { dialogProps } = useDialog({ 'aria-label': title }, dialogRef);
   // Global shortcuts wait while it is open: a layer they opened over it would be inert.
   useEffect(() => holdModalSheet(), []);
-  // Its menus are layers to the app's focus: one opened with Enter takes the focus.
-  useEffect(() => {
-    if (menus) observeLayerHost(menus);
-  }, [menus]);
 
   return (
     <Overlay open backdrop={<OverlayBackdrop />}>
@@ -78,34 +88,35 @@ export function BottomSheet({
         {...mergeProps(dialogProps, { ...modalProps, onKeyDown })}
       >
         <FocusScope contain restoreFocus autoFocus>
-          <Modal
-            size="500"
-            flexHeight
-            variant="Background"
-            style={fitContent ? { ...SHEET_STYLE, height: 'auto' } : SHEET_STYLE}
-          >
-            <div
-              style={{ display: 'flex', flex: '1 1 auto', flexDirection: 'column', minHeight: 0 }}
+          <PopOutContainerProvider value={menus ?? undefined}>
+            <Modal
+              size="500"
+              flexHeight
+              variant="Background"
+              style={fitContent ? { ...SHEET_STYLE, height: 'auto' } : SHEET_STYLE}
             >
-              <PageScroll
-                header={
-                  <Header size="500">
-                    <Box grow="Yes">
-                      <Text size="H4">{title}</Text>
-                    </Box>
-                    <DialogCloseButton label={closeLabel} onClick={requestClose} />
-                  </Header>
-                }
+              <div
+                style={{ display: 'flex', flex: '1 1 auto', flexDirection: 'column', minHeight: 0 }}
               >
-                <div className={css.SheetBody}>
-                  <PopOutContainerProvider value={menus ?? undefined}>
-                    {children}
-                  </PopOutContainerProvider>
-                </div>
-              </PageScroll>
-            </div>
-          </Modal>
-          <div ref={setMenus} />
+                <PageScroll
+                  header={
+                    <Header size="500">
+                      <Box grow="Yes">{headerContent ?? <Text size="H4">{title}</Text>}</Box>
+                      <DialogCloseButton
+                        label={closeLabel}
+                        onClick={requestClose}
+                        disabled={busy}
+                      />
+                    </Header>
+                  }
+                >
+                  <div className={css.SheetBody}>{children}</div>
+                </PageScroll>
+                {footer && <div style={{ flexShrink: 0 }}>{footer}</div>}
+              </div>
+            </Modal>
+            <div ref={mountMenus} />
+          </PopOutContainerProvider>
         </FocusScope>
       </div>
     </Overlay>

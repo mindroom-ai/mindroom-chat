@@ -7,7 +7,9 @@ import {
   useRef,
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
+import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
+import { stopPropagation } from '../lib/keyboard';
+import { useNestedMenuHost } from './useNestedMenuHost';
 
 type TrapOptions = NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOptions']>;
 
@@ -17,7 +19,7 @@ export type ModalLayerFocus = Pick<
   'initialFocus' | 'fallbackFocus' | 'returnFocusOnDeactivate' | 'setReturnFocus'
 >;
 
-type ModalLayerProps = {
+export type ModalLayerProps = {
   /** Defaults to open; a closed layer renders nothing. */
   open?: boolean;
   /** Runs once when Escape or a click outside the dialog dismisses it. */
@@ -53,6 +55,7 @@ export function ModalLayer({
   // Before the first paint, so the opener is never seen behind the dialog.
   const hideOpener = useContext(DialogOpenerContext);
   useLayoutEffect(() => (open ? hideOpener?.() : undefined), [open, hideOpener]);
+  const { menus, mountMenus, menusRef, hadMenuOnPress } = useNestedMenuHost(open);
   const dismiss = (): boolean => {
     if (latest.current.busy) return false;
     latest.current.onClose();
@@ -71,11 +74,21 @@ export function ModalLayer({
         <FocusTrap
           focusTrapOptions={{
             ...focus,
-            escapeDeactivates: dismiss,
-            clickOutsideDeactivates: dismiss,
+            escapeDeactivates: (event) =>
+              !menusRef.current?.hasChildNodes() &&
+              !latest.current.busy &&
+              stopPropagation(event) &&
+              dismiss(),
+            clickOutsideDeactivates: () =>
+              !menusRef.current?.hasChildNodes() && !hadMenuOnPress.current && dismiss(),
           }}
         >
-          {children}
+          <div style={{ display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }}>
+            <PopOutContainerProvider value={menus ?? undefined}>
+              {children}
+              <div ref={mountMenus} />
+            </PopOutContainerProvider>
+          </div>
         </FocusTrap>
       </OverlayCenter>
     </Overlay>

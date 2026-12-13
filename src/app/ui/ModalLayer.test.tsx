@@ -1,15 +1,33 @@
 // @vitest-environment jsdom
-import React from 'react';
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { FocusTrap } from 'focus-trap-react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DialogOpenerContext, ModalLayer } from './ModalLayer';
 
-// jsdom lays nothing out, so focus-trap finds no tabbable node; the trap is not under test here.
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
-}));
+import { BottomSheet } from './BottomSheet';
+import { PopOut } from './directional';
 
-afterEach(cleanup);
+vi.unmock('./glass/GlassPrimitives');
+
+beforeEach(() => {
+  // The real focus trap checks layout, which jsdom otherwise reports as empty.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('ModalLayer in a pop-out that opened it', () => {
   it('hides the opener while the dialog is open', () => {
@@ -18,7 +36,9 @@ describe('ModalLayer in a pop-out that opened it', () => {
     const layer = (open: boolean) => (
       <DialogOpenerContext value={hide}>
         <ModalLayer open={open} onClose={vi.fn()}>
-          <div role="dialog">Details</div>
+          <div role="dialog">
+            <button type="button">Details</button>
+          </div>
         </ModalLayer>
       </DialogOpenerContext>
     );
@@ -38,5 +58,96 @@ describe('ModalLayer in a pop-out that opened it', () => {
     unmount();
     expect(hide).toHaveBeenCalledTimes(2);
     expect(show).toHaveBeenCalledTimes(2);
+  });
+});
+
+function NestedMenu() {
+  const [open, setOpen] = useState(false);
+  return (
+    <PopOut
+      anchor={open ? { x: 0, y: 0, width: 10, height: 10 } : undefined}
+      content={
+        <FocusTrap
+          focusTrapOptions={{
+            onDeactivate: () => setOpen(false),
+            clickOutsideDeactivates: true,
+            initialFocus: false,
+            escapeDeactivates: (event) => {
+              if (event.isComposing) return false;
+              event.stopPropagation();
+              return true;
+            },
+          }}
+        >
+          <div role="menu">
+            <button type="button" role="menuitem">
+              Choice
+            </button>
+          </div>
+        </FocusTrap>
+      }
+    >
+      <button type="button" onClick={() => setOpen(true)}>
+        Options
+      </button>
+    </PopOut>
+  );
+}
+
+describe.each(['ModalLayer', 'BottomSheet'] as const)('%s dismissal', (layer) => {
+  const show = () => {
+    const close = vi.fn();
+    const content = <NestedMenu />;
+    render(
+      layer === 'ModalLayer' ? (
+        <ModalLayer onClose={close}>
+          <div role="dialog">{content}</div>
+        </ModalLayer>
+      ) : (
+        <BottomSheet title="Details" closeLabel="Close" requestClose={close}>
+          {content}
+        </BottomSheet>
+      )
+    );
+    return close;
+  };
+
+  it('leaves Escape to a composing input method and then to the nested menu', () => {
+    const close = show();
+    const trigger = screen.getByRole('button', { name: 'Options' });
+    fireEvent.keyDown(trigger, { key: 'Escape', isComposing: true });
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    const option = screen.getByRole('menuitem');
+    expect(option.closest('[data-layer-host]')).not.toBeNull();
+    fireEvent.keyDown(option, { key: 'Escape', isComposing: true });
+    expect(option.isConnected).toBe(true);
+    fireEvent.keyDown(option, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismisses only the menu on the first backdrop press', () => {
+    const close = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+    expect(screen.getByRole('menu')).toBeTruthy();
+    const backdrop =
+      screen.getByRole('dialog').closest('[data-modal-layer]')?.firstElementChild ??
+      screen.getByRole('dialog').parentElement?.firstElementChild;
+    if (!backdrop) throw new Error('Missing backdrop');
+    const pressBackdrop = () => {
+      fireEvent.pointerDown(backdrop, { pointerType: 'mouse' });
+      fireEvent.mouseDown(backdrop);
+      fireEvent.pointerUp(backdrop, { pointerType: 'mouse' });
+      fireEvent.mouseUp(backdrop);
+      fireEvent.click(backdrop);
+    };
+    pressBackdrop();
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    pressBackdrop();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });
