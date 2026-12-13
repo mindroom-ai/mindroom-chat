@@ -451,12 +451,13 @@ export const resolveThreadPresentationSnapshot = ({
     rootCaption && primary.rootPreviewText === preferredRootPreviewText
       ? previewSource(rootCaption, rootCaption.replacingEvent() ?? undefined)
       : undefined;
-  const useStoredRoot = rootCaption
-    ? storedRoot?.caption &&
-      storedRoot.caption.eventId === captionSource?.eventId &&
-      compareReplacementRevision(storedRoot.caption.edit, captionSource.edit) > 0
-    : compareReplacementRevision(storedRoot?.edit, primary.rootEdit) > 0 ||
-      (!primary.rootEdit && !primary.rootPreviewText && storedRoot?.text !== undefined);
+  const useStoredRoot = storedRoot?.caption
+    ? (!rootCaption && storedRoot.caption.eventId !== latestPreviewEvent?.getId()) ||
+      (storedRoot.caption.eventId === captionSource?.eventId &&
+        compareReplacementRevision(storedRoot.caption.edit, captionSource.edit) > 0)
+    : !rootCaption &&
+      (compareReplacementRevision(storedRoot?.edit, primary.rootEdit) > 0 ||
+        (!primary.rootEdit && !primary.rootPreviewText && storedRoot?.text !== undefined));
   if (storedRoot && useStoredRoot) {
     primary.rootPreviewText = storedRoot.text;
     primary.rootEdit = storedRoot.edit;

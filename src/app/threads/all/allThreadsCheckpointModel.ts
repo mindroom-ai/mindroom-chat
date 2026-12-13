@@ -328,6 +328,9 @@ export const createCheckpointRoomReader = (
         (!complete || !!thread?.findEventById(event.getId()!))
     );
     const retained = evidence.keepPeople ? saved : undefined;
+    // A partial list can rediscover just the file and a later reply. A complete or reduced
+    // history must still fold the caption itself to keep it.
+    const rootPreview = saved?.caption && !current?.captionSource ? retained : saved;
     // Identity and removal still come from the root; content needs its applied revision.
     const expected = saved && fact?.rootEdit;
     const applied =
@@ -434,10 +437,10 @@ export const createCheckpointRoomReader = (
           participants: retained?.participants,
           preview: {
             threadBundle,
-            root: saved && {
-              text: saved.root,
+            root: rootPreview && {
+              text: rootPreview.root,
               edit: fact?.rootEdit,
-              caption: saved.caption && { ...saved.caption, encrypted: false },
+              caption: rootPreview.caption && { ...rootPreview.caption, encrypted: false },
             },
             detachedReply: detached,
             reply:
