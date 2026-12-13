@@ -492,33 +492,15 @@ export const useRoomEventRouteOpenController = ({
   threadId?: string;
 }) => {
   const openRoomEventRouteRef = useLatestRef(openRoomEventRoute);
-  // One object per open, so a route that leaves and comes back starts a new open.
-  const handledRoomEventRouteRef = useRef<{ key: string }>(undefined);
 
   useEffect(() => {
-    if (!eventId) {
-      handledRoomEventRouteRef.current = undefined;
-      return;
-    }
-    const routeKey = [
-      roomId,
-      threadId ?? '',
-      eventId,
-      focusEventInRoom ? '1' : '0',
-      // A link followed to the address Back returned to is a new open, which leads into the thread.
-      entryReturned ? '1' : '0',
-      effectiveViewMode,
-      roomOverviewOrderActive ? '1' : '0',
-      hasMindroomAgents ? '1' : '0',
-    ].join('|');
-    if (handledRoomEventRouteRef.current?.key === routeKey) return;
-    const routeOpen = { key: routeKey };
-    handledRoomEventRouteRef.current = routeOpen;
-    void openRoomEventRouteRef.current(
-      eventId,
-      () => handledRoomEventRouteRef.current === routeOpen,
-      entryReturned
-    );
+    if (!eventId) return;
+    // Activity can disconnect this effect without letting it observe the intervening thread route.
+    let current = true;
+    void openRoomEventRouteRef.current(eventId, () => current, entryReturned);
+    return () => {
+      current = false;
+    };
   }, [
     effectiveViewMode,
     entryReturned,
