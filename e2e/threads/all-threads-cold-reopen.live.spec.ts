@@ -1,14 +1,13 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { CachedMetaRecord } from '../../src/app/event-store/cache/db/cacheStoreSchema';
 import { loginWithPassword } from '../helpers/auth';
-import { COMPOSER_NAME } from '../helpers/composerName';
-import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
+import { replyRow, seedEncryptedThreads } from '../helpers/encryptedThreads';
 import {
   createPrivateRoom,
   joinRoom,
@@ -17,7 +16,6 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
-import { roomViewSwitch, setRoomCompact } from '../helpers/roomViewSwitch';
 import { readJoinedRoomFromSavedSync } from '../helpers/storage';
 
 const LIST = '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-space-threads-list]';
@@ -81,8 +79,8 @@ function recordFrames(selector: string) {
           toolbar,
           keys: cards.map((card) => card.dataset.threadRootId!),
           cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
-          previews: cards.map((card) =>
-            card.querySelector<HTMLElement>('[data-compact-card-preview]')?.innerText
+          previews: cards.map(
+            (card) => card.querySelector<HTMLElement>('[data-compact-card-preview]')?.innerText
           ),
           badges: cards.map((card) =>
             [
@@ -281,7 +279,7 @@ test(
     });
     await page.close();
 
-    const { release } = await holdMatrix(context);
+    const gate = await holdMatrix(context);
     try {
       const cold = await openCold(context);
       const first = (await readFrames(cold))[0]!;
@@ -330,10 +328,12 @@ test(
       expect(beforeRefresh.map(({ width }) => width)).toEqual(beforeRefresh.map(() => first.width));
       expect(returned.keys).toEqual(first.keys);
       expect(Math.abs(returned.offset - first.offset)).toBeLessThanOrEqual(2);
+      expect(gate.requests).toBeGreaterThan(0);
+      expect(gate.responses).toBe(0);
       const replied = cold.waitForResponse(
         (response) => response.url().includes('/threads?') && response.ok()
       );
-      release();
+      gate.release();
       await replied;
       await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL));
       await cold.waitForTimeout(2_000);
@@ -368,67 +368,17 @@ test(
         .toContain(standalone);
       await shot(cold, 'changed-refresh');
     } finally {
-      release();
+      gate.release();
     }
   }
 );
 
 const QUERY = 'tealorchid';
-const replyRow = (page: Page, id: string) =>
-  page.locator(`[data-message-item][data-message-id="${id}"]`);
 
 const openSearch = async (page: Page) => {
   const toolbar = page.getByRole('toolbar', { name: 'Thread filters' });
   await toolbar.getByRole('button', { name: 'Search threads', exact: true }).click();
   return toolbar.locator('[data-search-input]');
-};
-
-// Compact sends a root and opens its thread. Use only server-confirmed IDs and the app's keys.
-const seedEncryptedThreads = async (page: Page, roomId: string) => {
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
-  await setRoomCompact(page, true);
-  const banner = page.locator('[data-thread-context-banner]');
-  const send = async (body: string, rootId?: string) => {
-    await page.getByRole('textbox', { name: COMPOSER_NAME }).click();
-    await page.keyboard.insertText(body);
-    const [response] = await Promise.all([
-      page.waitForResponse((r) => {
-        const url = new URL(r.url());
-        return (
-          url.origin === HOMESERVER &&
-          r.request().method() === 'PUT' &&
-          decodeURIComponent(url.pathname).includes(`/rooms/${roomId}/send/m.room.encrypted/`)
-        );
-      }),
-      page.keyboard.press('Enter'),
-    ]);
-    expect(response.ok()).toBe(true);
-    const wire: unknown = response.request().postDataJSON();
-    expect(wire).toMatchObject({
-      algorithm: 'm.megolm.v1.aes-sha2',
-      ciphertext: expect.stringMatching(/.+/),
-      ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
-    });
-    const { event_id: id } = (await response.json()) as { event_id: string };
-    return id;
-  };
-
-  // More than the 40-event saved sync, with root-only hits, reply-only hits and misses.
-  const rows = [];
-  for (let index = 0; index < 48; index += 1) {
-    const suffix = String(index).padStart(2, '0');
-    const root = `LarkspurPod${suffix}${index % 3 === 0 ? ` ${QUERY}` : ''}`;
-    const reply = `CitrineBud${suffix}${index % 3 === 1 ? ` ${QUERY}` : ''}`;
-    const id = await send(root);
-    await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === id);
-    await expect(banner).toBeVisible();
-    const replyId = await send(reply, id);
-    await expect(replyRow(page, replyId)).toBeVisible();
-    await banner.getByRole('button', { name: 'Back', exact: true }).click();
-    await expect(roomViewSwitch(page)).toHaveAttribute('aria-pressed', 'true');
-    rows.push({ id, root, replyId, reply });
-  }
-  return rows;
 };
 
 test.describe('Encrypted All threads', () => {
@@ -438,12 +388,7 @@ test.describe('Encrypted All threads', () => {
     test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
     test.setTimeout(180_000);
     const reader = await registerDisposableUser(`sealed_${Date.now().toString(36)}`, PASSWORD);
-    const roomId = await createRoom(HOMESERVER, reader.accessToken, {
-      name: 'Seed exchange',
-      encrypted: true,
-    });
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-    const rows = await seedEncryptedThreads(page, roomId);
+    const { rows, roomId } = await seedEncryptedThreads(page, reader, QUERY);
     const hits = rows
       .filter(({ root, reply }) => root.includes(QUERY) || reply.includes(QUERY))
       .reverse();
@@ -472,25 +417,32 @@ test.describe('Encrypted All threads', () => {
     const position = async () => (await readCheckpointRow(page, LOCATION))?.allThreads?.location;
     await expect.poll(async () => (await position())?.scrollTop).toBeGreaterThan(0);
 
-    const savedSync = async () => JSON.stringify(await readJoinedRoomFromSavedSync(page, roomId));
-    await expect.poll(async () => (await savedSync())?.includes(rows.at(-1)!.replyId)).toBe(true);
+    const savedSync = () => readJoinedRoomFromSavedSync(page, roomId);
+    const tail = rows.at(-1)!.replyId;
+    await expect.poll(async () => JSON.stringify((await savedSync())?.timeline)).toContain(tail);
     const sync = await savedSync();
+    // Receipts can still name old IDs. Only the timeline can supply their encrypted messages.
+    const timeline = JSON.stringify(sync?.timeline);
     const cache = (await readCache(page))?.text;
     expect(cache?.includes(rows[0]!.id)).toBe(true);
     const plaintext = /LarkspurPod|CitrineBud|tealorchid/i;
-    expect(plaintext.test(`${cache}${sync}`), 'plaintext in the cache or saved sync').toBe(false);
+    expect(plaintext.test(`${cache}${JSON.stringify(sync)}`), 'plaintext at rest').toBe(false);
     // The search preference itself is intentionally stored, not the bodies that matched it.
-    const leaked = await page.evaluate(() =>
-      /LarkspurPod|CitrineBud/i.test(JSON.stringify(localStorage))
-    );
-    expect(leaked).toBe(false);
+    const stored = await page.evaluate((user) => {
+      const key = `mindroom.roomThreadFilter:${encodeURIComponent(user)}:all-threads`;
+      return {
+        filter: JSON.parse(localStorage.getItem(key) ?? '{}') as unknown,
+        leaked: /LarkspurPod|CitrineBud/i.test(JSON.stringify(localStorage)),
+      };
+    }, reader.userId);
+    expect(stored).toMatchObject({ filter: { freeText: QUERY }, leaked: false });
     expect((await catalogue())?.facts?.some((fact) => fact.presentation)).toBe(false);
 
     const anchors = (await position())!.anchors.map(({ rootId }) => rootId);
     // Neither of the oldest hits (one of each kind) can be recovered from sync or the viewport.
     for (const { id, replyId } of rows.slice(0, 2)) {
       expect(anchors).not.toContain(id);
-      expect(sync.includes(id) || sync.includes(replyId)).toBe(false);
+      expect(timeline.includes(id) || timeline.includes(replyId)).toBe(false);
     }
     await afterPaint(page);
     const warm = (await readFrames(page)).at(-1)!;
@@ -500,7 +452,7 @@ test.describe('Encrypted All threads', () => {
     const visible = hits.slice(start, start + warm.keys.length);
     const target = visible[Math.floor(visible.length / 2)]!;
     expect(anchors).toContain(target.id);
-    expect(sync.includes(target.id) || sync.includes(target.replyId)).toBe(false);
+    expect(timeline.includes(target.id) || timeline.includes(target.replyId)).toBe(false);
     const checkView = (frame: Frame) => {
       expect(frame.toolbar).toBe(total);
       expect(frame.count).toBe(total);
