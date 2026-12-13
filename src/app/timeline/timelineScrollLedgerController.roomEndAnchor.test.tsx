@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestLiveBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useHeldRowsLayout, useThreadOpeningPin, useTimelineLiveEnd } from './timelineLiveEnd';
@@ -146,7 +147,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       reactGlobal.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
     };
 
-    const pins = { current: { count: 0, smooth: false } };
+    const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
     const setAtBottom = () => undefined;
     const isThreadOpenBottomPinSuppressed = () => threadOpenSuppressed;
     const requestThreadOpenBottomPin = () => !threadOpenSuppressed;
@@ -272,7 +273,12 @@ describe('oldest-first room anchoring with real virtualizer', () => {
                       value: rowHeight,
                       configurable: true,
                     });
-                    node.getBoundingClientRect = () => domRect(0, rowHeight, scrollWidth);
+                    node.getBoundingClientRect = () =>
+                      domRect(
+                        (Number.parseFloat(node.style.top) || 0) - scrollElement.scrollTop,
+                        node.offsetHeight,
+                        scrollWidth
+                      );
                   }
                   controller.measureElement(node);
                 }}
@@ -1054,5 +1060,79 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(spacer.style.height).toBe('0px');
     expect(scrollElement.scrollTop).toBe(3460);
     expect(getTileTop('$ev-39')).toBe(4000);
+  });
+
+  it('keeps an unarmed followGrowth live pin across direct-RO shrinks and follows subsequent growth', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const {
+      scrollElement,
+      pins,
+      fireRowBatch,
+      render,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      getInnerHeight,
+      getSpacer,
+    } = await mountRoom({
+      initialScrollTop: 3400,
+      opensAtLatest: true,
+      withHeldEndSpacer: true,
+      clampScrollTop: true,
+    });
+    const v = getVirtualizer();
+    const row38 = scrollElement.querySelector('[data-index="38"]')!;
+    v.itemSizeCache.set('$ev-38', ROW_HEIGHT);
+
+    // A clamped gesture at the bottom disarms bottomFollow, then a live edit arms an unarmed
+    // followGrowth pin at the latest edge (scrollTop = 3400, listHeightHeld = false).
+    scrollElement.dispatchEvent(new Event('pointerdown'));
+    requestLiveBottomPin(pins, false);
+    render();
+    expect(scrollElement.scrollTop).toBe(3400);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+    const rendersBefore = getRenderCount();
+
+    // Direct RO shrinks row 38 by 40 px: ledger corrects scrollTop to 3360 while sizer stays held.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT - 40 }]);
+    await Promise.resolve();
+    const spacer = getSpacer()!;
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('0px');
+    expect(scrollElement.scrollTop).toBe(3360);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // Subsequent direct-RO growth (+100 px, 60 -> 160) must follow all the way to 3460.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('60px');
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // Shrinking back from a grown held spacer (-40 px, 160 -> 120) must also keep the pin alive.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 20 }]);
+    await Promise.resolve();
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(spacer.style.height).toBe('20px');
+    expect(scrollElement.scrollTop).toBe(3420);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // Growing again (+80 px, 120 -> 200) must follow to 3500 before and after the release task.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 100 }]);
+    await Promise.resolve();
+    expect(spacer.style.height).toBe('100px');
+    expect(scrollElement.scrollTop).toBe(3500);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getInnerHeight()).toBe('4100px');
+    expect(scrollElement.scrollTop).toBe(3500);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
   });
 });

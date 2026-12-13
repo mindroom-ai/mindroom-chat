@@ -756,6 +756,136 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => renderer?.unmount());
     scroller.remove();
   });
+
+  it('deduplicates document capture and scrollElement capture release across a microtask checkpoint', async () => {
+    const docListeners = new Map<string, Set<EventListener>>();
+    const elListeners = new Map<string, Set<EventListener>>();
+    const addTo = (map: Map<string, Set<EventListener>>, name: string, fn: EventListener) => {
+      const set = map.get(name) ?? new Set<EventListener>();
+      set.add(fn);
+      map.set(name, set);
+    };
+    const removeFrom = (map: Map<string, Set<EventListener>>, name: string, fn: EventListener) => {
+      map.get(name)?.delete(fn);
+    };
+    const fakeDoc = {
+      addEventListener: (name: string, fn: EventListener) => addTo(docListeners, name, fn),
+      removeEventListener: (name: string, fn: EventListener) => removeFrom(docListeners, name, fn),
+    };
+    const target = { nodeType: 1 } as unknown as Node;
+    const scroller = {
+      scrollHeight: 1000,
+      clientHeight: 500,
+      scrollTop: 500,
+      ownerDocument: fakeDoc,
+      contains: (node: Node | null) => node === target,
+      addEventListener: (name: string, fn: EventListener) => addTo(elListeners, name, fn),
+      removeEventListener: (name: string, fn: EventListener) => removeFrom(elListeners, name, fn),
+    } as unknown as HTMLElement;
+    const onReaderGesture = vi.fn();
+
+    function Harness() {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount: 10,
+        opensAtLatest: true,
+        scrollElement: scroller,
+        scrollToBottomRef: { current: { count: 0, smooth: false } },
+        committedView: '!room||classic',
+        onReaderGesture,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<Harness />);
+    });
+
+    // Trusted Chromium events drain microtasks between document capture and element capture.
+    const event = { target } as unknown as Event;
+    act(() => {
+      docListeners.get('pointerdown')?.forEach((fn) => fn(event));
+    });
+    await Promise.resolve();
+    act(() => {
+      elListeners.get('pointerdown')?.forEach((fn) => fn(event));
+    });
+
+    expect(onReaderGesture).toHaveBeenCalledTimes(1);
+
+    act(() => renderer?.unmount());
+  });
+
+  it('keeps an unarmed followGrowth pin when a shrink scroll event and RO growth run before listHeightHeld commits', () => {
+    const ro = stubResizeObserver();
+    const { scroller } = createTrackedScroller(() => scroller.dispatch('scroll'));
+    const content = {} as HTMLElement;
+    const contentRef = { current: content };
+    const liveReplies = new LiveReplyStore();
+    const atLiveEndRef = { current: true };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    let pendingShrink = 0;
+    const virtualizer = {
+      scrollToIndex: vi.fn(() => {
+        scroller.scrollTo({ top: Math.max(0, scroller.scrollHeight - scroller.clientHeight) });
+      }),
+      cancelScroll: vi.fn(),
+    };
+
+    function ClassicRoom() {
+      useTimelineLiveEnd({
+        surface: 'room',
+        itemCount: 10,
+        virtualizer,
+        listHeightHeld: false,
+        pendingListShrinkPx: () => pendingShrink,
+        opensAtLatest: true,
+        scrollElement: scroller as unknown as HTMLElement,
+        scrollToBottomRef,
+        committedView: '!room||classic',
+        contentRef,
+        atLiveEndRef,
+        bottomFollow,
+        liveReplies,
+        roomId: ROOM,
+      });
+      return null;
+    }
+
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(<ClassicRoom />);
+    });
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+    act(() => scroller.dispatch('pointerdown'));
+    expect(bottomFollow.isArmed()).toBe(false);
+
+    // Arm an unarmed followGrowth pin at the latest edge (scrollTop = 600, listHeightHeld = false).
+    requestLiveBottomPin(scrollToBottomRef, false);
+    act(() => renderer?.update(<ClassicRoom />));
+    expect(scroller.scrollTop).toBe(600);
+    virtualizer.scrollToIndex.mockClear();
+    scroller.scrollTo.mockClear();
+
+    // Direct shrink moves scrollTop up 40 px while the DOM sizer is still 1000 px and React has
+    // not committed listHeightHeld=true. Its scroll event must not drop the unarmed pin.
+    pendingShrink = 40;
+    scroller.setScrollTopSilent(560);
+    act(() => scroller.dispatch('scroll'));
+
+    // Subsequent growth (+100 px -> scrollHeight 1060, pendingShrink 0) must follow to 660.
+    pendingShrink = 0;
+    scroller.scrollHeight = 1060;
+    act(() => ro.resize?.(contentResizeEntries(content, 1060)));
+    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 660, behavior: 'instant' });
+    expect(scroller.scrollTop).toBe(660);
+
+    act(() => renderer?.unmount());
+    liveReplies.clear();
+  });
 });
 
 describe('useHeldRowsLayout', () => {

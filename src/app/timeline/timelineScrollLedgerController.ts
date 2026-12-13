@@ -125,6 +125,7 @@ export type DirectLiveEndPinFollow = (ctx: {
   scrollElement: HTMLDivElement;
   virtualInner: HTMLDivElement;
   measurements: readonly VirtualItem[];
+  spacerHeight: number;
   setSpacerHeight: (height: number) => void;
   writeScrollTop: (target: number) => number;
 }) => boolean;
@@ -369,6 +370,7 @@ export const useTimelineScrollLedgerController = ({
       scrollElement,
       virtualInner,
       measurements: readVirtualizerMeasurements(v),
+      spacerHeight: Number.parseFloat(heldEndSpacerRef.current?.style.height ?? '') || 0,
       setSpacerHeight: setDirectSpacerHeight,
       writeScrollTop: (target: number) => {
         const written = reflow.writeTop(scrollElement, target);
