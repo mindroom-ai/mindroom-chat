@@ -666,7 +666,8 @@ export const buildThreadRecord = ({
         presentation.summaryText ??
         presentation.captionSource?.text ??
         rootPreviewText ??
-        (presentation.rootPreviewText && truncateRecentThreadSummaryText(presentation.rootPreviewText)),
+        (presentation.rootPreviewText &&
+          truncateRecentThreadSummaryText(presentation.rootPreviewText)),
       participantIds,
       replyParticipantIds,
       peopleIds: collectThreadPeopleIds(rootSenderId, [

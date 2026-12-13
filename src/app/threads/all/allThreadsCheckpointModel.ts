@@ -305,13 +305,16 @@ export const createCheckpointRoomReader = (
       saved?.caption && (current?.captionSource || retained)
         ? { ...saved.caption, text: saved.root, senderId: rootSender }
         : undefined;
-    const savedReply = !superseded && fact?.replyId ? {
-      eventId: fact.replyId,
-      ts: fact.replyTs ?? detached?.getTs(),
-      edit: fact.replyEdit,
-      text: saved?.preview,
-      senderId: saved?.latestSender,
-    } : undefined;
+    const savedReply =
+      !superseded && fact?.replyId
+        ? {
+            eventId: fact.replyId,
+            ts: fact.replyTs ?? detached?.getTs(),
+            edit: fact.replyEdit,
+            text: saved?.preview,
+            senderId: saved?.latestSender,
+          }
+        : undefined;
     const missingRoot = !selectedRoot?.event;
     const source = saved?.replyParticipation;
     const replyParticipation =
@@ -440,9 +443,14 @@ export const createCheckpointRoomReader = (
     if (pointersOnly) {
       const fallback = evidence.fallbackReply;
       if (!reply && fallback?.eventId) reply = { eventId: fallback.eventId, ts: fallback.ts };
-      if (savedReply && (!reply || (reply.eventId === savedReply.eventId
-        ? compareReplacementRevision(savedReply.edit, reply.edit) > 0
-        : (savedReply.ts ?? 0) > (reply.ts ?? 0)))) reply = savedReply;
+      if (
+        savedReply &&
+        (!reply ||
+          (reply.eventId === savedReply.eventId
+            ? compareReplacementRevision(savedReply.edit, reply.edit) > 0
+            : (savedReply.ts ?? 0) > (reply.ts ?? 0)))
+      )
+        reply = savedReply;
     }
     if (exactCount === 0 || reply?.eventId === title?.eventId) reply = undefined;
     const next: AllThreadsFact = {
