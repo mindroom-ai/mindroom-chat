@@ -97,11 +97,13 @@ smoke_launch() {
   chmod 700 "$smoke_home/runtime"
 
   set +e
+  # Signal only Electron's browser PID. Sending SIGTERM to Chromium's zygote/GPU
+  # subprocesses at the same time can trigger "GPU process isn't usable".
   APPIMAGE="" HOME="$smoke_home" XDG_CONFIG_HOME="$smoke_home/.config" \
     XDG_CACHE_HOME="$smoke_home/.cache" XDG_DATA_HOME="$smoke_home/.local/share" \
     XDG_RUNTIME_DIR="$smoke_home/runtime" \
     xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" \
-    timeout -k 5 -s TERM 10 "$extracted_bin" --no-sandbox --disable-gpu --password-store=basic \
+    timeout --foreground -k 5 -s TERM 10 "$extracted_bin" --no-sandbox --disable-gpu --password-store=basic \
     >"$smoke_log" 2>&1
   smoke_rc=$?
   set -e

@@ -11,8 +11,9 @@ import { isConfirmedMatrixEventId } from '../threads/threadRouteUtils';
 
 export type CompleteAttachmentSend = {
   anchor: MatrixEvent;
+  /** A related send uses its original text as both the anchor and caption. */
   caption: MatrixEvent | undefined;
-  /** Indexed in send order, including the anchor and any caption. */
+  /** Anchor first, followed by the other members in display order. */
   members: readonly MatrixEvent[];
 };
 
@@ -56,6 +57,53 @@ const rendersAs = (content: Record<string, unknown>, role: SubmissionPart['role'
   );
 };
 
+/** Read an external identity from the original content, never from a replacement. */
+export const relatedAttachmentIdentity = (
+  event: MatrixEvent,
+  keys: readonly string[],
+  original = event.getOriginalContent?.()
+) => {
+  if (!original || Object.hasOwn(original, SUBMISSION_CONTENT_KEY)) return undefined;
+  const ts = event.event.origin_server_ts;
+  const sender = event.getSender();
+  if (typeof ts !== 'number' || !Number.isSafeInteger(ts) || ts <= 0 || !sender) return undefined;
+  for (const key of keys) {
+    const value: unknown = original[key];
+    if (Object.hasOwn(original, key) && typeof value === 'string' && value.trim()) {
+      return { sender, ts, key, value };
+    }
+  }
+  return undefined;
+};
+
+type RelatedMember = { event: MatrixEvent; id: string; scope: Scope };
+type RelatedBucket = { anchorIds: Set<string | undefined>; members: Map<string, RelatedMember> };
+
+const completeRelatedGroup = (
+  { anchorIds, members }: RelatedBucket,
+  invalidIds: ReadonlySet<string>,
+  redactedIds: ReadonlySet<string>
+): CompleteAttachmentSend | undefined => {
+  if (anchorIds.size !== 1) return undefined;
+  const anchor = members.get([...anchorIds][0] ?? '');
+  const eligible = ({ id }: RelatedMember) => !invalidIds.has(id) && !redactedIds.has(id);
+  if (!anchor || !eligible(anchor)) return undefined;
+  const files = [...members.values()].filter(
+    (file) =>
+      file !== anchor &&
+      eligible(file) &&
+      (file.scope.reply === undefined || file.scope.reply === anchor.scope.reply) &&
+      anchor.scope.reply !== file.id
+  );
+  return files.length
+    ? {
+        anchor: anchor.event,
+        caption: anchor.event,
+        members: [anchor.event, ...files.map((f) => f.event)],
+      }
+    : undefined;
+};
+
 type Slot = { event: MatrixEvent; id: string; scope: Scope; part: SubmissionPart };
 type Candidate = {
   invalid?: boolean;
@@ -64,6 +112,11 @@ type Candidate = {
   ids: Set<string>;
 };
 const sameScope = (a: Scope, b: Scope) => a.thread === b.thread && a.reply === b.reply;
+const isSentMessage = (event: MatrixEvent) =>
+  event.status == null &&
+  !event.isRedacted() &&
+  event.getType() === 'm.room.message' &&
+  !event.isState();
 
 const completeGroup = ({
   invalid,
@@ -96,18 +149,71 @@ export const planCompleteAttachmentSends = (
   {
     getContent = (event: MatrixEvent) => event.getContent(),
     isAvailable = () => true,
+    relatedContentKeys = [],
   }: {
     getContent?: (event: MatrixEvent) => Record<string, unknown>;
     isAvailable?: (event: MatrixEvent) => boolean;
+    relatedContentKeys?: readonly string[];
   } = {}
 ): CompleteAttachmentSend[] => {
   const candidates = new Map<string, Candidate>();
   const redactedIds = new Set<string>();
+  const related = relatedContentKeys.length && {
+    buckets: new Map<string, RelatedBucket>(),
+    copies: new Map<string, string>(),
+    invalidIds: new Set<string>(),
+  };
   for (const event of events) {
     const id = event.getId();
     if (id && event.isRedacted?.()) redactedIds.add(id);
     const original = event.getOriginalContent?.();
     if (!original) continue;
+    if (!Object.hasOwn(original, SUBMISSION_CONTENT_KEY)) {
+      if (!related) continue;
+      const identity = relatedAttachmentIdentity(event, relatedContentKeys, original);
+      const room = event.getRoomId();
+      if (!identity || !room) continue;
+      const scope = relationScope(event, original);
+      const { sender, ts, key, value } = identity;
+      const bucketKey = JSON.stringify([room, sender, ts, key, value, scope?.thread ?? '']);
+      const text = original.msgtype === 'm.text';
+      const role = text ? 'text' : rendersAs(original, 'attachment') ? 'file' : undefined;
+      const confirmed = isConfirmedMatrixEventId(id);
+      if (confirmed) {
+        const signature = JSON.stringify([bucketKey, scope, role]);
+        const previous = related.copies.get(id);
+        if (previous !== undefined && previous !== signature) related.invalidIds.add(id);
+        related.copies.set(id, signature);
+      }
+      if (!scope) continue;
+      const bucket = related.buckets.get(bucketKey) ?? { anchorIds: new Set(), members: new Map() };
+      related.buckets.set(bucketKey, bucket);
+      if (text) bucket.anchorIds.add(id);
+      if (
+        !confirmed ||
+        !role ||
+        scope.thread === id ||
+        !isSentMessage(event) ||
+        !isAvailable(event)
+      )
+        continue;
+      const latest = getContent(event);
+      if (
+        text
+          ? typeof original.body === 'string' &&
+            (latest.msgtype === 'm.text' || latest.msgtype === 'm.file') &&
+            rendersAs(latest, 'caption')
+          : rendersAs(latest, 'attachment')
+      ) {
+        if (!bucket.members.has(id)) bucket.members.set(id, { event, id, scope });
+      } else {
+        // A stale SDK copy must not hide another copy that no longer renders in this role.
+        related.invalidIds.add(id);
+      }
+      continue;
+    }
+    // A native marker, even an unreadable one, cannot contribute to an external send.
+    if (related && id) related.invalidIds.add(id);
     const marker: unknown = original[SUBMISSION_CONTENT_KEY];
     if (!isRecord(marker) || typeof marker.id !== 'string' || !marker.id) continue;
     const room = event.getRoomId();
@@ -124,10 +230,7 @@ export const planCompleteAttachmentSends = (
       !scope ||
       !isConfirmedMatrixEventId(id) ||
       scope.thread === id ||
-      event.status != null ||
-      event.isRedacted() ||
-      event.getType() !== 'm.room.message' ||
-      event.isState() ||
+      !isSentMessage(event) ||
       !isAvailable(event) ||
       !rendersAs(original, part.role) ||
       !rendersAs(getContent(event), part.role) ||
@@ -147,9 +250,16 @@ export const planCompleteAttachmentSends = (
     candidate.slots.set(part.index, { event, id, scope, part });
     candidate.ids.add(id);
   }
-  return [...candidates.values()].flatMap((candidate) => {
+  const groups = [...candidates.values()].flatMap((candidate) => {
     if ([...candidate.ids].some((id) => redactedIds.has(id))) return [];
     const group = completeGroup(candidate);
     return group ? [group] : [];
   });
+  if (related) {
+    for (const bucket of related.buckets.values()) {
+      const group = completeRelatedGroup(bucket, related.invalidIds, redactedIds);
+      if (group) groups.push(group);
+    }
+  }
+  return groups;
 };
