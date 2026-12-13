@@ -631,8 +631,20 @@ export const useTimelineScrollLedgerController = ({
       : undefined);
   const { survivingAnchor, replaceCoreAnchor, prependAnchorKey } = historyPlan ?? {};
   const prevItemCountRef = useRef(itemCount);
+  // Mirror useHeldRowsLayout's `canHoldWithSpacer` hold so a commit that keeps the sizer held
+  // with a React-rendered `heldEndSpacer` during an active row report is not clobbered to 0px.
+  const heldWithSpacer =
+    !latestAtTop &&
+    unrenderedRowMoveRef.current &&
+    unrenderedInRowReportRef.current &&
+    !unrenderedRewrapRef.current &&
+    itemCount > 0 &&
+    prevItemCountRef.current > 0 &&
+    Boolean(virtualInnerRef.current?.style.height);
   const forceReleaseSpacer =
-    prevItemCountRef.current !== itemCount || unrenderedRewrapRef.current || resettingView;
+    (!heldWithSpacer && prevItemCountRef.current !== itemCount) ||
+    unrenderedRewrapRef.current ||
+    resettingView;
   useLayoutEffect(() => {
     prevItemCountRef.current = itemCount;
     const v = virtualizerRef.current;
@@ -651,9 +663,8 @@ export const useTimelineScrollLedgerController = ({
     touched.clear();
     if (
       imperativeSpacerRef.current &&
-      (!rowReportRef.current.held ||
+      ((!heldWithSpacer && (!rowReportRef.current.held || hasPendingVirtualizerAnchor(v))) ||
         forceReleaseSpacer ||
-        hasPendingVirtualizerAnchor(v) ||
         readVirtualizerHoldOffset(v) !== 0)
     ) {
       const spacer = heldEndSpacerRef.current;
