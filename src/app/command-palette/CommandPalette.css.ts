@@ -26,6 +26,7 @@ export const Input = style({
   selectors: { '&&&': { fontSize: toRem(16), minBlockSize: toRem(40) } },
   '@media': { '(pointer: coarse)': { selectors: { '&&&': { minBlockSize: toRem(44) } } } },
 });
+globalStyle(`${Input}${Input} > input`, { lineHeight: toRem(24) });
 
 // Truncate long page titles so the query still has room on narrow screens.
 export const PageChip = style([

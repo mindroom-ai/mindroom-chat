@@ -22,8 +22,8 @@ export const Bar = style({
   zIndex: 7,
   boxSizing: 'border-box',
   inlineSize: 'max-content',
-  maxInlineSize: `min(${toRem(480)}, calc(100% - 2 * ${config.space.S300}))`,
-  borderRadius: config.radii.Pill,
+  maxInlineSize: `min(${toRem(560)}, calc(100% - 2 * ${config.space.S300}))`,
+  borderRadius: toRem(22),
   padding: config.space.S200,
   display: 'flex',
   flexWrap: 'wrap',
@@ -33,19 +33,23 @@ export const Bar = style({
 });
 
 export const Field = style({
-  flex: `1 1 ${toRem(136)}`,
+  flex: '1 1 auto',
+  inlineSize: toRem(168),
   minInlineSize: 0,
 });
 
 export const Input = style({
   selectors: { '&&&': { borderRadius: config.radii.Pill } },
+  '@media': { '(pointer: fine)': { selectors: { '&&': { minBlockSize: toRem(30) } } } },
 });
+globalStyle(`${Input} > input`, { flex: '1 1 0%', minInlineSize: 0 });
 
 export const Status = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: config.space.S100,
   fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
 });
 
 export const Actions = style({

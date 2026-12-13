@@ -279,7 +279,7 @@ describe('RoomModelSettingTile', () => {
     renderTile(MODEL_DEF, catalog);
 
     open();
-    expect(screen.getByRole('combobox', { name: 'Runtime' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Runtime' })).toBeTruthy();
     fireEvent.click(defaultRow());
     await settle();
     expect(catalog.chooseRuntime).not.toHaveBeenCalled();
