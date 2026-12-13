@@ -463,7 +463,8 @@ describe('useDictationServer', () => {
     expect(state.send).toHaveBeenCalledWith(
       '/api/dictation/v1/status?room_id=!agent-room%3Aexample.org',
       expect.objectContaining({ method: 'GET' }),
-      expect.any(Function)
+      expect.any(Function),
+      undefined
     );
   });
 
