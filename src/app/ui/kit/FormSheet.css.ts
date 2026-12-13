@@ -13,11 +13,15 @@ export const Side = style({
 export const Sheet = style({
   display: 'flex',
   flexDirection: 'column',
-  inlineSize: 'min(30rem, calc(100vi - 2rem))',
   maxBlockSize: 'calc(100dvb - 2rem)',
   overflow: 'hidden',
   selectors: {
-    '&&': { borderRadius: toRem(18) },
+    '&&': {
+      // Override the Folds Dialog's width and 23.75rem max-width in either stylesheet order.
+      inlineSize: 'min(30rem, calc(100vi - 2rem))',
+      maxInlineSize: 'none',
+      borderRadius: toRem(18),
+    },
     [`${Side} > &`]: { blockSize: '100%', maxBlockSize: '100%' },
   },
 });
