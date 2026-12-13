@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
 
@@ -44,9 +44,29 @@ export const Tabs = style({
     },
   },
 });
+globalStyle(`${Tabs} > [role="tab"]`, {
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+});
 // Tabs sit 4 px (`S100`) apart in a sideways scroller; each reaches halfway across the gap and
 // 44 px vertically inside the strip's coarse padding.
 globalTouchTarget(`${Tabs} > [role="tab"]`, '2px');
+
+export const AuditLink = style({
+  ...strip,
+  columnGap: space.S200,
+  minBlockSize: toRem(36),
+  marginBlock: space.S100,
+  marginInline: space.S200,
+  paddingInline: space.S200,
+  borderRadius: radii.R300,
+  color: 'inherit',
+  textDecoration: 'none',
+  overflowWrap: 'anywhere',
+  ':hover': { backgroundColor: color.Background.ContainerHover },
+  ':focus-visible': { outline: `${borderWidth.B400} solid ${color.Primary.Main}` },
+  '@media': { '(pointer: coarse)': { minBlockSize: toRem(44) } },
+});
 
 /** The rows, a little apart, so the tinted ones that wait for an answer read as cards. */
 // Positioned: a row that left fades at its old place in the list (`useListMotion`).

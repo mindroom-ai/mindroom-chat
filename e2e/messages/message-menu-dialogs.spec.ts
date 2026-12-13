@@ -19,7 +19,7 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// Choosing an entry of a message's menu that opens a dialog (View Reactions, Read Receipts, View
+// Choosing an entry of a message's menu that opens a dialog (View Reactions, Read by, View
 // Source, Delete, Report Message) closes the menu: it does not stay open behind the dialog, where
 // it was drawn at the window's top-left corner, nor come back once the dialog closes. The menu
 // opens with real input: a right click and the More Options button on a desktop (1280 by 800), a
@@ -49,7 +49,7 @@ const TARGET = 'The warehouse crew moves the pallets to dock four before the ins
 /** Each menu entry that opens a dialog, and something only that dialog shows. */
 const ENTRIES: Array<[string, (page: Page) => Locator]> = [
   ['View Reactions', (page) => page.getByRole('dialog', { name: 'Reactions' })],
-  ['Read Receipts', (page) => page.getByText('Seen by', { exact: true })],
+  ['Read by', (page) => page.getByRole('dialog', { name: 'Read by' })],
   ['View Source', (page) => page.getByText('Source Code', { exact: true })],
   ['Delete', (page) => page.getByRole('dialog', { name: 'Delete Message' })],
   ['Report Message', (page) => page.getByRole('dialog', { name: 'Report Message' })],

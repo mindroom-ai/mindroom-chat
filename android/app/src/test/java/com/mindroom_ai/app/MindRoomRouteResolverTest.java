@@ -54,6 +54,8 @@ public class MindRoomRouteResolverTest {
             "/settings/general",
             "/canvases",
             "/usage",
+            "/audit",
+            "/audit/",
             "/p/example",
             "/p/example/files/a/b.txt",
             "/!space:mindroom.chat",

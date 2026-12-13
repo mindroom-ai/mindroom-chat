@@ -179,7 +179,10 @@
       }
     },
     "eventReaders": {
-      "close": "বন্ধ করুন"
+      "close": "বন্ধ করুন",
+      "readBy": "যাঁরা পড়েছেন",
+      "empty": "এখনও কোনো পড়ার সূচক দেখা যাচ্ছে না।",
+      "privacyNote": "শুধু তাঁদেরই দেখানো হয় যাঁদের প্রকাশ্য পড়ার সূচক এই বার্তা বা এর পরের কোনো বার্তা পর্যন্ত পৌঁছেছে। যাঁরা পড়ার সূচক গোপন রেখেছেন বা বন্ধ করেছেন, তাঁদের দেখানো হয় না। সূচক থাকলেই যে তাঁরা বার্তাটি পড়েছেন বা পড়ার কথা জানিয়েছেন, তা নিশ্চিত নয়।"
     },
     "imagePackContent": {
       "uploadFailed": "ছবিগুলো আপলোড করা যায়নি। আবার চেষ্টা করুন।",
@@ -776,11 +779,17 @@
       "failed": "চ্যাট শুরু করা যায়নি। আবার চেষ্টা করুন।"
     },
     "homeNav": {
+      "outsideSpaces": "স্পেসের বাইরে",
+      "dmsTab": "ডিএম",
+      "lists": "হোমের তালিকা",
+      "filterDms": "সরাসরি বার্তা ফিল্টার করুন",
+      "filterAgents": "এজেন্ট ফিল্টার করুন",
+      "noPeople": "এখনও কোনো পরিচিতি নেই।",
+      "chatBridges": "চ্যাট ব্রিজ",
       "options": "হোম বিকল্প",
       "addRooms": "রুম যোগ করুন",
       "directMessages": "সরাসরি বার্তা",
       "newDirectMessage": "নতুন সরাসরি বার্তা",
-      "showAllDirectMessages": "সব দেখান ({{count}})",
       "agents": "এজেন্ট",
       "agentActive": "এজেন্ট সক্রিয়"
     },
@@ -788,6 +797,8 @@
       "options": "সরাসরি বার্তার বিকল্প"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}}-এর রুম দেখান বা লুকান",
+      "allThreadsIn": "{{name}}-এর সব থ্রেড",
       "options": "স্পেস বিকল্প",
       "subspaceUnread": "{{name}}, অপঠিত বার্তা",
       "backToParent": "{{name}}-এ ফিরে যান",
@@ -1454,6 +1465,10 @@
       "forward": "সামনে"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "প্রথম সংযুক্তি মুছুন",
+        "deleteFirstAttachmentDescription": "শুধু প্রথম সংযুক্তিটি ({{filename}}) মুছে ফেলা হবে। বার্তার বাকি অংশ অপরিবর্তিত থাকবে। এই কাজটি পূর্বাবস্থায় ফেরানো যাবে না।"
+      },
       "mindroomMessage": {
         "copySection": "কপি",
         "copyAndForkSection": "কপি ও শাখা তৈরি"
@@ -2470,6 +2485,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "এজেন্টের পদক্ষেপ"
+  },
   "commandPalette": {
     "state": {
       "on": "চালু",
@@ -2500,6 +2518,9 @@
     "actions": {
       "goActivity": "কার্যকলাপে যান",
       "goActivityDescription": "উল্লেখ, উত্তর এবং যা আপনার অপেক্ষায় আছে",
+      "goAgentActions": "এজেন্টের পদক্ষেপ দেখুন",
+      "goAgentActionsDescription": "বিভিন্ন রুমে টুল কল ও এজেন্টের অন্যান্য পদক্ষেপ পর্যালোচনা করুন",
+      "goAgentActionsKeywords": "অডিট, লগ, ইতিহাস, টুল কল, এজেন্টের কার্যকলাপ, বাইরের সিস্টেমে পরিবর্তন",
       "openCurrentRoomMindroomSettings": "MindRoom রুম সেটিংস খুলুন",
       "openCurrentRoomMindroomSettingsDescription": "{{room}} এর জন্য MindRoom সেটিংস খুলুন"
     },
@@ -2978,23 +2999,22 @@
     "forMe": "আমার জন্য",
     "forMeHint": "শুধু সেই থ্রেডগুলো দেখান যেগুলোতে আপনি অংশ নেন, কোনো এজেন্ট আপনার হয়ে পোস্ট করেছে, বা আপনি পিন করেছেন",
     "roomForMeHint": "শুধু সেই থ্রেডগুলো দেখান যেগুলোতে আপনি অংশ নেন বা কোনো এজেন্ট আপনার হয়ে পোস্ট করেছে",
-    "emptyForMe": "এখনও আপনার জন্য কোনো থ্রেড নেই",
     "group": "গ্রুপ",
-    "groupHint": "অবস্থা অনুযায়ী গ্রুপ করুন",
     "columns": "কলাম",
     "columnsHint": "অবস্থার কলাম দেখান",
     "collapseColumn": "{{section}} গুটিয়ে নিন ({{count}})",
     "expandColumn": "{{section}} প্রসারিত করুন ({{count}})",
     "foldColumn": "গুটিয়ে নিন",
     "showMoreInColumn": "আরও {{count}}টি দেখান",
-    "sections": {
-      "working": "কাজ চলছে",
-      "later": "পরে",
-      "idle": "নিষ্ক্রিয়",
-      "quiet": "নীরব",
-      "resolved": "সমাধান করা"
-    },
     "live": {
+      "title": "সক্রিয় থ্রেড",
+      "resize": "সক্রিয় থ্রেড প্যানেলের আকার বদলান",
+      "groupHint": "অবস্থা অনুযায়ী সক্রিয় থ্রেড সাজান",
+      "empty": "এখানে সক্রিয় থ্রেড নেই।",
+      "emptyForMe": "এখানে আপনার জন্য সক্রিয় থ্রেড নেই।",
+      "outsideTitle": "অন্যত্র আপনাকে দরকার",
+      "outsideSpace": "{{spaceName}}-এর বাইরে",
+      "outsideEmpty": "অন্যত্র কোনো থ্রেডে আপনাকে দরকার নেই।",
       "tools": "টুল",
       "toolsRunning_one": "{{count}}টি চলছে",
       "toolsRunning_other": "{{count}}টি চলছে",

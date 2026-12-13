@@ -7,10 +7,12 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
+import {
+  getKnownThreadReplyCount,
+  getThreadRootCandidate,
+} from '../../event-store/threads/threadUtils';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';

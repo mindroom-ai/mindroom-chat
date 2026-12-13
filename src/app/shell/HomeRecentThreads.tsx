@@ -4,11 +4,13 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnoreLookup';
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { getThreadsPath } from '../routes/pathUtils';
-import { buildSidebarThreadEntries } from '../sidebar/threads/threadNavCategoryUtils';
+import { isSnoozedAt } from '../event-store/threads/threadSnooze';
+import { compareCrossRoomThreadEntries } from '../threads/cross-room/crossRoomThreadOrder';
 import { useThreadEntryRow } from '../sidebar/threads/ThreadNavItem';
 import {
   crossRoomThreadIndexAtom,
@@ -23,10 +25,19 @@ import * as css from './Home.css';
 /** How many threads Home lists. */
 const HOME_RECENT_THREADS = 4;
 
-function RecentThreadRow({ entry }: { entry: CrossRoomThreadIndexEntry }) {
+function RecentThreadRow({
+  entry,
+  showCachedRoot,
+}: {
+  entry: CrossRoomThreadIndexEntry;
+  showCachedRoot: boolean;
+}) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry);
+  const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
+    entry,
+    showCachedRoot
+  );
   if (!room) return null;
   const title = viewModel?.displayTitleText ?? entry.summaryText;
   // The thread's face: the first agent or person who answered in it, else whoever started it.
@@ -94,6 +105,7 @@ export function HomeRecentThreads() {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const navigate = useNavigate();
+  const showCachedRoots = !useServerSyncApplied(mx);
   const index = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const archived = useAtomValue(archivedRoomsAtom);
@@ -111,7 +123,11 @@ export function HomeRecentThreads() {
   // Renewed when a snooze ends, so its thread is listed again then, as in the sidebar.
   const now = useSnoozeNow(useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible]));
   const entries = useMemo(
-    () => buildSidebarThreadEntries(visible, [], new Set(), HOME_RECENT_THREADS, now),
+    () =>
+      visible
+        .filter((entry) => !entry.isResolved && !isSnoozedAt(entry.snoozedUntilTs, now))
+        .sort(compareCrossRoomThreadEntries)
+        .slice(0, HOME_RECENT_THREADS),
     [now, visible]
   );
   if (entries.length === 0) return null;
@@ -133,7 +149,7 @@ export function HomeRecentThreads() {
       </div>
       <ul className={css.ThreadList}>
         {entries.map((entry) => (
-          <RecentThreadRow key={entry.key} entry={entry} />
+          <RecentThreadRow key={entry.key} entry={entry} showCachedRoot={showCachedRoots} />
         ))}
       </ul>
     </section>

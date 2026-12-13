@@ -5,7 +5,6 @@ import { reachesSpaceDirectly } from '../matrix/state/spaceAncestors';
 import { getJoinedSubspaces, getSpaceOwnRooms } from '../matrix/state/useSpaceSearchRooms';
 import type { RoomToParents, RoomToUnread } from '../matrix/types/room';
 import { makeNavCategoryId } from '../ui/nav/closedNavCategories';
-import { type AttachedNode, attachSpaceSectionNodes } from './spaceSectionTree';
 
 export type SpaceRoomSection = {
   /** The space whose rooms this section lists (`rootSpaceId` for the top Rooms section). */
@@ -247,13 +246,13 @@ export type OrderedSpaceEntry = {
 };
 
 /**
- * Ordered, cycle-safe joined space entries: walks `railSpaceIds` with each space's joined
+ * Ordered, cycle-safe joined space entries: walks `orderedSpaceIds` with each space's joined
  * descendant sub-spaces in pre-order DFS (siblings sorted A to Z), then sweeps any remaining
  * joined spaces (parentless roots first, then mutual cycles/orphans, sorted A to Z).
  */
 export const getOrderedSpaceEntries = (
   mx: MatrixClient,
-  railSpaceIds: readonly string[],
+  orderedSpaceIds: readonly string[],
   joinedRoomIds: readonly string[],
   roomToParents: RoomToParents
 ): OrderedSpaceEntry[] => {
@@ -290,7 +289,7 @@ export const getOrderedSpaceEntries = (
     );
   };
 
-  railSpaceIds.forEach(emitTree);
+  orderedSpaceIds.forEach(emitTree);
   const remaining = sortRoomIdsByName(
     mx,
     joinedSpaceIds.filter((id) => !emitted.has(id))
@@ -305,28 +304,27 @@ export const getOrderedSpaceEntries = (
 export type HomeSpaceSections = {
   /** Visible ordinary rooms outside every joined space, sorted A to Z. */
   unspacedByName: string[];
-  /** Ordered joined space sections for Home (rail order + DFS sub-spaces + remaining sweep). */
+  /** Ordered joined space sections for Home (saved order + roots + DFS sub-spaces + remaining sweep). */
   sections: SpaceRoomSection[];
 };
 
 /**
  * Splits Home's visible ordinary rooms into unspaced rooms and ordered space sections:
- * spaces follow `railSpaceIds` with each space's joined descendants immediately below in pre-order
- * DFS, then any remaining joined spaces (e.g. mutual cycles or sub-spaces whose parent was left).
+ * spaces follow `orderedSpaceIds` with each space's joined descendants immediately below in
+ * pre-order DFS, then any remaining joined spaces (e.g. mutual cycles or spaces whose parent was left).
  * Rooms listed in any Matrix descendant sub-space are omitted from ancestor spaces regardless of
- * rail pin order. Read-only spaces with 0 direct rooms are kept when they have at least one kept
- * descendant section so parent containers stay collapsible in Home's nested tree.
+ * saved shortcut order. Keep empty/read-only spaces discoverable without a rail shortcut;
+ * permissions are checked separately when offering actions and accepting drops.
  */
 export const getHomeSpaceSections = (
   mx: MatrixClient,
-  railSpaceIds: readonly string[],
+  orderedSpaceIds: readonly string[],
   joinedRoomIds: string[],
   visibleRoomIds: string[],
   homeRoomsByName: string[],
   directs: Set<string>,
   roomToParents: RoomToParents,
-  chatRooms: ReadonlySet<string>,
-  canEditSpace: (spaceId: string) => boolean = () => false
+  chatRooms: ReadonlySet<string>
 ): HomeSpaceSections => {
   const build = createSectionBuilder(
     mx,
@@ -337,7 +335,7 @@ export const getHomeSpaceSections = (
     chatRooms
   );
 
-  const built = getOrderedSpaceEntries(mx, railSpaceIds, joinedRoomIds, roomToParents).map(
+  const built = getOrderedSpaceEntries(mx, orderedSpaceIds, joinedRoomIds, roomToParents).map(
     ({ spaceId, parentSpaceId, ancestorSpaceIds }) =>
       build(
         spaceId,
@@ -358,7 +356,7 @@ export const getHomeSpaceSections = (
   );
   const bySpace = new Map(built.map((section, index) => [section.spaceId, { section, index }]));
 
-  const deduped = built.map((section, index) => {
+  const sections = built.map((section, index) => {
     const listedBelow = new Set<string>();
     descendantsOf.get(section.spaceId)?.forEach((descendantId) => {
       const entry = bySpace.get(descendantId);
@@ -369,21 +367,6 @@ export const getHomeSpaceSections = (
     });
     return omitRooms(section, listedBelow);
   });
-
-  // Post-order prune on the display tree: keep empty read-only containers only when they have a
-  // kept descendant section, dropping truly empty read-only branches.
-  const keptSpaceIds = new Set<string>();
-  const prune = (node: AttachedNode<SpaceRoomSection>): boolean => {
-    let hasKeptDescendant = false;
-    node.children.forEach((child) => {
-      if (prune(child)) hasKeptDescendant = true;
-    });
-    const keep = !node.section.isEmpty || canEditSpace(node.section.spaceId) || hasKeptDescendant;
-    if (keep) keptSpaceIds.add(node.section.spaceId);
-    return keep;
-  };
-  attachSpaceSectionNodes(deduped).forEach(prune);
-  const sections = deduped.filter((section) => keptSpaceIds.has(section.spaceId));
 
   return { unspacedByName, sections };
 };

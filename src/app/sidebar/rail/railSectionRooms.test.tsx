@@ -6,8 +6,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
-import { useHomeRooms } from '../../matrix/state/useHomeRooms';
+import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { DirectTab } from './DirectTab';
+import { HomeTab } from './HomeTab';
 
 // The rail's Home and Direct Messages buttons count and mark read the rooms their pages list:
 // joined and not archived. A room the page hides adds nothing to the badge.
@@ -17,13 +18,19 @@ const { counted, client } = vi.hoisted(() => ({
   client: {
     getRoom: (roomId: string) => ({
       roomId,
-      getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
+      getLiveTimeline: () => ({
+        getState: () => ({
+          getStateEvents: () =>
+            roomId.startsWith('!space-') ? { getContent: () => ({ type: 'm.space' }) } : undefined,
+        }),
+      }),
     }),
     getRooms: () => [],
   },
 }));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
+vi.mock('../../settings/railButtons', () => ({ useRailButtons: () => ({ direct: true }) }));
 vi.mock('../../matrix/state/useUnread', () => ({
   useRoomsUnread: (roomIds: string[]) => {
     counted.roomIds = roomIds;
@@ -54,7 +61,15 @@ const seededStore = () => {
   const store = createStore();
   store.set(allRoomsAtom, {
     type: 'INITIALIZE',
-    rooms: ['!garden', '!archived-room', '!ada', '!archived-dm'],
+    rooms: [
+      '!garden',
+      '!shed',
+      '!space-root',
+      '!space-nested',
+      '!archived-room',
+      '!ada',
+      '!archived-dm',
+    ],
   });
   store.set(mDirectAtom, {
     type: 'INITIALIZE',
@@ -62,6 +77,14 @@ const seededStore = () => {
     rooms: new Set(['!ada', '!archived-dm', '!left-dm']),
   });
   store.set(archivedRoomsAtom, new Set(['!archived-room', '!archived-dm']));
+  store.set(roomToParentsAtom, {
+    type: 'INITIALIZE',
+    roomToParents: new Map([
+      ['!space-nested', new Set(['!space-root'])],
+      ['!shed', new Set(['!space-root', '!space-nested'])],
+    ]),
+    chatRooms: [],
+  });
   return store;
 };
 
@@ -73,21 +96,18 @@ describe('rail section rooms', () => {
     renderer = undefined;
   });
 
-  it('Home covers the joined Home rooms the user has not archived', () => {
-    let homeRooms: string[] = [];
-    function Probe() {
-      homeRooms = useHomeRooms();
-      return null;
-    }
+  it('Home counts every visible ordinary room once, including nested multi-parent rooms', () => {
     act(() => {
       renderer = create(
         <Provider store={seededStore()}>
-          <Probe />
+          <MemoryRouter>
+            <HomeTab />
+          </MemoryRouter>
         </Provider>
       );
     });
 
-    expect(homeRooms).toEqual(['!garden']);
+    expect(counted.roomIds).toEqual(['!garden', '!shed']);
   });
 
   it('Direct Messages counts the joined conversations the user has not archived', () => {

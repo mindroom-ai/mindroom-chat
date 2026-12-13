@@ -25,6 +25,8 @@ export type ThreadActionMenuGroup = {
   items: readonly ThreadActionMenuItem[];
 };
 
+export type ThreadSidebarPinAction = { pinned: boolean; onToggle: () => void };
+
 // The original menu is at least 220px wide. A narrow screen at a large Page Zoom (320px at 150%)
 // keeps a 0.5rem margin on each side instead.
 const threadActionsMenuStyle: CSSProperties = {
@@ -43,6 +45,7 @@ export type ThreadActionMenuGroupsOptions = {
   canEditState: boolean;
   canPin: boolean;
   pinned: boolean;
+  sidebarPin?: ThreadSidebarPinAction;
   ignored?: boolean;
   isResolved: boolean;
   snoozed: boolean;
@@ -81,6 +84,7 @@ export function buildThreadActionMenuGroups({
   canEditState,
   canPin,
   pinned,
+  sidebarPin,
   ignored = false,
   isResolved,
   snoozed,
@@ -127,6 +131,18 @@ export function buildThreadActionMenuGroups({
       label: pinned ? t('threadNav.unpin') : t('threadNav.pin'),
       icon: Icons.Pin,
       onSelect: onPin ?? noop,
+    });
+  }
+  if (sidebarPin) {
+    triageItems.push({
+      action: 'sidebarPin',
+      label: t(
+        sidebarPin.pinned
+          ? 'featureUi.lobby.hierarchyItemMenu.unpinFromSidebar'
+          : 'featureUi.lobby.hierarchyItemMenu.pinToSidebar'
+      ),
+      icon: Icons.Pin,
+      onSelect: sidebarPin.onToggle,
     });
   }
 

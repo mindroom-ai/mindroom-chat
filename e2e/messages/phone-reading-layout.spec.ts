@@ -111,7 +111,12 @@ const openSample = async (page: Page, sticky = false) => {
     roomId,
     AGENT,
     undefined,
-    sticky ? AI_RUN : { 'io.mindroom.stream_status': 'streaming' }
+    sticky
+      ? AI_RUN
+      : {
+          'io.mindroom.stream_status': 'streaming',
+          'io.mindroom.ai_run': { version: 1, run_id: 'fern-run' },
+        }
   );
   const threadReply = await say(
     sticky ? shortName : agent,
@@ -169,7 +174,18 @@ test('normal phone messages give readers the full row under the header', async (
   expect(followUpBody?.x).toBeCloseTo(16, 0);
   expect(followUpBody?.height).toBeLessThan(30);
   await readingGeometry(row(roomReply), 390, { agent: true });
-  await readingGeometry(row(shortReply), 390, { timed: true });
+  await test.step('a run without a model keeps the full sender target', async () => {
+    const reply = row(shortReply);
+    await expect(reply.getByRole('button', { name: /^Model: / })).toHaveCount(0);
+    await readingGeometry(reply, 390, { timed: true });
+    await reply
+      .getByRole('button', { name: 'Fern', exact: true })
+      .tap({ position: { x: 22, y: 42 } });
+    const profile = page.getByRole('dialog', { name: 'Fern', exact: true });
+    await expect(profile).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(profile).toBeHidden();
+  });
 
   await page.goto(thread);
   await readingGeometry(row(threadHuman), 390);
@@ -231,6 +247,33 @@ test('a long date does not clip the clock on a narrow, zoomed phone', async ({ p
       (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
     )
   ).toBe(true);
+});
+
+test('a long agent name leaves room for the full timestamp on a zoomed phone', async ({ page }) => {
+  await seedSettings(page, {
+    pageZoom: 150,
+    dateFormatString: 'DD MMM YYYY',
+    hour24Clock: true,
+  });
+  const { room, roomReply, row } = await openSample(page);
+  await page.clock.setFixedTime(Date.now() + 4 * 24 * 60 * 60 * 1000);
+  await page.goto(room);
+  const reply = row(roomReply);
+  await expect(reply.getByRole('button', { name: /Stub Large Model/ })).toBeVisible();
+  const time = reply.locator('[data-message-sender-line] time');
+  await expect(time).toHaveText(/\d+ \w+ \d{4} \d{2}:\d{2}$/);
+  const { hiddenDateWidth, clockEndInset } = await time.evaluate((node) => {
+    const [date, clock] = node.querySelectorAll<HTMLElement>('span[dir="auto"]');
+    if (!date || !clock) throw new Error('Incomplete timestamp');
+    const header = node.closest('[data-message-sender-line]');
+    if (!header) throw new Error('Missing message header');
+    return {
+      hiddenDateWidth: date.scrollWidth - date.clientWidth,
+      clockEndInset: header.getBoundingClientRect().right - clock.getBoundingClientRect().right,
+    };
+  });
+  expect(hiddenDateWidth).toBe(0);
+  expect(clockEndInset).toBeCloseTo(0, 0);
 });
 
 const checkToolbar = async (row: Locator, text: string, label: string, stickyGap?: number) => {

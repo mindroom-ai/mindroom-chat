@@ -199,7 +199,10 @@
       }
     },
     "eventReaders": {
-      "close": "إغلاق"
+      "close": "إغلاق",
+      "readBy": "من قرأ الرسالة",
+      "empty": "لا توجد إيصالات قراءة ظاهرة بعد.",
+      "privacyNote": "تظهر هنا فقط أسماء من أرسلوا إيصال قراءة علنيًا لهذه الرسالة أو لرسالة لاحقة. لا يظهر من جعلوا إيصالات القراءة خاصة أو عطّلوها. ولا يضمن الإيصال أن الشخص قرأ المحتوى أو أكّد اطّلاعه عليه."
     },
     "imagePackContent": {
       "uploadFailed": "تعذر رفع الصور. حاول مرة أخرى.",
@@ -840,11 +843,17 @@
       "failed": "تعذر بدء الدردشة. حاول مرة أخرى."
     },
     "homeNav": {
+      "outsideSpaces": "خارج المساحات",
+      "dmsTab": "المباشرة",
+      "lists": "قوائم الرئيسية",
+      "filterDms": "تصفية الرسائل المباشرة",
+      "filterAgents": "تصفية الوكلاء",
+      "noPeople": "لا توجد جهات اتصال بعد.",
+      "chatBridges": "جسور الدردشة",
       "options": "خيارات الرئيسية",
       "addRooms": "إضافة غرف",
       "directMessages": "الرسائل المباشرة",
       "newDirectMessage": "رسالة مباشرة جديدة",
-      "showAllDirectMessages": "عرض الكل (⁨{{count}}⁩)",
       "agents": "الوكلاء",
       "agentActive": "الوكيل نشط"
     },
@@ -852,6 +861,8 @@
       "options": "خيارات الرسائل المباشرة"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "إظهار غرف ⁨{{name}}⁩ أو طيّها",
+      "allThreadsIn": "كل المواضيع في ⁨{{name}}⁩",
       "options": "خيارات المساحة",
       "subspaceUnread": "⁨{{name}}⁩، رسائل غير مقروءة",
       "backToParent": "العودة إلى ⁨{{name}}⁩",
@@ -1554,6 +1565,10 @@
       "forward": "إلى الأمام"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "حذف المرفق الأول",
+        "deleteFirstAttachmentDescription": "سيُحذف المرفق الأول فقط (⁨{{filename}}⁩). سيبقى باقي الرسالة. لا يمكن التراجع عن هذا الإجراء."
+      },
       "mindroomMessage": {
         "copySection": "النسخ",
         "copyAndForkSection": "النسخ والتفريع"
@@ -2830,6 +2845,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "إجراءات الوكلاء"
+  },
   "commandPalette": {
     "state": {
       "on": "تشغيل",
@@ -2860,6 +2878,9 @@
     "actions": {
       "goActivity": "الانتقال إلى النشاط",
       "goActivityDescription": "الإشارات والردود وما ينتظرك",
+      "goAgentActions": "انتقل إلى إجراءات الوكلاء",
+      "goAgentActionsDescription": "راجع استدعاءات الأدوات وإجراءات الوكلاء الأخرى في مختلف الغرف",
+      "goAgentActionsKeywords": "تدقيق، سجل، تاريخ، استدعاءات الأدوات، نشاط الوكلاء، تعديلات في أنظمة خارجية",
       "openCurrentRoomMindroomSettings": "فتح إعدادات MindRoom للغرفة",
       "openCurrentRoomMindroomSettingsDescription": "فتح إعدادات MindRoom لـ ⁨{{room}}⁩"
     },
@@ -3402,23 +3423,22 @@
     "forMe": "لي",
     "forMeHint": "سلاسل المحادثات التي تشارك فيها، أو التي نشر فيها وكيل بالنيابة عنك، أو التي ثبّتها أنت فقط",
     "roomForMeHint": "سلاسل المحادثات التي تشارك فيها أو التي نشر فيها وكيل بالنيابة عنك فقط",
-    "emptyForMe": "لا توجد سلاسل محادثات لك بعد",
     "group": "تجميع",
-    "groupHint": "تجميع حسب الحالة",
     "columns": "أعمدة",
     "columnsHint": "عرض أعمدة الحالة",
     "collapseColumn": "طي ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "expandColumn": "توسيع ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "foldColumn": "طي",
     "showMoreInColumn": "عرض ⁨{{count}}⁩ إضافية",
-    "sections": {
-      "working": "قيد العمل",
-      "later": "لاحقًا",
-      "idle": "خاملة",
-      "quiet": "هادئة",
-      "resolved": "محلولة"
-    },
     "live": {
+      "title": "المواضيع النشطة",
+      "resize": "تغيير حجم المواضيع النشطة",
+      "groupHint": "تجميع المواضيع النشطة حسب الحالة",
+      "empty": "لا توجد مواضيع نشطة هنا.",
+      "emptyForMe": "لا توجد مواضيع نشطة تخصّك هنا.",
+      "outsideTitle": "تحتاج إليك في أماكن أخرى",
+      "outsideSpace": "خارج ⁨{{spaceName}}⁩",
+      "outsideEmpty": "لا توجد مواضيع تحتاج إليك في أماكن أخرى.",
       "tools": "الأدوات",
       "toolsRunning_zero": "⁨{{count}}⁩ قيد التشغيل",
       "toolsRunning_one": "⁨{{count}}⁩ قيد التشغيل",

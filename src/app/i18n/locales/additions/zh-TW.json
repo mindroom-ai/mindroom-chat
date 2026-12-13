@@ -174,7 +174,10 @@
       }
     },
     "eventReaders": {
-      "close": "關閉"
+      "close": "關閉",
+      "readBy": "已讀成員",
+      "empty": "目前沒有可顯示的已讀回條。",
+      "privacyNote": "這裡只列出對這則訊息或之後的訊息傳送過公開已讀回條的人。將已讀回條設為私人或關閉已讀回條的人不會列出。有已讀回條並不代表對方確實閱讀或確認了訊息內容。"
     },
     "imagePackContent": {
       "uploadFailed": "無法上傳圖片，請再試一次。",
@@ -760,11 +763,17 @@
       "failed": "無法開始聊天，請再試一次。"
     },
     "homeNav": {
+      "outsideSpaces": "空間之外",
+      "dmsTab": "私訊",
+      "lists": "首頁清單",
+      "filterDms": "篩選私人訊息",
+      "filterAgents": "篩選代理程式",
+      "noPeople": "目前沒有聯絡人。",
+      "chatBridges": "聊天橋接",
       "options": "首頁選項",
       "addRooms": "新增房間",
       "directMessages": "私訊",
       "newDirectMessage": "新增私訊",
-      "showAllDirectMessages": "顯示全部 ({{count}})",
       "agents": "代理",
       "agentActive": "代理正在執行"
     },
@@ -772,6 +781,8 @@
       "options": "私訊選項"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "展開或收合 {{name}} 中的聊天室",
+      "allThreadsIn": "{{name}} 中的所有討論串",
       "options": "空間選項",
       "subspaceUnread": "{{name}}，有未讀訊息",
       "backToParent": "返回 {{name}}",
@@ -1429,6 +1440,10 @@
       "forward": "前進"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "刪除第一個附件",
+        "deleteFirstAttachmentDescription": "只會刪除第一個附件（{{filename}}）。訊息的其餘部分將保留。此操作無法復原。"
+      },
       "mindroomMessage": {
         "copySection": "複製",
         "copyAndForkSection": "複製與分支"
@@ -2380,6 +2395,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "代理程式操作"
+  },
   "commandPalette": {
     "state": {
       "on": "開",
@@ -2410,6 +2428,9 @@
     "actions": {
       "goActivity": "前往動態",
       "goActivityDescription": "提及、回覆和等待你處理的事項",
+      "goAgentActions": "前往代理程式操作",
+      "goAgentActionsDescription": "查看各聊天室中的工具呼叫及代理程式的其他操作",
+      "goAgentActionsKeywords": "稽核、日誌、歷史記錄、工具呼叫、代理程式活動、寫入外部系統",
       "openCurrentRoomMindroomSettings": "開啟 MindRoom 房間設定",
       "openCurrentRoomMindroomSettingsDescription": "開啟 {{room}} 的 MindRoom 設定"
     },
@@ -2872,23 +2893,22 @@
     "forMe": "與我相關",
     "forMeHint": "只顯示你參與過、代理程式代你發過訊息或你已釘選的討論串",
     "roomForMeHint": "只顯示你參與過或代理程式代你發過訊息的討論串",
-    "emptyForMe": "目前沒有與你相關的討論串",
     "group": "分組",
-    "groupHint": "依狀態分組",
     "columns": "分欄",
     "columnsHint": "依狀態分欄顯示",
     "collapseColumn": "摺疊{{section}} ({{count}})",
     "expandColumn": "展開{{section}} ({{count}})",
     "foldColumn": "摺疊",
     "showMoreInColumn": "再顯示 {{count}} 項",
-    "sections": {
-      "working": "進行中",
-      "later": "稍後",
-      "idle": "閒置",
-      "quiet": "安靜",
-      "resolved": "已解決"
-    },
     "live": {
+      "title": "活躍討論串",
+      "resize": "調整活躍討論串面板大小",
+      "groupHint": "依狀態將活躍討論串分組",
+      "empty": "這裡沒有活躍討論串。",
+      "emptyForMe": "這裡沒有與你相關的活躍討論串。",
+      "outsideTitle": "其他位置待你處理",
+      "outsideSpace": "{{spaceName}} 以外",
+      "outsideEmpty": "其他位置沒有待你處理的討論串。",
       "tools": "工具",
       "toolsRunning_other": "{{count}} 個執行中",
       "toolsRunningNamed_other": "{{count}} 個執行中：{{names}}",

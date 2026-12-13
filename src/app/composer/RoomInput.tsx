@@ -686,6 +686,7 @@ export function RoomInput({
     recipientId: askedAgent,
     hidden: conversationHidden,
     autocomplete: autocompleteMenuOpen,
+    phone,
     trackSelectionRange: !phone,
     onOpen: closeAutocomplete,
     transcriber: dictation.instructionTranscriber,
@@ -1375,6 +1376,12 @@ export function RoomInput({
           phone={phone}
         />
       )}
+      <ComposerAiEdit
+        ai={aiEdit}
+        phone={phone}
+        floating
+        hasFloatingUploadBoard={stagedDraftKey === undefined && !!attachments.board}
+      />
       <CustomEditor
         editor={editor}
         editableName="RoomInput"

@@ -31,6 +31,14 @@ import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
+import {
+  attachmentSendRows,
+  EMPTY_ATTACHMENT_SEND_ROWS,
+  expandAttachmentSendRows,
+  hiddenBeforeAttachmentSendFolding,
+  loadedAttachmentSendChildren,
+  ownsAttachmentSendRow,
+} from './attachmentSendRows';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { hasGroupRenderers } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
@@ -43,8 +51,7 @@ import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
-import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
@@ -219,14 +226,6 @@ export function RoomRowsTimeline({
     showThreadRepliesInRoom,
   ]);
   const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
-  const getImageSlides = useTimelineImageSlides({
-    mx,
-    room,
-    events: loadedRoomRows,
-    rowTimelineSet,
-    isHiddenByPlugin: isHiddenByThreadIgnore,
-    ignoredUsersSet,
-  });
   const approvalTimeline = useThreadApprovalTimeline(
     loadedRoomRows,
     ignoredUsersSet,
@@ -309,19 +308,6 @@ export function RoomRowsTimeline({
     ]
   );
 
-  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
-    events: loadedRoomRows,
-    // Unlike thread row content, this getter has no revision for in-place SDK changes.
-    getContent: (event) => getRoomRowContent(event),
-    isHidden: isHiddenWithoutPastes,
-    keepFile: pasteFileOwnsRow({
-      pinnedIds: revealedIdsRef.current,
-      forksByPoint: feature.forksByPoint,
-      threadBadges: showThreadRepliesInRoom ? undefined : threadIndex.threadRecordMap,
-      timelineSetFor: timelineSetForRow,
-    }),
-  });
-
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.
   const roomSurfaceShown = !compactViewRequested;
   const { threadReturnPlace, returnedRef, setFocusItem } = state;
@@ -345,6 +331,69 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
+  const attachmentSends = useMemo(() => {
+    void rowDataRevision;
+    if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
+    const pinned = new Set(membershipPinnedIds);
+    if (findResultId) pinned.add(findResultId);
+    return attachmentSendRows({
+      room,
+      rows: state.loadedWindowRows,
+      loadedChildren: showThreadRepliesInRoom
+        ? undefined
+        : (event) => loadedAttachmentSendChildren(room, event),
+      getContent: getRoomRowContent,
+      isHidden: (event) =>
+        isHiddenWithoutPastes(event) ||
+        voiceTranscripts.byVoiceId.has(event.getId() ?? '') ||
+        voiceTranscripts.pendingVoiceIds.has(event.getId() ?? ''),
+      keepsRow: (event) =>
+        ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, feature.forksByPoint),
+    });
+  }, [
+    feature.forksByPoint,
+    findResultId,
+    findSearching,
+    isHiddenWithoutPastes,
+    membershipPinnedIds,
+    room,
+    rowDataRevision,
+    rowTimelineSet,
+    showThreadRepliesInRoom,
+    state.loadedWindowRows,
+    voiceTranscripts,
+  ]);
+  const roomRowsWithAttachmentMembers = useMemo(
+    () =>
+      showThreadRepliesInRoom
+        ? loadedRoomRows
+        : expandAttachmentSendRows(loadedRoomRows, attachmentSends),
+    [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]
+  );
+  const getImageSlides = useTimelineImageSlides({
+    mx,
+    room,
+    events: roomRowsWithAttachmentMembers,
+    rowTimelineSet,
+    isHiddenByPlugin: isHiddenByThreadIgnore,
+    ignoredUsersSet,
+  });
+  const { pasteAttachments, isHiddenBeforeFolding: isHiddenWithPastes } = usePasteAttachmentPlan({
+    events: roomRowsWithAttachmentMembers,
+    // Unlike thread row content, this getter has no revision for in-place SDK changes.
+    getContent: (event) => getRoomRowContent(event),
+    isHidden: isHiddenWithoutPastes,
+    keepFile: pasteFileOwnsRow({
+      pinnedIds: revealedIdsRef.current,
+      forksByPoint: feature.forksByPoint,
+      threadBadges: showThreadRepliesInRoom ? undefined : threadIndex.threadRecordMap,
+      timelineSetFor: timelineSetForRow,
+    }),
+  });
+  const isHiddenBeforeFolding = useMemo(
+    () => hiddenBeforeAttachmentSendFolding(attachmentSends, isHiddenWithPastes),
+    [attachmentSends, isHiddenWithPastes]
+  );
   const shelfRows = useMemo(() => {
     void rowDataRevision;
     const { start } = stateRange;
@@ -411,6 +460,7 @@ export function RoomRowsTimeline({
         approvalTimeline,
         voiceTranscripts,
         pasteAttachments,
+        attachmentSends,
         workflowRunShelves,
         forksByPoint: feature.forksByPoint,
         editingEventId: feature.editingEventId,
@@ -425,6 +475,7 @@ export function RoomRowsTimeline({
         approvalTimeline,
         voiceTranscripts,
         pasteAttachments,
+        attachmentSends,
         workflowRunShelves,
         feature.forksByPoint,
         feature.editingEventId,
@@ -437,7 +488,12 @@ export function RoomRowsTimeline({
     !findSearching && !latestAtTop,
     collectBreakBeforeEventIds
   );
-  const groupedTailIds = pluginGroups?.hiddenEventIds;
+  const groupedTailIds = useMemo(() => {
+    const { hiddenEventIds } = attachmentSends;
+    const pluginIds = pluginGroups?.hiddenEventIds;
+    if (hiddenEventIds.size === 0) return pluginIds;
+    return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
+  }, [attachmentSends, pluginGroups]);
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
@@ -842,6 +898,7 @@ export function RoomRowsTimeline({
       approvalTimeline,
       voiceTranscripts,
       pasteAttachments,
+      attachmentSends,
       workflowRunShelves,
       pluginGroups,
       handleOpenReply,
@@ -851,6 +908,7 @@ export function RoomRowsTimeline({
       approvalTimeline,
       voiceTranscripts,
       pasteAttachments,
+      attachmentSends,
       workflowRunShelves,
       pluginGroups,
       handleOpenReply,

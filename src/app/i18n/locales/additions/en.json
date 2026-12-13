@@ -179,7 +179,10 @@
       }
     },
     "eventReaders": {
-      "close": "Close"
+      "close": "Close",
+      "readBy": "Read by",
+      "empty": "No visible read receipts yet.",
+      "privacyNote": "Only shows people whose public read receipt reached this message or later. People with private or disabled read receipts aren't listed, and a receipt doesn't guarantee they read or acknowledged the content."
     },
     "imagePackContent": {
       "uploadFailed": "Couldn't upload the images. Try again.",
@@ -776,11 +779,17 @@
       "failed": "Could not start the chat. Try again."
     },
     "homeNav": {
+      "outsideSpaces": "Outside spaces",
+      "dmsTab": "DMs",
+      "lists": "Home lists",
+      "filterDms": "Filter direct messages",
+      "filterAgents": "Filter agents",
+      "noPeople": "No contacts yet.",
+      "chatBridges": "Chat bridges",
       "options": "Home Options",
       "addRooms": "Add rooms",
       "directMessages": "Direct messages",
       "newDirectMessage": "New direct message",
-      "showAllDirectMessages": "Show all ({{count}})",
       "agents": "Agents",
       "agentActive": "Agent active"
     },
@@ -788,6 +797,8 @@
       "options": "Direct Messages Options"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Toggle rooms in {{name}}",
+      "allThreadsIn": "All threads in {{name}}",
       "options": "Space Options",
       "subspaceUnread": "{{name}}, unread messages",
       "backToParent": "Back to {{name}}",
@@ -1454,6 +1465,10 @@
       "forward": "Forward"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Delete first attachment",
+        "deleteFirstAttachmentDescription": "Only the first attachment ({{filename}}) will be deleted. The rest of the message will remain. This can’t be undone."
+      },
       "mindroomMessage": {
         "copySection": "Copy",
         "copyAndForkSection": "Copy & Fork"
@@ -2470,6 +2485,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Agent actions"
+  },
   "commandPalette": {
     "state": {
       "on": "On",
@@ -2500,6 +2518,9 @@
     "actions": {
       "goActivity": "Go to Activity",
       "goActivityDescription": "Mentions, replies and what waits for you",
+      "goAgentActions": "Go to agent actions",
+      "goAgentActionsDescription": "Review tool calls and other agent actions across rooms",
+      "goAgentActionsKeywords": "audit, log, history, tool calls, agent activity, external writes",
       "openCurrentRoomMindroomSettings": "Open MindRoom Room Settings",
       "openCurrentRoomMindroomSettingsDescription": "Open MindRoom settings for {{room}}"
     },
@@ -2978,23 +2999,22 @@
     "forMe": "For me",
     "forMeHint": "Only threads you take part in, that an agent posted for you, or that you pinned",
     "roomForMeHint": "Only threads you take part in or that an agent posted for you",
-    "emptyForMe": "No threads for you yet",
     "group": "Group",
-    "groupHint": "Group by status",
     "columns": "Columns",
     "columnsHint": "Show status columns",
     "collapseColumn": "Collapse {{section}} ({{count}})",
     "expandColumn": "Expand {{section}} ({{count}})",
     "foldColumn": "Fold",
     "showMoreInColumn": "Show {{count}} more",
-    "sections": {
-      "working": "Working",
-      "later": "Later",
-      "idle": "Idle",
-      "quiet": "Quiet",
-      "resolved": "Resolved"
-    },
     "live": {
+      "title": "Live threads",
+      "resize": "Resize Live threads",
+      "groupHint": "Group live threads by status",
+      "empty": "No live threads here.",
+      "emptyForMe": "No live threads for you here.",
+      "outsideTitle": "Needs you elsewhere",
+      "outsideSpace": "Outside {{spaceName}}",
+      "outsideEmpty": "No threads need you elsewhere.",
       "tools": "Tools",
       "toolsRunning_one": "{{count}} running",
       "toolsRunning_other": "{{count}} running",

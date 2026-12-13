@@ -1,6 +1,5 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { buildThreadReplyCountMap } from '../threads/threadUtils';
-import { getKnownThreadReplyCount } from '../threads/threadRecord';
+import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
 
 export const getRoomDerivedThreadSnapshotState = ({
   threadId,

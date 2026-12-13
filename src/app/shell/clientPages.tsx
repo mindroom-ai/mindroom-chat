@@ -47,6 +47,7 @@ export { Lobby } from '../spaces/lobby/Lobby';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 export { Canvases } from '../canvas/page/Canvases';
 export { UsagePage } from '../usage/UsagePage';
+export { AgentAuditPage } from '../agent-audit/AgentAuditPage';
 export { FeaturedRooms } from '../rooms/explore/Featured';
 export { PublicRooms } from '../rooms/explore/Server';
 export { Invites } from '../notifications/inbox/Invites';

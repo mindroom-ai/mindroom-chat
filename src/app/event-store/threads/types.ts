@@ -100,6 +100,8 @@ export type HydratedThreadCachePage = {
 
 export type ThreadRecord = ThreadId & {
   rootEventId?: string;
+  /** Presentation-only adjustment, not an SDK count or a cache coverage count. */
+  foldedAttachmentReplies?: number;
   presentation: ThreadPresentationSnapshot;
   status: ThreadStatusSnapshot;
   cache: ThreadCacheCoverage;

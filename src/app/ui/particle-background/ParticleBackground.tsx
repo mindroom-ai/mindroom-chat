@@ -14,6 +14,18 @@ const DESKTOP_PARTICLE_COUNT = 120000;
 const HIGH_DENSITY_PARTICLE_COUNT = 80000;
 const TOUCH_PARTICLE_COUNT = 40000;
 
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && (window.matchMedia?.(REDUCED_MOTION_QUERY).matches ?? false);
+
+const subscribeReducedMotion = (onChange: () => void) => {
+  if (typeof window === 'undefined') return () => undefined;
+  const query = window.matchMedia?.(REDUCED_MOTION_QUERY);
+  query?.addEventListener?.('change', onChange);
+  return () => query?.removeEventListener?.('change', onChange);
+};
+
 export function resolveMindRoomParticleCount() {
   if (typeof window === 'undefined') {
     return HIGH_DENSITY_PARTICLE_COUNT;
@@ -54,7 +66,13 @@ export function MindRoomParticleBackground({
   position = 'absolute',
   selfContained = false,
 }: MindRoomParticleBackgroundProps) {
-  const software = React.useMemo(() => rendersWebGLOnCpu(), []);
+  // Hiding the canvas with CSS does not stop its WebGL rendering.
+  const reducedMotion = React.useSyncExternalStore(
+    subscribeReducedMotion,
+    prefersReducedMotion,
+    () => false
+  );
+  const software = React.useMemo(() => !reducedMotion && rendersWebGLOnCpu(), [reducedMotion]);
   const particleCount = React.useMemo(() => resolveMindRoomParticleCount(), []);
   const particleTheme = PARTICLE_THEMES[useParticleThemeName()];
   const options = React.useMemo<ParticularDriftUserOptions>(
@@ -98,22 +116,24 @@ export function MindRoomParticleBackground({
       }
       aria-hidden="true"
     >
-      <ParticularDriftCanvas
-        className={css.ParticleCanvas}
-        imageUrl={MINDROOM_CLIENT_BRANDING.logoSrc}
-        options={options}
-        style={
-          selfContained
-            ? {
-                width: '100%',
-                height: '100%',
-                opacity: 1,
-                pointerEvents: 'auto',
-                touchAction: 'none',
-              }
-            : undefined
-        }
-      />
+      {!reducedMotion && (
+        <ParticularDriftCanvas
+          className={css.ParticleCanvas}
+          imageUrl={MINDROOM_CLIENT_BRANDING.logoSrc}
+          options={options}
+          style={
+            selfContained
+              ? {
+                  width: '100%',
+                  height: '100%',
+                  opacity: 1,
+                  pointerEvents: 'auto',
+                  touchAction: 'none',
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 }

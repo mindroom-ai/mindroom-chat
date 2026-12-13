@@ -20,10 +20,12 @@ import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
+import { getCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
+
+export { getCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
 
 export const MAX_CROSS_ROOM_INDEX_ENTRIES = 5000;
 export const CROSS_ROOM_INDEX_EVICTION_SLACK = 250;
-const KEY_SEPARATOR = '\u0000';
 
 export type CrossRoomThreadIndexEntry = {
   key: string;
@@ -48,6 +50,8 @@ export type CrossRoomThreadIndexEntry = {
   isInvolved: boolean;
   // For me before any sidebar pin exception.
   isForUser: boolean;
+  /** The cached root names the viewer as sender, while the SDK has no root. */
+  cachedOwnRoot?: boolean;
   summaryText: string;
   rootPreviewText: string;
   searchableText: string;
@@ -79,21 +83,6 @@ export const crossRoomThreadIndexAtom = atom<CrossRoomThreadIndexSnapshot>(
 export const crossRoomThreadIndexBootstrappedAtom = atom(
   (get) => get(crossRoomThreadIndexAtom).bootstrapped
 );
-
-export const getCrossRoomThreadIndexKey = (roomId: string, threadRootId: string): string =>
-  `${roomId}${KEY_SEPARATOR}${threadRootId}`;
-
-export const parseCrossRoomThreadIndexKey = (
-  key: string
-): { roomId: string; threadRootId: string } | undefined => {
-  const separatorIndex = key.indexOf(KEY_SEPARATOR);
-  if (separatorIndex <= 0 || separatorIndex >= key.length - 1) return undefined;
-
-  return {
-    roomId: key.slice(0, separatorIndex),
-    threadRootId: key.slice(separatorIndex + KEY_SEPARATOR.length),
-  };
-};
 
 const getEntryIndexedEventIds = (entry: CrossRoomThreadIndexEntry): string[] => {
   const indexedEventIds = (entry as { indexedEventIds?: string[] }).indexedEventIds;

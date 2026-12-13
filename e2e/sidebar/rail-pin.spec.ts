@@ -24,6 +24,7 @@ const SELECTED_HOVER_INDICATOR = 32;
 // Headless Chromium hides scrollbars; desktop browsers with classic scrollbars show them, and a
 // scrollbar would take width from the rail.
 test.use({
+  serviceWorkers: 'block', // Deployment and Local MindRoom routes must still apply after reload.
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
 });
 

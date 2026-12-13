@@ -189,7 +189,10 @@
       }
     },
     "eventReaders": {
-      "close": "Закрыть"
+      "close": "Закрыть",
+      "readBy": "Кто прочитал",
+      "empty": "Видимых отчётов о прочтении пока нет.",
+      "privacyNote": "Здесь показаны только те, у кого есть общедоступный отчёт о прочтении этого или более позднего сообщения. Те, кто скрыл или отключил отчёты, в список не попадают. Отчёт не гарантирует, что человек прочитал сообщение или принял его к сведению."
     },
     "imagePackContent": {
       "uploadFailed": "Не удалось загрузить изображения. Повторите попытку.",
@@ -808,11 +811,17 @@
       "failed": "Не удалось начать чат. Повторите попытку."
     },
     "homeNav": {
+      "outsideSpaces": "Вне пространств",
+      "dmsTab": "Личные",
+      "lists": "Списки на главной",
+      "filterDms": "Фильтр личных сообщений",
+      "filterAgents": "Фильтр агентов",
+      "noPeople": "Пока нет контактов.",
+      "chatBridges": "Чат-мосты",
       "options": "Параметры главной",
       "addRooms": "Добавить комнаты",
       "directMessages": "Личные сообщения",
       "newDirectMessage": "Новое личное сообщение",
-      "showAllDirectMessages": "Показать все ({{count}})",
       "agents": "Агенты",
       "agentActive": "Агент активен"
     },
@@ -820,6 +829,8 @@
       "options": "Параметры личных сообщений"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Показать или скрыть комнаты в {{name}}",
+      "allThreadsIn": "Все ветки в {{name}}",
       "options": "Параметры пространства",
       "subspaceUnread": "{{name}}, непрочитанные сообщения",
       "backToParent": "Назад в {{name}}",
@@ -1504,6 +1515,10 @@
       "forward": "Вперёд"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Удалить первое вложение",
+        "deleteFirstAttachmentDescription": "Будет удалено только первое вложение ({{filename}}). Остальная часть сообщения сохранится. Это действие нельзя отменить."
+      },
       "mindroomMessage": {
         "copySection": "Копировать",
         "copyAndForkSection": "Копировать и ответвить"
@@ -2650,6 +2665,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Действия агентов"
+  },
   "commandPalette": {
     "state": {
       "on": "Вкл",
@@ -2680,6 +2698,9 @@
     "actions": {
       "goActivity": "Перейти к активности",
       "goActivityDescription": "Упоминания, ответы и то, что ждёт вас",
+      "goAgentActions": "Перейти к действиям агентов",
+      "goAgentActionsDescription": "Просмотрите вызовы инструментов и другие действия агентов в разных комнатах",
+      "goAgentActionsKeywords": "аудит, журнал, история, вызовы инструментов, активность агентов, запись во внешние системы",
       "openCurrentRoomMindroomSettings": "Открыть настройки MindRoom комнаты",
       "openCurrentRoomMindroomSettingsDescription": "Открыть настройки MindRoom для {{room}}"
     },
@@ -3190,23 +3211,22 @@
     "forMe": "Для меня",
     "forMeHint": "Только ветки, в которых вы участвуете, в которых агент написал от вашего имени или которые вы закрепили",
     "roomForMeHint": "Только ветки, в которых вы участвуете или в которых агент написал от вашего имени",
-    "emptyForMe": "Пока нет веток для вас",
     "group": "Группы",
-    "groupHint": "Группировать по статусу",
     "columns": "Колонки",
     "columnsHint": "Показать колонки статусов",
     "collapseColumn": "Свернуть {{section}} ({{count}})",
     "expandColumn": "Развернуть {{section}} ({{count}})",
     "foldColumn": "Свернуть",
     "showMoreInColumn": "Показать ещё {{count}}",
-    "sections": {
-      "working": "В работе",
-      "later": "Позже",
-      "idle": "Неактивные",
-      "quiet": "Тихие",
-      "resolved": "Решённые"
-    },
     "live": {
+      "title": "Активные ветки",
+      "resize": "Изменить размер панели активных веток",
+      "groupHint": "Сгруппировать активные ветки по статусу",
+      "empty": "Здесь нет активных веток.",
+      "emptyForMe": "Здесь нет активных веток для вас.",
+      "outsideTitle": "Ждут вас в других местах",
+      "outsideSpace": "Вне {{spaceName}}",
+      "outsideEmpty": "В других местах вас не ждёт ни одна ветка.",
       "tools": "Инструменты",
       "toolsRunning_one": "{{count}} выполняется",
       "toolsRunning_few": "{{count}} выполняются",
