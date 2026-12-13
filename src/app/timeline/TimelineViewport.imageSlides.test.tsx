@@ -75,5 +75,8 @@ it('reads relation-only edits for both a Classic thread-reply anchor and its fol
   ]);
   // If the row uses a fork-prefix set, it wins over the grouped member's thread lookup.
   rerender(new Set(['$photo0']));
-  expect(result.current.getSlides().map((slide) => slide.body)).toEqual(['old0.png', 'edited1.png']);
+  expect(result.current.getSlides().map((slide) => slide.body)).toEqual([
+    'old0.png',
+    'edited1.png',
+  ]);
 });
