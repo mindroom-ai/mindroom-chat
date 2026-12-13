@@ -9,6 +9,7 @@ import {
 import {
   joinRoom,
   matrixFetch,
+  sendMessageEdit,
   sendRoomMessage,
   sendThreadInRoom,
   setDirectAccountData,
@@ -227,9 +228,12 @@ test('saves privately, opens exact messages and threads from Activity, and remov
   await expect(savedTab).toHaveAttribute('aria-selected', 'true');
 });
 
-test('forwards cleanly to a cold room thread, a room timeline, and a DM', async ({ page }) => {
+test('forwards cleanly to a cold room thread, a room timeline, and a DM', async ({
+  page,
+  context,
+}) => {
   test.setTimeout(150_000);
-  const { room, root, reply, peer, targets } = await fixture(page, 'forward', true);
+  const { room, root, reply, peer, viewer, targets } = await fixture(page, 'forward', true);
   const { target, direct, thread } = targets!;
   await page.goto(pathFor(room, root, reply));
   const message = rowFor(page, reply);
@@ -239,7 +243,8 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
     name: RegExp,
     group: string,
     threadId?: string,
-    note?: string
+    note?: string,
+    includeSource?: boolean
   ) => {
     await openMessageMenu(page, message, REPLY, false);
     await page.getByText('Forward', { exact: true }).click();
@@ -255,6 +260,12 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
     if (threadId) {
       await expect(picker.locator(`option[value="${threadId}"]`)).toBeAttached({ timeout: 30_000 });
       await picker.selectOption(threadId);
+    }
+    const sourceLink = dialog.getByRole('switch', { name: 'Include source link' });
+    const sameRoom = destination === room;
+    await expect(sourceLink).toHaveAttribute('aria-checked', String(sameRoom));
+    if (includeSource !== undefined && sameRoom !== includeSource) {
+      await sourceLink.click();
     }
     if (note) await dialog.getByRole('textbox', { name: 'Add a note (optional)' }).fill(note);
     const received = page.waitForResponse(
@@ -280,6 +291,9 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
       formatted_body: `${note ? '<p>Delivery &amp; dispatch</p>' : ''}<blockquote><p>${REPLY}</p></blockquote>`,
       'm.mentions': {},
       'io.mindroom.exact_mentions': true,
+      ...((includeSource ?? sameRoom) && {
+        'io.mindroom.forward_source': { room_id: room, event_id: reply, thread_root_id: root },
+      }),
       ...(threadId && {
         'm.relates_to': {
           rel_type: 'm.thread',
@@ -289,8 +303,53 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
         },
       }),
     });
+    return eventId;
   };
-  await forward(target, /Warehouse projects/, 'Rooms', thread.rootId);
+  const linkedEvent = await forward(
+    target,
+    /Warehouse projects/,
+    'Rooms',
+    thread.rootId,
+    undefined,
+    true
+  );
   await forward(target, /Warehouse projects/, 'Rooms', undefined, 'Delivery & dispatch');
   await forward(direct, /Dispatch colleague/, 'Direct messages');
+  await forward(room, /Private dispatch/, 'Rooms', root);
+
+  await page.goto(pathFor(target, thread.rootId, linkedEvent));
+  const forwarded = rowFor(page.getByTestId('thread-column'), linkedEvent);
+  const link = forwarded.getByRole('button', { name: 'Forwarded from Private dispatch' });
+  await expect(forwarded.getByText(REPLY, { exact: true })).toBeVisible();
+  const edited = `> ${REPLY}\n\nNote after forwarding.`;
+  await sendMessageEdit(HOMESERVER, viewer.accessToken, target, linkedEvent, edited);
+  await expect(forwarded).toContainText('Note after forwarding.');
+  await link.click();
+  await expect
+    .poll(() => {
+      const { pathname, searchParams } = new URL(page.url());
+      const [sourceRoom, event] = pathname
+        .split('/')
+        .filter(Boolean)
+        .slice(-2)
+        .map(decodeURIComponent);
+      return { room: sourceRoom, event, thread: searchParams.get('threadId') };
+    })
+    .toEqual({ room, event: reply, thread: root });
+  await expect(rowFor(page.getByTestId('thread-column'), reply)).toContainText(REPLY);
+
+  await page.goto(pathFor(target, thread.rootId, linkedEvent));
+  await expect(link).toBeVisible();
+  await matrixFetch(HOMESERVER, `/rooms/${encode(room)}/leave`, {
+    method: 'POST',
+    accessToken: viewer.accessToken,
+    body: '{}',
+  });
+  await expect(forwarded.getByText('Forwarded message', { exact: true })).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await expect(forwarded).toContainText(REPLY);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openMessageMenu(page, forwarded, 'Note after forwarding.', false);
+  await page.getByRole('menuitem', { name: 'Copy Text', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(edited);
 });

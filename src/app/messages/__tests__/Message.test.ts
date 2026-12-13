@@ -399,6 +399,10 @@ vi.mock('../../event-store/threads/useThreadPinning', () => ({
 }));
 
 vi.mock('../forward/ForwardMessageDialog', () => ({ ForwardMessageDialog: () => null }));
+vi.mock('../forward/ForwardSourceLabel', () => ({
+  ForwardSourceLabel: ({ source }: { source: { event_id: string } }) =>
+    React.createElement('span', null, source.event_id),
+}));
 
 // The bug-report flow pulls in thread and Matrix plumbing this message-menu test does not exercise.
 vi.mock('../../bug-reports/MessageBugReportItem', async () => {
@@ -1364,6 +1368,27 @@ describe('Message copy text tool markers', () => {
     expect(getButtonByText(renderer, 'Copy Text')).toBeDefined();
     expect(getButtonByAriaLabel(renderer, 'Copy Text with Tool Calls')).toBeUndefined();
   });
+});
+
+it('takes source provenance only from the original event, not replacement content', async () => {
+  const src = 'io.mindroom.forward_source';
+  const initial = { body: 'forwarded', msgtype: 'm.text' };
+  const original = { room_id: '!original:example.org', event_id: '$original' };
+  const revised = {
+    body: 'edited',
+    msgtype: 'm.text',
+    [src]: { ...original, event_id: '$forged' },
+  };
+  const { renderer } = await renderMessage(
+    { ...initial, [src]: original },
+    {
+      resolvedMessageContent: revised,
+    }
+  );
+  expect(hasSpanText(renderer, '$original')).toBe(true);
+  expect(hasSpanText(renderer, '$forged')).toBe(false);
+  const ordinary = await renderMessage(initial, { resolvedMessageContent: revised });
+  expect(hasSpanText(ordinary.renderer, '$forged')).toBe(false);
 });
 
 describe('Grouped message menu & Reply in Thread gating', () => {

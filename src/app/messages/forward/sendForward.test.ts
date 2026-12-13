@@ -313,3 +313,105 @@ it('revalidates the room encryption after asynchronous media preparation', async
   await expect(sendForward(mx, args)).rejects.toThrow('encrypted_to_plaintext');
   expect(send).not.toHaveBeenCalled();
 });
+
+it('links the edited event being forwarded, never an edit ID or an inherited source', async () => {
+  const sourceKey = 'io.mindroom.forward_source';
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.text',
+        body: 'Initial text',
+        [sourceKey]: { room_id: '!earlier:example.org', event_id: '$earlier' },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$sourceRoot' },
+      },
+    }
+  );
+  event.makeReplaced(
+    makeUiEvent(
+      {},
+      {
+        event_id: '$replacement',
+        content: {
+          'm.new_content': { msgtype: 'm.text', body: 'Revised text' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+        },
+      }
+    )
+  );
+  const { mx, send, args, source } = setup(event);
+  await sendForward(mx, args);
+  const on = { ...args, includeSourceLink: true, targetThreadRootId: '$targetRoot' };
+  await sendForward(mx, on);
+  expect(send.mock.calls[0]?.[2]).not.toHaveProperty([sourceKey]);
+  expect(send.mock.calls[1]?.[2]).toMatchObject({
+    body: '> Revised text',
+    [sourceKey]: { room_id: source.roomId, event_id: event.getId(), thread_root_id: '$sourceRoot' },
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$targetRoot' },
+  });
+});
+
+it('links a thread root, without mistaking a reply fallback for its thread', async () => {
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.text',
+        body: 'Root',
+        'm.relates_to': { 'm.in_reply_to': { event_id: '$other' } },
+      },
+    }
+  );
+  const { mx, source, send, args } = setup(event);
+  const options = { ...args, includeSourceLink: true };
+  await sendForward(mx, options);
+  const rootId = event.getId();
+  vi.spyOn(source, 'getThread').mockImplementation((id) =>
+    id === rootId ? ({ rootEvent: event } as Thread) : null
+  );
+  await sendForward(mx, options);
+  expect(send.mock.calls[0]?.[2]).toHaveProperty(['io.mindroom.forward_source'], {
+    room_id: source.roomId,
+    event_id: rootId,
+  });
+  expect(send.mock.calls[1]?.[2]).toHaveProperty(['io.mindroom.forward_source'], {
+    room_id: source.roomId,
+    event_id: rootId,
+    thread_root_id: rootId,
+  });
+});
+
+it('revalidates and carries only the selected attachment source through encryption', async () => {
+  const event = makeUiEvent(
+    {},
+    {
+      content: { msgtype: 'm.image', body: 'Picture', url: 'mxc://example.org/file' },
+    }
+  );
+  const { mx, args, send, sourceEncrypted, targetEncrypted, source } = setup(event);
+  sourceEncrypted.mockReturnValue(true);
+  targetEncrypted.mockReturnValue(true);
+  const file = {
+    url: 'mxc://example.org/forward',
+    v: 'v2',
+    key: { alg: 'A256CTR', kty: 'oct', k: 'synthetic', key_ops: ['encrypt', 'decrypt'] },
+    iv: 'iv',
+    hashes: { sha256: 'hash' },
+  };
+  vi.mocked(forwardMedia).mockResolvedValue({ file });
+  await sendForward(mx, { ...args, includeSourceLink: true });
+  expect(send.mock.calls[0]?.[2]).toMatchObject({
+    file,
+    'io.mindroom.forward_source': { room_id: source.roomId, event_id: event.getId() },
+  });
+  expect(send.mock.calls[0]?.[2]).not.toHaveProperty('url');
+  vi.mocked(forwardMedia).mockImplementation(async () => {
+    const redacted = makeUiEvent({}, { unsigned: { redacted_because: {} } });
+    vi.spyOn(source, 'findEventById').mockReturnValue(redacted);
+    return { file };
+  });
+  await expect(sendForward(mx, { ...args, includeSourceLink: true })).rejects.toThrow(
+    'invalidSource'
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+});

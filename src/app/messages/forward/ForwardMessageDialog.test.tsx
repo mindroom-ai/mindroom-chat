@@ -14,6 +14,7 @@ import { ClientConfigProvider, type ClientConfig } from '../../config/useClientC
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
 import { ForwardMessageDialog } from './ForwardMessageDialog';
 import { sendForward } from './sendForward';
@@ -23,7 +24,7 @@ vi.mock('../../event-store/threads/roomThreadList', () => ({
 }));
 vi.mock('../../matrix/state/archivedRooms', async () => {
   const { atom } = await import('jotai');
-  return { navigationRoomsAtom: atom(['!plain', '!encrypted']) };
+  return { navigationRoomsAtom: atom(['!plain', '!encrypted', '!room:example.org']) };
 });
 vi.mock('../../matrix/state/mDirectList', async () => {
   const { atom } = await import('jotai');
@@ -41,10 +42,12 @@ afterEach(() => {
 
 function setup(encrypted = false, liveEvent?: MatrixEvent, config?: ClientConfig) {
   const { mx, room } = makeUiRoom();
-  vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
-  const targets = ['!plain', '!encrypted'].map((id, index) => {
-    const target = new Room(id, mx, viewerId);
-    target.name = index === 0 ? 'Plain room' : 'Secure chat';
+  vi.spyOn(room, 'getThreads').mockReturnValue([
+    { id: '$same-room-root', rootEvent: makeUiEvent() } as unknown as Thread,
+  ]);
+  const targets = ['!plain', '!encrypted', room.roomId].map((id, index) => {
+    const target = id === room.roomId ? room : new Room(id, mx, viewerId);
+    target.name = ['Plain room', 'Secure chat', 'Source room'][index]!;
     target.currentState.setStateEvents([
       new MatrixEvent({
         room_id: id,
@@ -55,7 +58,9 @@ function setup(encrypted = false, liveEvent?: MatrixEvent, config?: ClientConfig
       }),
     ]);
     vi.spyOn(target, 'getMyMembership').mockReturnValue('join');
-    vi.spyOn(target, 'hasEncryptionStateEvent').mockReturnValue(index === 1);
+    vi.spyOn(target, 'hasEncryptionStateEvent').mockReturnValue(
+      index === 1 || (id === room.roomId && encrypted)
+    );
     vi.spyOn(target, 'loadMembersIfNeeded').mockReturnValue(new Promise(() => undefined));
     return target;
   });
@@ -220,6 +225,8 @@ it('requires informed opt-in per destination and thread, and resets it when an a
   };
   chooseRoom('Secure chat');
   expectConfirmationRequired();
+  fireEvent.click(sourceSwitch());
+  expectConfirmationRequired();
   expect(screen.getByText(/AI agent in this destination may automatically reply/)).toBeTruthy();
   fireEvent.click(send);
   expect(sendForward).not.toHaveBeenCalled();
@@ -290,6 +297,8 @@ it('requires a new selection when search hides the selected room and thread', ()
   fireEvent.change(query, { target: { value: 'secure' } });
   expect(threadPicker().value).toBe('$root');
   expect(send.disabled).toBe(false);
+  fireEvent.click(sourceSwitch());
+  expect(sourceSwitch().getAttribute('aria-checked')).toBe('true');
 
   fireEvent.change(query, { target: { value: 'plain' } });
   expect(screen.queryByRole('button', { name: 'Secure chat' })).toBeNull();
@@ -304,6 +313,7 @@ it('requires a new selection when search hides the selected room and thread', ()
   fireEvent.click(secureChat());
   expect(threadPicker().value).toBe('');
   expect(send.disabled).toBe(false);
+  expect(sourceSwitch().getAttribute('aria-checked')).toBe('false');
 });
 
 it('lists threads as a cold destination loads and stops loading when it is left', () => {
@@ -450,4 +460,54 @@ it('blocks forwarding when the live timeline event is redacted while the dialog 
   expect(send.disabled).toBe(true);
   fireEvent.click(send);
   expect(sendForward).not.toHaveBeenCalled();
+});
+
+const sourceSwitch = () => screen.getByRole('switch', { name: 'Include source link' });
+
+it('defaults source sharing per destination and resets explicit choices on room and thread changes', () => {
+  setup();
+  const choose = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const chooseThread = (value: string) =>
+    fireEvent.change(screen.getByRole('combobox', { name: 'Send to' }), { target: { value } });
+  const checked = () => sourceSwitch().getAttribute('aria-checked');
+  choose('Source room');
+  expect(checked()).toBe('true');
+  fireEvent.click(sourceSwitch());
+  expect(checked()).toBe('false');
+  chooseThread('$same-room-root');
+  expect(checked()).toBe('true');
+  fireEvent.click(sourceSwitch());
+  chooseThread('');
+  expect(checked()).toBe('true');
+  fireEvent.click(sourceSwitch());
+  choose('Plain room');
+  expect(checked()).toBe('false');
+  const disclosure = document.getElementById(sourceSwitch().getAttribute('aria-describedby')!);
+  expect(disclosure?.textContent).toMatch(
+    /source room and message IDs.*even people who don't have access/
+  );
+  fireEvent.click(sourceSwitch());
+  choose('Source room');
+  expect(checked()).toBe('true');
+  choose('Plain room');
+  expect(checked()).toBe('false');
+  choose('Secure chat');
+  expect(checked()).toBe('false');
+  fireEvent.click(sourceSwitch());
+  chooseThread('$root');
+  expect(checked()).toBe('false');
+});
+
+it('checks source-link bytes while preserving the preview of a valid message', () => {
+  setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Add a note (optional)' }), {
+    target: { value: 'x'.repeat(MAX_EVENT_CONTENT_BYTES - 140) },
+  });
+  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+  expect(send.disabled).toBe(false);
+  fireEvent.click(sourceSwitch());
+  expect(screen.getByRole('status').textContent).toMatch(/too large to forward/);
+  expect(screen.getByLabelText('Message to forward').textContent).toBe('Forward me');
+  expect(send.disabled).toBe(true);
 });

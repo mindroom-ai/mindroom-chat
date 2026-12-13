@@ -12,6 +12,7 @@ import {
   enforceForwardSize,
   ForwardError,
   getForwardSource,
+  getForwardSourceRef,
   isEncryptedForwardSource,
 } from './forwardContent';
 import { forwardMedia } from './forwardMedia';
@@ -31,6 +32,7 @@ export async function sendForward(
     note,
     linkSchemes,
     allowAgentTrigger,
+    includeSourceLink,
     uploadLimit,
     getActiveClient,
     signal,
@@ -42,6 +44,7 @@ export async function sendForward(
     note?: string;
     linkSchemes?: readonly string[];
     allowAgentTrigger?: boolean;
+    includeSourceLink?: boolean;
     uploadLimit?: number;
     getActiveClient: () => MatrixClient | undefined;
     signal?: AbortSignal;
@@ -62,7 +65,8 @@ export async function sendForward(
     if (!room || !isJoinedRoom(room) || sourceEvent.isRedacted())
       throw new ForwardError('invalidSource');
     const source = getForwardSource(room, event);
-    if (!source) throw new ForwardError('invalidSource');
+    if (!source || event.getId() !== eventId) throw new ForwardError('invalidSource');
+    const sourceRef = includeSourceLink ? getForwardSourceRef(room, event) : undefined;
     const sourceEncrypted = isEncryptedForwardSource(room, event, source);
     if (sourceEncrypted && source.kind === 'text') throw new ForwardError('encryptedText');
     const target = mx.getRoom(targetRoomId);
@@ -81,7 +85,7 @@ export async function sendForward(
     const hydrated = longText ? getCachedLongTextContent(longText, mx) : undefined;
     const toolRows =
       source.kind === 'text' && isTrustedMindroomAgent(event.getSender(), userId, room);
-    return { source, target, sourceEncrypted, targetEncrypted, hydrated, toolRows };
+    return { source, sourceRef, target, sourceEncrypted, targetEncrypted, hydrated, toolRows };
   };
   const pending = inFlight.get(mx) ?? new Set<string>();
   if (pending.has(eventId)) throw new ForwardError('busy');

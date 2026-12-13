@@ -535,9 +535,11 @@ it('treats a file sidecar as text and never forwards its JSON envelope or encryp
     format: 'org.matrix.custom.html',
     formatted_body: '<p><b>whole message</b></p>',
   };
-  expect(buildForwardContent(source, { ...plain, hydrated })).toEqual({
+  const sourceRef = { room_id: '!original:example.org', event_id: '$original' };
+  expect(buildForwardContent(source, { ...plain, hydrated, sourceRef })).toEqual({
     msgtype: 'm.text',
     body: '> whole message',
+    'io.mindroom.forward_source': sourceRef,
     ...noMentions,
   });
   expect(() =>

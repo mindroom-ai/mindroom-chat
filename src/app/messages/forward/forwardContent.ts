@@ -9,6 +9,11 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
 import { EDIT_AS_SOURCE_KEY } from '../../matrix/protocol/editAsSource';
 import {
+  FORWARD_SOURCE_KEY,
+  readForwardSourceRef,
+  type ForwardSourceRef,
+} from '../../matrix/protocol/forwardSource';
+import {
   contentBytes,
   getLongTextSource,
   hasLongTextMetadata,
@@ -112,6 +117,25 @@ export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource 
   if (listed(TEXT, msgtype)) return { kind: 'text', msgtype, ...shared };
   if (listed(MEDIA, msgtype)) return { kind: 'media', msgtype, ...shared };
   return undefined;
+}
+
+/** The event itself, not a replacement, reply fallback or an earlier forward's source. */
+export function getForwardSourceRef(room: Room, event: MatrixEvent): ForwardSourceRef {
+  const eventId = event.getId();
+  const relation = event.getRelation();
+  const threadId =
+    relation?.rel_type === RelationType.Thread
+      ? relation.event_id
+      : event.isThreadRoot || (eventId && room.getThread(eventId))
+        ? eventId
+        : undefined;
+  const ref = readForwardSourceRef({
+    room_id: room.roomId,
+    event_id: eventId,
+    thread_root_id: threadId,
+  });
+  if (!ref) throw new ForwardError('invalidSource');
+  return ref;
 }
 
 export const isEncryptedForwardSource = (
@@ -370,6 +394,7 @@ export function prepareForwardContent(
     hydrated,
     toolRows = false,
     targetThreadRootId,
+    sourceRef,
     linkSchemes,
   }: {
     note?: string;
@@ -377,6 +402,7 @@ export function prepareForwardContent(
     hydrated?: Record<string, unknown>;
     toolRows?: boolean;
     targetThreadRootId?: string;
+    sourceRef?: ForwardSourceRef;
     linkSchemes?: readonly string[];
   }
 ): { content: ForwardContent; previewBody: string } {
@@ -387,6 +413,7 @@ export function prepareForwardContent(
     body: '',
     'm.mentions': {},
     'io.mindroom.exact_mentions': true,
+    ...(sourceRef && { [FORWARD_SOURCE_KEY]: sourceRef }),
   };
   const relation = getMessageRelation(undefined, undefined, targetThreadRootId);
   if (relation) content['m.relates_to'] = relation;

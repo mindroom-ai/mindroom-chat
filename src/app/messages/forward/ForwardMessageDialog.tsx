@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import { Avatar, Box, Button, Checkbox, Icon, Icons, Input, Text } from 'folds';
+import { Avatar, Box, Button, Checkbox, Icon, Icons, Input, Switch, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
@@ -29,6 +29,7 @@ import {
   ForwardError,
   type ForwardErrorCode,
   getForwardSource,
+  getForwardSourceRef,
   isEncryptedForwardSource,
   prepareForwardContent,
 } from './forwardContent';
@@ -107,6 +108,8 @@ export function ForwardMessageDialog({
   const [roomId, setRoomId] = useState<string>();
   const [threadId, setThreadId] = useState('');
   const [note, setNote] = useState('');
+  const [sourceLinkChoice, setSourceLinkChoice] = useState<boolean>();
+  const sourceDisclosureId = useId();
   const [agentConsent, setAgentConsent] = useState<{ room: Room; threadId: string }>();
   const agentDisclosureId = useId();
   const [sending, setSending] = useState(false);
@@ -148,6 +151,27 @@ export function ForwardMessageDialog({
   const resolved = useLongTextResolvedContent(longText, !sourceEncrypted);
   const hydrated = longText && getCachedLongTextContent(longText, mx);
   const toolRows = isTrustedMindroomAgent(currentEvent.getSender(), mx.getUserId(), room);
+  const filtered = useMemo(
+    () => getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query),
+    [mx, roomIds, dmIds, sourceEncrypted, query]
+  );
+  const selected = filtered.find((target) => target.room.roomId === roomId);
+  const targetRoom = selected?.room;
+  const sameRoom = targetRoom?.roomId === room.roomId;
+  const includeSourceLink = !!targetRoom && (sourceLinkChoice ?? sameRoom);
+  const members = useRoomMembers(mx, targetRoom?.roomId);
+  useAgentTrustVersion(targetRoom?.roomId, mx);
+  const agentRoom = hasActiveRoomAgentForForward(targetRoom, members) ? targetRoom : undefined;
+  const allowAgentTrigger =
+    !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
+  if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);
+  const selectRoom = (id?: string) => {
+    if (roomId !== id || threadId) setSourceLinkChoice(undefined);
+    setRoomId(id);
+    setThreadId('');
+    setError(undefined);
+  };
+  if (roomId && !selected) selectRoom();
   let warning: ForwardErrorCode | undefined;
   let preview: string | undefined;
   try {
@@ -159,6 +183,7 @@ export function ForwardMessageDialog({
       hydrated,
       toolRows,
       targetThreadRootId: threadId || undefined,
+      sourceRef: includeSourceLink ? getForwardSourceRef(room, currentEvent) : undefined,
       linkSchemes,
     };
     preview = prepareForwardContent(source, options).previewBody;
@@ -167,24 +192,6 @@ export function ForwardMessageDialog({
     warning = problem instanceof ForwardError ? problem.code : 'failed';
   }
 
-  const filtered = useMemo(
-    () => getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query),
-    [mx, roomIds, dmIds, sourceEncrypted, query]
-  );
-  const selected = filtered.find((target) => target.room.roomId === roomId);
-  const targetRoom = selected?.room;
-  const members = useRoomMembers(mx, targetRoom?.roomId);
-  useAgentTrustVersion(targetRoom?.roomId, mx);
-  const agentRoom = hasActiveRoomAgentForForward(targetRoom, members) ? targetRoom : undefined;
-  const allowAgentTrigger =
-    !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
-  if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);
-  const selectRoom = (id?: string) => {
-    setRoomId(id);
-    setThreadId('');
-    setError(undefined);
-  };
-  if (roomId && !selected) selectRoom();
   const [threadRevision, setThreadRevision] = useState(0);
   useEffect(() => {
     if (!targetRoom || selected?.blockedReason) return undefined;
@@ -245,6 +252,7 @@ export function ForwardMessageDialog({
         note,
         linkSchemes,
         allowAgentTrigger,
+        includeSourceLink,
         uploadLimit: mediaConfig['m.upload.size'],
         getActiveClient: () => active.current,
         signal: controller.signal,
@@ -387,7 +395,10 @@ export function ForwardMessageDialog({
               aria-label={t('featureUi.forwardMessage.thread')}
               value={threadId}
               disabled={sending}
-              onChange={(e) => setThreadId(e.target.value)}
+              onChange={(e) => {
+                setThreadId(e.target.value);
+                setSourceLinkChoice(undefined);
+              }}
             >
               <option value="">{t('featureUi.forwardMessage.timeline')}</option>
               {unavailableThread && (
@@ -414,6 +425,26 @@ export function ForwardMessageDialog({
             disabled={sending}
             onChange={(e) => setNote(e.target.value)}
           />
+          {selected && (
+            <Box direction="Column" gap="100">
+              <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
+                <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
+                <Switch
+                  variant="Primary"
+                  aria-label={t('featureUi.forwardMessage.includeSourceLink')}
+                  aria-describedby={sameRoom ? undefined : sourceDisclosureId}
+                  value={includeSourceLink}
+                  onChange={setSourceLinkChoice}
+                  disabled={sending}
+                />
+              </Box>
+              {!sameRoom && (
+                <Text size="T200" priority="300" id={sourceDisclosureId}>
+                  {t('featureUi.forwardMessage.sourceLinkDisclosure')}
+                </Text>
+              )}
+            </Box>
+          )}
           {agentRoom && (
             <Box direction="Column" gap="100">
               <Text id={agentDisclosureId} size="T200">

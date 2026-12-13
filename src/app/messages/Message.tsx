@@ -69,6 +69,7 @@ import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
+import { FORWARD_SOURCE_KEY, readForwardSourceRef } from '../matrix/protocol/forwardSource';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { canEditMessageEvent } from './edit/canEditMessageEvent';
 import { MessageEditor } from './edit/MessageEditor';
@@ -112,6 +113,7 @@ import { RemindMeDialog } from './reminders/RemindMeDialog';
 import { MessageSaveItem } from './saved/MessageSaveItem';
 import { SavedIndicator } from './saved/SavedIndicator';
 import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
+import { ForwardSourceLabel } from './forward/ForwardSourceLabel';
 import { getForwardSource } from './forward/forwardContent';
 
 type ToolbarActionProps = {
@@ -1434,10 +1436,21 @@ export function Message({
         {readingToolbar && !hasInlineCanvas && options}
       </Box>
     );
+    // Provenance belongs to the original event. A replacement may change the body, not the link.
+    const rawForwardSource = (mEvent.getClearContent() ?? mEvent.event.content)?.[
+      FORWARD_SOURCE_KEY
+    ];
+    const forwardSource =
+      rawForwardSource !== undefined &&
+      mEvent.getType() === 'm.room.message' &&
+      !mEvent.isRedacted()
+        ? readForwardSourceRef(rawForwardSource)
+        : undefined;
     // The quoted reply, then the editor or the content, then the reaction chips.
     const body = (
       <>
         {reply}
+        {forwardSource && <ForwardSourceLabel source={forwardSource} />}
         {onEditId && edit && !inlineCaption ? (
           <MessageEditor
             room={room}
