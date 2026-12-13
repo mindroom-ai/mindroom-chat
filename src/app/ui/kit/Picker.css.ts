@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { menuRadius } from '../glass/Surface.css';
+import { touchTarget } from '../styles/touchTarget';
 import { ControlFocus, TouchControl } from './Fields.css';
 
 export const Trigger = style([
@@ -72,6 +73,8 @@ export const TokenList = style({
   alignItems: 'center',
   flexWrap: 'wrap',
   gap: config.space.S100,
+  // Keep the expanded touch areas apart, including when the pills wrap.
+  '@media': { '(pointer: coarse)': { gap: '20px 8px' } },
 });
 export const Token = style({
   display: 'inline-flex',
@@ -88,8 +91,10 @@ export const Token = style({
   border: `1px solid color-mix(in srgb, ${color.Primary.ContainerLine} 70%, transparent)`,
   color: color.Primary.OnContainer,
 });
+const tokenTouchTarget = touchTarget('4px', '', { blockReach: '10px' });
 export const TokenRemove = style([
   ControlFocus,
+  tokenTouchTarget,
   {
     display: 'inline-grid',
     placeItems: 'center',
@@ -107,12 +112,11 @@ export const TokenRemove = style([
         backgroundColor: `color-mix(in srgb, ${color.Primary.OnContainer} 10%, transparent)`,
       },
     },
-    '@media': { '(pointer: coarse)': { minInlineSize: '44px', minBlockSize: '44px' } },
   },
 ]);
 export const AddToken = style([
-  TouchControl,
   ControlFocus,
+  tokenTouchTarget,
   {
     minBlockSize: toRem(25),
     paddingInline: toRem(10),
