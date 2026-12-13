@@ -52,7 +52,7 @@ export const COMPACT_THREAD_SECTION_ORDER: readonly CompactThreadSectionId[] = [
   'done',
 ];
 
-const isCompactThreadSectionId = (value: unknown): value is CompactThreadSectionId =>
+export const isCompactThreadSectionId = (value: unknown): value is CompactThreadSectionId =>
   COMPACT_THREAD_SECTION_ORDER.some((id) => id === value);
 
 /** Keeps valid unique saved section IDs and appends any missing IDs in canonical order. */

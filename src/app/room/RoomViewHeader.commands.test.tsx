@@ -10,12 +10,11 @@ import { getRoomCommands } from '../navigation/roomCommands';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { hasShortcutHandler } from '../shortcuts/useShortcut';
 
-const { view, screen, navigate, pins } = vi.hoisted(() => ({
+const { view, navigate, pins } = vi.hoisted(() => ({
   view: {
     mode: 'compact',
     setViewMode: () => undefined,
   },
-  screen: { size: 'Desktop' },
   navigate: vi.fn(),
   pins: { ids: [] as string[] },
 }));
@@ -92,10 +91,6 @@ vi.mock('../schedules/RoomSchedulesButton', () => ({
   RoomSchedulesOverlay: () => null,
   usePendingRoomSchedules: () => [],
 }));
-vi.mock('../lib/hooks/useScreenSize', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../lib/hooks/useScreenSize')>()),
-  useScreenSizeContext: () => screen.size,
-}));
 vi.mock('../navigation/useRoomViewMode', () => ({
   invalidateRoomMindroomAgent: () => undefined,
   useRoomHasMindroomAgent: () => false,
@@ -110,7 +105,6 @@ let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
-  screen.size = 'Desktop';
   navigate.mockReset();
   pins.ids = [];
 });
@@ -202,26 +196,6 @@ describe("the room header's commands", () => {
     expect(ids).not.toContain('panel:pr/panel');
     expect(ids).toContain('panel:notes/panel');
   });
-
-  it.each(['Desktop', 'Mobile'] as const)(
-    'offers the same Files command and keywords on %s',
-    (size) => {
-      screen.size = size;
-      const onPanelToggle = vi.fn();
-      renderHeader({ filesPanelRoomId: '!room:example.org', onPanelToggle, shownPanel: 'files' });
-      const files = commandById('files');
-      expect(files).toMatchObject({
-        label: 'Files',
-        pressed: true,
-        keywords: expect.arrayContaining(['attachments', 'uploads']),
-      });
-      files?.run();
-      expect(onPanelToggle).toHaveBeenCalledWith('files');
-
-      renderHeader({ filesPanelRoomId: '!other:example.org', onPanelToggle });
-      expect(commandById('files')).toBeUndefined();
-    }
-  );
 
   it('offers Create poll only to the palette, with the active opener and search terms', () => {
     const openPoll = vi.fn();

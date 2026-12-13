@@ -14,7 +14,12 @@ import { isMatrixHttpRoute } from '../matrix/isMatrixHttpRoute';
 import { isClientClosed } from '../matrix/client/closeClient';
 import { isLoopbackOrigin } from './agentServer';
 import { resolveComputerApiUrl } from './api';
-import { clientSessions, type ClientSessions } from './clientSessions';
+import {
+  assertDispatchAuthorized,
+  clientSessions,
+  type ClientSessions,
+  type DispatchAuthority,
+} from './clientSessions';
 import {
   isMindroomReadRequest,
   isMindroomReplayable,
@@ -107,18 +112,23 @@ export class MindroomTransport {
     this.matrix?.update?.(target);
   }
 
-  send(path: string, init: MindroomRequestInit = {}): Promise<Response> {
+  send(
+    path: string,
+    init: MindroomRequestInit = {},
+    authorize?: DispatchAuthority
+  ): Promise<Response> {
     // Like fetch, a raw Response still belongs to its caller after the headers arrive. Do not
     // replace its signal with a timed one that would be detached while the caller streams it.
-    return this.runRequest(path, init, (response) => response, false);
+    return this.runRequest(path, init, (response) => response, false, authorize);
   }
 
   withResponse<T>(
     path: string,
     init: MindroomRequestInit,
-    consume: (response: Response) => Promise<T> | T
+    consume: (response: Response) => Promise<T> | T,
+    authorize?: DispatchAuthority
   ): Promise<T> {
-    return this.runRequest(path, init, consume, true);
+    return this.runRequest(path, init, consume, true, authorize);
   }
 
   private chooseCarrier(
@@ -175,8 +185,10 @@ export class MindroomTransport {
     path: string,
     init: MindroomRequestInit,
     consume: (response: Response) => Promise<T> | T,
-    buffered: boolean
+    buffered: boolean,
+    authorize?: DispatchAuthority
   ): Promise<T> {
+    assertDispatchAuthorized(authorize);
     checkDispatch(this.stop.signal, init.signal);
     const startedAt = Date.now();
     const { direct, matrix, directHealth: health } = this;
@@ -206,7 +218,14 @@ export class MindroomTransport {
       return Number.isFinite(timeoutMs) ? { ...init, timeoutMs } : init;
     };
     const sendDirect = (fallback?: () => Promise<T>) =>
-      this.sendDirect(path, dispatchInit(), consume, { buffered, canFallback }, fallback);
+      this.sendDirect(
+        path,
+        dispatchInit(),
+        consume,
+        { buffered, canFallback },
+        fallback,
+        authorize
+      );
     const sendMatrix = () => {
       checkDispatch(this.stop.signal, init.signal);
       if (!matrix || carrier === 'direct' || directRequired) throw noDirect();
@@ -245,7 +264,8 @@ export class MindroomTransport {
     init: MindroomRequestInit,
     consume: (response: Response) => Promise<T> | T,
     options: DirectResponseOptions,
-    fallback?: () => Promise<T>
+    fallback?: () => Promise<T>,
+    authorize?: DispatchAuthority
   ): Promise<T> {
     checkDispatch(this.stop.signal, init.signal);
     const { direct, directHealth: health } = this;
@@ -264,13 +284,18 @@ export class MindroomTransport {
     let handedOff = false;
     const stopWatching = health.watchHeaders(
       direct,
-      () => !response && !signal.aborted,
+      () => !response && !signal.aborted && (!authorize || authorize()),
       replayable && fallback ? () => watchdog.abort() : undefined
     );
     try {
-      response = await direct.send(path, { ...directRequestInit(init), signal }, () => {
-        signInFailed = true;
-      });
+      response = await direct.send(
+        path,
+        { ...directRequestInit(init), signal },
+        () => {
+          signInFailed = true;
+        },
+        authorize
+      );
       stopWatching();
       if (signal.aborted) throw cancelled();
       if (!isGatewayError(response.status)) health.recordDirectOk(generation);
@@ -307,24 +332,33 @@ export class MindroomTransport {
     }
   }
 
-  request<T>(path: string, init: MindroomRequestInit = {}): Promise<T> {
-    return this.withResponse(path, init, async (response) => {
-      let body: unknown;
-      try {
-        const text = await readMindroomBody(response);
-        body = text ? JSON.parse(text) : undefined;
-      } catch (error) {
-        if (isMindroomAbort(error) || error instanceof MindroomBodyReadError) throw error;
-        if (response.ok) throw noAnswer(`MindRoom answered ${path} without JSON.`);
-      }
-      if (!response.ok)
-        throw new MindroomServerError(
-          `MindRoom answered ${response.status} to ${path}.`,
-          response.status,
-          body
-        );
-      return body as T;
-    });
+  request<T>(
+    path: string,
+    init: MindroomRequestInit = {},
+    authorize?: DispatchAuthority
+  ): Promise<T> {
+    return this.withResponse(
+      path,
+      init,
+      async (response) => {
+        let body: unknown;
+        try {
+          const text = await readMindroomBody(response);
+          body = text ? JSON.parse(text) : undefined;
+        } catch (error) {
+          if (isMindroomAbort(error) || error instanceof MindroomBodyReadError) throw error;
+          if (response.ok) throw noAnswer(`MindRoom answered ${path} without JSON.`);
+        }
+        if (!response.ok)
+          throw new MindroomServerError(
+            `MindRoom answered ${response.status} to ${path}.`,
+            response.status,
+            body
+          );
+        return body as T;
+      },
+      authorize
+    );
   }
 
   async sendNow(path: string, init: MindroomRequestInit): Promise<void> {
@@ -367,19 +401,24 @@ export class MindroomTransport {
     }
   }
 
-  token(options?: Parameters<ClientSessions['token']>[0]): Promise<string> {
+  token(
+    options?: Parameters<ClientSessions['token']>[0],
+    authorize?: DispatchAuthority
+  ): Promise<string> {
     return this.directOnly(async (direct, signal, recordOk) => {
-      const token = await direct.token({ ...options, signal }, recordOk);
+      const token = await direct.token({ ...options, signal }, recordOk, authorize);
+      assertDispatchAuthorized(authorize);
       checkDispatch(this.stop.signal, options?.signal);
       return token;
     }, options?.signal);
   }
 
-  openSocket(path: string): Promise<WebSocket> {
+  openSocket(path: string, authorize?: DispatchAuthority): Promise<WebSocket> {
     return this.directOnly(async (direct, signal, recordOk) => {
-      const socket = await direct.openSocket(path, signal);
-      if (this.disposed) {
+      const socket = await direct.openSocket(path, signal, authorize);
+      if (this.disposed || (authorize && !authorize())) {
         socket.close();
+        assertDispatchAuthorized(authorize);
         throw noDirect();
       }
       // A constructed socket (like a cached token) does not prove the server is reachable.

@@ -703,6 +703,9 @@
     },
     "imageContent": {
       "view": "Bekijken",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_one": "Nog {{count}} foto bekijken",
+      "viewMorePhotos_other": "Nog {{count}} foto's bekijken",
       "spoiler": "Spoiler",
       "failedToLoadImage": "Afbeelding kon niet worden geladen!",
       "retry": "Opnieuw proberen"

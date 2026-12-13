@@ -86,6 +86,7 @@ vi.mock('../../plugins/registry', () => ({
       slashCommands: [],
       roomActions: [],
       messageLinks: [],
+      callTranscriptActions: [],
       threadCardBadges: [
         {
           Component: (props: ThreadCardBadgeProps) => {

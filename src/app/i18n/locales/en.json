@@ -703,6 +703,9 @@
     },
     "imageContent": {
       "view": "View",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_one": "View {{count}} more photo",
+      "viewMorePhotos_other": "View {{count}} more photos",
       "spoiler": "Spoiler",
       "failedToLoadImage": "Failed to load image!",
       "retry": "Retry"

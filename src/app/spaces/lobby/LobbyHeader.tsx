@@ -1,12 +1,12 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { Badge, Box, Icon, IconButton, Icons, Line, Text, Tooltip, config, toRem } from 'folds';
+import { Badge, Box, Icon, IconButton, Icons, Text, Tooltip, config, toRem } from 'folds';
 import {
   PopOut,
   TooltipProvider,
   ownDirectionLine,
   revealDirectionControls,
 } from '../../ui/directional';
-import { Menu } from '../../ui/glass/GlassPrimitives';
+import { Line, Menu } from '../../ui/glass/GlassPrimitives';
 import type { RectCords } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';

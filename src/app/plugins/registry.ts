@@ -1,6 +1,7 @@
 import type { ComponentType, RefObject } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { isRecord } from '../lib/isRecord';
+import { registerCallTranscriptActions, type CallTranscriptAction } from './callTranscriptActions';
 import { isHeaderAction, type HeaderAction } from './headerActions';
 import { isConversationCover, type ConversationCover } from './conversationCovers';
 import type { MessageBodyFormatter } from './messageBodyFormatters';
@@ -50,6 +51,7 @@ export type ClientPlugin = {
   roomActions?: readonly PluginRoomAction[];
   messageLinks?: readonly MessageLink[];
   threadCardBadges?: readonly ThreadCardBadge[];
+  callTranscriptActions?: readonly CallTranscriptAction[];
   threadDetails?: readonly ThreadDetail[];
   threadHeaderSlot?: readonly ThreadHeaderSlotComponent[];
   translations?: PluginTranslations;
@@ -76,6 +78,7 @@ export type RegisteredPlugin = {
   readonly roomActions: readonly PluginRoomAction[];
   readonly messageLinks: readonly MessageLink[];
   readonly threadCardBadges: readonly ThreadCardBadge[];
+  readonly callTranscriptActions: readonly CallTranscriptAction[];
   readonly threadDetails: readonly ThreadDetail[];
   readonly threadHeaderSlot: readonly ThreadHeaderSlotComponent[];
 };
@@ -182,6 +185,9 @@ const register = ({
     ),
     messageLinks: Object.freeze(Array.isArray(links) ? links.filter(isMessageLink) : []),
     threadCardBadges: Object.freeze(Array.isArray(badges) ? badges.filter(isThreadCardBadge) : []),
+    callTranscriptActions: registerCallTranscriptActions(
+      isRecord(plugin) ? plugin.callTranscriptActions : undefined
+    ),
     threadDetails: Object.freeze(Array.isArray(details) ? details.filter(isThreadDetail) : []),
     // As the room header slot's: its slot renders each entry in a boundary.
     threadHeaderSlot: Object.freeze(Array.isArray(threadSlot) ? [...threadSlot] : []),

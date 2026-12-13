@@ -9,13 +9,19 @@ export const markInlineOverflow = (element: HTMLElement): void => {
   const { scrollLeft, scrollWidth, clientWidth } = element;
   // More than a pixel each way: fractional layout leaves a row at an edge up to a pixel short of
   // it (Chromium stops a right-to-left row a pixel before its end).
-  const fromStart = Math.abs(scrollLeft);
+  const max = Math.max(0, scrollWidth - clientWidth);
+  // Safari's elastic scrolling can briefly report offsets outside either edge.
+  const sign = getComputedStyle(element).direction === 'rtl' ? -1 : 1;
+  const fromStart = Math.min(max, Math.max(0, sign * scrollLeft));
   element.toggleAttribute('data-more-start', fromStart > 1);
-  element.toggleAttribute('data-more-end', scrollWidth - clientWidth - fromStart > 1);
+  element.toggleAttribute('data-more-end', max - fromStart > 1);
 };
 
 /** Keeps the marks of {@link markInlineOverflow} current as the row scrolls or changes size. */
-export const useInlineScrollFade = (ref: RefObject<HTMLElement | null>): void => {
+export const useInlineScrollFade = (
+  ref: RefObject<HTMLElement | null>,
+  itemCount?: number
+): void => {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return undefined;
@@ -30,5 +36,5 @@ export const useInlineScrollFade = (ref: RefObject<HTMLElement | null>): void =>
       element.removeEventListener('scroll', mark);
       observer?.disconnect();
     };
-  }, [ref]);
+  }, [ref, itemCount]);
 };

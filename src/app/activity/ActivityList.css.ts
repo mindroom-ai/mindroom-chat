@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
 import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
 
 const { space, radii, borderWidth } = config;
@@ -29,21 +30,26 @@ export const Toggle = style({ ...strip, columnGap: space.S100, cursor: 'pointer'
 // The switch is 44 px wide already; to a finger it reaches 44 px tall too.
 globalTouchTarget(`${Toggle} > [role="switch"]`, '0px');
 
-export const Tabs = style({
-  ...strip,
-  overflowX: 'auto',
-  overflowY: 'hidden',
-  scrollbarWidth: 'none',
-  columnGap: space.S100,
-  padding: `${space.S100} ${space.S300}`,
-  borderBlockEnd: hairline,
-  // Room inside the sideways scroller's clip so 24 px tabs reach 44 px vertically without scrolling.
-  '@media': {
-    '(pointer: coarse)': {
-      paddingBlock: '10px',
+export const Tabs = style([
+  InlineScrollFade,
+  {
+    ...strip,
+    minInlineSize: 0,
+    scrollPaddingInline: inlineScrollFadeLength,
+    overflowX: 'auto',
+    overflowY: 'hidden',
+    scrollbarWidth: 'none',
+    columnGap: space.S100,
+    padding: `${space.S100} ${inlineScrollFadeLength}`,
+    borderBlockEnd: hairline,
+    // Room inside the sideways scroller's clip so 24 px tabs reach 44 px vertically without scrolling.
+    '@media': {
+      '(pointer: coarse)': {
+        paddingBlock: '10px',
+      },
     },
   },
-});
+]);
 globalStyle(`${Tabs} > [role="tab"]`, {
   flexShrink: 0,
   whiteSpace: 'nowrap',

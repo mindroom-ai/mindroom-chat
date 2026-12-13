@@ -100,6 +100,58 @@ describe('audit query encoding', () => {
 });
 
 describe('audit responses', () => {
+  const expiredRefusal = {
+    type: 'literal_error',
+    loc: ['query', 'status'],
+    msg: "Input should be 'completed', 'approved', 'denied', 'failed' or 'running'",
+  };
+
+  it.each([expiredRefusal, { ...expiredRefusal, input: 'expired' }])(
+    'shows an empty page when an older server only rejects the expired status: %j',
+    async (error) => {
+      const route = transport(() => Response.json({ detail: [error] }, { status: 422 }));
+      await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
+        ok: true,
+        data: { items: [], next_cursor: null, has_more: false },
+      });
+    }
+  );
+
+  it.each([
+    { detail: [expiredRefusal, { type: 'literal_error', loc: ['query', 'category'] }] },
+    { detail: [{ ...expiredRefusal, input: 'failed' }] },
+    { detail: [{ ...expiredRefusal, type: 'missing' }] },
+    { detail: [] },
+  ])('keeps a real 422 for an expired query: %j', async (body) => {
+    const route = transport(() => Response.json(body, { status: 422 }));
+    await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
+      ok: false,
+      kind: 'invalid_query',
+      source: 'endpoint',
+      status: 422,
+    });
+  });
+
+  it('accepts expired approvals without rejecting the list or detail', async () => {
+    const expired = { ...detail, action_id: 'approval:fixture:2', status: 'expired' } as const;
+    const list = { items: [expired], has_more: false, next_cursor: null };
+    await expect(
+      fetchAgentActions(
+        transport(() => Response.json(list)),
+        { status: 'expired' }
+      )
+    ).resolves.toEqual({
+      ok: true,
+      data: list,
+    });
+    await expect(
+      fetchAgentActionDetail(
+        transport(() => Response.json(expired)),
+        expired.action_id
+      )
+    ).resolves.toEqual({ ok: true, data: expired });
+  });
+
   it('encodes action IDs in a single path segment, including colons', async () => {
     const route = transport(() => Response.json(detail));
     const { signal } = new AbortController();

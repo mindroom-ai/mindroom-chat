@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -36,7 +36,6 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
-import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
   buildRoomCatalog,
@@ -90,13 +89,18 @@ export const useAllThreadsRooms = (
     [conversationRooms]
   );
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
-  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !passive && !indexOnly);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
   const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
   const standaloneCache = useRef(standalone);
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
+  const global = !indexOnly && scope.kind === 'all';
+  const [roomReads, refreshCheckpoint] = useReducer(
+    (versions: ReadonlyMap<string, number>, id: string) =>
+      new Map(versions).set(id, (versions.get(id) ?? 0) + 1),
+    new Map<string, number>()
+  );
   const roomsById = useMemo(() => {
     void [catalogVersion, trustVersion];
     return buildRoomCatalog({
@@ -189,7 +193,7 @@ export const useAllThreadsRooms = (
   }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
 
   useEffect(() => {
-    if (passive) return undefined;
+    if (passive && !global) return undefined;
     const myUserId = mx.getSafeUserId();
     const dirtyRoomIds = new Set<string>();
     const changedDirects = new Set<string>();
@@ -219,23 +223,11 @@ export const useAllThreadsRooms = (
     const schedule = () => {
       timer ??= setTimeout(flush, DEBOUNCE_MS);
     };
-    onDirectSummary.current = (room) => {
-      const current = latest.current;
-      const id = room.roomId;
-      if (!current.directIds.has(id) || current.roomById.get(id) !== room) return;
-      changedDirects.add(id);
-      schedule();
-    };
     const dirtyRoom = (id: string | undefined) => {
       if (indexOnly || !id || !latest.current.roomById.has(id)) return;
       dirtyRoomIds.add(id);
       schedule();
     };
-    const stopTrust = subscribeAgentTrust((roomId) => {
-      if (indexOnly) return;
-      if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
-      else dirtyRoom(roomId);
-    }, mx);
     const onTimelineEvent = (
       event: MatrixEvent,
       room?: Room,
@@ -261,8 +253,10 @@ export const useAllThreadsRooms = (
     };
     const onReceipt = (event: MatrixEvent, room: Room) => {
       const id = room.roomId;
-      if (latest.current.roomById.has(id) && receiptThreadIds(event, myUserId) === undefined)
-        dirtyRoom(id);
+      if (!latest.current.roomById.has(id)) return;
+      const threads = receiptThreadIds(event, myUserId);
+      if (global && threads?.length !== 0) refreshCheckpoint(id);
+      if (!passive && !threads) dirtyRoom(id);
     };
     const onRedaction = (event: MatrixEvent, room: Room) =>
       dirtyRoom(room?.roomId ?? event.getRoomId?.());
@@ -282,12 +276,17 @@ export const useAllThreadsRooms = (
       const id = state?.roomId ?? event.getRoomId?.();
       if (!id || !latest.current.visibleIdSet.has(id)) return;
       const type = event.getType();
+      if (global && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint(id);
+      if (passive) return;
       if (type === (StateEvent.RoomCanonicalAlias as string) && event.getStateKey() === '') {
         catalogDirty = true;
         schedule();
       }
       if (!latest.current.roomById.has(id)) return;
-      if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
+      if (ROOT_STATE_TYPES.has(type)) {
+        metadataDirty = true;
+        dirtyRoom(id);
+      }
       if (isAgentTrustStateEvent(type)) {
         dirtyRoom(id);
         if (latest.current.directIds.has(id)) changedDirects.add(id);
@@ -298,6 +297,27 @@ export const useAllThreadsRooms = (
     const onDecrypted = (event: MatrixEvent) => onTimelineEvent(event);
     const onLocalEcho = (event: MatrixEvent, room: Room) => onTimelineEvent(event, room);
 
+    // Checkpoint-only rows also hear thread receipts and encryption changes while parked.
+    if (!indexOnly) mx.on(RoomEvent.Receipt, onReceipt);
+    mx.on(RoomStateEvent.Events, onState);
+    const stopReadEvents = () => {
+      if (!indexOnly) mx.removeListener(RoomEvent.Receipt, onReceipt);
+      mx.removeListener(RoomStateEvent.Events, onState);
+    };
+    if (passive) return stopReadEvents;
+    onDirectSummary.current = (room) => {
+      const current = latest.current;
+      const id = room.roomId;
+      if (!current.directIds.has(id) || current.roomById.get(id) !== room) return;
+      changedDirects.add(id);
+      schedule();
+    };
+    const stopTrust = indexOnly
+      ? undefined
+      : subscribeAgentTrust((roomId) => {
+          if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
+          else dirtyRoom(roomId);
+        }, mx);
     if (catalogDirtyOnReveal.current) {
       catalogDirty = true;
       metadataDirty = true;
@@ -308,41 +328,41 @@ export const useAllThreadsRooms = (
     mx.on(RoomEvent.Name, onName);
     mx.on(RoomEvent.TimelineReset, onReset);
     mx.on(RoomStateEvent.Members, onMembers);
-    mx.on(RoomStateEvent.Events, onState);
     if (!indexOnly) {
       mx.on(RoomEvent.Timeline, onTimelineEvent);
       mx.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
       mx.on(RoomEvent.Redaction, onRedaction);
       mx.on(RoomEvent.RedactionCancelled, onRedaction);
-      mx.on(RoomEvent.Receipt, onReceipt);
       mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     }
-    const unsubscribePendingTags = subscribePendingThreadTags((roomId) => {
-      const { roomById } = latest.current;
-      if (indexOnly || !roomById.has(roomId)) return;
-      dirtyRoomIds.delete(roomId);
-      refreshStandalone(roomById, [roomId], myUserId);
-    });
+    const unsubscribePendingTags = indexOnly
+      ? undefined
+      : subscribePendingThreadTags((roomId) => {
+          const { roomById } = latest.current;
+          if (!roomById.has(roomId)) return;
+          dirtyRoomIds.delete(roomId);
+          bumpMetaVersion((version) => version + 1);
+          refreshStandalone(roomById, [roomId], myUserId);
+        });
     return () => {
-      unsubscribePendingTags();
-      stopTrust();
+      unsubscribePendingTags?.();
+      stopTrust?.();
       catalogDirtyOnReveal.current = true;
       onDirectSummary.current = undefined;
       clearTimeout(timer);
       mx.removeListener(RoomEvent.Name, onName);
       mx.removeListener(RoomEvent.TimelineReset, onReset);
       mx.removeListener(RoomStateEvent.Members, onMembers);
-      mx.removeListener(RoomStateEvent.Events, onState);
+      stopReadEvents();
       if (!indexOnly) {
         mx.removeListener(RoomEvent.Timeline, onTimelineEvent);
         mx.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
         mx.removeListener(RoomEvent.Redaction, onRedaction);
         mx.removeListener(RoomEvent.RedactionCancelled, onRedaction);
-        mx.removeListener(RoomEvent.Receipt, onReceipt);
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       }
     };
-  }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
+  }, [global, indexOnly, latest, mx, passive, refreshStandalone, store]);
 
   // The SDK emits Summary on the room, not on the client.
   useEffect(() => {
@@ -367,8 +387,8 @@ export const useAllThreadsRooms = (
     visibleIds,
     parents,
     hasMindroomAgents,
-    threadListsSettled,
     metaVersion,
+    checkpointVersion: { metadata: metaVersion + trustVersion, roomReads },
     standalone,
   };
 };

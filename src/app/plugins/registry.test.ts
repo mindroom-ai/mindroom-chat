@@ -44,6 +44,7 @@ const entries = vi.hoisted(() => {
   const threadSlot = [threadButton];
   const cover = { covers: () => false, subscribe: () => () => undefined, Component };
   const badge = { Component };
+  const transcriptAction = { id: 'save', Component };
   const detail = { Component, shows: () => true };
   const forgotten: string[] = [];
   const page = { path: 'board', Component: (): null => null };
@@ -67,6 +68,7 @@ const entries = vi.hoisted(() => {
     threadSlot,
     cover,
     badge,
+    transcriptAction,
     detail,
     Component,
     list: [
@@ -88,6 +90,7 @@ const entries = vi.hoisted(() => {
           threadHeaderSlot: threadButton,
           conversationCovers: cover,
           threadCardBadges: badge,
+          callTranscriptActions: transcriptAction,
           threadDetails: detail,
           forgetAccount: 'not a function',
         },
@@ -175,6 +178,15 @@ const entries = vi.hoisted(() => {
             { ...cover, close: 'not a function' },
           ],
           threadCardBadges: [badge, { nope: 1 }],
+          callTranscriptActions: [
+            null,
+            { ...transcriptAction, id: '' },
+            { ...transcriptAction, id: ' save ' },
+            { id: 'bad-id', Component: {} },
+            { ...transcriptAction, Component: { $$typeof: 'not a symbol' } },
+            transcriptAction,
+            { ...transcriptAction, Component: banner },
+          ],
           threadDetails: [detail, { Component }, { nope: 1 }, { Component, shows: 'x' }],
           forgotten,
           // A method of the plugin object, which it calls with the plugin as `this`.
@@ -242,6 +254,8 @@ describe('registeredPlugins', () => {
     // A thread card badge needs a component.
     expect(plugins[0]?.threadCardBadges).toEqual([]);
     expect(plugins[1]?.threadCardBadges).toEqual([entries.badge]);
+    expect(plugins[0]?.callTranscriptActions).toEqual([]);
+    expect(plugins[1]?.callTranscriptActions).toEqual([entries.transcriptAction]);
     // A thread detail needs a component and no shows or a shows function.
     expect(plugins[0]?.threadDetails).toEqual([]);
     expect(plugins[1]?.threadDetails).toEqual([entries.detail, { Component: entries.Component }]);
@@ -268,6 +282,7 @@ describe('registeredPlugins', () => {
       expect(Object.isFrozen(plugin.threadHeaderSlot)).toBe(true);
       expect(Object.isFrozen(plugin.conversationCovers)).toBe(true);
       expect(Object.isFrozen(plugin.threadCardBadges)).toBe(true);
+      expect(Object.isFrozen(plugin.callTranscriptActions)).toBe(true);
       expect(Object.isFrozen(plugin.threadDetails)).toBe(true);
     }
     // The plugin's own list stays as it was.

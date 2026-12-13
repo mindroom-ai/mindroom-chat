@@ -387,6 +387,66 @@ const pauseIconGesture = (part: Locator) =>
 const finishIconGesture = (part: Locator) =>
   part.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
 
+test('thread count updates leave the count and adjacent layout control in place', async ({
+  page,
+}) => {
+  const { toolbar } = await openRoom(page);
+  const { numeric, samples } = await toolbar.evaluate(async (bar) => {
+    await document.fonts.ready;
+    const trigger = bar.querySelector('[data-thread-count]')!;
+    const value = trigger.querySelector<HTMLElement>('[data-reserve]')!;
+    const layout = bar.querySelector('[role="group"][aria-label="Thread layout"]')!;
+    const text = value.firstChild!;
+    const initialText = text.nodeValue;
+    const initialReserve = value.dataset.reserve!;
+    const numeric = getComputedStyle(value).fontVariantNumeric;
+    // Exercise the live toolbar's sizing without seeding thousands of Matrix threads.
+    const samples = ['1111', '1402', '1587', '1657', '1717', '1787', '8888', '108'].map((shown) => {
+      text.nodeValue = shown;
+      value.dataset.reserve = shown === '108' ? '8888' : shown;
+      return {
+        shown,
+        width: trigger.getBoundingClientRect().width,
+        x: layout.getBoundingClientRect().x,
+      };
+    });
+    text.nodeValue = initialText;
+    value.dataset.reserve = initialReserve;
+    return { numeric, samples };
+  });
+  const [initial, ...updates] = samples;
+  for (const { shown, ...box } of updates) {
+    expect.soft(box, `showing ${shown}`).toEqual({ width: initial!.width, x: initial!.x });
+  }
+  expect(numeric).toBe('tabular-nums');
+});
+
+test(
+  'both complete thread count bubbles move apart on hover',
+  { tag: '@webkit' },
+  async ({ page }) => {
+    const { toolbar } = await openRoom(page);
+    const count = toolbar.locator('[data-thread-count]');
+    const bubbles = count.locator('svg[data-icon-motion="messages"] > g > path');
+    await expect(bubbles).toHaveCount(2);
+    const paths = await bubbles.all();
+    for (const path of paths) await expect(path).toHaveAttribute('d', /[zZ]$/);
+    const gap = () =>
+      bubbles.evaluateAll(
+        ([top, bottom]) => bottom!.getBoundingClientRect().top - top!.getBoundingClientRect().bottom
+      );
+    const restingGap = await gap();
+    expect(restingGap).toBeGreaterThan(0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    for (const path of paths) await pauseIconGesture(path);
+    await count.hover();
+    for (const path of paths) await expect(path).not.toHaveCSS('transform', 'none');
+    expect(await gap()).toBeGreaterThan(restingGap);
+    for (const path of paths) await finishIconGesture(path);
+    await expect(count).not.toHaveAttribute('data-icon-gesture');
+  }
+);
+
 test('Natural sort animates on desktop hover and keyboard activation', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const { toolbar } = await openRoom(page);

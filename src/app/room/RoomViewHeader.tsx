@@ -134,8 +134,6 @@ export type RoomViewHeaderProps = {
   onCanvasClose?: () => void;
   /** The call controls, which the room provides (`HeaderCallButtons`) for where they go. */
   calls?: ReactElement;
-  /** The room whose native files panel is hosted, if any. */
-  filesPanelRoomId?: string;
   /**
    * The side panel beside the room or across it, by id (src/app/ui/panels/roomPanels.ts); none
    * while the one open is folded to its tab.
@@ -265,7 +263,6 @@ export function RoomViewHeader({
   onCanvasOpen,
   onCanvasClose,
   calls,
-  filesPanelRoomId,
   shownPanel,
   onPanelToggle,
   pluginPanels = [],
@@ -379,7 +376,6 @@ export function RoomViewHeader({
     if (!topic) setTopicOpener(undefined);
   }, [topic]);
 
-  const showFiles = filesPanelRoomId === room.roomId && hasMindroomAgents && Boolean(onPanelToggle);
   const membersVisible = shownPanel === 'members';
   const toggleMembers = () => onPanelToggle?.('members');
   useShortcut(
@@ -691,21 +687,6 @@ export function RoomViewHeader({
       badge: pendingRequests > 0 && cornerCount(pendingRequests),
       run: toggleMembers,
     },
-    showFiles && {
-      id: 'files',
-      label: t('featureUi.roomFiles.title'),
-      // The palette shows the room's name beside the action, so the title can be shorter.
-      commandLabel: t('featureUi.roomFiles.files'),
-      keywords: [
-        t('featureUi.roomFiles.title'),
-        ...splitLocalizedKeywords(t('featureUi.roomFiles.commandKeywords')),
-      ],
-      icon: Icons.File,
-      placement: 'auto',
-      pressed: shownPanel === 'files',
-      active: shownPanel === 'files',
-      run: () => onPanelToggle?.('files'),
-    },
     ...pluginPanels.flatMap(
       ({ id, label, icon = Icons.Bulb, placement = 'menu' }): RoomHeaderAction[] =>
         placement === 'none'
@@ -741,13 +722,12 @@ export function RoomViewHeader({
   const commands: RoomCommand[] = entries
     .filter(drawnByHeader)
     .filter((entry) => !entry.popup)
-    .map(({ id, label, commandLabel, icon, pressed, shortcut, keywords, run }) => ({
+    .map(({ id, label, icon, pressed, shortcut, run }) => ({
       id,
-      label: commandLabel ?? label,
+      label,
       icon,
       pressed,
       shortcut,
-      keywords,
       run: () => run(undefined),
     }));
   if (hasMindroomAgents) {

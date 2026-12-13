@@ -64,12 +64,14 @@ export const projectAttachmentSends = (
   room: Room,
   events: readonly MatrixEvent[],
   related?: RelatedAttachmentContext,
-  timelineSet?: EventTimelineSet
+  timelineSet?: EventTimelineSet,
+  resolveContent = (event: MatrixEvent, set?: EventTimelineSet) =>
+    getLatestMessageContent(event, getEditedEvent(event.getId()!, event, set))
 ) => {
   const roomSet = related?.keys.length ? room.getUnfilteredTimelineSet() : undefined;
   const content = (event: MatrixEvent) => {
     const set = roomSet ? memberTimelineSet(room, event, roomSet) : timelineSet;
-    return getLatestMessageContent(event, getEditedEvent(event.getId()!, event, set));
+    return resolveContent(event, set);
   };
   const planned = planCompleteAttachmentSends(events, {
     getContent: content,

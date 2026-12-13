@@ -83,6 +83,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
+    checkpoint,
   } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
   const [barHeight, setBarHeight] = useState<number>();
@@ -165,6 +166,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
+              countPending={scope.kind === 'all' ? !checkpoint.ready : undefined}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}
@@ -229,6 +231,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         )}
 
         <AllThreadsList
+          key={checkpoint.coldPosition ? 'cold-position' : scopeKey}
           findListRef={find.listRef}
           freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}
@@ -261,6 +264,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
             outsideView && isSettled && displayKeys.length === 0 ? 'outside-needs-you' : emptyKey
           }
           scrollMemory={scrollMemory}
+          cachedRoots={checkpoint.roots}
+          checkpointRestored={checkpoint.restored}
+          onViewport={checkpoint.onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}
         />

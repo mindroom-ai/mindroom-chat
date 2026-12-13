@@ -102,6 +102,7 @@ const pluginWith = (Component: ComponentType<ThreadDetailProps>): RegisteredPlug
   slashCommands: [],
   roomActions: [],
   messageLinks: [],
+  callTranscriptActions: [],
   threadCardBadges: [],
   threadDetails: [{ Component }],
 });

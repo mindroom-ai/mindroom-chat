@@ -1,22 +1,22 @@
-import { Box, Line, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
-import { MenuGroup } from '../../ui/MenuEntry';
+import { MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
 import { PageNavHeader } from '../../ui/page/Page';
 import type { RoomOrder } from '../room-nav/roomOrder';
-import { RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
 import { ListChrome, ListHeaderAction } from '../ListNavigation.css';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
 
 export type HomeHeaderProps = {
   roomIds: string[];
-  sort?: Pick<RoomOrder, 'mode' | 'showTimes' | 'hasSavedOrder' | 'setMode' | 'setShowTimes'>;
+  activityTimes?: Pick<RoomOrder, 'showTimes' | 'setShowTimes'>;
 };
 
-/** Home sidebar header and options: sort rooms, mark as read, and reach hidden rail pages. */
-export function HomeHeader({ roomIds, sort }: HomeHeaderProps) {
+/** Home sidebar header and global controls for the room lists and hidden rail pages. */
+export function HomeHeader({ roomIds, activityTimes }: HomeHeaderProps) {
   const { t } = useTranslation();
   return (
     <PageNavHeader className={ListChrome}>
@@ -34,16 +34,15 @@ export function HomeHeader({ roomIds, sort }: HomeHeaderProps) {
         >
           {(close) => (
             <>
-              {sort && (
+              {activityTimes && (
                 <>
-                  <RoomSortMenuContent
-                    mode={sort.mode}
-                    showTimes={sort.showTimes}
-                    hasSavedOrder={sort.hasSavedOrder}
-                    onModeChange={sort.setMode}
-                    onShowTimesChange={sort.setShowTimes}
-                    onClose={close}
-                  />
+                  <MenuGroup>
+                    <MenuSwitchEntry
+                      label={t('featureUi.roomOrder.showActivityTimes')}
+                      checked={activityTimes.showTimes}
+                      onToggle={() => activityTimes.setShowTimes(!activityTimes.showTimes)}
+                    />
+                  </MenuGroup>
                   <Line size="300" />
                 </>
               )}

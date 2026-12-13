@@ -12,6 +12,8 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { loadedImage } from '../content/__tests__/imageFixtures';
+import type { loadImageOriginal } from '../content/imageOriginal';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import { InlineMediaContext } from './InlineImage';
@@ -19,7 +21,7 @@ import { clearInlineImageSizeCache, getInlineImageSize } from './inlineImageSize
 import { LINKIFY_OPTS, getReactCustomHtmlParser } from './react-custom-html-parser';
 
 const mocks = vi.hoisted(() => ({
-  loadImageOriginal: vi.fn(),
+  loadImageOriginal: vi.fn<typeof loadImageOriginal>(),
   hydrateCachedLongText: vi.fn(),
 }));
 vi.mock('../content/imageOriginal', () => ({ loadImageOriginal: mocks.loadImageOriginal }));
@@ -110,7 +112,7 @@ describe('encrypted inline message images', () => {
   );
 
   it('reserves space while decrypting, remembers the size, reuses the blob in the viewer, and revokes on unmount', async () => {
-    mocks.loadImageOriginal.mockResolvedValueOnce({ src: 'blob:decrypted-1' });
+    mocks.loadImageOriginal.mockResolvedValueOnce(loadedImage('blob:decrypted-1'));
     const entries = readInlineMedia({ 'mxc://ex/chart': enc('mxc://ex/chart') })!;
     const owner = {
       roomId: '!r:ex',
@@ -177,7 +179,7 @@ describe('encrypted inline message images', () => {
     renderer = undefined;
     expect(revokeSpy).toHaveBeenCalledWith('blob:decrypted-1');
 
-    mocks.loadImageOriginal.mockResolvedValueOnce({ src: 'blob:decrypted-2' });
+    mocks.loadImageOriginal.mockResolvedValueOnce(loadedImage('blob:decrypted-2'));
     const remounted = mountImage();
     const rememberedStyle = { width: 'min(600px, calc(24rem * 1.5))', aspectRatio: '600 / 400' };
     expect(remounted.props.style).toEqual(rememberedStyle);
@@ -202,7 +204,7 @@ describe('encrypted inline message images', () => {
     } as unknown as MatrixClient;
     mocks.loadImageOriginal
       .mockRejectedValueOnce(new Error('Temporary network error'))
-      .mockResolvedValueOnce({ src: 'blob:recovered' });
+      .mockResolvedValueOnce(loadedImage('blob:recovered'));
 
     const entries = readInlineMedia({
       'mxc://ex/mismatch': enc('mxc://ex/other'),
@@ -267,7 +269,7 @@ describe('encrypted inline message images', () => {
     expect(mocks.loadImageOriginal).not.toHaveBeenCalled();
 
     const plainOpts = getReactCustomHtmlParser(mx, '!r:ex', { linkifyOpts: LINKIFY_OPTS });
-    mocks.loadImageOriginal.mockResolvedValueOnce({ src: 'blob:linked-1' });
+    mocks.loadImageOriginal.mockResolvedValueOnce(loadedImage('blob:linked-1'));
     act(() => {
       renderer!.update(
         <InlineMediaContext value={{ entries }}>
@@ -288,9 +290,9 @@ describe('encrypted inline message images', () => {
 
   it('uses edit revision and hydrated v2 long-text sidecar maps and revokes replaced blobs', async () => {
     mocks.loadImageOriginal
-      .mockResolvedValueOnce({ src: 'blob:rev-1' })
-      .mockResolvedValueOnce({ src: 'blob:rev-2' })
-      .mockResolvedValueOnce({ src: 'blob:sidecar' });
+      .mockResolvedValueOnce(loadedImage('blob:rev-1'))
+      .mockResolvedValueOnce(loadedImage('blob:rev-2'))
+      .mockResolvedValueOnce(loadedImage('blob:sidecar'));
 
     const root = makeEvent('$m1', 100, {
       msgtype: 'm.text',

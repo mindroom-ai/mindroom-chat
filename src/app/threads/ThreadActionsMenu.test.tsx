@@ -74,6 +74,7 @@ vi.mock('folds', async (original) => ({
   Button: 'button',
 }));
 vi.mock('../ui/glass/GlassPrimitives', () => ({
+  Line: 'hr',
   Menu: 'div',
   MenuItem: 'button',
   Dialog: 'div',

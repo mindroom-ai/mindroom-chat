@@ -755,10 +755,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [attachmentSends, threadEvents]
   );
   const getImageSlides = useTimelineImageSlides({
-    mx,
     room,
     events: threadRowsWithAttachmentMembers,
-    rowTimelineSet,
+    timelineSetForRow,
+    attachmentSends,
     forkPrefixEventIds,
     isHiddenByPlugin,
     ignoredUsersSet,

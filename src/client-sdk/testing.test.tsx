@@ -6,6 +6,7 @@ import { useLayoutEffect } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { usePanelFrame, usePluginTranslation } from '@mindroom/client-sdk/core';
 import { mxcUrlToHttp, useMatrixClient, useMediaAuthentication } from '@mindroom/client-sdk/matrix';
+import { useMindroomDeploymentServer } from '@mindroom/client-sdk/server';
 import {
   PanelPlace,
   registerPluginStrings,
@@ -50,6 +51,18 @@ function Layout() {
 }
 
 describe('renderPluginComponent', () => {
+  it('renders the deployment server hook without deployment configuration', async () => {
+    function DeploymentStatus() {
+      const { server, pending } = useMindroomDeploymentServer();
+      return <p>{server?.origin ?? (pending ? 'Loading' : 'No deployment server')}</p>;
+    }
+    const view = await renderPluginComponent(<DeploymentStatus />, {
+      id: 'deployment',
+      plugin: {},
+    });
+    expect(view.getByText('No deployment server')).toBeTruthy();
+  });
+
   it("builds media URLs with the stand-in client, as the app's answer on authentication asks", async () => {
     // A test knows neither the homeserver's versions nor a service worker, so its media is the
     // unauthenticated kind.

@@ -703,6 +703,9 @@
     },
     "imageContent": {
       "view": "Anzeigen",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_one": "{{count}} weiteres Foto anzeigen",
+      "viewMorePhotos_other": "{{count}} weitere Fotos anzeigen",
       "spoiler": "Spoiler",
       "failedToLoadImage": "Bild konnte nicht geladen werden!",
       "retry": "Erneut versuchen"

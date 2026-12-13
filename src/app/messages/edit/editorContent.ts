@@ -11,12 +11,14 @@ import {
 } from '../../editor/output';
 import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
 import { renderComposerMarkdown } from '../../rich-text/markdown/composerMarkdown';
+import { matchesPlainForwardHtml } from '../forward/forwardContent';
 
 const CUSTOM_HTML = 'org.matrix.custom.html';
 
 /**
  * The lines the editor starts with: the message's HTML, as Markdown source when Markdown is on,
- * or one line per line of its body when it has no HTML. A reply fallback is not part of the text.
+ * or one line per line of its body when the HTML only displays the source. A reply fallback is
+ * not part of the text.
  */
 export const getEditorDocument = (
   content: Record<string, unknown>,
@@ -24,13 +26,15 @@ export const getEditorDocument = (
   linkSchemes?: readonly string[]
 ): Descendant[] => {
   const html = content.format === CUSTOM_HTML ? content.formatted_body : undefined;
-  const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
+  const rawBody = typeof content.body === 'string' ? content.body : '';
+  const body = trimReplyFromBody(rawBody);
   if (typeof html === 'string' && html.trim() !== '') {
+    const plainForward = body === rawBody && matchesPlainForwardHtml(body, html);
     const matchesSource =
-      markdown &&
       body &&
+      (plainForward || markdown) &&
       !htmlHasEditorAtoms(html) &&
-      renderComposerMarkdown(body, linkSchemes).trimEnd() === html.trimEnd();
+      (plainForward || renderComposerMarkdown(body, linkSchemes).trimEnd() === html.trimEnd());
     if (!matchesSource) return htmlToEditorInput(html, markdown);
   }
   return body.split('\n').map((line) => createParagraphElement(line));

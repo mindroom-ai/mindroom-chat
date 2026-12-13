@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -159,36 +159,34 @@ test('related media stays on its text in the room and thread while the plugin is
     await page.goto(path);
     const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
     const rootRow = row(root);
-    const copy = (name: string) =>
-      rootRow.getByRole('button', { name: `Copy Link: ${name}`, exact: true });
+    const photo = (owner: Locator, name: string) => owner.getByRole('img', { name, exact: true });
     const chip = rootRow.locator(`[data-thread-root-id="${root}"]`);
-    await expect(copy('east.png')).toBeVisible({ timeout: 45_000 });
+    await expect(photo(rootRow, 'east.png')).toBeVisible({ timeout: 45_000 });
     await expect(row(east)).toHaveCount(0);
     await expect(row(unrelated)).toBeVisible();
     // Only loaded replies can fold. Open the thread to load its tail before asserting counts.
     await chip.click();
-    await expect(copy('east.png')).toBeVisible();
-    await expect(
-      row(answer).getByRole('button', { name: 'Copy Link: chart.png', exact: true })
-    ).toBeVisible();
-    await expect(
-      row(answer).getByRole('button', { name: 'Copy Link: detail.png', exact: true })
-    ).toBeVisible();
+    await expect(photo(rootRow, 'east.png')).toBeVisible();
+    await expect(photo(row(answer), 'chart.png')).toBeVisible();
+    await expect(photo(row(answer), 'detail.png')).toBeVisible();
     await expect(row(chart)).toHaveCount(0);
     await expect(row(detail)).toHaveCount(0);
 
     const west = await sendWest();
-    await expect(copy('west.png')).toBeVisible();
+    await expect(photo(rootRow, 'west.png')).toBeVisible();
     await expect(row(west)).toHaveCount(0);
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await copy('west.png').click();
+    const copyWest = rootRow.getByRole('button', { name: 'Copy Link: west.png', exact: true });
+    await photo(rootRow, 'west.png').hover();
+    await expect(copyWest).toBeVisible();
+    await copyWest.click();
     await expect
       .poll(() =>
         page.evaluate(async () => decodeURIComponent(await navigator.clipboard.readText()))
       )
       .toContain(west);
     const checkGallery = async () => {
-      await rootRow.getByRole('img', { name: 'east.png', exact: true }).click();
+      await photo(rootRow, 'east.png').click();
       await page
         .getByRole('dialog')
         .getByRole('button', { name: 'Next image', exact: true })
@@ -201,28 +199,28 @@ test('related media stays on its text in the room and thread while the plugin is
     await checkGallery();
 
     const reaction = await sendReaction(HOMESERVER, user.accessToken, roomId, west, '👍');
-    await expect(copy('west.png')).toHaveCount(0);
-    await expect(copy('east.png')).toBeVisible();
+    await expect(photo(rootRow, 'west.png')).toHaveCount(0);
+    await expect(photo(rootRow, 'east.png')).toBeVisible();
     await expect(row(west)).toHaveCount(0);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(row(west)).toBeVisible();
     await expect(chip.getByText('2 replies', { exact: true })).toBeVisible();
     await chip.click();
-    await expect(copy('west.png')).toHaveCount(0);
+    await expect(photo(rootRow, 'west.png')).toHaveCount(0);
     await redactEvent(HOMESERVER, user.accessToken, roomId, reaction, 'Remove reaction');
-    await expect(copy('west.png')).toBeVisible();
+    await expect(photo(rootRow, 'west.png')).toBeVisible();
     const photoFork = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
       msgtype: 'm.text',
       body: 'A conversation about the west photo',
       'io.mindroom.fork': { thread_id: west, event_id: west },
     });
-    await expect(copy('west.png')).toHaveCount(0);
-    await expect(copy('east.png')).toBeVisible();
+    await expect(photo(rootRow, 'west.png')).toHaveCount(0);
+    await expect(photo(rootRow, 'east.png')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(row(west)).toBeVisible();
     await chip.click();
     await redactEvent(HOMESERVER, user.accessToken, roomId, photoFork, 'Remove photo fork');
-    await expect(copy('west.png')).toBeVisible();
+    await expect(photo(rootRow, 'west.png')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
 
     const fork = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
@@ -233,9 +231,7 @@ test('related media stays on its text in the room and thread while the plugin is
     await expect(chip.getByText('3 replies', { exact: true })).toBeVisible();
     await chip.click();
     await expect(row(detail)).toBeVisible();
-    await expect(
-      row(answer).getByRole('button', { name: 'Copy Link: chart.png', exact: true })
-    ).toBeVisible();
+    await expect(photo(row(answer), 'chart.png')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await setRoomCompact(page, true);
     const card = page.locator(`[data-compact-room-view] button[data-thread-root-id="${root}"]`);
@@ -266,11 +262,9 @@ test('related media stays on its text in the room and thread while the plugin is
     await jump.getByRole('button', { name: 'Beginning', exact: true }).click();
     await jump.getByRole('button', { name: 'Open Timeline', exact: true }).click();
     await expect(row(quote)).toBeVisible();
-    await expect(copy('west.png')).toBeVisible();
+    await expect(photo(rootRow, 'west.png')).toBeVisible();
     await checkGallery();
-    await expect(
-      row(answer).getByRole('button', { name: 'Copy Link: chart.png', exact: true })
-    ).toBeVisible();
+    await expect(photo(row(answer), 'chart.png')).toBeVisible();
     const classicFork = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
       msgtype: 'm.text',
       body: 'Discuss the detail photo',
@@ -280,16 +274,14 @@ test('related media stays on its text in the room and thread while the plugin is
     await expect(row(chart)).toHaveCount(0);
     await redactEvent(HOMESERVER, user.accessToken, roomId, classicFork, 'Remove Classic fork');
     await expect(row(detail)).toHaveCount(0);
-    await expect(
-      row(answer).getByRole('button', { name: 'Copy Link: detail.png', exact: true })
-    ).toBeVisible();
+    await expect(photo(row(answer), 'detail.png')).toBeVisible();
 
     // Jump to Time stores Classic mode. Return to Threads for the badge baseline.
     await setRoomCompact(page, true);
     await setRoomCompact(page, false);
     await page.goto(`${path}?plugins=off`);
     await expect(row(east)).toBeVisible();
-    await expect(copy('east.png')).toHaveCount(0);
+    await expect(photo(rootRow, 'east.png')).toHaveCount(0);
     await expect(chip.getByText('4 replies', { exact: true })).toBeVisible();
     let enabled = false;
     await page.route(
@@ -302,10 +294,10 @@ test('related media stays on its text in the room and thread while the plugin is
     );
     await page.goto(path);
     await expect(row(east)).toBeVisible();
-    await expect(copy('east.png')).toHaveCount(0);
+    await expect(photo(rootRow, 'east.png')).toHaveCount(0);
     enabled = true;
     await page.reload();
-    await expect(copy('east.png')).toBeVisible();
+    await expect(photo(rootRow, 'east.png')).toBeVisible();
 
     await rootRow.hover();
     await rootRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
@@ -314,7 +306,7 @@ test('related media stays on its text in the room and thread while the plugin is
     await page.keyboard.insertText('Updated harbor survey');
     await rootRow.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(rootRow).toContainText('Updated harbor survey');
-    await expect(copy('east.png')).toBeVisible();
+    await expect(photo(rootRow, 'east.png')).toBeVisible();
     await rootRow.getByText('Updated harbor survey').hover();
     await rootRow
       .getByRole('button', { name: 'More Options', exact: true })

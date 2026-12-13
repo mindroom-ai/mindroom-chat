@@ -1,8 +1,8 @@
 import { Fragment, type CSSProperties, type ReactNode, type Ref } from 'react';
 import classNames from 'classnames';
-import { Icons, Line, toRem, type IconSrc } from 'folds';
+import { Icons, toRem, type IconSrc } from 'folds';
 import type { TFunction } from 'i18next';
-import { Menu } from '../ui/glass/GlassPrimitives';
+import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../ui/MenuEntry';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import * as css from './ThreadActionsMenu.css';

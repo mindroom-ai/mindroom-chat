@@ -1,9 +1,18 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 
+const deactivatedClients = new WeakSet<MatrixClient>();
 const closedClients = new WeakSet<MatrixClient>();
 const closers = new WeakMap<MatrixClient, Set<() => void>>();
 
 export const isClientClosed = (client: MatrixClient): boolean => closedClients.has(client);
+
+/** The account is leaving, but the client and its transports can still drain teardown requests. */
+export const markClientDeactivated = (client: MatrixClient): void => {
+  deactivatedClients.add(client);
+};
+
+export const isClientDeactivated = (client: MatrixClient): boolean =>
+  deactivatedClients.has(client) || isClientClosed(client);
 
 /**
  * Has `stop` called when the page is done with the client (`markClientClosed`): for a listener outside

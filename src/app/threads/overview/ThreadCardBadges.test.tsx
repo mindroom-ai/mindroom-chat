@@ -46,6 +46,7 @@ const plugin = (id: string, threadCardBadges: ThreadCardBadge[]): RegisteredPlug
   slashCommands: [],
   roomActions: [],
   messageLinks: [],
+  callTranscriptActions: [],
   threadCardBadges,
   threadDetails: [],
 });

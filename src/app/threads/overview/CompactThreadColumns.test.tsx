@@ -438,7 +438,7 @@ describe('CompactThreadColumns', () => {
     }
   });
 
-  it('reveals cards on demand and restores horizontal and column scroll by scope', () => {
+  it('reports new limits on a fixed board and restores its scroll and limits by scope', async () => {
     const manyIds = Array.from({ length: 95 }, (_, index) => `$item-${index}`);
     const bigSections: CompactThreadSection[] = [
       { id: 'needsYou', rootIds: manyIds },
@@ -461,6 +461,14 @@ describe('CompactThreadColumns', () => {
       }
     );
 
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const onViewport = vi.fn();
     function ControlledBoard({
       scrollMemory,
       scopeKey = '!room:test',
@@ -476,6 +484,7 @@ describe('CompactThreadColumns', () => {
         scrollMemory: scrollMemory ?? fallbackMemory.current,
         sections: bigSections,
         folded: ['done'],
+        onViewport,
       });
       return (
         <div ref={viewRef} data-compact-room-view="true">
@@ -490,7 +499,13 @@ describe('CompactThreadColumns', () => {
             onToggleFold={vi.fn()}
             onReorder={vi.fn()}
             renderCard={(id) => (
-              <button key={id} type="button" data-test-card={id} data-thread-root-id={id}>
+              <button
+                key={id}
+                type="button"
+                data-test-card={id}
+                data-thread-root-id={id}
+                data-scroll-anchor={id}
+              >
                 {id}
               </button>
             )}
@@ -511,7 +526,19 @@ describe('CompactThreadColumns', () => {
     );
     expect(moreBtn?.textContent).toContain(':55');
 
+    bindDynamicColumnRects(container);
+    await waitFor(() => expect(onViewport).toHaveBeenCalledOnce());
+    onViewport.mockClear();
     fireEvent.click(moreBtn!);
+    await waitFor(() =>
+      expect(onViewport).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          columns: { left: 0, panels: [{ id: 'needsYou', top: 0, limit: 80 }] },
+          anchors: expect.arrayContaining([{ key: '$item-79', offset: 0 }]),
+        }),
+        false
+      )
+    );
     expect(container.querySelectorAll('[data-test-card]')).toHaveLength(80);
 
     act(() => {

@@ -3,6 +3,7 @@ import {
   isRoomInUse,
   noteEvictionAttachmentMutation,
 } from './cacheEvictionProof';
+import { ALL_THREADS_CHECKPOINT_SCOPE } from './cacheStoreAllThreads';
 import {
   adjustAttachmentBytesSummary,
   readAttachmentBytesStamp,
@@ -28,6 +29,7 @@ import {
   META_BY_ROOM_OPENED_INDEX,
   META_STORE,
   ROOM_LEDGER_STORE,
+  buildMetaKey,
   type CachedAttachmentBytesSummaryRecord,
   type CachedAttachmentRecord,
   type CachedAttachmentReferenceRecord,
@@ -71,13 +73,16 @@ export const planEviction = async (
     passCurrent
   );
   const lastOpened = new Map<string, number>();
+  const checkpointRooms = new Set<string>();
   await scanIndexKeyPages(
     db,
     [META_STORE],
     META_BY_ROOM_OPENED_INDEX,
     (_txn, page) => {
-      for (const { key } of page) {
+      for (const { key, primaryKey } of page) {
         const [roomId, lastOpenedTs] = key as [string, number];
+        if (lastOpenedTs === 0 && primaryKey === buildMetaKey(roomId, ALL_THREADS_CHECKPOINT_SCOPE))
+          checkpointRooms.add(roomId);
         if (lastOpenedTs > (lastOpened.get(roomId) ?? 0)) lastOpened.set(roomId, lastOpenedTs);
       }
     },
@@ -184,6 +189,7 @@ export const planEviction = async (
     attachmentBytes: totals.totalBytes,
     ledger,
     lastOpened,
+    checkpointRooms,
     durable,
     earliestExpiry,
     totalProtectedBytes,
@@ -199,7 +205,8 @@ export const readRoomEvictionOrder = async (
   passCurrent: () => boolean
 ): Promise<string[]> => {
   const activity = new Map(plan.ledger.map((row) => [row.roomId, row.lastActivityTs]));
-  // A room whose last event was deleted can still own attachments, even without a ledger row.
+  // A room whose last event was deleted can still own attachments or a checkpoint.
+  for (const roomId of plan.checkpointRooms) if (!activity.has(roomId)) activity.set(roomId, 0);
   await scanIndexKeyPages(
     db,
     [ATTACHMENT_REFERENCES_STORE],

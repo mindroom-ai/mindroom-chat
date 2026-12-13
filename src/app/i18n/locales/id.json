@@ -703,6 +703,8 @@
     },
     "imageContent": {
       "view": "Lihat",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_other": "Lihat {{count}} foto lagi",
       "spoiler": "Spoiler",
       "failedToLoadImage": "Gagal memuat gambar!",
       "retry": "Coba lagi"

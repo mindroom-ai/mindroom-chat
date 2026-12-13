@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { loadedImage } from './__tests__/imageFixtures';
 import { RenderMessageContent } from './RenderMessageContent';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
 
@@ -53,9 +54,9 @@ const picture = (
   </MatrixClientProvider>
 );
 
-const mediaEvent = (content: MediaContent, event_id = '$media') =>
+const mediaEvent = (content: MediaContent, event_id = '$media', type = EventType.RoomMessage) =>
   new MatrixEvent({
-    type: EventType.RoomMessage,
+    type,
     event_id,
     room_id: '!room:example.org',
     sender: '@me:example.org',
@@ -147,7 +148,7 @@ const revealAndOpenImage = async () => {
 };
 
 it('keeps the image viewer and revealed spoiler mounted when an applied edit changes only the caption', async () => {
-  vi.mocked(loadImageOriginal).mockResolvedValueOnce({ src: 'blob:old' });
+  vi.mocked(loadImageOriginal).mockResolvedValueOnce(loadedImage('blob:old'));
   const event = mediaEvent({ ...spoilerImage, body: 'Old caption' });
   const { rerender } = render(pictureEvent(event));
   const image = await revealAndOpenImage();
@@ -165,8 +166,8 @@ it('keeps the image viewer and revealed spoiler mounted when an applied edit cha
 
 it('resets the image viewer and spoiler and cleans up when the encrypted attachment changes', async () => {
   vi.mocked(loadImageOriginal)
-    .mockResolvedValueOnce({ src: 'blob:old' })
-    .mockResolvedValueOnce({ src: 'blob:new' });
+    .mockResolvedValueOnce(loadedImage('blob:old'))
+    .mockResolvedValueOnce(loadedImage('blob:new'));
   const event = mediaEvent(spoilerImage);
   const { rerender } = render(pictureEvent(event));
   await revealAndOpenImage();
@@ -178,6 +179,38 @@ it('resets the image viewer and spoiler and cleans up when the encrypted attachm
   expect(await screen.findByRole('button', { name: 'Spoiler' })).toBeDefined();
   expect(screen.getByRole('img', { name: original.filename }).getAttribute('src')).toBe('blob:new');
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:old');
+});
+
+it('leaves sticker touch holds to the message row', async () => {
+  vi.mocked(loadImageOriginal).mockResolvedValueOnce(loadedImage('blob:sticker'));
+  const sticker = { ...spoilerImage, [MEDIA_SPOILER_PROPERTY]: false };
+  render(
+    picture(sticker, {
+      mEvent: mediaEvent(sticker, '$sticker', EventType.Sticker),
+      eventType: EventType.Sticker,
+      mediaAutoLoad: true,
+    })
+  );
+  const image = await screen.findByRole('img', { name: original.filename });
+  fireEvent.load(image);
+  expect(image.closest('[data-photo-preview]')).toBeNull();
+  expect(screen.queryByRole('button', { name: `Copy Link: ${original.filename}` })).toBeNull();
+});
+
+it('keeps real actions on an unloaded grouped video without a file card', () => {
+  const video = {
+    ...original,
+    msgtype: MsgType.Video,
+    filename: 'clip.mp4',
+    body: 'clip.mp4',
+    info: { mimetype: 'video/mp4' },
+  };
+  render(
+    picture(video, { mEvent: mediaEvent(video), groupedAttachment: true, mediaAutoLoad: false })
+  );
+  expect(screen.getByRole('button', { name: 'Watch' })).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Copy Link: clip.mp4' })).toBeDefined();
+  expect(screen.getAllByRole('button', { name: 'Download clip.mp4' })).toHaveLength(1);
 });
 
 it('preserves the PDF opener for caption edits and remounts it for a replacement PDF', () => {
@@ -208,8 +241,8 @@ it('preserves the PDF opener for caption edits and remounts it for a replacement
 
 it('tries the new revision after an earlier HEIC decode failure had switched MImage to a file', async () => {
   vi.mocked(loadImageOriginal)
-    .mockRejectedValueOnce(new HeicDecodeError('Cannot decode old attachment'))
-    .mockResolvedValueOnce({ src: 'blob:replacement' });
+    .mockRejectedValueOnce(new HeicDecodeError('Cannot decode old attachment', new Blob(['old'])))
+    .mockResolvedValueOnce(loadedImage('blob:replacement'));
   const first = {
     ...original,
     filename: 'scan.heic',

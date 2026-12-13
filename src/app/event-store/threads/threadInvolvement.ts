@@ -3,6 +3,7 @@ import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../../lib/isRecord';
+import { currentUserTookPart } from './threadPeopleFilter';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -17,13 +18,17 @@ import {
   getVisibleThreadMessageCount,
 } from './threadUtils';
 import { getThreadReplyCount } from './threadRecord';
+import type { ThreadRevision } from './threadRevision';
 import { roomThreadListIsListed } from './roomThreadList';
 
-const eventDirectlyMentionsUser = (event: MatrixEvent | undefined, userId: string): boolean => {
+export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
   const replacement: unknown = event?.replacingEvent?.()?.getContent?.();
   const content: unknown = isRecord(replacement) ? replacement : event?.getContent?.();
-  if (!isRecord(content)) return false;
+  return mentions(content, userId);
+};
 
+const mentions = (content: unknown, userId: string): boolean => {
+  if (!isRecord(content)) return false;
   const edited = content['m.new_content'];
   const mentions = (isRecord(edited) ? edited : content)['m.mentions'];
   return (
@@ -56,25 +61,50 @@ const getPendingOwnThreadReply = (
 
 type ThreadInvolvementInput = {
   rootEvent?: MatrixEvent;
+  rootContent?: Record<string, unknown>;
   thread: Thread | null | undefined;
   userId: string | undefined;
   visibleReplies?: MatrixEvent[];
+  selectedReply?: ThreadRevision;
+};
+
+const involvesUser = (
+  event: MatrixEvent | undefined,
+  userId: string,
+  content?: Record<string, unknown>
+) =>
+  event?.getSender?.() === userId ||
+  (content ? mentions(content, userId) : directlyMentions(event, userId));
+
+/** A saved revision with no event also displaces an older loaded mention. */
+export const findInvolvedReply = (
+  replies: MatrixEvent[],
+  userId: string,
+  selected?: ThreadRevision
+) => {
+  if (selected?.event && involvesUser(selected.event, userId, selected.content))
+    return selected.event;
+  return replies.findLast(
+    (event) =>
+      (!selected || event.getId() !== selected.source.eventId) && involvesUser(event, userId)
+  );
 };
 
 export const isUserInvolvedInThread = ({
   rootEvent,
+  rootContent,
   thread,
   userId,
   visibleReplies,
-}: ThreadInvolvementInput): boolean => {
-  if (!userId) return false;
-  if (rootEvent?.getSender?.() === userId) return true;
-  if (eventDirectlyMentionsUser(rootEvent, userId)) return true;
-
-  return (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
-    (event) => event.getSender?.() === userId || eventDirectlyMentionsUser(event, userId)
-  );
-};
+  selectedReply,
+}: ThreadInvolvementInput): boolean =>
+  !!userId &&
+  (involvesUser(rootEvent, userId, rootContent) ||
+    !!findInvolvedReply(
+      visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread),
+      userId,
+      selectedReply
+    ));
 
 /**
  * Attribution uses the root and loaded visible replies, plus detached replies only when incomplete.
@@ -85,6 +115,7 @@ export const hasAgentPostForUser = ({
   rootEvent = thread?.rootEvent,
   userId,
   visibleReplies,
+  selectedReply,
   room = thread?.room,
   bundledPreviews,
 }: ThreadInvolvementInput & {
@@ -99,6 +130,9 @@ export const hasAgentPostForUser = ({
 
   if (
     postedForUser(rootEvent) ||
+    (selectedReply?.event &&
+      postedForUser(selectedReply.event) &&
+      !isThreadSummaryEvent(selectedReply.event)) ||
     (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
       (event) => postedForUser(event) && !isThreadSummaryEvent(event)
     )
@@ -108,7 +142,8 @@ export const hasAgentPostForUser = ({
 
   const rootId = rootEvent?.getId() ?? thread?.id;
   const bundled = (bundledPreviews ?? (room && getBundledThreadPreviews(room, rootEvent)))?.reply;
-  return [getThreadSummaryReply(thread), bundled].some((event) => {
+  const source = bundledPreviews?.source;
+  return [source ? source.sdkReply : getThreadSummaryReply(thread), bundled].some((event) => {
     const id = event?.getId();
     return (
       !!event &&
@@ -129,18 +164,26 @@ export const resolveThreadInvolvement = ({
   userId,
   thread = room.getThread(threadRootId),
   fallbackRootEvent,
-  rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId) ?? fallbackRootEvent,
+  rootEvent: selectedRoot = thread?.rootEvent ??
+    room.findEventById(threadRootId) ??
+    fallbackRootEvent,
+  rootSenderId,
+  rootContent,
+  selectedReply,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   replyCount,
-}: Omit<ThreadInvolvementInput, 'thread'> & {
+}: Omit<ThreadInvolvementInput, 'thread' | 'rootEvent'> & {
   thread?: Thread | null;
+  rootEvent?: MatrixEvent | null;
   room: Room;
   threadRootId: string;
   fallbackRootEvent?: MatrixEvent;
+  rootSenderId?: string;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   replyCount?: number;
 }) => {
+  const rootEvent = selectedRoot ?? undefined;
   const liveReplyCount =
     replyCount ??
     (thread && roomThreadListIsListed(room)
@@ -150,15 +193,29 @@ export const resolveThreadInvolvement = ({
     liveReplyCount === 0
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
-  const input = { room, rootEvent, thread, userId, visibleReplies, bundledPreviews };
-  const isInvolved = pendingOwnFirstReplyTs !== undefined || isUserInvolvedInThread(input);
+  const input = {
+    room,
+    rootEvent,
+    rootContent,
+    thread,
+    userId,
+    visibleReplies,
+    selectedReply,
+    bundledPreviews,
+  };
+  const isInvolved =
+    (!!userId && rootSenderId === userId) ||
+    pendingOwnFirstReplyTs !== undefined ||
+    isUserInvolvedInThread(input);
   // After redacting your only reply, the SDK may still count you until it rereads the root.
   const isForUser =
     isInvolved ||
     hasAgentPostForUser(input) ||
     (!!userId &&
-      thread?.hasCurrentUserParticipated === true &&
-      thread.client?.getUserId?.() === userId);
+      (bundledPreviews?.source
+        ? room.myUserId === userId &&
+          currentUserTookPart(userId, thread, rootEvent, bundledPreviews.source)
+        : thread?.hasCurrentUserParticipated === true && thread.client?.getUserId?.() === userId));
   return { isInvolved, isForUser, pendingOwnFirstReplyTs };
 };
 

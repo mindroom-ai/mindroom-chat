@@ -230,11 +230,14 @@ globalStyle(`${HomeHeader} > ${HeaderButton}.${HeaderButton}[aria-expanded]::aft
   },
 });
 
-export const GroupActions = style({ display: 'flex', flexShrink: 0 });
-// The wider Home action stays clear of the scroll gutter and meets the fold button without overlap.
+export const GroupActions = style({ display: 'flex', flexShrink: 0, gap: config.space.S100 });
+// The wider Home actions meet the fold button without overlap and stay clear of the scroll gutter.
 globalStyle(`${GroupActions} > ${ActionButton}`, {
   opacity: 1,
-  '@media': { '(pointer: coarse)': { minInlineSize: toRem(32), marginInlineEnd: toRem(6) } },
+  '@media': { '(pointer: coarse)': { minInlineSize: toRem(32) } },
+});
+globalStyle(`${GroupActions} > ${ActionButton}:last-child`, {
+  '@media': { '(pointer: coarse)': { marginInlineEnd: toRem(6) } },
 });
 
 /**

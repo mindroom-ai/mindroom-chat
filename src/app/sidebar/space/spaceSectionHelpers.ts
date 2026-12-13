@@ -241,7 +241,7 @@ export const buildRenderedSpaceSections = ({
     );
     const inheritFrom = chain.length > 0 ? chain : undefined;
     const mode = roomOrders.modeOf(section.spaceId, inheritFrom);
-    const showTimes = roomOrders.showTimesOf(section.spaceId, inheritFrom);
+    const showTimes = roomOrders.showTimes;
     const list = buildSubRoomList(
       section.ownRoomsByName,
       section.scopeRoomsByName,
@@ -269,7 +269,6 @@ export const buildRenderedSpaceSections = ({
                 onReset: () => roomOrders.resetSubspaceOverride(section.spaceId),
               }
             : undefined,
-          showTimes,
           hasSavedOrder: roomOrders.hasSavedOrder(section.spaceId),
           onModeChange: (nextMode) =>
             roomOrders.setMode(
@@ -284,7 +283,6 @@ export const buildRenderedSpaceSections = ({
                   )
                 : undefined
             ),
-          onShowTimesChange: (show) => roomOrders.setShowTimes(section.spaceId, show, inheritFrom),
         };
     return { ...section, closed, ...list, mode, showTimes, inheritFrom, sort };
   });

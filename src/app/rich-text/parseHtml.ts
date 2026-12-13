@@ -19,3 +19,7 @@ export const parseHtmlToDom = (
   html: string,
   options?: Parameters<typeof rawHtmlToDOM>[1]
 ): DOMNode[] => rawHtmlToDOM(normalizeHtmlLineEndings(html), options);
+
+/** Reads the inline white-space value without resolving a stylesheet or layout. */
+export const inlineWhiteSpace = (style = ''): string =>
+  /(?:^|;)\s*white-space\s*:\s*([\w-]+)\s*(?=;|$)/i.exec(style)?.[1]?.toLowerCase() ?? '';
