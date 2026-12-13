@@ -735,6 +735,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     paginateRoom,
     threadIndex,
     windowState,
+    renderableEvents,
     loadedWindowRows,
     classicRows,
     compactCards,

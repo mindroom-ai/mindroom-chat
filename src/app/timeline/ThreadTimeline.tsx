@@ -1450,6 +1450,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     <TimelineViewport
       find={find}
       env={env}
+      room={room}
       containerStyle={threadViewStyle}
       justifyContent="Start"
       stickyTop={
@@ -1476,6 +1477,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadConversationCost={threadConversationCost}
       getImageSlides={getImageSlides}
       feature={feature}
+      runErrorReceiptEvents={readThreadEvents}
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
       atBottom={atBottom}

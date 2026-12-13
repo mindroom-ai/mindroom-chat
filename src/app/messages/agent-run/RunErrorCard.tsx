@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { Fragment, useContext, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Icon, Icons, Text } from 'folds';
@@ -6,7 +6,12 @@ import { IconFold } from '@tabler/icons-react';
 import Linkify from 'linkify-react';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { EventType, MsgType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import type { AiRunErrorAction, AiRunErrorInfo, AiRunInfo } from '../../matrix/protocol/aiRun';
+import {
+  RUN_ERROR_ACTION_KEY,
+  type AiRunErrorAction,
+  type AiRunErrorInfo,
+  type AiRunInfo,
+} from '../../matrix/protocol/aiRun';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberRawDisplayName } from '../../matrix/room';
@@ -15,6 +20,7 @@ import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { sanitizeText } from '../../rich-text/sanitize';
 import { ownDirectionLine } from '../../ui/directional';
 import { formatRunErrorCode } from './aiRunDisplay';
+import { RunErrorReceiptsContext, runErrorReceiptKey } from './runErrorReceipts';
 import * as css from './RunErrorCard.css';
 
 export type RunErrorTone = 'warning' | 'danger';
@@ -99,12 +105,14 @@ export const getRunErrorChip = (error: AiRunErrorInfo, t: TFunction): string | u
   return error.statusCode !== undefined ? String(error.statusCode) : undefined;
 };
 
-export const sendRunErrorAction = async (
+const sendRunErrorAction = async (
   mx: MatrixClient,
   room: Room,
   threadId: string | undefined,
   action: AiRunErrorAction,
-  agentUserId?: string
+  sourceEventId: string,
+  runId: string | undefined,
+  agentUserId: string | undefined
 ): Promise<void> => {
   const relation = getMessageRelation(undefined, undefined, threadId);
   let content: Record<string, unknown>;
@@ -134,6 +142,11 @@ export const sendRunErrorAction = async (
     };
   }
 
+  content[RUN_ERROR_ACTION_KEY] = {
+    action,
+    source_event_id: sourceEventId,
+    ...(runId === undefined ? {} : { run_id: runId }),
+  };
   const txnId = mx.makeTxnId();
   try {
     await mx.sendMessage(room.roomId, threadId ?? null, content as never, txnId);
@@ -193,9 +206,19 @@ export function RunErrorCard({
   const room = mx && roomId ? mx.getRoom(roomId) : null;
   const viewerId = mx?.getUserId() ?? undefined;
   const senderId = mEvent?.getSender() ?? undefined;
+  const sourceEventId = mEvent?.getId();
+  const runId = aiRun?.runId;
   const targetThreadId = threadId ?? mEvent?.threadRootId;
 
+  const receipts = useContext(RunErrorReceiptsContext);
+  const confirmed =
+    roomId &&
+    sourceEventId &&
+    error.action &&
+    receipts.has(runErrorReceiptKey(roomId, targetThreadId, sourceEventId, error.action, runId));
   const [actionState, setActionState] = useState<ActionState>({ status: 'idle' });
+  const receiptAction =
+    actionState.status === 'idle' ? (confirmed ? error.action : undefined) : actionState.action;
   const [sendFailed, setSendFailed] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
@@ -206,16 +229,18 @@ export function RunErrorCard({
   const pendingFocusRef = useRef<'receipt' | 'action' | null>(null);
 
   useLayoutEffect(() => {
+    // Once the sent event is in the projection, let history own the receipt (including redaction).
+    if (confirmed && actionState.status === 'done') setActionState({ status: 'idle' });
     const target = pendingFocusRef.current;
     if (!target) return;
-    if (target === 'receipt' && actionState.status !== 'idle') {
+    if (target === 'receipt' && receiptAction) {
       pendingFocusRef.current = null;
       receiptButtonRef.current?.focus({ preventScroll: true });
-    } else if (target === 'action' && actionState.status === 'idle') {
+    } else if (target === 'action' && !receiptAction) {
       pendingFocusRef.current = null;
       actionButtonRef.current?.focus({ preventScroll: true });
     }
-  }, [actionState]);
+  }, [actionState.status, confirmed, receiptAction]);
 
   const tone = getRunErrorTone(error);
   const chip = getRunErrorChip(error, t);
@@ -230,6 +255,7 @@ export function RunErrorCard({
     !!mx &&
     !!room &&
     !!viewerId &&
+    !!sourceEventId?.startsWith('$') &&
     room.getMyMembership() === 'join' &&
     room.currentState.maySendEvent(EventType.RoomMessage, viewerId) &&
     (error.action === 'compact' || !!senderId);
@@ -253,13 +279,13 @@ export function RunErrorCard({
   if (error.detail) techRows.push([t('mindroomUi.messages.runError.details.detail'), error.detail]);
 
   const handleAction = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!error.action || !mx || !room || actionState.status !== 'idle') return;
+    if (!error.action || !mx || !room || !sourceEventId || receiptAction) return;
     const clickedAction = error.action;
     const viaKeyboard = event.detail === 0;
     setSendFailed(false);
     pendingFocusRef.current = viaKeyboard ? 'receipt' : null;
     setActionState({ status: 'sending', action: clickedAction });
-    void sendRunErrorAction(mx, room, targetThreadId, clickedAction, senderId)
+    void sendRunErrorAction(mx, room, targetThreadId, clickedAction, sourceEventId, runId, senderId)
       .then(() => {
         setActionState({ status: 'done', action: clickedAction });
       })
@@ -272,7 +298,7 @@ export function RunErrorCard({
       });
   };
 
-  if (actionState.status !== 'idle') {
+  if (receiptAction) {
     return (
       <section
         ref={cardRef}
@@ -291,7 +317,7 @@ export function RunErrorCard({
           <span className={css.ReceiptCheck} aria-hidden>
             <Icon size="50" src={Icons.Check} />
           </span>
-          <span className={css.ReceiptStatus}>{t(RECEIPT_STATUS_KEYS[actionState.action])}</span>
+          <span className={css.ReceiptStatus}>{t(RECEIPT_STATUS_KEYS[receiptAction])}</span>
           <span className={css.ReceiptSep} aria-hidden>
             ·
           </span>
