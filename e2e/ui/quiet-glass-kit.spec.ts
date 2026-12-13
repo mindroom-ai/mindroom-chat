@@ -140,6 +140,34 @@ for (const phone of [false, true]) {
   });
 }
 
+test('sizes the modal inspector like the side dock and fits it after resize @webkit', async ({
+  page,
+}) => {
+  const desktop = { width: 1200, height: 820 };
+  const fullWidth = 480; // 30rem at the default root font size.
+  await page.setViewportSize(desktop);
+  await page.goto(path);
+  await openInspector(page);
+  const sheet = inspector(page);
+  // The modal role is on the focus wrapper, not the Folds dialog surface inside it.
+  const modal = sheet.locator(':scope > *').first();
+  await expect.poll(async () => (await modal.boundingBox())?.width).toBe(fullWidth);
+
+  await page.setViewportSize({ ...desktop, width: 420 });
+  await expect.poll(async () => (await modal.boundingBox())?.width).toBe(388);
+  await expect(modal).toBeInViewport({ ratio: 1 });
+
+  await sheet.getByRole('button', { name: 'Close inspector' }).click();
+  await expect(sheet).toBeHidden();
+  await page.setViewportSize(desktop);
+  await openInspector(page, 'side');
+  const dock = sheet.locator('xpath=..');
+  expect(await sheet.boundingBox()).toMatchObject({
+    width: fullWidth,
+    height: (await dock.boundingBox())!.height,
+  });
+});
+
 test('scrolls to the date input and actions past wrapped presets in a short viewport @webkit', async ({
   page,
 }) => {
