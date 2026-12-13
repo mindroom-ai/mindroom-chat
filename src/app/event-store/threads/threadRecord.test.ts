@@ -234,15 +234,16 @@ describe('buildThreadRecord', () => {
       relatedAttachments: { keys: [key] },
       fallbackReplyCount: 5,
     };
+    const retainedOptions = {
+      ...options,
+      room: makeRoom({ rootEvent: root }),
+      threadRootIds: ['$root'],
+      retainedAttachmentReplies: replies,
+      fallbackReplyCountMap: new Map([['$root', 5]]),
+    };
     for (const record of [
       buildThreadRecord(options),
-      buildThreadRecordMap({
-        ...options,
-        room: makeRoom({ rootEvent: root }),
-        threadRootIds: ['$root'],
-        retainedAttachmentReplies: replies,
-        fallbackReplyCountMap: new Map([['$root', 5]]),
-      }).get('$root'),
+      buildThreadRecordMap(retainedOptions).get('$root'),
     ]) {
       expect(record).toMatchObject({
         foldedAttachmentReplies: 2,
@@ -251,6 +252,22 @@ describe('buildThreadRecord', () => {
         cache: { expectedReplyCount: 5 },
       });
     }
+    const cached = buildThreadRecordMap({
+      ...retainedOptions,
+      fallbackLatestReplyPreviewMap: new Map([['$root', 'Newer ordinary reply']]),
+      fallbackLatestReplyTsMap: new Map([['$root', 3000]]),
+      fallbackLastSenderIdMap: new Map([['$root', '@replier:example.org']]),
+    }).get('$root');
+    expect(cached).toMatchObject({
+      foldedAttachmentReplies: 2,
+      status: { replyCount: 5 },
+      presentation: {
+        messageCount: 5,
+        latestReplyPreviewText: 'Newer ordinary reply',
+        latestReplyTs: 3000,
+        lastSenderId: '@replier:example.org',
+      },
+    });
     expect(thread.length).toBe(5);
     expect(
       buildThreadRecord({ ...options, relatedAttachments: undefined }).foldedAttachmentReplies

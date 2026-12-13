@@ -308,11 +308,17 @@ export const resolveThreadPresentationSnapshot = ({
     ? bundledRevisionTs
     : loadedPreviewEvent &&
       Math.max(getThreadPreviewRevisionTs(loadedPreviewEvent), loadedActivityTs);
+  // A promoted attachment owner can come from an older page than the cached reply.
+  // Order those two by the reply's own timestamp, not the thread's last activity.
+  const comparableCachedReplyTs = visibleBundledReply
+    ? cachedReplyTs
+    : !bundledReplyPreview && loadedPreviewEvent && !replyEvents.includes(loadedPreviewEvent)
+      ? fallbackLatestReplyTs
+      : undefined;
   const preferCachedReply =
-    visibleBundledReply &&
     cachedFallback?.previewText &&
-    cachedReplyTs !== undefined &&
-    (candidateRevisionTs === undefined || cachedReplyTs > candidateRevisionTs);
+    comparableCachedReplyTs !== undefined &&
+    (candidateRevisionTs === undefined || comparableCachedReplyTs > candidateRevisionTs);
   const latestPreviewEvent = preferCachedReply ? undefined : candidatePreviewEvent;
   const latestPreview = preferCachedReply ? undefined : candidatePreview;
   // A cached preview keeps its own sender: a newer reply not shown yet (one still encrypted) did
