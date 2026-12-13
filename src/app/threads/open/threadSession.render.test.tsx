@@ -1,16 +1,10 @@
 import { useEffect, useMemo } from 'react';
-import {
-  createClient,
-  Direction,
-  MatrixError,
-  MatrixEvent,
-  RelationType,
-  Room,
-} from 'matrix-js-sdk';
+import { createClient, Direction, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useThreadSession } from './useThreadSession';
+import { excludeDetachedThreadTarget } from './threadOpenTargetEvent';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
@@ -103,10 +97,20 @@ const mountThreadSession = async ({
       threadEventIndexMapRef: timeline.ownThreadEventIndexMapRef,
       showHiddenEvents: false,
     });
+    const target = session.targets.getPending();
+    const readable = excludeDetachedThreadTarget(
+      timeline.ownThreadEvents,
+      session.snapshot.open.detachedTargetId
+    );
     return (
-      <div data-tail-loaded={session.snapshot.history.tailLoaded}>
+      <div
+        data-tail-loaded={session.snapshot.history.tailLoaded}
+        data-highlight={target?.highlight && target.eventId}
+      >
         {timeline.threadEvents.map((event) => (
-          <span key={event.getId()}>{event.getContent().body}</span>
+          <span key={event.getId()} data-readable={readable.includes(event)}>
+            {event.getContent().body}
+          </span>
         ))}
       </div>
     );
@@ -116,62 +120,142 @@ const mountThreadSession = async ({
   });
   return {
     bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
+    receiptBodies: () =>
+      renderer.root
+        .findAllByType('span')
+        .filter((node) => node.props['data-readable'] === true)
+        .map((node) => node.children.join('')),
+    highlight: () => renderer.root.findByType('div').props['data-highlight'] as string | undefined,
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: () => act(() => renderer.unmount()),
   };
 };
 
-it('removes the content of a detached permalink reply when sync redacts it', async () => {
-  const sender = '@alice:example.org';
-  const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
-  const room = new Room('!room:example.org', mx, sender, { timelineSupport: true });
-  mx.store.storeRoom(room);
-  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  vi.spyOn(mx, 'getEventTimeline').mockRejectedValue(
-    new MatrixError({ errcode: 'M_NOT_FOUND' }, 404)
-  );
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-  vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
-  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
-    event_id: '$reply',
-    room_id: room.roomId,
-    sender,
-    type: 'm.room.message',
-    origin_server_ts: 1,
-    content: {
-      body: 'Readable reply',
-      msgtype: 'm.text',
-      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-    },
-  });
-  const view = await mountThreadSession({ mx, room, eventId: '$reply' });
-  try {
-    expect(view.bodies()).toEqual(['Readable reply']);
-    expect(room.getTimelineForEvent('$reply')).toBeNull();
-    expect(view.tailLoaded()).toBe(false);
-
-    const redaction = mx.getEventMapper()({
-      event_id: '$redaction',
-      room_id: room.roomId,
+it.each(['no model', 'empty model', 'newer reply in sync', 'SDK page available'] as const)(
+  'shows a readable permalink to a hidden root with %s',
+  async (mode) => {
+    const sdkPageAvailable = mode === 'SDK page available';
+    const newerInSync = mode === 'newer reply in sync' || sdkPageAvailable;
+    const sender = '@alice:example.org';
+    const roomId = '!room:example.org';
+    const older = {
+      event_id: '$reply',
+      room_id: roomId,
       sender,
-      type: 'm.room.redaction',
+      type: 'm.room.message',
+      origin_server_ts: 1,
+      content: {
+        body: 'Readable reply',
+        msgtype: 'm.text',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    const newer = {
+      ...older,
+      event_id: '$newer',
       origin_server_ts: 2,
-      redacts: '$reply',
-      content: {},
+      content: { ...older.content, body: 'Newer reply' },
+    };
+    const requestPaths: string[] = [];
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: '@reader:example.org',
+      timelineSupport: true,
+      fetchFn: async (input) => {
+        const path = decodeURIComponent(new URL(String(input)).pathname);
+        requestPaths.push(path);
+        const body = path.endsWith('/event/$reply')
+          ? older
+          : path.endsWith('/context/$reply')
+            ? {
+                event: older,
+                events_before: [],
+                events_after: [],
+                state: [],
+                start: 'before',
+                end: 'after',
+              }
+            : sdkPageAvailable && path.endsWith('/relations/$root')
+              ? { chunk: [newer, older] }
+              : undefined;
+        return new Response(JSON.stringify(body ?? { errcode: 'M_NOT_FOUND' }), {
+          status: body ? 200 : 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
     });
-    await act(() => room.addLiveEvents([redaction], { addToState: false }));
+    const room = new Room(roomId, mx, '@reader:example.org', { timelineSupport: true });
+    mx.store.storeRoom(room);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    const support = Thread.hasServerSideSupport;
+    const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
+    let view: Awaited<ReturnType<typeof mountThreadSession>> | undefined;
+    try {
+      if (newerInSync) {
+        await room.addLiveEvents([new MatrixEvent(structuredClone(newer))], { addToState: false });
+      } else if (mode === 'empty model') {
+        room.createThread('$root', undefined, [], false, true);
+      }
+      const thread = room.getThread('$root');
+      expect(thread?.events.map((event) => event.getId()) ?? []).toEqual(
+        newerInSync ? ['$newer'] : []
+      );
+      expect(thread?.rootEvent).toBeUndefined();
+      view = await mountThreadSession({ mx, room, eventId: '$reply' });
+      if (thread) {
+        expect(requestPaths.some((path) => path.endsWith('/relations/$root'))).toBe(true);
+      }
+      expect(view.bodies()).toEqual(
+        newerInSync ? ['Readable reply', 'Newer reply'] : ['Readable reply']
+      );
+      expect(view.highlight()).toBe('$reply');
+      expect(room.getThread('$root')).toBe(thread);
+      expect(view.tailLoaded()).toBe(newerInSync);
+      if (sdkPageAvailable) {
+        expect(thread?.events.map((event) => event.getId())).toEqual(['$reply', '$newer']);
+        expect(view.receiptBodies()).toEqual(['Readable reply', 'Newer reply']);
+        expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(false);
+        return;
+      }
+      if (newerInSync) {
+        expect(requestPaths.some((path) => path.endsWith('/context/$reply'))).toBe(true);
+      }
+      expect(view.receiptBodies()).toEqual(newerInSync ? ['Newer reply'] : []);
+      expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(true);
+      expect(room.getTimelineForEvent('$reply')).toBeNull();
+      expect(thread?.findEventById('$reply')).toBeUndefined();
 
-    expect(view.bodies()).not.toContain('Readable reply');
-    expect(room.getTimelineForEvent('$reply')).toBeNull();
-    expect(room.findEventById('$root')).toBeUndefined();
-    expect(room.getThread('$root')).toBeNull();
-    expect(view.tailLoaded()).toBe(false);
-  } finally {
-    view.unmount();
+      const redaction = mx.getEventMapper()({
+        event_id: '$redaction',
+        room_id: room.roomId,
+        sender,
+        type: 'm.room.redaction',
+        origin_server_ts: 3,
+        redacts: '$reply',
+        content: {},
+      });
+      await act(() => room.addLiveEvents([redaction], { addToState: false }));
+
+      expect(view.bodies()).not.toContain('Readable reply');
+      expect(room.findEventById('$reply')?.isRedacted()).toBe(true);
+      expect(room.findEventById('$root')).toBeUndefined();
+      if (mode !== 'empty model') expect(room.getThread('$root')).toBe(thread);
+      expect(thread?.events.map((event) => event.getId()) ?? []).toEqual(
+        newerInSync ? ['$newer'] : []
+      );
+      expect(view.tailLoaded()).toBe(newerInSync);
+    } finally {
+      await view?.unmount();
+      Thread.hasServerSideSupport = support;
+      Thread.hasServerSideFwdPaginationSupport = forwardSupport;
+    }
+    expect(room.getKnownEvent('$reply')).toBeUndefined();
   }
-  expect(room.getKnownEvent('$reply')).toBeUndefined();
-});
+);
 
 it.each(['pending', 'missed'] as const)(
   "renders SDK-loaded replies while the open's history refresh stalls and storage is %s",

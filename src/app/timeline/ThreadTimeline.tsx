@@ -46,6 +46,10 @@ import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
 import { ForkDraftPrefixRow } from './RoomTimeline.css';
 import { useThreadSession } from '../threads/open/useThreadSession';
+import {
+  excludeDetachedThreadTarget,
+  isThreadTargetInSdk,
+} from '../threads/open/threadOpenTargetEvent';
 import { useThreadPagination } from '../threads/open/useThreadPagination';
 import type {
   ThreadOpenRuntime,
@@ -233,12 +237,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => new Set((forkAt ? threadEvents : forkPrefix.events).flatMap((e) => e.getId() ?? [])),
     [forkAt, forkPrefix.events, threadEvents]
   );
+  const verifiedTargetId = session.snapshot.open.detachedTargetId;
+  const detachedTargetId =
+    verifiedTargetId && !isThreadTargetInSdk(threadState.thread, verifiedTargetId)
+      ? verifiedTargetId
+      : undefined;
   const readThreadEvents = useMemo(
     () =>
       forkPoint
         ? ownThreadEvents.slice(0, ownThreadEvents.indexOf(forkPoint) + 1)
         : ownThreadEvents,
     [forkPoint, ownThreadEvents]
+  );
+  const receiptThreadEvents = useMemo(
+    () => excludeDetachedThreadTarget(readThreadEvents, detachedTargetId),
+    [detachedTargetId, readThreadEvents]
   );
   const threadEventIndexMap = threadState.threadEventIndexMap ?? threadEventIndexMapRef.current;
   const { tailLoaded: threadTailLoaded, hasMoreCachedBack: threadHasMoreCachedBack } =
@@ -1168,13 +1181,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     folds: turnFolds.view,
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
-      if (thread) {
+      if (thread && (!detachedTargetId || finish.getAssociatedId() !== detachedTargetId)) {
         void markThreadFinishAsRead(
           mx,
           thread,
           finish,
           settings.hideActivity,
-          threadTailLoaded ? ownThreadEventsRef.current : undefined
+          threadTailLoaded
+            ? excludeDetachedThreadTarget(ownThreadEventsRef.current, detachedTargetId)
+            : undefined
         );
       }
     },
@@ -1196,7 +1211,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       setAtBottom,
       threadId,
       threadInitialRenderMode,
-      threadEvents: readThreadEvents,
+      threadEvents: receiptThreadEvents,
       threadTailLoaded,
       timelineAtLiveEnd,
     }

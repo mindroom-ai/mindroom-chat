@@ -3,7 +3,7 @@ import { Direction } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
-import { findThreadRoom, isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
+import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
   getLinkedTimelines,
@@ -16,7 +16,7 @@ import {
   reconcileCachedThreadBackwardToken,
   runThreadOpenSdkBootstrap,
 } from './threadOpenSdkBootstrap';
-import { fetchMissingRootTarget, runThreadOpenTargetEvent } from './threadOpenTargetEvent';
+import { createThreadOpenTargetSession } from './threadOpenTargetEvent';
 import {
   createThreadContentWarmup,
   createThreadFirstPaintGate,
@@ -349,43 +349,25 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (cacheComplete) firstPaint.ready();
           });
 
-        let releaseKnownTarget: (() => void) | undefined;
-        const onThreadNotFound = async () => {
-          const isCurrentTargetOpen = () =>
-            isCurrentThreadOpen() && routeRef.current.eventId === eventId;
-          if (!isCurrentTargetOpen()) return;
-          const hasOtherJoinedRoom = () => {
-            const owner = findThreadRoom(mx.getRooms(), threadId);
-            return owner !== undefined && owner.roomId !== room.roomId;
-          };
-          if (!runtime.isForkDraft && eventId && eventId !== threadId && !hasOtherJoinedRoom()) {
-            const target = await fetchMissingRootTarget({
-              eventId,
-              isCurrentThreadOpen: isCurrentTargetOpen,
-              mx,
-              room,
-              threadId,
-            });
-            if (!isCurrentTargetOpen()) return;
-            if (target && !hasOtherJoinedRoom()) {
-              // Let sync redact this reply without putting it on a timeline or creating a thread.
-              const wasKnown = room.getKnownEvent(eventId);
-              const reply = room.addKnownEvent(target);
-              if (!wasKnown && room.getKnownEvent(eventId) === reply) {
-                releaseKnownTarget = () => {
-                  if (room.getKnownEvent(eventId) === reply) room.forgetKnownEvent(eventId);
-                };
-              }
-              if (!reply.isRedacted()) {
-                appendOpenRows(threadId, [reply]);
-                notifyEventsChanged();
-                targets.queue({ threadId, eventId, highlight: true });
-                return;
-              }
-            }
-          }
-          if (isCurrentTargetOpen()) runtime.onThreadLoadError?.(threadId);
-        };
+        const targetSession = createThreadOpenTargetSession({
+          eventId,
+          isForkDraft: runtime.isForkDraft,
+          isCurrentThreadOpen: () => isCurrentThreadOpen() && routeRef.current.eventId === eventId,
+          mx,
+          room,
+          threadId,
+          notifyEventsChanged,
+          targets,
+          onThreadLoadError: runtime.onThreadLoadError,
+          showDetachedTarget: (target) => {
+            appendOpenRows(threadId, [target]);
+            publish((current) => ({
+              ...current,
+              open: { ...current.open, detachedTargetId: target.getId() },
+              timelineRevision: current.timelineRevision + 1,
+            }));
+          },
+        });
 
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
@@ -399,7 +381,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               isMounted: isCurrentThreadOpen,
               pinThreadToBottomOnOpen,
-              onThreadNotFound,
+              onThreadNotFound: targetSession.onThreadNotFound,
               persistThreadEventCache,
               setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {
@@ -503,18 +485,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
-            if (!shouldScrollToLatestOnOpen && eventId && eventId !== threadId) {
-              await runThreadOpenTargetEvent({
-                eventId,
-                notifyEventsChanged,
-                isCurrentThreadOpen,
-                mx,
-                room,
-                targets,
-                shouldScrollToLatestOnOpen,
-                threadId,
-              });
-            }
+            if (!shouldScrollToLatestOnOpen) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
               current: isCurrentThreadOpen(),
@@ -544,7 +515,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           warmup.cancel();
           firstPaint.cancel();
           threadOpenSeedSession.cleanup();
-          releaseKnownTarget?.();
+          targetSession.cleanup();
         };
       },
     };

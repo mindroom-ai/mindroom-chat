@@ -1,63 +1,44 @@
-import { RelationType, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  RelationType,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+  type Thread,
+} from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
-import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
+import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
+import {
+  getThreadRootCandidate,
+  isVisibleThreadReplyEvent,
+} from '../../event-store/threads/threadUtils';
+import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRecord } from '../../lib/isRecord';
+import { isThreadNotFoundError } from './threadBootstrap';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
-type RunThreadOpenTargetEventOptions = {
-  eventId?: string;
-  notifyEventsChanged: () => void;
+type TargetContext = {
   isCurrentThreadOpen: () => boolean;
   mx: MatrixClient;
   room: Room;
-  targets: ThreadTargetCommands;
-  shouldScrollToLatestOnOpen: boolean;
   threadId: string;
 };
 
-export const runThreadOpenTargetEvent = async ({
-  eventId,
-  notifyEventsChanged,
-  isCurrentThreadOpen,
-  mx,
-  room,
-  targets,
-  shouldScrollToLatestOnOpen,
-  threadId,
-}: RunThreadOpenTargetEventOptions): Promise<boolean> => {
-  if (shouldScrollToLatestOnOpen || !eventId || eventId === threadId) {
-    return true;
-  }
+export const isThreadTargetInSdk = (thread: Thread | null, eventId: string): boolean =>
+  !!thread && getThreadTimelineEvents(thread).some((event) => event.getId() === eventId);
 
-  const evtThreadTimelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
-  if (evtThreadTimelineSet) {
-    const [evtErr] = await to(mx.getEventTimeline(evtThreadTimelineSet, eventId));
-    if (!isCurrentThreadOpen()) return false;
-    if (!evtErr) {
-      notifyEventsChanged();
-    }
-  }
-
-  targets.queue({
-    threadId,
-    eventId,
-    highlight: true,
-    onScroll: undefined,
-  });
-  return true;
-};
+/** A detached permalink target is renderable but is not part of the read timeline. */
+export const excludeDetachedThreadTarget = (events: MatrixEvent[], detachedTargetId?: string) =>
+  detachedTargetId ? events.filter((event) => event.getId() !== detachedTargetId) : events;
 
 /** Verify the reply independently of the root. This proves nothing about thread history. */
-export const fetchMissingRootTarget = async ({
+const fetchMissingRootTarget = async ({
   eventId,
   isCurrentThreadOpen,
   mx,
   room,
   threadId,
-}: Pick<RunThreadOpenTargetEventOptions, 'isCurrentThreadOpen' | 'mx' | 'room' | 'threadId'> & {
-  eventId: string;
-}) => {
+}: TargetContext & { eventId: string }) => {
   const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, eventId));
   if (error || !isCurrentThreadOpen() || raw?.event_id !== eventId || raw.room_id !== room.roomId) {
     return undefined;
@@ -79,4 +60,72 @@ export const fetchMissingRootTarget = async ({
   }
   const sender = event.getSender();
   return sender && mx.isUserIgnored(sender) ? undefined : event;
+};
+
+export const createThreadOpenTargetSession = ({
+  eventId,
+  isForkDraft,
+  notifyEventsChanged,
+  onThreadLoadError,
+  showDetachedTarget,
+  targets,
+  ...context
+}: TargetContext & {
+  eventId?: string;
+  isForkDraft?: boolean;
+  notifyEventsChanged: () => void;
+  onThreadLoadError?: (threadId: string) => void;
+  showDetachedTarget: (event: MatrixEvent) => void;
+  targets: ThreadTargetCommands;
+}) => {
+  const { isCurrentThreadOpen, mx, room, threadId } = context;
+  const targetId = eventId === threadId ? undefined : eventId;
+  const queue = (id: string) => targets.queue({ threadId, eventId: id, highlight: true });
+  let releaseKnownTarget: (() => void) | undefined;
+
+  const showVerifiedTarget = async (id: string) => {
+    const canShow = () => {
+      if (!isCurrentThreadOpen() || isForkDraft || getThreadRootCandidate(room, threadId))
+        return false;
+      if (isThreadTargetInSdk(room.getThread(threadId), id)) return false;
+      const owner = findThreadRoom(mx.getRooms(), threadId);
+      return !owner || owner.roomId === room.roomId;
+    };
+    if (!canShow()) return false;
+    const target = await fetchMissingRootTarget({ ...context, eventId: id });
+    if (!target || !canShow()) return false;
+
+    // Let sync redact this reply without putting it on a timeline or creating a thread.
+    const wasKnown = room.getKnownEvent(id);
+    const reply = room.addKnownEvent(target);
+    if (!wasKnown && room.getKnownEvent(id) === reply) {
+      releaseKnownTarget = () => {
+        if (room.getKnownEvent(id) === reply) room.forgetKnownEvent(id);
+      };
+    }
+    if (reply.isRedacted()) return false;
+    showDetachedTarget(reply);
+    return true;
+  };
+
+  return {
+    onThreadNotFound: async (hasThreadModel: boolean) => {
+      const shown = targetId && (await showVerifiedTarget(targetId));
+      if (!isCurrentThreadOpen()) return;
+      if (shown) queue(targetId);
+      else if (!hasThreadModel) onThreadLoadError?.(threadId);
+    },
+    load: async () => {
+      if (!targetId) return;
+      const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
+      if (timelineSet) {
+        const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
+        if (!isCurrentThreadOpen()) return;
+        if (!error) notifyEventsChanged();
+        else if (isThreadNotFoundError(error)) await showVerifiedTarget(targetId);
+      }
+      if (isCurrentThreadOpen()) queue(targetId);
+    },
+    cleanup: () => releaseKnownTarget?.(),
+  };
 };

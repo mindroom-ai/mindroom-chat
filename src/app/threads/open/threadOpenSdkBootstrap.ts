@@ -51,7 +51,7 @@ type RunThreadOpenSdkBootstrapOptions = {
   debugTraceId: string | undefined;
   isMounted: () => boolean;
   mx: MatrixClient;
-  onThreadNotFound?: () => Promise<void>;
+  onThreadNotFound?: (hasThreadModel: boolean) => Promise<void>;
   persistThreadEventCache: PersistThreadEventCache;
   pinThreadToBottomOnOpen: () => void;
   room: Room;
@@ -124,7 +124,7 @@ export const runThreadOpenSdkBootstrap = async ({
       });
       onBootstrap({ kind: 'load-error' });
       if (isThreadNotFoundError(ctxErr)) {
-        await onThreadNotFound?.();
+        await onThreadNotFound?.(false);
       }
       return false;
     }
@@ -142,7 +142,7 @@ export const runThreadOpenSdkBootstrap = async ({
       });
       onBootstrap({ kind: 'load-error' });
       if (isThreadNotFoundError(relErr)) {
-        await onThreadNotFound?.();
+        await onThreadNotFound?.(false);
       }
       return false;
     }
@@ -226,6 +226,7 @@ export const runThreadOpenSdkBootstrap = async ({
     }
     if (relErr) {
       if (!knownEmptyRoot()) onBootstrap({ kind: 'load-error' });
+      if (isThreadNotFoundError(relErr)) await onThreadNotFound?.(true);
       return false;
     }
     if (relData?.chunk) {
