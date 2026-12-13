@@ -68,7 +68,7 @@ test('the Profiles dialog keeps Close and New profile in view at 150% zoom', asy
       document.documentElement.style.fontSize = '150%';
       const profiles = window.mindroomDesktop?.profiles;
       for (let i = 2; i <= 6; i += 1) {
-        const result = await profiles?.save({ name: `Profile ${i}` });
+        const result = await profiles?.save({ name: `Profile ${i}`, openOnLaunch: false });
         if (!result?.ok) throw new Error(`Could not seed profile ${i}`);
       }
     });
