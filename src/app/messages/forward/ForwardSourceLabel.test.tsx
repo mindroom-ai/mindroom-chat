@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import i18next from 'i18next';
 import { KnownMembership, MatrixEvent, RoomEvent } from 'matrix-js-sdk';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import ar from '../../i18n/locales/additions/ar.json';
+import { mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { readForwardSourceRef, type ForwardSourceRef } from '../../matrix/protocol/forwardSource';
 import { getHomeRoomPath } from '../../routes/pathUtils';
@@ -86,6 +89,57 @@ it('opens the exact thread root or a standalone message and degrades a known red
   await act(() => standalone.room.emit(RoomEvent.Redaction, redaction, standalone.room));
   expect(standalone.container.textContent).toBe('Forwarded messageIndependent copy');
   expect(standalone.container.querySelector('[title],button')).toBeNull();
+});
+
+it('drops the link when a cached revision redacts the locally held source in place', async () => {
+  const { room } = renderLabel(ref);
+  const original = makeUiEvent({}, { event_id: '$source' });
+  await act(() => {
+    room.addKnownEvent(original);
+  });
+  expect(screen.getByRole('button', { name: /^Forwarded from/ })).toBeTruthy();
+
+  const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: '$source' });
+  await act(() => {
+    mergeSameIdEventRevision({
+      room,
+      liveEvent: original,
+      rawEvent: { ...original.event, unsigned: { redacted_because: redaction.event } },
+      mapEvent: (raw) => new MatrixEvent(raw),
+    });
+  });
+  expect(original.isRedacted()).toBe(true);
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByText('Forwarded message')).toBeTruthy();
+});
+
+it('drops the link when an already redacted source is added to the timeline', async () => {
+  const { room } = renderLabel(ref);
+  expect(screen.getByRole('button')).toBeTruthy();
+  const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: '$source' });
+  const original = makeUiEvent(
+    {},
+    { event_id: '$source', content: {}, unsigned: { redacted_because: redaction.event } }
+  );
+  await act(() => room.addLiveEvents([original], { addToState: false }));
+  expect(room.findEventById('$source')).toBe(original);
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByText('Forwarded message')).toBeTruthy();
+});
+
+it('renders the Arabic room name in a bdi without hidden controls in copied text', async () => {
+  i18next.addResourceBundle('ar', 'translation', ar);
+  await i18next.changeLanguage('ar');
+  try {
+    renderLabel(ref);
+    const link = screen.getByRole('button', { name: /^تمت إعادة التوجيه من/ });
+    expect(link.querySelector('bdi')?.textContent).toBe('المخطط A<U+202E>');
+    expect(link.textContent).not.toMatch(/[\u2068\u2069]/u);
+  } finally {
+    cleanup();
+    await i18next.changeLanguage('en');
+    i18next.removeResourceBundle('ar', 'translation');
+  }
 });
 
 it.each([undefined, '$origin'])(

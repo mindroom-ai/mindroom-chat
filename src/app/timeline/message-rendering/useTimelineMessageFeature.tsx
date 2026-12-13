@@ -674,6 +674,7 @@ export const useTimelineMessageFeature = ({
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
+      const rowThreadId = prefixThreadId ?? threadId;
       const readOnly = prefixThreadId !== undefined;
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
       const isCrossRoomRow = eventRoom.roomId !== room.roomId;
@@ -848,7 +849,7 @@ export const useTimelineMessageFeature = ({
         eventId,
         // Approval cards send their responses to this room and thread.
         roomId: eventRoom.roomId,
-        threadId: prefixThreadId ?? threadId ?? event.threadRootId,
+        threadId: rowThreadId ?? event.threadRootId,
         readOnly,
         displayName:
           eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
@@ -953,6 +954,10 @@ export const useTimelineMessageFeature = ({
       // Keep the native thread reachable when unread, even if the only replies are folded parts.
       // An unfolded send keeps its native thread link; Classic already shows the replies.
       const threadRecord = data.threadRecordMap.get(eventId);
+      const sourceIsThreadRoot =
+        rowThreadId !== undefined
+          ? rowThreadId === eventId
+          : threadRecord?.status.isKnownThreadRoot === true && hasThreadReplies(threadRecord);
       const showThreadBadge =
         threadRecord &&
         threadRecord.status.replyCount > 0 &&
@@ -1055,7 +1060,7 @@ export const useTimelineMessageFeature = ({
             messageSpacing={messageSpacing}
             onReplyClick={readOnly ? undefined : handleReplyClick}
             canReplyInThread={!threadId}
-            sourceIsThreadRoot={prefixThreadId === eventId}
+            sourceIsThreadRoot={sourceIsThreadRoot}
             onOpenInOriginalThread={
               prefixThreadId
                 ? () => navigateRoomThread(eventRoom.roomId, prefixThreadId, eventId)

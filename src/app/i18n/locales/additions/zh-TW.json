@@ -1532,7 +1532,7 @@
       "note": "添加備注（可選）",
       "includeSourceLink": "附上原始訊息連結",
       "sourceLinkDisclosure": "附上連結會與轉發目的地的所有人分享原始聊天室與訊息的 ID，包括無法存取原始訊息的人。",
-      "forwardedFrom": "轉發自 {{room}}",
+      "forwardedFrom": "轉發自 ⁨{{room}}⁩",
       "forwardedMessage": "轉發的訊息",
       "agentDisclosure": "此目標中的 AI 代理程式可能會自動回復轉發的訊息。",
       "allowAgentTrigger": "允許目標中的代理程式回復",

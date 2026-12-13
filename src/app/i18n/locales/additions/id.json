@@ -1532,7 +1532,7 @@
       "note": "Tambahkan catatan (opsional)",
       "includeSourceLink": "Sertakan tautan sumber",
       "sourceLinkDisclosure": "Menyertakan tautan akan membagikan ID ruang dan pesan sumber kepada semua orang di tujuan ini, termasuk mereka yang tidak memiliki akses ke sumber.",
-      "forwardedFrom": "Diteruskan dari {{room}}",
+      "forwardedFrom": "Diteruskan dari ⁨{{room}}⁩",
       "forwardedMessage": "Pesan diteruskan",
       "agentDisclosure": "Agen AI di tujuan ini mungkin membalas pesan yang diteruskan secara otomatis.",
       "allowAgentTrigger": "Izinkan agen di tujuan ini untuk menanggapi",

@@ -1559,7 +1559,7 @@
       "note": "Not ekle (isteğe bağlı)",
       "includeSourceLink": "Kaynak bağlantısını ekle",
       "sourceLinkDisclosure": "Bağlantıyı eklerseniz kaynak odanın ve mesajın kimlikleri, kaynağa erişimi olmayanlar dahil hedefteki herkesle paylaşılır.",
-      "forwardedFrom": "{{room}} odasından iletildi",
+      "forwardedFrom": "⁨{{room}}⁩ odasından iletildi",
       "forwardedMessage": "İletilen mesaj",
       "agentDisclosure": "Bu hedefteki bir yapay zekâ aracısı iletilen mesajlara otomatik yanıt verebilir.",
       "allowAgentTrigger": "Bu hedefteki aracıların yanıt vermesine izin ver",

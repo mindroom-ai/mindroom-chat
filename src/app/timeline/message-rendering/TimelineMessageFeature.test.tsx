@@ -1776,6 +1776,31 @@ describe("a fork's rows of its parent thread", () => {
   });
 });
 
+it.each(['thread', 'room'])(
+  'marks the cached thread root, not a reply, as a forward source root in the %s view',
+  async (view) => {
+    const { Message } = await import('../../messages/Message');
+    // The SDK does not know either row's thread yet.
+    const rows = [makeEvent('$thread'), makeEvent('$reply')] as unknown as MatrixEvent[];
+    const { renderer, data, update } = await mountFeature(
+      rows.map((event, index) => rowFor(event, index)),
+      view === 'thread' ? '$thread' : undefined
+    );
+    if (view === 'room') {
+      data.threadRecordMap.set('$thread', {
+        roomId: '!room:example.org',
+        threadRootId: '$thread',
+        status: { isKnownThreadRoot: true, replyCount: 1, isResolved: false },
+        presentation: { replyParticipantIds: [] },
+      });
+      update();
+    }
+    expect(
+      renderer.root.findAllByType(Message).map(({ props }) => props.sourceIsThreadRoot)
+    ).toEqual([true, false]);
+  }
+);
+
 describe('Fork from here', () => {
   const forkRefs = () => startFork.mock.calls.map(([ref]) => ref as unknown);
 

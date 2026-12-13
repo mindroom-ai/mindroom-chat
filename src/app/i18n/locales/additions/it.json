@@ -1586,7 +1586,7 @@
       "note": "Aggiungi una nota (facoltativa)",
       "includeSourceLink": "Includi il link all’originale",
       "sourceLinkDisclosure": "Includendo il link, gli ID della stanza e del messaggio originali vengono condivisi con tutte le persone nella destinazione, anche con chi non ha accesso all’originale.",
-      "forwardedFrom": "Inoltrato da {{room}}",
+      "forwardedFrom": "Inoltrato da ⁨{{room}}⁩",
       "forwardedMessage": "Messaggio inoltrato",
       "agentDisclosure": "Un agente IA in questa destinazione potrebbe rispondere automaticamente ai messaggi inoltrati.",
       "allowAgentTrigger": "Consenti agli agenti di questa destinazione di rispondere",

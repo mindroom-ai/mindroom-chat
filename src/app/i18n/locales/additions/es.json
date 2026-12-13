@@ -1586,7 +1586,7 @@
       "note": "Añadir una nota (opcional)",
       "includeSourceLink": "Incluir enlace al original",
       "sourceLinkDisclosure": "Al incluir el enlace, los identificadores de la sala y del mensaje de origen se comparten con todos en el destino, incluso con quienes no tienen acceso al original.",
-      "forwardedFrom": "Reenviado desde {{room}}",
+      "forwardedFrom": "Reenviado desde ⁨{{room}}⁩",
       "forwardedMessage": "Mensaje reenviado",
       "agentDisclosure": "Un agente de IA puede responder automáticamente a los mensajes reenviados a este destino.",
       "allowAgentTrigger": "Permitir que respondan los agentes de este destino",

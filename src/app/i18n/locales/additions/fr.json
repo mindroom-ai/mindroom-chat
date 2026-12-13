@@ -1586,7 +1586,7 @@
       "note": "Ajouter une note (facultative)",
       "includeSourceLink": "Inclure le lien vers le message d’origine",
       "sourceLinkDisclosure": "L’ajout du lien partage les identifiants du salon et du message d’origine avec toutes les personnes à destination, même celles qui n’ont pas accès à l’original.",
-      "forwardedFrom": "Transféré depuis {{room}}",
+      "forwardedFrom": "Transféré depuis ⁨{{room}}⁩",
       "forwardedMessage": "Message transféré",
       "agentDisclosure": "Un agent IA peut répondre automatiquement aux messages transférés vers cette destination.",
       "allowAgentTrigger": "Autoriser les agents de cette destination à répondre",

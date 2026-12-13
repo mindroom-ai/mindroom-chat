@@ -1559,7 +1559,7 @@
       "note": "Add a note (optional)",
       "includeSourceLink": "Include source link",
       "sourceLinkDisclosure": "Including the link shares the source room and message IDs with everyone in this destination, even people who don't have access to the source.",
-      "forwardedFrom": "Forwarded from {{room}}",
+      "forwardedFrom": "Forwarded from ⁨{{room}}⁩",
       "forwardedMessage": "Forwarded message",
       "agentDisclosure": "An AI agent in this destination may automatically reply to forwarded messages.",
       "allowAgentTrigger": "Allow agents in this destination to respond",
