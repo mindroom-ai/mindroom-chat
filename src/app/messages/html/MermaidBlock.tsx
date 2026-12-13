@@ -1,15 +1,20 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import * as css from '../../rich-text/CustomHtml.css';
 import { subscribeAppliedTheme } from '../../theme/appliedThemeListeners';
+import { ImageOverlay } from '../content/ImageOverlay';
 import * as mermaidCss from './MermaidBlock.css';
 import { readMermaidTheme, renderMermaidDiagram } from './lazyMermaid';
+import { buildMermaidViewerSrc } from './mermaidViewerSvg';
+
+const MERMAID_VIEWER_MAX_ZOOM = 16;
 
 type MermaidView = 'diagram' | 'source';
 
 type RenderState = {
   svg?: string;
+  textColor?: string;
   renderedSource?: string;
   failedSource?: string;
 };
@@ -23,6 +28,62 @@ export type MermaidBlockProps = {
   copyAction: ReactNode;
   sourceBody: ReactNode;
 };
+
+function MermaidDiagramViewer({
+  svg,
+  textColor,
+  label,
+}: {
+  svg: string;
+  textColor?: string;
+  label: string;
+}) {
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const viewerSrc = useMemo(
+    () => (viewerOpen ? buildMermaidViewerSrc(svg, textColor) : undefined),
+    [viewerOpen, svg, textColor]
+  );
+  const closeViewer = () => setViewerOpen(false);
+
+  return (
+    <>
+      <div
+        className={mermaidCss.MermaidViewport}
+        role="region"
+        aria-label={label}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Native scroll areas need a tab stop for keyboard scrolling.
+        tabIndex={0}
+      >
+        <button
+          type="button"
+          className={mermaidCss.MermaidButton}
+          aria-label={label}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setViewerOpen(true);
+          }}
+        >
+          <span
+            className={mermaidCss.MermaidSvg}
+            // Output passed through CSP-sandboxed Mermaid strict mode and sanitizeMermaidSvg().
+            dangerouslySetInnerHTML={{ __html: svg }}
+          />
+        </button>
+      </div>
+      {viewerOpen && viewerSrc && (
+        <ImageOverlay
+          src={viewerSrc}
+          alt={label}
+          allowDownload={false}
+          maxZoom={MERMAID_VIEWER_MAX_ZOOM}
+          requestClose={closeViewer}
+          onImageError={closeViewer}
+        />
+      )}
+    </>
+  );
+}
 
 /**
  * Renders a fenced `mermaid` block inside the standard `CodeBlock` frame with a Diagram / Source
@@ -52,7 +113,9 @@ export function MermaidBlock({
         : 'diagram';
 
   const [themeRevision, setThemeRevision] = useState(0);
-  const [renderState, setRenderState] = useState<RenderState>({});
+  const [{ svg, textColor, renderedSource, failedSource }, setRenderState] = useState<RenderState>(
+    {}
+  );
 
   useEffect(() => subscribeAppliedTheme(() => setThemeRevision((rev) => rev + 1)), []);
 
@@ -63,20 +126,21 @@ export function MermaidBlock({
 
     const signal = { cancelled: false };
     const theme = readMermaidTheme(containerRef.current);
+    const diagramTextColor = theme.themeVariables.textColor;
 
     renderMermaidDiagram(trimmedSource, theme, signal).then(
       (svg) => {
         if (!signal.cancelled && svg !== null) {
-          setRenderState({ svg, renderedSource: trimmedSource });
+          setRenderState({
+            svg,
+            textColor: typeof diagramTextColor === 'string' ? diagramTextColor : undefined,
+            renderedSource: trimmedSource,
+          });
         }
       },
       () => {
         if (!signal.cancelled) {
-          setRenderState({
-            svg: undefined,
-            renderedSource: undefined,
-            failedSource: trimmedSource,
-          });
+          setRenderState({ failedSource: trimmedSource });
         }
       }
     );
@@ -86,10 +150,9 @@ export function MermaidBlock({
     };
   }, [preferredView, trimmedSource, themeRevision]);
 
-  const hasCurrentSvg =
-    renderState.svg !== undefined && renderState.renderedSource === trimmedSource;
+  const hasCurrentSvg = svg !== undefined && renderedSource === trimmedSource;
   const showingDiagram = preferredView === 'diagram' && trimmedSource.length > 0 && hasCurrentSvg;
-  const failed = !hasCurrentSvg && renderState.failedSource === trimmedSource;
+  const failed = !hasCurrentSvg && failedSource === trimmedSource;
   const showToggle = trimmedSource.length > 0 && (showingDiagram || !failed);
   const toggleLabel = showingDiagram
     ? t('messageCodeBlock.showSource')
@@ -133,22 +196,12 @@ export function MermaidBlock({
         </div>
       </div>
       {showingDiagram ? (
-        /* Native scroll areas need a tab stop for keyboard scrolling. */
-        /* eslint-disable jsx-a11y/no-noninteractive-tabindex */
-        <div
-          className={mermaidCss.MermaidViewport}
-          role="region"
-          aria-label={t('messageCodeBlock.mermaidDiagram')}
-          tabIndex={0}
-        >
-          <div
-            className={mermaidCss.MermaidSvg}
-            // Output passed through CSP-sandboxed Mermaid strict mode and sanitizeMermaidSvg().
-            dangerouslySetInnerHTML={{ __html: renderState.svg ?? '' }}
-          />
-        </div>
+        <MermaidDiagramViewer
+          svg={svg}
+          textColor={textColor}
+          label={t('messageCodeBlock.mermaidDiagram')}
+        />
       ) : (
-        /* eslint-enable jsx-a11y/no-noninteractive-tabindex */
         sourceBody
       )}
     </pre>
