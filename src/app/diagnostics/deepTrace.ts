@@ -1419,70 +1419,46 @@ const replaceAbnormalTrace = async (
 };
 
 const readLiveArchiveEvents = async (
-  opening: DatabaseOpening,
-  db: IDBPDatabase<DeepTraceDB>
-): Promise<StoredDeepTraceEvent[]> => {
-  assertCurrentOpening(opening, databaseOpening);
-  const read = db.transaction(EVENT_STORE, 'readonly');
-  void read.done.catch(() => undefined);
-  const reading = Promise.all([read.store.getAll(), read.done]);
-  const [stored] = await withIdbTimeout(reading, 'archive-read', () => {
-    abortTransaction(read);
-    releaseDatabase(opening);
-  });
-  return stored;
-};
-
-const preserveAbnormalTraceIfNeeded = async (
   target: Runtime,
   activationSequence: number,
-  opening: DatabaseOpening,
+  firstOpening: DatabaseOpening,
   liveDb: IDBPDatabase<DeepTraceDB>
-): Promise<void> => {
-  const abnormal = readAbnormalFlightRecorderSession(target.storage);
-  if (!abnormal) return;
-
-  const { sessionId: abnormalSessionId, startedAt, detectedAt } = abnormal;
-  let stored: StoredDeepTraceEvent[];
-  try {
-    // Queue the read before activation resumes writes, independently of the abnormal database.
-    stored = await readLiveArchiveEvents(opening, liveDb);
-  } catch (error) {
-    releaseDatabase(opening);
-    if (
-      !ownsActivation(target, activationSequence) ||
-      !(isErrorName(error, 'TimeoutError') || isErrorName(error, 'InvalidStateError'))
-    ) {
-      throw error;
-    }
-    const retryOpening = getDatabase();
-    retryOpening.pendingReads += 1;
+): Promise<StoredDeepTraceEvent[] | undefined> => {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const opening = attempt === 0 ? firstOpening : getDatabase();
     try {
-      let reading: Promise<StoredDeepTraceEvent[]>;
-      try {
-        const retryDb = await retryOpening.promise;
-        if (!ownsActivation(target, activationSequence)) return;
-        reading = readLiveArchiveEvents(retryOpening, retryDb);
-      } finally {
-        // Once queued, IndexedDB orders the read ahead of subsequent writes.
-        retryOpening.pendingReads -= 1;
-        if (
-          runtime === target &&
-          !target.disposed &&
-          !target.unavailable &&
-          hasQueuedEvents(target)
-        ) {
-          scheduleFlush(target);
-        }
+      const db = attempt === 0 ? liveDb : await opening.promise;
+      if (!ownsActivation(target, activationSequence)) return undefined;
+      assertCurrentOpening(opening, databaseOpening);
+      const read = db.transaction(EVENT_STORE, 'readonly');
+      void read.done.catch(() => undefined);
+      const reading = Promise.all([read.store.getAll(), read.done]);
+      const [stored] = await withIdbTimeout(reading, 'archive-read', () => {
+        abortTransaction(read);
+        releaseDatabase(opening);
+      });
+      return stored;
+    } catch (error) {
+      releaseDatabase(opening);
+      if (
+        attempt !== 0 ||
+        !ownsActivation(target, activationSequence) ||
+        !(isErrorName(error, 'TimeoutError') || isErrorName(error, 'InvalidStateError'))
+      ) {
+        throw error;
       }
-      stored = await reading;
-    } catch (retryError) {
-      releaseDatabase(retryOpening);
-      throw retryError;
     }
   }
-  if (!ownsActivation(target, activationSequence)) return;
+  return undefined;
+};
 
+const writeAbnormalTrace = async (
+  target: Runtime,
+  activationSequence: number,
+  abnormal: NonNullable<ReturnType<typeof readAbnormalFlightRecorderSession>>,
+  stored: StoredDeepTraceEvent[]
+): Promise<void> => {
+  const { sessionId: abnormalSessionId, startedAt, detectedAt } = abnormal;
   // v1 uses independent session IDs. Use only the interval from session start to reload.
   const matching = stored.filter(
     (event) =>
@@ -1541,25 +1517,24 @@ const activate = (target: Runtime): Promise<boolean> => {
     return Promise.resolve(true);
   }
 
-  const ready = verifyDatabaseWritable().then(({ db, opening }) => {
-    if (!ownsActivation(target, activationSequence) || !getDeepTraceEnabled(target.storage)) return;
-    const copying = preserveAbnormalTraceIfNeeded(target, activationSequence, opening, db).catch(
-      (error: unknown) => {
-        if (ownsActivation(target, activationSequence)) retainFailure(target, 'activation', error);
-      }
-    );
-    // Only queueing the live read is part of activation, not waiting for the archive write.
-    return { copying };
+  const onPreservationError = (error: unknown) => {
+    if (ownsActivation(target, activationSequence)) retainFailure(target, 'activation', error);
+  };
+  const ready = verifyDatabaseWritable().then(async ({ db, opening }) => {
+    if (!ownsActivation(target, activationSequence) || !getDeepTraceEnabled(target.storage)) {
+      return undefined;
+    }
+    try {
+      const abnormal = readAbnormalFlightRecorderSession(target.storage);
+      if (!abnormal) return undefined;
+      // Startup writes must not evict crash events before the bounded live read (or its retry).
+      const stored = await readLiveArchiveEvents(target, activationSequence, opening, db);
+      return stored ? { abnormal, stored } : undefined;
+    } catch (error) {
+      onPreservationError(error);
+      return undefined;
+    }
   });
-  const preservation = ready
-    .then(
-      (result) => result?.copying,
-      () => undefined
-    )
-    .finally(() => {
-      if (target.preservationPromise === preservation) target.preservationPromise = undefined;
-    });
-  target.preservationPromise = preservation;
   const activationPromise = (async () => {
     try {
       await ready;
@@ -1586,6 +1561,24 @@ const activate = (target: Runtime): Promise<boolean> => {
       return true;
     }
   })();
+  // Activation's continuation releases the startup gate before this independent archive write.
+  const copying = ready.then(
+    (snapshot) => {
+      if (
+        !snapshot ||
+        !ownsActivation(target, activationSequence) ||
+        !getDeepTraceEnabled(target.storage)
+      ) {
+        return;
+      }
+      return writeAbnormalTrace(target, activationSequence, snapshot.abnormal, snapshot.stored);
+    },
+    () => undefined
+  );
+  const preservation = copying.catch(onPreservationError).finally(() => {
+    if (target.preservationPromise === preservation) target.preservationPromise = undefined;
+  });
+  target.preservationPromise = preservation;
   target.activationPromise = activationPromise;
   void activationPromise.finally(() => {
     if (target.activationPromise === activationPromise) target.activationPromise = undefined;

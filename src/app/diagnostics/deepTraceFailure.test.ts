@@ -20,6 +20,16 @@ vi.mock('idb', async () => {
 describe('deep diagnostic trace storage failure', () => {
   let trace: typeof import('./deepTrace');
 
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  };
+
   const trackLiveDatabase = async () => {
     const { openDB } = await vi.importActual<typeof import('idb')>('idb');
     let database: IDBPDatabase | undefined;
@@ -571,15 +581,6 @@ describe('deep diagnostic trace storage failure', () => {
       new Promise<void>((resolve) => {
         setImmediate(resolve);
       });
-    const deferred = <T>() => {
-      let resolve!: (value: T) => void;
-      let reject!: (error: Error) => void;
-      const promise = new Promise<T>((done, fail) => {
-        resolve = done;
-        reject = fail;
-      });
-      return { promise, resolve, reject };
-    };
     // Keep the real transaction and its abort behavior; hide only the completion signal.
     const withholdNextCommit = (db: IDBPDatabase) => {
       const committed = deferred<void>();
@@ -1342,13 +1343,20 @@ describe('deep diagnostic trace storage failure', () => {
         await vi.waitFor(() => expect(stalled).toHaveBeenCalledOnce());
         const close = vi.spyOn(tracked.database, 'close');
         trace.recordDeepTraceEvent('test.after_stalled_archive_read', undefined, { flush: true });
+        expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+          status: 'starting',
+          flushing: false,
+        });
         await vi.advanceTimersByTimeAsync(10_000);
         await vi.waitFor(() => expect(aborted).toHaveBeenCalledOnce());
         expect(close).toHaveBeenCalledOnce();
-        await vi.advanceTimersByTimeAsync(2_000);
+        // No flush was queued behind the read, so activation needs no retry backoff.
         await expect(enabling).resolves.toBe(true);
-        await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
-        expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
+        expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+          status: 'recording',
+          flushing: false,
+          lastFailure: null,
+        });
         expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
           expect.objectContaining({ name: 'test.after_stalled_archive_read' })
         );
@@ -1357,6 +1365,109 @@ describe('deep diagnostic trace storage failure', () => {
         expect(tracked.openLive).toHaveBeenCalledTimes(2);
       } finally {
         holdReadLock = false;
+      }
+    });
+
+    it('starts recording after both live crash snapshot attempts time out', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      const reads = vi
+        .spyOn(IDBObjectStore.prototype, 'getAll')
+        .mockReturnValueOnce(new IDBRequest())
+        .mockReturnValueOnce(new IDBRequest());
+      const enabling = trace.setDeepTraceEnabled(true);
+      trace.recordDeepTraceEvent('test.after_failed_preservation', undefined, { flush: true });
+      await vi.waitFor(() => expect(reads).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+      expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+        status: 'starting',
+        flushing: false,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(enabling).resolves.toBe(true);
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+        status: 'recording',
+        lastFailure: { stage: 'activation', errorName: 'TimeoutError' },
+      });
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.after_failed_preservation' })
+      );
+      expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+    });
+
+    it('preserves a full pre-crash ring when the live archive read loses its completion signal', async () => {
+      const ringSize = 64;
+      const bytes = trace.DEEP_TRACE_MAX_BYTES / ringSize;
+      const ring = Array.from({ length: ringSize }, (_, index) => {
+        const event = { ...preCrash, sequence: index + 1, data: { detail: '' } };
+        event.data.detail = 'x'.repeat(bytes - JSON.stringify(event).length);
+        return { ...event, bytes };
+      });
+      const seed = live.transaction(['events', 'meta'], 'readwrite');
+      const events = seed.objectStore('events');
+      await Promise.all([
+        events.clear(),
+        ...ring.map((event) => events.add(event)),
+        seed.objectStore('meta').put(
+          {
+            eventCount: ring.length,
+            byteCount: trace.DEEP_TRACE_MAX_BYTES,
+            droppedEventCount: 0,
+            oldestAt: preCrash.at,
+            newestAt: preCrash.at,
+          },
+          'stats'
+        ),
+        seed.done,
+      ]);
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      const committed = deferred<void>();
+      const delayedDone = deferred<void>();
+      mocks.openDB.mockImplementationOnce(async (...args: Parameters<typeof openDB>) => {
+        const db = await openDB(...args);
+        const transaction = db.transaction.bind(db);
+        vi.spyOn(db, 'transaction').mockImplementation((...txArgs) => {
+          const tx = transaction(...txArgs);
+          if (txArgs[0] !== 'events' || txArgs[1] !== 'readonly') return tx;
+          void tx.done.then(committed.resolve, committed.reject);
+          return {
+            store: tx.store,
+            abort: tx.abort.bind(tx),
+            done: delayedDone.promise,
+          } as typeof tx;
+        });
+        return db;
+      });
+      const enabling = trace.setDeepTraceEnabled(true);
+      trace.recordDeepTraceEvent('test.startup_at_ring_capacity', undefined, { flush: true });
+      try {
+        await committed.promise;
+        // A real read on another connection also drains any writes queued ahead of it.
+        const countBeforeRetry = await live.count('events');
+        await vi.advanceTimersByTimeAsync(10_000);
+        await expect(enabling).resolves.toBe(true);
+        const archived = await trace.readAbnormalDeepTraceSnapshot();
+        expect(archived?.events.map(({ sequence }) => sequence)).toEqual(
+          ring.map(({ sequence }) => sequence)
+        );
+        expect(archived?.stats).toMatchObject({
+          eventCount: ringSize,
+          byteCount: trace.DEEP_TRACE_MAX_BYTES,
+          droppedEventCount: 0,
+        });
+        expect(countBeforeRetry).toBe(ringSize);
+        const snapshot = await trace.readDeepTraceSnapshot();
+        expect(snapshot.events).toContainEqual(
+          expect.objectContaining({ name: 'test.startup_at_ring_capacity' })
+        );
+        expect(snapshot.events).not.toContainEqual(
+          expect.objectContaining({ sessionId: preCrash.sessionId, sequence: 1 })
+        );
+      } finally {
+        delayedDone.resolve();
       }
     });
 
