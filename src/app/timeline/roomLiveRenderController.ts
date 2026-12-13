@@ -365,7 +365,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       // A reply decrypted after the reader left its thread was not watched there.
       if (!reply.threadRootId || latest.current.threadId || !area || !atLiveEndRef.current) return;
       if (!atBottomRef.current || !readerSees()) return;
-      if (!isNearLatestEnd(area, !!o.latestAtTopRef?.current)) return;
+      if (!followsLatest(area)) return;
       const shown = isRenderableEvent(
         reply,
         room,
@@ -431,9 +431,8 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     // Measured at this moment, so that a streamed edit cannot hold a reader at the bottom who
     // has just scrolled away.
     const area = scrollRef.current;
-    const readsLiveEnd = atLiveEnd && !!area && isNearLatestEnd(area, !!o.latestAtTopRef?.current);
     const followsLiveEnd = atLiveEnd && followsLatest(area);
-    if (readsLiveEnd && atBottomRef.current && readerSees()) {
+    if (followsLiveEnd && atBottomRef.current && readerSees()) {
       if (o.readsMainTimeline !== false) void markMainTimelineAsRead(mx, room.roomId, hideActivity);
     } else if (isRoomRow) {
       const marker = getRoomUnreadInfo(room);
@@ -494,7 +493,13 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     // send the view followed counts before the at-bottom state catches up.
     const sent = event.status === null || event.status === EventStatus.SENT;
     const followed = followedSendsRef.current.has(event);
-    if (!initial && sent && !threadId && (followed || atBottomRef.current) && readerSees()) {
+    if (
+      !initial &&
+      sent &&
+      !threadId &&
+      (followed || (atBottomRef.current && followsLatest(scrollRef.current))) &&
+      readerSees()
+    ) {
       void markMainTimelineAsRead(mx, room.roomId, hideActivity);
     }
     // Only the first report of a pending thread reply pins, before its row renders, so the pin

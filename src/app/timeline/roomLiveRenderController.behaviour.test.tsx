@@ -12,7 +12,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import type { RoomUnreadInfo, Timeline } from '../event-store/timeline/timelinePagination';
-import { markMainTimelineAsRead } from '../notifications/readReceipts';
+import {
+  markMainTimelineAsRead,
+  markShownThreadRepliesAsRead,
+} from '../notifications/readReceipts';
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { PaneCollapsedContext, PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
@@ -21,6 +24,7 @@ import { useRoomLiveRenderController } from './roomLiveRenderController';
 vi.mock('../notifications/readReceipts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../notifications/readReceipts')>()),
   markMainTimelineAsRead: vi.fn(() => Promise.resolve()),
+  markShownThreadRepliesAsRead: vi.fn(() => Promise.resolve()),
 }));
 
 const ROOM_ID = '!live:example.org';
@@ -103,6 +107,7 @@ type Scenario = {
   newestRenderedThreadTs?: number;
   /** Events of the thread `THREAD_ID` as the room knows it. */
   knownThreadEvents?: MatrixEvent[];
+  classicRows?: () => MatrixEvent[];
 };
 
 type Listener = (...args: unknown[]) => void;
@@ -118,6 +123,7 @@ afterEach(() => {
   });
   vi.unstubAllGlobals();
   vi.mocked(markMainTimelineAsRead).mockClear();
+  vi.mocked(markShownThreadRepliesAsRead).mockClear();
 });
 
 const renderController = (scenario: Scenario = {}) => {
@@ -146,7 +152,11 @@ const renderController = (scenario: Scenario = {}) => {
       listeners.get(name)?.delete(listener);
     },
   } as unknown as Room;
-  const mx = { getUserId: () => ME } as unknown as MatrixClient;
+  const mx = {
+    getUserId: () => ME,
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  } as unknown as MatrixClient;
   const emit = (name: string, ...args: unknown[]) => {
     act(() => {
       listeners.get(name)?.forEach((listener) => listener(...args));
@@ -198,6 +208,7 @@ const renderController = (scenario: Scenario = {}) => {
       newestRenderedThreadTs: scenario.newestRenderedThreadTs,
       threadResolutionMap: new Map(),
       timelineAtLiveEnd: scenario.atLiveEnd ?? true,
+      classicRows: scenario.classicRows,
       unreadInfo: scenario.unreadInfo,
     });
     return null;
@@ -408,6 +419,44 @@ describe('useRoomLiveRenderController, room view', () => {
       expect(c.pin()).toEqual(NO_PIN);
     }
   );
+
+  it('does not mark live room messages or classic thread replies read when scrolled 60 px above the bottom in a focused window', () => {
+    vi.stubGlobal('document', { hasFocus: () => true });
+    const view = renderController({ fromBottom: 60, atBottom: true, classicRows: () => [] });
+
+    view.arrive(threadReply('$classic-reply'), true);
+    expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+    expect(view.pin()).toEqual(NO_PIN);
+
+    view.arrive(makeEvent('$main'), true);
+    expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+    expect(view.setUnreadInfo).toHaveBeenCalledExactlyOnceWith({
+      readUptoEventId: READ_UP_TO,
+      inLiveTimeline: true,
+      scrollTo: false,
+    });
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
+  it('marks live room messages and classic thread replies read at the exact bottom edge in a focused window', () => {
+    vi.stubGlobal('document', { hasFocus: () => true });
+    const view = renderController({ fromBottom: 0, atBottom: true, classicRows: () => [] });
+
+    view.arrive(makeEvent('$main'), true);
+    expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(view.mx, ROOM_ID, false);
+    expect(view.setUnreadInfo).not.toHaveBeenCalled();
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
+
+    const reply = threadReply('$classic-reply');
+    view.arrive(reply, true);
+    expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+      view.mx,
+      ROOM_ID,
+      [reply],
+      false
+    );
+    expect(view.pin()).toEqual({ count: 2, smooth: true, followGrowth: true });
+  });
 
   it('does not pin for thread activity while the "at bottom" state is off', () => {
     const view = renderController({ atBottom: false });
@@ -752,7 +801,11 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
         listeners.get(name)?.delete(listener);
       },
     } as unknown as Room;
-    const mx = { getUserId: () => ME } as unknown as MatrixClient;
+    const mx = {
+      getUserId: () => ME,
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    } as unknown as MatrixClient;
     let state = { linkedTimelines: [], range: { start: 0, end: 5 } } as unknown as Timeline;
     const setTimeline = vi.fn<(update: SetStateAction<Timeline>) => void>((update) => {
       state = typeof update === 'function' ? update(state) : update;
