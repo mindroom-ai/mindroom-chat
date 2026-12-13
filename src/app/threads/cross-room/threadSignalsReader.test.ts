@@ -88,6 +88,23 @@ describe('createThreadSignalsReader', () => {
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
 
+  it('reads the SDK replyToEvent getter only once on a cache hit', () => {
+    mocks.read.mockReturnValue(quiet);
+    const { room, thread } = makeRoom();
+    const reply = new MatrixEvent({ event_id: '$summary-reply' });
+    const getReplyToEvent = vi.fn(() => reply);
+    Object.defineProperty(thread, 'replyToEvent', { get: getReplyToEvent });
+    const reader = createThreadSignalsReader();
+    const target = entry();
+    reader.read(room, target, '@me:x', NOW);
+    getReplyToEvent.mockClear();
+
+    reader.read(room, target, '@me:x', NOW);
+
+    expect(mocks.read).toHaveBeenCalledTimes(1);
+    expect(getReplyToEvent).toHaveBeenCalledTimes(1);
+  });
+
   it('reads again when the thread gains an event the index entry does not show', () => {
     mocks.read.mockReturnValue(quiet);
     const { room, thread } = makeRoom();

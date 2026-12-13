@@ -122,6 +122,7 @@ describe('useCompactThreadSections', () => {
 
     expect(store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
     expect(renders[0]?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'quiet', rootIds: [rootId] }]);
+    // The signal reader is mocked; this checks only fallback entry construction.
     expect(findEventById).not.toHaveBeenCalled();
   });
 

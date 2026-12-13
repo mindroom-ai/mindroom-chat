@@ -79,6 +79,7 @@ export const createThreadSignalsReader = (
       const thread = room.getThread(entry.threadRootId);
       const root =
         thread?.rootEvent ?? room.getUnfilteredTimelineSet?.()?.findEventById?.(entry.threadRootId);
+      const replyToEvent = thread?.replyToEvent;
       const events = thread?.events ?? [];
       const key = [
         entry.generation,
@@ -98,10 +99,8 @@ export const createThreadSignalsReader = (
         // The server's count of the thread's mentions, which a sync changes with no event.
         room.getThreadUnreadNotificationCount(entry.threadRootId, NotificationCountType.Highlight),
         thread?.rootEvent?.getId?.() ?? '',
-        thread?.replyToEvent?.getId?.() ?? '',
-        thread?.replyToEvent?.replacingEvent?.()?.getId?.() ??
-          thread?.replyToEvent?.replacingEventId?.() ??
-          '',
+        replyToEvent?.getId?.() ?? '',
+        replyToEvent?.replacingEvent?.()?.getId?.() ?? replyToEvent?.replacingEventId?.() ?? '',
         // A thread listing can refresh the conversational reply while the SDK still shows a title.
         JSON.stringify(getBundledThreadReplyRevision(root)),
         events.length,
