@@ -93,7 +93,10 @@ export const getThreadReadState = (
   for (const eventId of readEventIds) {
     if (!eventId) continue;
     // A detached reply or bundled edit need not be in the SDK timeline.
-    const event = knownTargets?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId);
+    const event =
+      detached?.getId() === eventId
+        ? detached
+        : (knownTargets?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId));
     if (!event) continue;
     validReadEventIds.add(eventId);
     const eventTs = event.getTs();
@@ -149,7 +152,8 @@ export const isReplyUnread = (
 export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  detached?: MatrixEvent
 ): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
@@ -160,7 +164,9 @@ export const getUnreadThreadReply = (
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
   }
-  return latest && isReplyUnread(thread, userId, latest, undefined, lookup) ? latest : undefined;
+  if (!latest) return undefined;
+  const state = getThreadReadState(thread, userId, lookup, undefined, detached);
+  return isReplyUnread(thread, userId, latest, state, lookup) ? latest : undefined;
 };
 
 export const getThreadUnread = (

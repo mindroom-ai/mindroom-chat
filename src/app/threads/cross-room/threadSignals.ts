@@ -408,8 +408,6 @@ export const readThreadSignals = (
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
   const targets = collectThreadReceiptEdits(shown);
-  const id = detached?.getId();
-  if (id && detached) targets.set(id, detached);
   const readState = getThreadReadState(thread, userId, undefined, targets, detached);
   const recent = shown.slice(-SIGNAL_EVENT_LIMIT);
   const floor = recent[0]?.event.getTs() ?? Infinity;

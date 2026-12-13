@@ -125,16 +125,22 @@ export const readCheckpointWindow = async (
   ) => {
     if (signal?.aborted || !rows.length) return;
     const lease = captureCacheStoreWriteLease(sessionId, roomId);
+    // When the SDK lacked the target, write-through stored the edit separately. Read both
+    // ciphertexts in this batch so hydration can apply the same sender and revision checks.
+    const encrypted = room.hasEncryptionStateEvent();
     const batch = await loadCachedEventsAcrossRoomScopes(
       sessionId,
       roomId,
       rows.flatMap((fact) => [
         ...(fact.waitingIds ?? []),
-        ...(previews(fact.id) ? previewPointers(fact).flatMap(([, id]) => id ?? []) : [fact.id]),
+        ...(previews(fact.id)
+          ? previewPointers(fact).flatMap(([, id, edit]) =>
+              id && encrypted && edit ? [id, edit.eventId] : (id ?? [])
+            )
+          : [fact.id]),
       ])
     );
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
-    const encrypted = room.hasEncryptionStateEvent();
     const valid: MatrixEvent[] = [];
     for (const [id, raw] of batch) {
       if (

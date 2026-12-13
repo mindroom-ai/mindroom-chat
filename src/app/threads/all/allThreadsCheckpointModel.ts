@@ -344,8 +344,8 @@ export const createCheckpointRoomReader = (
 
     // An approval can be newer than the text preview. Select its source once for display and save.
     const latest =
-      live?.isUnread && thread && exactCount !== 0
-        ? getUnreadThreadReply(thread, userId, receipts)
+      (live?.isUnread || detached) && thread && exactCount !== 0
+        ? getUnreadThreadReply(thread, userId, receipts, detached)
         : undefined;
     const eventId = latest?.getId();
     const observed =
