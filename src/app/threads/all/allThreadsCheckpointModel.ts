@@ -383,7 +383,7 @@ export const createCheckpointRoomReader = (
     ) {
       const replyReadTs = thread
         ? contextReceiptReadTs(room, userId, thread, receipts)
-        : checkpointThreadReadTs(room, userId, id, unthreadedReadTs, receipts);
+        : checkpointThreadReadTs(room, userId, id, unthreadedReadTs, receipts, detached);
       unreadReply = previousUnread.ts > (replyReadTs ?? -Infinity) ? previousUnread : undefined;
     }
     const unread = !!unreadReply || rootUnread;

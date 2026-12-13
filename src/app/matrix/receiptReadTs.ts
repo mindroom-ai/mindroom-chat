@@ -163,15 +163,16 @@ const findRoomReceiptEvent = (room: Room, eventId: string, lookup?: RoomReceiptL
 /**
  * How far a receipt in `context` (the room's main timeline, or a thread) reads: up to the event it
  * names. A receipt on an event the client does not hold (often a reply's terminal edit, which no
- * timeline keeps) reads up to its preserved `origin_server_ts` if saved, or when the server took
- * it, `takenTs`.
+ * timeline keeps) uses its preserved `origin_server_ts`, then the matching detached preview's
+ * timestamp, before falling back to when the server took it, `takenTs`.
  */
 export const receiptReadTs = (
   room: Room,
   context: Room | Thread,
   eventId: string | undefined,
   takenTs: number,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  detached?: MatrixEvent
 ): number => {
   if (!eventId) return takenTs;
   // Before the answer, so the room counts what happens to a named event from the first lookup.
@@ -184,7 +185,12 @@ export const receiptReadTs = (
     findRoomReceiptEvent(room, eventId, lookup);
   if (named) kept?.held.add(eventId);
   else kept?.held.delete(eventId);
-  return named?.getTs() ?? savedReceiptEventTs.get(room)?.get(eventId) ?? takenTs;
+  return (
+    named?.getTs() ??
+    savedReceiptEventTs.get(room)?.get(eventId) ??
+    (detached?.getId() === eventId ? detached.getTs() : undefined) ??
+    takenTs
+  );
 };
 
 const maxOf = (...values: Array<number | undefined>): number | undefined => {
@@ -198,13 +204,14 @@ const seenReceiptReadTs = (
   userId: string,
   context: Room | Thread,
   threadId: string,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  detached?: MatrixEvent
 ): number | undefined => {
   const seen = room ? seenReceipts.get(room) : undefined;
   return maxOf(
     ...[ReceiptType.Read, ReceiptType.ReadPrivate].map((type) => {
       const receipt = seen?.get(seenReceiptKey(userId, type, threadId));
-      return receipt && receiptReadTs(room, context, receipt.eventId, receipt.ts, lookup);
+      return receipt && receiptReadTs(room, context, receipt.eventId, receipt.ts, lookup, detached);
     })
   );
 };
@@ -256,6 +263,7 @@ export const checkpointThreadReadTs = (
   userId: string,
   rootId: string,
   unthreadedReadTs: number | undefined,
-  lookup: RoomReceiptLookup
+  lookup: RoomReceiptLookup,
+  detached?: MatrixEvent
 ): number | undefined =>
-  maxOf(unthreadedReadTs, seenReceiptReadTs(room, userId, room, rootId, lookup));
+  maxOf(unthreadedReadTs, seenReceiptReadTs(room, userId, room, rootId, lookup, detached));
