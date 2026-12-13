@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
+import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -34,6 +35,10 @@ export type ModalLayerProps = ModalLayerName & {
   busy?: boolean;
   /** The named dialog is the focus trap's default fallback when no controls are tabbable. */
   focus?: ModalLayerFocus;
+  /** Additional class applied to the overlay center. */
+  centerClassName?: string;
+  /** Fill the overlay center instead of sizing the frame to its content. */
+  fillFrame?: boolean;
   role?: 'dialog' | 'alertdialog';
   'aria-describedby'?: string;
   /** The styled surface, without its own modal role. */
@@ -57,6 +62,8 @@ export function ModalLayer({
   onClose,
   busy = false,
   focus,
+  centerClassName,
+  fillFrame = false,
   role = 'dialog',
   'aria-label': label,
   'aria-labelledby': labelledBy,
@@ -84,7 +91,10 @@ export function ModalLayer({
       data-modal-layer=""
       data-react-aria-top-layer
     >
-      <OverlayCenter className={ViewportCenter}>
+      <OverlayCenter
+        className={classNames(ViewportCenter, centerClassName)}
+        data-fill-frame={fillFrame ? '' : undefined}
+      >
         <FocusTrap
           focusTrapOptions={{
             ...focus,
@@ -101,7 +111,11 @@ export function ModalLayer({
             aria-label={label}
             aria-labelledby={labelledBy}
             aria-describedby={describedBy}
-            style={{ display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }}
+            style={
+              fillFrame
+                ? { display: 'flex', width: '100%', height: '100%' }
+                : { display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }
+            }
           >
             <PopOutContainerProvider value={menus ?? undefined}>
               {children}

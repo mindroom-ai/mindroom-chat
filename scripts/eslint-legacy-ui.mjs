@@ -17,13 +17,7 @@ export const LEGACY_FOLDS_OVERLAY_FILES = [
   'src/app/account/verification/SecurityOverlay.tsx',
   'src/app/composer/voice/VoiceRecorderDialog.tsx',
   'src/app/members/ResizableMembersPanel.tsx',
-  'src/app/members/invite/InviteUserPrompt.tsx',
   'src/app/messages/content/FileContent.tsx',
   'src/app/messages/content/ImageOverlay.tsx',
   'src/app/room/RoomTopicViewer.tsx',
-  'src/app/rooms/LeaveRoomPrompt.tsx',
-  'src/app/rooms/RoomAccessControl.tsx',
-  'src/app/rooms/RoomCard.tsx',
-  'src/app/rooms/join/JoinAddressPrompt.tsx',
-  'src/app/rooms/settings/general/OfflineRoomSettings.tsx',
 ];
