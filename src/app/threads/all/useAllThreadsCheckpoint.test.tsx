@@ -1875,10 +1875,16 @@ it('reopens encrypted edits stored separately from their checkpoint targets', as
     stop();
   }
   for (const events of [originals, edits])
-    await saveRoomEventsToCache(SESSION, ORCHARD, events.map((e) => decrypted(e).event));
+    await saveRoomEventsToCache(
+      SESSION,
+      ORCHARD,
+      events.map((e) => decrypted(e).event)
+    );
   const cold = setup(false, 'Rosemary');
   enableEncryption(cold.roomById.get(ORCHARD)!);
-  vi.spyOn(cold.mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof cold.mx.getCrypto>>);
+  vi.spyOn(cold.mx, 'getCrypto').mockReturnValue(
+    {} as NonNullable<ReturnType<typeof cold.mx.getCrypto>>
+  );
   vi.spyOn(cold.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
     const clear = [...originals, ...edits].find((e) => e.getId() === event.getId())!;
     event['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
@@ -2209,10 +2215,15 @@ it('updates offscreen plaintext reply text and proof without hydrating the origi
       'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
       'm.new_content': { msgtype: 'm.text', body: 'Rosemary' },
     });
-    await act(async () => {
-      await roomById.get(ORCHARD)!.addLiveEvents([edit], { addToState: false });
-      mx.emit(ClientEvent.Event, edit);
-    });
+    const sync = (event: MatrixEvent) =>
+      act(async () => {
+        await roomById.get(ORCHARD)!.addLiveEvents([event], { addToState: false });
+        mx.emit(ClientEvent.Event, event);
+      });
+    const other = { ...edit.event, sender: ME, event_id: '$other', origin_server_ts: 250 };
+    await sync(new MatrixEvent(other));
+    expect(status.dataset.preview).toBe('Clay pot');
+    await sync(edit);
     expect.soft(status.dataset).toMatchObject({ localRoots: '0', preview: 'Rosemary', count: '1' });
     expect.soft(entry(ORCHARD)).toMatchObject({ isInvolved: false, isForUser: false });
     view.unmount();

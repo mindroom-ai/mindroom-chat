@@ -98,6 +98,7 @@ export const createAllThreadsRoomSnapshot = (
 ) => {
   const { fence, sessionId, roomId } = lease;
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
+  let lastReply: { id: string; rootId?: string } | undefined;
   let version = lease.version;
   let saved: string | undefined = JSON.stringify(facts);
   const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
@@ -139,13 +140,19 @@ export const createAllThreadsRoomSnapshot = (
       row.fact = {
         ...fact,
         rootEdit: revision,
-        presentation: { ...presentation, root: presentation.caption ? presentation.root : text, involved },
+        presentation: {
+          ...presentation,
+          root: presentation.caption ? presentation.root : text,
+          involved,
+        },
       };
     } else {
       const proof = presentation.replyParticipation;
       const replyParticipation = involved
         ? { eventId: id, senderId: sender }
-        : proof?.eventId === id && !proof.agentId ? undefined : proof;
+        : proof?.eventId === id && !proof.agentId
+          ? undefined
+          : proof;
       row.fact = {
         ...fact,
         replyEdit: revision,
@@ -154,13 +161,13 @@ export const createAllThreadsRoomSnapshot = (
     }
     dirtyRooms.add(roomId);
   };
-  const retainEdits = () => read().forEach((row) => {
-    retainEdit(row, row.fact.id);
-    if (row.fact.replyId) retainEdit(row, row.fact.replyId);
-  });
+  const retainEdits = () =>
+    read().forEach((row) => {
+      retainEdit(row, row.fact.id);
+      if (row.fact.replyId) retainEdit(row, row.fact.replyId);
+    });
   // A detached edit has no thread relation. Reuse the last target (including a miss)
   // through a stream instead of searching the catalogue on every token.
-  let lastReply: { id: string; rootId?: string } | undefined;
   const replyRow = (id: string) => {
     if (lastReply?.id !== id) {
       lastReply = { id };
