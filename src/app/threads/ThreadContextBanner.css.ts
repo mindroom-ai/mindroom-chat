@@ -322,7 +322,7 @@ export const TitleInput = style({
 
 // Let the input own the kit's inset, so pressing anywhere inside the painted field edits text.
 globalStyle(`${TitleInput} > input`, {
-  paddingInline: toRem(10),
+  paddingInline: toRem(2),
   fontWeight: 'inherit',
 });
 

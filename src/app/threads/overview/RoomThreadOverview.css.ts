@@ -463,7 +463,7 @@ export const SearchInput = style({
     },
   },
 });
-globalStyle(`${SearchInput} > input`, { paddingInline: toRem(10) });
+globalStyle(`${SearchInput} > input`, { paddingInline: toRem(4) });
 // Size the FieldChrome wrapper, not the input inside it.
 globalStyle(`${SearchContainer} > :has(> ${SearchInput})`, {
   flex: `1 1 ${toRem(140)}`,

@@ -60,18 +60,18 @@ export const Inset = style([
         paddingInline: toRem(10),
         font: 'inherit',
         fontSize: toRem(13),
-        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 66%, transparent)`,
-        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Surface.ContainerLine} 78%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 46%, transparent)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Surface.ContainerLine} 72%, transparent)`,
         transition: 'box-shadow 120ms ease, background-color 120ms ease',
       },
       '&&:focus-within': {
         outline: 'none',
-        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 92%, transparent)`,
-        boxShadow: `inset 0 0 0 1px ${color.Primary.Main}, 0 0 0 3px ${color.Other.FocusRing}`,
+        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 66%, transparent)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Primary.Main} 88%, transparent), 0 0 0 2px color-mix(in srgb, ${color.Primary.Main} 16%, transparent)`,
       },
       [invalid]: { boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}` },
       [`${invalid}:focus-within`]: {
-        boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}, 0 0 0 3px color-mix(in srgb, ${color.Critical.Main} 28%, transparent)`,
+        boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}, 0 0 0 2px color-mix(in srgb, ${color.Critical.Main} 18%, transparent)`,
       },
       '&:disabled, &:has(> input:disabled)': { opacity: 0.6 },
     },
@@ -81,6 +81,50 @@ export const Inset = style([
         selectors: {
           '&&': { border: '1px solid FieldText' },
           '&&:focus-within': { outline: '2px solid Highlight' },
+        },
+      },
+    },
+  },
+]);
+export const Quiet = style([
+  TouchControl,
+  {
+    minBlockSize: toRem(30),
+    minInlineSize: 0,
+    border: 0,
+    color: 'inherit',
+    selectors: {
+      '&&': {
+        backgroundColor: 'transparent',
+        borderRadius: 0,
+        paddingInline: toRem(6),
+        font: 'inherit',
+        fontSize: toRem(13),
+        boxShadow: `inset 0 -1px 0 0 color-mix(in srgb, ${color.Surface.ContainerLine} 68%, transparent)`,
+        transition: 'box-shadow 120ms ease',
+      },
+      // Keep the hover hairline less specific than the invalid hairline.
+      '&&:hover:where(:not(:focus-within))': {
+        boxShadow: `inset 0 -1px 0 0 color-mix(in srgb, ${color.Surface.OnContainer} 42%, transparent)`,
+      },
+      '&&:focus-within': {
+        outline: 'none',
+        boxShadow: `inset 0 -1.5px 0 0 ${color.Primary.Main}`,
+      },
+      [invalid]: { boxShadow: `inset 0 -1.5px 0 0 ${color.Critical.Main}` },
+      [`${invalid}:focus-within`]: { boxShadow: `inset 0 -2px 0 0 ${color.Critical.Main}` },
+      '&:disabled, &:has(> input:disabled)': { opacity: 0.6 },
+    },
+    '@media': {
+      '(prefers-reduced-motion: reduce)': { selectors: { '&&': { transition: 'none' } } },
+      '(forced-colors: active)': {
+        selectors: {
+          '&&': { borderBlockEnd: '1px solid FieldText' },
+          '&&:focus-within': {
+            borderBlockEnd: '2px solid Highlight',
+            outline: '2px solid Highlight',
+            outlineOffset: '2px',
+          },
         },
       },
     },

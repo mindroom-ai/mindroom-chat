@@ -96,6 +96,7 @@ export function ThreadTagPicker({ availableTags, onAddTag, disabled }: ThreadTag
     >
       <div className={pickerCss.Search}>
         <TextField
+          appearance="quiet"
           className={PopoverField}
           ref={inputRef}
           ariaLabel={t('mindroomUi.threads.threadTagPicker.filterOrCreateTag')}

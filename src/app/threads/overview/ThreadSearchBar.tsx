@@ -156,6 +156,7 @@ export function ThreadSearchBar({
         <TextField
           ref={inputRef}
           type="text"
+          appearance="quiet"
           className={css.SearchInput}
           value={searchQuery}
           onChange={(e) => onSearchQueryChange(e.target.value)}

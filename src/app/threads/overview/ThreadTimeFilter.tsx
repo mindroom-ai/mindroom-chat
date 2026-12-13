@@ -127,6 +127,7 @@ function TimeOptions({
           type="submit"
           size="sm"
           tone="primary"
+          fill="Soft"
           onMouseDown={(event) => event.preventDefault()}
         >
           {t('threadFilter.apply')}
