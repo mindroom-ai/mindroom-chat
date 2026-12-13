@@ -158,8 +158,8 @@ a handshake it refused shows only as a socket that closes before it opens, so th
 `PopOut`, folds' pop-out placed in reading order, so on a right-to-left page its `position` `Left` and `Right` trade places, and so do its `align` `Start` and `End` along the anchor's top or bottom;
 and `IconTooltip`, an icon button's tooltip, placed so too.
 
-In SDK version 81, `MenuEntry`'s `icon` is optional and normally leads the label; use `before` for custom leading content.
-A non-nullish `after` still replaces the `icon` with trailing content. For `menuitemradio` rows without a replacement, the `icon` still trails the label.
+In SDK version 81, `MenuEntry`'s `icon` is optional and normally leads the label. Use `before` for custom leading content and omit `icon` if you want only that content.
+In `menuitemradio` rows or rows with custom `before` content, the icon still trails the label as a fallback. A non-nullish `after` takes precedence over `trailing` and replaces the icon.
 Use `trailing` to show a value, status or selection indicator after the shortcut without replacing a leading icon. Declare `apiVersion` 81 or higher to omit `icon` or use `trailing`.
 
 #### Text as the app shows it

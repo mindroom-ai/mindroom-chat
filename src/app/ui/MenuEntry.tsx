@@ -15,13 +15,11 @@ import type { ShortcutId } from '../shortcuts/shortcuts';
 
 type MenuEntryProps = Omit<
   ComponentProps<typeof MenuItem>,
-  'size' | 'radii' | 'variant' | 'before' | 'after' | 'onClick' | 'children'
+  'size' | 'radii' | 'variant' | 'after' | 'onClick' | 'children'
 > & {
   label: string;
   icon?: IconSrc;
-  /** Custom leading content instead of the action icon. */
-  before?: ReactNode;
-  /** Replaces the action icon with trailing content. */
+  /** Replaces the icon with trailing content and takes precedence over `trailing`. */
   after?: ReactNode;
   /** A trailing value, status or selection indicator that keeps the leading icon. */
   trailing?: ReactNode;
@@ -48,7 +46,7 @@ const labelStyle = { flexGrow: 1, textAlign: 'start' } as const;
 // space above and below.
 const reasonColumnStyle = { minWidth: 0, textAlign: 'start', whiteSpace: 'normal' } as const;
 
-/** One menu row: an optional leading icon, label, then shortcut keys and trailing content. */
+/** One menu row: leading content, label, then shortcut keys and trailing content. */
 export function MenuEntry({
   label,
   icon,
@@ -76,9 +74,9 @@ export function MenuEntry({
       style={dimmed}
     />
   );
-  // Legacy radio rows use the trailing icon as their check and `after` to replace it.
-  const radio = props.role === 'menuitemradio';
-  const end = after ?? trailing ?? (radio ? actionIcon : undefined);
+  // Preserve the trailing icon for legacy radio rows and rows with custom leading content.
+  const iconTrails = props.role === 'menuitemradio' || before != null;
+  const end = after ?? trailing ?? (iconTrails ? actionIcon : undefined);
   const keys = shortcut && <ShortcutHint id={shortcut} />;
   const note = disabledReason ?? description;
   const labelText = (
@@ -96,7 +94,7 @@ export function MenuEntry({
         disabledReason && css.Unavailable,
         description && css.Described
       )}
-      before={before ?? (!radio && after == null ? actionIcon : undefined)}
+      before={before ?? (!iconTrails && after == null ? actionIcon : undefined)}
       after={
         keys && end != null ? (
           <Box as="span" alignItems="Center" gap="200">

@@ -50,6 +50,29 @@ describe('MenuEntry', () => {
     expect(row.lastElementChild?.textContent).toMatch(/0$/);
   });
 
+  it.each([
+    ['icon', 'svg'],
+    ['trailing', '[data-trailing]'],
+    ['after', '[data-after]'],
+  ])('keeps custom leading content when the end uses %s', (end, selector) => {
+    render(
+      <Menu>
+        <MenuEntry
+          label="Take action"
+          before={<span aria-hidden="true" data-leading />}
+          icon={Icons.Clock}
+          trailing={end === 'icon' ? undefined : <span aria-hidden="true" data-trailing />}
+          after={end === 'after' ? <span aria-hidden="true" data-after /> : undefined}
+          onSelect={vi.fn()}
+        />
+      </Menu>
+    );
+    const row = screen.getByRole('menuitem', { name: 'Take action' });
+    expect(row.firstElementChild?.hasAttribute('data-leading')).toBe(true);
+    expect(row.lastElementChild?.matches(selector)).toBe(true);
+    expect(row.querySelectorAll('svg')).toHaveLength(end === 'icon' ? 1 : 0);
+  });
+
   it('keeps the legacy radio check trailing and lets after replace it', () => {
     render(
       <Menu>
