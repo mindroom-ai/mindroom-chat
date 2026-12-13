@@ -13,20 +13,21 @@ export function useNestedMenuHost(active = true) {
   const hadMenuOnPress = useRef(false);
   useEffect(() => {
     if (!active || typeof window === 'undefined') return undefined;
+    const layerWindow = window;
     let pointerPress = false;
     let clickTimer: number | undefined;
     const reset = () => {
-      window.clearTimeout(clickTimer);
+      layerWindow.clearTimeout(clickTimer);
       pointerPress = false;
       hadMenuOnPress.current = false;
     };
     const onPointerDown = () => {
-      window.clearTimeout(clickTimer);
+      layerWindow.clearTimeout(clickTimer);
       pointerPress = true;
       hadMenuOnPress.current = !!menusRef.current?.hasChildNodes();
     };
     const onMouseDown = () => {
-      window.clearTimeout(clickTimer);
+      layerWindow.clearTimeout(clickTimer);
       // A child may already have closed on pointerdown. Keep that snapshot for the same press.
       if (!pointerPress || menusRef.current?.hasChildNodes()) {
         hadMenuOnPress.current = !!menusRef.current?.hasChildNodes();
@@ -35,19 +36,19 @@ export function useNestedMenuHost(active = true) {
     };
     const onClick = () => {
       // Capture sees the click even if a trap stops it. Keep the snapshot through dispatch.
-      window.clearTimeout(clickTimer);
-      clickTimer = window.setTimeout(reset, 0);
+      layerWindow.clearTimeout(clickTimer);
+      clickTimer = layerWindow.setTimeout(reset, 0);
     };
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('mousedown', onMouseDown, true);
-    window.addEventListener('pointercancel', reset, true);
-    window.addEventListener('click', onClick, true);
+    layerWindow.addEventListener('pointerdown', onPointerDown, true);
+    layerWindow.addEventListener('mousedown', onMouseDown, true);
+    layerWindow.addEventListener('pointercancel', reset, true);
+    layerWindow.addEventListener('click', onClick, true);
     return () => {
       reset();
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('mousedown', onMouseDown, true);
-      window.removeEventListener('pointercancel', reset, true);
-      window.removeEventListener('click', onClick, true);
+      layerWindow.removeEventListener('pointerdown', onPointerDown, true);
+      layerWindow.removeEventListener('mousedown', onMouseDown, true);
+      layerWindow.removeEventListener('pointercancel', reset, true);
+      layerWindow.removeEventListener('click', onClick, true);
     };
   }, [active]);
   return { menus, mountMenus, menusRef, hadMenuOnPress };

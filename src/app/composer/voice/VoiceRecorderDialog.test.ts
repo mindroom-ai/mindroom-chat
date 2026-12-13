@@ -92,10 +92,14 @@ class MockMediaRecorder {
   }
 }
 
+const stubSecureWindow = () =>
+  vi.stubGlobal(
+    'window',
+    Object.assign(new EventTarget(), { isSecureContext: true, setTimeout, clearTimeout })
+  );
+
 const setupSupportedRecorder = () => {
-  vi.stubGlobal('window', {
-    isSecureContext: true,
-  });
+  stubSecureWindow();
   vi.stubGlobal('navigator', {
     mediaDevices: {
       getUserMedia: vi.fn(async () => new MockMediaStream()),
@@ -226,9 +230,7 @@ vi.mock('../../lib/dom', () => ({
 
 describe('VoiceRecorderComposer', () => {
   beforeEach(() => {
-    vi.stubGlobal('window', {
-      isSecureContext: true,
-    });
+    stubSecureWindow();
     vi.stubGlobal('navigator', {});
     vi.stubGlobal('MediaRecorder', undefined);
     store = createStore();
