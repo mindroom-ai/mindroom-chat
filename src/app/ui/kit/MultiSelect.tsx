@@ -29,7 +29,7 @@ export function MultiSelect({
 }: MultiSelectProps) {
   const { t } = useTranslation();
   const id = useId();
-  const { open, close, setOpen, triggerRef } = usePicker();
+  const { open, close, setOpen, triggerRef } = usePicker(disabled);
   const remove = (item: string) => onChange(value.filter((current) => current !== item));
   return (
     <div className={css.TokenList} role="group" aria-label={ariaLabel}>
@@ -60,7 +60,7 @@ export function MultiSelect({
         id={id}
         role="menu"
         label={ariaLabel}
-        open={open && !disabled}
+        open={open}
         close={close}
         triggerRef={triggerRef}
         trigger={
@@ -69,8 +69,8 @@ export function MultiSelect({
             ref={triggerRef}
             disabled={disabled}
             aria-haspopup="menu"
-            aria-expanded={open && !disabled}
-            aria-controls={open && !disabled ? id : undefined}
+            aria-expanded={open}
+            aria-controls={open ? id : undefined}
             className={classNames(css.Trigger, css.Small)}
             onClick={() => setOpen(!open)}
           >

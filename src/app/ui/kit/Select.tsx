@@ -37,7 +37,7 @@ export function Select({
 }: SelectProps) {
   const { t } = useTranslation();
   const id = useId();
-  const { triggerRef, open, setOpen, close } = usePicker();
+  const { triggerRef, open, setOpen, close } = usePicker(disabled);
   const selected = options.find((option) => option.value === value);
   const change = (next: string) => {
     onChange(next);
@@ -48,7 +48,7 @@ export function Select({
       id={id}
       role="menu"
       label={ariaLabel}
-      open={open && !disabled}
+      open={open}
       close={close}
       triggerRef={triggerRef}
       trigger={
@@ -58,8 +58,8 @@ export function Select({
           disabled={disabled}
           aria-label={ariaLabel}
           aria-haspopup="menu"
-          aria-expanded={open && !disabled}
-          aria-controls={open && !disabled ? id : undefined}
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
           aria-describedby={`${id}-value`}
           className={classNames(
             css.Trigger,

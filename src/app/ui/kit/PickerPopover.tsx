@@ -9,11 +9,14 @@ import { ScrollableMenu } from '../ScrollableMenu.css';
 import { useLiveAnchor } from '../useAnchoredCard';
 import * as css from './Picker.css';
 
-export function usePicker() {
+export function usePicker(disabled = false) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  return { triggerRef, open, setOpen, close };
+  useEffect(() => {
+    if (disabled) close();
+  }, [disabled, close]);
+  return { triggerRef, open: open && !disabled, setOpen, close };
 }
 
 function TrappedPicker({

@@ -60,7 +60,7 @@ function DatePopover({
   const { t } = useTranslation();
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const { open, close, setOpen, triggerRef } = usePicker();
+  const { open, close, setOpen, triggerRef } = usePicker(disabled);
   const [draft, setDraft] = useState(value);
   const commit = (next: string) => {
     onChange(next);
@@ -86,7 +86,7 @@ function DatePopover({
       id={id}
       role="dialog"
       label={ariaLabel}
-      open={open && !disabled}
+      open={open}
       close={close}
       triggerRef={triggerRef}
       trigger={
@@ -97,8 +97,8 @@ function DatePopover({
           disabled={disabled}
           aria-label={ariaLabel}
           aria-haspopup="dialog"
-          aria-expanded={open && !disabled}
-          aria-controls={open && !disabled ? id : undefined}
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
           aria-describedby={`${id}-value`}
           onClick={() => {
             setDraft(value);

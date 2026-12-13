@@ -7,11 +7,12 @@ import { MultiSelect } from './MultiSelect';
 
 vi.unmock('../glass/GlassPrimitives');
 
-function Topics() {
+function Topics({ disabled }: { disabled?: boolean }) {
   const [value, setValue] = useState(['build']);
   return (
     <MultiSelect
       ariaLabel="Topics"
+      disabled={disabled}
       options={[
         { value: 'build', label: 'Build' },
         { value: 'design', label: 'Design' },
@@ -37,4 +38,21 @@ it('toggles checkable choices and removes a token without nesting a button', () 
   expect(remove.isConnected).toBe(false);
   expect(document.activeElement).toBe(add);
   expect(screen.getByRole('button', { name: 'Remove Build' })).toBeTruthy();
+});
+
+it('does not reopen after being disabled with a selected option and the menu still open', () => {
+  const { rerender } = render(<Topics />);
+  const add = screen.getByRole('button', { name: '+ Add' });
+  fireEvent.click(add);
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Design' }));
+  expect(screen.getByRole('menuitemcheckbox', { name: 'Design', checked: true })).toBeTruthy();
+
+  rerender(<Topics disabled />);
+  expect(screen.queryByRole('menu')).toBeNull();
+  rerender(<Topics />);
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(screen.getByRole('button', { name: '+ Add', expanded: false })).toBe(add);
+
+  fireEvent.click(add);
+  expect(screen.getByRole('menuitemcheckbox', { name: 'Design', checked: true })).toBeTruthy();
 });
