@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { activeAccountButton, loginWithPassword } from '../helpers/auth';
-import { expectFloatingNavHeader } from '../helpers/glassVisual';
+import { expectFloatingNavHeader, expectRoomListToMatchRail } from '../helpers/glassVisual';
 import { expectInsetScrollbar } from '../helpers/insetScrollbar';
 import {
   addRoomToSpace,
@@ -142,6 +142,7 @@ for (const [themeId, width] of [
       expect(material.blur).not.toBe('none');
       expect(material.blur).not.toContain('url(');
       await expectFloatingNavHeader(header);
+      await expectRoomListToMatchRail(header);
       await expectInsetScrollbar(page, scroller, overview, panel.getByTestId('live-threads-dock'));
       await scroller.getByRole('scrollbar').press('Home');
       await scroller.getByRole('scrollbar').evaluate((el) => (el as HTMLElement).blur());

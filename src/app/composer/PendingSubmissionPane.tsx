@@ -1,17 +1,23 @@
 import { useLayoutEffect, useReducer, useRef } from 'react';
 import { useAtomValue, useStore } from 'jotai';
-import { Box, Chip, Text } from 'folds';
+import { Box, Chip, Icon, IconButton, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Header } from '../ui/glass/GlassPrimitives';
-import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { revealDirectionControls } from '../ui/directional';
+import { PhoneBackButton } from '../ui/page/PhoneBackButton';
+import { bytesToSize } from '../lib/common';
+import { useObjectURL } from '../lib/hooks/useObjectURL';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { UploadStatus, type TUploadItem } from '../matrix/state/upload';
 import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { roomUploadAtomFamily } from './roomInputDrafts';
 import { UploadCard, UploadCardProgress } from './upload/UploadCard';
+import { getFileTypeIcon } from './upload/UploadCardRenderer';
 import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
 import * as css from './PendingSubmissionPane.css';
+import * as uploadCss from './upload/UploadBoard.css';
+import { UploadCardPreview } from './upload/UploadCard.css';
 
 /** Selection belongs to the host, not to the send that can outlive it. */
 export function usePendingThread(context: string | undefined, open: (id: string) => boolean) {
@@ -52,14 +58,37 @@ export function usePendingThread(context: string | undefined, open: (id: string)
 
 function PendingCard({ item: { file, originalFile } }: { item: TUploadItem }) {
   const upload = useAtomValue(roomUploadAtomFamily(file));
+  const name = revealDirectionControls(originalFile.name);
+  const mimeType = originalFile.type || file.type;
+  const previewUrl = useObjectURL(
+    mimeType.startsWith('image/') && originalFile instanceof Blob ? originalFile : undefined
+  );
   const { loaded, total } =
     upload.status === UploadStatus.Loading
       ? upload.progress
       : { loaded: upload.status === UploadStatus.Success ? file.size : 0, total: file.size };
   return (
-    <UploadCard outlined bottom={<UploadCardProgress sentBytes={loaded} totalBytes={total} />}>
-      <Text as="bdi" size="H6" truncate>
-        {revealDirectionControls(originalFile.name)}
+    <UploadCard
+      outlined
+      before={
+        previewUrl ? (
+          <img className={UploadCardPreview} src={previewUrl} alt="" />
+        ) : (
+          <Icon src={getFileTypeIcon(mimeType)} />
+        )
+      }
+      after={
+        upload.status === UploadStatus.Success && (
+          <Icon size="100" src={Icons.Check} style={{ color: color.Success.Main }} />
+        )
+      }
+      bottom={<UploadCardProgress sentBytes={loaded} totalBytes={total} />}
+    >
+      <Text as="bdi" size="H6" truncate title={name}>
+        {name}
+      </Text>
+      <Text size="T200" priority="300">
+        {bytesToSize(originalFile.size)}
       </Text>
     </UploadCard>
   );
@@ -69,49 +98,126 @@ export function PendingSubmissionPane({
   pending,
   back,
   docked,
+  inline,
 }: {
   pending: PendingUploadSend;
   back?: () => void;
   docked?: boolean;
+  inline?: boolean;
 }) {
   const { t } = useTranslation();
-  const cancel = pending.cancellable && (
-    <Chip type="button" radii="Pill" onClick={pending.cancel}>
-      {t('threadActions.cancel')}
-    </Chip>
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const status = (
+    <>
+      <Spinner size={back ? '200' : '100'} variant="Secondary" />
+      <Text as="span" size="H6" role="status" truncate={!back}>
+        {pending.cancellable
+          ? t('composer.pendingSubmission.queuedUntilUploadsFinish')
+          : t('featureUi.quickCapture.input.sending')}
+      </Text>
+    </>
   );
-  const className = classNames(css.Pane, docked && css.DockedPane);
-  return (
-    <section className={className} data-pending-submission={back ? 'pane' : 'row'}>
-      {back && (
-        <Header size="500" className={SheetTitleBar}>
-          <Chip type="button" radii="Pill" onClick={back}>
-            {t('thread.back')}
-          </Chip>
-          <Text as="h2" size="H4">
-            {t('composer.pendingSubmission.startingThread')}
-          </Text>
-        </Header>
-      )}
-      <div className={classNames(css.ScrollableBody, !back && css.Row)}>
-        <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
-          <Text size="T200" role="status">
-            {pending.cancellable
-              ? t('composer.pendingSubmission.queuedUntilUploadsFinish')
-              : t('featureUi.quickCapture.input.sending')}
-          </Text>
-          {!back && cancel}
-        </Box>
-        {pending.caption && (
-          <Text as="bdi" size="B300" truncate>
+  const body = (
+    <div className={classNames(css.ScrollableBody, !back && css.Row)}>
+      {pending.caption && (
+        <div className={css.CaptionPreview}>
+          <Text as="bdi" size="B300" className={css.CaptionText}>
             {revealDirectionControls(pending.caption)}
           </Text>
+        </div>
+      )}
+      {pending.items.map((item, index) => (
+        <PendingCard key={index} item={item} />
+      ))}
+    </div>
+  );
+  const cancel = pending.cancellable && (
+    <Chip
+      type="button"
+      variant="SurfaceVariant"
+      fill="Soft"
+      size={back ? '500' : '400'}
+      radii="Pill"
+      before={<Icon size={back ? '100' : '50'} src={Icons.Cross} />}
+      onClick={pending.cancel}
+      className={css.Cancel}
+    >
+      <Text as="span" size={back ? 'B400' : 'B300'}>
+        {t('threadActions.cancel')}
+      </Text>
+    </Chip>
+  );
+  if (!back) {
+    return (
+      <section
+        className={classNames(
+          css.Pane,
+          css.RowPane,
+          uploadCss.UploadBoard,
+          inline && uploadCss.UploadBoardInline
         )}
-        {pending.items.map((item, index) => (
-          <PendingCard key={index} item={item} />
-        ))}
-      </div>
-      {back && cancel && <Box className={SheetTitleBar}>{cancel}</Box>}
+        data-pending-submission="row"
+      >
+        <Header size="400">
+          <Box
+            className={css.RowStatus}
+            grow="Yes"
+            alignItems="Center"
+            justifyContent="SpaceBetween"
+            gap="200"
+          >
+            <Box alignItems="Center" gap="200" style={{ minInlineSize: 0 }}>
+              {status}
+            </Box>
+            {cancel}
+          </Box>
+        </Header>
+        {body}
+      </section>
+    );
+  }
+  const content = (
+    <>
+      <Box className={css.PaneStatus} alignItems="Center" gap="200">
+        {status}
+      </Box>
+      {body}
+      {cancel && <div className={css.PaneFooter}>{cancel}</div>}
+    </>
+  );
+  const backLabel = t('thread.back');
+  return (
+    <section
+      className={classNames(css.Pane, docked ? css.DockedPane : css.FullPane)}
+      data-pending-submission="pane"
+    >
+      <Header size="500" className={css.PaneHeader} appearance="inherit" flat={false}>
+        {phone && !docked ? (
+          <PhoneBackButton label={backLabel} onBack={back} />
+        ) : (
+          <IconButton
+            type="button"
+            variant="SurfaceVariant"
+            fill="None"
+            size="400"
+            radii="Pill"
+            aria-label={backLabel}
+            onClick={back}
+          >
+            <Icon data-directional src={Icons.ArrowLeft} />
+          </IconButton>
+        )}
+        <Text as="h2" size="H4" truncate>
+          {t('composer.pendingSubmission.startingThread')}
+        </Text>
+      </Header>
+      {docked ? (
+        content
+      ) : (
+        <div className={css.FullPaneStage}>
+          <div className={css.FullPaneCard}>{content}</div>
+        </div>
+      )}
     </section>
   );
 }

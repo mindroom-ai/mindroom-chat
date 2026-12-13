@@ -12,17 +12,25 @@ import { createNodeResolver } from 'eslint-plugin-import-x';
 import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
+  RAW_FOLDS_SURFACES,
+  RAW_FOLDS_OVERLAYS,
   RESOLVER_EXTENSIONS,
   RUNTIME_GLOBALS,
   TYPE_AWARE_RULES,
   createCommonConfigs,
   logicalSidesOverrides,
+  rawFoldsRestrictions,
 } from './scripts/eslint-shared.mjs';
 
 const ROOT_DIR = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
+const GLASS_RESTRICTIONS = rawFoldsRestrictions(
+  // Line has a native wrapper but no SDK export. Plugins can still use the Folds divider.
+  [...RAW_FOLDS_SURFACES.filter((name) => name !== 'Line'), ...RAW_FOLDS_OVERLAYS],
+  'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.'
+);
 
 // The plugin's end-to-end specs in its e2e/ count as tests, as the app's own do.
-const TESTS = ['**/*.test.{ts,tsx}', '**/__tests__/**', 'e2e/**'];
+const TESTS = ['**/*.test.{ts,tsx,js,jsx,mjs,cjs}', '**/__tests__/**', 'e2e/**'];
 
 const PLUGIN_NODE_JS = [
   'scripts/**/*.{js,mjs,cjs}',
@@ -80,7 +88,9 @@ export default [
       'no-restricted-imports': [
         'error',
         {
+          ...GLASS_RESTRICTIONS,
           patterns: [
+            ...GLASS_RESTRICTIONS.patterns,
             {
               group: ['folds'],
               importNames: DIRECTIONAL_COMPONENTS,
@@ -137,5 +147,9 @@ export default [
     },
     rules: TYPE_AWARE_RULES,
   },
-  ...logicalSidesOverrides('', TESTS),
+  ...logicalSidesOverrides('', TESTS, {
+    controls: {
+      message: 'Use Quiet Glass form controls from @mindroom/client-sdk/ui.',
+    },
+  }),
 ];

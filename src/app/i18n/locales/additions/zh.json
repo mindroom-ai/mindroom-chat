@@ -118,6 +118,20 @@
     "cryptoStoreMissing": "此账户的加密存储已丢失，但其设备登录仍然存在。继续操作将替换此设备的身份，并使其他设备上的加密消息和通话无法读取。请移除此账户，然后重新登录。"
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ 添加",
+      "apply": "应用",
+      "calendar": "日历",
+      "choose": "选择一个选项",
+      "clear": "清除",
+      "datePlaceholder": "选择日期",
+      "nextMonth": "下个月",
+      "noOptions": "没有选项",
+      "previousMonth": "上个月",
+      "remove": "移除{{label}}",
+      "search": "搜索选项",
+      "today": "今天"
+    },
     "pageScroll": {
       "scrollbar": "滚动"
     },

@@ -377,7 +377,7 @@ function BackgroundJobsBarActive({
           )}
           role="region"
           aria-label={model.title}
-          data-jobs-bar=""
+          data-jobs-bar={expanded ? 'expanded' : ''}
           onPointerLeave={(event: React.PointerEvent) => {
             if (event.pointerType !== 'mouse') return;
             window.clearTimeout(hoverTimer.current);

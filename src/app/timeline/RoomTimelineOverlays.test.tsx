@@ -16,6 +16,7 @@ vi.mock('./RoomTimeline.css', () => ({
   JumpToLatestLabel: 'JumpToLatestLabel',
   ReplyAboveActions: 'ReplyAboveActions',
   TimelineFloat: () => 'TimelineFloat',
+  VirtualGeometry: 'VirtualGeometry',
 }));
 
 describe('JumpToLatestAction', () => {

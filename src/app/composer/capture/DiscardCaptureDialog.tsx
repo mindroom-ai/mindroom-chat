@@ -43,14 +43,8 @@ export function DiscardCaptureDialog({
     void onDiscard().finally(() => setBusy(false));
   };
   return (
-    <ModalLayer open={open || busy} busy={busy} onClose={onCancel}>
-      <Dialog
-        variant="Surface"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        noticeSlot={false}
-      >
+    <ModalLayer aria-label={title} open={open || busy} busy={busy} onClose={onCancel}>
+      <Dialog variant="Surface" noticeSlot={false}>
         <Box direction="Column" gap="300" style={{ padding: config.space.S400, maxWidth: 360 }}>
           <Text size="H5">{title}</Text>
           <Text size="T300">{body}</Text>

@@ -10,6 +10,7 @@ import {
 } from 'matrix-js-sdk';
 import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
@@ -38,7 +39,7 @@ afterEach(() => {
   setKnownMindroomAgents(viewerId, new Set());
 });
 
-function setup(encrypted = false, liveEvent?: MatrixEvent) {
+function setup(encrypted = false, liveEvent?: MatrixEvent, config?: ClientConfig) {
   const { mx, room } = makeUiRoom();
   vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
   const targets = ['!plain', '!encrypted'].map((id, index) => {
@@ -73,9 +74,11 @@ function setup(encrypted = false, liveEvent?: MatrixEvent) {
   if (liveEvent) vi.spyOn(room, 'findEventById').mockReturnValue(liveEvent);
   const onClose = vi.fn();
   const { unmount } = render(
-    <MatrixClientProvider value={mx}>
-      <ForwardMessageDialog event={event} room={room} onClose={onClose} />
-    </MatrixClientProvider>
+    <ClientConfigProvider value={config}>
+      <MatrixClientProvider value={mx}>
+        <ForwardMessageDialog event={event} room={room} onClose={onClose} />
+      </MatrixClientProvider>
+    </ClientConfigProvider>
   );
   return { mx, event, onClose, unmount };
 }
@@ -113,7 +116,10 @@ it('shows a clean, unquoted preview and lets ordinary destinations send without 
       },
     }
   );
-  const { mx, onClose } = setup(false, event);
+  const linkSchemes = ['obsidian'];
+  const { mx, onClose } = setup(false, event, {
+    messageRendering: { additionalAllowedUriSchemes: linkSchemes },
+  });
   expect(screen.getByLabelText('Message to forward').textContent).toBe('Forward me');
   fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
   expect(screen.queryByRole('checkbox')).toBeNull();
@@ -121,7 +127,7 @@ it('shows a clean, unquoted preview and lets ordinary destinations send without 
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
   expect(sendForward).toHaveBeenCalledWith(
     mx,
-    expect.objectContaining({ targetRoomId: '!plain', allowAgentTrigger: false })
+    expect.objectContaining({ targetRoomId: '!plain', allowAgentTrigger: false, linkSchemes })
   );
   expect(onClose).toHaveBeenCalledOnce();
 });

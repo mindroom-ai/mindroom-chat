@@ -66,7 +66,8 @@ vi.mock('./polls/CreatePollDialog', () => ({
 
 vi.mock('./PendingSubmissionPane', () => ({ PendingSubmissionPane: () => null }));
 
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
+  const { DefaultReset, color, config } = await importOriginal<typeof import('folds')>();
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
@@ -76,8 +77,9 @@ vi.mock('folds', () => {
     Icons: {},
     PopOut: () => null,
     Text: passthrough,
-    color: { Primary: {}, Warning: {}, Critical: {} },
-    config: { space: {}, radii: {}, borderWidth: {} },
+    DefaultReset,
+    color,
+    config,
   };
 });
 vi.mock('../editor/utils', () => ({

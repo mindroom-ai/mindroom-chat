@@ -1,3 +1,4 @@
+import { isTag, isText, type ChildNode } from 'domhandler';
 import MarkdownIt from 'markdown-it';
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { htmlToEditorInput } from '../../editor/input';
@@ -6,6 +7,7 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
+import { EDIT_AS_SOURCE_KEY } from '../../matrix/protocol/editAsSource';
 import {
   contentBytes,
   getLongTextSource,
@@ -15,12 +17,15 @@ import {
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { extractCallout } from '../../rich-text/extractCallout';
 import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
+import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import {
   customHtmlSanitizerPolicy,
   sanitizeComposedHtml,
   sanitizeCustomHtml,
 } from '../../rich-text/sanitize';
+import { parseToolBlockMarker } from '../agent-run/toolRefDom';
 import { getFormattedMessageBody, getMediaCaption } from '../content/bodyUrls';
 import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
 
@@ -237,6 +242,49 @@ const textParagraph = (value: string, quoted = false): string => {
 const quoteText = (body: string): string => `> ${body.replace(LINE_BREAK, '$&> ')}`;
 const quoteHtml = (html: string): string => `<blockquote>${html}</blockquote>`;
 
+const hasQuoteContent = (nodes: ChildNode[]): boolean =>
+  nodes.some((node) => {
+    if (isText(node)) return node.data.trim() !== '';
+    return (
+      isTag(node) &&
+      (node.name === 'img' ||
+        node.name === 'hr' ||
+        !!node.attribs['data-mx-maths']?.trim() ||
+        hasQuoteContent(node.children))
+    );
+  });
+
+/** Retain sender HTML only when every proved marker occupies its own v3-style paragraph. */
+const recoverToolQuoteHtml = (
+  html: string,
+  markerCount: number,
+  linkSchemes?: readonly string[]
+): string => {
+  let dropsImage = false;
+  const sanitized = sanitizeCustomHtml(html, {
+    additionalAllowedUriSchemes: linkSchemes,
+    imageSource: () => {
+      dropsImage = true;
+      return undefined;
+    },
+  });
+  // Keep the literal image reference instead of silently dropping it from the quote.
+  if (dropsImage) return '';
+  const template = document.createElement('template');
+  template.innerHTML = sanitized;
+  const paragraphs = [...template.content.children].filter(
+    (node) =>
+      node.localName === 'p' && !node.hasAttributes() && parseToolBlockMarker(node.innerHTML)
+  );
+  if (paragraphs.length !== markerCount) return '';
+  paragraphs.forEach((paragraph) => paragraph.remove());
+
+  const formatted = sanitizeComposedHtml(template.innerHTML, linkSchemes).trim();
+  const nodes = parseHtmlToDom(formatted);
+  // Wrapping a literal [!NOTE] in a blockquote would reinterpret it as an alert.
+  return hasQuoteContent(nodes) && !extractCallout(nodes) ? formatted : '';
+};
+
 const unquoteText = (body: string): string | undefined => {
   const lines = body.split(LINE_BREAK);
   if (!lines.every((line) => line.startsWith('> '))) return undefined;
@@ -322,12 +370,14 @@ export function prepareForwardContent(
     hydrated,
     toolRows = false,
     targetThreadRootId,
+    linkSchemes,
   }: {
     note?: string;
     sourceEncrypted: boolean;
     hydrated?: Record<string, unknown>;
     toolRows?: boolean;
     targetThreadRootId?: string;
+    linkSchemes?: readonly string[];
   }
 ): { content: ForwardContent; previewBody: string } {
   const caption = note.trim();
@@ -378,11 +428,13 @@ export function prepareForwardContent(
     const display = source.longText && hydrated ? hydrated : original;
     let body = stripReply(display, source.hasReply);
     let html = getFormattedMessageBody(display) ?? '';
+    let recoveredToolHtml = '';
     // These blocks are collapsed by the renderer regardless of who wrote them.
     const visibleHtml = stripHtmlBlocks(html);
     if (visibleHtml) html = visibleHtml.innerHTML;
     if (toolRows) {
       const plain = stripPlainBlocks(body);
+      const needsReasoningCleanup = !!visibleHtml || plain.unclosed || plain.body !== body;
       // If only the HTML identifies what was hidden, use its visible text for the fallback.
       body =
         visibleHtml && (plain.unclosed || plain.body === body)
@@ -392,8 +444,15 @@ export function prepareForwardContent(
       const markers = scanForwardToolMarkerLines(body, html || undefined);
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
       if (markers) {
+        // Don't compare drafts across representations or recover from HTML used as a fallback.
+        if (html && !source.longText && !needsReasoningCleanup) {
+          recoveredToolHtml = recoverToolQuoteHtml(
+            html,
+            markers.toolRefs.filter(Boolean).length,
+            linkSchemes
+          );
+        }
         body = stripToolMarkerLines(markers);
-        // The old HTML still has tool marker elements and must not be used with rewritten text.
         html = '';
       }
     } else if (visibleHtml) body = fallbackFromHtml(visibleHtml);
@@ -405,16 +464,31 @@ export function prepareForwardContent(
     content.body = caption ? `${quoteNote ? quoteText(caption) : caption}\n\n${quoted}` : quoted;
     // A sidecar is forwarded as text, never as its original file or nested content.
     if (!source.longText) {
-      const formatted = html && sanitizeComposedHtml(html);
       const noteHtml = caption ? textParagraph(caption, quoteNote) : '';
-      const formattedContent = {
+      const withQuote = (quote: string) => ({
         ...content,
         format: 'org.matrix.custom.html',
-        formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(formatted || textParagraph(body, true))}`,
-      };
-      // A plain source that used to fit should still forward when its generated HTML doesn't.
-      if (formatted || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
-        content = formattedContent;
+        formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(quote)}`,
+      });
+      const editAsSource =
+        !!recoveredToolHtml || (!toolRows && original[EDIT_AS_SOURCE_KEY] === true);
+      const formatted =
+        recoveredToolHtml ||
+        (html && sanitizeComposedHtml(html, editAsSource ? linkSchemes : undefined));
+      const marked = editAsSource &&
+        formatted && {
+          ...withQuote(formatted),
+          [EDIT_AS_SOURCE_KEY]: true,
+        };
+      if (marked && contentBytes(marked) <= MAX_EVENT_CONTENT_BYTES) {
+        content = marked;
+      } else {
+        // If the rich quote needs the hint but doesn't fit, fall back to literal or body-only.
+        const unmarkedHtml = editAsSource ? '' : formatted;
+        const formattedContent = withQuote(unmarkedHtml || textParagraph(body, true));
+        if (unmarkedHtml || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
+          content = formattedContent;
+        }
       }
     }
   }

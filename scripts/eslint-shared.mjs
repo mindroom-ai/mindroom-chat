@@ -164,6 +164,25 @@ export const createCommonConfigs = ({
 /** The folds components that src/app/ui/directional.tsx places in reading order. */
 export const DIRECTIONAL_COMPONENTS = ['PopOut', 'TooltipProvider'];
 
+/** Raw Folds exports that have Quiet Glass or SDK replacements. */
+export const RAW_FOLDS_SURFACES = ['default', 'Menu', 'MenuItem', 'Modal', 'Dialog', 'Header', 'Line'];
+export const RAW_FOLDS_OVERLAYS = ['Overlay', 'OverlayBackdrop', 'OverlayCenter'];
+/** Named (including default) raw imports and all deep imports except the stylesheet. */
+export const rawFoldsRestrictions = (importNames, message) => ({
+  paths: [
+    { name: 'folds', importNames, message },
+    { name: 'folds/dist', message },
+  ],
+  patterns: [
+    { group: ['folds/*', '!folds/dist', 'folds/dist/*', '!folds/dist/style.css'], message },
+  ],
+});
+
+const RAW_FORM_CONTROL_SYNTAX = [
+  'JSXOpeningElement[name.name=/^(select|textarea|dialog)$/]',
+  "JSXOpeningElement[name.name='input']:not(:has(> JSXAttribute[name.name='type'][value.value='file']))",
+];
+
 /** Rules that need the types of a TypeScript program (`parserOptions.project`). */
 export const TYPE_AWARE_RULES = {
   // react-test-renderer's synchronous `act` answers a `DebugPromiseLike`, a thenable its
@@ -203,9 +222,8 @@ export const TYPE_AWARE_RULES = {
 // and counts. Any other side that must stay physical takes
 // `// eslint-disable-next-line no-restricted-syntax -- <why it stays>` on the line before it.
 //
-// This rule owns no-restricted-syntax for those sources: later flat-config objects replace a rule's
-// options instead of merging them, so any other no-restricted-syntax config for these files would
-// drop these selectors (or be dropped). Add a new restriction to the lists below instead.
+// Flat config replaces a rule's options instead of merging them. Compose overlapping restrictions
+// here so an override for JSX controls or CSS does not discard the ones that already apply.
 const PHYSICAL_NAME = String.raw`/^((margin|padding|scrollMargin|scrollPadding)(Left|Right)|border(Left|Right)(Width|Style|Color)?|border(Top|Bottom)(Left|Right)Radius|(margin|padding|scroll-margin|scroll-padding)-(left|right)|border-(left|right)(-(width|style|color))?|border-(top|bottom)-(left|right)-radius)$/`;
 const SIDE_KEYWORD_NAME = String.raw`/^(textAlign|text-align|float|clear|justifyContent|justify-content|justifyItems|justify-items|justifySelf|justify-self)$/`;
 const BOX_SHORTHAND = String.raw`/^(margin|padding|inset|scrollMargin|scroll-margin|scrollPadding|scroll-padding|borderWidth|border-width|borderStyle|border-style|borderColor|border-color)$/`;
@@ -308,22 +326,25 @@ const LOGICAL_SIDES_IN_STYLE_FILES = [
 ];
 
 /**
- * The flat-config entries that find physical sides in the TypeScript files under `prefix` (such as
- * `src/`, or '' for every one) other than `ignores`. By pattern rather than the list of files on
- * disk, so text linted under a made-up path gets the rule too.
+ * Restrict physical sides and raw JSX form controls under `prefix`, carrying any base syntax
+ * selectors into every override. Patterns also cover made-up paths used by tests.
  * @param {string} prefix
  * @param {string[]} ignores
+ * @param {{ base?: { selector: string, message: string }[], controls: { ignores?: string[], message: string } }} options
  */
-export const logicalSidesOverrides = (prefix, ignores) => [
-  {
-    files: [`${prefix}**/*.{ts,tsx}`],
-    ignores,
-    rules: { 'no-restricted-syntax': ['error', ...LOGICAL_SIDES_IN_STYLE_PROPS] },
-  },
-  {
+export const logicalSidesOverrides = (prefix, ignores, { base = [], controls }) => {
+  const { ignores: controlIgnores = [], message } = controls;
+  const syntax = (files, excluded, selectors) => ({
+    files: files.map((pattern) => prefix + pattern),
+    ignores: [...ignores, ...excluded],
+    rules: { 'no-restricted-syntax': ['error', ...base, ...selectors] },
+  });
+  const raw = RAW_FORM_CONTROL_SYNTAX.map((selector) => ({ selector, message }));
+  return [
+    syntax(['**/*.{ts,tsx}'], [], LOGICAL_SIDES_IN_STYLE_PROPS),
     // A vanilla-extract file is styles throughout, so `left` and `right` count anywhere in it.
-    files: [`${prefix}**/*.css.ts`],
-    ignores,
-    rules: { 'no-restricted-syntax': ['error', ...LOGICAL_SIDES_IN_STYLE_FILES] },
-  },
-];
+    syntax(['**/*.css.ts'], [], LOGICAL_SIDES_IN_STYLE_FILES),
+    syntax(['**/*.tsx'], controlIgnores, [...LOGICAL_SIDES_IN_STYLE_PROPS, ...raw]),
+    syntax(['**/*.jsx'], controlIgnores, raw),
+  ];
+};

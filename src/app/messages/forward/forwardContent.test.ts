@@ -440,17 +440,23 @@ it.each([false, true])(
   }
 );
 
-const cleanedBackendBodies: Partial<Record<keyof typeof backendBodies, string>> = {
-  'reply with one tool call': 'Let me check.\n\nIt is sunny.',
-  'grouped and pending tool calls': 'Let me check.\n\nIt is sunny.',
-  'leading and trailing tool calls': 'Answer',
-  'LaTeX around a tool call': '$$\nE = mc^2\n$$\n\nInline $x^2$ stays.',
-  'indented code block containing a fence': 'Example:\n\n    ```\n    code\n\nAnswer',
-  'fence closed by the end of its block quote': '> ```\n> code\n\nAnswer',
-  'fence closed by the end of its list item': '- ```\n  code\n\nAnswer',
-  'tool call after an escaped HTML comment opener': '<!--\n\nAnswer',
-  'CRLF line endings': 'A\n\nB',
-  'unspaced consecutive tool calls': 'Answer',
+const cleanedBackendQuotes: Partial<Record<keyof typeof backendBodies, [string, string]>> = {
+  'reply with one tool call': ['Let me check.\n\nIt is sunny.', 'Let me check. It is sunny.'],
+  'grouped and pending tool calls': ['Let me check.\n\nIt is sunny.', 'Let me check. It is sunny.'],
+  'leading and trailing tool calls': ['Answer', 'Answer'],
+  'LaTeX around a tool call': [
+    '$$\nE = mc^2\n$$\n\nInline $x^2$ stays.',
+    '$$ E = mc^2 $$ Inline $x^2$ stays.',
+  ],
+  'indented code block containing a fence': [
+    'Example:\n\n    ```\n    code\n\nAnswer',
+    'Example: ``` code Answer',
+  ],
+  'fence closed by the end of its block quote': ['> ```\n> code\n\nAnswer', 'code Answer'],
+  'fence closed by the end of its list item': ['- ```\n  code\n\nAnswer', 'code Answer'],
+  'tool call after an escaped HTML comment opener': ['<!--\n\nAnswer', '<!-- Answer'],
+  'CRLF line endings': ['A\n\nB', 'A B'],
+  'unspaced consecutive tool calls': ['Answer', 'Answer'],
 };
 
 it.each(Object.entries(backendBodies))(
@@ -460,8 +466,9 @@ it.each(Object.entries(backendBodies))(
       content: { msgtype: 'm.text', format: 'org.matrix.custom.html', ...fixture },
     })!;
     const forward = () => buildForwardContent(source, { ...plain, toolRows: true });
-    const cleanedBody = cleanedBackendBodies[name as keyof typeof backendBodies];
-    if (cleanedBody !== undefined) {
+    const expected = cleanedBackendQuotes[name as keyof typeof backendBodies];
+    if (expected) {
+      const [cleanedBody, visibleText] = expected;
       const content = forward();
       expect(content).toMatchObject({
         msgtype: 'm.text',
@@ -469,13 +476,12 @@ it.each(Object.entries(backendBodies))(
         format: 'org.matrix.custom.html',
         ...noMentions,
       });
-      const quote = document.createElement('template');
-      quote.innerHTML = String(content.formatted_body);
-      const paragraph = quote.content.querySelector('blockquote > p');
-      paragraph?.querySelectorAll('br').forEach((lineBreak) => lineBreak.replaceWith('\n'));
-      expect(paragraph?.querySelector(':not(span[style="white-space:pre-wrap"])')).toBeNull();
-      expect(paragraph?.querySelector('span > *')).toBeNull();
-      expect(paragraph?.textContent).toBe(cleanedBody);
+      const template = document.createElement('template');
+      template.innerHTML = String(content.formatted_body);
+      const quote = template.content.querySelector('blockquote');
+      quote?.querySelectorAll('br').forEach((line) => line.replaceWith('\n'));
+      expect(quote?.textContent?.replace(/\s+/g, ' ').trim()).toBe(visibleText);
+      expect(content.formatted_body).not.toMatch(/🔧|⏳/u);
     } else {
       // Ambiguous fixtures include literal examples that would be corrupted by guessing.
       expect(forward).toThrow(
