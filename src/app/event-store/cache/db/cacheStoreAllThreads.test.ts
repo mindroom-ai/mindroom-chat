@@ -135,13 +135,15 @@ describe('All threads checkpoint', () => {
     ).not.toContain(GATE);
   });
 
-  it('distinguishes invalid identity and schema from unavailable storage', async () => {
-    await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
+  it('distinguishes a mismatched indexed room from unavailable storage', async () => {
+    const scope = `${SCOPE}:$gate`;
+    await updateMetaRecord(SESSION, ORCHARD, scope, (_row, store) =>
       store.put({
-        metaKey: buildMetaKey(ORCHARD, SCOPE),
+        metaKey: buildMetaKey(ORCHARD, scope),
         roomId: GARDEN,
-        scope: SCOPE,
-        allThreads: { v: 1, facts: [fact()] },
+        scope,
+        fact: fact(),
+        threadPaths: [[ORCHARD, -50, '$gate']],
       })
     );
     expect((await load(ORCHARD)).facts.size).toBe(0);
@@ -153,9 +155,12 @@ describe('All threads checkpoint', () => {
 
   it('changes one room without blanking its neighbours and fences clears and sign-out', async () => {
     await Promise.all([save(ORCHARD, fact()), save(GARDEN, fact('$bench', false))]);
-    await save(ORCHARD, fact('$gate', false));
-    expect((await load(ORCHARD, GARDEN)).facts.get(GARDEN)).toEqual([fact('$bench', false)]);
     const stale = captureAllThreadsWriteLease(SESSION, ORCHARD);
+    const next = fact('$gate', false);
+    await saveAllThreadsFacts(stale, new Map([[next.id, { before: fact(), next }]]));
+    const { facts } = await load(ORCHARD, GARDEN);
+    expect(facts.get(ORCHARD)).toEqual([next]);
+    expect(facts.get(GARDEN)).toEqual([fact('$bench', false)]);
     const race = saveAllThreadsFacts(stale, changes(fact()));
     await clearRoomCachedContent(SESSION, ORCHARD);
     await race;

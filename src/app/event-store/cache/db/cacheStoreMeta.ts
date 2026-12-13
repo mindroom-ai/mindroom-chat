@@ -1,10 +1,11 @@
-/** Transaction helpers for shared cache metadata, including durable redaction markers. */
+/** Transaction helpers for shared cache metadata. */
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
+import { requestResult, transactionComplete } from './cacheStorePages';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
@@ -73,12 +74,8 @@ export const readMetaRecord = async (
   if (!db) throw new CacheStoreMetaUnavailableError();
   const metaKey = buildMetaKey(roomId, scope);
 
-  return new Promise<CachedMetaRecord | undefined>((resolve, reject) => {
-    const transaction = db.transaction(META_STORE, 'readonly');
-    const request = transaction.objectStore(META_STORE).get(metaKey);
-    request.onsuccess = () => resolve(request.result as CachedMetaRecord | undefined);
-    request.onerror = () => reject(request.error);
-  });
+  const store = db.transaction(META_STORE, 'readonly').objectStore(META_STORE);
+  return requestResult<CachedMetaRecord | undefined>(store.get(metaKey));
 };
 
 /**
@@ -96,23 +93,18 @@ export const readMetaRecords = async (
   const db = await openCacheStore(sessionId);
   if (!db) throw new CacheStoreMetaUnavailableError();
 
-  return new Promise<Map<string, CachedMetaRecord>>((resolve, reject) => {
-    const records = new Map<string, CachedMetaRecord>();
-    const transaction = db.transaction(META_STORE, 'readonly');
-    const store = transaction.objectStore(META_STORE);
-    for (const roomId of uniqueRoomIds) {
-      const request = store.get(buildMetaKey(roomId, scope));
-      request.onsuccess = () => {
-        const record = request.result as CachedMetaRecord | undefined;
-        if (!record) return;
-        records.set(roomId, record);
-      };
-      request.onerror = () => reject(request.error);
-    }
-    transaction.oncomplete = () => resolve(records);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
+  const records = new Map<string, CachedMetaRecord>();
+  const transaction = db.transaction(META_STORE, 'readonly');
+  const store = transaction.objectStore(META_STORE);
+  for (const roomId of uniqueRoomIds) {
+    const request = store.get(buildMetaKey(roomId, scope));
+    request.onsuccess = () => {
+      const record = request.result as CachedMetaRecord | undefined;
+      if (record) records.set(roomId, record);
+    };
+  }
+  await transactionComplete(transaction);
+  return records;
 };
 
 // Ordinary room/thread writers rebuild their metadata. Keep durable offline
@@ -149,7 +141,6 @@ export const updateRoomOfflineProgress = async (
       roomId,
       OFFLINE_SCOPE,
       (existing, store) => {
-        if (!isCacheStoreWriteLeaseCurrent(lease)) return false;
         const { offline, changed } = applyRoomOfflineProgressPatch(existing?.offline, patch);
         if (!changed) return true;
         store.put({

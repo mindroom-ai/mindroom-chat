@@ -13,6 +13,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
 } from './cacheStoreDb';
+import { transactionComplete } from './cacheStorePages';
 import { isOtherRoomEvent } from './cacheStoreNormalize';
 import {
   ENCRYPTED_THREAD_SUMMARY_META_PREFIX,
@@ -57,13 +58,6 @@ const tryDecrypt = (event: MatrixEvent, decryptEvent: EncryptedEventDecryptor): 
   Promise.resolve()
     .then(() => decryptEvent(event))
     .catch(() => undefined);
-
-const transactionComplete = (transaction: IDBTransaction): Promise<void> =>
-  new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    // A failed request aborts the transaction. Wait for rollback before retrying a scrub.
-    transaction.onabort = () => reject(transaction.error);
-  });
 
 /** Deletes plaintext titles the cache holds for a room without reading their values. */
 const scrubLegacySummaries = (

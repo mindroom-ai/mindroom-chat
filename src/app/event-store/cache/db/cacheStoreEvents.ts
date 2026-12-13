@@ -62,6 +62,7 @@ import {
   buildEmbeddedEventOwnersRange,
   buildEventCacheKey,
   buildMetaKey,
+  redactedRelationScope,
   buildRoomEmbedsListedKey,
   estimateRawEventBytes,
   type CachedEventRecord,
@@ -296,7 +297,7 @@ const runScrubRedactedRelationsTxn = async (
         abortTransaction(transaction)
       );
       redactedEventIds.forEach((eventId) => {
-        const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
+        const scope = redactedRelationScope(eventId);
         metaStore.put({
           metaKey: buildMetaKey(roomId, scope),
           roomId,

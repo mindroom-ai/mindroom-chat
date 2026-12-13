@@ -324,8 +324,11 @@ export const estimateRawEventBytes = (rawEvent: Partial<IEvent>): number => {
 };
 
 /** Durable event-redaction evidence shared by canonical events and attachment ownership. */
+export const redactedRelationScope = (eventId: string) =>
+  `__redactedRelation:${encodeURIComponent(eventId)}`;
+
 export const buildRedactedRelationMetaKey = (roomId: string, eventId: string): string =>
-  buildMetaKey(roomId, `__redactedRelation:${encodeURIComponent(eventId)}`);
+  buildMetaKey(roomId, redactedRelationScope(eventId));
 
 export const buildRedactedRelationMetaRange = (roomId: string): IDBKeyRange => {
   const prefix = buildRedactedRelationMetaKey(roomId, '');

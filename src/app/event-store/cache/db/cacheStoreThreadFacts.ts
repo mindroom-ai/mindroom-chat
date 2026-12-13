@@ -353,7 +353,8 @@ export const scrubAllThreadsFact = (
   return next;
 };
 
-export const factKey = (roomId: string, id: string) => buildMetaKey(roomId, `${SCOPE}:${id}`);
+const factScope = (id: string) => `${SCOPE}:${id}`;
+export const factKey = (roomId: string, id: string) => buildMetaKey(roomId, factScope(id));
 
 export type ActivityPath = [roomId: string, negativeActivity: number, rootId: string];
 export const activityPath = (roomId: string, fact: AllThreadsFact): ActivityPath => [
@@ -382,7 +383,7 @@ export const replaceFact = (
   if (fact.presentation) threadPaths.push([roomId]);
   const row: CachedMetaRecord = {
     roomId,
-    scope: `${SCOPE}:${fact.id}`,
+    scope: factScope(fact.id),
     metaKey: factKey(roomId, fact.id),
     updatedAt: Date.now(),
     fact,
