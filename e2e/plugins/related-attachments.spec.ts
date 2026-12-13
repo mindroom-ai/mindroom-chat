@@ -18,6 +18,7 @@ import {
   setAccountData,
 } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
+import { openMessageMenu } from '../helpers/messageMenu';
 import { serveBuild } from '../helpers/staticBuildServer';
 
 const KEY = 'org.example.source_id';
@@ -303,14 +304,23 @@ test('related media stays on its text in the room and thread while the plugin is
     await rootRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
     const editor = rootRow.getByRole('textbox', { name: 'Edit Message', exact: true });
     await editor.press('ControlOrMeta+A');
-    await page.keyboard.insertText('Updated harbor survey');
-    await rootRow.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(rootRow).toContainText('Updated harbor survey');
+    const updated = 'Updated harbor survey';
+    await page.keyboard.insertText(updated);
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.ok() &&
+          response.request().method() === 'PUT' &&
+          decodeURIComponent(new URL(response.url()).pathname).includes(
+            `/rooms/${roomId}/send/m.room.message/`
+          )
+      ),
+      rootRow.getByRole('button', { name: 'Save', exact: true }).click(),
+    ]);
+    await expect(editor).toHaveCount(0);
+    await expect(rootRow.getByText(updated, { exact: true })).toBeVisible();
     await expect(photo(rootRow, 'east.png')).toBeVisible();
-    await rootRow.getByText('Updated harbor survey').hover();
-    await rootRow
-      .getByRole('button', { name: 'More Options', exact: true })
-      .click({ timeout: 10_000 });
+    await openMessageMenu(page, rootRow, updated, false);
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click({ timeout: 10_000 });
     const dialog = page.getByRole('dialog', { name: 'Delete Message', exact: true });
     await expect(dialog).toContainText('Are you sure that you want to delete this message?');
