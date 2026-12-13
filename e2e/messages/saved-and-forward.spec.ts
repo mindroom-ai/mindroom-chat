@@ -428,9 +428,14 @@ test.describe('Forward on a short touch viewport', () => {
     const send = dialog.getByRole('button', { name: 'Send', exact: true });
     await expect(send).toBeInViewport({ ratio: 1 });
     const sourceLink = dialog.getByRole('switch', { name: 'Include source link' });
+    const disclosure = dialog.getByText(
+      /shares the source room and message IDs.*even people who don't have access/
+    );
     await expect(sourceLink).toHaveAccessibleDescription(/source room and message IDs/);
+    await expect(disclosure).toBeInViewport({ ratio: 1 });
     await sourceLink.tap();
     await expect(sourceLink).toHaveAttribute('aria-checked', 'true');
+    await expect(disclosure).toBeInViewport({ ratio: 1 });
     await expect(send).toBeInViewport({ ratio: 1 });
     const received = page.waitForResponse(
       (res) =>

@@ -429,23 +429,16 @@ export function ForwardMessageDialog({
               onChange={(e) => setNote(e.target.value)}
             />
             {selected && (
-              <Box direction="Column" gap="100">
-                <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
-                  <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
-                  <Switch
-                    variant="Primary"
-                    aria-label={t('featureUi.forwardMessage.includeSourceLink')}
-                    aria-describedby={sameRoom ? undefined : sourceDisclosureId}
-                    value={includeSourceLink}
-                    onChange={setSourceLinkChoice}
-                    disabled={sending}
-                  />
-                </Box>
-                {!sameRoom && (
-                  <Text size="T200" priority="300" id={sourceDisclosureId}>
-                    {t('featureUi.forwardMessage.sourceLinkDisclosure')}
-                  </Text>
-                )}
+              <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
+                <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
+                <Switch
+                  variant="Primary"
+                  aria-label={t('featureUi.forwardMessage.includeSourceLink')}
+                  aria-describedby={sameRoom ? undefined : sourceDisclosureId}
+                  value={includeSourceLink}
+                  onChange={setSourceLinkChoice}
+                  disabled={sending}
+                />
               </Box>
             )}
             {agentRoom && (
@@ -479,6 +472,12 @@ export function ForwardMessageDialog({
           {error && (
             <Text size="T200" role="alert" className={css.Warning}>
               {t(errorKeys[error])}
+            </Text>
+          )}
+          {/* Keep cross-room disclosure visible with Send, outside the scrolling options. */}
+          {selected && !sameRoom && (
+            <Text size="T200" priority="300" id={sourceDisclosureId}>
+              {t('featureUi.forwardMessage.sourceLinkDisclosure')}
             </Text>
           )}
           <Button

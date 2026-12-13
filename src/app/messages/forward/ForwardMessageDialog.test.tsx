@@ -498,6 +498,24 @@ it('defaults source sharing per destination and resets explicit choices on room 
   expect(checked()).toBe('false');
 });
 
+it('keeps the full cross-room disclosure with Send before and after opting in', () => {
+  setup();
+  const disclosure = () => screen.queryByText(/Including the link shares the source room/);
+  const send = screen.getByRole('button', { name: 'Send' });
+  expect(disclosure()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  const warning = disclosure();
+  expect(warning).not.toBeNull();
+  expect(sourceSwitch().getAttribute('aria-describedby')).toBe(warning?.id);
+  expect(send.parentElement?.contains(warning)).toBe(true);
+  fireEvent.click(sourceSwitch());
+  expect(disclosure()).toBe(warning);
+  expect(send.parentElement?.contains(warning)).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Source room' }));
+  expect(disclosure()).toBeNull();
+  expect(sourceSwitch().hasAttribute('aria-describedby')).toBe(false);
+});
+
 it('checks source-link bytes while preserving the preview of a valid message', () => {
   setup();
   fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
