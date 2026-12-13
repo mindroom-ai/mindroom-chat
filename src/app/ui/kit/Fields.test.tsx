@@ -35,6 +35,60 @@ it('connects text labels, descriptions and clear action to the actual input', ()
   expect(document.activeElement).toBe(input);
 });
 
+it.each([
+  ['prefix', 0],
+  [0, 'suffix'],
+  [1, 2],
+])('renders primitive slots %s and %s as adjacent elements', (before, after) => {
+  render(<TextField label="Title" before={before} after={after} />);
+  const input = screen.getByRole('textbox', { name: 'Title' });
+  expect(input.previousElementSibling?.tagName).toBe('SPAN');
+  expect(input.previousElementSibling?.textContent).toBe(String(before));
+  expect(input.nextElementSibling?.tagName).toBe('SPAN');
+  expect(input.nextElementSibling?.textContent).toBe(String(after));
+});
+
+it.each([undefined, null, false, ''])(
+  'omits absent slots (%s) and a read-only clear button',
+  (slot) => {
+    render(
+      <TextField
+        label="Title"
+        before={slot}
+        after={slot}
+        readOnly
+        clear={{ label: 'Clear title', onClear: vi.fn() }}
+      />
+    );
+    const input = screen.getByRole('textbox', { name: 'Title' });
+    expect(input.previousSibling).toBeNull();
+    expect(input.nextSibling).toBeNull();
+  }
+);
+
+it.each([false, true])('keeps element slots direct and ordered with readOnly=%s', (readOnly) => {
+  render(
+    <TextField
+      label="Title"
+      before={<strong>Prefix</strong>}
+      after={<em>Suffix</em>}
+      readOnly={readOnly}
+      clear={{ label: 'Clear title', onClear: vi.fn() }}
+    />
+  );
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
+  const suffix = screen.getByText('Suffix');
+  expect(input.readOnly).toBe(readOnly);
+  expect(input.previousElementSibling).toBe(screen.getByText('Prefix'));
+  expect(input.nextElementSibling).toBe(suffix);
+  if (readOnly) {
+    expect(suffix.nextElementSibling).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear title' })).toBeNull();
+  } else {
+    expect(suffix.nextElementSibling).toBe(screen.getByRole('button', { name: 'Clear title' }));
+  }
+});
+
 it('keeps the full textarea draft and describes rich errors and caller-owned counts', () => {
   render(
     <TextAreaField

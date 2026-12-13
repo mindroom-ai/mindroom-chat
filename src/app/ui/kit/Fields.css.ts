@@ -86,13 +86,24 @@ export const Inset = style([
     },
   },
 ]);
-export const TextInput = style({ selectors: { '&&': { blockSize: 'auto', inlineSize: '100%' } } });
+export const TextInput = style({
+  selectors: {
+    '&&': { blockSize: 'auto', inlineSize: '100%' },
+    // Beat both Inset and Folds' slot-specific padding, regardless of stylesheet order.
+    '&&&': { padding: 0 },
+  },
+});
 globalStyle(`${TextInput} > input`, {
   alignSelf: 'stretch',
   blockSize: 'auto',
   minInlineSize: 0,
   fontSize: 'inherit',
+  paddingInline: toRem(10),
 });
+globalStyle(`${TextInput} > input:not(:first-child)`, { paddingInlineStart: 0 });
+globalStyle(`${TextInput} > input:not(:last-child)`, { paddingInlineEnd: 0 });
+globalStyle(`${TextInput} > :first-child:not(input)`, { marginInlineStart: toRem(10) });
+globalStyle(`${TextInput} > :last-child:not(input)`, { marginInlineEnd: toRem(10) });
 globalStyle(`${TextInput} input::-webkit-search-cancel-button`, { display: 'none' });
 export const ClearButton = style([
   ControlFocus,

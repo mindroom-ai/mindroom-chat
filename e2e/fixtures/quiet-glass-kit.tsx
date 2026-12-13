@@ -158,6 +158,7 @@ function Gallery() {
   const [order, setOrder] = useState(0);
   const [orderAnchor, setOrderAnchor] = useState<RectCords>();
   const [name, setName] = useState('Orchard trail');
+  const [distance, setDistance] = useState('12');
   const [description, setDescription] = useState(
     'Bring a pencil, a notebook and a spare water bottle.'
   );
@@ -263,6 +264,18 @@ function Gallery() {
                 mode="datetime"
                 value={date}
                 onChange={setDate}
+              />
+              <TextField label="Trail name" defaultValue="Old orchard" />
+              <TextField label="Trail handle" before="@" defaultValue="orchard" />
+              <TextField
+                label="Distance"
+                before={<span aria-hidden>≈</span>}
+                after="km"
+                value={distance}
+                onChange={(event) => setDistance(event.currentTarget.value)}
+                clear={
+                  distance ? { label: 'Clear distance', onClear: () => setDistance('') } : undefined
+                }
               />
             </Box>
           </Surface>

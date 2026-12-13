@@ -11,6 +11,11 @@ export type TextFieldProps = Omit<ComponentPropsWithRef<'input'>, 'size'> &
     clear?: { label: string; onClear: () => void };
   };
 
+function renderSlot(slot: ReactNode) {
+  if (slot === '') return undefined;
+  return typeof slot === 'string' || typeof slot === 'number' ? <span>{slot}</span> : slot;
+}
+
 export function TextField({
   label,
   ariaLabel,
@@ -28,6 +33,8 @@ export function TextField({
   ...props
 }: TextFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const afterSlot = renderSlot(after);
+  const clearAction = readOnly ? undefined : clear;
   return (
     <FieldChrome {...{ id, label, ariaLabel, describedBy, hint, error }}>
       {(a11y) => (
@@ -49,27 +56,27 @@ export function TextField({
           size="400"
           radii="300"
           className={classNames(css.Inset, css.TextInput, className)}
-          before={before}
+          before={renderSlot(before)}
           after={
-            after || (clear && !readOnly) ? (
+            clearAction ? (
               <>
-                {after}
-                {clear && !readOnly && (
-                  <button
-                    type="button"
-                    className={css.ClearButton}
-                    aria-label={clear.label}
-                    disabled={disabled}
-                    onClick={() => {
-                      clear.onClear();
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    <Icon size="50" src={Icons.Cross} aria-hidden />
-                  </button>
-                )}
+                {afterSlot}
+                <button
+                  type="button"
+                  className={css.ClearButton}
+                  aria-label={clearAction.label}
+                  disabled={disabled}
+                  onClick={() => {
+                    clearAction.onClear();
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <Icon size="50" src={Icons.Cross} aria-hidden />
+                </button>
               </>
-            ) : undefined
+            ) : (
+              afterSlot
+            )
           }
         />
       )}
