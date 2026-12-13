@@ -218,8 +218,22 @@ export const useReadingToolbarFit = (
         scroll.bottom - readScrollPadding(scroller).bottom
       );
       const width = box.width - bar.width - CONTROL_GAP_PX;
+      // The unread float sits beside the scroller, above the rows and their actions.
+      const floats = scroller.parentElement?.querySelectorAll(
+        `:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`
+      );
+      const covered = Array.from(floats ?? []).some((element) => {
+        const rect = element.getBoundingClientRect();
+        return (
+          bar.left < rect.right &&
+          bar.right > rect.left &&
+          bar.top < rect.bottom &&
+          bar.bottom > rect.top
+        );
+      });
       onFit(
-        bar.height <= box.height &&
+        !covered &&
+          bar.height <= box.height &&
           width >= MESSAGE_SENDER_TARGET_PX &&
           box.top >= minTop - 0.5 &&
           box.bottom <= maxBottom + 0.5 &&
