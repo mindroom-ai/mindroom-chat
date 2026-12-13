@@ -20,9 +20,9 @@ export const DialogShell = style({
 export const Body = style({
   minBlockSize: 0,
   overflowY: 'auto',
-  // Give focus rings room inside the scroll area without changing the content inset.
-  padding: toRem(4),
-  margin: toRem(-4),
+  // Reserve 4 CSS pixels for the focus ring at any Page Zoom without changing the content inset.
+  padding: '4px',
+  margin: '-4px',
 });
 
 // A part of the content keeps its height rather than being squeezed; one that scrolls on its own

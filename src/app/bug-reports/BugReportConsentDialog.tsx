@@ -28,15 +28,18 @@ export function BugReportConsentDialog({
 }) {
   const { t } = useTranslation();
   const [includeText, setIncludeText] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement>(null);
+  const introRef = useRef<HTMLParagraphElement>(null);
   return (
     <ActionDialog
       label={t('mindroomUi.messages.bugReport.consentTitle')}
       onClose={onClose}
       busy={false}
-      initialFocus={() => cancelRef.current ?? false}
+      // Announce the title and keep the privacy disclosure at the top of the scroll area.
+      initialFocus={() => introRef.current?.closest<HTMLElement>('[role="dialog"]') ?? false}
     >
-      <Text size="T300">{t('mindroomUi.messages.bugReport.consentIntro')}</Text>
+      <Text ref={introRef} size="T300">
+        {t('mindroomUi.messages.bugReport.consentIntro')}
+      </Text>
       <Box
         as="ul"
         direction="Column"
@@ -74,7 +77,7 @@ export function BugReportConsentDialog({
         <KitButton tone="primary" onClick={() => onSend(includeText)}>
           {t('mindroomUi.messages.bugReport.send')}
         </KitButton>
-        <KitButton ref={cancelRef} tone="neutral" onClick={onClose}>
+        <KitButton tone="neutral" onClick={onClose}>
           {t('threadActions.cancel')}
         </KitButton>
       </SheetActions>
