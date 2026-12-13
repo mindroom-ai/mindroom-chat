@@ -1,0 +1,261 @@
+import { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Box, Text, color, config, type RectCords } from 'folds';
+import 'folds/dist/style.css';
+import '@fontsource-variable/inter';
+import '../../src/index.css';
+import '../../src/app/i18n/i18n';
+import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
+import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
+import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
+import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
+import { ActionDialog } from '../../src/app/ui/ActionDialog';
+import { ChoiceMenu } from '../../src/app/ui/ChoiceMenu';
+import { PopOut } from '../../src/app/ui/directional';
+import { Chip, Surface } from '../../src/app/ui/glass/GlassPrimitives';
+import { KitButton } from '../../src/app/ui/kit/Button';
+import { DateField } from '../../src/app/ui/kit/DateField';
+import { FormSheet } from '../../src/app/ui/kit/FormSheet';
+import { InlineEditableText } from '../../src/app/ui/kit/InlineEditableText';
+import { MemberPicker } from '../../src/app/ui/kit/MemberPicker';
+import { MultiSelect } from '../../src/app/ui/kit/MultiSelect';
+import { NativeSelect } from '../../src/app/ui/kit/NativeSelect';
+import {
+  PropertyList,
+  PropertyRow,
+  SectionLabel,
+  SheetActions,
+} from '../../src/app/ui/kit/PropertyList';
+import { Select } from '../../src/app/ui/kit/Select';
+import { TextAreaField } from '../../src/app/ui/kit/TextAreaField';
+import { TextField } from '../../src/app/ui/kit/TextField';
+
+const params = new URLSearchParams(location.search);
+const theme = THEMES.find(({ name }) => name === params.get('theme')) ?? LightTheme;
+applyThemeToDom(theme);
+if (params.get('dir') === 'rtl') document.documentElement.dir = 'rtl';
+
+const stages = [
+  { value: 'planned', label: 'Planned', detail: 'Waiting for the next work cycle' },
+  {
+    value: 'active',
+    label: 'In progress',
+    badge: (
+      <Text size="T200" priority="300">
+        Current
+      </Text>
+    ),
+  },
+  { value: 'done', label: 'Done', detail: 'Ready to share' },
+];
+const members = [
+  { value: 'rae', label: 'Rae Lane', detail: 'Design' },
+  {
+    value: 'sam',
+    label: 'Sam Orchard',
+    detail: 'Documentation',
+    avatar: <span aria-hidden>◉</span>,
+  },
+];
+const labels = [
+  { value: 'docs', label: 'Documentation' },
+  { value: 'research', label: 'Research' },
+  { value: 'review', label: 'Review' },
+];
+
+function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClose: () => void }) {
+  const [title, setTitle] = useState('Map the orchard trail');
+  const [stage, setStage] = useState('active');
+  const [owner, setOwner] = useState('rae');
+  const [due, setDue] = useState('2030-06-12');
+  const [tags, setTags] = useState(['research']);
+  return (
+    <FormSheet
+      title="Trail inspector"
+      placement={placement}
+      onClose={onClose}
+      closeLabel="Close inspector"
+      headerContent={
+        <InlineEditableText label="Trail title" size="title" value={title} onCommit={setTitle} />
+      }
+      footer={
+        <SheetActions>
+          <KitButton onClick={onClose}>Cancel</KitButton>
+          <KitButton tone="primary" onClick={onClose}>
+            Save changes
+          </KitButton>
+        </SheetActions>
+      }
+    >
+      <Box direction="Column" gap="400">
+        <SectionLabel>Properties</SectionLabel>
+        <PropertyList>
+          <PropertyRow label="Stage">
+            <Select ariaLabel="Stage" value={stage} onChange={setStage} options={stages} />
+          </PropertyRow>
+          <PropertyRow label="Owner">
+            <MemberPicker
+              ariaLabel="Owner"
+              value={owner}
+              onChange={setOwner}
+              members={members}
+              clearable
+              variant="ghost"
+            />
+          </PropertyRow>
+          <PropertyRow label="Due">
+            <DateField
+              ariaLabel="Due date"
+              mode="date"
+              variant="popover"
+              value={due}
+              onChange={setDue}
+              clearable
+              presets={[{ label: 'End of week', value: '2030-06-14' }]}
+            />
+          </PropertyRow>
+          <PropertyRow label="Tags">
+            <MultiSelect ariaLabel="Trail tags" value={tags} options={labels} onChange={setTags} />
+          </PropertyRow>
+        </PropertyList>
+        <TextAreaField
+          label="Notes"
+          defaultValue="Start beside the old pear trees."
+          rows={3}
+          hint="Shown on the trail card."
+        />
+      </Box>
+    </FormSheet>
+  );
+}
+
+function Gallery() {
+  const size = useScreenSize();
+  const [placement, setPlacement] = useState<'modal' | 'side'>();
+  const [confirmation, setConfirmation] = useState(false);
+  const [order, setOrder] = useState(0);
+  const [orderAnchor, setOrderAnchor] = useState<RectCords>();
+  const [name, setName] = useState('Orchard trail');
+  const [description, setDescription] = useState(
+    'Bring a pencil, a notebook and a spare water bottle.'
+  );
+  const [date, setDate] = useState('2030-06-12T10:30');
+  const choices = [{ name: 'Latest changes' }, { name: 'Oldest changes', detail: 'First to last' }];
+  useEffect(() => installOverlayFocus(), []);
+
+  return (
+    <ScreenSizeProvider value={size}>
+      <main
+        style={{
+          overflowY: 'auto',
+          minBlockSize: 0,
+          padding: 'clamp(0.75rem, 4vi, 2.5rem)',
+          color: color.Background.OnContainer,
+        }}
+      >
+        <Box direction="Column" gap="400" style={{ maxInlineSize: '44rem', marginInline: 'auto' }}>
+          <Text as="h1" size="H2">
+            Quiet Glass pattern kit
+          </Text>
+          <Text size="T300">
+            An example trail board for comparing fields, menus and sheets across themes.
+          </Text>
+          <Box gap="200" wrap="Wrap">
+            <KitButton tone="primary" onClick={() => setPlacement('modal')}>
+              Open modal inspector
+            </KitButton>
+            <KitButton onClick={() => setPlacement('side')}>Open side inspector</KitButton>
+            <KitButton tone="critical" onClick={() => setConfirmation(true)}>
+              Archive trail
+            </KitButton>
+            <PopOut
+              anchor={orderAnchor}
+              position="Bottom"
+              align="Start"
+              offset={4}
+              content={
+                <ChoiceMenu
+                  label="Sort order"
+                  choices={choices}
+                  current={order}
+                  onChoose={(next) => {
+                    setOrder(next);
+                    setOrderAnchor(undefined);
+                  }}
+                  onDismiss={() => setOrderAnchor(undefined)}
+                />
+              }
+            >
+              <Chip
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={!!orderAnchor}
+                onClick={(event) => setOrderAnchor(event.currentTarget.getBoundingClientRect())}
+              >
+                {choices[order]?.name}
+              </Chip>
+            </PopOut>
+          </Box>
+          <Surface
+            level="panel"
+            style={{ padding: config.space.S400, borderRadius: config.radii.R400 }}
+          >
+            <Box direction="Column" gap="300">
+              <SectionLabel>Field samples</SectionLabel>
+              <TextField
+                label="Board name"
+                value={name}
+                onChange={(event) => setName(event.currentTarget.value)}
+                clear={name ? { label: 'Clear board name', onClear: () => setName('') } : undefined}
+              />
+              <TextAreaField
+                label="Description"
+                rows={3}
+                value={description}
+                onChange={(event) => setDescription(event.currentTarget.value)}
+                count={{ text: `${description.length} / 42`, overLimit: description.length > 42 }}
+                error={
+                  description.length > 42 ? (
+                    <>
+                      Keep the label under <strong>42 characters</strong>.
+                    </>
+                  ) : undefined
+                }
+              />
+              <NativeSelect label="Reminder" defaultValue="1">
+                <option value="0">None</option>
+                <option value="1">One hour before</option>
+                <option value="2">One day before</option>
+              </NativeSelect>
+              <DateField
+                ariaLabel="Meet at"
+                label="Meet at"
+                mode="datetime"
+                value={date}
+                onChange={setDate}
+              />
+            </Box>
+          </Surface>
+        </Box>
+      </main>
+      {placement && <Inspector placement={placement} onClose={() => setPlacement(undefined)} />}
+      {confirmation && (
+        <ActionDialog
+          label="Archive this trail?"
+          busy={false}
+          onClose={() => setConfirmation(false)}
+        >
+          <Text size="T300">The trail can be restored later.</Text>
+          <SheetActions>
+            <KitButton onClick={() => setConfirmation(false)}>Cancel</KitButton>
+            <KitButton tone="critical" onClick={() => setConfirmation(false)}>
+              Archive
+            </KitButton>
+          </SheetActions>
+        </ActionDialog>
+      )}
+    </ScreenSizeProvider>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<Gallery />);

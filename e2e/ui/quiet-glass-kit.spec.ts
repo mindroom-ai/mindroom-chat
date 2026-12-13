@@ -1,0 +1,130 @@
+import { expect, test, type Page } from '@playwright/test';
+import { pressTab } from '../helpers/keyboard';
+
+const path = '/e2e/fixtures/quiet-glass-kit.html';
+const inspector = (page: Page) => page.getByRole('dialog', { name: 'Trail inspector' });
+const openInspector = async (page: Page, placement: 'modal' | 'side' = 'modal') => {
+  await page.getByRole('button', { name: `Open ${placement} inspector` }).click();
+  await expect(inspector(page)).toBeVisible();
+};
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone bottom sheet' : 'desktop modal', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+    });
+    const backdropPress = (page: Page) =>
+      phone ? page.touchscreen.tap(4, 4) : page.mouse.click(4, 4);
+
+    test.beforeEach(async ({ page }) => {
+      await page.goto(`${path}?theme=${phone ? 'midnight' : 'light'}`);
+      await openInspector(page);
+    });
+
+    test('commits a title on Enter and reverts Escape without dismissing the sheet @webkit', async ({
+      page,
+    }) => {
+      const sheet = inspector(page);
+      const title = sheet.getByRole('textbox', { name: 'Trail title' });
+      await title.fill('Trail meeting notes');
+      await title.press('Enter');
+      await expect(title).not.toBeFocused();
+      await expect(title).toHaveValue('Trail meeting notes');
+      await title.fill('Discard me');
+      await title.press('Escape');
+      await expect(title).toHaveValue('Trail meeting notes');
+      await expect(sheet).toBeVisible();
+    });
+
+    test('each nested picker dismisses before the sheet on Escape and outside press @webkit', async ({
+      page,
+    }) => {
+      for (const [role, name] of [
+        ['menu', 'Stage'],
+        ['menu', 'Owner'],
+        ['dialog', 'Due date'],
+      ] as const) {
+        const button = inspector(page).getByRole('button', { name, exact: true });
+        const popup = page.getByRole(role, { name, exact: true });
+        await button.click();
+        await expect(popup).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(popup).toBeHidden();
+        await expect(inspector(page)).toBeVisible();
+        await expect(button).toBeFocused();
+
+        await button.click();
+        await expect(popup).toBeVisible();
+        await backdropPress(page);
+        await expect(popup).toBeHidden();
+        await expect(inspector(page)).toBeVisible();
+      }
+      await backdropPress(page);
+      await expect(inspector(page)).toBeHidden();
+    });
+
+    test('moves options with the keyboard and adds and removes independent tokens @webkit', async ({
+      page,
+    }) => {
+      const stage = inspector(page).getByRole('button', { name: 'Stage' });
+      await stage.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      await expect(page.getByRole('menuitemradio', { name: /^Planned/ })).toBeFocused();
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await expect(stage).toContainText('Done');
+      const tokens = inspector(page).getByRole('group', { name: 'Trail tags' });
+      await tokens.getByRole('button', { name: '+ Add' }).click();
+      const research = page.getByRole('menuitemcheckbox', { name: 'Documentation' });
+      await research.click();
+      await expect(research).toHaveAttribute('aria-checked', 'true');
+      await page.keyboard.press('Escape');
+      await expect(tokens.locator('button button')).toHaveCount(0);
+      await tokens.getByRole('button', { name: 'Remove Documentation' }).click();
+      await expect(tokens.getByRole('button', { name: 'Remove Documentation' })).toHaveCount(0);
+      await expect(tokens.getByRole('button', { name: 'Remove Research' })).toBeVisible();
+    });
+
+    if (phone) {
+      test('advances every Tab once inside a picker in the BottomSheet FocusScope @webkit', async ({
+        page,
+      }) => {
+        await inspector(page).getByRole('button', { name: 'Owner' }).click();
+        const search = page.getByRole('searchbox', { name: 'Search options' });
+        const rae = page.getByRole('menuitemradio', { name: /Rae Lane/ });
+        const sam = page.getByRole('menuitemradio', { name: /Sam Orchard/ });
+        const clear = page.getByRole('menuitem', { name: 'Clear' });
+        for (const expected of [search, rae, sam, clear, search]) {
+          await pressTab(page);
+          await expect(expected).toBeFocused();
+        }
+        await pressTab(page, true);
+        await expect(clear).toBeFocused();
+      });
+    }
+  });
+}
+
+test('the end-docked inspector closes child pickers first, while the page stays interactive @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await page.goto(`${path}?theme=dark&dir=rtl`);
+  await openInspector(page, 'side');
+  const sheet = inspector(page);
+  expect((await sheet.boundingBox())?.x).toBeLessThan(40);
+  const button = sheet.getByRole('button', { name: 'Due date' });
+  const popup = page.getByRole('dialog', { name: 'Due date' });
+  await button.click();
+  await expect(popup).toBeVisible();
+  await page.mouse.click(1195, 4);
+  await expect(popup).toBeHidden();
+  await expect(sheet).toBeVisible();
+  await button.click();
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+  await expect(button).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+});
