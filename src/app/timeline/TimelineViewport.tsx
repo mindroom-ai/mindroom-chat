@@ -349,10 +349,20 @@ export const useTimelineListLedger = (
     heldLayout,
     gesturePins,
     clearHoldOffset,
+    startAligned,
   };
 };
 
 export type TimelineListLedger = ReturnType<typeof useTimelineListLedger>;
+
+const timelinePinBase = (scroll: TimelineScrollSetup, list: TimelineListLedger) => ({
+  listHeightHeld: list.heldLayout.listHeightHeld,
+  pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
+  registerLiveEndPin: list.ledger.registerLiveEndPin,
+  contentRef: scroll.contentRef,
+  startAligned: list.startAligned,
+  scrollToBottomRef: scroll.scrollToBottomRef,
+});
 
 /** Shared base fields for `useRoomFocusScrollController` from viewport setup. */
 export const timelineFocusBase = (
@@ -362,9 +372,8 @@ export const timelineFocusBase = (
   list: TimelineListLedger,
   feature: Pick<ReturnType<typeof useTimelineMessageFeature>, 'editingEventId'>
 ) => ({
+  ...timelinePinBase(scroll, list),
   readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
-  listHeightHeld: list.heldLayout.listHeightHeld,
-  pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,
@@ -372,7 +381,6 @@ export const timelineFocusBase = (
   roomId: room.roomId,
   scrollRef: scroll.scrollRef,
   onBottomPin: list.clearHoldOffset,
-  scrollToBottomRef: scroll.scrollToBottomRef,
   shouldApplyThreadBottomPin: (count: number) =>
     list.gesturePins.shouldApplyBottomPin(count) &&
     !(
@@ -387,14 +395,11 @@ export const timelineLiveEndBase = (
   scroll: TimelineScrollSetup,
   list: TimelineListLedger
 ) => ({
+  ...timelinePinBase(scroll, list),
   virtualizer: list.virtualizer,
-  listHeightHeld: list.heldLayout.listHeightHeld,
   scrollElement: scroll.scrollElement,
-  scrollToBottomRef: scroll.scrollToBottomRef,
   widthReflowRef: scroll.widthReflowRef,
   onReaderGesture: list.gesturePins.onRoomGesture,
-  pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
-  contentRef: scroll.contentRef,
   footerProbeRef: scroll.footerProbeRef,
   liveReplies: getLiveReplyStore(mx),
 });
@@ -658,6 +663,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
             applies the new rows height, so an interleaved container-query layout can clamp scrollTop. */}
         {!latestAtTop && (
           <div
+            ref={list.ledger.heldEndSpacerRef}
             aria-hidden
             data-held-end-spacer={list.heldLayout.heldEndSpacer > 0 ? '' : undefined}
             style={{ height: list.heldLayout.heldEndSpacer, flexShrink: 0 }}
