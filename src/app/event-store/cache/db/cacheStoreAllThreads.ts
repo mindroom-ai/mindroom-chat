@@ -62,7 +62,6 @@ type AllThreadsPresentation = {
   root?: string;
   /** A folded caption supplies the root text independently of the latest real reply. */
   caption?: { eventId: string; edit?: ReplacementRevision };
-  foldedAttachmentReplies?: number;
   preview?: string;
   senderName?: string;
 };
@@ -195,12 +194,6 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       title: title(p.title),
       root: p.caption === undefined || source ? text(p.root) : undefined,
       caption: source,
-      foldedAttachmentReplies:
-        isNonnegative(p.foldedAttachmentReplies) &&
-        Number.isSafeInteger(p.foldedAttachmentReplies) &&
-        p.foldedAttachmentReplies <= pointer.replyCount
-          ? p.foldedAttachmentReplies
-          : undefined,
       preview: text(p.preview),
       senderName: text(p.senderName),
     },
@@ -348,15 +341,15 @@ export const scrubAllThreadsFact = (
     )
       delete p.replyParticipation;
     const captionGone = gone(p.caption?.eventId);
-    if (captionGone) {
-      // Losing the caption breaks the send. Its edit alone never counted as a reply.
-      delete p.foldedAttachmentReplies;
-      if (p.caption?.eventId !== counted?.eventId && next.replyCount !== undefined)
-        next.replyCount = Math.max(0, next.replyCount - 1);
-    }
-    if (rootChanged || captionGone || gone(p.caption?.edit?.eventId)) {
+    if (captionGone && p.caption?.eventId !== counted?.eventId && next.replyCount !== undefined)
+      next.replyCount = Math.max(0, next.replyCount - 1);
+    if (rootChanged || captionGone) {
       delete p.root;
       delete p.caption;
+    } else if (p.caption && gone(p.caption.edit?.eventId)) {
+      // The edit supplied the text, but the original caption is still part of the send.
+      delete p.root;
+      p.caption = { eventId: p.caption.eventId };
     }
     if (rootChanged) {
       p.involved = false;

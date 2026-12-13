@@ -90,7 +90,6 @@ export type ThreadCardEvidence = {
   indexed?: boolean;
   replyCount?: number;
   exactReplyCount?: number;
-  foldedAttachmentReplies?: number;
   people?: readonly string[];
   participants?: readonly string[];
   unread?: boolean;
@@ -555,11 +554,6 @@ export const buildThreadRecord = ({
       rootMemberIds = new Set(children);
     }
   }
-  // The loaded sends may already be part of the saved adjustment. Never subtract them twice.
-  const foldedAttachmentReplies = Math.max(
-    foldedReplyIds.size,
-    evidence?.foldedAttachmentReplies ?? 0
-  );
   const rootCaptionPreview = getVisibleThreadEventBodyPreviewText(rootCaption);
   const presentation = resolveThreadPresentationSnapshot({
     room,
@@ -585,6 +579,9 @@ export const buildThreadRecord = ({
     memberDisplayNameCache: context?.memberDisplayNames,
     evidence: evidence?.preview,
   });
+  // A retained root caption proves only its own membership, even when other parts are absent.
+  const caption = presentation.captionSource;
+  if (caption && !caption.encrypted) foldedReplyIds.add(caption.eventId);
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
@@ -665,7 +662,7 @@ export const buildThreadRecord = ({
     roomId: room.roomId,
     threadRootId,
     rootEventId: resolvedThreadRootEvent?.getId(),
-    ...(foldedAttachmentReplies > 0 && { foldedAttachmentReplies }),
+    ...(foldedReplyIds.size > 0 && { foldedAttachmentReplies: foldedReplyIds.size }),
     presentation: {
       ...presentation,
       primarySummaryText: getThreadPrimarySummaryText(presentation),
