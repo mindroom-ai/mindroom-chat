@@ -109,8 +109,9 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   };
   await filterApproval();
   await status.selectOption('denied');
+  const denied = page.getByText('Denied', { exact: true });
   const deniedList = audit.getByRole('list', { name: 'Agent actions', exact: true }).filter({
-    hasNot: page.getByRole('listitem').filter({ hasNot: page.getByText('Denied', { exact: true }) }),
+    hasNot: page.getByRole('listitem').filter({ hasNot: denied }),
   });
   const empty = audit.getByText('No agent activity matches these filters.', { exact: true });
   // No list is rendered while loading. Require the loaded empty state or only denied rows.
@@ -166,6 +167,7 @@ test('browses Home Rooms, Direct messages and Agents in both themes and widths',
       throw error;
     });
   try {
+    // Matrix replaces the entire map, including DMs already on a reused slot.
     const directs = await readDirects();
     await setAccountData(homeserver, accessToken, userId, 'm.direct', {
       ...directs,
