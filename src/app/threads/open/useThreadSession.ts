@@ -359,14 +359,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           notifyEventsChanged,
           targets,
           onThreadLoadError: runtime.onThreadLoadError,
-          showDetachedTarget: (target) => {
-            appendOpenRows(threadId, [target]);
-            publish((current) => ({
-              ...current,
-              open: { ...current.open, detachedTargetId: target.getId() },
-              timelineRevision: current.timelineRevision + 1,
-            }));
-          },
+          showDetachedTarget: (detachedTarget) =>
+            publish((current) => ({ ...current, open: { ...current.open, detachedTarget } })),
         });
 
         // Storage can stall independently of the homeserver. Start server loading now;
@@ -521,5 +515,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     };
     return { commands, targets };
   });
-  return { snapshot: { ...state, route }, ...operations };
+  const { open } = state;
+  const target = open.detachedTarget;
+  const scopedOpen =
+    target &&
+    (target.getId() !== route.eventId ||
+      target.getRoomId() !== route.roomId ||
+      target.threadRootId !== route.threadId)
+      ? { ...open, detachedTarget: undefined }
+      : open;
+  return { snapshot: { ...state, open: scopedOpen, route }, ...operations };
 };

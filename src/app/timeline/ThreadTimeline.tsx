@@ -46,10 +46,6 @@ import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
 import { ForkDraftPrefixRow } from './RoomTimeline.css';
 import { useThreadSession } from '../threads/open/useThreadSession';
-import {
-  excludeDetachedThreadTarget,
-  isThreadTargetInSdk,
-} from '../threads/open/threadOpenTargetEvent';
 import { useThreadPagination } from '../threads/open/useThreadPagination';
 import type {
   ThreadOpenRuntime,
@@ -215,6 +211,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadInitialSdkLoaded: session.snapshot.open.sdkReady,
     threadFirstPaintHeld: session.snapshot.open.firstPaintHeld,
     timelineRevision: session.snapshot.timelineRevision,
+    detachedTarget: session.snapshot.open.detachedTarget,
     debugTraceId: threadDebugTraceId,
     prefixEvents: forkPrefix.events,
     forkAt,
@@ -225,6 +222,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents,
     silentRuns,
     ownThreadEvents,
+    ownThreadRows,
     forkPointIndex,
     ownThreadEventIndexMapRef,
     threadEventIndexMapRef,
@@ -237,21 +235,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => new Set((forkAt ? threadEvents : forkPrefix.events).flatMap((e) => e.getId() ?? [])),
     [forkAt, forkPrefix.events, threadEvents]
   );
-  const verifiedTargetId = session.snapshot.open.detachedTargetId;
-  const detachedTargetId =
-    verifiedTargetId && !isThreadTargetInSdk(threadState.thread, verifiedTargetId)
-      ? verifiedTargetId
-      : undefined;
   const readThreadEvents = useMemo(
     () =>
       forkPoint
         ? ownThreadEvents.slice(0, ownThreadEvents.indexOf(forkPoint) + 1)
         : ownThreadEvents,
     [forkPoint, ownThreadEvents]
-  );
-  const receiptThreadEvents = useMemo(
-    () => excludeDetachedThreadTarget(readThreadEvents, detachedTargetId),
-    [detachedTargetId, readThreadEvents]
   );
   const threadEventIndexMap = threadState.threadEventIndexMap ?? threadEventIndexMapRef.current;
   const { tailLoaded: threadTailLoaded, hasMoreCachedBack: threadHasMoreCachedBack } =
@@ -560,7 +549,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return { read, peek: () => loadedCostModule?.peekCachedConversationCost(args) };
   }, [costRows, engine.scheduler, forkAt, ignoredUsersSet, mx, room, threadId, viewerId]);
   const approvalTimeline = useThreadApprovalTimeline(
-    ownThreadEvents,
+    ownThreadRows,
     ignoredUsersSet,
     threadId,
     eventId,
@@ -568,7 +557,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const secretRequestPlan = useInlineSecretRequestPlan({
     room,
-    events: ownThreadEvents,
+    events: ownThreadRows,
     getContent: getRowContent,
     ignored: ignoredUsersSet,
     viewerId,
@@ -634,13 +623,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     useMemo(
       () => ({
         threadId,
-        events: ownThreadEvents,
+        events: ownThreadRows,
         viewerId,
         isHidden: (event: MatrixEvent) =>
           isHiddenByPlugin(event) || modelChanges.byMarkerId.has(event.getId() ?? ''),
         revealed,
       }),
-      [threadId, ownThreadEvents, viewerId, isHiddenByPlugin, modelChanges, revealed]
+      [threadId, ownThreadRows, viewerId, isHiddenByPlugin, modelChanges, revealed]
     ),
     membershipRevision
   );
@@ -662,7 +651,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenByPlugin,
     ]
   );
-  const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
+  const forkStartId = forkPrefix.parent ? ownThreadRows[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
     const ids = new Set(revealed);
     if (forkStartId) ids.add(forkStartId);
@@ -799,7 +788,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           timeline.getEvents().filter((event) => eventBelongsToThread(event, threadId))
         );
     return collectThreadSilentWakeBreaks(
-      readThreadEvents,
+      forkPoint ? readThreadEvents : ownThreadRows,
       forkPrefix.events,
       threadEvents,
       [...supplemental, ...rawEvents],
@@ -810,8 +799,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       }
     );
   }, [
+    forkPoint,
     forkPrefix.events,
     mx,
+    ownThreadRows,
     readThreadEvents,
     room,
     rowDataRevision,
@@ -1179,17 +1170,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOffset: threadLeadingOffset,
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
+    displayOnlyEvent:
+      ownThreadRows === ownThreadEvents ? undefined : session.snapshot.open.detachedTarget,
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
-      if (thread && (!detachedTargetId || finish.getAssociatedId() !== detachedTargetId)) {
+      if (thread) {
         void markThreadFinishAsRead(
           mx,
           thread,
           finish,
           settings.hideActivity,
-          threadTailLoaded
-            ? excludeDetachedThreadTarget(ownThreadEventsRef.current, detachedTargetId)
-            : undefined
+          threadTailLoaded ? ownThreadEventsRef.current : undefined
         );
       }
     },
@@ -1211,7 +1202,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       setAtBottom,
       threadId,
       threadInitialRenderMode,
-      threadEvents: receiptThreadEvents,
+      threadEvents: readThreadEvents,
       threadTailLoaded,
       timelineAtLiveEnd,
     }

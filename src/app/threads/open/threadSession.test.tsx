@@ -709,41 +709,6 @@ describe('thread session opening', () => {
     view.unmount();
   });
 
-  it('opens a readable targeted reply when the root context is missing', async () => {
-    const { runtime, route, reply, rendered, fetchTarget, onThreadLoadError } =
-      missingContextFixture();
-    fetchTarget.mockResolvedValue(reply.event);
-    const view = renderOpen(runtime, route);
-    try {
-      await act(async () => undefined);
-
-      // This callback lets the room replace the thread with its not-found view.
-      expect(onThreadLoadError).not.toHaveBeenCalled();
-      expect(fetchTarget).toHaveBeenCalledExactlyOnceWith(route.roomId, route.eventId);
-      expect(runtime.render.append).toHaveBeenCalledTimes(1);
-      expect([...rendered.keys()]).toEqual([route.eventId]);
-      expect(rendered.get(route.eventId)?.getContent()).toEqual(reply.getContent());
-      expect(view.session.targets.getPending()).toMatchObject({
-        threadId: route.threadId,
-        eventId: route.eventId,
-        highlight: true,
-      });
-      expect(view.session.snapshot.open).toMatchObject({
-        loadError: true,
-        initialCacheHydrated: true,
-        latestPending: false,
-        sdkReady: false,
-      });
-      expect(view.session.snapshot.history).toEqual({
-        hasMoreCachedBack: false,
-        tailLoaded: false,
-      });
-      expect(runtime.beginCacheWrite()).not.toHaveBeenCalled();
-    } finally {
-      view.unmount();
-    }
-  });
-
   it.each<[string, Partial<IEvent>?]>([
     ['unreadable'],
     [
@@ -783,6 +748,7 @@ describe('thread session opening', () => {
       expect(fetchTarget).toHaveBeenCalledExactlyOnceWith(route.roomId, route.eventId);
       expect(onThreadLoadError).toHaveBeenCalledExactlyOnceWith(route.threadId);
       expect(runtime.render.append).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
       expect(view.session.targets.getPending()).toBeUndefined();
     } finally {
       view.unmount();
@@ -816,6 +782,7 @@ describe('thread session opening', () => {
         expect(fetchTarget).not.toHaveBeenCalled();
         expect(onThreadLoadError).toHaveBeenCalledExactlyOnceWith(route.threadId);
         expect(runtime.render.append).not.toHaveBeenCalled();
+        expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
         expect(view.session.targets.getPending()).toBeUndefined();
       } finally {
         view.unmount();
@@ -838,6 +805,7 @@ describe('thread session opening', () => {
       view.rerender({ ...route, eventId: '$new-target' });
       await act(async () => read.resolve(reply.event));
       expect(runtime.render.append).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
       expect(onThreadLoadError).not.toHaveBeenCalled();
       expect(view.session.targets.getPending()).toBeUndefined();
     } finally {

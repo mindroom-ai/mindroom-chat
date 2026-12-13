@@ -29,7 +29,10 @@ import {
   mergeThreadRenderEvents,
   ThreadInitialRenderMode,
 } from '../event-store/threads/threadRenderUtils';
-import { eventBelongsToThread } from '../event-store/threads/threadUtils';
+import {
+  eventBelongsToThread,
+  isVisibleThreadReplyEvent,
+} from '../event-store/threads/threadUtils';
 import { logTimelineDebug } from '../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents';
@@ -50,6 +53,7 @@ type UseThreadRenderStateOpts = {
   /** The open holds its first paint (`firstPaintHeld`): no rows yet, the loading state shows. */
   threadFirstPaintHeld?: boolean;
   timelineRevision?: number;
+  detachedTarget?: MatrixEvent;
   debugTraceId?: string;
   /** A fork's parent messages up to its fork point (`useThreadForkPrefix`), shown before its own. */
   prefixEvents?: MatrixEvent[];
@@ -91,6 +95,7 @@ const buildThreadEvents = ({
   thread,
   sdkEvents = thread ? getThreadTimelineEvents(thread) : EMPTY_THREAD_EVENTS,
   fallbackEvents,
+  detachedTarget,
   prefixEvents,
   forkAt,
   threadInitialCacheHydrated,
@@ -101,6 +106,7 @@ const buildThreadEvents = ({
   thread: Thread | null;
   sdkEvents?: MatrixEvent[];
   fallbackEvents: MatrixEvent[];
+  detachedTarget?: MatrixEvent;
   prefixEvents: MatrixEvent[];
   forkAt: string | undefined;
   threadInitialCacheHydrated: boolean;
@@ -108,6 +114,7 @@ const buildThreadEvents = ({
 }): {
   events: MatrixEvent[];
   ownEvents: MatrixEvent[];
+  ownRows: MatrixEvent[];
   forkPointIndex: number | undefined;
   prefixLength: number;
   ownIndexMap: Map<string, number>;
@@ -142,12 +149,17 @@ const buildThreadEvents = ({
 
   const resolveConfirmedId = buildResolveConfirmedEventId(room, collectedEvents);
   const ownEvents = mergeThreadRenderEvents([], collectedEvents, resolveConfirmedId);
+  // A verified off-timeline permalink has no bearing on history coverage or read state.
+  const ownRows =
+    detachedTarget && !ownEvents.some((event) => event.getId() === detachedTarget.getId())
+      ? mergeThreadRenderEvents(ownEvents, [detachedTarget], resolveConfirmedId)
+      : ownEvents;
   // Keep parent prefix segments in their resolved order before the thread's own events so clock
   // skew across homeservers never interleaves child messages ahead of parent prefix rows.
-  const ownIds = new Set(ownEvents.map((mEvent) => mEvent.getId()).filter(Boolean));
+  const ownIds = new Set(ownRows.map((mEvent) => mEvent.getId()).filter(Boolean));
   const prefixIds = new Set<string>();
   const prefix: MatrixEvent[] = [];
-  if (ownEvents.length > 0) {
+  if (ownRows.length > 0) {
     for (const mEvent of prefixEvents) {
       const roomId = mEvent.getRoomId();
       const owner =
@@ -163,18 +175,19 @@ const buildThreadEvents = ({
   const ownCut =
     forkAt === undefined ? -1 : ownEvents.findIndex((mEvent) => mEvent.getId() === forkAt);
   const forkPointIndex = ownCut === -1 ? undefined : prefix.length + ownCut;
-  const visibleOwnEvents = ownCut === -1 ? ownEvents : ownEvents.slice(0, ownCut + 1);
+  const visibleOwnEvents = ownCut === -1 ? ownRows : ownRows.slice(0, ownCut + 1);
   const events = prefix.length === 0 ? visibleOwnEvents : [...prefix, ...visibleOwnEvents];
 
   return {
     events,
     ownEvents,
+    ownRows,
     forkPointIndex,
     prefixLength: prefix.length,
-    ownIndexMap: indexEvents(visibleOwnEvents),
+    ownIndexMap: indexEvents(ownCut === -1 ? ownEvents : visibleOwnEvents),
     initialRenderMode: getThreadInitialRenderMode({
       initializationComplete,
-      availableEventCount: ownEvents.length,
+      availableEventCount: ownRows.length,
     }),
   };
 };
@@ -189,13 +202,14 @@ export const useThreadRenderState = ({
   threadInitialSdkLoaded = false,
   threadFirstPaintHeld = false,
   timelineRevision = 0,
+  detachedTarget,
   debugTraceId,
   prefixEvents = EMPTY_THREAD_EVENTS,
   forkAt,
   ignoredUsersSet = NO_IGNORED_USERS,
 }: UseThreadRenderStateOpts): {
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
-  /** Visible own rows, indexed without the fork prefix. */
+  /** Visible own history, indexed without the fork prefix or display-only rows. */
   ownThreadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   threadEventIndexMap: Map<string, number>;
   silentRuns?: ReturnType<typeof projectThreadSilentRuns>['view'];
@@ -203,6 +217,8 @@ export const useThreadRenderState = ({
   threadEvents: MatrixEvent[];
   /** The thread's own events, without a fork's prefix: what it reads, counts and loads. */
   ownThreadEvents: MatrixEvent[];
+  /** Own rows for UI plans, including the permalink when not yet in history. */
+  ownThreadRows: MatrixEvent[];
   /** In a fork draft, the row of its fork point, the last of `threadEvents`. */
   forkPointIndex: number | undefined;
   threadInitialRenderMode: ThreadInitialRenderMode;
@@ -420,9 +436,15 @@ export const useThreadRenderState = ({
   }, [thread, refreshThreadEvents, sdkEventsRef]);
 
   const trustVersion = useAgentTrustVersion(); // A silent wake can belong to a fork's parent room.
+  // Live redaction mutates the SDK event in place, so check visibility before memoizing the rows.
+  const targetRow =
+    !forkAt && detachedTarget && isVisibleThreadReplyEvent(detachedTarget, room)
+      ? detachedTarget
+      : undefined;
   const {
     events,
     ownEvents: ownThreadEvents,
+    ownRows: ownThreadRows,
     ownIndexMap: ownThreadEventIndexMap,
     prefixLength,
     forkPointIndex: baseForkPointIndex,
@@ -433,6 +455,7 @@ export const useThreadRenderState = ({
       return {
         events: EMPTY_THREAD_EVENTS,
         ownEvents: EMPTY_THREAD_EVENTS,
+        ownRows: EMPTY_THREAD_EVENTS,
         forkPointIndex: undefined,
         prefixLength: 0,
         ownIndexMap: new Map<string, number>(),
@@ -446,6 +469,7 @@ export const useThreadRenderState = ({
       thread,
       sdkEvents,
       fallbackEvents,
+      detachedTarget: targetRow,
       prefixEvents,
       forkAt,
       threadInitialCacheHydrated,
@@ -458,6 +482,7 @@ export const useThreadRenderState = ({
     room,
     thread,
     sdkEvents,
+    targetRow,
     threadId,
     threadInitialCacheHydrated,
     threadInitialSdkLoaded,
@@ -476,10 +501,10 @@ export const useThreadRenderState = ({
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(
     () =>
-      audits || prefixLength > 0
+      audits || prefixLength > 0 || ownThreadRows !== ownThreadEvents
         ? indexEvents(threadEvents, new Map(audits?.foldedRows))
         : ownThreadEventIndexMap,
-    [audits, ownThreadEventIndexMap, prefixLength, threadEvents]
+    [audits, ownThreadEventIndexMap, ownThreadEvents, ownThreadRows, prefixLength, threadEvents]
   );
   const forkPointIndex = forkEnd ? threadEventIndexMap.get(forkEnd.getId() ?? '') : undefined;
   useLayoutEffect(() => {
@@ -530,6 +555,7 @@ export const useThreadRenderState = ({
     threadEventIndexMap,
     threadEvents,
     ownThreadEvents,
+    ownThreadRows,
     silentRuns: audits?.view,
     forkPointIndex,
     threadInitialRenderMode,

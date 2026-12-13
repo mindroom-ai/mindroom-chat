@@ -4,7 +4,6 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useThreadSession } from './useThreadSession';
-import { excludeDetachedThreadTarget } from './threadOpenTargetEvent';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
@@ -44,6 +43,7 @@ const mountThreadSession = async ({
       threadInitialSdkLoaded: session.snapshot.open.sdkReady,
       threadFirstPaintHeld: session.snapshot.open.firstPaintHeld,
       timelineRevision: session.snapshot.timelineRevision,
+      detachedTarget: session.snapshot.open.detachedTarget,
     });
     const runtime = useMemo<ThreadOpenRuntime>(
       () => ({
@@ -98,19 +98,16 @@ const mountThreadSession = async ({
       showHiddenEvents: false,
     });
     const target = session.targets.getPending();
-    const readable = excludeDetachedThreadTarget(
-      timeline.ownThreadEvents,
-      session.snapshot.open.detachedTargetId
-    );
     return (
       <div
         data-tail-loaded={session.snapshot.history.tailLoaded}
-        data-highlight={target?.highlight && target.eventId}
+        data-highlight={
+          target?.highlight && timeline.threadEventIndexMap.has(target.eventId) && target.eventId
+        }
+        data-history={timeline.ownThreadEvents.map((event) => event.getId()).join(' ')}
       >
         {timeline.threadEvents.map((event) => (
-          <span key={event.getId()} data-readable={readable.includes(event)}>
-            {event.getContent().body}
-          </span>
+          <span key={event.getId()}>{event.getContent().body}</span>
         ))}
       </div>
     );
@@ -120,11 +117,7 @@ const mountThreadSession = async ({
   });
   return {
     bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
-    receiptBodies: () =>
-      renderer.root
-        .findAllByType('span')
-        .filter((node) => node.props['data-readable'] === true)
-        .map((node) => node.children.join('')),
+    history: () => renderer.root.findByType('div').props['data-history'] as string,
     highlight: () => renderer.root.findByType('div').props['data-highlight'] as string | undefined,
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
@@ -217,17 +210,26 @@ it.each(['no model', 'empty model', 'newer reply in sync', 'SDK page available']
       expect(view.tailLoaded()).toBe(newerInSync);
       if (sdkPageAvailable) {
         expect(thread?.events.map((event) => event.getId())).toEqual(['$reply', '$newer']);
-        expect(view.receiptBodies()).toEqual(['Readable reply', 'Newer reply']);
+        expect(view.history()).toBe('$reply $newer');
         expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(false);
         return;
       }
       if (newerInSync) {
         expect(requestPaths.some((path) => path.endsWith('/context/$reply'))).toBe(true);
       }
-      expect(view.receiptBodies()).toEqual(newerInSync ? ['Newer reply'] : []);
+      expect(view.history()).toBe(newerInSync ? '$newer' : '');
       expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(true);
       expect(room.getTimelineForEvent('$reply')).toBeNull();
       expect(thread?.findEventById('$reply')).toBeUndefined();
+
+      if (newerInSync) {
+        await act(() =>
+          room.addLiveEvents([new MatrixEvent(structuredClone(older))], { addToState: false })
+        );
+        expect(thread?.findEventById('$reply')).toBeDefined();
+        expect(view.history()).toBe('$reply $newer');
+        expect(view.bodies()).toEqual(['Readable reply', 'Newer reply']);
+      }
 
       const redaction = mx.getEventMapper()({
         event_id: '$redaction',
@@ -244,9 +246,6 @@ it.each(['no model', 'empty model', 'newer reply in sync', 'SDK page available']
       expect(room.findEventById('$reply')?.isRedacted()).toBe(true);
       expect(room.findEventById('$root')).toBeUndefined();
       if (mode !== 'empty model') expect(room.getThread('$root')).toBe(thread);
-      expect(thread?.events.map((event) => event.getId()) ?? []).toEqual(
-        newerInSync ? ['$newer'] : []
-      );
       expect(view.tailLoaded()).toBe(newerInSync);
     } finally {
       await view?.unmount();
