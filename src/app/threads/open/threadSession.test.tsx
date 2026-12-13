@@ -118,12 +118,15 @@ const openFixture = () => {
   return { runtime, root, reply, timeline, bootstrap, context, rendered, cache, getThread };
 };
 
-const missingContextFixture = () => {
+const historyError = (status: 403 | 404) =>
+  new MatrixError({ errcode: status === 403 ? 'M_FORBIDDEN' : 'M_NOT_FOUND' }, status);
+
+const missingContextFixture = (status: 403 | 404 = 404) => {
   vi.mocked(loadThreadCachedSnapshot).mockReset().mockResolvedValue(undefined);
   const fixture = openFixture();
   fixture.getThread.mockReturnValue(undefined);
   vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
-  fixture.context.mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
+  fixture.context.mockRejectedValue(historyError(status));
   const route = { roomId: fixture.runtime.room.roomId, threadId: '$a', eventId: '$reply' };
   const fetchTarget = vi.spyOn(fixture.runtime.mx, 'fetchRoomEvent');
   const onThreadLoadError = vi.fn();
@@ -709,8 +712,31 @@ describe('thread session opening', () => {
     view.unmount();
   });
 
-  it.each<[string, Partial<IEvent>?]>([
-    ['unreadable'],
+  it.each([
+    [403, 403],
+    [403, 404],
+    [404, 403],
+    [404, 404],
+    [403, undefined],
+  ] as const)('keeps root HTTP %i handling when target failure is %s', async (root, target) => {
+    const { runtime, route, fetchTarget, onThreadLoadError } = missingContextFixture(root);
+    if (target) fetchTarget.mockRejectedValue(historyError(target));
+    const view = renderOpen(runtime, { ...route, eventId: target ? route.eventId : undefined });
+    try {
+      await act(async () => undefined);
+      if (target) expect(fetchTarget).toHaveBeenCalledExactlyOnceWith(route.roomId, route.eventId);
+      else expect(fetchTarget).not.toHaveBeenCalled();
+      if (root === 404) expect(onThreadLoadError).toHaveBeenCalledExactlyOnceWith(route.threadId);
+      else expect(onThreadLoadError).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.loadError).toBe(true);
+      expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+      expect(view.session.targets.getPending()).toBeUndefined();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each<[string, Partial<IEvent>]>([
     [
       'redacted',
       {
@@ -740,8 +766,7 @@ describe('thread session opening', () => {
     ],
   ])('reports the missing thread when the target is %s', async (_, overrides) => {
     const { runtime, route, reply, fetchTarget, onThreadLoadError } = missingContextFixture();
-    if (overrides) fetchTarget.mockResolvedValue({ ...reply.event, ...overrides });
-    else fetchTarget.mockRejectedValue(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+    fetchTarget.mockResolvedValue({ ...reply.event, ...overrides });
     const view = renderOpen(runtime, route);
     try {
       await act(async () => undefined);

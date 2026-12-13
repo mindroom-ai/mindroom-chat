@@ -375,7 +375,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               isMounted: isCurrentThreadOpen,
               pinThreadToBottomOnOpen,
-              onThreadNotFound: targetSession.onThreadNotFound,
+              onHistoryUnavailable: targetSession.onHistoryUnavailable,
               persistThreadEventCache,
               setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {

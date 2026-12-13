@@ -1,6 +1,7 @@
 import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
+import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
 import {
   getThreadRootCandidate,
@@ -8,7 +9,6 @@ import {
 } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRecord } from '../../lib/isRecord';
-import { isThreadNotFoundError } from './threadBootstrap';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
@@ -78,11 +78,11 @@ export const createThreadOpenTargetSession = ({
   };
 
   return {
-    onThreadNotFound: async (hasThreadModel: boolean) => {
+    onHistoryUnavailable: async (reportMissing: boolean) => {
       const shown = targetId && (await showVerifiedTarget(targetId));
       if (!isCurrentThreadOpen()) return;
       if (shown) queue(targetId);
-      else if (!hasThreadModel) onThreadLoadError?.(threadId);
+      else if (reportMissing) onThreadLoadError?.(threadId);
     },
     load: async () => {
       if (!targetId) return;
@@ -91,7 +91,7 @@ export const createThreadOpenTargetSession = ({
         const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
         if (!error) notifyEventsChanged();
-        else if (isThreadNotFoundError(error)) await showVerifiedTarget(targetId);
+        else if (isThreadHistoryUnavailable(error)) await showVerifiedTarget(targetId);
       }
       if (isCurrentThreadOpen()) queue(targetId);
     },

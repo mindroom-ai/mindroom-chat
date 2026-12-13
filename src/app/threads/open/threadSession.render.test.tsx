@@ -125,9 +125,19 @@ const mountThreadSession = async ({
   };
 };
 
-it.each(['no model', 'empty model', 'newer reply in sync', 'SDK page available'] as const)(
-  'shows a readable permalink to a hidden root with %s',
-  async (mode) => {
+const hiddenRootCases = [
+  ['no model', 404],
+  ['empty model', 404],
+  ['newer reply in sync', 404],
+  ['SDK page available', 404],
+  ['no model', 403],
+  ['empty model', 403],
+  ['newer reply in sync', 403],
+] as const;
+
+it.each(hiddenRootCases)(
+  'shows a readable permalink to a hidden root with %s (history HTTP %i)',
+  async (mode, historyStatus) => {
     const sdkPageAvailable = mode === 'SDK page available';
     const newerInSync = mode === 'newer reply in sync' || sdkPageAvailable;
     const sender = '@alice:example.org';
@@ -172,8 +182,9 @@ it.each(['no model', 'empty model', 'newer reply in sync', 'SDK page available']
             : sdkPageAvailable && path.endsWith('/relations/$root')
               ? { chunk: [newer, older] }
               : undefined;
-        return new Response(JSON.stringify(body ?? { errcode: 'M_NOT_FOUND' }), {
-          status: body ? 200 : 404,
+        const errcode = historyStatus === 403 ? 'M_FORBIDDEN' : 'M_NOT_FOUND';
+        return new Response(JSON.stringify(body ?? { errcode }), {
+          status: body ? 200 : historyStatus,
           headers: { 'Content-Type': 'application/json' },
         });
       },
