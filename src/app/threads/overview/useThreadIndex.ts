@@ -1,7 +1,6 @@
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { useAllThreadsCheckpoint } from '../all/useAllThreadsCheckpoint';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import type { RelatedAttachmentContext } from '../../event-store/timeline/attachmentSendPresentation';
 import { useRelatedAttachmentKeys } from '../../plugins/relatedAttachments';
 import { useRoomThreadForks } from '../fork/useThreadForks';
@@ -30,6 +29,7 @@ import {
   collectAvailableRoomTags,
   effectiveIgnoredFilter,
   isRoomThreadOverviewActive,
+  needsEncryptedThreadEvidence,
   type StatusCounts,
   type ThreadFilterState,
   type ThreadSortFreezeState,
@@ -822,13 +822,7 @@ export const useThreadIndex = ({
     }),
     [baseRecordMaps, history, summaryMap, revisions, threadResolutionMap, scheduledStatusMap]
   );
-  const filter = requestedThreadFilterState;
-  const needsEvidence =
-    !!filter.freeText.trim() ||
-    !!filter.fromTerms?.length ||
-    !!filter.people?.length ||
-    filter.forMe ||
-    isRestrictedTriState(filter.agent);
+  const needsEvidence = needsEncryptedThreadEvidence(requestedThreadFilterState);
   const searchRoomIds = useMemo(
     () => (needsEvidence ? new Set([room.roomId]) : undefined),
     [needsEvidence, room]

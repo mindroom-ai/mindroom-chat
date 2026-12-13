@@ -99,6 +99,14 @@ export const matchesTagFilters = (
   return true;
 };
 
+// Encrypted previews and reply participation can change even a currently excluded card.
+export const needsEncryptedThreadEvidence = (state: ThreadFilterState): boolean =>
+  !!state.freeText.trim() ||
+  !!state.fromTerms?.length ||
+  !!state.people?.length ||
+  !!state.forMe ||
+  isRestrictedTriState(state.agent);
+
 export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
   (state.freeText ?? '').length > 0 ||
   (state.unsupportedQuery ?? '').length > 0 ||

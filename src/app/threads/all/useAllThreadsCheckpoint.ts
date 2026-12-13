@@ -5,7 +5,6 @@ import {
   useMemo,
   useReducer,
   useRef,
-  useState,
   useSyncExternalStore,
 } from 'react';
 import {
@@ -23,6 +22,7 @@ import {
   loadAllThreadsCheckpoint,
   subscribeAllThreadsInvalidation,
   type AllThreadsFact,
+  type AllThreadsLocation,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
@@ -106,8 +106,7 @@ const joined = (mx: MatrixClient, room?: Room) =>
   matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
   mx.getRoom(room.roomId) === room;
 
-const createCheckpointVisit = (engine: SyncEngine | undefined, scopeKey: string) => ({
-  scopeKey,
+const createCheckpointVisit = (engine: SyncEngine | undefined) => ({
   engine,
   dirty: new Set<string>(),
   timer: undefined as ReturnType<typeof setTimeout> | undefined,
@@ -166,20 +165,21 @@ export function useAllThreadsCheckpoint({
       isCacheStoreWriteLeaseCurrent(warm.locationLease)
     )
       return warm;
-    return createCheckpointVisit(engine, scopeKey);
+    void scopeKey; // Space and Compact visits belong to a single scope.
+    return createCheckpointVisit(engine);
   }, [mx, engine, global, scopeKey]);
   useLayoutEffect(() => {
     if (sessionId && global) checkpoints.set(mx, visit);
   }, [global, mx, sessionId, visit]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
-  const needsRead =
-    !!visit.locationLease &&
-    isCacheStoreWriteLeaseCurrent(visit.locationLease) &&
-    [...roomById.values()].some((room) => visit.rooms.get(room.roomId)?.room !== room);
   // A cold active visit restores position first; a passive pane can always show current data.
-  const [unavailable, fallBack] = useState<typeof visit>();
-  const ready = paused || !needsRead || !!visit.placement || unavailable === visit;
+  const ready =
+    paused ||
+    !!visit.placement ||
+    !visit.locationLease ||
+    !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
+    [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
     (notify: () => void) =>
@@ -194,53 +194,74 @@ export function useAllThreadsCheckpoint({
   // Re-read even on warm reentry: other views may have learned more in our absence.
   const more = useRef<() => Promise<void>>(undefined);
   const loadMore = useCallback(async () => more.current?.(), []);
-  const currentSearch = useLatestRef(searchRoomIds);
+  const onSearch = useRef<() => void>(undefined);
   useEffect(() => {
     const { engine, locationLease } = visit;
     if (!sessionId || paused || !roomById.size || !engine || !locationLease) return undefined;
-    const restoreWork = new AbortController();
-    const { signal } = restoreWork;
+    let work = new AbortController();
     const current = () =>
-      !signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
-    const restore = async (after?: ThreadFactCursor) => {
-      if (!current()) return;
-      const leases = [...roomById.keys()].map((id) => captureAllThreadsWriteLease(sessionId, id));
-      const saved = scrollMemory.get(visit.scopeKey);
-      const memory = saved?.anchors.length ? checkpointLocation(saved, compactRoomId) : undefined;
-      const { facts, location, next } = await loadAllThreadsCheckpoint(
-        sessionId,
-        [...roomById.keys()],
-        {
-          global,
-          after,
-          limit: global ? undefined : THREAD_OVERVIEW_PAGE_SIZE,
-          anchors: after ? undefined : memory?.anchors,
-        }
-      );
-      if (!current()) return;
-      const window = !after ? (location?.columns ? location : (memory ?? location)) : undefined;
-      const events = await readCheckpointWindow(
+      !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
+    const read = (
+      page?: Map<string, AllThreadsFact[]>,
+      anchors: AllThreadsLocation['anchors'] = []
+    ) =>
+      readCheckpointWindow(
         mx,
         sessionId,
         roomById,
-        window?.anchors ?? [],
-        (id) => facts.get(id) ?? [],
-        { searchRoomIds: currentSearch.current, signal }
+        anchors,
+        (id) =>
+          page
+            ? (page.get(id) ?? [])
+            : Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact),
+        { includeOffscreenSignals: !!page, searchRoomIds: visit.searchRooms, signal: work.signal }
       ).catch(() => undefined);
+    onSearch.current = () => {
+      work.abort();
+      work = new AbortController();
+      if (!visit.placement || !visit.searchRooms?.size) return;
+      const { signal } = work;
+      void read().then((events) => {
+        if (events && current() && !signal.aborted && storeWindow(visit, events)) refreshWindow();
+      });
+    };
+    const restore = async (after?: ThreadFactCursor) => {
       if (!current()) return;
+      const leases = [...roomById.keys()].map((id) => captureAllThreadsWriteLease(sessionId, id));
+      const saved = scrollMemory.get(scopeKey);
+      const memory = saved?.anchors.length ? checkpointLocation(saved, compactRoomId) : undefined;
+      const page = await loadAllThreadsCheckpoint(sessionId, [...roomById.keys()], {
+        global,
+        after,
+        limit: global ? undefined : THREAD_OVERVIEW_PAGE_SIZE,
+        anchors: after ? undefined : memory?.anchors,
+      }).catch((error: unknown) => {
+        if (after) throw error;
+        return undefined;
+      });
+      if (!current() || (!page && visit.placement)) return;
+      const location = page?.location;
+      const window = !after ? (location?.columns ? location : (memory ?? location)) : undefined;
+      // Retry only the pending event window, not the catalogue or its paging cursor.
+      let events, signal;
+      do {
+        signal = work.signal;
+        // eslint-disable-next-line no-await-in-loop
+        events = page && (await read(page.facts, window?.anchors));
+        if (!current()) return;
+      } while (signal.aborted);
       for (const lease of leases) {
         const { roomId } = lease;
         const room = roomById.get(roomId)!;
         const held = visit.rooms.get(roomId);
-        if (held?.room === room && held.current()) held.include(facts.get(roomId) ?? [], !after);
-        else
-          visit.rooms.set(
-            roomId,
-            createAllThreadsRoomSnapshot(room, lease, visit.dirty, facts.get(roomId))
-          );
+        const facts = page?.facts.get(roomId);
+        if (held?.room === room && held.current()) held.include(facts ?? [], !after, lease.version);
+        else visit.rooms.set(roomId, createAllThreadsRoomSnapshot(room, lease, visit.dirty, facts));
       }
+      // Empty snapshots still project SDK listings. Without placement they cannot write.
+      if (!page) return refreshWindow();
       if (events) storeWindow(visit, events);
-      visit.next = global ? undefined : next;
+      visit.next = global ? undefined : page.next;
       if (!visit.placement) {
         const priority = window
           ? [...new Set(window.anchors.map(({ roomId }) => roomId))]
@@ -263,60 +284,20 @@ export function useAllThreadsCheckpoint({
       }
       refreshWindow();
     };
-    let loading = true;
-    more.current = async () => {
-      if (loading || !visit.next) return;
-      loading = true;
-      try {
-        await restore(visit.next);
-      } finally {
-        loading = false;
-      }
-    };
-    void restore()
-      .catch(() => {
-        if (current()) fallBack(visit);
-      })
-      .finally(() => {
-        loading = false;
+    const load = (after?: ThreadFactCursor): Promise<void> => {
+      more.current = undefined;
+      return restore(after).finally(() => {
+        const { next } = visit;
+        if (next && current()) more.current = () => load(next);
       });
+    };
+    void load();
     return () => {
-      restoreWork.abort();
+      work.abort();
+      onSearch.current = undefined;
       more.current = undefined;
     };
-  }, [
-    mx,
-    paused,
-    roomById,
-    scopeKey,
-    scrollMemory,
-    currentSearch,
-    sessionId,
-    visit,
-    global,
-    compactRoomId,
-  ]);
-
-  useEffect(() => {
-    if (!sessionId || paused || !visit.placement || !searchRoomIds?.size) return undefined;
-    const work = new AbortController();
-    void readCheckpointWindow(
-      mx,
-      sessionId,
-      roomById,
-      [],
-      (id) =>
-        searchRoomIds.has(id)
-          ? Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact)
-          : [],
-      { includeOffscreenSignals: false, searchRoomIds, signal: work.signal }
-    )
-      .then((events) => {
-        if (!work.signal.aborted && storeWindow(visit, events)) refreshWindow();
-      })
-      .catch(() => {});
-    return () => work.abort();
-  }, [mx, paused, roomById, searchRoomIds, sessionId, visit]);
+  }, [mx, paused, roomById, scopeKey, scrollMemory, sessionId, visit, global, compactRoomId]);
 
   // Completing a server listing can disprove saved roots without any event for those roots.
   const fullyListed = !!engine && !!compactRoom && hasCompleteServerThreadList(compactRoom);
@@ -339,7 +320,8 @@ export function useAllThreadsCheckpoint({
     if (!sessionId) return { entries: live };
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
-    const byRoom = new Map<string, Map<string, CrossRoomThreadIndexEntry | undefined>>();
+    type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;
+    const byRoom = new Map<string, Map<string, Input>>();
     for (const entry of live) {
       entries.set(entry.key, entry);
       let rows = byRoom.get(entry.roomId);
@@ -352,15 +334,14 @@ export function useAllThreadsCheckpoint({
       const { room } = snapshot;
       if (roomById.get(roomId) !== room || !snapshot.current()) return;
       const rows = snapshot.read();
-      const inputs = byRoom.get(roomId) ?? new Map<string, CrossRoomThreadIndexEntry | undefined>();
+      const inputs = byRoom.get(roomId) ?? new Map<string, Input>();
       // The sidebar index is bounded. A real listing can contain older threads that
       // never get a turn there, including when discovery stops after a partial page.
       if (!compact && roomThreadListHasFirstPage(room)) {
         for (const { id } of listedThreadRoots(room, room.getThreads(), new Set(inputs.keys())))
-          inputs.set(id, undefined);
+          inputs.set(id, 'listed');
       }
       compact?.records.forEach((_record, id) => inputs.set(id, undefined));
-      const discovered = new Set(inputs.keys());
       rows.forEach((_row, id) => {
         if (!inputs.has(id)) inputs.set(id, undefined);
       });
@@ -380,12 +361,13 @@ export function useAllThreadsCheckpoint({
       }
       const cachedRows = bucket.rows;
       let read: ReturnType<typeof createCheckpointRoomReader> | undefined;
-      inputs.forEach((live, id) => {
+      inputs.forEach((input, id) => {
+        const listed = input === 'listed';
+        const live = listed ? undefined : input;
         const key = live?.key ?? getCrossRoomThreadIndexKey(roomId, id);
         const row = rows.get(id);
         const { fact, local, replies } = row ?? {};
         const summary = room.getThread(id)?.serverThreadSummary;
-        const listed = !compact && !live && discovered.has(id);
         // Saved-only roots have no base record to replace on receipts, tags, pins or schedules.
         const threadVersion = compact?.revisions.get(id);
         const resolution = compact?.resolutions.get(id);
@@ -535,6 +517,7 @@ export function useAllThreadsCheckpoint({
   }, [flush, merged, paused, ready, roomById, sessionId, visit]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
+    onSearch.current?.();
   }, [scopeKey, scrollMemory, searchRoomIds, visit]);
 
   const current = useLatestRef({ paused, roomById });

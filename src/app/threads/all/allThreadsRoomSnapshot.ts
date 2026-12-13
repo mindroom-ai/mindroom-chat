@@ -13,6 +13,7 @@ import {
   compareReplacementRevision,
   stripRedactedRelationsFromRawEvent,
 } from '../../matrix/eventRevision';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { directlyMentions } from '../../event-store/threads/threadInvolvement';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
@@ -108,7 +109,8 @@ export const createAllThreadsRoomSnapshot = (
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
   let lastChild: { id: string; rootId?: string } | undefined;
   let version = lease.version;
-  const changed = new Map<string, ThreadFactChange>();
+  let changed = new Map<string, ThreadFactChange>();
+  let saving: ReturnType<typeof saveAllThreadsFacts> | undefined;
   const mark = (id: string, before?: AllThreadsFact) => {
     if (!changed.has(id)) changed.set(id, { before });
     dirtyRooms.add(roomId);
@@ -133,9 +135,6 @@ export const createAllThreadsRoomSnapshot = (
                 : scrubAllThreadsLocalEvents(local, removed),
             replies: valid === fact ? replies : undefined,
           });
-      });
-      changed.forEach((change) => {
-        if (change.before) change.before = scrubAllThreadsFact(change.before, removed);
       });
     }
     return rows;
@@ -221,12 +220,14 @@ export const createAllThreadsRoomSnapshot = (
     pending: new Set<string>(),
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
-    include(page: readonly AllThreadsFact[], refresh: boolean) {
-      const held = read();
+    include(page: readonly AllThreadsFact[], refresh: boolean, pageVersion = lease.version) {
+      // A removal may have been processed while this older page was hydrating. Recheck it on read.
+      version = Math.min(version, pageVersion);
       for (const fact of page) {
-        const row = held.get(fact.id);
-        if (row && (!refresh || changed.has(fact.id))) continue;
-        held.set(fact.id, { fact });
+        const { id } = fact;
+        const row = rows.get(id);
+        if (changed.has(id) || (row && (!refresh || arePlainValuesEqual(row.fact, fact)))) continue;
+        rows.set(id, { fact });
         lastChild = undefined;
       }
       if (page.length) retainEdits();
@@ -287,21 +288,30 @@ export const createAllThreadsRoomSnapshot = (
       row.local = waiting?.length ? { waiting } : undefined;
     },
     async save(canWrite: () => boolean) {
+      // A departure flush must know whether the previous proposal became the baseline.
+      // eslint-disable-next-line no-await-in-loop
+      while (saving) await saving;
       if (!changed.size || !current() || !canWrite()) return false;
       const held = read();
-      const changes = new Map(changed);
-      changed.clear();
+      const changes = changed;
+      changed = new Map();
       changes.forEach((change, id) => {
+        if (change.before && fence.removed.size)
+          change.before = scrubAllThreadsFact(change.before, removed);
         change.next = held.get(id)?.fact;
       });
-      const result = await saveAllThreadsFacts(
+      saving = saveAllThreadsFacts(
         captureAllThreadsWriteLease(sessionId, roomId),
         changes,
         canWrite
       );
+      const result = await saving;
+      saving = undefined;
       if (!current() || !canWrite()) return false;
       if (!result) {
-        changes.forEach(({ before }, id) => mark(id, before));
+        // Later edits started from our proposal, not the last durable version.
+        changes.forEach(({ before }, id) => changed.set(id, { before }));
+        dirtyRooms.add(roomId);
         return false;
       }
       // Reproject live evidence over the winning version, never retry a stale proposal as-is.

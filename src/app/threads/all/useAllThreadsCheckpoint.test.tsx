@@ -134,7 +134,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [...roomById.keys()] });
   const scrollMemory: ScrollAnchorMemory = new Map();
   const noEntries = [] as const;
-  const searchRoomIds = freeText.trim() ? new Set([ORCHARD]) : undefined;
+  const searchRoomIds = new Set([ORCHARD]);
   let invalidate: ((room: Room) => void) | undefined;
   let projected: readonly CrossRoomThreadIndexEntry[] = noEntries;
   let reportViewport: ((snapshot: ScrollAnchorSnapshot, departing?: boolean) => void) | undefined;
@@ -142,9 +142,11 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
   const List = ({
     live,
     memberVersion,
+    freeText,
   }: {
     live: readonly CrossRoomThreadIndexEntry[];
     memberVersion: number;
+    freeText: string;
   }) => {
     const { checkpointVersion } = useAllThreadsRooms(ALL_THREADS_SCOPE, paused);
     const { entries, ready, roots, onListed, onViewport } = useAllThreadsCheckpoint({
@@ -157,7 +159,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
       scopeKey: 'all',
       roomsVersion: checkpointVersion,
       memberVersion,
-      searchRoomIds,
+      searchRoomIds: freeText.trim() ? searchRoomIds : undefined,
     });
     invalidate = onListed;
     projected = entries;
@@ -214,12 +216,13 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
   const page = (
     threadOpen: boolean,
     live: readonly CrossRoomThreadIndexEntry[] = noEntries,
-    memberVersion = 0
+    memberVersion = 0,
+    search = freeText
   ) => (
     <Provider store={store}>
       <MatrixClientProvider value={mx}>
         <Activity mode={threadOpen ? 'hidden' : 'visible'}>
-          <List live={live} memberVersion={memberVersion} />
+          <List live={live} memberVersion={memberVersion} freeText={search} />
         </Activity>
         {threadOpen && <h1>Open orchard thread</h1>}
       </MatrixClientProvider>
@@ -2685,12 +2688,22 @@ it.each([
   }
 );
 
-it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfiltered'] as const)(
-  'opens offscreen encrypted search with the ordinary matcher (%s)',
+it.each([
+  'offline root',
+  'offline reply',
+  'offline title',
+  'missing keys',
+  'unfiltered',
+  'start during restore',
+  'clear during restore',
+] as const)(
+  'opens offscreen encrypted search with the ordinary matcher on the first usable frame (%s)',
   async (mode) => {
-    const { mx, page, roomById, reportViewport } = setup(
+    const start = mode === 'start during restore';
+    const clear = mode === 'clear during restore';
+    const { mx, page, frames, roomById, reportViewport } = setup(
       false,
-      mode === 'unfiltered' ? '' : 'lavender'
+      start || mode === 'unfiltered' ? '' : 'lavender'
     );
     const room = roomById.get(ORCHARD)!;
     room.currentState.setStateEvents([
@@ -2758,16 +2771,27 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
         },
       });
     vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+    let resume!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
     const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      if (start || clear) await blocked;
       if (event.getId() === first || mode !== 'missing keys') giveKey(event);
     });
     const release = vi.spyOn(detached, 'releaseDetachedDecryptionsOnAbort');
     const { rerender, unmount } = render(page(false));
-    if (mode === 'unfiltered') {
+    if (start || clear) {
+      await waitFor(() => expect(decrypt).toHaveBeenCalled());
+      rerender(page(false, [], 0, start ? 'lavender' : ''));
+      resume();
+    }
+    if (clear || mode === 'unfiltered') {
       await waitFor(() =>
         expect(screen.getByRole('status').textContent).toContain('Orchard bench')
       );
-      expect(decrypt.mock.calls.map(([event]) => event.getId())).toEqual([first]);
+      expect(screen.getByRole('status').dataset.localRoots).toBe('1');
+      if (!clear) expect(decrypt.mock.calls.map(([event]) => event.getId())).toEqual([first]);
     } else if (mode === 'missing keys') {
       await screen.findByText('empty');
       expect(screen.getByRole('status').dataset.count).toBe('0');
@@ -2779,6 +2803,7 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
     } else {
       const key = getCrossRoomThreadIndexKey(ORCHARD, offscreen);
       expect((await screen.findByText(key)).dataset.count).toBe('1');
+      expect(frames.find((frame) => frame !== 'restoring')).toBe(key);
       act(() => reportViewport({ scrollTop: 100, anchors: [{ key, offset: 0 }] }));
       act(() =>
         reportViewport({
@@ -3164,6 +3189,57 @@ it('updates and clears current tags on a mounted checkpoint-only card', async ()
   await waitFor(() => expect(screen.getByRole('status').dataset.tags).toBe(''));
 });
 
+it('keeps hydrated rows on an equal refresh but still honors removals during the read', async () => {
+  const room = setup().roomById.get(ORCHARD)!;
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const initial = fact('$root', 'Before');
+  await seedFacts(lease, [initial]);
+  const snapshot = createAllThreadsRoomSnapshot(room, lease, new Set(), [initial]);
+  const local = { root: root() };
+  const replies = { timeline: room.getLiveTimeline(), count: 0 };
+  snapshot.commit(initial.id, { fact: initial, local, replies });
+  const page = [(await savedRow())!];
+  snapshot.include(page, true);
+  expect.soft(snapshot.read().get(initial.id)?.fact).toBe(initial);
+  expect.soft(snapshot.read().get(initial.id)?.local).toBe(local);
+  expect.soft(snapshot.read().get(initial.id)?.replies).toBe(replies);
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, [initial.id]);
+  expect(snapshot.read().has(initial.id)).toBe(false);
+  snapshot.include(page, true);
+  expect(snapshot.read().has(initial.id)).toBe(false);
+});
+
+it.each(['during', 'after'])('flushes a newer offscreen edit %s a failed save', async (when) => {
+  const { mx, roomById } = setup();
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const initial = { ...fact('$root', 'Before'), senderId: root().getSender() };
+  await seedFacts(lease, [initial]);
+  const snapshot = createAllThreadsRoomSnapshot(roomById.get(ORCHARD)!, lease, new Set(), [
+    initial,
+  ]);
+  const stop = keepSyncedEdits(mx);
+  const update = (body: string, ts: number) => {
+    const edit = reply(`$edit${ts}`, ts, `* ${body}`, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': { msgtype: 'm.text', body },
+    });
+    mx.emit(ClientEvent.Event, edit);
+    snapshot.retainEdit('$root');
+  };
+  try {
+    update('Intermediate', 200);
+    vi.spyOn(eventRepository, 'saveAllThreadsFacts').mockResolvedValueOnce(false);
+    const pending = snapshot.save(() => true);
+    update('Newest', 300);
+    expect(snapshot.read().get('$root')?.fact.presentation?.root).toBe('Newest');
+    if (when === 'after') await pending;
+    await snapshot.save(() => true);
+    expect((await savedRow())?.presentation?.root).toBe('Newest');
+  } finally {
+    stop();
+  }
+});
+
 it('adopts the stored winner of a competing root update without rewriting neighbors', async () => {
   const room = setup().roomById.get(ORCHARD)!;
   const anchor = fact('$root', 'before');
@@ -3408,23 +3484,39 @@ it('reads older scoped facts only on demand and never drops live roots', async (
   await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(621));
   expect(compact.result.current.threadRecordMap.has('$root')).toBe(true);
   compact.unmount();
-  const space = coldVisit().multi('space');
+  const visit = coldVisit();
+  const space = visit.multi('space');
   await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(512));
   await act(() => space.result.current.checkpoint.loadMore());
   await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(621));
+  const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  const filter = roomThreadFilterAtomFamily(ME, visit.space.roomId);
+  act(() => visit.store.set(filter, { ...createDefaultThreadFilterState(), freeText: 'Row 0' }));
+  expect(space.result.current.displayKeys).toContain(getCrossRoomThreadIndexKey(ORCHARD, '$row0'));
+  expect(space.result.current.checkpoint.hasMore).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+  act(() => visit.store.set(filter, null));
 });
 
-it('includes SDK listing discoveries outside the bounded sidebar index', async () => {
-  const source = coldVisit();
-  const entry = listRoot(source.room, root(), reply('$answer', 450, 'From the listing'));
-  vi.mocked(source.room.fetchRoomThreads).mockResolvedValue(undefined);
-  const space = source.multi('space');
-  await waitFor(() => expect(roomThreadListIsListed(source.room)).toBe(true));
-  expect(source.store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
-  await waitFor(() => expect(space.result.current.displayKeys).toEqual([entry.key]));
-  space.unmount();
-  expect((await savedRow())?.presentation?.preview).toBe('From the listing');
-});
+it.each(['available', 'unavailable'])(
+  'includes SDK listing discoveries outside the sidebar with cache %s',
+  async (cache) => {
+    const source = coldVisit();
+    const entry = listRoot(source.room, root(), reply('$answer', 450, 'From the listing'));
+    vi.mocked(source.room.fetchRoomThreads).mockResolvedValue(undefined);
+    if (cache === 'unavailable')
+      vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockRejectedValueOnce(
+        new Error('offline')
+      );
+    const space = source.multi('space');
+    await waitFor(() => expect(roomThreadListIsListed(source.room)).toBe(true));
+    expect(source.store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
+    await waitFor(() => expect(space.result.current.displayKeys).toEqual([entry.key]));
+    space.unmount();
+    if (cache === 'unavailable') expect(await savedRow()).toBeUndefined();
+    else expect((await savedRow())?.presentation?.preview).toBe('From the listing');
+  }
+);
 
 it('does not open a saved Compact catalogue on an unjoined room', async () => {
   await save(ORCHARD, 'Joined only');
