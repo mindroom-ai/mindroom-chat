@@ -997,14 +997,23 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(getInnerHeight()).toBe('4060px');
     expect(newestY()).toBe(500);
 
-    // Once the reader takes over and scrolls away, the same in-view resize must not follow.
+    // Suppression alone stops direct follow, even at the bottom.
     suppressThreadOpeningPin();
+    fireRowBatch([{ target: row37, height: ROW_HEIGHT + 140 }]);
+    await Promise.resolve();
+    expect(spacer.style.height).toBe('0px');
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(newestY()).toBe(520);
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(getInnerHeight()).toBe('4080px'));
+
+    // A later in-view resize must not follow after the reader scrolls away either.
     scrollElement.scrollTop = 3260;
     scrollElement.dispatchEvent(new Event('scroll'));
     fireRowBatch([{ target: row38, height: ROW_HEIGHT - 20 }]);
     await Promise.resolve();
     expect(spacer.style.height).toBe('0px');
     expect(scrollElement.scrollTop).toBe(3260);
-    expect(getTileTop('$ev-39')).toBe(4000);
+    expect(getTileTop('$ev-39')).toBe(4020);
   });
 });
