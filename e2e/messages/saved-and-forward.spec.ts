@@ -250,11 +250,15 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
     await expect(
       dialog.getByRole('region', { name: group }).getByRole('button', { name })
     ).toHaveAttribute('aria-pressed', 'true');
-    const picker = dialog.getByRole('combobox', { name: 'Send to' });
-    await expect(picker).toHaveValue('');
+    const picker = dialog.getByRole('button', { name: 'Send to' });
+    await expect(picker).toHaveText('Room timeline');
     if (threadId) {
-      await expect(picker.locator(`option[value="${threadId}"]`)).toBeAttached({ timeout: 30_000 });
-      await picker.selectOption(threadId);
+      await picker.click();
+      const option = page
+        .getByRole('menu', { name: 'Send to' })
+        .getByRole('menuitemradio', { name: targetThreadBody, exact: true });
+      await option.click({ timeout: 30_000 });
+      await expect(picker).toHaveText(targetThreadBody);
     }
     if (note) await dialog.getByRole('textbox', { name: 'Add a note (optional)' }).fill(note);
     const received = page.waitForResponse(

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   MatrixEvent,
   MatrixEventEvent,
@@ -12,6 +12,9 @@ import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { installOverlayFocus } from '../../lib/overlayFocus';
+import '../../ui/__tests__/kitSetup';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
@@ -32,14 +35,17 @@ vi.mock('../../matrix/state/mDirectList', async () => {
 vi.mock('./sendForward', () => ({ sendForward: vi.fn() }));
 vi.unmock('../../ui/glass/GlassPrimitives');
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   vi.mocked(loadRoomThreads).mockClear();
   vi.mocked(sendForward).mockReset();
-  setKnownMindroomAgents(viewerId, new Set());
+  act(() => setKnownMindroomAgents(viewerId, new Set()));
 });
 
-function setup(encrypted = false, liveEvent?: MatrixEvent, config?: ClientConfig) {
+function setup(
+  encrypted = false,
+  liveEvent?: MatrixEvent,
+  config?: ClientConfig,
+  { size = ScreenSize.Desktop, opener }: { size?: ScreenSize; opener?: HTMLElement } = {}
+) {
   const { mx, room } = makeUiRoom();
   vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
   const targets = ['!plain', '!encrypted'].map((id, index) => {
@@ -62,21 +68,20 @@ function setup(encrypted = false, liveEvent?: MatrixEvent, config?: ClientConfig
   vi.spyOn(targets[1]!, 'getThreads').mockReturnValue([
     {
       id: '$root',
-      rootEvent: makeUiEvent(),
+      rootEvent: makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Project kickoff' } }),
       liveTimeline: { getEvents: () => [] },
     } as unknown as Thread,
   ]);
   vi.spyOn(mx, 'getRoom').mockImplementation((id) => targets.find((r) => r.roomId === id) ?? null);
-  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
-    new DOMRect(),
-  ] as unknown as DOMRectList);
   const event = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Forward me' } });
   if (liveEvent) vi.spyOn(room, 'findEventById').mockReturnValue(liveEvent);
   const onClose = vi.fn();
   const { unmount } = render(
     <ClientConfigProvider value={config}>
       <MatrixClientProvider value={mx}>
-        <ForwardMessageDialog event={event} room={room} onClose={onClose} />
+        <ScreenSizeProvider value={size}>
+          <ForwardMessageDialog event={event} room={room} onClose={onClose} opener={opener} />
+        </ScreenSizeProvider>
       </MatrixClientProvider>
     </ClientConfigProvider>
   );
@@ -84,6 +89,12 @@ function setup(encrypted = false, liveEvent?: MatrixEvent, config?: ClientConfig
 }
 
 const agentConfirmationLabel = 'Allow agents in this destination to respond';
+const threadTrigger = () => screen.getByRole('button', { name: 'Send to' });
+const threadMenu = () => within(screen.getByRole('menu', { name: 'Send to' }));
+const chooseThread = () => {
+  fireEvent.click(threadTrigger());
+  fireEvent.click(threadMenu().getByRole('menuitemradio', { name: 'Project kickoff' }));
+};
 
 function changeMembership(
   mx: ReturnType<typeof makeUiRoom>['mx'],
@@ -139,31 +150,34 @@ it('does not preview raw tool markers when there is no shareable text', () => {
   expect(screen.queryByText(body)).toBeNull();
 });
 
-it('cancels a stalled attachment forward and ignores a late result', async () => {
-  const event = makeUiEvent(
-    {},
-    { content: { msgtype: 'm.image', body: 'photo.jpg', url: 'mxc://example.org/photo' } }
-  );
-  const { onClose } = setup(false, event);
-  let signal: AbortSignal | undefined;
-  let finish!: (eventId: string) => void;
-  vi.mocked(sendForward).mockImplementation((_mx, options) => {
-    signal = options.signal;
-    return new Promise((resolve) => {
-      finish = resolve;
+it.each(['Cancel forwarding', 'Cancel'])(
+  'aborts a stalled forward with %s and ignores a late result',
+  async (label) => {
+    const event = makeUiEvent(
+      {},
+      { content: { msgtype: 'm.image', body: 'photo.jpg', url: 'mxc://example.org/photo' } }
+    );
+    const { onClose } = setup(false, event);
+    let signal: AbortSignal | undefined;
+    let finish!: (eventId: string) => void;
+    vi.mocked(sendForward).mockImplementation((_mx, options) => {
+      signal = options.signal;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
     });
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  expect(signal?.aborted).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel forwarding' }));
-  expect(signal?.aborted).toBe(true);
-  expect(onClose).toHaveBeenCalledOnce();
-  await act(async () => finish('$late'));
-  expect(onClose).toHaveBeenCalledOnce();
-  expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
-});
+    fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(signal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(signal?.aborted).toBe(true);
+    expect(onClose).toHaveBeenCalledOnce();
+    await act(async () => finish('$late'));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
+  }
+);
 
 it('locks dismissal once delivery starts and unlocks it on a send error', async () => {
   const { onClose } = setup();
@@ -186,6 +200,7 @@ it('locks dismissal once delivery starts and unlocks it on a send error', async 
   expect(screen.queryByRole('button', { name: 'Cancel forwarding' })).toBeNull();
   const close = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });
   expect(close.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
   fireEvent.click(close);
   fireEvent.keyDown(close, { key: 'Escape' });
   expect(signal?.aborted).toBe(false);
@@ -230,9 +245,7 @@ it('requires informed opt-in per destination and thread, and resets it when an a
   chooseRoom('Secure chat');
   expectConfirmationRequired();
   fireEvent.click(checkbox());
-  fireEvent.change(screen.getByRole('combobox', { name: 'Send to' }), {
-    target: { value: '$root' },
-  });
+  chooseThread();
   expectConfirmationRequired();
   fireEvent.click(checkbox());
   changeMembership(mx, room, agentId, 'leave');
@@ -282,27 +295,27 @@ it('requires a new selection when search hides the selected room and thread', ()
   setup();
   const query = screen.getByRole('searchbox');
   const secureChat = () => screen.getByRole('button', { name: 'Secure chat' });
-  const threadPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Send to' });
   const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
   fireEvent.click(secureChat());
-  fireEvent.change(threadPicker(), { target: { value: '$root' } });
+  chooseThread();
 
   fireEvent.change(query, { target: { value: 'secure' } });
-  expect(threadPicker().value).toBe('$root');
+  expect(threadTrigger().textContent).toBe('Project kickoff');
   expect(send.disabled).toBe(false);
 
   fireEvent.change(query, { target: { value: 'plain' } });
   expect(screen.queryByRole('button', { name: 'Secure chat' })).toBeNull();
-  expect(screen.queryByRole('combobox', { name: 'Send to' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Send to' })).toBeNull();
   expect(send.disabled).toBe(true);
   fireEvent.click(send);
   expect(sendForward).not.toHaveBeenCalled();
 
-  fireEvent.change(query, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  expect(document.activeElement).toBe(query);
   expect(secureChat().getAttribute('aria-pressed')).toBe('false');
   expect(send.disabled).toBe(true);
   fireEvent.click(secureChat());
-  expect(threadPicker().value).toBe('');
+  expect(threadTrigger().textContent).toBe('Room timeline');
   expect(send.disabled).toBe(false);
 });
 
@@ -311,8 +324,8 @@ it('lists threads as a cold destination loads and stops loading when it is left'
   const target = mx.getRoom('!plain')!;
   const getThreads = vi.spyOn(target, 'getThreads');
   fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
-  const picker = within(screen.getByRole('combobox', { name: 'Send to' }));
-  expect(picker.getAllByRole('option')).toHaveLength(1);
+  fireEvent.click(threadTrigger());
+  expect(threadMenu().getAllByRole('menuitemradio')).toHaveLength(1);
   expect(loadRoomThreads).toHaveBeenCalledExactlyOnceWith(
     target,
     expect.any(Function),
@@ -323,14 +336,29 @@ it('lists threads as a cold destination loads and stops loading when it is left'
   getThreads.mockReturnValue([
     {
       id: '$older',
-      rootEvent: makeUiEvent({}, { event_id: '$older', room_id: target.roomId }),
+      rootEvent: makeUiEvent(
+        {},
+        {
+          event_id: '$older',
+          room_id: target.roomId,
+          content: { msgtype: 'm.text', body: 'Older thread' },
+        }
+      ),
     } as unknown as Thread,
   ]);
   act(() => onProgress?.());
-  expect(picker.getAllByRole<HTMLOptionElement>('option').map(({ value }) => value)).toEqual([
-    '',
-    '$older',
-  ]);
+  fireEvent.click(threadMenu().getByRole('menuitemradio', { name: 'Older thread' }));
+  expect(threadTrigger().textContent).toBe('Older thread');
+  getThreads.mockReturnValue([]);
+  act(() => onProgress?.());
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
+  fireEvent.click(threadTrigger());
+  const missing = threadMenu().getByRole<HTMLButtonElement>('menuitemradio', {
+    name: /This destination is no longer available/,
+    checked: true,
+  });
+  expect(missing.disabled).toBe(true);
+  fireEvent.click(threadMenu().getByRole('menuitemradio', { name: 'Room timeline' }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
   expect(signal?.aborted).toBe(true);
@@ -347,8 +375,8 @@ it('refreshes a cold encrypted destination thread title only on decryption in th
   const listeners = () => mx.listeners(MatrixEventEvent.Decrypted);
   const initialListeners = listeners();
   fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
-  const picker = within(screen.getByRole('combobox', { name: 'Send to' }));
-  expect(picker.getAllByRole('option')).toHaveLength(1);
+  fireEvent.click(threadTrigger());
+  expect(threadMenu().getAllByRole('menuitemradio')).toHaveLength(1);
 
   const root = new MatrixEvent({
     event_id: '$cold-root',
@@ -359,7 +387,7 @@ it('refreshes a cold encrypted destination thread title only on decryption in th
   getThreads.mockReturnValue([{ id: '$cold-root', rootEvent: root } as unknown as Thread]);
   const [, onProgress] = vi.mocked(loadRoomThreads).mock.calls[0]!;
   act(() => onProgress?.());
-  expect(picker.getByRole('option', { name: 'Untitled thread' })).toBeTruthy();
+  expect(threadMenu().getByRole('menuitemradio', { name: 'Untitled thread' })).toBeTruthy();
 
   await root.attemptDecryption({
     decryptEvent: async () => ({
@@ -378,9 +406,10 @@ it('refreshes a cold encrypted destination thread title only on decryption in th
     });
 
   await notifyDecrypted(new MatrixEvent({ room_id: '!plain' }));
-  expect(picker.getByRole('option', { name: 'Untitled thread' })).toBeTruthy();
+  expect(threadMenu().getByRole('menuitemradio', { name: 'Untitled thread' })).toBeTruthy();
   await notifyDecrypted(root);
-  expect(picker.getByRole('option', { name: 'Decrypted thread title' })).toBeTruthy();
+  expect(threadMenu().getByRole('menuitemradio', { name: 'Decrypted thread title' })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
   const secureListener = listeners().find((listener) => !initialListeners.includes(listener));
   expect(secureListener).toBeDefined();
@@ -401,9 +430,8 @@ it('filters destinations, offers room timeline by default, and presents errors w
       name: 'Secure chat',
     })
   );
-  const thread = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Send to' });
-  expect(thread.value).toBe('');
-  fireEvent.change(thread, { target: { value: '$root' } });
+  expect(threadTrigger().textContent).toBe('Room timeline');
+  chooseThread();
   fireEvent.change(screen.getByRole('textbox', { name: 'Add a note (optional)' }), {
     target: { value: 'note' },
   });
@@ -450,4 +478,38 @@ it('blocks forwarding when the live timeline event is redacted while the dialog 
   expect(send.disabled).toBe(true);
   fireEvent.click(send);
   expect(sendForward).not.toHaveBeenCalled();
+});
+
+it('on mobile, dismisses the thread menu before the sheet and restores the explicit opener', async () => {
+  const stopTracking = installOverlayFocus();
+  const { unmount: removeOpener } = render(<button type="button">Message actions</button>);
+  const opener = screen.getByRole('button', { name: 'Message actions' });
+  try {
+    const { onClose, unmount } = setup(false, undefined, undefined, {
+      size: ScreenSize.Mobile,
+      opener,
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Forward message' });
+    expect(dialog.closest('[data-modal-layer]')).toBeNull();
+    expect(document.activeElement).not.toBe(within(dialog).getByRole('searchbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
+    const trigger = threadTrigger();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const timeline = threadMenu().getByRole('menuitemradio', {
+      name: 'Room timeline',
+      checked: true,
+    });
+    expect(document.activeElement).toBe(timeline);
+    fireEvent.keyDown(timeline, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+    unmount();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  } finally {
+    stopTracking();
+    removeOpener();
+  }
 });

@@ -12,8 +12,9 @@ import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import { EventTimeline, KnownMembership, type Room, type RoomMember } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
-import classNames from 'classnames';
 import { RoomIcon } from '../../avatars/RoomAvatar';
+import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
+import { isComposingKey } from '../../lib/keyboard';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getPowersLevelFromMatrixEvent } from '../../matrix/hooks/usePowerLevels';
 import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -25,7 +26,10 @@ import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import { ActionDialog } from '../../ui/ActionDialog';
+import { ownDirectionLine } from '../../ui/directional';
+import { KitButton } from '../../ui/kit/Button';
+import { FormSheet } from '../../ui/kit/FormSheet';
+import { TextField } from '../../ui/kit/TextField';
 import * as css from './ForkToRoomDialog.css';
 
 /**
@@ -100,6 +104,8 @@ export function ForkToRoomDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const screenSize = useScreenSizeContext();
+  const [focusSearch] = useState(screenSize !== ScreenSize.Mobile);
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
   const trustVersion = useAgentTrustVersion();
@@ -109,6 +115,9 @@ export function ForkToRoomDialog({
   const [activeIndex, setActiveIndex] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  useLayoutEffect(() => {
+    if (focusSearch) searchRef.current?.focus({ preventScroll: true });
+  }, [focusSearch]);
 
   const sourceRoomName = sourceRoom.name || sourceRoom.roomId;
 
@@ -219,9 +228,10 @@ export function ForkToRoomDialog({
     }));
   }, [filteredCandidates, memberRevision, myUserId, sourceRoom, trustVersion]);
 
-  useEffect(() => {
+  const search = (value: string) => {
+    setQuery(value);
     setActiveIndex(0);
-  }, [query]);
+  };
 
   const optionId = (index: number) => `${listId}-option-${index}`;
   const activeOptionId = clampedIndex >= 0 ? optionId(clampedIndex) : undefined;
@@ -234,13 +244,13 @@ export function ForkToRoomDialog({
   }, [activeOptionId]);
 
   const handleKeyDown = (evt: KeyboardEvent<HTMLInputElement>) => {
-    if (filtered.length === 0) return;
+    if (filtered.length === 0 || isComposingKey(evt)) return;
     if (evt.key === 'ArrowDown') {
       evt.preventDefault();
-      setActiveIndex((current) => (current + 1) % filtered.length);
+      setActiveIndex((clampedIndex + 1) % filtered.length);
     } else if (evt.key === 'ArrowUp') {
       evt.preventDefault();
-      setActiveIndex((current) => (current - 1 + filtered.length) % filtered.length);
+      setActiveIndex((clampedIndex - 1 + filtered.length) % filtered.length);
     } else if (evt.key === 'Home') {
       evt.preventDefault();
       setActiveIndex(0);
@@ -255,29 +265,34 @@ export function ForkToRoomDialog({
     }
   };
 
+  const title = t('threadFork.forkToRoomTitle');
+  const searchLabel = t('threadFork.forkToRoomSearchPlaceholder');
   return (
-    <ActionDialog
-      label={t('threadFork.forkToRoomTitle')}
-      onClose={onClose}
-      busy={false}
-      initialFocus={() => searchRef.current ?? false}
-    >
-      <input
+    <FormSheet title={title} onClose={onClose} closeLabel={t('sharedUi.textViewer.close')}>
+      <TextField
         ref={searchRef}
         type="search"
         role="combobox"
         aria-expanded="true"
         aria-controls={listId}
         aria-activedescendant={activeOptionId}
-        aria-label={t('threadFork.forkToRoomSearchPlaceholder')}
-        placeholder={t('threadFork.forkToRoomSearchPlaceholder')}
-        className={css.SearchInput}
+        ariaLabel={searchLabel}
+        placeholder={searchLabel}
+        dir="auto"
+        before={<Icon size="100" src={Icons.Search} aria-hidden />}
+        clear={query ? { label: t('sharedUi.kit.clear'), onClear: () => search('') } : undefined}
         data-fork-room-search=""
         value={query}
-        onChange={(evt) => setQuery(evt.target.value)}
+        onChange={(evt) => search(evt.currentTarget.value)}
         onKeyDown={handleKeyDown}
       />
-      <div id={listId} role="listbox" className={css.List} data-fork-room-list="">
+      <div
+        id={listId}
+        role="listbox"
+        aria-label={title}
+        className={css.List}
+        data-fork-room-list=""
+      >
         {filtered.length === 0 ? (
           <Text size="T200" priority="300" className={css.EmptyState}>
             {t('threadFork.forkToRoomEmpty')}
@@ -286,20 +301,24 @@ export function ForkToRoomDialog({
           filtered.map((item, index) => {
             const active = index === clampedIndex;
             return (
-              <button
+              <KitButton
                 key={item.room.roomId}
                 id={optionId(index)}
                 type="button"
                 role="option"
                 aria-selected={active}
                 data-fork-room-id={item.room.roomId}
-                className={classNames(css.RoomRow, active && css.RoomRowActive)}
+                className={css.RoomRow}
+                tone={active ? 'primary' : 'neutral'}
+                fill={active ? 'Soft' : 'None'}
+                tabIndex={-1}
+                onMouseDown={(evt) => evt.preventDefault()}
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => onSelect(item.room.roomId)}
               >
                 <span className={css.RoomTitle}>
                   <RoomIcon joinRule={item.room.getJoinRule?.()} size="100" />
-                  <Text as="span" size="T300" truncate>
+                  <Text as="span" size="T300" truncate {...ownDirectionLine}>
                     {item.name}
                   </Text>
                 </span>
@@ -311,11 +330,11 @@ export function ForkToRoomDialog({
                     </Text>
                   </span>
                 )}
-              </button>
+              </KitButton>
             );
           })
         )}
       </div>
-    </ActionDialog>
+    </FormSheet>
   );
 }
