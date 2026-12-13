@@ -103,11 +103,12 @@ export function ThreadFilterPanel({
       aria-label={label}
       onKeyDown={handleKeyDown}
       onMouseDown={(event) => {
-        // Keep focus on pointer presses in the list or on Clear so Safari does not close on blur.
+        // Keep focus on list presses and around the Clear slot so Safari does not close on blur.
         const { target } = event;
         if (
           target instanceof Element &&
-          (target.closest('button') || listRef.current?.contains(target))
+          target !== searchRef.current &&
+          (target.closest(`.${css.PopoverField}`) || listRef.current?.contains(target))
         ) {
           event.preventDefault();
         }
@@ -115,6 +116,7 @@ export function ThreadFilterPanel({
       {...dataPart(name, 'panel')}
     >
       <TextField
+        className={css.PopoverField}
         ref={searchRef}
         type="search"
         clear={query ? { label: t('commandPalette.clearSearch'), onClear: clearQuery } : undefined}

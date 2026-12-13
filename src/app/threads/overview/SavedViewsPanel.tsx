@@ -137,6 +137,7 @@ export function SavedViewsPanel({
         {editing ? (
           <div className={css.SavedViewField}>
             <TextField
+              className={shared.PopoverField}
               {...nameInput}
               ref={focusRename}
               ariaLabel={renameLabel}
@@ -201,6 +202,7 @@ export function SavedViewsPanel({
       <form className={shared.OptionRow} onSubmit={submitName}>
         <div className={css.SavedViewField}>
           <TextField
+            className={shared.PopoverField}
             {...nameInput}
             ref={saveInput}
             disabled={!canSave}

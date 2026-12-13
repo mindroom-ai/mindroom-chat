@@ -23,6 +23,13 @@ export const Panel = style({
   rowGap: config.space.S100,
 });
 
+// Keep the inset part of the native input so an edge press does not blur the popover.
+export const PopoverField = style({ selectors: { '&&&': { padding: 0 } } });
+globalStyle(`${PopoverField} > input`, { paddingInline: toRem(10) });
+// Folds renders the trailing slot as a sibling, with its own flex gap.
+globalStyle(`${PopoverField}:has(> button) > input`, { paddingInlineEnd: 0 });
+globalStyle(`${PopoverField} > button`, { marginInlineEnd: toRem(10) });
+
 const markerTone = { surface: color.Secondary.Container, text: color.Secondary.OnContainer };
 const excludedTone = { surface: color.Critical.Container, text: color.Critical.OnContainer };
 

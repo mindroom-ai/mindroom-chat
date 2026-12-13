@@ -89,6 +89,8 @@ it('clears search in one click without making Clear an arrow-key stop', () => {
   fireEvent.keyDown(search, { key: 'ArrowDown' });
   expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Alpha' }));
 
+  expect(fireEvent.mouseDown(search)).toBe(true);
+  expect(fireEvent.mouseDown(search.parentElement!)).toBe(false);
   expect(fireEvent.mouseDown(clear)).toBe(false);
   clear.focus();
   fireEvent.click(clear);
