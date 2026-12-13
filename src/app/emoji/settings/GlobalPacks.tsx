@@ -3,13 +3,14 @@ import { Box, Checkbox, Text, color } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
+import { DialogCloseButton } from '../../ui/DialogChrome';
 import { SheetFooter, SheetTitleBar } from '../../ui/DialogChrome.css';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../../ui/ModalLayer';
 import { KitButton } from '../../ui/kit/Button';
 import * as sheetCss from '../../ui/kit/FormSheet.css';
 import { SheetActions } from '../../ui/kit/PropertyList';
+import { PageScroll } from '../../ui/page/PageScroll';
 import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
 import { SettingTile } from '../../ui/SettingTile';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -145,19 +146,22 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
   return (
     <ModalLayer aria-label={title} onClose={requestClose} busy={saving}>
       <Dialog className={classNames(sheetCss.Sheet, glassDenseOverBackdrop)}>
-        <Header size="500" className={classNames(sheetCss.Header, SheetTitleBar)}>
-          <Box grow="Yes">
-            <Text as="h2" size="H4">
-              {title}
-            </Text>
-          </Box>
-          <DialogCloseButton
-            label={t(`${GLOBAL}.close`)}
-            onClick={requestClose}
-            disabled={saving}
-          />
-        </Header>
-        <SheetScrollArea>
+        <PageScroll
+          header={
+            <Header size="500" className={SheetTitleBar}>
+              <Box grow="Yes">
+                <Text as="h2" size="H4">
+                  {title}
+                </Text>
+              </Box>
+              <DialogCloseButton
+                label={t(`${GLOBAL}.close`)}
+                onClick={requestClose}
+                disabled={saving}
+              />
+            </Header>
+          }
+        >
           <Box className={sheetCss.Content} direction="Column" gap="500">
             {groups.length === 0 ? (
               <SettingTile
@@ -177,7 +181,7 @@ function RoomPacksChooser({ requestClose }: { requestClose: () => void }) {
               ))
             )}
           </Box>
-        </SheetScrollArea>
+        </PageScroll>
         <div className={SheetFooter}>
           <SheetActions>
             {failed && (

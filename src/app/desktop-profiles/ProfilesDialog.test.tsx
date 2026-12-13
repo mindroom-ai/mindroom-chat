@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Provider } from 'jotai';
+import type { ReactNode } from 'react';
 import {
   DESKTOP_PROFILE_PRESETS,
   type DesktopBridge,
@@ -10,6 +11,8 @@ import {
 } from '../lib/desktopBridge';
 import { appJotaiStore } from '../lib/state/jotaiStore';
 import { installOverlayFocus } from '../lib/overlayFocus';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { Modal500 } from '../ui/Modal500';
 import { desktopProfilesModalAtom, openDesktopProfiles } from './desktopProfilesModal';
 import ProfilesHost from './ProfilesHost';
 
@@ -30,10 +33,11 @@ vi.mock('focus-trap-react', async (original) => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   appJotaiStore.set(desktopProfilesModalAtom, null);
 });
 const preview = 'data:image/png;base64,AA==';
-function setup() {
+function setup(settings?: ReactNode) {
   const list = vi.fn<DesktopProfilesBridge['list']>().mockResolvedValue({
     ok: true,
     value: {
@@ -70,6 +74,7 @@ function setup() {
   render(
     <Provider store={appJotaiStore}>
       <button type="button">Manage profiles</button>
+      {settings}
       <ProfilesHost bridge={bridge} profiles={profiles} />
     </Provider>
   );
@@ -171,6 +176,36 @@ it('selects and moves focus between presets with wrapping and RTL arrow keys', a
   move('ArrowLeft', 1);
   move('ArrowRight', 0);
   move('ArrowUp', 5);
+  move('Home', 0);
+  move('End', 5);
+});
+
+it('keeps Settings open when using Profiles in a narrow desktop window', async () => {
+  vi.stubGlobal('innerWidth', 700);
+  const requestClose = vi.fn();
+  setup(
+    <ScreenSizeProvider value={ScreenSize.Mobile}>
+      <Modal500 requestClose={requestClose}>
+        <h2>Settings</h2>
+        <button type="button">Settings action</button>
+      </Modal500>
+    </ScreenSizeProvider>
+  );
+  await act(async () => {
+    openDesktopProfiles();
+    await import('./ProfilesDialog');
+  });
+  await screen.findByText('Work');
+  const create = button('New profile');
+  fireEvent.pointerDown(create, { pointerType: 'mouse' });
+  fireEvent.mouseDown(create);
+  fireEvent.pointerUp(create, { pointerType: 'mouse' });
+  fireEvent.mouseUp(create);
+  fireEvent.click(create);
+
+  expect(requestClose).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
+  expect(screen.getByRole('textbox', { name: 'Profile name' })).toBeTruthy();
 });
 
 it('returns focus to the explicit opener when the lazy sheet closes', async () => {

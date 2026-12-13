@@ -26,7 +26,7 @@ const crypto = vi.hoisted(() => ({
   bootstrapSecretStorage: vi.fn(async () => undefined),
 }));
 
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
   const passthrough =
     (tag: string) =>
     ({ as, children, ...props }: { as?: string; children?: React.ReactNode }) =>
@@ -37,6 +37,7 @@ vi.mock('folds', () => {
     </button>
   );
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: passthrough('div'),
     Button: ({
       before,
@@ -54,7 +55,7 @@ vi.mock('folds', () => {
     Chip: button,
     Icon: () => null,
     IconButton: button,
-    Icons: { Check: 'check', Cross: 'cross' },
+    Icons: { Check: 'check', Cross: 'cross', Eye: 'eye', EyeBlind: 'eye-blind' },
     Overlay: ({ children }: { children?: React.ReactNode }) => (
       <section data-overlay>{children}</section>
     ),
@@ -62,12 +63,6 @@ vi.mock('folds', () => {
     OverlayCenter: passthrough('div'),
     Spinner: () => <i data-spinner />,
     Text: passthrough('span'),
-    color: { Critical: { Main: 'red' } },
-    config: {
-      borderWidth: { B300: '1px' },
-      radii: { R400: '4px' },
-      space: { S100: '4px', S200: '8px', S300: '12px', S400: '16px' },
-    },
   };
 });
 vi.mock('focus-trap-react', () => ({
@@ -87,9 +82,6 @@ vi.mock('../../ui/glass/GlassPrimitives', () => ({
       {children}
     </button>
   ),
-}));
-vi.mock('../../ui/PasswordInput', () => ({
-  PasswordInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({
