@@ -20,7 +20,7 @@ import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './sty
 
 vi.unmock('../ui/glass/GlassPrimitives');
 vi.mock('./reminders/useRemindersTransport', () => ({
-  useRemindersTransports: vi.fn().mockReturnValue([]),
+  useRemindersTransports: vi.fn().mockReturnValue({ candidates: [], discoveryPending: false }),
 }));
 
 vi.mock('react-i18next', async () => {
@@ -249,7 +249,12 @@ describe('Message toolbar on a phone', () => {
     const { route, send } = matrixRoute();
     mockRoomAgent(true);
     send.mockResolvedValue(new Response(null, { status: 200 }));
-    vi.mocked(useRemindersTransports).mockClear().mockReturnValue([route]);
+    vi.mocked(useRemindersTransports)
+      .mockClear()
+      .mockReturnValue({
+        candidates: [route],
+        discoveryPending: false,
+      });
     const { text } = await mountMessage(
       false,
       undefined,
@@ -279,7 +284,12 @@ describe('Message toolbar on a phone', () => {
     mockRoomAgent(false);
     const { route, send } = matrixRoute();
     send.mockResolvedValue(new Response(null, { status: 200 }));
-    vi.mocked(useRemindersTransports).mockClear().mockReturnValue([route]);
+    vi.mocked(useRemindersTransports)
+      .mockClear()
+      .mockImplementation((enabled = true) => ({
+        candidates: enabled ? [route] : [],
+        discoveryPending: false,
+      }));
     const { text } = await mountMessage(
       false,
       undefined,

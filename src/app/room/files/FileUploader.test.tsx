@@ -13,7 +13,6 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileUploader } from './FileUploader';
 import { deferred, entry, rejectOnAbort, testApi } from './fixtures.test.shared';
-import { filesText } from './strings';
 import { RoomFilesError } from './types';
 import { useRoomFilesMutations } from './useRoomFiles';
 
@@ -36,7 +35,13 @@ function Harness({ api, refresh }: { api: ReturnType<typeof testApi>; refresh: (
   const versionPicker = useRef(null);
   return (
     <section ref={panelRef} aria-label="Room files">
-      {changes.notice?.kind === 'uncertain' && <p role="alert">{filesText.uncertain}</p>}
+      {changes.notice?.kind === 'uncertain' && (
+        <p role="alert">
+          {
+            'The change may have completed. Room files were refreshed. Check the result before trying again.'
+          }
+        </p>
+      )}
       <FileUploader
         api={api}
         changes={changes}
@@ -189,7 +194,11 @@ it('does not reopen the conflict after cancelling a replacement with an uncertai
   await waitFor(() => expect(api.uploadVersion).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel upload of notes.txt' }));
 
-  expect(await screen.findByText(filesText.uncertain)).toBeTruthy();
+  expect(
+    await screen.findByText(
+      'The change may have completed. Room files were refreshed. Check the result before trying again.'
+    )
+  ).toBeTruthy();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(api.uploadVersion.mock.lastCall?.[3].aborted).toBe(true);
   expect(api.uploadVersion).toHaveBeenCalledTimes(1);
@@ -214,7 +223,11 @@ it.each([
     act(() => picker([first, ...rest]));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel upload of first.txt' }));
 
-    expect(await screen.findByText(filesText.uncertain)).toBeTruthy();
+    expect(
+      await screen.findByText(
+        'The change may have completed. Room files were refreshed. Check the result before trying again.'
+      )
+    ).toBeTruthy();
     expect(api.upload).toHaveBeenCalledExactlyOnceWith(
       first,
       first.name,
@@ -244,7 +257,11 @@ it('reports the skipped file and keeps the notice when the first upload outcome 
     'folder',
     expect.any(AbortSignal)
   );
-  expect(screen.getByText(filesText.uncertain)).toBeTruthy();
+  expect(
+    screen.getByText(
+      'The change may have completed. Room files were refreshed. Check the result before trying again.'
+    )
+  ).toBeTruthy();
   expect(screen.getByText('1 remaining file was not uploaded.')).toBeTruthy();
 });
 

@@ -44,6 +44,7 @@ import {
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
 import { useInert } from '../lib/hooks/useInert';
+import { usePaneCollapsed, usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
 import {
   CONVERSATION_MIN_WIDTH,
@@ -63,6 +64,7 @@ import {
   SWIPE_UNDER_THREAD,
   type LiveThreadBackUnder,
 } from '../navigation/phonePageSlide';
+import { phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
 import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerContext';
 import { useRoomViewThreadState, type LiveRoomPeekFocus } from './useRoomViewThreadState';
@@ -96,7 +98,7 @@ const COLUMN_STYLE: CSSProperties = {
 
 export type RoomViewProps = Omit<
   RoomViewHeaderProps,
-  'threadId' | 'threadFilterState' | 'passive'
+  'threadId' | 'threadFilterState' | 'passive' | 'openPoll'
 > & {
   room: Room;
   isAgentDm?: boolean;
@@ -203,6 +205,7 @@ export function RoomView(props: RoomViewProps) {
   const canCancelJobs = permissions.event(BACKGROUND_JOB_CANCEL_EVENT, myUserId);
 
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const phoneLayerOpen = useAtomValue(phoneLayerOpenAtom);
   const spaceUnderLayer = useSpaceUnderLayer();
   const allThreadsUnderLayer = useAllThreadsUnderLayer();
   type LiveLayerState =
@@ -609,6 +612,25 @@ export function RoomView(props: RoomViewProps) {
   const onShowBeside = columnFills && threadLayout.roomy ? showBeside : undefined;
   const onShowFull = columnFills || besideWhileSecond ? undefined : showFull;
   const isSameRoomForkDraft = !crossRoomFork && Boolean(openThreadId && isEventId(forkAt));
+  const parentCollapsed = usePaneCollapsed();
+  const parentPassive = usePassivePeek();
+  const [pollOpener, setPollOpener] = useState<() => void>();
+  const publishPollOpener = useCallback((open: (() => void) | undefined) => {
+    setPollOpener(() => open);
+  }, []);
+  // Only one composer publishes at a time. A fork does not take polls, but the room's own
+  // composer can still take one if the fork is beside it rather than over it.
+  const useThreadPollOpener = columnOpen && !isSameRoomForkDraft && !crossRoomFork;
+  const canOfferPoll =
+    !(phone && phoneLayerOpen) &&
+    !covered &&
+    !behindPanel &&
+    !parentCollapsed &&
+    !parentPassive &&
+    !peekingForwardOnly;
+  const offerRoomPoll = canOfferPoll && !useThreadPollOpener && composerShown && !hidden;
+  const offerThreadPoll = canOfferPoll && useThreadPollOpener;
+  const openPoll = offerRoomPoll || offerThreadPoll ? pollOpener : undefined;
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
   const { handleExitThread, threadFilterState } = threadState;
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
@@ -665,6 +687,7 @@ export function RoomView(props: RoomViewProps) {
           threadFilterState={threadFilterState}
           onFocusComposer={focusScheduleComposer}
           canEditSchedule={canEditThreadSchedule}
+          openPoll={columnFills ? openPoll : undefined}
           {...stableHeaderProps}
         />
         {!peekingForwardOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
@@ -672,8 +695,10 @@ export function RoomView(props: RoomViewProps) {
     ),
     [
       canEditThreadSchedule,
+      columnFills,
       focusScheduleComposer,
       hasMindroomAgents,
+      openPoll,
       stableHeaderProps,
       peekingForwardOnly,
       renderedThreadId,
@@ -743,6 +768,7 @@ export function RoomView(props: RoomViewProps) {
               threadSections={threadState.threadSections}
               onFocusComposer={focusScheduleComposer}
               canEditSchedule={composerShown && !hidden}
+              openPoll={columnFills ? undefined : openPoll}
               {...stableHeaderProps}
             />
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
@@ -763,6 +789,7 @@ export function RoomView(props: RoomViewProps) {
               onRoomMessageSent={onRoomMessageSent}
               pendingThread={pendingThread}
               pauseModelDiscovery={peekingOnly}
+              onPollOpenerChange={offerRoomPoll ? publishPollOpener : undefined}
             />
           )
         }
@@ -862,6 +889,7 @@ export function RoomView(props: RoomViewProps) {
                 }
                 onUnmount={crossRoomFork || peekingForwardOnly ? undefined : onColumnGone}
                 focusRef={peekingForwardOnly ? undefined : focusColumn}
+                onPollOpenerChange={offerThreadPoll ? publishPollOpener : undefined}
                 // Files dropped anywhere on the column, its header too, go to the thread's composer.
                 fileDropContainerRef={columnRef}
               />

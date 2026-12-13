@@ -423,6 +423,31 @@ describe('useCommandPaletteCommands room commands and shortcuts', () => {
     expect(now).toHaveBeenCalledTimes(1);
   });
 
+  it('searches room commands by keyword and never retargets a captured poll command', () => {
+    const openPoll = vi.fn();
+    const replaced = vi.fn();
+    const poll = {
+      id: 'createPoll',
+      label: 'Create poll',
+      icon: Icons.UnorderList,
+      keywords: ['survey'],
+      run: openPoll,
+      requiresSameRun: true,
+    } as const;
+    mocks.roomCommands = [poll];
+    const { result } = render();
+    const row = find(result.current.actions, 'room-command:createPoll');
+    expect(row.keywords).toEqual(['survey']);
+
+    mocks.roomCommands = [{ ...poll }];
+    row.onSelect?.();
+    expect(openPoll).toHaveBeenCalledOnce();
+    mocks.roomCommands = [{ ...poll, run: replaced }];
+    row.onSelect?.();
+    expect(openPoll).toHaveBeenCalledOnce();
+    expect(replaced).not.toHaveBeenCalled();
+  });
+
   it('offers the steps to an unread room only while a room is unread', () => {
     mocks.handlers.add('nextUnread');
     mocks.handlers.add('previousUnread');

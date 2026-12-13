@@ -1,7 +1,7 @@
 import { isRecord } from '../lib/isRecord';
 import {
   readMindroomJson,
-  readMindroomRefusal,
+  readMindroomBody,
   readMindroomResponse,
   STATUS_READ_TIMEOUTS,
   type MindroomFetch,
@@ -15,7 +15,6 @@ import {
   type AgentActionFilters,
   type AgentActionListResponse,
 } from './agentAuditTypes';
-import { auditStrings } from './strings';
 
 const AGENT_ACTIONS_PATH = '/api/audit/agent-actions';
 
@@ -65,10 +64,18 @@ const trimmed = (value: string | undefined, maxLength?: number) => {
   return Array.from(text).slice(0, maxLength).join('').trimEnd();
 };
 
+export type AuditFilterErrorCode = 'invalidDate' | 'reversedDates';
+
+export class AuditFilterError extends RangeError {
+  constructor(readonly code: AuditFilterErrorCode) {
+    super(code);
+  }
+}
+
 const utcDate = (value?: string): string | undefined => {
   if (!value?.trim()) return undefined;
   const date = new Date(value.trim());
-  if (!Number.isFinite(date.getTime())) throw new RangeError(auditStrings.invalidDate);
+  if (!Number.isFinite(date.getTime())) throw new AuditFilterError('invalidDate');
   return date.toISOString();
 };
 
@@ -76,7 +83,7 @@ export const normalizeAgentActionFilters = (filters: AgentActionFilters): AgentA
   const since = utcDate(filters.since);
   const until = utcDate(filters.until);
   if (since && until && Date.parse(since) > Date.parse(until))
-    throw new RangeError(auditStrings.reversedDates);
+    throw new AuditFilterError('reversedDates');
   return {
     room_id: trimmed(filters.room_id, 1024),
     agent_name: trimmed(filters.agent_name, 128),
@@ -112,23 +119,23 @@ type FailureKind =
   | 'invalid_response'
   | 'network';
 
-const failureText: Record<FailureKind, string> = {
-  unsupported: auditStrings.unsupported,
-  not_found: auditStrings.notFound,
-  forbidden: auditStrings.forbidden,
-  unavailable: auditStrings.unavailable,
-  bad_cursor: auditStrings.badCursor,
-  invalid_query: auditStrings.invalidQuery,
-  invalid_response: auditStrings.invalidResponse,
-  network: auditStrings.network,
-};
+const failureKeys = {
+  unsupported: 'featureUi.agentAudit.unsupported',
+  not_found: 'featureUi.agentAudit.notFound',
+  forbidden: 'featureUi.agentAudit.forbidden',
+  unavailable: 'featureUi.agentAudit.unavailable',
+  bad_cursor: 'featureUi.agentAudit.badCursor',
+  invalid_query: 'featureUi.agentAudit.invalidQuery',
+  invalid_response: 'featureUi.agentAudit.invalidResponse',
+  network: 'featureUi.agentAudit.network',
+} as const satisfies Record<FailureKind, string>;
 
 type AuditFailure = {
   ok: false;
   kind: FailureKind;
   source: 'endpoint' | 'transport' | 'client';
   status: number;
-  message: string;
+  filterError?: AuditFilterErrorCode;
 };
 
 export type AgentAuditResult<T> = { ok: true; data: T } | AuditFailure;
@@ -171,8 +178,8 @@ const fetchAudit = async <T>(
         if (!response.ok) {
           observedRefusalStatus = response.status;
           const kind = endpointFailureKind(response.status, endpoint);
-          const { message } = await readMindroomRefusal(response, failureText[kind]);
-          return { ok: false, kind, source: 'endpoint', status: response.status, message };
+          await readMindroomBody(response);
+          return { ok: false, kind, source: 'endpoint', status: response.status };
         }
         const raw = await readMindroomJson(response).catch((error: unknown) => {
           if (error instanceof SyntaxError) return null;
@@ -185,7 +192,6 @@ const fetchAudit = async <T>(
               kind: 'invalid_response',
               source: 'endpoint',
               status: response.status,
-              message: auditStrings.invalidResponse,
             };
       }
     );
@@ -199,7 +205,6 @@ const fetchAudit = async <T>(
         kind,
         source: 'endpoint',
         status: observedRefusalStatus,
-        message: failureText[kind],
       };
     }
     const status = error instanceof MindroomServerError ? error.status : 0;
@@ -208,8 +213,6 @@ const fetchAudit = async <T>(
       source: 'transport',
       kind: status === 404 ? 'unsupported' : status === 403 ? 'forbidden' : 'network',
       status,
-      message:
-        status === 404 || status === 403 ? auditStrings.signInUnavailable : auditStrings.network,
     };
   }
 };
@@ -224,13 +227,13 @@ export const fetchAgentActions = async (
   try {
     path = buildAgentActionsPath(filters, cursor);
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
+    if (!(error instanceof AuditFilterError)) throw error;
     return {
       ok: false,
       kind: 'invalid_query',
       source: 'client',
       status: 422,
-      message: error.message,
+      filterError: error.code,
     };
   }
   return fetchAudit(transport, path, 'list', isAgentActionListResponse, signal);
@@ -247,7 +250,6 @@ export const fetchAgentActionDetail = async (
       kind: 'invalid_query',
       source: 'client',
       status: 422,
-      message: auditStrings.invalidQuery,
     };
   }
   return fetchAudit(
@@ -261,7 +263,7 @@ export const fetchAgentActionDetail = async (
 
 export class AgentAuditError extends Error {
   constructor(readonly failure: AuditFailure) {
-    super(failure.message);
+    super(failure.kind);
     this.name = 'AgentAuditError';
   }
 }
@@ -271,9 +273,10 @@ export const unwrapAgentAuditResult = <T>(result: AgentAuditResult<T>): T => {
   return result.data;
 };
 
-export const agentAuditErrorMessage = (error: Error): string => {
-  if (!(error instanceof AgentAuditError)) return auditStrings.network;
-  const { kind, source, message } = error.failure;
-  // Present stable state-specific copy, not implementation details from server refusals.
-  return source === 'endpoint' ? failureText[kind] : message;
+export const agentAuditErrorKey = (error: Error) => {
+  if (!(error instanceof AgentAuditError)) return failureKeys.network;
+  const { kind, source, filterError } = error.failure;
+  if (source === 'transport' && (kind === 'unsupported' || kind === 'forbidden'))
+    return 'featureUi.agentAudit.signInUnavailable';
+  return filterError ? (`featureUi.agentAudit.${filterError}` as const) : failureKeys[kind];
 };

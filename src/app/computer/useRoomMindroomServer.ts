@@ -173,7 +173,7 @@ export const useRoomMindroomServerMap = (
       mx.removeListener(RoomMemberEvent.Membership, onMember);
     };
   }, [mx, enabled, ready, refresh]);
-  return useMemo((): ReadonlyMap<string, MindroomTransport> => {
+  const routes = useMemo((): ReadonlyMap<string, MindroomTransport> => {
     void version;
     if (bindingState === 'pending') return EMPTY_ROUTES;
     const directs = deploymentUrl
@@ -210,4 +210,5 @@ export const useRoomMindroomServerMap = (
     }
     return routes;
   }, [mx, bindingState, trusted, deploymentUrl, version, roomIds]);
+  return { routes, pending: enabled && !ready };
 };

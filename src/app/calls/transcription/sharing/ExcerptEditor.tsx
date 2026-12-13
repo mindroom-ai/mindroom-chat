@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useId, useMemo, useState } from 'react';
 import { Button, Input, Text } from 'folds';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -18,7 +19,6 @@ import {
   toggleTurn,
   type ExcerptDraft,
 } from './segments';
-import { shareStrings as s } from './strings';
 import * as css from './CallTranscriptShareDialog.css';
 
 type ExcerptEditorProps = {
@@ -42,19 +42,23 @@ export function ExcerptEditor({
   rooms,
   sourceEncrypted,
 }: ExcerptEditorProps) {
+  const { t, i18n } = useTranslation();
+  const { language } = i18n;
   const titleId = useId();
   const [anchor, setAnchor] = useState<number>();
   // The SDK mutates rooms in place. The picker list refreshes when room state changes.
   const resolveSpeaker = useMemo(() => {
     void rooms;
-    return excerptSpeakerResolver(sourceRoom);
-  }, [rooms, sourceRoom]);
+    return excerptSpeakerResolver(t, sourceRoom);
+  }, [rooms, sourceRoom, t]);
   const { turns, moreTurns } = transcript;
   const { selectedIndices } = draft;
   const preview = useMemo(() => {
     void rooms;
-    return draft.selectedIndices.size ? formatExcerpt(sourceRoom, transcript, draft) : undefined;
-  }, [draft, rooms, sourceRoom, transcript]);
+    return draft.selectedIndices.size
+      ? formatExcerpt(t, sourceRoom, transcript, draft, language)
+      : undefined;
+  }, [draft, language, rooms, sourceRoom, t, transcript]);
   const replaceSelection = (selection: ReadonlySet<number>) => {
     setAnchor(undefined);
     onEdit({ selectedIndices: selection });
@@ -64,7 +68,7 @@ export function ExcerptEditor({
       <div className={css.Stack}>
         <label className={css.Stack} htmlFor={titleId}>
           <Text as="span" size="T200">
-            {s.title}
+            {t('featureUi.transcriptSharing.title')}
           </Text>
           <Input
             id={titleId}
@@ -76,7 +80,7 @@ export function ExcerptEditor({
         </label>
         <label className={css.Stack}>
           <Text as="span" size="T200">
-            {s.note}
+            {t('featureUi.transcriptSharing.note')}
           </Text>
           <textarea
             className={css.Note}
@@ -87,7 +91,7 @@ export function ExcerptEditor({
           />
         </label>
         <Text size="H6" as="h3">
-          {s.turns}
+          {t('featureUi.transcriptSharing.turns')}
         </Text>
         <div className={css.Controls}>
           <Button
@@ -97,7 +101,7 @@ export function ExcerptEditor({
             fill="Soft"
             onClick={() => replaceSelection(selectAllTurns(turns.length))}
           >
-            {s.selectAll}
+            {t('featureUi.transcriptSharing.selectAll')}
           </Button>
           <Button
             size="300"
@@ -106,7 +110,7 @@ export function ExcerptEditor({
             fill="Soft"
             onClick={() => replaceSelection(clearTurns())}
           >
-            {s.clear}
+            {t('featureUi.transcriptSharing.clear')}
           </Button>
           <Button
             size="300"
@@ -115,7 +119,7 @@ export function ExcerptEditor({
             fill="Soft"
             onClick={() => replaceSelection(selectUnassignedTurns(drafts, draft.id, turns.length))}
           >
-            {s.selectUnassigned}
+            {t('featureUi.transcriptSharing.selectUnassigned')}
           </Button>
         </div>
         <SheetScrollArea className={css.Checklist} chainOverscroll>
@@ -127,7 +131,7 @@ export function ExcerptEditor({
               <label className={`${SheetRow} ${css.Turn}`} key={index}>
                 <input
                   type="checkbox"
-                  aria-label={`${s.turn(index + 1)}: ${speaker}`}
+                  aria-label={`${t('featureUi.transcriptSharing.turn', { number: index + 1 })}: ${speaker}`}
                   checked={selectedIndices.has(index)}
                   onChange={({ nativeEvent }) => {
                     if (
@@ -167,7 +171,7 @@ export function ExcerptEditor({
         </SheetScrollArea>
         {moreTurns !== undefined && (
           <Text as="p" size="T200">
-            {s.missingTurns(moreTurns)}
+            {t('featureUi.transcriptSharing.missingTurns', { count: moreTurns })}
           </Text>
         )}
       </div>
@@ -180,13 +184,13 @@ export function ExcerptEditor({
           onSelect={(destinationRoomId) => onEdit({ destinationRoomId })}
         />
         <Text as="h3" size="H6">
-          {s.preview}
+          {t('featureUi.transcriptSharing.preview')}
         </Text>
         {preview ? (
           <ExcerptPreview content={preview} />
         ) : (
           <Text as="p" size="T200">
-            {s.previewEmpty}
+            {t('featureUi.transcriptSharing.previewEmpty')}
           </Text>
         )}
       </div>

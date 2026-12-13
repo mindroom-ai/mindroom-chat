@@ -32,9 +32,10 @@ function fixture(urls: string[], discovered = false) {
     unavailable: false,
     discovered,
   });
-  vi.mocked(useRoomMindroomServerMap).mockReturnValue(map);
-  const render = () =>
+  vi.mocked(useRoomMindroomServerMap).mockReturnValue({ routes: map, pending: false });
+  const render = (enabled = true) =>
     renderHook(useRemindersTransports, {
+      initialProps: enabled,
       wrapper: ({ children }: { children: ReactNode }) => (
         <MatrixClientProvider value={mx}>
           <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -46,14 +47,14 @@ function fixture(urls: string[], discovered = false) {
     map.set(roomId, route);
     return route;
   };
-  return { mx, render, add };
+  return { mx, render, add, map };
 }
 
 it('uses the configured direct backend when no hybrid matches, even in a human-only room', () => {
   const origin = 'https://preferred.example.org';
   const { mx, render, add } = fixture([origin, 'https://other.example.org']);
   add('!a:x', 'https://other.example.org');
-  expect(render().result.current).toEqual([directMindroomTransport(mx, origin)]);
+  expect(render().result.current.candidates).toEqual([directMindroomTransport(mx, origin)]);
 });
 
 it.each([
@@ -61,7 +62,9 @@ it.each([
   ['https://z.example.org', 'https://a.example.org'],
 ])('chooses the same discovered backend from %s and %s', (first, second) => {
   const { mx, render } = fixture([first, second], true);
-  expect(render().result.current).toEqual([directMindroomTransport(mx, 'https://a.example.org')]);
+  expect(render().result.current.candidates).toEqual([
+    directMindroomTransport(mx, 'https://a.example.org'),
+  ]);
 });
 
 it('offers only same-origin hybrids, lexically by room when peers are equally warm', () => {
@@ -70,7 +73,7 @@ it('offers only same-origin hybrids, lexically by room when peers are equally wa
   const last = add('!z:x', origin);
   add('!a:x', 'https://other.example.org');
   const first = add('!b:x', origin);
-  expect(render().result.current).toEqual([first, last]);
+  expect(render().result.current.candidates).toEqual([first, last]);
 });
 
 it('returns every Matrix-only candidate with warm peers first, then lexical room order', () => {
@@ -81,7 +84,7 @@ it('returns every Matrix-only candidate with warm peers first, then lexical room
   const warmB = add('!b:x');
   vi.spyOn(warmZ, 'hasMatrixPeer', 'get').mockReturnValue(true);
   vi.spyOn(warmB, 'hasMatrixPeer', 'get').mockReturnValue(true);
-  expect(render().result.current).toEqual([warmB, warmZ, coldA, coldX]);
+  expect(render().result.current.candidates).toEqual([warmB, warmZ, coldA, coldX]);
 });
 
 it('uses Matrix-only candidates when native cannot use the configured loopback', () => {
@@ -91,5 +94,19 @@ it('uses Matrix-only candidates when native cannot use the configured loopback',
   const last = add('!z:x', origin);
   const first = add('!a:x');
   expect(directMindroomTransport(mx, origin)).toBeUndefined();
-  expect(render().result.current).toEqual([first, last]);
+  expect(render().result.current.candidates).toEqual([first, last]);
+});
+
+it('distinguishes routes withheld by OpenID binding from settled or disabled discovery', () => {
+  const { add, map, render } = fixture([]);
+  vi.mocked(useRoomMindroomServerMap).mockReturnValue({ routes: map, pending: true });
+  const { result, rerender } = render();
+  expect(result.current).toEqual({ candidates: [], discoveryPending: true });
+  rerender(false);
+  expect(result.current).toEqual({ candidates: [], discoveryPending: false });
+
+  const route = add('!a:x');
+  vi.mocked(useRoomMindroomServerMap).mockReturnValue({ routes: map, pending: false });
+  rerender(true);
+  expect(result.current).toEqual({ candidates: [route], discoveryPending: false });
 });

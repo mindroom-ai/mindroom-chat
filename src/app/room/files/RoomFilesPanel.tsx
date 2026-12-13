@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
@@ -14,7 +15,6 @@ import { FileBrowser } from './FileBrowser';
 import { FileDownloadsProvider } from './FileDownload';
 import { FileUploader } from './FileUploader';
 import { RoomFilePreview } from './RoomFilePreview';
-import { filesText as s } from './strings';
 import { TrashView } from './TrashView';
 import type { EntryInfo, RoomFilesStatus, VersionInfo } from './types';
 import { useFolderPath, useRoomFiles, useRoomFilesMutations } from './useRoomFiles';
@@ -22,15 +22,20 @@ import { VersionsView } from './VersionsView';
 import * as css from './RoomFiles.css';
 
 export function RoomFilesPanel({ room, onClose }: { room: Room; onClose: () => void }) {
+  const { t } = useTranslation();
   const panelRef = useRef<HTMLElement>(null);
   const exited = usePanelPresence()?.phase === 'exit';
   return (
-    <section className={`${Panel} ${css.panel}`} aria-label={s.title} ref={panelRef}>
+    <section
+      className={`${Panel} ${css.panel}`}
+      aria-label={t('featureUi.roomFiles.title')}
+      ref={panelRef}
+    >
       <header className={Header}>
         <Text as="h2" size="H4">
-          {s.title}
+          {t('featureUi.roomFiles.title')}
         </Text>
-        <PanelHeaderControls onClose={onClose} closeLabel={s.close} />
+        <PanelHeaderControls onClose={onClose} closeLabel={t('featureUi.roomFiles.close')} />
       </header>
       {/* The frame hides folded content without interrupting navigation or writes. */}
       {!exited && <RoomFilesAccess room={room} panelRef={panelRef} />}
@@ -45,6 +50,7 @@ function RoomFilesAccess({
   room: Room;
   panelRef: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation();
   const mx = useMatrixClient();
   const { api, state, refresh, revision } = useRoomFiles(mx, room);
   if (state.kind === 'ready' && api) {
@@ -67,14 +73,14 @@ function RoomFilesAccess({
   return (
     <PageScroll contentClassName={css.body}>
       {state.kind === 'error' ? (
-        <RetryAlert message={s.statusError} onRetry={refresh} />
+        <RetryAlert message={t('featureUi.roomFiles.statusError')} onRetry={refresh} />
       ) : (
         <Text role="status" size="T300">
           {state.kind === 'encrypted'
-            ? s.encrypted
+            ? t('featureUi.roomFiles.encrypted')
             : state.kind === 'unavailable'
-              ? s.unavailable
-              : s.loading}
+              ? t('featureUi.roomFiles.unavailable')
+              : t('featureUi.roomFiles.loading')}
         </Text>
       )}
     </PageScroll>
@@ -84,7 +90,7 @@ function RoomFilesAccess({
 type SubView =
   | { kind: 'versions'; entry: EntryInfo }
   | { kind: 'preview'; entry: EntryInfo; version: VersionInfo; fromVersions: boolean };
-const TABS = [s.files, s.trash] as const;
+const TABS = ['files', 'trash'] as const;
 
 function RoomFilesContents({
   room,
@@ -101,8 +107,9 @@ function RoomFilesContents({
   refresh: () => void;
   revision: number;
 }) {
+  const { t } = useTranslation();
   const tabId = useId();
-  const [tab, setTab] = useState<(typeof TABS)[number]>(s.files);
+  const [tab, setTab] = useState<(typeof TABS)[number]>('files');
   const [view, setView] = useState<SubView>();
   const pickVersion = useRef<((entry: EntryInfo) => void) | null>(null);
   const path = useFolderPath();
@@ -110,7 +117,10 @@ function RoomFilesContents({
   const { notice } = changes;
   const { quota } = status;
   const quotaLabel = quota
-    ? s.quota(bytesToSize(quota.used_bytes), bytesToSize(quota.max_room_bytes))
+    ? t('featureUi.roomFiles.quota', {
+        used: bytesToSize(quota.used_bytes),
+        max: bytesToSize(quota.max_room_bytes),
+      })
     : undefined;
   const stale = notice?.kind === 'stale';
   const previewParent = useMemo<SubView | undefined>(
@@ -130,8 +140,9 @@ function RoomFilesContents({
       <div className={css.strip}>
         <FileTabs
           id={tabId}
-          label={s.title}
+          label={t('featureUi.roomFiles.title')}
           choices={TABS}
+          getLabel={(choice) => t(`featureUi.roomFiles.${choice}`)}
           value={tab}
           setValue={(value) => {
             setView(undefined);
@@ -154,13 +165,13 @@ function RoomFilesContents({
         <div role="alert" className={`${css.row} ${css.notice}`}>
           <Text size="T300">
             {notice.kind !== 'forbidden'
-              ? s[notice.kind]
+              ? t(`featureUi.roomFiles.${notice.kind}`)
               : typeof notice.error.detail === 'string'
                 ? notice.error.detail
-                : s.failed}
+                : t('featureUi.roomFiles.failed')}
           </Text>
           <Chip type="button" onClick={stale ? changes.reload : changes.dismissNotice}>
-            {stale ? s.reload : s.dismiss}
+            {stale ? t('featureUi.roomFiles.reload') : t('featureUi.roomFiles.dismiss')}
           </Chip>
         </div>
       )}
@@ -170,7 +181,7 @@ function RoomFilesContents({
           changes={changes}
           parent={path.parent}
           enabled={quota !== null}
-          browsing={tab === s.files && !activeView}
+          browsing={tab === 'files' && !activeView}
           maxBytes={quota?.max_file_bytes ?? 0}
           panelRef={panelRef}
           versionPicker={pickVersion}
@@ -193,7 +204,7 @@ function RoomFilesContents({
           />
         ) : (
           <PageScroll contentClassName={css.body}>
-            {tab === s.trash ? (
+            {tab === 'trash' ? (
               <TrashView
                 api={api}
                 room={room}

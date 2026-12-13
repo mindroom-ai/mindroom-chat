@@ -199,13 +199,18 @@ it('retains the working Matrix-only sibling for mounted and reopened consumers',
   sendB.mockResolvedValue(new Response(null, { status: 200 }));
 
   const activity = renderHook(() => useRemindersRoute(candidates), { wrapper });
+  expect(activity.result.current.checking).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(20));
-  expect(activity.result.current).toEqual({ route: roomB, availability: 'available' });
+  expect(activity.result.current).toEqual({
+    route: roomB,
+    availability: 'available',
+    checking: false,
+  });
   expect(sendA).toHaveBeenCalledOnce();
   expect(sendB).toHaveBeenCalledOnce();
 
   const menu = renderHook(() => useRemindersRoute(candidates), { wrapper });
-  expect(menu.result.current).toEqual({ route: roomB, availability: 'available' });
+  expect(menu.result.current).toEqual({ route: roomB, availability: 'available', checking: false });
   await act(() => vi.advanceTimersByTimeAsync(30_000));
   expect(sendA).toHaveBeenCalledOnce();
   expect(sendB).toHaveBeenCalledOnce();
@@ -213,7 +218,11 @@ it('retains the working Matrix-only sibling for mounted and reopened consumers',
   menu.unmount();
 
   const reopened = renderHook(() => useRemindersRoute(candidates), { wrapper });
-  expect(reopened.result.current).toEqual({ route: roomB, availability: 'available' });
+  expect(reopened.result.current).toEqual({
+    route: roomB,
+    availability: 'available',
+    checking: false,
+  });
   expect(sendA).toHaveBeenCalledOnce();
   expect(sendB).toHaveBeenCalledOnce();
 });
@@ -230,7 +239,7 @@ it('switches to a healthy Matrix-only sibling when a previously available room f
 
   const { result } = renderHook(() => useRemindersRoute(candidates), { wrapper });
   await act(() => vi.advanceTimersByTimeAsync(20));
-  expect(result.current).toEqual({ route: roomA, availability: 'available' });
+  expect(result.current).toEqual({ route: roomA, availability: 'available', checking: false });
   expect(sendA).toHaveBeenCalledOnce();
   expect(sendB).not.toHaveBeenCalled();
 
@@ -239,7 +248,7 @@ it('switches to a healthy Matrix-only sibling when a previously available room f
     await vi.advanceTimersByTimeAsync(20);
   });
   expect(sendB).toHaveBeenCalledOnce();
-  expect(result.current).toEqual({ route: roomB, availability: 'available' });
+  expect(result.current).toEqual({ route: roomB, availability: 'available', checking: false });
 
   await act(() => vi.advanceTimersByTimeAsync(31_000));
   expect(sendA).toHaveBeenCalledTimes(2);
@@ -252,7 +261,7 @@ it('does not try sibling carriers after a Matrix-only backend confirms it lacks 
   sendA.mockResolvedValue(new Response(null, { status: 404 }));
   const { result } = renderHook(() => useRemindersRoute([roomA, roomB]), { wrapper });
   await waitFor(() =>
-    expect(result.current).toEqual({ route: roomA, availability: 'unsupported' })
+    expect(result.current).toEqual({ route: roomA, availability: 'unsupported', checking: false })
   );
   expect(sendA).toHaveBeenCalledOnce();
   expect(sendB).not.toHaveBeenCalled();
@@ -300,12 +309,12 @@ it('switches from fresh direct availability to a hybrid without flicker or a sec
     wrapper,
   });
   await waitFor(() =>
-    expect(result.current).toEqual({ route: sibling, availability: 'available' })
+    expect(result.current).toEqual({ route: sibling, availability: 'available', checking: false })
   );
   const updatedAt = client.getQueryCache().getAll()[0]?.state.dataUpdatedAt;
 
   rerender(route);
-  expect(result.current).toEqual({ route, availability: 'available' });
+  expect(result.current).toEqual({ route, availability: 'available', checking: false });
   expect(
     client
       .getQueryCache()

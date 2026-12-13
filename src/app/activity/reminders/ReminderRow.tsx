@@ -8,7 +8,6 @@ import { useCancelReminder } from '../../messages/reminders/useReminders';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import * as activity from '../ActivityList.css';
 import { MessageReferencePreview } from '../saved/SavedRow';
-import { remindersListStrings as strings } from './strings';
 import * as css from './RemindersList.css';
 
 type OpenEditor = (reminder: ReminderPublic, opener: HTMLElement) => void;
@@ -25,6 +24,7 @@ function PendingActions({
   onEdit: OpenEditor;
   onCancel: TrackCancellation;
 }) {
+  const { t } = useTranslation();
   const { cancel, cancelling } = useCancelReminder(route, item.reminder_id);
   return (
     <div className={css.Meta}>
@@ -37,7 +37,7 @@ function PendingActions({
         aria-haspopup="dialog"
         onClick={(event) => onEdit(item, event.currentTarget)}
       >
-        <Text size="B300">{strings.edit}</Text>
+        <Text size="B300">{t('featureUi.reminders.edit')}</Text>
       </Button>
       <Button
         type="button"
@@ -50,7 +50,9 @@ function PendingActions({
           if (request) onCancel(request);
         }}
       >
-        <Text size="B300">{cancelling ? strings.cancelling : strings.cancel}</Text>
+        <Text size="B300">
+          {cancelling ? t('featureUi.reminders.cancelling') : t('featureUi.reminders.cancel')}
+        </Text>
       </Button>
     </div>
   );
@@ -71,7 +73,7 @@ export function ReminderRow({
   onCancel: TrackCancellation;
   onNavigate?: () => void;
 }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const due = new Date(item.due_at);
   const pending = item.status === 'pending';
   return (
@@ -85,7 +87,7 @@ export function ReminderRow({
         </time>
         {pending && due.getTime() < now && (
           <Text as="span" size="L400" className={css.Overdue}>
-            {strings.overdue}
+            {t('featureUi.reminders.overdue')}
           </Text>
         )}
       </div>

@@ -13,7 +13,6 @@ import {
   isAgentActionListResponse,
 } from './agentAuditApi';
 import { action, detail, page, roomId } from './agentAudit.test.shared';
-import { auditStrings } from './strings';
 
 const params = (path: string) => new URL(path, 'https://audit.example.test').searchParams;
 const transport = (response: () => Response | Promise<Response>) => {
@@ -88,12 +87,13 @@ describe('audit query encoding', () => {
   it('rejects an invalid range before dispatching the request', async () => {
     const filters = { since: '2026-12-01T01:00:00-03:00', until: '2026-12-01T03:00:00Z' };
     const route = transport(() => page([]));
-    expect(() => buildAgentActionsPath(filters)).toThrow(/Since must be/);
-    expect(() => buildAgentActionsPath({ since: 'yesterday' })).toThrow(/valid date/);
+    expect(() => buildAgentActionsPath(filters)).toThrow('reversedDates');
+    expect(() => buildAgentActionsPath({ since: 'yesterday' })).toThrow('invalidDate');
     await expect(fetchAgentActions(route, filters)).resolves.toMatchObject({
       ok: false,
       kind: 'invalid_query',
       source: 'client',
+      filterError: 'reversedDates',
     });
     expect(route.send).not.toHaveBeenCalled();
   });
@@ -120,7 +120,6 @@ describe('audit responses', () => {
       kind: 'invalid_query',
       source: 'client',
       status: 422,
-      message: auditStrings.invalidQuery,
     });
     expect(route.send).not.toHaveBeenCalled();
   });
@@ -182,7 +181,7 @@ describe('audit responses', () => {
     'resolves HTTP %i inside the buffered transport for both endpoints',
     async (status, listKind, detailKind) => {
       const route = transport(() => Response.json({ detail: 'Fixture refusal' }, { status }));
-      const refusal = { ok: false, status, source: 'endpoint', message: 'Fixture refusal' };
+      const refusal = { ok: false, status, source: 'endpoint' };
       await expect(fetchAgentActions(route, {})).resolves.toEqual({ ...refusal, kind: listKind });
       await expect(fetchAgentActionDetail(route, action.action_id)).resolves.toEqual({
         ...refusal,
@@ -196,13 +195,13 @@ describe('audit responses', () => {
   );
 
   it.each([
-    [400, 'list', 'bad_cursor', auditStrings.badCursor],
-    [400, 'detail', 'bad_cursor', auditStrings.badCursor],
-    [404, 'list', 'unsupported', auditStrings.unsupported],
-    [404, 'detail', 'not_found', auditStrings.notFound],
+    [400, 'list', 'bad_cursor'],
+    [400, 'detail', 'bad_cursor'],
+    [404, 'list', 'unsupported'],
+    [404, 'detail', 'not_found'],
   ] as const)(
     'keeps HTTP %i from the %s endpoint when the refusal body times out',
-    async (status, endpoint, kind, message) => {
+    async (status, endpoint, kind) => {
       vi.useFakeTimers();
       const response = new Response(new ReadableStream(), { status });
       const route = { send: () => Promise.resolve(response) };
@@ -216,7 +215,6 @@ describe('audit responses', () => {
         status,
         source: 'endpoint',
         kind,
-        message,
       });
     }
   );
