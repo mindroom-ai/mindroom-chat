@@ -4,7 +4,11 @@ import type { ReactEditor } from 'slate-react';
 import type { BlockType, HeadingLevel, MarkType } from './types';
 
 /** A run of text. Each mark in `MarkType` is a boolean property; a missing mark is off. */
-export type FormattedText = { text: string } & { [mark in MarkType]?: boolean };
+export type FormattedText = {
+  text: string;
+  /** An imported literal run whose spaces and tabs must survive serialization. */
+  preWrap?: boolean;
+} & { [mark in MarkType]?: boolean };
 
 export type LinkElement = {
   type: typeof BlockType.Link;

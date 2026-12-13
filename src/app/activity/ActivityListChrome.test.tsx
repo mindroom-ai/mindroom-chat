@@ -29,7 +29,7 @@ it.each(['ltr', 'rtl'] as const)(
     );
     const select = vi.fn();
     render(
-      <div dir={dir}>
+      <div dir={dir} style={{ direction: dir }}>
         <ActivityListTabs
           tab="all"
           unreadByTab={unreadByTab}
@@ -72,7 +72,7 @@ it.each(['ltr', 'rtl'] as const)('reveals a clipped selected chip past the fade 
     return new DOMRect(left - (this.parentElement?.scrollLeft ?? 0), 0, chipWidth, 32);
   });
   render(
-    <div dir={dir}>
+    <div dir={dir} style={{ direction: dir }}>
       <style>{`[role="tablist"] { scroll-padding-inline-start: ${inset}px; }`}</style>
       <ActivityListTabs tab="replies" unreadByTab={{ ...unreadByTab, replies: 2 }} />
     </div>

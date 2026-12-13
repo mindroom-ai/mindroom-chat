@@ -216,22 +216,23 @@ const fallbackFromHtml = (template: HTMLTemplateElement): string => {
   return toPlainText(htmlToEditorInput(template.innerHTML));
 };
 
-const escapeText = (value: string): string =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replace(/\r\n|[\r\n\u2028\u2029]/g, '<br>');
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/g;
+const escapeHtmlText = (value: string): string =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escapeText = (value: string): string => escapeHtmlText(value).replace(LINE_BREAK, '<br>');
 
 const textParagraph = (value: string, quoted = false): string => {
-  const escaped = escapeText(value);
-  // The span preserves whitespace and keeps a quoted alert marker from becoming a callout.
   const useSpan =
     quoted || /\t| {2}|(?:^|[\r\n\u2028\u2029]) | (?=$|[\r\n\u2028\u2029])/.test(value);
-  return `<p>${useSpan ? `<span style="white-space:pre-wrap">${escaped}</span>` : escaped}</p>`;
+  if (!useSpan) return `<p>${escapeText(value)}</p>`;
+  // Spans preserve literal text (including alert markers); sibling breaks remain editor lines.
+  const lines = value
+    .split(LINE_BREAK)
+    .map((line) => (line ? `<span style="white-space:pre-wrap">${escapeHtmlText(line)}</span>` : ''));
+  return `<p>${lines.join('<br>')}</p>`;
 };
 
-const quoteText = (body: string): string => `> ${body.replace(/\r\n|[\r\n\u2028\u2029]/g, '$&> ')}`;
+const quoteText = (body: string): string => `> ${body.replace(LINE_BREAK, '$&> ')}`;
 const quoteHtml = (html: string): string => `<blockquote>${html}</blockquote>`;
 
 function stripReply(content: Record<string, unknown>, hasReply?: boolean): string {

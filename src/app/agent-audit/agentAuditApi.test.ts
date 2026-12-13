@@ -100,13 +100,37 @@ describe('audit query encoding', () => {
 });
 
 describe('audit responses', () => {
+  const expiredRefusal = { loc: ['query', 'status'], input: 'expired', type: 'enum' };
+
+  it('shows an empty page when an older server only rejects the expired status', async () => {
+    const route = transport(() => Response.json({ detail: [expiredRefusal] }, { status: 422 }));
+    await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
+      ok: true,
+      data: { items: [], next_cursor: null, has_more: false },
+    });
+  });
+
+  it.each([
+    { detail: [expiredRefusal, { loc: ['query', 'room_id'], input: '' }] },
+    { detail: [{ ...expiredRefusal, input: 'failed' }] },
+    { detail: [] },
+  ])('keeps a real 422 for an expired query: %j', async (body) => {
+    const route = transport(() => Response.json(body, { status: 422 }));
+    await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
+      ok: false,
+      kind: 'invalid_query',
+      source: 'endpoint',
+      status: 422,
+    });
+  });
+
   it('accepts expired approvals without rejecting the list or detail', async () => {
     const expired = { ...detail, action_id: 'approval:fixture:2', status: 'expired' } as const;
-    const list = { items: [action, expired], has_more: false, next_cursor: null };
+    const list = { items: [expired], has_more: false, next_cursor: null };
     await expect(
       fetchAgentActions(
         transport(() => Response.json(list)),
-        {}
+        { status: 'expired' }
       )
     ).resolves.toEqual({
       ok: true,

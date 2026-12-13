@@ -17,8 +17,10 @@ import {
 
 const plain = { sourceEncrypted: false };
 const noMentions = { 'm.mentions': {}, 'io.mindroom.exact_mentions': true };
-const literalQuote = (escaped: string): string =>
-  `<blockquote><p><span style="white-space:pre-wrap">${escaped}</span></p></blockquote>`;
+const literalQuote = (...escapedLines: string[]): string => {
+  const lines = escapedLines.map((line) => line && `<span style="white-space:pre-wrap">${line}</span>`);
+  return `<blockquote><p>${lines.join('<br>')}</p></blockquote>`;
+};
 const quotedLines = (body: string) => `> ${body.replace(/\r?\n/g, '$&> ')}`;
 const get = (fields: Record<string, unknown>) =>
   getForwardSource(makeUiRoom().room, makeUiEvent({}, fields));
@@ -48,7 +50,7 @@ it('quotes plain text with line breaks, blank lines and escaped HTML, plus a cap
       msgtype: 'm.text',
       body: `${note}\n\n${quotedLines(body)}`,
       format: 'org.matrix.custom.html',
-      formatted_body: `<p>For review &amp; feedback<br>Thank you</p>${literalQuote('First line<br><br>&lt;script&gt; &amp; &gt; last line')}`,
+      formatted_body: `<p>For review &amp; feedback<br>Thank you</p>${literalQuote('First line', '', '&lt;script&gt; &amp; &gt; last line')}`,
       ...noMentions,
     },
   });
@@ -263,7 +265,7 @@ it.each([false, true])('preserves authored thread quotations (formatted: %s)', (
     format: 'org.matrix.custom.html',
     formatted_body: formatted
       ? `<blockquote>${html}</blockquote>`
-      : literalQuote('&gt; Proposed deadline<br><br>I agree'),
+      : literalQuote('&gt; Proposed deadline', '', 'I agree'),
     ...noMentions,
   });
 });
@@ -469,9 +471,8 @@ it.each(Object.entries(backendBodies))(
       quote.innerHTML = String(content.formatted_body);
       const paragraph = quote.content.querySelector('blockquote > p');
       paragraph?.querySelectorAll('br').forEach((lineBreak) => lineBreak.replaceWith('\n'));
-      const whitespace = paragraph?.querySelector('span[style="white-space:pre-wrap"]');
-      expect(paragraph?.children).toHaveLength(whitespace ? 1 : 0);
-      expect(whitespace?.children ?? []).toHaveLength(0);
+      expect(paragraph?.querySelector(':not(span[style="white-space:pre-wrap"])')).toBeNull();
+      expect(paragraph?.querySelector('span > *')).toBeNull();
       expect(paragraph?.textContent).toBe(cleanedBody);
     } else {
       // Ambiguous fixtures include literal examples that would be corrupted by guessing.

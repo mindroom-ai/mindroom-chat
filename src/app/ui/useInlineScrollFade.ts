@@ -9,9 +9,10 @@ export const markInlineOverflow = (element: HTMLElement): void => {
   const { scrollLeft, scrollWidth, clientWidth } = element;
   // More than a pixel each way: fractional layout leaves a row at an edge up to a pixel short of
   // it (Chromium stops a right-to-left row a pixel before its end).
-  const max = scrollWidth - clientWidth;
-  // Safari's elastic scrolling can report an offset even when the contents fit.
-  const fromStart = Math.min(max, Math.abs(scrollLeft));
+  const max = Math.max(0, scrollWidth - clientWidth);
+  // Safari's elastic scrolling can briefly report offsets outside either edge.
+  const sign = getComputedStyle(element).direction === 'rtl' ? -1 : 1;
+  const fromStart = Math.min(max, Math.max(0, sign * scrollLeft));
   element.toggleAttribute('data-more-start', fromStart > 1);
   element.toggleAttribute('data-more-end', max - fromStart > 1);
 };
