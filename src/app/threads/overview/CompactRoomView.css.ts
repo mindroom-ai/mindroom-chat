@@ -44,9 +44,8 @@ const roomInsets = {
   paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
 };
 const pageTopPadding = `calc(${overviewInset} + ${config.space.S100})`;
-const scrollOverflow = { overflowY: 'auto', overflowX: 'hidden' } as const;
 
-export const View = style([ViewBase, Scroll, { ...roomInsets, ...scrollOverflow }]);
+export const View = style([ViewBase, Scroll, roomInsets]);
 export const ViewPage = style([
   ViewBase,
   Viewport,
