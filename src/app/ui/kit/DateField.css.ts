@@ -127,6 +127,7 @@ export const Day = style([
     '@media': {
       '(forced-colors: active)': {
         selectors: {
+          '&[data-outside-month]:where(:not(:disabled))': { border: '1px dashed ButtonBorder' },
           '&[aria-current="date"]': { border: '1px solid Highlight' },
           '&[aria-pressed="true"]': { border: '1px solid ButtonText' },
         },

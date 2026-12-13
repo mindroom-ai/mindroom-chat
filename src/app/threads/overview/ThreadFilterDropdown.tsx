@@ -103,12 +103,12 @@ export function ThreadFilterPanel({
       aria-label={label}
       onKeyDown={handleKeyDown}
       onMouseDown={(event) => {
-        // Keep focus on list presses and around the Clear slot so Safari does not close on blur.
+        // Keep focus around the Clear slot so Safari does not close on blur.
         const { target } = event;
         if (
           target instanceof Element &&
           target !== searchRef.current &&
-          (target.closest(`.${css.PopoverField}`) || listRef.current?.contains(target))
+          target.closest(`.${css.PopoverField}`)
         ) {
           event.preventDefault();
         }
@@ -133,7 +133,12 @@ export function ThreadFilterPanel({
         ariaLabel={searchLabel}
         {...dataPart(name, 'search')}
       />
-      <div ref={listRef} className={css.List} {...dataPart(name, 'list')}>
+      <div
+        ref={listRef}
+        className={css.List}
+        onMouseDown={(event) => event.preventDefault()}
+        {...dataPart(name, 'list')}
+      >
         {rows.map((option) => {
           const indent = Math.min(option.indent ?? 0, 3);
           const label = (

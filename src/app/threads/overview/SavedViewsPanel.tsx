@@ -48,6 +48,7 @@ const errors = {
 
 const focusRename = (input: HTMLInputElement | null) => input?.focus({ preventScroll: true });
 const nameInput = {
+  className: shared.PopoverField,
   maxLength: MAX_SAVED_THREAD_VIEW_NAME_LENGTH,
   autoComplete: 'off',
   ...ownDirectionLine,
@@ -137,7 +138,6 @@ export function SavedViewsPanel({
         {editing ? (
           <div className={css.SavedViewField}>
             <TextField
-              className={shared.PopoverField}
               {...nameInput}
               ref={focusRename}
               ariaLabel={renameLabel}
@@ -202,7 +202,6 @@ export function SavedViewsPanel({
       <form className={shared.OptionRow} onSubmit={submitName}>
         <div className={css.SavedViewField}>
           <TextField
-            className={shared.PopoverField}
             {...nameInput}
             ref={saveInput}
             disabled={!canSave}

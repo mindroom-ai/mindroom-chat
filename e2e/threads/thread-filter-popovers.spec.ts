@@ -67,16 +67,16 @@ const pressFieldEdge = async (
   page: Page,
   field: Locator,
   phone: boolean,
-  leading: boolean,
-  nativeInput: boolean
+  edge: 'left' | 'right',
+  hitsInput = true
 ) => {
-  const point = await field.evaluate((input, leading) => {
+  const point = await field.evaluate((input, edge) => {
     const { left, right, top, height } = input.parentElement!.getBoundingClientRect();
-    const x = leading ? left + 4 : right - 4;
+    const x = edge === 'left' ? left + 4 : right - 4;
     const y = top + height / 2;
     return { x, y, hitsInput: document.elementFromPoint(x, y) === input };
-  }, leading);
-  expect(point.hitsInput).toBe(nativeInput);
+  }, edge);
+  expect(point.hitsInput).toBe(hitsInput);
   if (phone) await page.touchscreen.tap(point.x, point.y);
   else await page.mouse.click(point.x, point.y);
 };
@@ -85,13 +85,13 @@ const checkFieldInsets = async (page: Page, bar: Locator, phone: boolean) => {
   const filters = await openFilterFacet(bar, 'Tags');
   const search = filters.getByRole('searchbox');
   await search.fill('draft');
-  await pressFieldEdge(page, search, phone, true, true);
+  await pressFieldEdge(page, search, phone, 'left');
   await expect(filters).toBeVisible();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('draft');
   // On desktop this point is outside Clear. On phone its enlarged touch target covers it.
   if (!phone) {
-    await pressFieldEdge(page, search, phone, false, false);
+    await pressFieldEdge(page, search, phone, 'right', false);
     await expect(search).toBeFocused();
     await expect(search).toHaveValue('draft');
   }
@@ -100,7 +100,7 @@ const checkFieldInsets = async (page: Page, bar: Locator, phone: boolean) => {
   else await clear.click();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('');
-  await pressFieldEdge(page, search, phone, false, true);
+  await pressFieldEdge(page, search, phone, 'right');
   await expect(search).toBeFocused();
   await search.press('Escape');
 
@@ -108,7 +108,7 @@ const checkFieldInsets = async (page: Page, bar: Locator, phone: boolean) => {
   const time = page.locator('[data-time-filter-popover]');
   const days = time.getByRole('spinbutton', { name: 'Custom days' });
   await days.fill('48');
-  await pressFieldEdge(page, days, phone, true, true);
+  await pressFieldEdge(page, days, phone, 'left');
   await expect(time).toBeVisible();
   await expect(days).toBeFocused();
   await expect(days).toHaveValue('48');
@@ -161,9 +161,9 @@ const check = async (browser: Browser, engine: string, phone: boolean, baseURL?:
   await bar.locator('[data-search-toggle]').click();
   const threadSearch = bar.locator('[data-search-input]');
   await threadSearch.fill('Login');
-  await pressFieldEdge(page, threadSearch, phone, true, true);
+  await pressFieldEdge(page, threadSearch, phone, 'left');
   await expect(threadSearch).toBeFocused();
-  await pressFieldEdge(page, threadSearch, phone, false, true);
+  await pressFieldEdge(page, threadSearch, phone, 'right');
   await expect(threadSearch).toBeFocused();
   await expect(threadSearch).toHaveValue('Login');
   await page.keyboard.insertText('!');

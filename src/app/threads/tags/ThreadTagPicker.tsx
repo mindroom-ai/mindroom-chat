@@ -2,7 +2,11 @@ import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Text } from 'folds';
-import { isValidTagName, normalizeTagName } from '../../event-store/threads/threadTags';
+import {
+  isValidTagName,
+  MAX_TAG_LENGTH,
+  normalizeTagName,
+} from '../../event-store/threads/threadTags';
 import { isComposingKey } from '../../lib/keyboard';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 import { moveMenuFocus } from '../../ui/glass/menuBehaviour';
@@ -10,6 +14,7 @@ import * as pickerCss from '../../ui/kit/Picker.css';
 import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
 import { TextField } from '../../ui/kit/TextField';
 import { ScrollableMenuRows } from '../../ui/ScrollableMenu.css';
+import { PopoverField } from '../overview/ThreadFilterDropdown.css';
 import * as css from './ThreadTagPicker.css';
 
 type ThreadTagPickerProps = {
@@ -45,6 +50,21 @@ export function ThreadTagPicker({ availableTags, onAddTag, disabled }: ThreadTag
     popoverProps.close();
   };
 
+  const renderTag = (tag: string, key?: string, text = tag) => (
+    <MenuItem
+      key={key}
+      type="button"
+      size="300"
+      radii="300"
+      className={pickerCss.Option}
+      onClick={() => choose(tag)}
+    >
+      <Text size="T300" truncate>
+        {text}
+      </Text>
+    </MenuItem>
+  );
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.defaultPrevented || isComposingKey(event)) return;
     if (event.key === 'Enter') {
@@ -76,44 +96,24 @@ export function ThreadTagPicker({ availableTags, onAddTag, disabled }: ThreadTag
     >
       <div className={pickerCss.Search}>
         <TextField
-          className={css.SearchField}
+          className={PopoverField}
           ref={inputRef}
           ariaLabel={t('mindroomUi.threads.threadTagPicker.filterOrCreateTag')}
           placeholder={t('mindroomUi.threads.threadTagPicker.filterNew')}
           value={query}
-          maxLength={50}
+          maxLength={MAX_TAG_LENGTH}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={handleKeyDown}
         />
       </div>
       <div className={classNames(ScrollableMenuRows, pickerCss.Rows)}>
-        {canCreate && (
-          <MenuItem
-            type="button"
-            size="300"
-            radii="300"
-            className={pickerCss.Option}
-            onClick={() => choose(normalizedQuery)}
-          >
-            <Text size="T300" truncate>
-              {t('mindroomUi.threads.threadTagPicker.createTag', { tag: normalizedQuery })}
-            </Text>
-          </MenuItem>
-        )}
-        {suggestions.map((tag) => (
-          <MenuItem
-            key={tag}
-            type="button"
-            size="300"
-            radii="300"
-            className={pickerCss.Option}
-            onClick={() => choose(tag)}
-          >
-            <Text size="T300" truncate>
-              {tag}
-            </Text>
-          </MenuItem>
-        ))}
+        {canCreate &&
+          renderTag(
+            normalizedQuery,
+            undefined,
+            t('mindroomUi.threads.threadTagPicker.createTag', { tag: normalizedQuery })
+          )}
+        {suggestions.map((tag) => renderTag(tag, tag))}
         {!canCreate && suggestions.length === 0 && (
           <Text size="T200" priority="300" className={pickerCss.Search}>
             {normalizedQuery
