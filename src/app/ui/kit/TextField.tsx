@@ -58,25 +58,26 @@ export function TextField({
           className={classNames(css.Inset, css.TextInput, className)}
           before={renderSlot(before)}
           after={
-            clearAction ? (
+            // Keep the suffix mounted when the clear button appears or disappears.
+            afterSlot != null || clearAction ? (
               <>
                 {afterSlot}
-                <button
-                  type="button"
-                  className={css.ClearButton}
-                  aria-label={clearAction.label}
-                  disabled={disabled}
-                  onClick={() => {
-                    clearAction.onClear();
-                    inputRef.current?.focus();
-                  }}
-                >
-                  <Icon size="50" src={Icons.Cross} aria-hidden />
-                </button>
+                {clearAction && (
+                  <button
+                    type="button"
+                    className={css.ClearButton}
+                    aria-label={clearAction.label}
+                    disabled={disabled}
+                    onClick={() => {
+                      clearAction.onClear();
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    <Icon size="50" src={Icons.Cross} aria-hidden />
+                  </button>
+                )}
               </>
-            ) : (
-              afterSlot
-            )
+            ) : undefined
           }
         />
       )}

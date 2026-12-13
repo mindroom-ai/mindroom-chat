@@ -91,6 +91,29 @@ it.each([false, true])('keeps element slots direct and ordered with readOnly=%s'
   }
 });
 
+it.each(['appears', 'disappears'])('preserves the suffix selection when clear %s', (transition) => {
+  const showClear = transition === 'appears';
+  const clear = { label: 'Clear distance', onClear: vi.fn() };
+  const after = (
+    <select aria-label="Unit" defaultValue="km">
+      <option value="km">Kilometers</option>
+      <option value="mi">Miles</option>
+    </select>
+  );
+  const field = (clearVisible: boolean) => (
+    <TextField label="Distance" after={after} clear={clearVisible ? clear : undefined} />
+  );
+  const { rerender } = render(field(!showClear));
+  const unit = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Unit' });
+  fireEvent.change(unit, { target: { value: 'mi' } });
+
+  rerender(field(showClear));
+
+  const currentUnit = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Unit' });
+  expect(currentUnit.value).toBe('mi');
+  expect(currentUnit).toBe(unit);
+});
+
 it('keeps the full textarea draft and describes rich errors and caller-owned counts', () => {
   render(
     <TextAreaField
