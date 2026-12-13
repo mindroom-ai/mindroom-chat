@@ -184,6 +184,7 @@ const mount = ({
       virtualizer: v,
       scrollToBottomRef,
       widthReflowRef,
+      registerLiveEndPin: ledger.registerLiveEndPin,
     });
     const inner = (
       <div

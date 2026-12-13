@@ -232,6 +232,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         committedView: '!room:example.org|classic',
         focusItem: undefined,
         onReaderGesture: () => undefined,
+        registerLiveEndPin: controller.registerLiveEndPin,
       });
 
       const items = controller.virtualizer.getVirtualItems();

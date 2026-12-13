@@ -104,6 +104,14 @@ export type TimelineScrollLedgerControllerOptions = {
   };
 };
 
+export type DirectLiveEndPinFollow = (ctx: {
+  scrollElement: HTMLDivElement;
+  virtualInner: HTMLDivElement;
+  measurements: readonly VirtualItem[];
+  setSpacerHeight: (height: number) => void;
+  writeScrollTop: (target: number) => number;
+}) => boolean;
+
 export type TimelineScrollLedgerController = {
   holdThreadBannerResize: (deltaPx: number, scrollTop: number) => void;
   measureElement: (node: Element | null) => void;
@@ -126,6 +134,7 @@ export type TimelineScrollLedgerController = {
   /** An external scroll advanced the window during this row report. */
   rowReportWindowMoved: () => boolean;
   getPinnedSelectionRange: () => ItemRange | undefined;
+  registerLiveEndPin: (follow: DirectLiveEndPinFollow) => () => void;
   heldEndSpacerRef: RefObject<HTMLDivElement | null>;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
@@ -156,6 +165,14 @@ export const useTimelineScrollLedgerController = ({
   const heldEndSpacerRef = useRef<HTMLDivElement>(null);
   const imperativeTilesRef = useRef(new Set<HTMLElement>());
   const imperativeSpacerRef = useRef(false);
+  const liveEndPinOwnersRef = useRef(new Set<DirectLiveEndPinFollow>());
+  const registerLiveEndPin = useCallback((follow: DirectLiveEndPinFollow) => {
+    const owners = liveEndPinOwnersRef.current;
+    owners.add(follow);
+    return () => {
+      owners.delete(follow);
+    };
+  }, []);
   const latestAtTopRef = useRef(latestAtTop);
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
@@ -264,18 +281,31 @@ export const useTimelineScrollLedgerController = ({
       }
     });
   }, []);
-  const growDirectSpacer = useCallback((deficit: number): boolean => {
+  const setDirectSpacerHeight = useCallback((height: number) => {
     const spacer = !latestAtTopRef.current ? heldEndSpacerRef.current : null;
-    if (!spacer || deficit <= 0) return false;
-    spacer.style.height = `${(Number.parseFloat(spacer.style.height) || 0) + deficit}px`;
-    spacer.setAttribute('data-held-end-spacer', '');
+    if (!spacer) return;
+    const next = Math.max(0, Math.ceil(height));
+    if (next === 0 && !imperativeSpacerRef.current) return;
+    const nextPx = `${next}px`;
+    if (spacer.style.height !== nextPx) spacer.style.height = nextPx;
+    if (next > 0) spacer.setAttribute('data-held-end-spacer', '');
+    else spacer.removeAttribute('data-held-end-spacer');
     imperativeSpacerRef.current = true;
-    return true;
   }, []);
+  const growDirectSpacer = useCallback(
+    (deficit: number): boolean => {
+      const spacer = !latestAtTopRef.current ? heldEndSpacerRef.current : null;
+      if (!spacer || deficit <= 0) return false;
+      setDirectSpacerHeight((Number.parseFloat(spacer.style.height) || 0) + deficit);
+      return true;
+    },
+    [setDirectSpacerHeight]
+  );
   const applyDirectRowMoves = useCallback(() => {
     const v = virtualizerRef.current;
     if (!v) return;
-    if (reflow.ownsOffset()) {
+    const reflowOwns = reflow.ownsOffset();
+    if (reflowOwns) {
       reflow.applyDirectAnchor(v, (desiredTop, scrollEl, inner) => {
         const spacer = !latestAtTopRef.current ? heldEndSpacerRef.current : null;
         if (!spacer || readVirtualizerHoldOffset(v) !== 0 || hasPendingVirtualizerAnchor(v)) {
@@ -300,7 +330,35 @@ export const useTimelineScrollLedgerController = ({
     }
     placeDirectTiles(v);
     if (growDirectSpacer(readVirtualizerClampedDeficit(v))) retryVirtualizerClampedAdjustment(v);
-  }, [growDirectSpacer, placeDirectTiles, reflow]);
+    if (
+      !reflowOwns &&
+      !latestAtTopRef.current &&
+      liveEndPinOwnersRef.current.size > 0 &&
+      canWriteScroll(v) &&
+      readVirtualizerHoldOffset(v) === 0 &&
+      !hasPendingVirtualizerAnchor(v)
+    ) {
+      const scrollElement = getScrollElement();
+      const virtualInner = virtualInnerRef.current;
+      if (scrollElement && virtualInner) {
+        const measurements = readVirtualizerMeasurements(v);
+        const ctx = {
+          scrollElement,
+          virtualInner,
+          measurements,
+          setSpacerHeight: setDirectSpacerHeight,
+          writeScrollTop: (target: number) => {
+            const written = reflow.writeTop(scrollElement, target);
+            v.scrollOffset = written;
+            return written;
+          },
+        };
+        for (const follow of liveEndPinOwnersRef.current) {
+          if (follow(ctx)) break;
+        }
+      }
+    }
+  }, [getScrollElement, growDirectSpacer, placeDirectTiles, reflow, setDirectSpacerHeight]);
   // A row that changes size in view or wraps anew moves sibling rows or the list end, which
   // virtual-core renders in React's next task: place non-rewrap RO moves directly in the DOM so
   // no root-global flushSync runs inside ResizeObserver delivery, and flushSync genuine rewraps
@@ -477,7 +535,10 @@ export const useTimelineScrollLedgerController = ({
     touched.clear();
     if (
       imperativeSpacerRef.current &&
-      (!rowReportRef.current.held || forceReleaseSpacer || hasPendingVirtualizerAnchor(v))
+      (!rowReportRef.current.held ||
+        forceReleaseSpacer ||
+        hasPendingVirtualizerAnchor(v) ||
+        readVirtualizerHoldOffset(v) !== 0)
     ) {
       const spacer = heldEndSpacerRef.current;
       if (spacer) {
@@ -851,6 +912,7 @@ export const useTimelineScrollLedgerController = ({
     rowReportHoldActive,
     rowReportWindowMoved,
     getPinnedSelectionRange,
+    registerLiveEndPin,
     heldEndSpacerRef,
     virtualInnerRef,
     virtualizer,

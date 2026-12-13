@@ -348,6 +348,7 @@ export const useTimelineListLedger = (
     heldLayout,
     gesturePins,
     clearHoldOffset,
+    startAligned,
   };
 };
 
@@ -364,6 +365,10 @@ export const timelineFocusBase = (
   readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
   listHeightHeld: list.heldLayout.listHeightHeld,
   pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
+  registerLiveEndPin: list.ledger.registerLiveEndPin,
+  contentRef: scroll.contentRef,
+  startAligned: list.startAligned,
+  widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,
@@ -391,6 +396,8 @@ export const timelineLiveEndBase = (
   scrollElement: scroll.scrollElement,
   scrollToBottomRef: scroll.scrollToBottomRef,
   widthReflowRef: scroll.widthReflowRef,
+  registerLiveEndPin: list.ledger.registerLiveEndPin,
+  startAligned: list.startAligned,
   onReaderGesture: list.gesturePins.onRoomGesture,
   pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
   contentRef: scroll.contentRef,
