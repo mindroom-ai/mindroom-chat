@@ -28,6 +28,7 @@ const SHOTS = [
 
 const PROGRESS = 'Finished inspecting the sample build configuration.';
 const STALLED_SUMMARY = 'ExampleRouter sent no data for 5 min (retried once automatically).';
+const STALLED_FALLBACK = `[mindroom_sampleagent] ⚠️ ${STALLED_SUMMARY}`;
 const CONTEXT_SUMMARY = 'This thread exceeded the example model context limit.';
 
 const applyTheme = async (page: Page, themeId: string) => {
@@ -101,13 +102,13 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
       `${PROGRESS}\n\n` +
       '**[Response interrupted by service restart]**\n\n' +
       '**[Response interrupted by service restart]**\n\n' +
-      `[mindroom_sampleagent] ⚠️ ${STALLED_SUMMARY}`,
+      STALLED_FALLBACK,
     format: 'org.matrix.custom.html',
     formatted_body:
       `<p>${PROGRESS}</p>` +
       '<p><strong>[Response interrupted by service restart]</strong></p>' +
       '<p><strong>[Response interrupted by service restart]</strong></p>' +
-      `<p>[mindroom_sampleagent] ⚠️ ${STALLED_SUMMARY}</p>`,
+      `<p>${STALLED_FALLBACK}</p>`,
     'io.mindroom.stream_status': 'error',
     'io.mindroom.ai_run': {
       version: 1,
@@ -122,6 +123,7 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
         kind: 'stream_stalled',
         title: 'Sample Model stopped responding',
         summary: STALLED_SUMMARY,
+        fallback: STALLED_FALLBACK,
         detail: 'Stream timed out after 300s waiting for next chunk',
         code: 'stream_stalled',
         status_code: 504,
