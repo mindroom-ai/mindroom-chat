@@ -94,7 +94,7 @@ it('opens the exact thread root or a standalone message and degrades a known red
 it('drops the link when a cached revision redacts the locally held source in place', async () => {
   const { room } = renderLabel(ref);
   const original = makeUiEvent({}, { event_id: '$source' });
-  await act(() => {
+  act(() => {
     room.addKnownEvent(original);
   });
   expect(screen.getByRole('button', { name: /^Forwarded from/ })).toBeTruthy();
@@ -109,13 +109,14 @@ it('drops the link when a cached revision redacts the locally held source in pla
     content: {},
     unsigned: {},
   };
-  await act(() => {
+  await act(async () => {
     mergeSameIdEventRevision({
       room,
       liveEvent: original,
       rawEvent: { ...original.event, unsigned: { redacted_because: redaction } },
       mapEvent: (raw) => new MatrixEvent(raw),
     });
+    await Promise.resolve();
   });
   expect(original.isRedacted()).toBe(true);
   expect(screen.queryByRole('button')).toBeNull();
