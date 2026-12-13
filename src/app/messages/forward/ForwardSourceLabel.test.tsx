@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import i18next from 'i18next';
-import { KnownMembership, MatrixEvent, RoomEvent } from 'matrix-js-sdk';
+import { KnownMembership, MatrixEvent, RoomEvent, type IEvent } from 'matrix-js-sdk';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import ar from '../../i18n/locales/additions/ar.json';
@@ -99,12 +99,21 @@ it('drops the link when a cached revision redacts the locally held source in pla
   });
   expect(screen.getByRole('button', { name: /^Forwarded from/ })).toBeTruthy();
 
-  const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: '$source' });
+  const redaction: IEvent = {
+    event_id: '$redaction',
+    room_id: room.roomId,
+    sender: '@moderator:example.org',
+    origin_server_ts: 100_001,
+    type: 'm.room.redaction',
+    redacts: '$source',
+    content: {},
+    unsigned: {},
+  };
   await act(() => {
     mergeSameIdEventRevision({
       room,
       liveEvent: original,
-      rawEvent: { ...original.event, unsigned: { redacted_because: redaction.event } },
+      rawEvent: { ...original.event, unsigned: { redacted_because: redaction } },
       mapEvent: (raw) => new MatrixEvent(raw),
     });
   });
