@@ -1,9 +1,12 @@
 import React from 'react';
 import { JoinRule, RoomType, type MatrixClient } from 'matrix-js-sdk';
-import { act, create } from 'react-test-renderer';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
+import { HOME_ROOM_PATH, ROOM_LINK_PATH } from '../../routes/paths';
+import { getHomeRoomPath } from '../../routes/pathUtils';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
 const mocks = vi.hoisted(() => ({
@@ -113,6 +116,51 @@ describe('JoinBeforeNavigate after a join', () => {
       replace: true,
     });
     expect(mocks.navigateSpace).not.toHaveBeenCalled();
+  });
+
+  it('keeps the full room link when Join succeeds before sync delivers the room', () => {
+    const roomId = '!room:example.org';
+    const eventId = '$event/x';
+    const search =
+      '?focusEvent=1&forkRoom=%21source%3Aexample.org&forkThread=%24root&forkAt=%24point';
+    const hash = '#focus';
+    const state = { from: 'permalink' };
+    const pathname = `/room/${encodeURIComponent(roomId)}/${encodeURIComponent(eventId)}`;
+    function Landing() {
+      const location = useLocation();
+      return <output data-landed={location} data-action={useNavigationType()} />;
+    }
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <MemoryRouter initialEntries={[{ pathname, search, hash, state }]}>
+          <MatrixClientProvider value={mx}>
+            <Routes>
+              <Route
+                path={ROOM_LINK_PATH}
+                element={
+                  <JoinBeforeNavigate
+                    roomIdOrAlias={roomId}
+                    eventId={eventId}
+                    redirectToCanonical
+                  />
+                }
+              />
+              <Route path={HOME_ROOM_PATH} element={<Landing />} />
+            </Routes>
+          </MatrixClientProvider>
+        </MemoryRouter>
+      );
+    });
+    const landing = renderer.root.findByType('output');
+    expect(landing.props['data-landed']).toMatchObject({
+      pathname: getHomeRoomPath(roomId, eventId),
+      search,
+      hash,
+      state,
+    });
+    expect(landing.props['data-action']).toBe('REPLACE');
   });
 
   it('keeps the thread the link opened', () => {

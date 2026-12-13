@@ -5,16 +5,32 @@ import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoom } from '../matrix/hooks/useRoom';
+import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
-import { HOME_ROOM_PATH, SPACE_PATH } from '../routes/paths';
-import { getHomeRoomPath } from '../routes/pathUtils';
+import { DIRECT_ROOM_PATH, HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_PATH } from '../routes/paths';
+import { getDirectRoomPath, getHomeRoomPath } from '../routes/pathUtils';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { RoomRoute } from './RoomRoute';
 
 vi.mock('../rooms/join/JoinBeforeNavigate', () => ({
-  JoinBeforeNavigate: ({ roomIdOrAlias, eventId }: { roomIdOrAlias: string; eventId?: string }) => (
-    <div data-join-before-navigate={roomIdOrAlias} data-join-event={eventId} />
+  JoinBeforeNavigate: ({
+    roomIdOrAlias,
+    eventId,
+    viaServers,
+    redirectToCanonical,
+  }: {
+    roomIdOrAlias: string;
+    eventId?: string;
+    viaServers?: string[];
+    redirectToCanonical?: boolean;
+  }) => (
+    <div
+      data-join-before-navigate={roomIdOrAlias}
+      data-join-event={eventId}
+      data-join-via={viaServers}
+      data-join-canonical={redirectToCanonical}
+    />
   ),
 }));
 
@@ -45,6 +61,50 @@ function SpaceLanding() {
   return <div data-space-path={useLocation().pathname} />;
 }
 
+function RoomLinkLanding() {
+  const { pathname, search, hash } = useLocation();
+  return <div data-landed={`${pathname}${search}${hash}`} />;
+}
+
+const routeTree = (
+  mx: MatrixClient,
+  path: string,
+  synced: boolean,
+  store: ReturnType<typeof createStore>
+) => (
+  <JotaiProvider store={store}>
+    <MatrixClientProvider value={mx}>
+      <ClientStartupProvider hasCompletedInitialSync={synced}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path={HOME_ROOM_PATH}
+              element={
+                <>
+                  <RoomLinkLanding />
+                  <RoomRoute>
+                    <ShownRoom />
+                  </RoomRoute>
+                </>
+              }
+            />
+            <Route path={DIRECT_ROOM_PATH} element={<RoomLinkLanding />} />
+            <Route
+              path={ROOM_LINK_PATH}
+              element={
+                <RoomRoute redirectToCanonical>
+                  <ShownRoom />
+                </RoomRoute>
+              }
+            />
+            <Route path={SPACE_PATH} element={<SpaceLanding />} />
+          </Routes>
+        </MemoryRouter>
+      </ClientStartupProvider>
+    </MatrixClientProvider>
+  </JotaiProvider>
+);
+
 const renderRoute = (
   mx: MatrixClient,
   path: string,
@@ -52,27 +112,7 @@ const renderRoute = (
 ): ReactTestRenderer => {
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(
-      <JotaiProvider store={store}>
-        <MatrixClientProvider value={mx}>
-          <ClientStartupProvider hasCompletedInitialSync={synced}>
-            <MemoryRouter initialEntries={[path]}>
-              <Routes>
-                <Route
-                  path={HOME_ROOM_PATH}
-                  element={
-                    <RoomRoute>
-                      <ShownRoom />
-                    </RoomRoute>
-                  }
-                />
-                <Route path={SPACE_PATH} element={<SpaceLanding />} />
-              </Routes>
-            </MemoryRouter>
-          </ClientStartupProvider>
-        </MatrixClientProvider>
-      </JotaiProvider>
-    );
+    renderer = create(routeTree(mx, path, synced, store));
   });
   return renderer;
 };
@@ -193,5 +233,52 @@ describe('RoomRoute', () => {
     const renderer = renderRoute(makeClient([]), getHomeRoomPath(room, event));
     const offer = renderer.root.findByProps({ 'data-join-before-navigate': room });
     expect(offer.props['data-join-event']).toBe(event);
+  });
+});
+
+describe('/room links', () => {
+  it.each([false, true])('opens a joined room at its canonical address (direct: %s)', (direct) => {
+    const store = createStore();
+    if (direct) store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([ROOM_ID]) });
+    const event = '$event/x';
+    const suffix = '?threadId=%24thread&focusEvent=1&via=relay.example&via=backup.example#focus';
+    const path = `/room/${encodeURIComponent(ROOM_ID)}/${encodeURIComponent(event)}${suffix}`;
+    const renderer = renderRoute(makeClient([makeRoom()]), path, { store });
+    const target = direct ? getDirectRoomPath(ROOM_ID, event) : getHomeRoomPath(ROOM_ID, event);
+    expect(renderer.root.findByProps({ 'data-landed': `${target}${suffix}` })).toBeDefined();
+  });
+
+  it('passes repeated permalink via servers and legacy viaServers to the join preview', () => {
+    const renderer = renderRoute(
+      makeClient([]),
+      `/room/${ROOM_ID}?via=relay.example&via=backup.example&viaServers=one.example,two.example`
+    );
+    const offer = renderer.root.findByProps({ 'data-join-before-navigate': ROOM_ID });
+    expect(offer.props['data-join-via']).toEqual([
+      'relay.example',
+      'backup.example',
+      'one.example',
+      'two.example',
+    ]);
+    expect(offer.props['data-join-canonical']).toBe(true);
+  });
+
+  it('shows the room preview after sync and still opens a room that arrives later', () => {
+    const rooms: Room[] = [];
+    const mx = makeClient(rooms);
+    const store = createStore();
+    const path = `/room/${ROOM_ID}`;
+    const renderer = renderRoute(mx, path, { synced: false, store });
+    expect(joinOffers(renderer)).toEqual([]);
+
+    act(() => renderer.update(routeTree(mx, path, true, store)));
+    expect(joinOffers(renderer)).toEqual([ROOM_ID]);
+
+    act(() => {
+      rooms.push(makeRoom());
+      store.set(allRoomsAtom, { type: 'PUT', roomId: ROOM_ID });
+    });
+    expect(renderer.root.findByProps({ 'data-landed': getHomeRoomPath(ROOM_ID) })).toBeDefined();
+    expect(shownRoom(renderer)).toBe(ROOM_ID);
   });
 });
