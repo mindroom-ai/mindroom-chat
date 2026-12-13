@@ -128,8 +128,10 @@ const renderOpen = (
   let renderer!: ReactTestRenderer;
   const index = new Map<string, number>();
   const targetIndexes: Array<number | undefined> = [];
+  const snapshots: ThreadSession['snapshot'][] = [];
   function Harness({ route }: { route: ThreadRoute }) {
     session = useThreadSession(route);
+    snapshots.push(session.snapshot);
     useLayoutEffect(() => {
       index.set('$reply', 7);
     });
@@ -151,7 +153,9 @@ const renderOpen = (
     },
     targetIndexes,
     rerender(route: ThreadRoute) {
+      snapshots.length = 0;
       act(() => renderer.update(<Harness route={route} />));
+      return snapshots[0]!;
     },
     unmount: rendererCleanup.track(renderer),
   };
@@ -716,7 +720,7 @@ describe('thread session opening', () => {
     view.unmount();
   });
 
-  it('seeds local echo roots without server-thread resets or cache/bootstrap requests', () => {
+  it('resets and seeds local echo roots without cache/bootstrap requests', () => {
     const log = vi.spyOn(timelineDebug, 'logTimelineDebug');
     const fixture = openFixture();
     const local = new MatrixEvent({ ...fixture.root.event, event_id: '~local' });
@@ -726,8 +730,9 @@ describe('thread session opening', () => {
       threadId: '~local',
     });
     expect(fixture.rendered.get('~local')).toBe(local);
-    expect(view.session.snapshot.open.editResetEpoch).toBe(0);
-    expect(fixture.runtime.viewport.resetForOpen).not.toHaveBeenCalled();
+    expect(view.session.snapshot.open).toMatchObject({ editResetEpoch: 1, latestPending: true });
+    expect(fixture.runtime.viewport.resetForOpen).toHaveBeenCalledOnce();
+    expect(fixture.runtime.render.reset).toHaveBeenCalledExactlyOnceWith('~local');
     expect(loadThreadCachedSnapshot).not.toHaveBeenCalled();
     expect(fixture.bootstrap).not.toHaveBeenCalled();
     view.unmount();
@@ -739,6 +744,86 @@ describe('thread session opening', () => {
       'thread-open-settled',
       'thread-open-close',
     ]);
+  });
+
+  it('clears a pending older-history open when switching directly to a local echo root', async () => {
+    const fixture = openFixture();
+    const { room, viewport, render } = fixture.runtime;
+    const localId = '~local-b';
+    const local = threadMessage(room.roomId, localId, 3, { body: 'Pending root' });
+    local.setStatus(EventStatus.SENDING);
+    vi.mocked(room.findEventById).mockImplementation((id) =>
+      id === '$a' ? fixture.root : id === localId ? local : undefined
+    );
+    fixture.getThread.mockImplementation((id) => (id === '$a' ? (fixture.thread as never) : null));
+    const firstPage = deferred<void>();
+    Object.assign(fixture.thread, { length: 3, initialize: vi.fn(() => firstPage.promise) });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache(false));
+
+    const view = renderOpen(fixture.runtime);
+    try {
+      await act(async () => undefined);
+      const previous = view.session.snapshot;
+      expect(fixture.thread.initialize).toHaveBeenCalledOnce();
+      expect(previous.open.firstPaintHeld).toBe(true);
+      expect(previous.history).toMatchObject({
+        initialBackwardLoading: true,
+        hasMoreCachedBack: true,
+        hasOlderCachedPages: true,
+        cacheCoverage: { backwardToken: 'older' },
+      });
+      expect(
+        showsOlder(view, fixture, {
+          token: null,
+          liveRoot: fixture.root,
+          loadedReplyCount: 1,
+          targetedOpen: false,
+        })
+      ).toBe(true);
+
+      const firstRender = view.rerender({ roomId: room.roomId, threadId: localId });
+      const opened = view.session.snapshot;
+      await act(async () => firstPage.resolve());
+      for (const { open, history } of [firstRender, opened, view.session.snapshot]) {
+        expect(open).toMatchObject({ firstPaintHeld: false, loadError: false });
+        expect(history).toMatchObject(EMPTY_HISTORY);
+        expect(history.cacheCoverage).toBeUndefined();
+        expect(
+          showThreadLoadOlderMessages({
+            history,
+            token: null,
+            thread: null,
+            liveRoot: local,
+            loadedReplyCount: 0,
+            targetedOpen: false,
+          })
+        ).toBe(false);
+      }
+      expect(firstRender.open.editResetEpoch).toBe(previous.open.editResetEpoch);
+      expect(view.session.snapshot.timelineRevision).toBe(previous.timelineRevision);
+      expect(viewport.resetForOpen).toHaveBeenCalledTimes(2);
+      expect(render.reset).toHaveBeenLastCalledWith(localId);
+      expect([...fixture.rendered.values()]).toEqual([local]);
+      expect(loadThreadCachedSnapshot).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+      await act(async () => firstPage.resolve());
+    }
+  });
+
+  it('does not expose an old load error on the first render of another server thread', async () => {
+    const fixture = openFixture();
+    fixture.getThread.mockReturnValue(null);
+    vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
+    fixture.context.mockRejectedValueOnce(new Error('Offline'));
+    const view = renderOpen(fixture.runtime);
+    await act(async () => undefined);
+    expect(view.session.snapshot.open.loadError).toBe(true);
+
+    const firstRender = view.rerender({ roomId: fixture.runtime.room.roomId, threadId: '$c' });
+    expect(firstRender.open).toMatchObject({ firstPaintHeld: false, loadError: false });
+    expect(firstRender.history).toMatchObject(EMPTY_HISTORY);
+    await act(async () => undefined);
   });
 
   it('refreshes latest while closed only when requested and retains hydrated event identities', async () => {

@@ -55,6 +55,7 @@ import type {
 } from './threadSessionTypes';
 
 const initialState = {
+  generation: 0,
   initialCacheHydrated: false,
   sdkReady: false,
   latestPending: false,
@@ -80,6 +81,14 @@ type ThreadSessionState = typeof initialState & {
     retryableCursor?: boolean;
   };
 };
+
+const resetOpenState = (
+  { editResetEpoch, timelineRevision, targetRevision }: ThreadSessionState,
+  generation: number
+) => ({ ...initialState, generation, editResetEpoch, timelineRevision, targetRevision });
+
+const scopeOpenState = (state: ThreadSessionState, generation: number): ThreadSessionState =>
+  state.generation === generation ? state : resetOpenState(state, generation);
 
 // Reconnect restores readiness without replaying an opening pin.
 const recoverFailedBackwardState = (
@@ -207,7 +216,7 @@ const useConfirmedSdkThreadReplyCount = (
 };
 
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
-  const [state, publish] = useState<ThreadSessionState>(initialState);
+  const [published, setPublished] = useState<ThreadSessionState>(initialState);
   const routeRef = useRef(route);
   const lifetime = useRef({ generation: 0, alive: true });
   const runtimeRef = useRef<ThreadOpenRuntime>(undefined);
@@ -227,6 +236,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   }, []);
 
   const [operations] = useState(() => {
+    const publish = (update: (current: ThreadSessionState) => ThreadSessionState) => {
+      const { generation } = lifetime.current;
+      setPublished((current) => update(scopeOpenState(current, generation)));
+    };
     let pending: PendingThreadTarget | undefined;
     let pendingCallback: ((success: boolean) => void) | undefined;
     let nextRequestId = 0;
@@ -262,16 +275,16 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         publish((current) => ({ ...current, targetRevision: current.targetRevision + 1 }));
       },
     };
-    const reset = (latestPending = false, firstPaintHeld = false) => {
-      editResetEpoch += 1;
+    const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
+      const epoch = ++editResetEpoch;
       clearPendingTarget();
-      publish({
-        ...initialState,
-        openInFlight: !!runtimeRef.current,
-        editResetEpoch,
+      publish((current) => ({
+        ...resetOpenState(current, current.generation),
+        openInFlight,
+        editResetEpoch: epoch,
         latestPending,
         firstPaintHeld,
-      });
+      }));
     };
     const notifyEventsChanged = () => {
       publish((current) => ({ ...current, timelineRevision: current.timelineRevision + 1 }));
@@ -407,7 +420,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const { room, mx, render, viewport, debugTraceId } = runtime;
         const shouldScrollToLatestOnOpen = !eventId;
         logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
+        viewport.resetForOpen();
         if (isLocalEchoEventId(threadId)) {
+          reset(shouldScrollToLatestOnOpen);
+          render.reset(threadId);
           const localRoot = room.findEventById(threadId);
           if (localRoot) render.append(threadId, [localRoot]);
           logTimelineDebug(debugTraceId, 'thread-open-complete', { skipNetworkBootstrap: true });
@@ -415,7 +431,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           return () => logTimelineDebug(debugTraceId, 'thread-open-close');
         }
         countCacheProbe('threadOpens');
-        viewport.resetForOpen();
         let mounted = true;
         const isCurrentThreadOpen = () =>
           mounted &&
@@ -463,7 +478,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           },
         });
         const resetForOpen = () => {
-          reset(shouldScrollToLatestOnOpen, firstPaint.held);
+          reset(shouldScrollToLatestOnOpen, firstPaint.held, true);
           render.reset(threadId);
         };
         // The paint hold is urgent: partial cached/SDK rows must not flash. Other opening
@@ -728,8 +743,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
       },
     };
-    return { commands, targets };
+    return { commands, targets, publish };
   });
+  const { commands, targets, publish } = operations;
+  // A room/thread swap invalidates the published history before the new open effect runs.
+  const { generation } = lifetime.current;
+  const state = scopeOpenState(published, generation);
   const {
     initialCacheHydrated,
     sdkReady,
@@ -752,10 +771,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   useLayoutEffect(() => {
     if (!thread || !failedBackward || failedBackward.firstPageLoaded) return undefined;
     let active = true;
+    const isCurrent = () => active && lifetime.current.generation === generation;
     const acceptFirstPage = () => {
-      if (!hasLoadedFirstThreadPage(thread)) return;
+      if (!isCurrent() || !hasLoadedFirstThreadPage(thread)) return;
       const accept = () => {
-        if (!active || !hasLoadedFirstThreadPage(thread)) return;
+        if (!isCurrent() || !hasLoadedFirstThreadPage(thread)) return;
         const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
         const hasForwardGap = !!live.getPaginationToken(Direction.Forward);
         const start = getFirstLinkedTimeline(live, Direction.Backward);
@@ -770,7 +790,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         });
       };
       // Initialization proves a first page, but cannot bless an unconverted sync cursor.
-      const pending = flushThreadSyncGap(thread, () => active);
+      const pending = flushThreadSyncGap(thread, isCurrent);
       if (pending) void pending.then(accept, () => undefined);
       else accept();
     };
@@ -780,11 +800,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       active = false;
       thread.removeListener(ThreadEvent.Update, acceptFirstPage);
     };
-  }, [failedBackward, thread]);
+  }, [failedBackward, generation, publish, thread]);
   const hasSdkBackwardCursor =
     typeof backwardStart?.getPaginationToken(Direction.Backward) === 'string';
   // Bind a confirmed no-model open to its first observed SDK window (or reopen if it has a cursor).
   useLayoutEffect(() => {
+    if (lifetime.current.generation !== generation) return;
     if (confirmedBackwardStart !== null || !backwardStart) return;
     publish((current) =>
       current.confirmedBackwardStart === null
@@ -794,7 +815,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           }
         : current
     );
-  }, [backwardStart, confirmedBackwardStart, hasSdkBackwardCursor]);
+  }, [backwardStart, confirmedBackwardStart, generation, hasSdkBackwardCursor, publish]);
   const retryableLoadError =
     !!failedBackward?.retryableCursor &&
     failedBackward.start === backwardStart &&
@@ -854,6 +875,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           !(thread && hasLoadedFirstThreadPage(thread)),
       },
     },
-    ...operations,
+    commands,
+    targets,
   };
 };
