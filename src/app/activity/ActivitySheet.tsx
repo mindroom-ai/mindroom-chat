@@ -11,7 +11,7 @@ export function ActivitySheet({ requestClose }: { requestClose: () => void }) {
       closeLabel={t('activity.close')}
       requestClose={requestClose}
     >
-      <ActivityList variant="sheet" onNavigate={requestClose} />
+      <ActivityList variant="sheet" onNavigate={requestClose} onClose={requestClose} />
     </BottomSheet>
   );
 }

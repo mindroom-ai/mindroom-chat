@@ -1,10 +1,12 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
-import type { IImageInfo } from '../../matrix/types/common';
+import { FileDownloadButton } from './FileHeader';
 import { ImageContent } from './ImageContent';
 import { ImageGallery } from './ImageGallery';
+import { MAX_HEIC_BYTES } from './imageOriginal';
 
 const mocks = vi.hoisted(() => ({
   downloadCachedAttachment: vi.fn(),
@@ -81,6 +83,15 @@ vi.mock('./style.css', () => ({
   AbsoluteContainer: 'AbsoluteContainer',
   Blur: 'Blur',
   RelativeBase: 'RelativeBase',
+  PhotoPreview: 'PhotoPreview',
+  PhotoFrame: 'PhotoFrame',
+  PhotoTraySpace: 'PhotoTraySpace',
+  PhotoUnavailable: 'PhotoUnavailable',
+  PhotoActions: 'PhotoActions',
+  AlbumPhoto: 'AlbumPhoto',
+  PhotoMore: 'PhotoMore',
+  PhotoMoreOverlay: 'PhotoMoreOverlay',
+  AbovePhotoMore: 'AbovePhotoMore',
 }));
 
 vi.mock('focus-trap-react', () => ({
@@ -111,7 +122,8 @@ vi.mock('../../lib/hooks/useBlobUrlCleanup', () => ({
   useBlobUrlCleanup: () => undefined,
 }));
 
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: mocks.downloadCachedAttachment,
 }));
 
@@ -142,24 +154,30 @@ describe('ImageContent', () => {
   let renderer: ReactTestRenderer | undefined;
 
   const renderImageContent = ({
-    mimeType,
     info = { w: 4, h: 3 },
-    onFallbackToFile,
-  }: {
-    mimeType?: string;
-    info?: IImageInfo;
-    onFallbackToFile?: () => void;
-  }) => {
+    ...options
+  }: Pick<
+    React.ComponentProps<typeof ImageContent>,
+    | 'mimeType'
+    | 'info'
+    | 'onFallbackToFile'
+    | 'autoPlay'
+    | 'albumMore'
+    | 'markedAsSpoiler'
+    | 'fallback'
+    | 'showAttachmentShortcuts'
+    | 'groupedAttachment'
+  >) => {
     act(() => {
       renderer = create(
         React.createElement(ImageContent, {
           body: 'Test image',
-          mimeType,
+          attachmentKey: 'test-image',
           url: 'mxc://mindroom/image',
           info,
           encInfo: FILE,
           owner: OWNER,
-          onFallbackToFile,
+          ...options,
           renderImage: ({ onClick, ...props }) =>
             React.createElement('button', { ...props, 'data-role': 'image', onClick }),
         })
@@ -227,6 +245,54 @@ describe('ImageContent', () => {
     expect(tree.root.findAllByType(ImageGallery)).toHaveLength(0);
   });
 
+  it.each(['unloaded', 'failed', 'HEIC file fallback'] as const)(
+    'opens the album on its fourth original when the thumbnail state is %s',
+    (state) => {
+      const unloaded = state === 'unloaded';
+      mocks.srcState = {
+        status: unloaded ? AsyncStatus.Idle : AsyncStatus.Error,
+        data: '',
+      };
+      const fallback = state === 'HEIC file fallback' ? <span>File card</span> : undefined;
+      const tree = renderImageContent({ autoPlay: !unloaded, albumMore: 16, fallback });
+      if (unloaded) expect(mocks.loadSrc).not.toHaveBeenCalled();
+      const more = tree.root
+        .findAllByType('button')
+        .find((button) => button.props['aria-label'] === 'View 16 more photos');
+      expect(more).toBeDefined();
+      act(() => {
+        more!.props.onClick();
+      });
+      expect(tree.root.findByType(ImageGallery).props.slide).toMatchObject({
+        eventId: '$image',
+        owner: OWNER,
+      });
+    }
+  );
+
+  it('does not offer an overflow or open the viewer before a spoiler is revealed', () => {
+    const tree = renderImageContent({ markedAsSpoiler: true, albumMore: 1 });
+    expect(tree.root.findAllByProps({ 'aria-label': 'View 1 more photo' })).toHaveLength(0);
+    const preview = tree.root.findByProps({ 'data-role': 'image' });
+    expect(preview.props.tabIndex).toBe(-1);
+    act(() => {
+      preview.props.onClick();
+    });
+    expect(tree.root.findAllByType(ImageGallery)).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    'offers a loaded spoiler download before reveal only when grouped (%s)',
+    (groupedAttachment) => {
+      const tree = renderImageContent({
+        markedAsSpoiler: true,
+        showAttachmentShortcuts: true,
+        groupedAttachment,
+      });
+      expect(tree.root.findAllByType(FileDownloadButton)).toHaveLength(groupedAttachment ? 1 : 0);
+    }
+  );
+
   it('opens the viewer on Enter', () => {
     const tree = renderImageContent({ mimeType: 'image/png' });
     const preventDefault = vi.fn();
@@ -262,7 +328,7 @@ describe('ImageContent', () => {
     expect(onFallbackToFile).not.toHaveBeenCalled();
 
     mocks.downloadCachedAttachment.mockRejectedValueOnce(
-      new Error('Attachment exceeds the 31457280 byte limit')
+      new AttachmentByteLimitError(MAX_HEIC_BYTES)
     );
     await expect(mocks.loadSrcCallback?.()).rejects.toThrow(/exceeds/);
     expect(onFallbackToFile).toHaveBeenCalledOnce();

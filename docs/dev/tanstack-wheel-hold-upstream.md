@@ -155,3 +155,28 @@ correction after anchoring the new layout, or after the reader has already wheel
   records its landing even after the retry is retired, so an own clamp is not mistaken for user
   input. Successive mount-ref writes compare the live position with the landing directly; the
   first write already included the pending anchor delta.
+
+## PR 8: Keep a moving virtual window covered without interrupting native scroll
+
+- `onExternalScroll` reports accepted raw movement and its end before notifying the renderer.
+  Core commands, own-write readbacks, clamp echoes and duplicate reports are not movement
+  samples. A caller with a velocity-based extractor can invalidate its range even when the
+  visible indexes do not change. Threads use the same signal to admit new rows while an RO
+  transaction still holds the sizer. Their back-pagination continues to use the base range.
+- Element adapters can opt into `activeOffsetSampling`. One frame loop catches offsets missed
+  by DOM delivery, including after a stationary touch. Mouse presses wake the sampler without
+  locking it; only touch contact keeps it running past the quiet timer. `visibilitychange` and
+  `pagehide` clear touch contact when release is lost. The sampler never emits DOM events,
+  writes scrollTop or takes over an opening pin.
+- `holdExternalScrollFirstMeasurement` accepts a boolean or predicate and holds the first size
+  correction for a cold row during accepted external motion, so it cannot cancel a native smooth
+  animation. The app's predicate exempts an active mouse selection drag. Platform wheel, iOS
+  gesture and overscroll holds own platform motion. Outside those holds, a negative external
+  hold is capped so `live + _holdOffset >= 0` without writing `scrollTop`, even when older
+  history is pending. A positive hold can release at the top after two frames without touch
+  contact, even while wheels continue. Cached row resizes and unseen live-offset reconciliation
+  still write normally until a hold is armed.
+- `shouldDeferResizeObserve` reuses the next-frame observer registration queue when the app
+  commits in a microtask inside RO delivery. Cache registration and pre-paint sizing still run
+  immediately. A negative `scrollEndThreshold` skips the virtual-end check during resize without
+  changing the public distance calculation.

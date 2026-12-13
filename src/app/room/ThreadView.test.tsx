@@ -9,11 +9,11 @@ import {
 import { getDefaultStore } from 'jotai';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, EventStatus, MatrixEvent, Room, type RoomMember } from 'matrix-js-sdk';
-import type { Editor } from 'slate';
 import { Editable, ReactEditor, Slate } from 'slate-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { ComposerActionsMenu } from '../composer/ComposerActionsMenu';
+import type { RoomInputProps } from '../composer/RoomInput';
 import { composerReplyDraftAtom, composerUploadItemsAtom } from '../composer/roomInputDrafts';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import {
@@ -52,6 +52,7 @@ const state = vi.hoisted(() => ({
         threadId?: string;
         forkFrom?: { roomId?: string; threadId: string; eventId: string };
         onRoomMessageSent?: (eventId: string) => boolean | void;
+        onPollOpenerChange?: RoomInputProps['onPollOpenerChange'];
       }
     | undefined,
   navigateRoomThread: vi.fn(),
@@ -132,22 +133,16 @@ vi.mock('../composer/RoomInput', () => ({
     threadId,
     forkFrom,
     onRoomMessageSent,
+    onPollOpenerChange,
     fileDropContainerRef,
-  }: {
-    room: Room;
-    roomId: string;
-    editor: Editor;
-    threadId?: string;
-    forkFrom?: { roomId?: string; threadId: string; eventId: string };
-    onRoomMessageSent?: (eventId: string) => boolean | void;
-    fileDropContainerRef: RefObject<HTMLElement | null>;
-  }) => {
+  }: RoomInputProps) => {
     state.composer = {
       room: inputRoom,
       roomId: inputRoomId,
       threadId,
       forkFrom,
       onRoomMessageSent,
+      onPollOpenerChange,
     };
     const view = useContext(ConversationViewContext);
     const hidden = useConversationHidden();
@@ -240,6 +235,17 @@ it('shows no reply box where the account may not post, nor in an upgraded room',
   state.tombstone = true;
   rerender(<ThreadView room={room} threadId={THREAD} />);
   expect(composer()).toBeNull();
+});
+
+it('forwards the poll opener observer only for the visible thread composer', () => {
+  const onPollOpenerChange = vi.fn();
+  const props = { room, threadId: THREAD, onPollOpenerChange };
+  const { rerender } = render(<ThreadView {...props} />);
+  expect(state.composer?.onPollOpenerChange).toBe(onPollOpenerChange);
+  rerender(<ThreadView {...props} passive />);
+  expect(state.composer?.onPollOpenerChange).toBeUndefined();
+  rerender(<ThreadView {...props} hidden />);
+  expect(state.composer?.onPollOpenerChange).toBeUndefined();
 });
 
 it('lets an Escape the reply box leaves bubble out of it', () => {

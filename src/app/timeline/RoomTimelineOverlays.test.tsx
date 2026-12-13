@@ -16,6 +16,7 @@ vi.mock('./RoomTimeline.css', () => ({
   JumpToLatestLabel: 'JumpToLatestLabel',
   ReplyAboveActions: 'ReplyAboveActions',
   TimelineFloat: () => 'TimelineFloat',
+  VirtualGeometry: 'VirtualGeometry',
 }));
 
 describe('JumpToLatestAction', () => {
@@ -32,6 +33,7 @@ describe('JumpToLatestAction', () => {
     });
     const container = renderer!.root.findByProps({ 'data-jump-to-latest': '' });
     expect(container.props.className).toBe('TimelineFloat JumpToLatestFloat');
+    expect(container.props['data-timeline-overlay']).toBe('latest');
     expect(container.props.style).toBeUndefined();
 
     const button = renderer!.root.findByType('button');

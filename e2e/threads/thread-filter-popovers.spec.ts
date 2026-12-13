@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { toolbarPopovers } from '../helpers/threadOverview';
+import { openFilterFacet, toolbarPopovers } from '../helpers/threadOverview';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
@@ -63,6 +63,58 @@ const overhang = async (bar: Locator, panel: Locator) => {
   };
 };
 
+const pressFieldEdge = async (
+  page: Page,
+  field: Locator,
+  phone: boolean,
+  edge: 'left' | 'right',
+  hitsInput = true
+) => {
+  const point = await field.evaluate((input, edge) => {
+    const { left, right, top, height } = input.parentElement!.getBoundingClientRect();
+    const x = edge === 'left' ? left + 4 : right - 4;
+    const y = top + height / 2;
+    return { x, y, hitsInput: document.elementFromPoint(x, y) === input };
+  }, edge);
+  expect(point.hitsInput).toBe(hitsInput);
+  if (phone) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+};
+
+const checkFieldInsets = async (page: Page, bar: Locator, phone: boolean) => {
+  const filters = await openFilterFacet(bar, 'Tags');
+  const search = filters.getByRole('searchbox');
+  await search.fill('draft');
+  await pressFieldEdge(page, search, phone, 'left');
+  await expect(filters).toBeVisible();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('draft');
+  // On desktop this point is outside Clear. On phone its enlarged touch target covers it.
+  if (!phone) {
+    await pressFieldEdge(page, search, phone, 'right', false);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('draft');
+  }
+  const clear = filters.getByRole('button', { name: 'Clear search' });
+  if (phone) await clear.tap();
+  else await clear.click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await pressFieldEdge(page, search, phone, 'right');
+  await expect(search).toBeFocused();
+  await search.press('Escape');
+
+  await bar.locator('[data-time-filter-button]').click();
+  const time = page.locator('[data-time-filter-popover]');
+  const days = time.getByRole('spinbutton', { name: 'Custom days' });
+  await days.fill('48');
+  await pressFieldEdge(page, days, phone, 'left');
+  await expect(time).toBeVisible();
+  await expect(days).toBeFocused();
+  await expect(days).toHaveValue('48');
+  await days.press('Escape');
+};
+
 const check = async (browser: Browser, engine: string, phone: boolean, baseURL?: string) => {
   const world = await seed(`${engine}_${phone ? 'p' : 'd'}`);
   const context = await browser.newContext({
@@ -80,12 +132,12 @@ const check = async (browser: Browser, engine: string, phone: boolean, baseURL?:
     username: world.reader.username,
     password: PASSWORD,
   });
+  const bar = page.getByRole('toolbar').filter({ has: page.locator('[data-thread-count]') });
   for (const language of ['en', 'ar']) {
     // eslint-disable-next-line no-await-in-loop
     await page.evaluate((code) => localStorage.setItem('i18nextLng', code), language);
     // eslint-disable-next-line no-await-in-loop
     await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
-    const bar = page.getByRole('toolbar').filter({ has: page.locator('[data-thread-count]') });
     // eslint-disable-next-line no-await-in-loop
     await expect(bar).toBeVisible({ timeout: 30_000 });
     for (const [trigger, panel] of toolbarPopovers) {
@@ -101,7 +153,21 @@ const check = async (browser: Browser, engine: string, phone: boolean, baseURL?:
       // eslint-disable-next-line no-await-in-loop
       await expect(page.locator(panel)).toHaveCount(0);
     }
+    // eslint-disable-next-line no-await-in-loop
+    if (language === 'en') await checkFieldInsets(page, bar, phone);
   }
+
+  // Do the search last; it changes room filter state used by the layout checks above.
+  await bar.locator('[data-search-toggle]').click();
+  const threadSearch = bar.locator('[data-search-input]');
+  await threadSearch.fill('Login');
+  await pressFieldEdge(page, threadSearch, phone, 'left');
+  await expect(threadSearch).toBeFocused();
+  await pressFieldEdge(page, threadSearch, phone, 'right');
+  await expect(threadSearch).toBeFocused();
+  await expect(threadSearch).toHaveValue('Login');
+  await page.keyboard.insertText('!');
+  await expect(threadSearch).toHaveValue(/!/);
   await context.close();
 };
 

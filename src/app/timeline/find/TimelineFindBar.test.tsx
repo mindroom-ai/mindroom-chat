@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createRef } from 'react';
+import { createRef, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TimelineFindBar, type TimelineFindBarProps } from './TimelineFindBar';
 
@@ -47,6 +47,20 @@ it('announces partial results and searching, and offers an explicit older-page a
   expect(button('Loading...').disabled).toBe(true);
   rerender(<TimelineFindBar {...values} matchCount={12} activeIndex={2} hasMoreOlder={false} />);
   expect(screen.getByText('3 of 12')).toBeDefined();
+});
+
+it('clears the term and returns focus to the searchbox', () => {
+  function Find() {
+    const [query, setQuery] = useState('needle');
+    return <TimelineFindBar {...props()} query={query} onQueryChange={setQuery} />;
+  }
+  render(<Find />);
+  const clear = button('Clear search');
+  clear.focus();
+  fireEvent.click(clear);
+  expect(input()).toHaveProperty('value', '');
+  expect(document.activeElement).toBe(input());
+  expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
 });
 
 it('navigates with Enter and Shift+Enter, keeps IME/arrows, and owns Escape', () => {

@@ -122,6 +122,20 @@
     "cryptoStoreMissing": "This account's encryption storage is missing, but its device sign-in is still here. Continuing would replace this device's identity and make encrypted messages and calls unreadable on other devices. Remove this account, then sign in again."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Add",
+      "apply": "Apply",
+      "calendar": "Calendar",
+      "choose": "Choose an option",
+      "clear": "Clear",
+      "datePlaceholder": "Choose a date",
+      "nextMonth": "Next month",
+      "noOptions": "No options",
+      "previousMonth": "Previous month",
+      "remove": "Remove {{label}}",
+      "search": "Search options",
+      "today": "Today"
+    },
     "pageScroll": {
       "scrollbar": "Scroll"
     },
@@ -165,6 +179,7 @@
       "next": "More link previews"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Frequently used",
       "addCustomEmojiName": "Name",
       "cancel": "Cancel",
       "skinTone": "Skin tone",
@@ -178,7 +193,10 @@
       }
     },
     "eventReaders": {
-      "close": "Close"
+      "close": "Close",
+      "readBy": "Read by",
+      "empty": "No visible read receipts yet.",
+      "privacyNote": "Only shows people whose public read receipt reached this message or later. People with private or disabled read receipts aren't listed, and a receipt doesn't guarantee they read or acknowledged the content."
     },
     "imagePackContent": {
       "uploadFailed": "Couldn't upload the images. Try again.",
@@ -248,7 +266,21 @@
     "textViewer": {
       "close": "Close"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML document"
+    },
+    "htmlViewer": {
+      "reload": "Reload",
+      "escaped": "The HTML preview tried to leave its sandbox and was stopped."
+    },
+    "attachmentViewer": {
+      "attachments": "Attachments",
+      "dock": "Open in side panel",
+      "popOut": "Pop out to modal",
+      "closeTab": "Close {{name}}",
+      "closeAll": "Close all attachments",
+      "resize": "Resize attachment panel",
+      "retryLoad": "Retry loading",
       "viewMode": "View mode",
       "rendered": "Rendered",
       "raw": "Raw",
@@ -517,6 +549,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profiles",
+      "close": "Close",
+      "description": "Each profile opens a separate app with its own icon and accounts.",
+      "current": "Current",
+      "open": "Open",
+      "edit": "Edit",
+      "name": "Profile name",
+      "icon": "App icon",
+      "chooseImage": "Choose image…",
+      "openOnLaunch": "Open on launch",
+      "delete": "Delete",
+      "cancel": "Cancel",
+      "save": "Save",
+      "create": "New profile",
+      "confirmDelete": "Delete {{name}} and its local accounts and data from this device?",
+      "running": "Close this profile before deleting it.",
+      "invalidImage": "Choose a PNG or JPEG up to 10 MB, between 64 and 8192 pixels per side.",
+      "error": "Could not complete the profile action. Try again.",
+      "presets": {
+        "teal": "Teal",
+        "cobalt": "Cobalt",
+        "emerald": "Emerald",
+        "violet": "Violet",
+        "crimson": "Crimson",
+        "graphite": "Graphite"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -732,11 +792,17 @@
       "failed": "Could not start the chat. Try again."
     },
     "homeNav": {
+      "outsideSpaces": "Outside spaces",
+      "dmsTab": "DMs",
+      "lists": "Home lists",
+      "filterDms": "Filter direct messages",
+      "filterAgents": "Filter agents",
+      "noPeople": "No contacts yet.",
+      "chatBridges": "Chat bridges",
       "options": "Home Options",
       "addRooms": "Add rooms",
       "directMessages": "Direct messages",
       "newDirectMessage": "New direct message",
-      "showAllDirectMessages": "Show all ({{count}})",
       "agents": "Agents",
       "agentActive": "Agent active"
     },
@@ -744,6 +810,10 @@
       "options": "Direct Messages Options"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Toggle rooms in {{name}}",
+      "allThreadsIn": "All threads in {{name}}",
+      "overview": "Overview",
+      "overviewOf": "Overview of {{name}}",
       "options": "Space Options",
       "subspaceUnread": "{{name}}, unread messages",
       "backToParent": "Back to {{name}}",
@@ -909,12 +979,11 @@
     "accountMenu": {
       "open": "Open account menu for {{name}}",
       "otherAccounts": "Other accounts",
-      "manage": "Manage"
+      "manage": "Manage",
+      "logOut": "Log out"
     },
     "roomOrder": {
-      "sortRooms": "Sort rooms",
       "sortHeading": "Sort rooms",
-      "displayHeading": "Display",
       "recentActivity": "Recent activity",
       "aToZ": "A to Z",
       "customOrder": "Custom order",
@@ -1119,6 +1188,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Pairing this Mac adds it alongside the computers already paired. They stay connected.",
+        "changedRetry": "The pairing changed. Check the paired computers list and try again.",
+        "cleanupUnconfirmed": "Access to this Mac was removed, but the agent did not confirm removal from its paired list.",
+        "empty": "No paired computers listed.",
+        "forget": "Forget",
+        "forgetHint": "Forgetting a computer removes it from this agent’s paired list without changing settings on that computer.",
+        "invalidName": "Use printable characters only (up to 128 characters). Names cannot start with \"pair:\".",
+        "loadFailed": "Could not load paired computers.",
+        "missingThisMac": "This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry so you can reconnect.",
+        "missingThisMacLastController": "This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry and clears saved local settings on this Mac.",
+        "name": "Computer name",
+        "noResponse": "No response from the agent about paired computers.",
+        "pairAnother": "Pair another Mac",
+        "pairAgain": "Pair this Mac again",
+        "rename": "Rename",
+        "thisMac": "This Mac",
+        "title": "Paired computers"
+      },
       "actions": {
         "allowFullAccess": "Allow Full Access",
         "cancel": "Cancel",
@@ -1220,6 +1308,7 @@
         "statusRuntimeMissing": "Runtime missing"
       },
       "consent": {
+        "sharedDisclosure": "An external operator runs this shared agent. Allow access only if you trust the operator.",
         "fullDisclosure": "{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.",
         "reconnectDescription": "This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.",
         "reconnectHeading": "Reconnect required for Full Access",
@@ -1382,6 +1471,249 @@
         "groupMemberCount_one": "{{count}} member",
         "groupMemberCount_other": "{{count}} members"
       }
+    },
+    "polls": {
+      "createTitle": "Create poll",
+      "editTitle": "Edit poll",
+      "editSubmit": "Save changes",
+      "poll": "Poll",
+      "pollAnswers": "Poll answers",
+      "unavailable": "This poll could not be displayed.",
+      "question": "Question",
+      "answers": "Answers",
+      "editorClose": "Close poll editor",
+      "selection": "Answer selection",
+      "visibility": "Results visibility",
+      "addAnswer": "Add answer",
+      "multipleChoice": "Multiple choice",
+      "maxSelections": "Maximum selections",
+      "disclosed": "Disclosed",
+      "undisclosed": "Undisclosed",
+      "hiddenResults": "Results hidden until poll ends.",
+      "ended": "Poll closed",
+      "edited": "Edited",
+      "removeVote": "Remove vote",
+      "closePoll": "Close poll",
+      "closePollTitle": "Close this poll?",
+      "closePollDescription": "Closing the poll is permanent. Voters will no longer be able to vote.",
+      "cancel": "Cancel",
+      "loading": "Loading poll results…",
+      "retry": "Retry loading poll results",
+      "incomplete": "Some poll events could not be loaded. Results may be incomplete.",
+      "viewVoters": "View voters",
+      "hideVoters": "Hide voters",
+      "voteError": "Your vote could not be sent. Try again.",
+      "closeError": "The poll could not be closed. Try again.",
+      "editError": "The poll could not be updated. Try again.",
+      "sendingVote": "Sending vote…",
+      "closing": "Closing poll…",
+      "noVoters": "No voters",
+      "cannotEdit": "This poll can no longer be edited.",
+      "createError": "The poll could not be created. Try again.",
+      "validation": {
+        "question": "Enter a question.",
+        "answerCount": "Add between 2 and 10 answers.",
+        "answerText": "Every answer needs text.",
+        "duplicateAnswers": "Answers must be unique.",
+        "maxSelections": "Choose a valid maximum number of answers.",
+        "size": "This poll is too large to send."
+      },
+      "singleChoice": "Single choice",
+      "commandDescription": "Create a poll in this room",
+      "commandKeywords": "vote, survey, questionnaire, ballot",
+      "answer": "Answer {{number, digits}}",
+      "removeAnswer": "Remove answer {{number, digits}}",
+      "moveUp": "Move answer {{number, digits}} up",
+      "moveDown": "Move answer {{number, digits}} down",
+      "visibilityNote": {
+        "disclosed": "Voters and results are visible while the poll is open.",
+        "undisclosed": "Results hidden until poll ends. Votes are Matrix events, not anonymous."
+      },
+      "upToChoices_one": "Up to {{count, digits}} choice",
+      "upToChoices_other": "Up to {{count, digits}} choices",
+      "tally_one": "{{count, digits}} vote · {{percent, digits}}%",
+      "tally_other": "{{count, digits}} votes · {{percent, digits}}%",
+      "winner": "Winner"
+    },
+    "savedMessages": {
+      "save": "Save for later",
+      "unsave": "Remove from Saved",
+      "saved": "Saved for later",
+      "capacity": "Saved is full. Remove a saved message and try again.",
+      "unsupportedVersion": "Saved is read-only. Update the app to change your saved messages.",
+      "invalid": "This message could not be saved.",
+      "network": "Could not update Saved. Try again.",
+      "tab": "Saved",
+      "empty": "No saved messages yet.",
+      "showMore": "Show more saved messages",
+      "remove": "Remove",
+      "unavailableRoom": "This room is no longer available.",
+      "redacted": "This message was deleted.",
+      "undecryptable": "This message could not be decrypted.",
+      "loading": "Loading message…",
+      "fetchError": "This message could not be loaded.",
+      "message": "Message"
+    },
+    "forwardMessage": {
+      "action": "Forward",
+      "title": "Forward message",
+      "preview": "Message to forward",
+      "close": "Close",
+      "cancel": "Cancel forwarding",
+      "search": "Search rooms and direct messages",
+      "rooms": "Rooms",
+      "directs": "Direct messages",
+      "room": "Room",
+      "dm": "DM",
+      "encrypted": "Encrypted",
+      "empty": "No matching destinations.",
+      "thread": "Send to",
+      "timeline": "Room timeline",
+      "untitledThread": "Untitled thread",
+      "note": "Add a note (optional)",
+      "includeSourceLink": "Include source link",
+      "sourceLinkDisclosure": "Including the link shares the source room and message IDs with everyone in this destination, even people who don't have access to the source.",
+      "forwardedFrom": "Forwarded from ⁨{{room}}⁩",
+      "forwardedMessage": "Forwarded message",
+      "agentDisclosure": "An AI agent in this destination may automatically reply to forwarded messages.",
+      "allowAgentTrigger": "Allow agents in this destination to respond",
+      "agentConfirmationRequired": "Confirm that agents may respond before forwarding to this destination.",
+      "send": "Send",
+      "sending": "Sending…",
+      "encrypted_to_plaintext": "Messages from an encrypted room can only go to an encrypted room.",
+      "encryptedText": "Text from encrypted rooms cannot be forwarded. You can still forward attachments to another encrypted room.",
+      "longTextLoading": "The full message is still loading.",
+      "longTextUnavailable": "The full message could not be loaded.",
+      "tooLarge": "This message is too large to forward as one event.",
+      "mediaTooLarge": "This attachment exceeds the forwarding size limit.",
+      "invalidMedia": "This attachment could not be forwarded.",
+      "noShareableText": "This message has no text that can be forwarded.",
+      "unresolvedToolRows": "This message contains tool details that could not be removed safely.",
+      "invalidSource": "This message is no longer available to forward.",
+      "invalidTarget": "This destination is no longer available. Choose another destination.",
+      "inactive": "The active account changed. Open Forward again to continue.",
+      "busy": "This message is already being forwarded.",
+      "failed": "Could not forward this message. Try again."
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "Reminders are not supported on this server.",
+        "not_found": "This message or reminder is no longer available.",
+        "forbidden": "You do not have permission to do that.",
+        "quota": "You have reached the reminder limit. Cancel a pending reminder and try again.",
+        "conflict": "This reminder is already being delivered or is no longer pending.",
+        "invalid": "Check the reminder time and note, then try again.",
+        "unavailable": "Reminders are temporarily unavailable. Try again later.",
+        "network": "Could not reach the reminders service. Check your connection and try again.",
+        "outcome_unknown": "Could not confirm the change. Check Activity → Reminders before trying again.",
+        "cancelled": "The request was cancelled."
+      },
+      "create": "Remind me",
+      "edit": "Edit",
+      "close": "Close",
+      "save": "Save reminder",
+      "saving": "Saving…",
+      "created": "Reminder set.",
+      "updated": "Reminder updated.",
+      "time": "Reminder time",
+      "timeInvalid": "Enter a valid date and time.",
+      "tooSoon": "Choose a time at least 30 seconds from now.",
+      "note": "Note (optional)",
+      "presetsLabel": "Reminder presets",
+      "presets": {
+        "inTwentyMinutes": "In 20 min",
+        "inOneHour": "In 1 hour",
+        "inThreeHours": "In 3 hours",
+        "tomorrow": "Tomorrow 9:00 AM",
+        "nextMonday": "Next Monday 9:00 AM"
+      },
+      "tab": "Reminders",
+      "statuses": {
+        "pending": "Pending",
+        "delivered": "Delivered",
+        "cancelled": "Cancelled",
+        "failed": "Failed"
+      },
+      "filter": "Reminder status",
+      "overdue": "Overdue",
+      "cancel": "Cancel reminder",
+      "cancelling": "Cancelling…",
+      "empty": {
+        "pending": "No pending reminders.",
+        "delivered": "No delivered reminders.",
+        "cancelled": "No cancelled reminders.",
+        "failed": "No failed reminders."
+      },
+      "loading": "Loading reminders…",
+      "waitingForNetwork": "Waiting for a connection to load reminders…",
+      "more": "Show more reminders",
+      "retry": "Try again",
+      "tabWithCount_one": "Reminders, {{count, digits}} pending reminder",
+      "tabWithCount_other": "Reminders, {{count, digits}} pending reminders",
+      "editReminder": "Edit reminder"
+    },
+    "agentAudit": {
+      "filters": "Agent activity filters",
+      "server": "MindRoom server",
+      "room": "Room",
+      "allRooms": "All rooms",
+      "agent": "Agent name",
+      "search": "Search activity",
+      "category": "Category",
+      "allCategories": "All categories",
+      "status": "Status",
+      "allStatuses": "All statuses",
+      "since": "Since",
+      "until": "Until",
+      "invalidDate": "Enter a valid date and time.",
+      "reversedDates": "Since must be at or before Until.",
+      "reset": "Reset filters",
+      "refresh": "Refresh activity",
+      "loadMore": "Load more",
+      "loadingMore": "Loading more activity…",
+      "loading": "Loading agent activity…",
+      "empty": "No agent activity matches these filters.",
+      "discovering": "Checking for MindRoom servers…",
+      "discoveryUnavailable": "Could not verify MindRoom servers with your homeserver.",
+      "noDirect": "Agent activity requires a directly reachable MindRoom server.",
+      "signInUnavailable": "This MindRoom server could not sign you in.",
+      "invalidResponse": "The MindRoom server returned an invalid agent activity response.",
+      "unsupported": "This MindRoom server does not support agent activity yet.",
+      "notFound": "This action is no longer available or you do not have access to it.",
+      "forbidden": "You do not have permission to read this agent activity.",
+      "unavailable": "The agent activity service is temporarily unavailable.",
+      "badCursor": "This page of activity has expired. Refresh activity to start again.",
+      "invalidQuery": "The MindRoom server could not apply these activity filters.",
+      "network": "Could not load agent activity from the MindRoom server.",
+      "detail": "Action detail",
+      "loadingDetail": "Loading action detail…",
+      "close": "Close action detail",
+      "time": "Time",
+      "duration": "Duration",
+      "tool": "Tool",
+      "requester": "Requester",
+      "source": "Source",
+      "args": "Redacted arguments",
+      "result": "Redacted result",
+      "error": "Redacted error",
+      "metadata": "Metadata",
+      "jump": "Jump to room / message",
+      "categories": {
+        "tool_call": "Tool call",
+        "approval": "Approval",
+        "delegation": "Delegation",
+        "schedule": "Schedule",
+        "external_write": "External write"
+      },
+      "statuses": {
+        "completed": "Completed",
+        "approved": "Approved",
+        "denied": "Denied",
+        "expired": "Expired",
+        "failed": "Failed",
+        "running": "Running"
+      },
+      "milliseconds": "{{value, digits}} ms"
     }
   },
   "mindroomUi": {
@@ -1390,6 +1722,10 @@
       "forward": "Forward"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Delete first attachment",
+        "deleteFirstAttachmentDescription": "Only the first attachment ({{filename}}) will be deleted. The rest of the message will remain. This can’t be undone."
+      },
       "mindroomMessage": {
         "copySection": "Copy",
         "copyAndForkSection": "Copy & Fork"
@@ -2406,6 +2742,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Agent actions"
+  },
   "commandPalette": {
     "state": {
       "on": "On",
@@ -2436,8 +2775,17 @@
     "actions": {
       "goActivity": "Go to Activity",
       "goActivityDescription": "Mentions, replies and what waits for you",
+      "goAgentActions": "Go to agent actions",
+      "goAgentActionsDescription": "Review tool calls and other agent actions across rooms",
+      "goAgentActionsKeywords": "audit, log, history, tool calls, agent activity, external writes",
       "openCurrentRoomMindroomSettings": "Open MindRoom Room Settings",
-      "openCurrentRoomMindroomSettingsDescription": "Open MindRoom settings for {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Open MindRoom settings for {{room}}",
+      "goSaved": "Go to Saved",
+      "goSavedDescription": "Open saved messages in Activity",
+      "goSavedKeywords": "saved messages, bookmarks, read later",
+      "goReminders": "Go to Reminders",
+      "goRemindersDescription": "Open message reminders in Activity",
+      "goRemindersKeywords": "reminders, remind me, due, pending reminders"
     },
     "recentVisits": {
       "recentlyOpened": "Recently opened",
@@ -2914,23 +3262,22 @@
     "forMe": "For me",
     "forMeHint": "Only threads you take part in, that an agent posted for you, or that you pinned",
     "roomForMeHint": "Only threads you take part in or that an agent posted for you",
-    "emptyForMe": "No threads for you yet",
     "group": "Group",
-    "groupHint": "Group by status",
     "columns": "Columns",
     "columnsHint": "Show status columns",
     "collapseColumn": "Collapse {{section}} ({{count}})",
     "expandColumn": "Expand {{section}} ({{count}})",
     "foldColumn": "Fold",
     "showMoreInColumn": "Show {{count}} more",
-    "sections": {
-      "working": "Working",
-      "later": "Later",
-      "idle": "Idle",
-      "quiet": "Quiet",
-      "resolved": "Resolved"
-    },
     "live": {
+      "title": "Live threads",
+      "resize": "Resize Live threads",
+      "groupHint": "Group live threads by status",
+      "empty": "No live threads here.",
+      "emptyForMe": "No live threads for you here.",
+      "outsideTitle": "Needs you elsewhere",
+      "outsideSpace": "Outside {{spaceName}}",
+      "outsideEmpty": "No threads need you elsewhere.",
       "tools": "Tools",
       "toolsRunning_one": "{{count}} running",
       "toolsRunning_other": "{{count}} running",

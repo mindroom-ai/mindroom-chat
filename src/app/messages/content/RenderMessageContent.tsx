@@ -1,11 +1,10 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { ReactElement, ReactNode, useMemo } from 'react';
+import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { Box } from 'folds';
-import { ErrorBoundary } from 'react-error-boundary';
+import { Box, Text } from 'folds';
 import {
   MAudio,
   MBadEncrypted,
@@ -17,9 +16,14 @@ import {
   MText,
   MVideo,
   UnsupportedContent,
+  imageAttachmentKey,
+  readFileName,
+  readMediaSource,
 } from './MsgTypeRenderers';
 import { RenderBody } from './RenderBody';
-import { FileDownloadButton } from './FileHeader';
+import { AttachmentActions } from './AttachmentActions';
+import { hasAttachmentLink } from '../MessageCopyLinkItem';
+import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
 import { FileContent, ReadPdfFile, isTextPreviewableFile } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { ImageContent } from './ImageContent';
@@ -31,9 +35,14 @@ import { Image, Video } from '../../ui/media/Media';
 import { PdfViewer } from '../viewers/PdfViewer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
+import { MessageEditedContent } from './FallbackContent';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { getMediaCaption } from './bodyUrls';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import {
+  getEventAttachmentOwner,
+  getEventAttachmentOwnerForEdit,
+  type EventAttachmentOwner,
+} from '../../matrix/protocol/eventAttachments';
 import { isVisibleRouterVoiceEcho } from '../../matrix/protocol/transcribingPlaceholder';
 import { hasMindroomAgentMessageMetadata } from '../../matrix/protocol/agentIdentity';
 import { MessageEvent } from '../../matrix/types/room';
@@ -44,16 +53,15 @@ import { readCallRow } from '../../matrix/protocol/callRow';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
 import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
 import { useMessageLinkMatcher } from '../../plugins/messageLinks';
-import {
-  useMessageRenderer,
-  type MatchedRenderer,
-  type PluginEvent,
-} from '../../plugins/messageRenderers';
+import { useMessageRenderer, type PluginEvent } from '../../plugins/messageRenderers';
+import { PluginMessageContent } from './PluginMessageContent';
+import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
-import { pluginFailure } from '../../plugins/pluginFailure';
 import { registeredPlugins } from '../../plugins/registry';
-import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
 import { revealDirectionControls } from '../../ui/directional';
+import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
+
+const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
 
 const MSG_TYPES: ReadonlySet<string> = new Set(Object.values(MsgType));
 
@@ -88,6 +96,11 @@ type RenderMessageContentProps = BodyOptions & {
   mediaAutoLoad?: boolean;
   /** Open small text attachment previews automatically in the timeline. */
   autoPreview?: boolean;
+  /** A member of a complete attachment send has no individual message menu. */
+  groupedAttachment?: boolean;
+  attachmentEdit?: MatrixEvent;
+  /** Present for a cropped album tile; nonzero only on the last visible tile. */
+  albumMore?: number;
   /** Fold a text file's caption separately from its drawer in the timeline. */
   wrapFileCaption?: (caption: ReactNode) => ReactNode;
   /** Fold plain timeline text without clipping the previews it renders below the body. */
@@ -129,9 +142,13 @@ function CoreMessageContent({
   ts,
   edited,
   workflowCardUpdatedAt,
-  getContent,
+  content,
   mediaAutoLoad,
   autoPreview,
+  groupedAttachment,
+  owner,
+  fallbackActions,
+  albumMore,
   wrapFileCaption,
   wrapTextBody,
   urlPreview,
@@ -145,10 +162,14 @@ function CoreMessageContent({
   readOnly,
   disableRunErrorUi,
   pluginEvent,
-}: RenderMessageContentProps & { pluginEvent?: PluginEvent }) {
+}: Omit<RenderMessageContentProps, 'getContent'> & {
+  content: Content;
+  pluginEvent?: PluginEvent;
+  owner?: EventAttachmentOwner;
+  fallbackActions?: ReactNode;
+}) {
   const client = useMatrixClient();
   const viewerId = client.getUserId() ?? undefined;
-  const content = pluginEvent?.content ?? getContent<Content>();
   const type = isMsgType(msgType) ? msgType : undefined;
   const isTextMsgType = type === MsgType.Text || type === MsgType.Notice || type === MsgType.Emote;
   const pluginFormattedBody = useMessageBodyFormatter(
@@ -183,10 +204,33 @@ function CoreMessageContent({
     [toolEventId, toolRoomId, toolThreadId, toolSender]
   );
 
+  if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {
+    return (
+      <Suspense fallback={null}>
+        <PollCard
+          mEvent={mEvent}
+          content={content}
+          roomId={roomId}
+          edited={showEdited}
+          readOnly={readOnly}
+          pendingSend={pendingSend}
+          failedSend={failedSend}
+        />
+      </Suspense>
+    );
+  }
+
   // A call between people starts with MindRoom's row, shown as its latest edit has it: who is
   // in the call, Join and Transcript while live; how long it lasted once over.
   const callRow = fromMindroomAgent ? readCallRow(content) : undefined;
-  if (callRow && mEvent) return <LazyCallRow mEvent={mEvent} row={callRow} body={content.body} />;
+  if (callRow && mEvent) {
+    return (
+      <>
+        <LazyCallRow mEvent={mEvent} row={callRow} body={content.body} />
+        {fallbackActions}
+      </>
+    );
+  }
 
   const renderUrlsPreview = urlPreview
     ? (urls: string[]) => <UrlPreviewList urls={urls} sentAt={ts} />
@@ -194,6 +238,7 @@ function CoreMessageContent({
 
   const agentContent = renderAgentMessageContent({
     mEvent,
+    attachmentOwner: owner,
     fromMindroomAgent,
     displayName,
     eventType,
@@ -222,11 +267,13 @@ function CoreMessageContent({
     return (
       <ToolCallMessageContext value={toolCallMessage}>
         <ToolCallsFold>{agentContent}</ToolCallsFold>
+        {/* Native paste cards already have Copy Link and Download. */}
+        {(!isValidElement(agentContent) || agentContent.type !== PasteAttachmentContent) &&
+          fallbackActions}
       </ToolCallMessageContext>
     );
   }
 
-  const owner = getEventAttachmentOwner(mEvent);
   const renderStateSuffix = getMessageStateSuffixRenderer({
     edited: showEdited,
     pendingSend,
@@ -264,15 +311,7 @@ function CoreMessageContent({
       content={content}
       outlined={outlineAttachment}
       renderFileContent={({ size, ...file }, renderRow) => {
-        const download = (
-          <FileDownloadButton
-            filename={file.body}
-            mimeType={file.mimeType}
-            url={file.url}
-            encInfo={file.encInfo}
-            owner={owner}
-          />
-        );
+        const actions = <AttachmentActions {...file} filename={file.body} owner={owner} />;
         if (isTextPreviewableFile(file.body, file.mimeType)) {
           return (
             <InlineFilePreview
@@ -283,7 +322,7 @@ function CoreMessageContent({
               autoPreview={auto}
               renderRow={renderRow}
             >
-              {download}
+              {actions}
             </InlineFilePreview>
           );
         }
@@ -292,6 +331,12 @@ function CoreMessageContent({
             mimeType={file.mimeType}
             renderAsPdfFile={() => (
               <ReadPdfFile
+                key={JSON.stringify([
+                  file.url,
+                  file.encInfo?.iv,
+                  file.encInfo?.hashes?.sha256,
+                  file.mimeType,
+                ])}
                 owner={owner}
                 {...file}
                 iconOnly
@@ -299,50 +344,79 @@ function CoreMessageContent({
               />
             )}
           >
-            {download}
+            {actions}
           </FileContent>
         );
       }}
     />
   );
 
-  const renderImageContent = (image: RenderImageContentArgs) => (
+  const renderImageContent = (image: RenderImageContentArgs, style?: CSSProperties) => (
     <ImageContent
       {...image}
+      attachmentKey={imageAttachmentKey(content)}
+      style={style}
+      showAttachmentShortcuts={eventType !== MessageEvent.Sticker}
+      groupedAttachment={groupedAttachment}
       owner={owner}
+      albumMore={albumMore}
       autoPlay={mediaAutoLoad}
       markedAsSpoiler={content[MEDIA_SPOILER_PROPERTY] === true}
       renderImage={(props) => <Image {...props} />}
     />
   );
 
-  const withCaption = (media: ReactNode, wrapCaption?: typeof wrapFileCaption) => (
-    <Box direction="Column" gap="200">
-      {media}
-      {renderCaption(wrapCaption)}
-    </Box>
-  );
+  const withCaption = (media: ReactNode, wrapCaption?: typeof wrapFileCaption) => {
+    const caption = renderCaption(wrapCaption);
+    return (
+      <Box direction="Column" gap="200">
+        {media}
+        {caption ??
+          ((renderStateSuffix || showEdited) && (
+            <span data-find-ignore="true">
+              {renderStateSuffix ? renderStateSuffix() : <MessageEditedContent />}
+            </span>
+          ))}
+      </Box>
+    );
+  };
 
   if (eventType === MessageEvent.Sticker) {
     return <MSticker content={content} renderImageContent={renderImageContent} />;
   }
 
   switch (type) {
-    case MsgType.Image:
-      return withCaption(
+    case MsgType.Image: {
+      const photo = (
         <MImage
+          key={imageAttachmentKey(content)}
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
+          keepViewerOnFallback={!!albumMore}
           renderImageContent={renderImageContent}
         />
       );
+      return albumMore === undefined ? withCaption(photo) : photo;
+    }
     case MsgType.Video:
       return withCaption(
         <MVideo
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
+          renderActions={
+            groupedAttachment
+              ? (video) => (
+                  <Box alignItems="Center" gap="100">
+                    <Text size="T200" truncate title={revealDirectionControls(video.body)}>
+                      {revealDirectionControls(video.body)}
+                    </Text>
+                    <AttachmentActions {...video} filename={video.body} owner={owner} />
+                  </Box>
+                )
+              : undefined
+          }
           renderVideoContent={(video) => (
             <VideoContent
               {...video}
@@ -374,6 +448,7 @@ function CoreMessageContent({
           owner={owner}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
+          showAttachmentLink={groupedAttachment}
         />
       );
     case MsgType.File:
@@ -388,44 +463,16 @@ function CoreMessageContent({
   }
 }
 
-/** A client plugin's rendering of a message; if it fails, `fallback` (core's) shows instead. */
-function PluginMessageContent({
-  tag,
-  renderer: { Component },
-  event,
-  fallback,
-  wrapBody,
-}: MatchedRenderer & {
-  event: PluginEvent;
-  fallback: ReactElement;
-  wrapBody?: RenderMessageContentProps['wrapTextBody'];
-}) {
-  const body = <Component event={event} />;
-  return (
-    <ErrorBoundary
-      fallbackRender={() => fallback}
-      // After a failure the plugin tries again once another renderer or other content comes along,
-      // as a reply streams in, not each time the timeline draws the same message again.
-      resetKeys={[Component, JSON.stringify(event.content)]}
-      onError={(thrown: unknown, info) => {
-        // eslint-disable-next-line no-console
-        console.error(`[plugin ${tag}] failed to render a message; core renders it`, thrown);
-        reportBoundaryError(pluginFailure(tag, thrown), info.componentStack);
-      }}
-    >
-      {wrapBody ? wrapBody(body) : body}
-    </ErrorBoundary>
-  );
-}
-
 /**
  * The body of one timeline event: a client plugin's rendering when one of its message renderers
  * takes the event (src/app/plugins/messageRenderers.ts), else the app's own.
  */
 export function RenderMessageContent(props: RenderMessageContentProps) {
-  const { mEvent, eventId, roomId, eventType, getContent } = props;
+  const { mEvent, eventId, roomId, eventType, getContent, attachmentEdit, groupedAttachment } =
+    props;
   const viewerId = useMatrixClient().getUserId() ?? undefined;
   useAgentTrustVersion(roomId ?? mEvent?.getRoomId());
+  const content = getContent<Content>();
   const sender = mEvent?.getSender();
   const event: PluginEvent | undefined = sender
     ? {
@@ -433,13 +480,43 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
         roomId: roomId ?? mEvent?.getRoomId(),
         type: eventType ?? mEvent?.getType(),
         sender,
-        content: getContent<Content>(),
+        content,
       }
     : undefined;
   const plugin = useMessageRenderer(event, viewerId);
-  const core = <CoreMessageContent {...props} pluginEvent={event} />;
+  const owner =
+    mEvent && (groupedAttachment || attachmentEdit)
+      ? getEventAttachmentOwnerForEdit(mEvent, attachmentEdit)
+      : getEventAttachmentOwner(mEvent);
+  // A replacement body hides the native media controls, and folded members have no own menu.
+  const source = groupedAttachment ? readMediaSource(content) : undefined;
+  const fallbackActions = groupedAttachment && (source || hasAttachmentLink(owner)) && (
+    <Box alignItems="Center" gap="100" data-file-actions="">
+      <AttachmentActions
+        {...source}
+        filename={readFileName(content) ?? ''}
+        mimeType={FALLBACK_MIMETYPE}
+        owner={owner}
+      />
+    </Box>
+  );
+  const core = (
+    <CoreMessageContent
+      {...props}
+      content={content}
+      pluginEvent={event}
+      owner={owner}
+      fallbackActions={fallbackActions}
+    />
+  );
   return plugin && event ? (
-    <PluginMessageContent {...plugin} event={event} fallback={core} wrapBody={props.wrapTextBody} />
+    <PluginMessageContent
+      {...plugin}
+      event={event}
+      fallback={core}
+      wrapBody={props.wrapTextBody}
+      fallbackActions={fallbackActions}
+    />
   ) : (
     core
   );

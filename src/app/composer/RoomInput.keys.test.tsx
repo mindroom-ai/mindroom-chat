@@ -19,6 +19,7 @@ import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import { roomIdToReplyDraftAtomFamily } from './roomInputDrafts';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import type { SlashCommand } from './commands/useCommands';
+import type { RoomInputProps } from './RoomInput';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
 import { ComposerIconButton } from './ComposerIconButton';
@@ -59,9 +60,14 @@ const state = vi.hoisted(() => ({
 vi.mock('./aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
 vi.mock('./aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
 
+vi.mock('./polls/CreatePollDialog', () => ({
+  CreatePollDialog: ({ threadId }: { threadId?: string }) => <div data-open-poll-for={threadId} />,
+}));
+
 vi.mock('./PendingSubmissionPane', () => ({ PendingSubmissionPane: () => null }));
 
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
+  const { DefaultReset, color, config, toRem } = await importOriginal<typeof import('folds')>();
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
@@ -71,8 +77,10 @@ vi.mock('folds', () => {
     Icons: {},
     PopOut: () => null,
     Text: passthrough,
-    color: { Primary: {}, Warning: {}, Critical: {} },
-    config: { space: {}, radii: {}, borderWidth: {} },
+    DefaultReset,
+    color,
+    config,
+    toRem,
   };
 });
 vi.mock('../editor/utils', () => ({
@@ -287,6 +295,7 @@ type ComposerProps = {
   threadId?: string;
   forkFrom?: { roomId?: string; threadId: string; eventId: string };
   threadingEnabled?: boolean;
+  onPollOpenerChange?: RoomInputProps['onPollOpenerChange'];
   /** The key of the conversation view the composer is in, other than the room page. */
   view?: string;
 };
@@ -341,7 +350,88 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 
 importBeforeTests(() => import('./RoomInput'));
 
+const findPollButton = () =>
+  renderer?.root
+    .findAllByType(ComposerIconButton)
+    .find((button) => button.props.label === 'Create poll');
+
 describe('composer', () => {
+  it('opens the thread poll editor and hides creation for an unconfirmed root', async () => {
+    const store = createStore();
+    const room = {
+      roomId: '!room:example.org',
+      name: 'Room',
+      findEventById: () => undefined,
+    } as unknown as Room;
+    await mountComposer([], { store, room, threadId: '$poll-thread:example.org' });
+    const button = findPollButton();
+    expect(button).toBeDefined();
+    await act(async () => {
+      button?.props.onPress();
+    });
+    expect(
+      renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
+    ).toHaveLength(1);
+    await mountComposer([], { store, room, threadId: '~pending-thread' });
+    expect(findPollButton()).toBeUndefined();
+    expect(
+      renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
+    ).toHaveLength(0);
+  });
+
+  it('revokes captured poll openers when eligibility or the thread changes', async () => {
+    const store = createStore();
+    const room = {
+      roomId: '!room:example.org',
+      name: 'Room',
+      findEventById: () => undefined,
+    } as unknown as Room;
+    const onPollOpenerChange = vi.fn<NonNullable<RoomInputProps['onPollOpenerChange']>>();
+    const props = { store, room, onPollOpenerChange };
+    const hasDialog = (threadId: string) =>
+      renderer?.root.findAllByProps({ 'data-open-poll-for': threadId }).length;
+
+    await mountComposer([], { ...props, threadId: '$first' });
+    const first = onPollOpenerChange.mock.lastCall?.[0];
+    expect(first).toBeTypeOf('function');
+    await mountComposer([], { ...props, threadId: '~pending' });
+    expect(onPollOpenerChange).toHaveBeenLastCalledWith(undefined);
+    await mountComposer([], { ...props, threadId: '$second' });
+    await act(async () => first?.());
+    expect(hasDialog('$first')).toBe(0);
+    expect(hasDialog('$second')).toBe(0);
+
+    const second = onPollOpenerChange.mock.lastCall?.[0];
+    expect(second).toBeTypeOf('function');
+    await act(async () => second?.());
+    expect(hasDialog('$second')).toBe(1);
+    act(() => store.set(conversationBehindPanelAtom, true));
+    expect(onPollOpenerChange).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it.each([false, true])(
+    'clears only the reply consumed by a poll send (changed: %s)',
+    async (changed) => {
+      const store = createStore();
+      const roomId = '!room:example.org';
+      const atom = roomIdToReplyDraftAtomFamily(roomId);
+      const replyDraft = { eventId: '$original', userId: '@author:example.org', body: 'Original' };
+      const next = { ...replyDraft, eventId: '$next' };
+      store.set(atom, replyDraft);
+      await mountComposer([], { store });
+      await act(async () => findPollButton()?.props.onPress());
+      const { CreatePollDialog } = await import('./polls/CreatePollDialog');
+      const onReplyConsumed = renderer!.root.findByType(CreatePollDialog).props
+        .onReplyConsumed as React.ComponentProps<typeof CreatePollDialog>['onReplyConsumed'];
+      expect(onReplyConsumed).toBeDefined();
+      act(() => {
+        if (changed) store.set(atom, next);
+        onReplyConsumed?.({ roomId, replyDraft });
+      });
+      expect(store.get(atom)).toEqual(changed ? next : undefined);
+    }
+  );
+
   describe('the mid-turn mode of a text message', () => {
     const text = [{ type: 'paragraph', children: [{ text: 'Tide times?' }] }];
     const sentMode = () =>

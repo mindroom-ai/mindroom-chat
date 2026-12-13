@@ -39,12 +39,18 @@ import {
   getLocalizedThreadMessagePreviewText,
   replaceMatrixUserIdsWithDisplayNames,
 } from '../event-store/threads/threadMessagePreview';
-import { desktopBridge, isAppWindowFocused, isDesktopApp } from '../lib/nativeShell';
+import {
+  desktopBridge,
+  isAppWindowFocused,
+  isDesktopApp,
+  profileNotificationTag,
+} from '../lib/nativeShell';
 import { playChime } from './playChime';
 import { raiseOnce } from './notifiedOnce';
 import {
   MESSAGE_NOTIFY_MAX_AGE_MS,
   isEditEvent,
+  messageNoticeDedupId,
   isNoticeOnScreen,
   readMessageNotice,
   type MessageNotice,
@@ -144,7 +150,7 @@ const showNotice = (
     const note = new SystemNotification(title, {
       body,
       icon: MINDROOM_FAVICON_SRC,
-      tag: desktop ? `${notice.roomId}:${notice.eventId}` : notice.roomId,
+      tag: desktop ? profileNotificationTag(`${notice.roomId}:${notice.eventId}`) : notice.roomId,
       silent: true,
     });
     if (desktop) {
@@ -232,7 +238,7 @@ export function MessageNotificationsFeature() {
       const now = Date.now();
       const notice = readMessageNotice(client, room, event, now);
       if (!notice || isMutedByThreadIgnore(notice, event, room)) return;
-      raiseOnce(client.getUserId() ?? '', [notice.eventId], () => {
+      raiseOnce(client.getUserId() ?? '', [messageNoticeDedupId(notice, event)], () => {
         if (!isEditEvent(event)) {
           showNotice(client, notice, settings, activeByRoom);
           return;

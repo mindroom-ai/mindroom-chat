@@ -32,6 +32,7 @@ vi.mock('folds', () => ({
     open ? <div>{children}</div> : null,
   OverlayBackdrop: () => null,
   OverlayCenter: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopOutContainerProvider: ({ children }: { children: React.ReactNode }) => children,
   Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
 }));
 
@@ -82,7 +83,7 @@ describe('MessageSourceCodeItem', () => {
     await act(() => renderer.root.findByType('button').props.onClick());
     expect(findDialog().props['aria-modal']).toBe('true');
     expect(findDialog().props['aria-label']).toBe('Source Code');
-    expect(findDialog().props['data-appearance']).toBe('plain');
+    expect(findDialog().findByProps({ 'data-appearance': 'plain' })).toBeDefined();
     expect(findDialog().findByProps({ 'data-viewer-name': 'Source Code' })).toBeDefined();
     await act(async () => {
       await language.changeLanguage('es');
@@ -101,13 +102,7 @@ describe('MessageReadReceiptItem', () => {
       fallbackLng: 'en',
       react: { useSuspense: false },
       resources: {
-        en: {
-          translation: {
-            mindroomUi: {
-              messages: { messageInspectionActions: { readReceipts: 'Read receipts' } },
-            },
-          },
-        },
+        en: { translation: { sharedUi: { eventReaders: { readBy: 'Read by' } } } },
       },
     });
     const room = { getTimelineForEvent: () => undefined };
@@ -120,12 +115,14 @@ describe('MessageReadReceiptItem', () => {
       );
     });
 
-    await act(() => renderer.root.findByType('button').props.onClick());
+    const button = renderer.root.findByType('button');
+    expect(button.findByType('span').children).toEqual(['Read by']);
+    await act(() => button.props.onClick());
     const dialog = renderer.root.find(
       (node) => node.type === 'div' && node.props.role === 'dialog'
     );
     expect(dialog.props['aria-modal']).toBe('true');
-    expect(dialog.props['aria-label']).toBe('Read receipts');
-    expect(dialog.props['data-appearance']).toBeUndefined();
+    expect(dialog.props['aria-label']).toBe('Read by');
+    expect(dialog.findAllByProps({ 'data-appearance': 'plain' })).toHaveLength(0);
   });
 });

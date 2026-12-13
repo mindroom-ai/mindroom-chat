@@ -1,14 +1,22 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
+import { recipe } from '@vanilla-extract/recipes';
 import { config, toRem } from 'folds';
 
 export const menuRadius = toRem(14);
 // Concentric with the surface at the S100 (4px) row inset.
 export const menuItemRadius = toRem(10);
+export const menuDividerInset = config.space.S300;
 const menuRowRadius = createVar();
+const menuDividerMargin = createVar();
+
+export const overlaySurface = style({ selectors: { ':where(&)': { borderRadius: menuRadius } } });
 
 export const menuSurface = style({
   selectors: {
-    '&&': { borderRadius: menuRadius, vars: { [menuRowRadius]: menuItemRadius } },
+    '&&': {
+      borderRadius: menuRadius,
+      vars: { [menuRowRadius]: menuItemRadius, [menuDividerMargin]: menuDividerInset },
+    },
   },
 });
 
@@ -19,15 +27,53 @@ export const menuItemSurface = style({
   },
 });
 
-// Preview cards reuse Menu for its material and interaction, but keep their non-menu corners.
+// Horizontal dividers inside menus get a subtle inset aligned with row content.
+export const menuDividerSurface = style({
+  selectors: {
+    '&&': { marginInline: fallbackVar(menuDividerMargin, config.space.S0) },
+  },
+});
+
+// Preview cards reuse Menu for its material and interaction, but keep their own shape and spacing.
 export const floatingCardSurface = style({
   selectors: {
-    '&&&': { borderRadius: config.radii.R400, vars: { [menuRowRadius]: config.radii.R300 } },
+    '&&&': {
+      borderRadius: config.radii.R400,
+      vars: { [menuRowRadius]: config.radii.R300, [menuDividerMargin]: config.space.S0 },
+    },
   },
 });
 
 // Keep icon buttons at their intrinsic size beside truncating text in flex rows.
 export const iconButtonSurface = style({ selectors: { ':where(&)': { flexShrink: 0 } } });
+
+// Outrank the Folds reset on the chip itself, without restyling explicit Text children.
+export const chipSurface = recipe({
+  base: { selectors: { '&&': { fontWeight: config.fontWeight.W500, whiteSpace: 'nowrap' } } },
+  variants: {
+    size: {
+      '400': {
+        selectors: {
+          '&&': {
+            fontSize: config.fontSize.B300,
+            lineHeight: config.lineHeight.B300,
+            letterSpacing: config.letterSpacing.B300,
+          },
+        },
+      },
+      '500': {
+        selectors: {
+          '&&': {
+            fontSize: config.fontSize.B400,
+            lineHeight: config.lineHeight.B400,
+            letterSpacing: config.letterSpacing.B400,
+          },
+        },
+      },
+    },
+  },
+  defaultVariants: { size: '400' },
+});
 
 export const inheritSurface = style({
   selectors: {

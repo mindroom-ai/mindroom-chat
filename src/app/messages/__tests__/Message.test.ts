@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { getLongTextSource } from '../../matrix/protocol/longText';
 import type { useLongTextResolvedContent } from '../content/useResolvedMessageContent';
 import { MessageLayout } from '../../preferences/settings';
@@ -14,6 +14,7 @@ type HostNodeMock = {
   type: unknown;
 };
 
+let messageWidth = 30;
 let lastMessageBaseNode: HostNodeMock | undefined;
 
 const domMocks = vi.hoisted(() => ({
@@ -49,6 +50,9 @@ vi.mock('../styles.css', () => ({
   MessageMenuRows: 'MessageMenuRows',
   MessageMenuTime: 'MessageMenuTime',
   MessageQuickReaction: 'MessageQuickReaction',
+  MessageQuickReactionGlyph: 'MessageQuickReactionGlyph',
+  MessageToolbarQuickReaction: 'MessageToolbarQuickReaction',
+  MessageToolbarQuickReactionStrip: 'MessageToolbarQuickReactionStrip',
   MessageOptionsBar: 'MessageOptionsBar',
   MessageOptionsBase: 'MessageOptionsBase',
   MessageOptionsBaseAbove: 'MessageOptionsBaseAbove',
@@ -116,7 +120,8 @@ vi.mock('react-aria', () => ({
   useFocusWithin: () => ({ focusWithinProps: {} }),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('folds')>();
   const reactModule = await import('react');
   const { createElement } = reactModule;
 
@@ -181,6 +186,7 @@ vi.mock('folds', async () => {
       open ? createElement('div', null, children) : null,
     OverlayBackdrop: div(),
     OverlayCenter: div(),
+    PopOutContainerProvider: actual.PopOutContainerProvider,
     Scroll: div(),
     PopOut: ({
       children,
@@ -206,10 +212,12 @@ vi.mock('folds', async () => {
       ({ ref, ...props }: Record<string, unknown> & { ref?: React.Ref<unknown> }) =>
         render(props, ref ?? null),
     color: {
+      ...actual.color,
       Critical: { Main: '#f00' },
       Success: { Main: '#0a0' },
     },
     config: {
+      ...actual.config,
       borderWidth: {
         B300: '1px',
       },
@@ -253,7 +261,7 @@ vi.mock('../layout/layout', () => ({
       getBoundingClientRect: () => ({
         x: 10,
         y: 20,
-        width: 30,
+        width: messageWidth,
         height: 40,
       }),
       props: {},
@@ -307,14 +315,11 @@ vi.mock('../../matrix/matrix', async (importOriginal) => {
   };
 });
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
-    getUserId: () => '@alice:example.org',
-    sendStateEvent: vi.fn(),
-    redactEvent: vi.fn(),
-    reportEvent: vi.fn(),
-  }),
-}));
+vi.mock('../../matrix/hooks/useMatrixClient', async () => {
+  const { MatrixClient } = await import('matrix-js-sdk');
+  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  return { useMatrixClient: () => mx };
+});
 
 vi.mock('../../emoji/useRecentEmoji', () => ({
   useRecentEmoji: () => recentEmojiMocks.recent,
@@ -394,10 +399,10 @@ vi.mock('../../event-store/threads/useThreadPinning', () => ({
   }),
 }));
 
-vi.mock('../../matrix/types/room', () => ({
-  StateEvent: {
-    RoomPinnedEvents: 'm.room.pinned_events',
-  },
+vi.mock('../forward/ForwardMessageDialog', () => ({ ForwardMessageDialog: () => null }));
+vi.mock('../forward/ForwardSourceLabel', () => ({
+  ForwardSourceLabel: ({ source }: { source: { event_id: string } }) =>
+    React.createElement('span', null, source.event_id),
 }));
 
 // The bug-report flow pulls in thread and Matrix plumbing this message-menu test does not exercise.
@@ -410,7 +415,8 @@ vi.mock('../../bug-reports/MessageBugReportItem', async () => {
   };
 });
 
-vi.mock('../../matrix/protocol/longText', () => ({
+vi.mock('../../matrix/protocol/longText', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/protocol/longText')>()),
   getLongTextSource: longTextMocks.getMindroomLongTextSource,
   getCachedLongTextContent: longTextMocks.getCachedLongTextContent,
 }));
@@ -442,6 +448,7 @@ let messageSender = '@alice:example.org';
 beforeEach(() => {
   lastMessageBaseNode = undefined;
   messageSender = '@alice:example.org';
+  messageWidth = 30;
   settingsMocks.developerTools = false;
   pinningMocks.canPin = true;
   pinningMocks.pinnedEventIds = [];
@@ -466,19 +473,33 @@ const createMessageEvent = (
   eventId = '$event',
   redacted = false
 ) =>
-  ({
-    threadRootId: undefined,
-    getContent: () => content,
-    getId: () => eventId,
-    getSender: () => messageSender,
-    getTs: () => 1,
-    isRedacted: () => redacted,
-  }) as unknown as MatrixEvent;
+  new MatrixEvent({
+    type: 'm.room.message',
+    room_id: '!room:example.org',
+    event_id: eventId,
+    sender: messageSender,
+    origin_server_ts: 1,
+    content,
+    unsigned: redacted
+      ? {
+          redacted_because: {
+            type: 'm.room.redaction',
+            room_id: '!room:example.org',
+            sender: messageSender,
+            event_id: '$redaction',
+            origin_server_ts: 2,
+            content: { redacts: eventId },
+            unsigned: {},
+          },
+        }
+      : undefined,
+  });
 
 const createRoom = () =>
   ({
     roomId: '!room:example.org',
     getTimelineForEvent: () => undefined,
+    getUnfilteredTimelineSet: () => undefined,
   }) as unknown as Room;
 
 type RenderedMessage = {
@@ -496,6 +517,7 @@ const renderMessage = async (
     edit = false,
     redacted = false,
     onOpenInOriginalThread,
+    midTurnStatusEventIds,
   }: {
     collapse?: boolean;
     eventId?: string;
@@ -504,6 +526,7 @@ const renderMessage = async (
     edit?: boolean;
     redacted?: boolean;
     onOpenInOriginalThread?: () => void;
+    midTurnStatusEventIds?: readonly string[];
   } = {}
 ): Promise<RenderedMessage> => {
   const Message = await getMessageComponent();
@@ -525,6 +548,7 @@ const renderMessage = async (
           resolvedMessageContent,
           edit,
           onOpenInOriginalThread,
+          midTurnStatusEventIds,
           messageLayout: MessageLayout.Modern,
           messageSpacing: '400',
           onUserClick: vi.fn(),
@@ -720,7 +744,8 @@ describe('Message local-echo actions', () => {
     expect(getButtonByText(renderer, 'Report a bug')).toBeDefined();
   });
 
-  it('keeps confirmed message actions available', async () => {
+  it('keeps confirmed message actions available with live status for multiple events', async () => {
+    const { MidTurnLiveChip } = await import('../agent-run/MidTurnLiveChip');
     const { renderer } = await renderMessage(
       {
         msgtype: 'm.text',
@@ -728,13 +753,17 @@ describe('Message local-echo actions', () => {
       },
       {
         serverActions: true,
+        midTurnStatusEventIds: ['$event', '$caption'],
       }
     );
 
+    expect(
+      renderer.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
+    ).toEqual(['$event', '$caption']);
     expect(getButtonByIcon(renderer, 'ReplyArrow')).toBeDefined();
     expect(getButtonByIcon(renderer, 'ThreadPlus')).toBeDefined();
     expect(getButtonByIcon(renderer, 'SmilePlus')).toBeDefined();
-    // The hover toolbar's icons name themselves, as the menu items do, with Copy Text first.
+    // The hover toolbar's icons name themselves, as the menu items do.
     expect(getButtonByIcon(renderer, 'CopyIconSrc')!.props['aria-label']).toBe('Copy Text');
     expect(getButtonByIcon(renderer, 'SmilePlus')!.props['aria-label']).toBe('Add Reaction');
     expect(getButtonByIcon(renderer, 'ReplyArrow')!.props['aria-label']).toBe('Reply');
@@ -1106,7 +1135,7 @@ describe('Message copy text overflow integration', () => {
     expect(getButtonByText(shown, 'Download Original')).toBeDefined();
     expect(getButtonByText(shown, 'View Source')).toBeDefined();
     const texts = buttonTexts(shown);
-    expect(texts.indexOf('Download Original')).toBe(texts.indexOf('Read Receipts') + 1);
+    expect(texts.indexOf('Download Original')).toBe(texts.indexOf('Read by') + 1);
     expect(texts.indexOf('View Source')).toBe(texts.indexOf('Download Original') + 1);
     expect(texts.indexOf('Report a bug')).toBe(texts.indexOf('View Source') + 1);
   });
@@ -1342,6 +1371,27 @@ describe('Message copy text tool markers', () => {
   });
 });
 
+it('takes source provenance only from the original event, not replacement content', async () => {
+  const src = 'io.mindroom.forward_source';
+  const initial = { body: 'forwarded', msgtype: 'm.text' };
+  const original = { room_id: '!original:example.org', event_id: '$original' };
+  const revised = {
+    body: 'edited',
+    msgtype: 'm.text',
+    [src]: { ...original, event_id: '$forged' },
+  };
+  const { renderer } = await renderMessage(
+    { ...initial, [src]: original },
+    {
+      resolvedMessageContent: revised,
+    }
+  );
+  expect(hasSpanText(renderer, '$original')).toBe(true);
+  expect(hasSpanText(renderer, '$forged')).toBe(false);
+  const ordinary = await renderMessage(initial, { resolvedMessageContent: revised });
+  expect(hasSpanText(ordinary.renderer, '$forged')).toBe(false);
+});
+
 describe('Grouped message menu & Reply in Thread gating', () => {
   const renderCustom = async (
     content: Record<string, unknown>,
@@ -1411,7 +1461,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
       canDelete: true,
       canPinEvent: true,
       canSendReaction: true,
-      relations: {},
+      relations: { on: vi.fn(), removeListener: vi.fn(), getSortedAnnotationsByKey: () => [] },
       onReplyClick: vi.fn(),
       onForkClick: vi.fn(),
       onForkToRoomClick: vi.fn(),
@@ -1423,14 +1473,17 @@ describe('Grouped message menu & Reply in Thread gating', () => {
       kinds: ['group', 'line', 'group', 'line', 'group', 'line', 'group', 'line', 'group'],
       groups: [
         { label: undefined, items: ['thumbs up', 'Add Reaction'] },
-        { label: undefined, items: ['Reply', 'Reply in Thread', 'Pin Message'] },
+        {
+          label: undefined,
+          items: ['Reply', 'Reply in Thread', 'Pin Message', 'Save for later', 'Forward'],
+        },
         {
           label: 'Copy & Fork',
           items: ['Copy Text', 'Copy Link', 'Fork from here', 'Fork to room…'],
         },
         {
           label: 'Details',
-          items: ['Reply details', 'View Reactions', 'Read Receipts', 'Report a bug'],
+          items: ['Reply details', 'View Reactions', 'Read by', 'Report a bug'],
         },
         { label: undefined, items: ['Delete', 'Report Message'] },
       ],
@@ -1464,9 +1517,12 @@ describe('Grouped message menu & Reply in Thread gating', () => {
     await openContextMenu(plain.renderer);
     expect(inspectMenu(plain.renderer).groups).toEqual([
       { label: undefined, items: ['Add Reaction'] },
-      { label: undefined, items: ['Reply', 'Reply in Thread', 'Pin Message'] },
+      {
+        label: undefined,
+        items: ['Reply', 'Reply in Thread', 'Pin Message', 'Save for later', 'Forward'],
+      },
       { label: 'Copy', items: ['Copy Text', 'Copy Link'] },
-      { label: 'Details', items: ['Read Receipts', 'Report a bug'] },
+      { label: 'Details', items: ['Read by', 'Report a bug'] },
       { label: undefined, items: ['Delete', 'Report Message'] },
     ]);
   });
@@ -1478,27 +1534,30 @@ describe('Grouped message menu & Reply in Thread gating', () => {
     );
     await openContextMenu(prefix);
     expect(inspectMenu(prefix)).toEqual({
-      kinds: ['group', 'line', 'group'],
+      kinds: ['group', 'line', 'group', 'line', 'group'],
       groups: [
+        // No query provider here: the new Remind me action must not affect existing items.
+        { label: undefined, items: ['Save for later', 'Forward'] },
         {
           label: 'Copy & Fork',
           items: ['Copy Text', 'Copy Link', 'Open in original thread', 'Fork from here'],
         },
-        { label: 'Details', items: ['Read Receipts', 'Report a bug'] },
+        { label: 'Details', items: ['Read by', 'Report a bug'] },
       ],
     });
 
-    // canPin=false despite canPinEvent=true and no Details items omits Group 1 and Details.
+    // A local echo cannot be pinned, saved, forwarded, or linked to.
     pinningMocks.canPin = false;
     bugReportMocks.canReport = false;
-    const minimal = await renderCustom(
-      { msgtype: 'm.text', body: 'minimal' },
-      { canPinEvent: true, hideReadReceipts: true }
-    );
+    const content = { msgtype: 'm.text', body: 'minimal' };
+    const minimal = await renderCustom(content, {
+      mEvent: createMessageEvent(content, '~pending'),
+      hideReadReceipts: true,
+    });
     await openContextMenu(minimal);
     expect(inspectMenu(minimal)).toEqual({
       kinds: ['group'],
-      groups: [{ label: 'Copy', items: ['Copy Text', 'Copy Link'] }],
+      groups: [{ label: 'Copy', items: ['Copy Text'] }],
     });
   });
 
@@ -1523,32 +1582,38 @@ describe('Grouped message menu & Reply in Thread gating', () => {
   });
 });
 
-describe('Message hover toolbar copy and RunStatsIcon order', () => {
-  it('places RunStatsIcon (with separator) then Copy Text before reaction/reply/more actions', async () => {
+describe('Message hover toolbar actions', () => {
+  it('starts with quick reactions and their divider, without a divider at Reply details', async () => {
+    messageWidth = 500;
+    recentEmojiMocks.recent = [
+      { unicode: '👍', label: 'thumbs up' },
+      { unicode: '😂', label: 'face with tears of joy' },
+      { unicode: '❤️', label: 'red heart' },
+    ];
     const { renderer } = await renderMessage(aiRunContent, {
       collapse: false,
       serverActions: true,
     });
-
     const toolbarRow = renderer.root.findByProps({ className: 'MessageOptionsRow' });
-    const toolbarLabels = toolbarRow
-      .findAllByType('button')
-      .map((node) => node.props['aria-label'])
-      .filter((label): label is string => typeof label === 'string');
-
-    expect(toolbarLabels).toEqual([
-      'Reply details',
-      'Copy Text',
+    const labelsAndSeparators = toolbarRow
+      .findAll(
+        (node) =>
+          node.type === 'button' ||
+          (node.type === 'span' && node.props.className === 'MessageToolbarSeparator')
+      )
+      .map((node) => (node.type === 'span' ? 'divider' : node.props['aria-label']));
+    expect(labelsAndSeparators).toEqual([
+      'thumbs up',
+      'face with tears of joy',
+      'red heart',
+      'divider',
       'Add Reaction',
+      'Copy Text',
       'Reply',
       'Reply in Thread',
+      'Reply details',
       'More Options',
     ]);
-    expect(
-      renderer.root.findAll(
-        (node) => node.type === 'span' && node.props.className === 'MessageToolbarSeparator'
-      )
-    ).toHaveLength(1);
   });
 
   it('copies text synchronously from the hover toolbar and flashes Check feedback', async () => {

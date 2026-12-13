@@ -1,7 +1,9 @@
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode, type RefObject } from 'react';
 import { Spinner } from 'folds';
 import { TextViewer } from '../viewers/TextViewer';
-import { ViewerOverlay } from './FileContent';
+import { DockAttachmentButton, ViewerOverlay, type RenderTextViewerProps } from './FileContent';
+import { cachedAttachmentSource } from './attachmentDownload';
+import { describeAttachment, type DockedAttachmentKind } from '../viewers/attachmentDock';
 import * as css from './FileRow.css';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -15,6 +17,7 @@ import {
 
 const MAX_FILE_PREVIEW_BYTES = 1024 * 1024;
 type ManualRequest = 'preview' | 'full';
+type AttachmentOpener = RefObject<HTMLButtonElement | null>;
 
 export const inlineTextAttachmentKey = (
   client: MatrixClient,
@@ -55,6 +58,7 @@ export function useInlineTextAttachment({
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
   const [showPreview, setShowPreview] = useState(false);
   const [viewerText, setViewerText] = useState<string>();
+  const [returnFocusTo, setReturnFocusTo] = useState<AttachmentOpener>();
   const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
   const eligible =
     autoPreview && size !== undefined && size > 0 && size <= MAX_TEXT_HIGHLIGHT_LENGTH;
@@ -62,7 +66,7 @@ export function useInlineTextAttachment({
   const request = requested === undefined && eligible ? 'auto' : requested;
 
   const load = useEffectEvent(async (intent: ManualRequest | 'auto', signal: AbortSignal) => {
-    const source = { owner, mxcUri: url, mimeType, encryptedFile: encInfo && { ...encInfo, url } };
+    const source = cachedAttachmentSource({ owner, url, mimeType, encInfo });
     const maxBytes = intent === 'auto' ? MAX_TEXT_HIGHLIGHT_LENGTH : MAX_FILE_PREVIEW_BYTES;
     const options = intent === 'full' ? { signal } : { signal, maxBytes };
     try {
@@ -106,35 +110,45 @@ export function useInlineTextAttachment({
   const text = typeof loaded === 'object' ? loaded.text : undefined;
   const canPreview = !tooLarge && typeof loaded !== 'string';
   const drawerOpen = showPreview || request === 'auto' || (request === 'preview' && canPreview);
-  const togglePreview = () => {
+  const open = (intent: ManualRequest, opener: AttachmentOpener) => {
+    setReturnFocusTo(opener);
+    if (intent === 'full' && text !== undefined) setViewerText(text);
+    else setRequested(intent);
+  };
+  const togglePreview = (opener: AttachmentOpener) => {
     if (drawerOpen) {
       setRequested(null);
       setShowPreview(false);
     } else if (text !== undefined) setShowPreview(true);
-    else setRequested('preview');
-  };
-  const open = (intent: ManualRequest) => {
-    if (intent === 'full' && text !== undefined) setViewerText(text);
-    else setRequested(intent);
+    else open('preview', opener);
   };
   const closeViewer = () => setViewerText(undefined);
   const renderViewer = (
     name: string,
     langName: string,
-    renderContent?: (args: { name: string; text: string; requestClose: () => void }) => ReactNode
+    kind: DockedAttachmentKind = 'text',
+    renderContent: (props: RenderTextViewerProps) => ReactNode = (props) => (
+      <TextViewer {...props} />
+    )
   ) =>
     viewerText !== undefined && (
-      <ViewerOverlay label={name} onClose={closeViewer}>
-        {renderContent ? (
-          renderContent({ name, text: viewerText, requestClose: closeViewer })
-        ) : (
-          <TextViewer
-            name={name}
-            text={viewerText}
-            langName={langName}
-            requestClose={closeViewer}
-          />
-        )}
+      <ViewerOverlay label={name} onClose={closeViewer} returnFocusTo={returnFocusTo}>
+        {renderContent({
+          name,
+          text: viewerText,
+          langName,
+          requestClose: closeViewer,
+          headerActions: (
+            <DockAttachmentButton
+              descriptor={describeAttachment(
+                { owner, url, mimeType, encInfo },
+                kind,
+                name,
+                langName
+              )}
+            />
+          ),
+        })}
       </ViewerOverlay>
     );
   return {

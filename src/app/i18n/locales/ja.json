@@ -211,7 +211,7 @@
     "openSettingsAria": "{{name}} の設定を開く",
     "switchAria": "アカウント {{name}} ({{userId}}) に切り替えます",
     "manageAccounts": "アカウントの管理",
-    "addAccount": "アカウントの追加",
+    "addAccount": "アカウントを追加",
     "addAccountAria": "アカウントを追加"
   },
   "commandPalette": {
@@ -703,6 +703,8 @@
     },
     "imageContent": {
       "view": "表示",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_other": "他の写真をあと{{count}}枚表示",
       "spoiler": "スポイラー",
       "failedToLoadImage": "画像の読み込みに失敗しました!",
       "retry": "再試行"

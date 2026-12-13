@@ -11,7 +11,7 @@ import {
 import { useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
-import { RoomInput } from '../composer/RoomInput';
+import { RoomInput, type RoomInputProps } from '../composer/RoomInput';
 import { useEditor } from '../editor/Editor';
 import {
   isLocalEchoEventId,
@@ -88,6 +88,7 @@ export function ThreadView({
   onThreadLoadError,
   onUnmount,
   focusRef,
+  onPollOpenerChange,
   fileDropContainerRef,
   findEnabled = true,
   findPanePriority,
@@ -116,6 +117,7 @@ export function ThreadView({
   onUnmount?: (threadId: string) => void;
   /** Holds, while it is mounted, the function that takes the focus to its composer. */
   focusRef?: MutableRefObject<(() => void) | undefined>;
+  onPollOpenerChange?: RoomInputProps['onPollOpenerChange'];
   /** The element whose dropped files its composer takes, in place of the view. */
   fileDropContainerRef?: RefObject<HTMLElement | null>;
   findEnabled?: boolean;
@@ -307,6 +309,9 @@ export function ThreadView({
                     forkFrom={forkFrom}
                     onRoomMessageSent={forkFrom ? openFork : undefined}
                     pauseModelDiscovery={passive}
+                    onPollOpenerChange={
+                      !outOfSight && !passive && !parentCollapsed ? onPollOpenerChange : undefined
+                    }
                     editor={editor}
                     fileDropContainerRef={fileDropContainerRef ?? viewRef}
                   />

@@ -22,7 +22,7 @@ import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { useReaderSees } from './useReaderSees';
-import { readVirtualizerHoldOffset } from './widthReflowAnchor';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 
 type Candidate = {
   replyId: string;
@@ -134,6 +134,7 @@ export const useThreadReplyAbove = ({
   indexOffset,
   isHidden,
   folds,
+  displayOnlyEvent,
   onVisibleFinish,
 }: CandidateOptions & {
   viewKey: string;
@@ -141,6 +142,8 @@ export const useThreadReplyAbove = ({
   viewerId?: string;
   scrollElement: HTMLDivElement | null;
   list: TimelineListLedger;
+  /** A displayed row that is not part of the thread's readable history. */
+  displayOnlyEvent?: MatrixEvent;
   onVisibleFinish: (finish: MatrixEvent) => void;
 }) => {
   const room = thread?.room;
@@ -178,7 +181,10 @@ export const useThreadReplyAbove = ({
       thread && byReply.size
         ? events
             .filter(
-              (event) => event.threadRootId === threadId && isVisibleThreadReplyEvent(event, eventRoom)
+              (event) =>
+                event !== displayOnlyEvent &&
+                event.threadRootId === threadId &&
+                isVisibleThreadReplyEvent(event, eventRoom)
             )
             .map((event) => ({
               edit: getEditedEvent(event.getId()!, event, thread.timelineSet),
@@ -186,7 +192,7 @@ export const useThreadReplyAbove = ({
             }))
         : [];
     return { receiptEdits: collectThreadReceiptEdits(known), finishByReply: byReply };
-  }, [candidates, eventRoom, events, thread, threadId]);
+  }, [candidates, displayOnlyEvent, eventRoom, events, thread, threadId]);
   const foldedAnchors = useMemo(() => {
     const anchors = new Map<string, string>();
     for (const [anchorId, { fold, open }] of folds.breaks) {
@@ -222,6 +228,7 @@ export const useThreadReplyAbove = ({
           const id = event.getId();
           if (
             !id ||
+            event === displayOnlyEvent ||
             event.threadRootId !== threadId ||
             event.getSender() === viewerId ||
             event.getTs() > candidate.finish.getTs() ||
@@ -259,6 +266,7 @@ export const useThreadReplyAbove = ({
             !finishToRead &&
             (visible || viewedBefore) &&
             !sent.has(finishId) &&
+            candidate.replyId !== displayOnlyEvent?.getId() &&
             viewerId !== candidate.senderId &&
             !hasUnseenReplyBelow(candidate)
           )

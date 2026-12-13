@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { wordPoint } from '../helpers/wordPoint';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
@@ -20,28 +21,14 @@ const ITEMS = [
   ['Delta', 'the bakery order, a few loaves of rye, and the delivery time.'],
 ];
 
-/** The viewport point at the middle of `word` in `row`'s text. */
-const wordPoint = (row: Locator, word: string): Promise<{ x: number; y: number }> =>
-  row.evaluate((element, wanted) => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const at = node.textContent?.indexOf(wanted) ?? -1;
-      if (at >= 0) {
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + wanted.length);
-        const rect = range.getBoundingClientRect();
-        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-      }
-    }
-    throw new Error(`"${wanted}" is not in the message`);
-  }, word);
-
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-test('a held triple click on the last message drags its selection up', async ({ page }) => {
+test('a held triple click on the last message drags its selection up @webkit', async ({
+  page,
+  browserName,
+}) => {
   test.setTimeout(180_000);
   const reader = await registerDisposableUser(`mrc_dragsel_${Date.now().toString(36)}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'helper');
@@ -117,7 +104,10 @@ test('a held triple click on the last message drags its selection up', async ({ 
   await page.mouse.up({ clickCount: 3 });
 
   expect(held, 'the selection stays in the message').toEqual({
-    text: expect.stringContaining('Bravo:') as unknown as string,
+    // WebKit stops inside Bravo instead of expanding to the whole list item.
+    text: expect.stringContaining(
+      browserName === 'webkit' ? 'repairs and the detour signs' : 'Bravo:'
+    ) as unknown as string,
     inComposer: false,
     composerFocused: false,
   });

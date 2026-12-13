@@ -137,22 +137,32 @@ describe('describeApprovalChip', () => {
     });
   });
 
-  it('shows the outcome once the room confirms every call', () => {
-    expect(chip([record({ status: 'approved' }, '$a')])).toEqual({
-      label: 'approved',
-      tone: 'done',
+  it.each([
+    [['approved'], 'approved', 'done'],
+    [['approved', 'approved'], 'approved', 'done'],
+    [['denied', 'denied'], 'denied', 'neutral'],
+    [['expired'], 'expired', 'neutral'],
+    [['approved', 'denied'], 'resolved', 'neutral'],
+    [['approved', 'expired'], 'resolved', 'neutral'],
+  ] as const)('uses the right label and tone for %j', (outcomes, label, tone) => {
+    expect(chip(outcomes.map((status, index) => record({ status }, `$call${index}`)))).toEqual({
+      label,
+      tone,
     });
-    expect(chip([record({ status: 'denied' }, '$a'), record({ status: 'denied' }, '$b')])).toEqual({
-      label: 'denied',
-      tone: 'done',
-    });
-    expect(chip([record({ expiresAt: '2026-10-12T11:00:00Z' }, '$a')])).toEqual({
+  });
+
+  it('shows locally expired calls without a success tone', () => {
+    expect(chip([record({ expiresAt: '2026-10-12T11:00:00Z' })])).toEqual({
       label: 'expired',
-      tone: 'done',
+      tone: 'neutral',
     });
-    expect(
-      chip([record({ status: 'approved' }, '$a'), record({ status: 'denied' }, '$b')])
-    ).toEqual({ label: 'resolved', tone: 'done' });
+  });
+
+  it('does not use a success tone when submitted calls are grouped with a denial', () => {
+    expect(chip([open('$a'), record({ status: 'denied' }, '$b')], { $a: 'submitted' })).toEqual({
+      label: 'submitted',
+      tone: 'neutral',
+    });
   });
 });
 

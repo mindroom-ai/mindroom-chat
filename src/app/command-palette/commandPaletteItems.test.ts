@@ -1,6 +1,12 @@
-import type { Room } from 'matrix-js-sdk';
+import type { TFunction } from 'i18next';
+import { translateFromEn } from '../../test/utils/i18n';
 import { describe, expect, it, vi } from 'vitest';
-import { rankCommandPaletteThreads } from './commandPaletteItems';
+import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import { makeSpaceThreadEntry } from '../threads/all/allThreads.test.shared';
+import {
+  buildCommandPaletteThreadItems,
+  rankCommandPaletteThreads,
+} from './commandPaletteThreadItems';
 import { withRecentVisits } from './commandPaletteRecentVisits';
 import {
   buildCommandPaletteDmRoomMap,
@@ -335,5 +341,124 @@ describe('rankCommandPaletteThreads', () => {
       boost: -10,
     });
     expect(visited.find((row) => row.id === '$unresolved-read')?.boost).toBe(0);
+  });
+});
+
+describe('buildCommandPaletteThreadItems', () => {
+  it('keeps translation direction isolates in indexed titles after a visit', () => {
+    const roomId = '!room:example.org';
+    const threadId = '$voice';
+    const room = new Room(
+      roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:example.org'
+    );
+    vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+    const entry = makeSpaceThreadEntry({
+      roomId,
+      threadRootId: threadId,
+      summaryText: 'Voice message',
+    });
+    entry.threadRecord.presentation.summaryText = undefined;
+    entry.threadRecord.presentation.rootPreviewText = 'Voice message';
+    entry.threadRecord.presentation.rootPreviewLocalization = { kind: 'voice' };
+    const title = '\u2068Voice message\u2069';
+    const options = {
+      index: new Map([[entry.key, entry]]),
+      t: (() => title) as unknown as TFunction,
+      getRoom: () => room,
+      isVisible: () => true,
+      onOpenThread: vi.fn(),
+      onOpenRecentThread: vi.fn(),
+    };
+    expect(buildCommandPaletteThreadItems({ ...options, visits: [] })[0]?.summaryText).toBe(title);
+    const visited = buildCommandPaletteThreadItems({
+      ...options,
+      visits: [{ roomId, threadId, openedAt: 1 }],
+    });
+    expect(visited[0]).toMatchObject({ summaryText: title, recentVisit: true });
+  });
+
+  it('recovers unindexed and encrypted visits without inventing or fetching a title', () => {
+    const room = (roomId: string, encrypted = false, membership = 'join') =>
+      ({
+        roomId,
+        name: roomId.slice(1),
+        getMyMembership: () => membership,
+        hasEncryptionStateEvent: () => encrypted,
+        getThread: () => undefined,
+        findEventById: () => undefined,
+      }) as unknown as Room;
+    const plain = room('!plain:example.org');
+    plain.name = 'Tea \u200Fشاي';
+    const encrypted = room('!private:example.org', true);
+    const left = room('!left:example.org', false, 'leave');
+    const archived = room('!archived:example.org');
+    const rooms = new Map([plain, encrypted, left, archived].map((item) => [item.roomId, item]));
+    const onOpenRecentThread = vi.fn();
+    const items = buildCommandPaletteThreadItems({
+      index: new Map(),
+      t: translateFromEn as unknown as TFunction,
+      visits: [
+        { roomId: plain.roomId, threadId: '$saved', openedAt: 5, summaryText: 'Saved title' },
+        { roomId: encrypted.roomId, threadId: '$encrypted', openedAt: 4 },
+        { roomId: plain.roomId, threadId: '$id-only', openedAt: 3 },
+        { roomId: left.roomId, threadId: '$left', openedAt: 2 },
+        { roomId: archived.roomId, threadId: '$archived', openedAt: 1 },
+      ],
+      getRoom: (id) => rooms.get(id),
+      isVisible: (id) => id !== archived.roomId,
+      onOpenThread: vi.fn(),
+      onOpenRecentThread,
+    });
+    expect(
+      items.map(({ threadId, summaryText, isFallbackSummary }) => ({
+        threadId,
+        summaryText,
+        isFallbackSummary,
+      }))
+    ).toEqual([
+      { threadId: '$saved', summaryText: 'Saved title', isFallbackSummary: false },
+      { threadId: '$encrypted', summaryText: 'Encrypted thread', isFallbackSummary: true },
+      { threadId: '$id-only', summaryText: 'Thread in Tea <U+200F>شاي', isFallbackSummary: true },
+    ]);
+    items[1]?.onSelect?.();
+    expect(onOpenRecentThread).toHaveBeenCalledWith(encrypted.roomId, '$encrypted');
+  });
+
+  it('uses an in-memory encrypted root title and canonical thread ID when available', () => {
+    const roomId = '!encrypted:example.org';
+    const root = new MatrixEvent({
+      type: EventType.RoomMessage,
+      event_id: '$root',
+      room_id: roomId,
+      content: { msgtype: 'm.text', body: 'Available only in memory' },
+    });
+    const room = {
+      roomId,
+      name: 'Encrypted room',
+      getMyMembership: () => 'join',
+      hasEncryptionStateEvent: () => true,
+      getThread: () => undefined,
+      findEventById: (id: string) => (id === '$root' ? root : { threadRootId: '$root' }),
+    } as unknown as Room;
+    const items = buildCommandPaletteThreadItems({
+      index: new Map(),
+      t: translateFromEn as unknown as TFunction,
+      visits: [
+        { roomId, threadId: '$reply', openedAt: 2 },
+        { roomId, threadId: '$root', openedAt: 1 },
+      ],
+      getRoom: () => room,
+      isVisible: () => true,
+      onOpenThread: vi.fn(),
+      onOpenRecentThread: vi.fn(),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      threadId: '$root',
+      summaryText: 'Available only in memory',
+      recentVisit: true,
+    });
   });
 });

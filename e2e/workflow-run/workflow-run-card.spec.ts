@@ -69,16 +69,42 @@ test.describe('workflow run cards fixture', () => {
       await expect(toggle.getByText(/^24 steps done · 2 failed(?: · |$)/)).toBeVisible();
       await expect(receipt.getByText(/Compare the sample API contract/)).toBeHidden();
       await expectNoOverflow(page);
-      await receipt.getByRole('button', { name: 'Graph' }).click();
+
+      const graph = receipt.getByRole('button', { name: 'Graph' });
+      const transparent = 'rgba(0, 0, 0, 0)';
+      await toggle.hover();
+      const hover = await toggle.evaluate((el) => {
+        const layer = getComputedStyle(el, '::before');
+        return {
+          background: layer.backgroundColor,
+          width: Number.parseFloat(layer.width),
+          headerWidth: el.parentElement!.getBoundingClientRect().width,
+        };
+      });
+      expect(hover.background).not.toBe(transparent);
+      expect(Math.abs(hover.width - hover.headerWidth)).toBeLessThanOrEqual(1);
+      await expect(toggle).toHaveCSS('background-color', transparent);
+
+      await graph.hover();
+      expect(await toggle.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(
+        transparent
+      );
+      await graph.click();
       const panel = page.getByTestId('workflow-panel');
       await expect(panel).toBeVisible();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await panel.getByRole('button', { name: 'Close', exact: true }).click();
 
-      await toggle.click();
+      const headerBox = (await toggle.locator('..').boundingBox())!;
+      const graphBox = (await graph.boundingBox())!;
+      await page.mouse.click(
+        (graphBox.x + graphBox.width + headerBox.x + headerBox.width) / 2,
+        graphBox.y + graphBox.height / 2
+      );
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(receipt.getByText(/Compare the sample API contract/)).toBeVisible();
       await expect(receipt.locator('[data-workflow-live-status]')).toHaveCount(0);
-      await expect(receipt.getByRole('button', { name: 'Graph' })).toHaveCount(1);
+      await expect(graph).toHaveCount(1);
       const phases = receipt.getByText('2 phases');
       await phases.click();
       await expect(receipt.getByTitle('SamplePhaseName'.repeat(24))).toBeVisible();

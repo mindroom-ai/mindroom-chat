@@ -20,6 +20,8 @@ type ComposerActionsMenuProps = {
   onToggleFormatting(): void;
   /** Opens the emoji board at the given place, the "More actions" button. */
   onEmoji(anchor: RectCords): void;
+  /** Opens the poll editor in this composer's destination. */
+  onCreatePoll?: () => void;
   /** Alternate voice action on phones when dictation is available. */
   voiceAction?: ComposerExtraVoiceAction;
 };
@@ -34,6 +36,7 @@ export function ComposerActionsMenu({
   onAttachAppLogs,
   onToggleFormatting,
   onEmoji,
+  onCreatePoll,
   voiceAction,
 }: ComposerActionsMenuProps) {
   const { t } = useTranslation();
@@ -57,6 +60,15 @@ export function ComposerActionsMenu({
               label={t('composer.attachAppLogs')}
               icon={Icons.File}
               onSelect={choose(onAttachAppLogs)}
+            />
+          )}
+          {onCreatePoll && (
+            <MenuEntry
+              role="menuitem"
+              className={css.ComposerMenuItem}
+              label={t('featureUi.polls.createTitle')}
+              icon={Icons.UnorderList}
+              onSelect={choose(onCreatePoll)}
             />
           )}
           <MenuEntry

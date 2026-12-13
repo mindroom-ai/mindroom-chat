@@ -4,6 +4,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EmojiBoard } from './EmojiBoard';
 import { ImagePack } from '../custom/ImagePack';
+import { emojis } from '../emoji';
+import type { RecentEmoji } from '../recent-emoji-list';
 
 const recentEmoji = vi.hoisted(() => ({ addRecentEmoji: vi.fn() }));
 const addForm = vi.hoisted(() => ({
@@ -13,6 +15,7 @@ const addForm = vi.hoisted(() => ({
 const mx = vi.hoisted(() => ({ getRoom: vi.fn() }));
 // Stable like the real hooks' results, which the board memoizes on.
 const none = vi.hoisted(() => []);
+const useRecentEmoji = vi.hoisted(() => vi.fn<(...args: unknown[]) => RecentEmoji[]>(() => none));
 const boardPacks = vi.hoisted(() => ({ value: [] as unknown[] }));
 const virtualizerSpy = vi.hoisted(() => ({ scrollToIndex: vi.fn() }));
 
@@ -75,7 +78,7 @@ vi.mock('../../matrix/matrix', () => ({
 vi.mock('../../lib/user-agent', () => ({ mobileOrTablet: () => false }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../useImagePacks', () => ({ useRelevantImagePacks: () => boardPacks.value }));
-vi.mock('../useRecentEmoji', () => ({ useRecentEmoji: () => none }));
+vi.mock('../useRecentEmoji', () => ({ useRecentEmoji }));
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
 }));
@@ -83,7 +86,10 @@ vi.mock('../../lib/hooks/useFilePicker', () => ({
   useFilePicker: (onSelect: (file: File) => void) => () =>
     onSelect(new File(['png'], 'parrot.png', { type: 'image/png' })),
 }));
-vi.mock('../recent-emoji-list', () => recentEmoji);
+vi.mock('../recent-emoji-list', async (original) => ({
+  ...(await original<typeof import('../recent-emoji-list')>()),
+  ...recentEmoji,
+}));
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -91,17 +97,19 @@ afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
   boardPacks.value = none;
+  useRecentEmoji.mockReturnValue(none);
   addForm.open = false;
   vi.clearAllMocks();
 });
 
-const renderBoard = () => {
+const renderBoard = (recordUsage?: boolean) => {
   const onCustomEmojiSelect = vi.fn();
   act(() => {
     renderer = create(
       <EmojiBoard
         imagePackRooms={[] as Room[]}
         requestClose={vi.fn()}
+        recordUsage={recordUsage}
         onCustomEmojiSelect={onCustomEmojiSelect}
       />
     );
@@ -139,18 +147,33 @@ it('records a picked custom emoji among the recent ones by its mxc URL', async (
   expect(recentEmoji.addRecentEmoji).toHaveBeenCalledWith(mx, 'mxc://example.org/parrot');
 });
 
-it('records an emoji added from the board among the recent ones', async () => {
-  const onCustomEmojiSelect = renderBoard();
-  const addButton = renderer!.root.find(
-    (node) => node.type === 'button' && node.props['aria-label'] === 'Add custom emoji'
-  );
-  await act(() => addButton.props.onClick());
+it.each([undefined, false])(
+  'respects the usage option for picks and uploads (recordUsage=%s)',
+  async (recordUsage) => {
+    const onCustomEmojiSelect = renderBoard(recordUsage);
+    await clickItem({
+      title: 'thumbs up',
+      'data-emoji-type': 'emoji',
+      'data-emoji-data': '👍',
+      'data-emoji-shortcode': 'thumbsup',
+    });
+    const addButton = renderer!.root.find(
+      (node) => node.type === 'button' && node.props['aria-label'] === 'Add custom emoji'
+    );
+    await act(() => addButton.props.onClick());
+    act(() => addForm.onAdd!('mxc://example.org/new', 'parrot'));
 
-  act(() => addForm.onAdd!('mxc://example.org/new', 'parrot'));
-
-  expect(onCustomEmojiSelect).toHaveBeenCalledWith('mxc://example.org/new', 'parrot');
-  expect(recentEmoji.addRecentEmoji).toHaveBeenCalledWith(mx, 'mxc://example.org/new');
-});
+    expect(onCustomEmojiSelect).toHaveBeenCalledWith('mxc://example.org/new', 'parrot');
+    expect(recentEmoji.addRecentEmoji.mock.calls).toEqual(
+      recordUsage === false
+        ? []
+        : [
+            [mx, '👍'],
+            [mx, 'mxc://example.org/new'],
+          ]
+    );
+  }
+);
 
 /** A room pack named `name` holding one emoji per shortcode. */
 const roomPack = (roomId: string, stateKey: string, name: string, shortcodes: string[]) =>
@@ -188,6 +211,19 @@ const groupLabels = () =>
   renderer!.root
     .findAll((node) => node.props.className === 'EmojiGroupLabel' && node.props.size === 'O400')
     .map((node) => String(node.props.children));
+
+it('shows up to three rows of frequently used emoji, with no defaults', () => {
+  renderBoard();
+  expect(groupLabels()).not.toContain('Frequently used');
+  useRecentEmoji.mockReturnValue(emojis.slice(0, 21));
+  act(() => renderer!.update(<EmojiBoard imagePackRooms={[]} requestClose={vi.fn()} />));
+  expect(useRecentEmoji).toHaveBeenLastCalledWith(mx, 21, none);
+  expect(groupLabels()[0]).toBe('Frequently used');
+  const groups = renderer!.root.findAll(
+    (node) => node.type === 'div' && node.props.className === 'EmojiGroupContent'
+  );
+  expect(groups[0]!.findAllByType('button')).toHaveLength(21);
+});
 
 it('shows same-named packs of one room as one group after the Unicode groups', () => {
   boardPacks.value = [

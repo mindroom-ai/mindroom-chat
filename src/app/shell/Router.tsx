@@ -21,6 +21,7 @@ import {
 import {
   CANVASES_PATH,
   USAGE_PATH,
+  AUDIT_PATH,
   CONNECTIONS_PATH,
   CONNECT_PATH,
   DIRECT_CREATE_PATH,
@@ -45,6 +46,7 @@ import {
   REGISTER_PATH,
   RESET_PASSWORD_PATH,
   ROOT_PATH,
+  ROOM_LINK_PATH,
   SETTINGS_PATH,
   SPACE_LOBBY_PATH,
   SPACE_PATH,
@@ -140,6 +142,7 @@ const SpaceThreadsPage = fromPages((pages) => pages.SpaceThreadsPage);
 const AllThreadsPage = fromPages((pages) => pages.AllThreadsPage);
 const Canvases = fromPages((pages) => pages.Canvases);
 const UsagePage = fromPages((pages) => pages.UsagePage);
+const AgentAuditPage = fromPages((pages) => pages.AgentAuditPage);
 const FeaturedRooms = fromPages((pages) => pages.FeaturedRooms);
 const PublicRooms = fromPages((pages) => pages.PublicRooms);
 const Invites = fromPages((pages) => pages.Invites);
@@ -187,9 +190,9 @@ const ShellApprovalView = fromModule(
 const currentHref = (): string => (typeof window !== 'undefined' ? window.location.href : '');
 
 /** A room address: the MindRoom room view once joined, else its summary. */
-function RoomPage() {
+function RoomPage({ redirectToCanonical = false }: { redirectToCanonical?: boolean }) {
   return (
-    <RoomRoute>
+    <RoomRoute redirectToCanonical={redirectToCanonical}>
       <Room />
     </RoomRoute>
   );
@@ -353,6 +356,14 @@ export const createRouter = (clientConfig: ClientConfig) => {
             </PageMain>
           }
         />
+        <Route
+          path={AUDIT_PATH}
+          element={
+            <PageMain>
+              <AgentAuditPage />
+            </PageMain>
+          }
+        />
         <Route path={EXPLORE_PATH} element={<SectionPage nav={<ExploreNav />} />}>
           <Route index element={<SectionIndex page={<FeaturedRooms />} />} />
           <Route path={EXPLORE_FEATURED_PATH} element={<FeaturedRooms />} />
@@ -371,6 +382,7 @@ export const createRouter = (clientConfig: ClientConfig) => {
         </Route>
         {/* The Inbox became Activity; its old addresses, kept in bookmarks and notifications. */}
         <Route path="/inbox/*" element={<Navigate to={ACTIVITY_PATH} replace />} />
+        <Route path={ROOM_LINK_PATH} element={<RoomPage redirectToCanonical />} />
         <Route
           path={SPACE_PATH}
           element={

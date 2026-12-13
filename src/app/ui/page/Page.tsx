@@ -1,7 +1,7 @@
 import { ComponentProps, ReactNode, RefObject } from 'react';
 import classNames from 'classnames';
-import { Box, Line, Text, as, color, config } from 'folds';
-import { Header } from '../glass/GlassPrimitives';
+import { Box, Text, as, color, config } from 'folds';
+import { Header, Line } from '../glass/GlassPrimitives';
 import { useSurfaceContext } from '../glass/SurfaceContext';
 import { inheritSurface } from '../glass/Surface.css';
 import { NoticeSlot } from '../noticeSlots';
@@ -72,17 +72,19 @@ export function PageRoot({ nav, children, main }: PageRootProps) {
 
 type PageNavProps = {
   size?: '400' | '300';
+  className?: string;
   /** Names the `nav` landmark, usually the column's title (Home, Activity, Settings). */
   label?: string;
   children: ReactNode;
 };
 
 /** The navigation column; on mobile it takes the whole width instead of a fixed size. */
-export function PageNav({ size, label, children }: PageNavProps) {
+export function PageNav({ size, label, className, children }: PageNavProps) {
   const isMobile = useScreenSizeContext() === ScreenSize.Mobile;
   const columnClass = classNames(
     css.PageNav(isMobile ? undefined : { size }),
-    size === '300' && css.PageNavDense
+    size === '300' && css.PageNavDense,
+    className
   );
 
   return (
@@ -137,6 +139,8 @@ export function PageNavContent({ scrollRef, header, className, children }: PageN
     <PageScroll
       header={header}
       scrollRef={scrollRef}
+      className={css.PageNavScroll}
+      data-page-nav-scroll=""
       contentClassName={classNames(css.PageNavContent, className)}
       scrollbarClassName={css.PageNavTrack}
     >

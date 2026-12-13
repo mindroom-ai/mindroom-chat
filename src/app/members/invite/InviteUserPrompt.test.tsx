@@ -58,7 +58,6 @@ vi.mock('focus-trap-react', () => ({
 }));
 
 vi.mock('./InviteUserPrompt.css', () => ({
-  ViewportCenter: 'InviteViewportCenter',
   Dialog: 'InviteDialog',
   Controls: 'InviteControls',
   FilterSegments: 'InviteFilterSegments',
@@ -107,7 +106,7 @@ vi.mock('../../computer/useRoomMindroomServer', () => {
   const routes = new Map();
   return {
     useRoomMindroomServer: () => ({ pending: false }),
-    useRoomMindroomServerMap: () => routes,
+    useRoomMindroomServerMap: () => ({ routes, pending: false }),
   };
 });
 
@@ -616,8 +615,12 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
 
     const center = renderer.root.find((n) => n.props['data-overlay-center']);
     expect(center.props.className).toContain('PhoneOverlayCenter');
-    expect(center.props.className).toContain('InviteViewportCenter');
-    expect(getDialog(renderer).props.className).toContain('PhoneModal');
+    expect(
+      getDialog(renderer).findAll(
+        (node) => node.type === 'div' && String(node.props.className).includes('PhoneModal')
+      )
+    ).toHaveLength(1);
+    expect(getDialog(renderer).props.style).toMatchObject({ width: '100%', height: '100%' });
     expect(extractText(renderer.root.findByType('h2'))).toContain('Design Review');
     expect(extractText(getDialog(renderer))).toContain('3 Members · 1 Invited');
 
@@ -1009,6 +1012,7 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     );
     click(clearBtn);
     expect(getSearchInput(renderer).props.value).toBe('');
+    expect(getRows(renderer)).toHaveLength(defaultCacheUsers().length);
     expect(focusInput).toHaveBeenCalledTimes(2);
 
     // Enter invites eligible MXID, clears search, pins row newest-first, and focuses input.
@@ -1027,7 +1031,10 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     const mayaBtn = getRowAction(getRowByText(renderer, 'Maya Chen'));
     await clickAsync(mayaBtn);
 
-    expect(extractText(getRowAction(getRowByText(renderer, 'Maya Chen')))).toBe('Invited');
+    const sent = getRowAction(getRowByText(renderer, 'Maya Chen'));
+    expect(extractText(sent)).toBe('Invited');
+    expect(sent.props['aria-disabled']).toBe(true);
+    expect(sent.props.className).toContain('InviteRowActionSent');
     expect(getStatusTexts(renderer)).toContain('Invited @maya:example.org.');
 
     // Syncing invite membership keeps the row in place.

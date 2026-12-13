@@ -19,13 +19,13 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// Choosing an entry of a message's menu that opens a dialog (View Reactions, Read Receipts, View
+// Choosing an entry of a message's menu that opens a dialog (View Reactions, Read by, View
 // Source, Delete, Report Message) closes the menu: it does not stay open behind the dialog, where
 // it was drawn at the window's top-left corner, nor come back once the dialog closes. The menu
 // opens with real input: a right click and the More Options button on a desktop (1280 by 800), a
-// long press and a tap on More Options on a phone (390 by 844, touch). Against the disposable
-// homeserver of a slot, in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's
-// WebKit, in WebKit. Set MENU_DIALOG_SHOTS=<directory> to save each open dialog.
+// long press and a body tap on a headerless follow-up on a phone (390 by 844, touch). Against the
+// disposable homeserver of a slot, in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names
+// Playwright's WebKit, in WebKit. Set MENU_DIALOG_SHOTS=<directory> to save each open dialog.
 const PASSWORD = 'message-menu-dialogs-spec-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.MENU_DIALOG_SHOTS;
@@ -44,12 +44,13 @@ const TOPICS = [
   'Design wants the empty state to show the keyboard shortcut instead of the long explanation.',
   'Support asked whether the export keeps attachments; it does, as links that expire in a week.',
 ];
-const TARGET = 'The warehouse crew moves the pallets to dock four before the inspection on Friday.';
+// Leave room to long-press away from both the text and its reaction chip.
+const TARGET = 'Move the pallets.';
 
 /** Each menu entry that opens a dialog, and something only that dialog shows. */
 const ENTRIES: Array<[string, (page: Page) => Locator]> = [
   ['View Reactions', (page) => page.getByRole('dialog', { name: 'Reactions' })],
-  ['Read Receipts', (page) => page.getByText('Seen by', { exact: true })],
+  ['Read by', (page) => page.getByRole('dialog', { name: 'Read by' })],
   ['View Source', (page) => page.getByText('Source Code', { exact: true })],
   ['Delete', (page) => page.getByRole('dialog', { name: 'Delete Message' })],
   ['Report Message', (page) => page.getByRole('dialog', { name: 'Report Message' })],
@@ -115,6 +116,7 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
   const text = row.getByText(TARGET);
   await expect(text).toBeVisible({ timeout: 60_000 });
   await expect(row.getByRole('button').filter({ hasText: '👍' })).toBeVisible({ timeout: 30_000 });
+  if (phone) await expect(row.locator('[data-message-sender-line]')).toHaveCount(0);
   await page.waitForTimeout(1_000);
   const more = row.getByRole('button', { name: 'More Options', exact: true });
   const menu = page.getByRole('menu');
@@ -122,19 +124,14 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
   const openers: Array<[string, () => Promise<unknown>]> = phone
     ? [
         [
-          // Off the text, at the row's empty start: a long press on the text selects it instead.
+          // The short message leaves the middle of the row clear of selectable text.
           'long press',
-          () =>
-            touch(row, [{ type: 'start' }, { type: 'wait', ms: 800 }, { type: 'end' }], 'start'),
-        ],
-        [
-          'More Options',
           async () => {
-            // A dialog may return focus to the row, whose next tap would hide the toolbar.
-            if (!(await more.isVisible())) await text.tap();
-            await more.tap({ timeout: 10_000 });
+            await row.scrollIntoViewIfNeeded();
+            await touch(row, [{ type: 'start' }, { type: 'wait', ms: 800 }, { type: 'end' }]);
           },
         ],
+        ['body tap', () => text.tap()],
       ]
     : [
         [

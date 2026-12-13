@@ -8,6 +8,12 @@ export const desktopBridge = (): DesktopBridge | undefined =>
 /** Whether the page runs inside the Electron desktop shell. */
 export const isDesktopApp = (): boolean => desktopBridge() !== undefined;
 
+/** Keep native banners from replacing or closing another profile's notification. */
+export const profileNotificationTag = (tag: string): string => {
+  const profileId = desktopBridge()?.profiles?.currentId;
+  return profileId ? `${profileId}:${tag}` : tag;
+};
+
 /** Whether the Electron desktop window uses a custom hidden title bar (macOS). */
 export const hasCustomTitlebar = (): boolean => Boolean(desktopBridge()?.customTitlebar);
 

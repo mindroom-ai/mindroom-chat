@@ -9,11 +9,14 @@ import {
   makeEvent,
   makeRoom,
   makeTimeline,
+  messageContentMock,
   navigatePathMock,
   roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
+import { RUN_ERROR_ACTION_KEY } from '../../matrix/protocol/aiRun';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { RunErrorReceiptsContext } from '../../messages/agent-run/runErrorReceipts';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -285,8 +288,28 @@ describe('a fork draft', () => {
     const { Message } = await import('../../messages/Message');
     const root = makeEvent('$parent', { isThreadRoot: true, ts: 1_000 });
     const a = makeEvent('$a', { threadRootId: '$parent', ts: 2_000 });
-    const b = makeEvent('$b', { threadRootId: '$parent', ts: 3_000 });
-    const later = makeEvent('$later', { threadRootId: '$parent', ts: 4_000 });
+    const recovery = (id: string, ts: number, sourceId: string) =>
+      Object.assign(
+        makeEvent(id, {
+          threadRootId: '$parent',
+          ts,
+          relation: { rel_type: 'm.thread', event_id: '$parent' },
+          content: {
+            msgtype: 'm.text',
+            body: '/compact',
+            [RUN_ERROR_ACTION_KEY]: { action: 'compact', source_event_id: sourceId },
+          },
+        }),
+        { status: null, isState: () => false }
+      );
+    const b = recovery('$b', 3_000, '$parent');
+    const later = recovery('$later', 4_000, '$a');
+    function ReceiptProbe() {
+      return React.createElement('span', {
+        'data-receipt-count': React.useContext(RunErrorReceiptsContext).size,
+      });
+    }
+    messageContentMock.render = (id) => (id === '$a' ? React.createElement(ReceiptProbe) : null);
     forkPrefix.value = { events: [], parent: undefined };
     const rows = [root, a, b];
     const timeline = makeTimeline([root, a, b, later], { backwardToken: null });
@@ -338,6 +361,9 @@ describe('a fork draft', () => {
       ]);
       const divider = renderer!.root.find((node) => (node.type as unknown) === 'fork-divider');
       expect(divider.props.parent).toEqual({ threadId: '$parent', eventId: '$b' });
+
+      // The confirmed recovery at the fork point counts, but the later one does not.
+      expect(renderer!.root.findByProps({ 'data-receipt-count': 1 })).toBeDefined();
 
       // What the fork will show of its parent, as the fork shows it: nothing to answer here.
       const prefixWrappers = renderer!.root.findAll(

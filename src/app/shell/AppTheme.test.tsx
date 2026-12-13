@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { Provider as JotaiProvider, createStore } from 'jotai';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,9 +32,13 @@ vi.mock('./Router', () => ({
 }));
 
 vi.mock('../config/ClientConfigLoader', () => ({
-  ClientConfigLoader: () => null,
+  ClientConfigLoader: () => <div>App shell</div>,
   readCachedClientConfig: () => undefined,
 }));
+
+vi.mock('../desktop-profiles/ProfilesHost', () => {
+  throw new Error('Profiles chunk unavailable');
+});
 
 vi.mock('../notifications/notices/NoticeBanners', () => ({
   NoticeLayout: ({ children }: { children: React.ReactNode }) => children,
@@ -224,4 +229,21 @@ describe('App launch splash', () => {
     });
     expect(hide).toHaveBeenCalledTimes(native ? 1 : 0);
   });
+});
+
+it('keeps the app shell mounted when the desktop profiles chunk fails to load', async () => {
+  vi.stubGlobal('mindroomDesktop', {
+    profiles: {},
+    isWindowFocused: () => true,
+    onShellEvent: () => () => undefined,
+  });
+  const onCaughtError = vi.fn();
+  try {
+    render(<App />, { onCaughtError });
+    await waitFor(() => expect(onCaughtError).toHaveBeenCalledOnce());
+    expect(screen.getByText('App shell')).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
 });

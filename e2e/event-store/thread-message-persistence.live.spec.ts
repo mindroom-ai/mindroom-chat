@@ -1,7 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
-import { createThreadFixture, loginToMatrix } from '../helpers/matrix';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import { createThreadFixture } from '../helpers/matrix';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 
 (['offline', 'delayed'] as const).forEach((sendMode) => {
@@ -9,12 +13,10 @@ import { openThreadsCategory } from '../helpers/threadsCategory';
     page,
     context,
   }, testInfo) => {
-    test.skip(!process.env.E2E_USERNAME, 'E2E_USERNAME / E2E_PASSWORD not set');
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
     test.setTimeout(180_000);
-    const homeserver = getHomeserver();
-    const { username, password } = getPrimaryCredentials();
-    const session = await loginToMatrix(homeserver, username, password);
     const stamp = Date.now();
+    const session = await registerDisposableUser(`persistence_${sendMode}_${stamp}`, 'draft-spec');
     const fixture = await createThreadFixture(homeserver, session.accessToken, {
       name: `Thread persistence ${stamp}`,
       topic: 'Draft and local echo persistence regression',
@@ -22,7 +24,7 @@ import { openThreadsCategory } from '../helpers/threadsCategory';
       replyBody: `Existing reply ${stamp}`,
       txnPrefix: `persistence-${stamp}`,
     });
-    await loginWithPassword(page, { homeserver, username, password });
+    await loginWithPassword(page, { homeserver, ...session });
     await page.goto(
       `/home/${encodeURIComponent(fixture.roomId)}?threadId=${encodeURIComponent(fixture.rootId)}`
     );

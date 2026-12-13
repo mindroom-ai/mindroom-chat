@@ -34,7 +34,7 @@ test('falls back to the remaining account on logout, then returns to auth after 
   await expectLoggedInShellStable(page);
   await expectActiveStoredUsername(page, primaryCredentials.username);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
 
   await loginWithPassword(page, {
     homeserver,

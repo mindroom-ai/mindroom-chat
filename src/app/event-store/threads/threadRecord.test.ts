@@ -1,8 +1,24 @@
 import { readFileSync } from 'node:fs';
-import { EventStatus, MatrixEvent, RelationType } from 'matrix-js-sdk';
-import type { Room } from 'matrix-js-sdk/lib/models/room';
+import {
+  createClient,
+  Direction,
+  EventStatus,
+  EventTimeline,
+  MatrixEvent,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord, buildThreadRecordMap } from './threadRecord';
+import type { CachedThreadReply } from './threadPresentation';
+import {
+  resolveCachedOverviewUpdate,
+  resolveFetchedRelationOverviewUpdate,
+} from '../../threads/overview/threadOverviewCacheHydration';
+import {
+  applyThreadOverviewCachedMetadataUpdates,
+  createEmptyThreadOverviewCachedMetadata,
+} from '../../threads/overview/threadOverviewCacheMetadata';
 import * as threadUtils from './threadUtils';
 import * as roomThreadList from './roomThreadList';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
@@ -125,7 +141,7 @@ describe('buildThreadRecord', () => {
         }),
         relations: { getChildEventsForEvent: () => undefined },
       }),
-    }) as unknown as ReturnType<Room['getThread']>;
+    }) as unknown as NonNullable<ReturnType<Room['getThread']>>;
 
   const makeReplies = (count: number) =>
     Array.from({ length: count }, (_, index) =>
@@ -136,6 +152,386 @@ describe('buildThreadRecord', () => {
         ts: 2000 + index,
       })
     );
+
+  it('accounts for loaded send parts without changing raw counts or hiding real replies', () => {
+    const root = new MatrixEvent({
+      event_id: '$root',
+      type: 'm.room.message',
+      room_id: '!room:server',
+      sender: '@sender:server',
+      origin_server_ts: 1000,
+      content: {
+        msgtype: 'm.file',
+        body: 'notes.txt',
+        url: 'mxc://server/notes',
+        'io.mindroom.submission': {
+          id: 'send',
+          more: true,
+          version: 2,
+          index: 0,
+          total: 2,
+          role: 'attachment',
+        },
+      },
+    });
+    const caption = new MatrixEvent({
+      event_id: '$caption',
+      type: 'm.room.message',
+      room_id: '!room:server',
+      sender: '@sender:server',
+      origin_server_ts: 1500,
+      content: {
+        msgtype: 'm.text',
+        body: 'The notes',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root', is_falling_back: true },
+        'io.mindroom.submission': {
+          id: 'send',
+          more: false,
+          version: 2,
+          index: 1,
+          total: 2,
+          role: 'caption',
+        },
+      },
+    });
+    const loaded = [root, caption];
+    const thread = Object.assign(makeSdkThread(root, loaded, 1), { replyToEvent: caption });
+    const room = makeRoom({ rootEvent: root, thread });
+    const build = (fallbackLatestReplyPreviewText?: string, fallbackLatestReplyTs?: number) =>
+      buildThreadRecord({
+        room,
+        threadRootId: '$root',
+        fallbackLatestReplyPreviewText,
+        fallbackLatestReplyTs,
+      });
+    expect(build()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 1 },
+      presentation: { rootPreviewText: 'The notes', latestReplyPreviewText: undefined },
+    });
+    expect(build('The notes').presentation.latestReplyPreviewText).toBeUndefined();
+    const restored = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      fallbackParticipantIds: ['@sender:server'],
+      evidence: {
+        exactReplyCount: 1,
+        replyCount: 3,
+        preview: {
+          reply: {
+            event: caption,
+            content: caption.getContent(),
+            source: { senderId: '@sender:server', eventId: '$caption' },
+          },
+        },
+      },
+    });
+    expect(restored.presentation).toMatchObject({
+      rootPreviewText: 'The notes',
+      latestReplyPreviewText: undefined,
+      lastSenderId: undefined,
+      messageCount: 1,
+    });
+    expect(restored.presentation.replySource).toBeUndefined();
+    // An independent reply can arrive between the root and the final part of the send.
+    const independent = new MatrixEvent({
+      ...caption.event,
+      event_id: '$independent',
+      sender: '@other:server',
+      origin_server_ts: 1250,
+      content: {
+        msgtype: 'm.text',
+        body: 'Early reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
+    loaded.splice(1, 0, independent);
+    expect(build()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 2 },
+      presentation: { latestReplyPreviewText: 'Early reply' },
+    });
+    Object.assign(thread, {
+      findEventById: (id: string) => loaded.find((e) => e.getId() === id),
+    });
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': {
+          count: 2,
+          latest_event: caption.event,
+          'io.mindroom.latest_reply': caption.event,
+        },
+      },
+    });
+    expect(build('Newer cached reply', 3000).presentation).toMatchObject({
+      rootPreviewText: 'The notes',
+      latestReplyPreviewText: 'Newer cached reply',
+    });
+    loaded.splice(2, 1);
+    expect(build().foldedAttachmentReplies).toBeUndefined();
+  });
+
+  it('counts a text-anchored reply once unless a member owns a row, and updates the preview', () => {
+    const key = 'org.example.source_id';
+    const root = makeRootWithServerCount(5);
+    const reply = (id: string, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        event_id: id,
+        origin_server_ts: 2000,
+        sender: '@sender:server',
+        room_id: '!room:server',
+        type: 'm.room.message',
+        content: {
+          ...content,
+          [key]: 'pair',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      });
+    const text = reply('$description', { msgtype: 'm.text', body: 'My reply' });
+    const first = reply('$first', { msgtype: 'm.file', body: 'First', url: 'mxc://server/first' });
+    const tail = reply('$tail', { msgtype: 'm.file', body: 'Last', url: 'mxc://server/last' });
+    const replies = [first, text, tail];
+    const thread = Object.assign(makeSdkThread(root, replies, 5), { replyToEvent: tail });
+    const room = makeRoom({ rootEvent: root, thread });
+    vi.mocked(room.getThread).mockImplementation((id) => (id === '$root' ? thread : null));
+    const options = {
+      room,
+      threadRootId: '$root',
+      relatedAttachments: { keys: [key] },
+      fallbackReplyCount: 5,
+    };
+    const retainedOptions = {
+      ...options,
+      room: makeRoom({ rootEvent: root }),
+      threadRootIds: ['$root'],
+      retainedAttachmentReplies: replies,
+      fallbackReplyCountMap: new Map([['$root', 5]]),
+    };
+    for (const record of [
+      buildThreadRecord(options),
+      buildThreadRecordMap(retainedOptions).get('$root'),
+    ]) {
+      expect(record).toMatchObject({
+        foldedAttachmentReplies: 2,
+        status: { replyCount: 5 },
+        presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
+        cache: { expectedReplyCount: 5 },
+      });
+    }
+    const editedOwner = (body: string, ts: number) => {
+      const event = new MatrixEvent({ ...text.event });
+      event.makeReplaced(
+        new MatrixEvent({
+          ...text.event,
+          event_id: `$edit-${ts}`,
+          origin_server_ts: ts,
+          content: {
+            msgtype: 'm.text',
+            body: `* ${body}`,
+            'm.new_content': { msgtype: 'm.text', body, [key]: 'pair' },
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$description' },
+          },
+        })
+      );
+      return event;
+    };
+    const retainedText = editedOwner('Edited reply', 4000);
+    const withCachedReplies = (fallbackReplyMap: ReadonlyMap<string, CachedThreadReply>) =>
+      buildThreadRecordMap({
+        ...retainedOptions,
+        retainedAttachmentReplies: [first, retainedText, tail],
+        fallbackReplyMap,
+      }).get('$root');
+    const cacheRoom = new Room(
+      room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
+    const fromCache = (event: MatrixEvent, source: 'fetched' | 'disk') => {
+      const options = {
+        rootId: '$root',
+        room: cacheRoom,
+        currentRecord: withCachedReplies(new Map()),
+      };
+      const edit = event.replacingEvent();
+      const update =
+        source === 'fetched'
+          ? resolveFetchedRelationOverviewUpdate({ ...options, events: [event] })
+          : resolveCachedOverviewUpdate({
+              ...options,
+              mapper: (raw) => new MatrixEvent(raw),
+              cachedPage: {
+                events: (edit ? [event, edit] : [event]).map((entry) => ({
+                  ...entry.event,
+                  event_id: entry.getId()!,
+                  origin_server_ts: entry.getTs(),
+                })),
+                hasMoreBefore: false,
+              },
+              showCompactRoomView: true,
+              compactCachedThreadRootBodyMap: new Map(),
+              compactThreadRootBodyMap: new Map(),
+            });
+      return withCachedReplies(
+        applyThreadOverviewCachedMetadataUpdates(
+          createEmptyThreadOverviewCachedMetadata(),
+          update ? [update] : [],
+          {
+            includeCompactRootBody: false,
+          }
+        ).replyMap
+      );
+    };
+    const ownerPreview = { latestReplyPreviewText: 'Edited reply', latestReplyTs: 4000 };
+    const sameSenderReply = new MatrixEvent({
+      ...text.event,
+      event_id: '$same-sender',
+      origin_server_ts: 3000,
+      content: { ...text.getContent(), body: 'Newer reply from the same sender' },
+    });
+    const read = (event: MatrixEvent) => {
+      const fromFetched = fromCache(event, 'fetched')?.presentation;
+      const fromDisk = fromCache(event, 'disk')?.presentation;
+      expect(fromDisk).toEqual(fromFetched);
+      return fromFetched;
+    };
+    expect(read(tail)).toMatchObject(ownerPreview);
+    expect(read(editedOwner('First edit', 3000))).toMatchObject(ownerPreview);
+    expect(read(sameSenderReply)).toMatchObject({
+      latestReplyPreviewText: 'Newer reply from the same sender',
+      latestReplyTs: 3000,
+    });
+    expect(
+      withCachedReplies(
+        new Map([
+          ['$root', { text: 'Newer ordinary reply', ts: 3000, senderId: '@replier:example.org' }],
+        ])
+      )
+    ).toMatchObject({
+      foldedAttachmentReplies: 2,
+      status: { replyCount: 5 },
+      presentation: {
+        messageCount: 5,
+        latestReplyPreviewText: 'Newer ordinary reply',
+        latestReplyTs: 3000,
+        lastSenderId: '@replier:example.org',
+      },
+    });
+    expect(thread.length).toBe(5);
+    expect(
+      buildThreadRecord({ ...options, relatedAttachments: undefined }).foldedAttachmentReplies
+    ).toBeUndefined();
+
+    const sdkRoom = new Room(
+      room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:server'
+    );
+    vi.mocked(room.getUnfilteredTimelineSet).mockReturnValue(sdkRoom.getUnfilteredTimelineSet());
+    const reaction = new MatrixEvent({
+      event_id: '$reaction',
+      type: 'm.reaction',
+      room_id: room.roomId,
+      sender: '@me:server',
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$tail', key: '👍' } },
+    });
+    sdkRoom.relations.aggregateChildEvent(reaction);
+    const partial = buildThreadRecord(options);
+    expect(partial).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 5 },
+      presentation: { latestReplyPreviewText: 'Last', messageCount: 5 },
+      cache: { expectedReplyCount: 5 },
+    });
+    reaction.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }), sdkRoom);
+    expect(buildThreadRecord(options)).toMatchObject({
+      foldedAttachmentReplies: 2,
+      presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
+    });
+  });
+
+  it('keeps the later native file as the reply preview with no plugin enabled', () => {
+    const root = makeRootWithServerCount(2);
+    const replies = [0, 1].map(
+      (index) =>
+        new MatrixEvent({
+          event_id: `$file${index}`,
+          sender: '@sender:server',
+          room_id: '!room:server',
+          type: 'm.room.message',
+          origin_server_ts: 2000 + index,
+          content: {
+            msgtype: 'm.file',
+            body: `File ${index}`,
+            url: `mxc://server/file${index}`,
+            'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+            'io.mindroom.submission': {
+              id: 'send',
+              more: index === 0,
+              version: 2,
+              index,
+              total: 2,
+              role: 'attachment',
+            },
+          },
+        })
+    );
+    const room = makeRoom({ rootEvent: root, thread: makeSdkThread(root, replies, 2) });
+    expect(buildThreadRecord({ room, threadRootId: '$root' })).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'File 1', messageCount: 2 },
+    });
+  });
+
+  it('folds a pair in an older linked SDK segment without shrinking raw reply counts', () => {
+    const key = 'org.example.source_id';
+    const reply = (id: string, ts: number, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: '!room:server',
+        sender: '@sender:server',
+        type: 'm.room.message',
+        origin_server_ts: ts,
+        content: { ...content, 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+      });
+    const root = makeRootWithServerCount(3);
+    const text = reply('$text', 2000, { body: 'Older text', msgtype: 'm.text', [key]: 'pair' });
+    const file = reply('$file', 2000, {
+      body: 'Older file',
+      msgtype: 'm.file',
+      url: 'mxc://server/file',
+      [key]: 'pair',
+    });
+    const recent = reply('$recent', 3000, { body: 'Newer reply', msgtype: 'm.text' });
+    const thread = makeSdkThread(root, [recent], 3);
+    const room = makeRoom({ rootEvent: root, thread });
+    vi.mocked(room.getThread).mockImplementation((id) => (id === '$root' ? thread : null));
+    const timelineSet = new Room(
+      room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:server'
+    ).getUnfilteredTimelineSet();
+    const older = new EventTimeline(timelineSet);
+    older.getEvents().push(text, file, new MatrixEvent(file.event));
+    const live = timelineSet.getLiveTimeline();
+    live.getEvents().push(recent);
+    live.setNeighbouringTimeline(older, Direction.Backward);
+    older.setNeighbouringTimeline(live, Direction.Forward);
+    vi.spyOn(thread, 'getUnfilteredTimelineSet').mockReturnValue(timelineSet);
+
+    const record = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      relatedAttachments: { keys: [key] },
+    });
+    expect(record).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 3 },
+      cache: { expectedReplyCount: 3 },
+      presentation: { messageCount: 3, latestReplyPreviewText: 'Newer reply' },
+    });
+    expect(thread.length).toBe(3);
+  });
 
   it("shows a partly loaded thread's total count on the card and the badge", () => {
     const rootEvent = makeRootWithServerCount(24);
@@ -495,8 +891,9 @@ describe('buildThreadRecord', () => {
       threadRootIds: ['$root'],
       threadRootEventMap: new Map([['$root', rootEvent]]),
       rootPreviewTextMap: new Map([['$root', 'Cached root preview']]),
-      fallbackLatestReplyPreviewMap: new Map([['$root', 'Cached latest reply']]),
-      fallbackLastSenderIdMap: new Map([['$root', '@cached:server']]),
+      fallbackReplyMap: new Map([
+        ['$root', { text: 'Cached latest reply', senderId: '@cached:server' }],
+      ]),
       fallbackMessageCountMap: new Map([['$root', 3]]),
       fallbackLastActivityTsMap: new Map([['$root', 9000]]),
       cacheCoverageMap: new Map([

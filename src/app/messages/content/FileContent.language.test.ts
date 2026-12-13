@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeInlinePreviewText,
   getFileLanguageName,
+  isHtmlFile,
   isMarkdownFile,
   isTextPreviewableFile,
 } from './fileTextPreview';
@@ -175,6 +176,30 @@ describe('isMarkdownFile', () => {
     [null, {}, false],
   ] as const)('checks %s with MIME %s', (name, mime, markdown) => {
     expect(isMarkdownFile(name, mime)).toBe(markdown);
+  });
+});
+
+describe('isHtmlFile', () => {
+  it.each([
+    ['quarterly-report.html', OCTET_STREAM, true],
+    ['quarterly-report.HTM', 'text/plain', true],
+    ['quarterly-report.htm', ' TEXT/HTML; charset=UTF-8 ', true],
+    ['quarterly-report.html', undefined, true],
+    ['quarterly-report', 'text/html', true],
+    ['quarterly-report.txt', 'text/html', true],
+    ['guide.md', 'text/html', false],
+    ['script.py', 'text/html', false],
+    ['diagram.svg', 'text/html', false],
+    ['page.xhtml', 'text/html', false],
+    ['page.xhtml', OCTET_STREAM, false],
+    ['quarterly-report.html', 'text/markdown', false],
+    ['quarterly-report.html', 'application/pdf', false],
+    ['quarterly-report.html', 'image/png', false],
+    ['quarterly-report.txt', 'text/plain', false],
+    [null, {}, false],
+  ] as const)('checks %s with MIME %s', (name, mime, html) => {
+    expect(isHtmlFile(name, mime)).toBe(html);
+    if (html) expect(isTextPreviewableFile(name, mime)).toBe(true);
   });
 });
 

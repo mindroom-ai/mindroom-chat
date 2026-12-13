@@ -390,7 +390,7 @@ describe('IncomingCalls ring alerts', () => {
     }
   });
 
-  it('uses a per-event ring tag on desktop and keeps a room-scoped tag on web', () => {
+  it('uses a profile-scoped per-event ring tag on desktop and a room-scoped tag on web', () => {
     calls.settings = true;
     const tags: (string | undefined)[] = [];
     class TagRecordingNotification {
@@ -412,7 +412,7 @@ describe('IncomingCalls ring alerts', () => {
 
     Object.defineProperty(window, 'mindroomDesktop', {
       configurable: true,
-      value: { isWindowFocused: () => false },
+      value: { profiles: { currentId: 'work' }, isWindowFocused: () => false },
     });
     let desktopRenderer: ReactTestRenderer | undefined;
     try {
@@ -422,7 +422,7 @@ describe('IncomingCalls ring alerts', () => {
       Reflect.deleteProperty(window, 'mindroomDesktop');
     }
 
-    expect(tags).toEqual([`call-ring-${ROOM_ID}`, `call-ring-${ROOM_ID}:$desktop-ring-1`]);
+    expect(tags).toEqual([`call-ring-${ROOM_ID}`, `work:call-ring-${ROOM_ID}:$desktop-ring-1`]);
   });
 
   it('silences the web ringtone while hidden on native Android when FCM is configured and plays it while visible', () => {

@@ -122,6 +122,20 @@
     "cryptoStoreMissing": "Bu hesabın şifreleme deposu eksik, ancak cihazdaki girişi hâlâ duruyor. Devam etmek bu cihazın kimliğini değiştirir ve şifreli mesajları ve aramaları diğer cihazlarda okunamaz hale getirir. Bu hesabı kaldırın, ardından tekrar giriş yapın."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Ekle",
+      "apply": "Uygula",
+      "calendar": "Takvim",
+      "choose": "Bir seçenek belirleyin",
+      "clear": "Temizle",
+      "datePlaceholder": "Bir tarih seçin",
+      "nextMonth": "Sonraki ay",
+      "noOptions": "Seçenek yok",
+      "previousMonth": "Önceki ay",
+      "remove": "{{label}} öğesini kaldır",
+      "search": "Seçenekleri ara",
+      "today": "Bugün"
+    },
     "pageScroll": {
       "scrollbar": "Kaydırma"
     },
@@ -165,6 +179,7 @@
       "next": "Diğer bağlantı önizlemeleri"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Sık kullanılanlar",
       "addCustomEmojiName": "Ad",
       "cancel": "İptal",
       "skinTone": "Ten rengi",
@@ -178,7 +193,10 @@
       }
     },
     "eventReaders": {
-      "close": "Kapat"
+      "close": "Kapat",
+      "readBy": "Okuyanlar",
+      "empty": "Henüz görünür bir okundu bilgisi yok.",
+      "privacyNote": "Yalnızca bu mesaj veya sonraki bir mesaj için herkese açık okundu bilgisi gönderenler gösterilir. Okundu bilgisini gizleyen veya kapatan kişiler listelenmez. Okundu bilgisi, kişinin içeriği okuduğunu veya okuduğunu teyit ettiğini garanti etmez."
     },
     "imagePackContent": {
       "uploadFailed": "Görseller yüklenemedi. Tekrar deneyin.",
@@ -248,7 +266,21 @@
     "textViewer": {
       "close": "Kapat"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML belgesi"
+    },
+    "htmlViewer": {
+      "reload": "Yeniden yükle",
+      "escaped": "HTML önizlemesi korumalı alanından çıkmaya çalıştığı için durduruldu."
+    },
+    "attachmentViewer": {
+      "attachments": "Ekler",
+      "dock": "Yan panelde aç",
+      "popOut": "İletişim kutusunda aç",
+      "closeTab": "{{name}} dosyasını kapat",
+      "closeAll": "Tüm ekleri kapat",
+      "resize": "Ekler panelini yeniden boyutlandır",
+      "retryLoad": "Yeniden yükle",
       "viewMode": "Görünüm modu",
       "rendered": "Biçimlendirilmiş",
       "raw": "Ham",
@@ -517,6 +549,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profiller",
+      "close": "Kapat",
+      "description": "Her profil kendi simgesi ve hesapları olan ayrı bir uygulama açar.",
+      "current": "Geçerli",
+      "open": "Aç",
+      "edit": "Düzenle",
+      "name": "Profil adı",
+      "icon": "Uygulama simgesi",
+      "chooseImage": "Resim seç…",
+      "openOnLaunch": "Başlangıçta aç",
+      "delete": "Sil",
+      "cancel": "İptal",
+      "save": "Kaydet",
+      "create": "Yeni profil",
+      "confirmDelete": "{{name}} ve yerel hesapları ile verileri bu cihazdan silinsin mi?",
+      "running": "Silmeden önce bu profili kapatın.",
+      "invalidImage": "Her bir kenarı 64 ile 8192 piksel arasında, en fazla 10 MB boyutunda bir PNG veya JPEG seçin.",
+      "error": "Profil işlemi tamamlanamadı. Yeniden deneyin.",
+      "presets": {
+        "teal": "Camgöbeği",
+        "cobalt": "Kobalt",
+        "emerald": "Zümrüt",
+        "violet": "Mor",
+        "crimson": "Kızıl",
+        "graphite": "Grafit"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -732,11 +792,17 @@
       "failed": "Sohbet başlatılamadı. Tekrar deneyin."
     },
     "homeNav": {
+      "outsideSpaces": "Alanların dışında",
+      "dmsTab": "DM’ler",
+      "lists": "Ana sayfa listeleri",
+      "filterDms": "Doğrudan mesajları filtrele",
+      "filterAgents": "Aracıları filtrele",
+      "noPeople": "Henüz kişi yok.",
+      "chatBridges": "Sohbet köprüleri",
       "options": "Ana sayfa seçenekleri",
       "addRooms": "Oda ekle",
       "directMessages": "Doğrudan mesajlar",
       "newDirectMessage": "Yeni doğrudan mesaj",
-      "showAllDirectMessages": "Tümünü göster ({{count}})",
       "agents": "Ajanlar",
       "agentActive": "Ajan etkin"
     },
@@ -744,6 +810,10 @@
       "options": "Doğrudan mesaj seçenekleri"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
+      "allThreadsIn": "{{name}} alanındaki tüm iş parçacıkları",
+      "overview": "Genel bakış",
+      "overviewOf": "{{name}} alanına genel bakış",
       "options": "Alan seçenekleri",
       "subspaceUnread": "{{name}}, okunmamış mesajlar",
       "backToParent": "{{name}} alanına dön",
@@ -909,12 +979,11 @@
     "accountMenu": {
       "open": "{{name}} için hesap menüsünü aç",
       "otherAccounts": "Diğer hesaplar",
-      "manage": "Yönet"
+      "manage": "Yönet",
+      "logOut": "Çıkış yap"
     },
     "roomOrder": {
-      "sortRooms": "Odaları sırala",
       "sortHeading": "Odaları sırala",
-      "displayHeading": "Görünüm",
       "recentActivity": "Son etkinlik",
       "aToZ": "A’dan Z’ye",
       "customOrder": "Özel sıra",
@@ -1119,6 +1188,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Bu Mac, önceden eşleştirilmiş bilgisayarlara eklenir. Diğerlerinin bağlantısı kesilmez.",
+        "changedRetry": "Eşleştirme değişti. Eşleştirilmiş bilgisayarların listesini kontrol edip tekrar deneyin.",
+        "cleanupUnconfirmed": "Bu Mac’e erişim kaldırıldı, ancak aracı bu Mac’in eşleştirilmiş bilgisayarlar listesinden çıkarıldığını doğrulamadı.",
+        "empty": "Listede eşleştirilmiş bilgisayar yok.",
+        "forget": "Unut",
+        "forgetHint": "Bir bilgisayarı unutmak, o bilgisayarın ayarlarını değiştirmeden onu bu ajanın eşleştirme listesinden kaldırır.",
+        "invalidName": "Yalnızca yazdırılabilir karakterler kullanın (en fazla 128). Adlar “pair:” ile başlayamaz.",
+        "loadFailed": "Eşleştirilmiş bilgisayarlar yüklenemedi.",
+        "missingThisMac": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yeniden eşleştirmek veya bağlantıyı kesmek bu eski kaydı kaldırır, böylece tekrar bağlanabilirsiniz.",
+        "missingThisMacLastController": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yeniden eşleştirmek veya bağlantıyı kesmek bu eski kaydı kaldırır ve bu Mac’te kayıtlı yerel ayarları siler.",
+        "name": "Bilgisayar adı",
+        "noResponse": "Ajan, eşleştirilmiş bilgisayarlar hakkında yanıt vermedi.",
+        "pairAnother": "Başka bir Mac eşleştir",
+        "pairAgain": "Bu Mac’i yeniden eşleştir",
+        "rename": "Yeniden adlandır",
+        "thisMac": "Bu Mac",
+        "title": "Eşleştirilmiş bilgisayarlar"
+      },
       "actions": {
         "allowFullAccess": "Tam Erişime İzin Ver",
         "cancel": "İptal",
@@ -1220,6 +1308,7 @@
         "statusRuntimeMissing": "Çalışma zamanı eksik"
       },
       "consent": {
+        "sharedDisclosure": "Bu paylaşılan ajanı harici bir operatör çalıştırır. Yalnızca operatöre güveniyorsanız erişime izin verin.",
         "fullDisclosure": "{{agent}} ekranınızı görebilir, her uygulamayı kontrol edebilir ve yeniden başlatma sonrasında bile sormadan macOS kullanıcınız olarak kabuk komutları çalıştırabilir. İstediğiniz zaman menü çubuğundan durdurabilirsiniz.",
         "reconnectDescription": "Bu bağlantı MindRoom’un eski bir sürümüyle kuruldu. Kalıcı Tam Erişimi yeniden etkinleştirmek için {{agent}} ile bir kez yeniden bağlantı kurun.",
         "reconnectHeading": "Tam Erişim için yeniden bağlantı gerekli",
@@ -1382,6 +1471,249 @@
         "groupMemberCount_one": "{{count}} üye",
         "groupMemberCount_other": "{{count}} üye"
       }
+    },
+    "polls": {
+      "createTitle": "Anket oluştur",
+      "editTitle": "Anketi düzenle",
+      "editSubmit": "Değişiklikleri kaydet",
+      "poll": "Anket",
+      "pollAnswers": "Anket yanıtları",
+      "unavailable": "Bu anket görüntülenemedi.",
+      "question": "Soru",
+      "answers": "Yanıtlar",
+      "editorClose": "Anket düzenleyicisini kapat",
+      "selection": "Yanıt seçimi",
+      "visibility": "Sonuçların görünürlüğü",
+      "addAnswer": "Yanıt ekle",
+      "multipleChoice": "Çoklu seçim",
+      "maxSelections": "En fazla seçim sayısı",
+      "disclosed": "Açık",
+      "undisclosed": "Gizli",
+      "hiddenResults": "Sonuçlar anket bitene kadar gizli.",
+      "ended": "Anket kapatıldı",
+      "edited": "Düzenlendi",
+      "removeVote": "Oyu geri çek",
+      "closePoll": "Anketi kapat",
+      "closePollTitle": "Bu anket kapatılsın mı?",
+      "closePollDescription": "Anket kalıcı olarak kapanır ve artık oy kullanılamaz.",
+      "cancel": "İptal",
+      "loading": "Anket sonuçları yükleniyor…",
+      "retry": "Sonuçları yeniden yükle",
+      "incomplete": "Bazı anket olayları yüklenemedi. Sonuçlar eksik olabilir.",
+      "viewVoters": "Oy verenleri göster",
+      "hideVoters": "Oy verenleri gizle",
+      "voteError": "Oyun gönderilemedi. Yeniden dene.",
+      "closeError": "Anket kapatılamadı. Yeniden dene.",
+      "editError": "Anket güncellenemedi. Yeniden dene.",
+      "sendingVote": "Oy gönderiliyor…",
+      "closing": "Anket kapatılıyor…",
+      "noVoters": "Oy veren yok",
+      "cannotEdit": "Bu anket artık düzenlenemez.",
+      "createError": "Anket oluşturulamadı. Yeniden dene.",
+      "validation": {
+        "question": "Bir soru gir.",
+        "answerCount": "2 ile 10 arasında yanıt ekle.",
+        "answerText": "Her yanıt için metin gir.",
+        "duplicateAnswers": "Yanıtlar birbirinden farklı olmalı.",
+        "maxSelections": "Geçerli bir en fazla yanıt sayısı seç.",
+        "size": "Bu anket gönderilemeyecek kadar büyük."
+      },
+      "singleChoice": "Tek seçim",
+      "commandDescription": "Bu odada anket oluştur",
+      "commandKeywords": "oylama, araştırma, soru formu, oy pusulası",
+      "answer": "Yanıt {{number, digits}}",
+      "removeAnswer": "Yanıt {{number, digits}} kaldırılsın",
+      "moveUp": "Yanıt {{number, digits}} yukarı taşınsın",
+      "moveDown": "Yanıt {{number, digits}} aşağı taşınsın",
+      "visibilityNote": {
+        "disclosed": "Anket açıkken oy verenler ve sonuçlar görünür.",
+        "undisclosed": "Sonuçlar anket bitene kadar gizli. Oylar Matrix olaylarıdır ve anonim değildir."
+      },
+      "upToChoices_one": "En fazla {{count, digits}} seçenek",
+      "upToChoices_other": "En fazla {{count, digits}} seçenek",
+      "tally_one": "{{count, digits}} oy · %{{percent, digits}}",
+      "tally_other": "{{count, digits}} oy · %{{percent, digits}}",
+      "winner": "Kazanan"
+    },
+    "savedMessages": {
+      "save": "Daha sonrası için kaydet",
+      "unsave": "Kaydedilenlerden kaldır",
+      "saved": "Daha sonrası için kaydedildi",
+      "capacity": "Kaydedilenler dolu. Kayıtlı bir mesajı kaldır ve yeniden dene.",
+      "unsupportedVersion": "Kaydedilenler salt okunur. Değişiklik yapmak için uygulamayı güncelle.",
+      "invalid": "Bu mesaj kaydedilemedi.",
+      "network": "Kaydedilenler güncellenemedi. Yeniden dene.",
+      "tab": "Kaydedilenler",
+      "empty": "Henüz kaydedilmiş mesaj yok.",
+      "showMore": "Daha fazla kayıtlı mesaj göster",
+      "remove": "Kaldır",
+      "unavailableRoom": "Bu oda artık kullanılamıyor.",
+      "redacted": "Bu mesaj silindi.",
+      "undecryptable": "Bu mesajın şifresi çözülemedi.",
+      "loading": "Mesaj yükleniyor…",
+      "fetchError": "Bu mesaj yüklenemedi.",
+      "message": "Mesaj"
+    },
+    "forwardMessage": {
+      "action": "İlet",
+      "title": "Mesajı ilet",
+      "preview": "İletilecek mesaj",
+      "close": "Kapat",
+      "cancel": "İletmeyi iptal et",
+      "search": "Odaları ve doğrudan mesajları ara",
+      "rooms": "Odalar",
+      "directs": "Doğrudan mesajlar",
+      "room": "Oda",
+      "dm": "DM",
+      "encrypted": "Şifreli",
+      "empty": "Eşleşen hedef yok.",
+      "thread": "Şuraya gönder",
+      "timeline": "Oda zaman çizelgesi",
+      "untitledThread": "Başlıksız konu",
+      "note": "Not ekle (isteğe bağlı)",
+      "includeSourceLink": "Kaynak bağlantısını ekle",
+      "sourceLinkDisclosure": "Bağlantıyı eklerseniz kaynak odanın ve mesajın kimlikleri, kaynağa erişimi olmayanlar dahil hedefteki herkesle paylaşılır.",
+      "forwardedFrom": "⁨{{room}}⁩ odasından iletildi",
+      "forwardedMessage": "İletilen mesaj",
+      "agentDisclosure": "Bu hedefteki bir yapay zekâ aracısı iletilen mesajlara otomatik yanıt verebilir.",
+      "allowAgentTrigger": "Bu hedefteki aracıların yanıt vermesine izin ver",
+      "agentConfirmationRequired": "Bu hedefe iletmeden önce aracıların yanıt verebileceğini onayla.",
+      "send": "Gönder",
+      "sending": "Gönderiliyor…",
+      "encrypted_to_plaintext": "Şifreli bir odadan gelen mesajlar yalnızca şifreli bir odaya iletilebilir.",
+      "encryptedText": "Şifreli odalardaki metinler iletilemez. Ekleri başka bir şifreli odaya iletebilirsin.",
+      "longTextLoading": "Mesajın tamamı hâlâ yükleniyor.",
+      "longTextUnavailable": "Mesajın tamamı yüklenemedi.",
+      "tooLarge": "Bu mesaj tek bir olay olarak iletilemeyecek kadar büyük.",
+      "mediaTooLarge": "Bu ek, iletme boyutu sınırını aşıyor.",
+      "invalidMedia": "Bu ek iletilemedi.",
+      "noShareableText": "Bu mesajda iletilebilecek metin yok.",
+      "unresolvedToolRows": "Bu mesaj, güvenle kaldırılamayan araç ayrıntıları içeriyor.",
+      "invalidSource": "Bu mesaj artık iletilemiyor.",
+      "invalidTarget": "Bu hedef artık kullanılamıyor. Başka bir hedef seç.",
+      "inactive": "Etkin hesap değişti. Devam etmek için İlet penceresini yeniden aç.",
+      "busy": "Bu mesaj zaten iletiliyor.",
+      "failed": "Bu mesaj iletilemedi. Yeniden dene."
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "Bu sunucu hatırlatıcıları desteklemiyor.",
+        "not_found": "Bu mesaj veya hatırlatıcı artık kullanılamıyor.",
+        "forbidden": "Bu işlemi yapma iznin yok.",
+        "quota": "Hatırlatıcı sınırına ulaştın. Bekleyen bir hatırlatıcıyı iptal et ve yeniden dene.",
+        "conflict": "Bu hatırlatıcı zaten gönderiliyor veya artık beklemede değil.",
+        "invalid": "Hatırlatıcının saatini ve notunu kontrol edip yeniden dene.",
+        "unavailable": "Hatırlatıcılar geçici olarak kullanılamıyor. Daha sonra yeniden dene.",
+        "network": "Hatırlatıcı hizmetine erişilemedi. Bağlantını kontrol et ve yeniden dene.",
+        "outcome_unknown": "Değişiklik doğrulanamadı. Yeniden denemeden önce Etkinlik → Hatırlatıcılar bölümünü kontrol et.",
+        "cancelled": "İstek iptal edildi."
+      },
+      "create": "Bana hatırlat",
+      "edit": "Düzenle",
+      "close": "Kapat",
+      "save": "Hatırlatıcıyı kaydet",
+      "saving": "Kaydediliyor…",
+      "created": "Hatırlatıcı ayarlandı.",
+      "updated": "Hatırlatıcı güncellendi.",
+      "time": "Hatırlatma zamanı",
+      "timeInvalid": "Geçerli bir tarih ve saat gir.",
+      "tooSoon": "Şu andan en az 30 saniye sonrasını seç.",
+      "note": "Not (isteğe bağlı)",
+      "presetsLabel": "Hazır hatırlatma zamanları",
+      "presets": {
+        "inTwentyMinutes": "20 dk. sonra",
+        "inOneHour": "1 saat sonra",
+        "inThreeHours": "3 saat sonra",
+        "tomorrow": "Yarın 09.00",
+        "nextMonday": "Gelecek pazartesi 09.00"
+      },
+      "tab": "Hatırlatıcılar",
+      "statuses": {
+        "pending": "Bekliyor",
+        "delivered": "İletildi",
+        "cancelled": "İptal edildi",
+        "failed": "Başarısız"
+      },
+      "filter": "Hatırlatıcı durumu",
+      "overdue": "Gecikmiş",
+      "cancel": "Hatırlatıcıyı iptal et",
+      "cancelling": "İptal ediliyor…",
+      "empty": {
+        "pending": "Bekleyen hatırlatıcı yok.",
+        "delivered": "İletilmiş hatırlatıcı yok.",
+        "cancelled": "İptal edilen hatırlatıcı yok.",
+        "failed": "Başarısız hatırlatıcı yok."
+      },
+      "loading": "Hatırlatıcılar yükleniyor…",
+      "waitingForNetwork": "Hatırlatıcıları yüklemek için bağlantı bekleniyor…",
+      "more": "Daha fazla hatırlatıcı göster",
+      "retry": "Tekrar dene",
+      "tabWithCount_one": "Hatırlatıcılar, {{count, digits}} bekleyen hatırlatıcı",
+      "tabWithCount_other": "Hatırlatıcılar, {{count, digits}} bekleyen hatırlatıcı",
+      "editReminder": "Hatırlatıcıyı düzenle"
+    },
+    "agentAudit": {
+      "filters": "Aracı etkinliği filtreleri",
+      "server": "MindRoom sunucusu",
+      "room": "Oda",
+      "allRooms": "Tüm odalar",
+      "agent": "Aracı adı",
+      "search": "Etkinliği ara",
+      "category": "Kategori",
+      "allCategories": "Tüm kategoriler",
+      "status": "Durum",
+      "allStatuses": "Tüm durumlar",
+      "since": "Başlangıç",
+      "until": "Bitiş",
+      "invalidDate": "Geçerli bir tarih ve saat gir.",
+      "reversedDates": "Başlangıç, bitiş zamanından sonra olamaz.",
+      "reset": "Filtreleri sıfırla",
+      "refresh": "Etkinliği yenile",
+      "loadMore": "Daha fazla yükle",
+      "loadingMore": "Daha fazla etkinlik yükleniyor…",
+      "loading": "Aracı etkinliği yükleniyor…",
+      "empty": "Bu filtrelerle eşleşen aracı etkinliği yok.",
+      "discovering": "MindRoom sunucuları kontrol ediliyor…",
+      "discoveryUnavailable": "MindRoom sunucuları ana sunucun üzerinden doğrulanamadı.",
+      "noDirect": "Aracı etkinliği, doğrudan erişilebilen bir MindRoom sunucusu gerektirir.",
+      "signInUnavailable": "Bu MindRoom sunucusunda oturum açılamadı.",
+      "invalidResponse": "MindRoom sunucusu geçersiz bir aracı etkinliği yanıtı döndürdü.",
+      "unsupported": "Bu MindRoom sunucusu henüz aracı etkinliğini desteklemiyor.",
+      "notFound": "Bu işlem artık kullanılamıyor veya erişim iznin yok.",
+      "forbidden": "Bu aracı etkinliğini okuma iznin yok.",
+      "unavailable": "Aracı etkinliği hizmeti geçici olarak kullanılamıyor.",
+      "badCursor": "Bu etkinlik sayfasının süresi doldu. Baştan başlamak için etkinliği yenile.",
+      "invalidQuery": "MindRoom sunucusu bu etkinlik filtrelerini uygulayamadı.",
+      "network": "Aracı etkinliği MindRoom sunucusundan yüklenemedi.",
+      "detail": "İşlem ayrıntıları",
+      "loadingDetail": "İşlem ayrıntıları yükleniyor…",
+      "close": "İşlem ayrıntılarını kapat",
+      "time": "Saat",
+      "duration": "Süre",
+      "tool": "Araç",
+      "requester": "İstekte bulunan",
+      "source": "Kaynak",
+      "args": "Hassas bilgileri gizlenmiş bağımsız değişkenler",
+      "result": "Hassas bilgileri gizlenmiş sonuç",
+      "error": "Hassas bilgileri gizlenmiş hata",
+      "metadata": "Üst veriler",
+      "jump": "Odaya veya mesaja git",
+      "categories": {
+        "tool_call": "Araç çağrısı",
+        "approval": "Onay",
+        "delegation": "Yetki devri",
+        "schedule": "Zamanlama",
+        "external_write": "Harici yazma"
+      },
+      "statuses": {
+        "completed": "Tamamlandı",
+        "approved": "Onaylandı",
+        "denied": "Reddedildi",
+        "expired": "Süresi doldu",
+        "failed": "Başarısız",
+        "running": "Çalışıyor"
+      },
+      "milliseconds": "{{value, digits}} ms"
     }
   },
   "mindroomUi": {
@@ -1390,6 +1722,10 @@
       "forward": "İleri"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "İlk eki sil",
+        "deleteFirstAttachmentDescription": "Yalnızca ilk ek ({{filename}}) silinecek. İletinin geri kalanı kalacak. Bu işlem geri alınamaz."
+      },
       "mindroomMessage": {
         "copySection": "Kopyala",
         "copyAndForkSection": "Kopyala ve ayır"
@@ -2406,6 +2742,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Ajan eylemleri"
+  },
   "commandPalette": {
     "state": {
       "on": "Açık",
@@ -2436,8 +2775,17 @@
     "actions": {
       "goActivity": "Etkinliğe git",
       "goActivityDescription": "Bahsetmeler, yanıtlar ve sizi bekleyenler",
+      "goAgentActions": "Ajan eylemlerine git",
+      "goAgentActionsDescription": "Farklı odalardaki araç çağrılarını ve ajanların diğer eylemlerini inceleyin",
+      "goAgentActionsKeywords": "denetim, günlük, geçmiş, araç çağrıları, ajan etkinliği, harici sistemlere yazma",
       "openCurrentRoomMindroomSettings": "MindRoom oda ayarlarını aç",
-      "openCurrentRoomMindroomSettingsDescription": "{{room}} için MindRoom ayarlarını aç"
+      "openCurrentRoomMindroomSettingsDescription": "{{room}} için MindRoom ayarlarını aç",
+      "goSaved": "Kaydedilenlere git",
+      "goSavedDescription": "Etkinlikte kaydedilmiş mesajları aç",
+      "goSavedKeywords": "kayıtlı mesajlar, yer işaretleri, sonra oku",
+      "goReminders": "Hatırlatıcılara git",
+      "goRemindersDescription": "Etkinlikte mesaj hatırlatıcılarını aç",
+      "goRemindersKeywords": "hatırlatıcılar, bana hatırlat, zamanı gelen, bekleyen"
     },
     "recentVisits": {
       "recentlyOpened": "Son açılanlar",
@@ -2914,23 +3262,22 @@
     "forMe": "Benim için",
     "forMeHint": "Yalnızca katıldığınız, bir ajanın sizin adınıza mesaj gönderdiği veya sabitlediğiniz konular",
     "roomForMeHint": "Yalnızca katıldığınız veya bir ajanın sizin adınıza mesaj gönderdiği konular",
-    "emptyForMe": "Henüz sizin için konu yok",
     "group": "Grupla",
-    "groupHint": "Duruma göre grupla",
     "columns": "Sütunlar",
     "columnsHint": "Durum sütunlarını göster",
     "collapseColumn": "{{section}} sütununu daralt ({{count}})",
     "expandColumn": "{{section}} sütununu genişlet ({{count}})",
     "foldColumn": "Daralt",
     "showMoreInColumn": "{{count}} tane daha göster",
-    "sections": {
-      "working": "Çalışıyor",
-      "later": "Sonra",
-      "idle": "Boşta",
-      "quiet": "Sakin",
-      "resolved": "Çözülenler"
-    },
     "live": {
+      "title": "Etkin ileti dizileri",
+      "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",
+      "groupHint": "Etkin ileti dizilerini duruma göre grupla",
+      "empty": "Burada etkin ileti dizisi yok.",
+      "emptyForMe": "Burada sizinle ilgili etkin ileti dizisi yok.",
+      "outsideTitle": "Başka yerlerde sizi bekleyenler",
+      "outsideSpace": "{{spaceName}} dışında",
+      "outsideEmpty": "Başka yerlerde sizi bekleyen ileti dizisi yok.",
       "tools": "Araçlar",
       "toolsRunning_one": "{{count}} çalışıyor",
       "toolsRunning_other": "{{count}} çalışıyor",

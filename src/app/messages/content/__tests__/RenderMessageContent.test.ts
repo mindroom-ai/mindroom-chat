@@ -67,6 +67,7 @@ vi.mock('../MsgTypeRenderers', () => ({
   },
   MVideo: () => null,
   UnsupportedContent: () => React.createElement('div', { 'data-renderer': 'unsupported' }),
+  imageAttachmentKey: () => 'test-image',
 }));
 vi.mock('../RenderBody', () => ({
   RenderBody: ({ body }: { body: string }) => React.createElement('span', null, body),
@@ -80,6 +81,7 @@ vi.mock('../FileContent', () => ({
   isTextPreviewableFile: () => false,
 }));
 vi.mock('../InlineFilePreview', () => ({ InlineFilePreview: () => null }));
+vi.mock('../PasteAttachmentContent', () => ({ PasteAttachmentContent: () => null }));
 vi.mock('../ImageContent', () => ({
   ImageContent: () => null,
 }));

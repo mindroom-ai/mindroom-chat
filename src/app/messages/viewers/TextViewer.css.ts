@@ -30,6 +30,11 @@ export const TextViewerContent = style({
   color: color.SurfaceVariant.OnContainer,
 });
 
+export const TextViewerFixedContent = style([
+  TextViewerContent,
+  { flex: '1 1 0', overflow: 'hidden' },
+]);
+
 export const TextViewerPre = style({
   margin: 0,
   padding: config.space.S400,

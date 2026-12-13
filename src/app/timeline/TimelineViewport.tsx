@@ -29,6 +29,7 @@ import {
 } from 'matrix-js-sdk';
 import { Box, Scroll, config } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { useAlive } from '../lib/hooks/useAlive';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -52,12 +53,16 @@ import {
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
+import { MediaEditScope, useMediaEditScope } from '../messages/edit/mediaEditScope';
+import { ImageGallery } from '../messages/content/ImageGallery';
+import { imageAttachmentKey, readImageAttachment } from '../messages/content/MsgTypeRenderers';
 import {
   buildImageSlides,
   ImageSlidesContext,
   type ImageSlide,
 } from '../messages/content/imageSlides';
-import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
+import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
+import type { AttachmentSendRows } from './attachmentSendRows';
 import { ThreadConversationCostProvider } from '../event-store/threads/useThreadConversationCost';
 import {
   InlineSecretRequestsContext,
@@ -65,6 +70,10 @@ import {
   type InlineSecretRequestPlan,
 } from '../messages/inlineSecretRequests';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import {
+  RunErrorReceiptsContext,
+  useRunErrorReceipts,
+} from '../messages/agent-run/runErrorReceipts';
 import { NO_REPLY_CARDS } from './replyCards';
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import { InsetScrollbar } from '../ui/InsetScrollbar';
@@ -79,13 +88,13 @@ import {
   useTimelineScrollElement,
   useViewportAtBottomNow,
 } from './roomTimelineScroll';
-import type { ViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
-  clearVirtualizerHoldOffset,
   useTimelineScrollLedgerController,
   type WidthReflowControl,
 } from './timelineScrollLedgerController';
+import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { useHeldRowsLayout } from './timelineLiveEnd';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';
@@ -95,9 +104,9 @@ import type { useTimelineMessageFeature } from './message-rendering/useTimelineM
 import type { TimelineMessageData } from './message-rendering/types';
 import type { ThreadRecord } from '../event-store/threads/types';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
+import { VirtualGeometry } from './RoomTimeline.css';
 import { JumpToLatestAction, footerProbeStyle } from './RoomTimelineOverlays';
 
-const NEVER_HIDDEN = () => false;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGE_DATA = {
   threadRecordMap: new Map<string, ThreadRecord>(),
@@ -224,35 +233,60 @@ export const roomExpectsVoiceAnswer = (
       ({ userId }) => !ignored.has(userId) && isTrustedMindroomResponder(userId, viewerId, room)
     );
 
-/** Stable getter for the open conversation's image slides. */
-export const useTimelineImageSlides = (opts: {
-  mx: MatrixClient;
+type TimelineImageSlideOptions = {
   room: Room;
+  /** Loaded rows with attachment members already expanded in display order. */
   events: readonly MatrixEvent[];
-  rowTimelineSet: EventTimelineSet;
+  timelineSetForRow: (event: MatrixEvent) => EventTimelineSet;
+  attachmentSends: AttachmentSendRows;
   forkPrefixEventIds?: ReadonlySet<string>;
-  isHiddenByPlugin?: (event: MatrixEvent) => boolean;
+  isHiddenByPlugin: (event: MatrixEvent) => boolean;
   ignoredUsersSet: ReadonlySet<string>;
-}): (() => readonly ImageSlide[]) => {
+};
+
+const imageTimelineSet = (s: TimelineImageSlideOptions, event: MatrixEvent) => {
+  const id = event.getId() ?? '';
+  const timelineSet = s.timelineSetForRow(event);
+  return !s.forkPrefixEventIds?.has(id) &&
+    (s.attachmentSends.byAnchor.has(id) || s.attachmentSends.hiddenEventIds.has(id))
+    ? memberTimelineSet(s.room, event, timelineSet)
+    : timelineSet;
+};
+
+/** Stable readers for gallery navigation and the attachment that owns the open session. */
+export const useTimelineImageSlides = (opts: TimelineImageSlideOptions) => {
   const sourceRef = useLatestRef(opts);
-  return useCallback(() => {
-    const s = sourceRef.current;
-    return buildImageSlides(
-      s.events,
-      (event) => {
-        const prefix = s.forkPrefixEventIds
-          ? forkPrefixThreadId(event, event.getId() ?? '', s.forkPrefixEventIds)
-          : undefined;
-        return rowEditTimelineSet(
-          rowEventRoom(s.mx, s.room, event, prefix),
-          prefix,
-          s.rowTimelineSet
+  return useMemo(
+    () => ({
+      getSlides: () => {
+        const s = sourceRef.current;
+        return buildImageSlides(
+          s.events,
+          (event) => imageTimelineSet(s, event),
+          s.isHiddenByPlugin,
+          s.ignoredUsersSet
         );
       },
-      s.isHiddenByPlugin ?? NEVER_HIDDEN,
-      s.ignoredUsersSet
-    );
-  }, [sourceRef]);
+      getAttachmentKey: (id: string) => {
+        const s = sourceRef.current;
+        const event = s.events.find((candidate) => candidate.getId() === id);
+        if (!event || event.isRedacted()) return undefined;
+        const content = getLatestMessageContent(
+          event,
+          getEditedEvent(id, event, imageTimelineSet(s, event))
+        );
+        // Revealed spoilers and stickers can open viewers without joining the gallery list.
+        if (event.getType() !== 'm.sticker') {
+          if (event.getType() !== 'm.room.message' || content.msgtype !== 'm.image')
+            return undefined;
+          const image = readImageAttachment(content);
+          if (!image || image === 'file') return undefined;
+        }
+        return imageAttachmentKey(content);
+      },
+    }),
+    [sourceRef]
+  );
 };
 
 /**
@@ -348,10 +382,20 @@ export const useTimelineListLedger = (
     heldLayout,
     gesturePins,
     clearHoldOffset,
+    startAligned,
   };
 };
 
 export type TimelineListLedger = ReturnType<typeof useTimelineListLedger>;
+
+const timelinePinBase = (scroll: TimelineScrollSetup, list: TimelineListLedger) => ({
+  listHeightHeld: list.heldLayout.listHeightHeld,
+  pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
+  registerLiveEndPin: list.ledger.registerLiveEndPin,
+  contentRef: scroll.contentRef,
+  startAligned: list.startAligned,
+  scrollToBottomRef: scroll.scrollToBottomRef,
+});
 
 /** Shared base fields for `useRoomFocusScrollController` from viewport setup. */
 export const timelineFocusBase = (
@@ -361,9 +405,9 @@ export const timelineFocusBase = (
   list: TimelineListLedger,
   feature: Pick<ReturnType<typeof useTimelineMessageFeature>, 'editingEventId'>
 ) => ({
+  ...timelinePinBase(scroll, list),
   readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
-  listHeightHeld: list.heldLayout.listHeightHeld,
-  pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
+  widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,
@@ -371,7 +415,6 @@ export const timelineFocusBase = (
   roomId: room.roomId,
   scrollRef: scroll.scrollRef,
   onBottomPin: list.clearHoldOffset,
-  scrollToBottomRef: scroll.scrollToBottomRef,
   shouldApplyThreadBottomPin: (count: number) =>
     list.gesturePins.shouldApplyBottomPin(count) &&
     !(
@@ -386,14 +429,11 @@ export const timelineLiveEndBase = (
   scroll: TimelineScrollSetup,
   list: TimelineListLedger
 ) => ({
+  ...timelinePinBase(scroll, list),
   virtualizer: list.virtualizer,
-  listHeightHeld: list.heldLayout.listHeightHeld,
   scrollElement: scroll.scrollElement,
-  scrollToBottomRef: scroll.scrollToBottomRef,
   widthReflowRef: scroll.widthReflowRef,
   onReaderGesture: list.gesturePins.onRoomGesture,
-  pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
-  contentRef: scroll.contentRef,
   footerProbeRef: scroll.footerProbeRef,
   liveReplies: getLiveReplyStore(mx),
 });
@@ -471,6 +511,7 @@ export const useTimelineNavReceipts = (
 
 export type TimelineViewportProps = {
   env: Pick<TimelineEnvironment, 'ignoredUsersSet' | 'settings'>;
+  room: Room;
   containerStyle?: CSSProperties;
   justifyContent: 'Start' | 'End';
   latestAtTop?: boolean;
@@ -487,7 +528,7 @@ export type TimelineViewportProps = {
   threadCount?: number;
   virtualInnerTestId?: string;
   threadConversationCost?: ComponentProps<typeof ThreadConversationCostProvider>['value'];
-  getImageSlides: () => readonly ImageSlide[];
+  imageSlideSource: ReturnType<typeof useTimelineImageSlides>;
   feature: Pick<
     ReturnType<typeof useTimelineMessageFeature>,
     | 'renderEvent'
@@ -499,6 +540,7 @@ export type TimelineViewportProps = {
     | 'forkToRoomDialog'
   >;
   secretRequestPlan?: InlineSecretRequestPlan;
+  runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
   replyAbove?: ReactNode;
@@ -526,11 +568,42 @@ export type TimelineViewportProps = {
 
 export function TimelineViewport(p: TimelineViewportProps) {
   const { t } = useTranslation();
+  const mx = useMatrixClient();
   useLayoutEffect(() => {
     notifyTimelineRowsChanged();
   }, []);
   useEffect(() => () => notifyTimelineRowsChanged(), []);
-  const { env, scroll, list, feature, find, minimap, latestAtTop = false } = p;
+  const { env, room, scroll, list, feature, find, minimap, latestAtTop = false } = p;
+  const { threadId } = p.tiles;
+  const runErrorReceipts = useRunErrorReceipts(
+    room,
+    mx.getUserId(),
+    p.runErrorReceiptEvents,
+    p.tiles.rowDataRevision
+  );
+  const mediaEditScope = useMediaEditScope(mx, room, threadId, list.ledger.retainRow);
+  // Rows can be replaced by late attachment grouping while the conversation stays open.
+  const [gallery, setGallery] = useViewScopedState<
+    { slide: ImageSlide; attachmentKey: string } | undefined
+  >(`${room.roomId}|${threadId ?? ''}`, () => undefined);
+  const openGallery = useCallback(
+    (slide: ImageSlide, attachmentKey: string) =>
+      setGallery((open) => open ?? { slide, attachmentKey }),
+    [setGallery]
+  );
+  const closeGallery = useCallback(() => setGallery(undefined), [setGallery]);
+  const { getSlides, getAttachmentKey } = p.imageSlideSource;
+  // Check the opening attachment, not the row that drew it or the edit's revision ID.
+  const gallerySlide =
+    gallery && getAttachmentKey(gallery.slide.eventId) === gallery.attachmentKey
+      ? gallery.slide
+      : undefined;
+  if (gallery && !gallerySlide) closeGallery();
+  const openingEventId = gallerySlide?.eventId;
+  const imageSlides = useMemo(
+    () => ({ getSlides, openViewer: openGallery, openingEventId }),
+    [getSlides, openGallery, openingEventId]
+  );
   const hasStickyTop = Boolean(p.stickyTop);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
@@ -620,10 +693,11 @@ export function TimelineViewport(p: TimelineViewportProps) {
         >
           {p.contentTop}
           <ThreadConversationCostProvider value={p.threadConversationCost}>
-            <ImageSlidesContext.Provider value={p.getImageSlides}>
+            <ImageSlidesContext value={imageSlides}>
               {feature.wrapExpansion(
                 <div
                   ref={list.ledger.virtualInnerRef}
+                  className={VirtualGeometry}
                   // This timeline's rows, for a row that looks for another (SecretRequestCard.tsx).
                   data-timeline-rows=""
                   data-thread-count={p.threadCount}
@@ -640,18 +714,27 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   <InlineSecretRequestsContext.Provider
                     value={p.secretRequestPlan ?? NO_INLINE_SECRET_REQUESTS}
                   >
-                    <FindRevealContext value={reveal}>{tiles}</FindRevealContext>
+                    <FindRevealContext value={reveal}>
+                      <RunErrorReceiptsContext value={runErrorReceipts}>
+                        <MediaEditScope value={mediaEditScope}>{tiles}</MediaEditScope>
+                      </RunErrorReceiptsContext>
+                    </FindRevealContext>
                   </InlineSecretRequestsContext.Provider>
                 </div>
               )}
-            </ImageSlidesContext.Provider>
+              {gallerySlide && <ImageGallery slide={gallerySlide} requestClose={closeGallery} />}
+            </ImageSlidesContext>
           </ThreadConversationCostProvider>
           {p.contentBottom}
         </Box>
-        {list.heldLayout.heldEndSpacer > 0 && (
+        {/* Keep the spacer mounted at 0px on release. Unmounting detaches it before WebKit
+            applies the new rows height, so an interleaved container-query layout can clamp scrollTop. */}
+        {!latestAtTop && (
           <div
+            ref={list.ledger.heldEndSpacerRef}
+            className={VirtualGeometry}
             aria-hidden
-            data-held-end-spacer=""
+            data-held-end-spacer={list.heldLayout.heldEndSpacer > 0 ? '' : undefined}
             style={{ height: list.heldLayout.heldEndSpacer, flexShrink: 0 }}
           />
         )}

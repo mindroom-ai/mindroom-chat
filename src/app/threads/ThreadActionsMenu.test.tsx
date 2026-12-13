@@ -4,11 +4,8 @@ import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThreadActionsMenu } from './ThreadActionsMenu';
 import type { ThreadActionsMenuProps } from './ThreadActionsMenu';
+import { Select, type SelectProps } from '../ui/kit/Select';
 
-vi.mock('./ThreadContextBanner.css', () => ({
-  TagPickerInput: 'input',
-  TagPickerInputContainer: 'container',
-}));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
@@ -50,6 +47,7 @@ vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new S
 vi.mock('../matrix/hooks/useRoomMembers', () => ({
   useRoomMembers: () => [
     { userId: '@mindroom_helper:test', name: 'Helper', membership: 'join' },
+    { userId: '@mindroom_reviewer:test', name: 'Reviewer', membership: 'join' },
     { userId: '@mindroom_left:test', name: 'Left', membership: 'leave' },
   ],
 }));
@@ -65,7 +63,12 @@ vi.mock('focus-trap-react', () => ({
 }));
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content }: { content: React.ReactNode }) => content,
+  PopOut: ({ children, content, anchor }: React.ComponentProps<typeof import('folds').PopOut>) => (
+    <>
+      {children}
+      {anchor ? content : null}
+    </>
+  ),
   Overlay: ({ children }: { children: React.ReactNode }) => children,
   OverlayCenter: 'div',
   OverlayBackdrop: 'div',
@@ -74,6 +77,7 @@ vi.mock('folds', async (original) => ({
   Button: 'button',
 }));
 vi.mock('../ui/glass/GlassPrimitives', () => ({
+  Line: 'hr',
   Menu: 'div',
   MenuItem: 'button',
   Dialog: 'div',
@@ -247,9 +251,12 @@ describe('ThreadActionsMenu', () => {
     const renderer = render();
     click(renderer, 'regenerate');
     expect(state.regenerate).not.toHaveBeenCalled();
-    const options = renderer.root.findAllByType('option').map((node) => node.props.value);
-    expect(options).toContain('@mindroom_helper:test');
-    expect(options).not.toContain('@mindroom_left:test');
+    const picker = renderer.root.findByType(Select).props as SelectProps;
+    expect(picker.options.map(({ value }) => value)).toEqual([
+      '@mindroom_helper:test',
+      '@mindroom_reviewer:test',
+    ]);
+    await act(() => picker.onChange('@mindroom_reviewer:test'));
     await act(async () => {
       await renderer.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() });
     });
@@ -257,7 +264,7 @@ describe('ThreadActionsMenu', () => {
       expect.anything(),
       expect.anything(),
       '$root',
-      '@mindroom_helper:test'
+      '@mindroom_reviewer:test'
     );
     renderer.unmount();
   });

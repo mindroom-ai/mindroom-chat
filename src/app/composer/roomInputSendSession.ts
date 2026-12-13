@@ -3,6 +3,7 @@ import { IReplyDraft } from './roomInputDrafts';
 import { Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent } from '../matrix/matrix';
 import { getMessageRelation } from '../matrix/send/composeMessageRelation';
+import type { SubmissionMarker, SubmissionPart } from '../matrix/protocol/submission';
 import { randomUuid } from '../lib/randomUuid';
 
 export type RoomInputSendMode = 'room' | 'existing-thread' | 'auto-thread-upload-root';
@@ -17,12 +18,8 @@ export type RoomInputSendSessionState = {
   failedFiles: Set<TUploadContent>;
   /** Names the submission in the `io.mindroom.submission` marker of each of its events. */
   submissionId: string;
-};
-
-export type SubmissionMarker = {
-  id: string;
-  /** The session will send another event of this submission without the person doing anything. */
-  more: boolean;
+  /** The original slots, even if the active file list shrinks. */
+  submissionPlan: { files: readonly TUploadContent[]; total: number };
 };
 
 export type RoomInputSendStep =
@@ -116,6 +113,7 @@ export const createRoomInputSendSessionState = ({
   sentFiles: new Set(),
   failedFiles: new Set(),
   submissionId: randomUuid(),
+  submissionPlan: { files, total: files.length + Number(hasText) },
 });
 
 const getPendingFiles = (
@@ -232,19 +230,32 @@ export const getSubmissionMarker = (
   uploads: Upload[],
   activeFiles: TUploadContent[],
   sending: TUploadContent | undefined
-): SubmissionMarker | undefined => {
+): SubmissionMarker | SubmissionPart | undefined => {
   if (session.orderedFiles.length === 0) return undefined;
-  if (sending === undefined) return { id: session.submissionId, more: false };
-  if (session.textPending) return { id: session.submissionId, more: true };
+  const { files, total } = session.submissionPlan;
 
-  const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
-  const more = getPendingFiles(session, activeFiles).some(
-    (file) =>
-      file !== sending &&
-      !session.failedFiles.has(file) &&
-      uploadMap.get(file)?.status !== UploadStatus.Error
-  );
-  return { id: session.submissionId, more };
+  let more = false;
+  if (sending !== undefined) {
+    const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
+    more =
+      session.textPending ||
+      getPendingFiles(session, activeFiles).some(
+        (file) =>
+          file !== sending &&
+          !session.failedFiles.has(file) &&
+          uploadMap.get(file)?.status !== UploadStatus.Error
+      );
+  }
+
+  const marker = { id: session.submissionId, more };
+  if (total === 1) return marker;
+  return {
+    ...marker,
+    version: 2,
+    index: sending === undefined ? files.length : files.indexOf(sending),
+    total,
+    role: sending === undefined ? 'caption' : 'attachment',
+  };
 };
 
 export const hasRoomInputSendFailures = (session: RoomInputSendSessionState): boolean =>

@@ -6,7 +6,7 @@ import {
 } from '../../lib/state/atomWithLocalStorage';
 import { isRecord } from '../../lib/isRecord';
 import { createUserScopedAtomRegistry } from '../../lib/state/userScopedAtomRegistry';
-import { parseCrossRoomThreadIndexKey } from './crossRoomThreadIndex';
+import { parseCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
 
 const THREAD_SIDEBAR_PREFERENCES = 'threadSidebarPreferences';
 const THREAD_SIDEBAR_PREFERENCES_VERSION = 1;

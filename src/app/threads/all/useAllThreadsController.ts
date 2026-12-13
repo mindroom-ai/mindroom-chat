@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -27,7 +27,7 @@ import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
-import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
+import { useOrderedSidebarSpaces } from '../../navigation/sidebarSpaces';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
 import {
@@ -46,12 +46,15 @@ import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
-import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
+import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
+import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
+import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
+import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
 
 const EMPTY_PINNED_KEYS: readonly string[] = [];
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
@@ -61,11 +64,14 @@ const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
   return memory;
 };
 
-export function useAllThreadsController(scope: AllThreadsScope) {
+export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?: string) {
+  const outsideView = needsYouOutside !== undefined;
   const scopeKey = getAllThreadsScopeKey(scope);
-  const spaceId = scope.kind === 'space' ? scope.space.roomId : undefined;
+  const global = !outsideView && scope.kind === 'all';
+  const spaceId = !outsideView && scope.kind === 'space' ? scope.space.roomId : undefined;
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
+  const scrollMemory = getSpaceThreadsScrollMemory(mx);
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
@@ -82,10 +88,16 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     visibleIds,
     parents,
     hasMindroomAgents,
-    threadListsSettled,
     metaVersion,
+    checkpointVersion,
     standalone,
-  } = useAllThreadsRooms(scope, paused);
+  } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
+    indexOnly: outsideView,
+  });
+  const { outsideNeedsYou } = useLiveThreadWorkflow(needsYouOutside, {
+    enabled: outsideView,
+    watch: !paused,
+  });
 
   const [threadSortFreezeState, setThreadSortFreezeState] = useState<ThreadSortFreezeState | null>(
     null
@@ -93,17 +105,30 @@ export function useAllThreadsController(scope: AllThreadsScope) {
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
-  const { railSpaceIds } = useShownSidebarItems();
+  const { orderedSpaceIds } = useOrderedSidebarSpaces();
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
   const defaultFilterState = useMemo(() => createDefaultThreadFilterState(), []);
-  const filterState = storedFilterState ?? defaultFilterState;
+  const filterState = outsideView ? defaultFilterState : (storedFilterState ?? defaultFilterState);
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
   );
-  const sectionsEnabled = hasMindroomAgents && compactSections.on;
-  const pinnedByRoom = usePinnedEventIdsByRoom(mx, conversationRooms, !paused);
+  const sectionsEnabled = !outsideView && hasMindroomAgents && compactSections.on;
+  const outsidePinRoomIds = useMemo(
+    () => [...new Set(outsideNeedsYou.map(({ roomId }) => roomId))].sort().join('\0'),
+    [outsideNeedsYou]
+  );
+  const outsidePinRooms = useMemo(
+    () =>
+      outsidePinRoomIds ? outsidePinRoomIds.split('\0').flatMap((id) => mx.getRoom(id) ?? []) : [],
+    [mx, outsidePinRoomIds]
+  );
+  const pinnedByRoom = usePinnedEventIdsByRoom(
+    mx,
+    outsideView ? outsidePinRooms : conversationRooms,
+    !paused
+  );
   const pinnedKeys = useMemo(() => {
     if (pinnedByRoom.size === 0) return EMPTY_PINNED_KEYS;
     const keys: string[] = [];
@@ -122,12 +147,12 @@ export function useAllThreadsController(scope: AllThreadsScope) {
       buildRoomScopeGroups({
         mx,
         spaceId,
-        railSpaceIds,
+        orderedSpaceIds,
         visibleRoomIds: visibleIds,
         parents,
         rooms,
       }),
-    [mx, parents, railSpaceIds, rooms, spaceId, visibleIds]
+    [mx, parents, orderedSpaceIds, rooms, spaceId, visibleIds]
   );
   const allowedRoomIds = useMemo(
     () => resolveScopeRoomIds(filterState.scope, orderedRoomIds, scopeGroups.roomIdsByRule),
@@ -135,28 +160,70 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   );
   const activeRoomIds = useMemo(() => [...allowedRoomIds], [allowedRoomIds]);
   const waitingFilter = isRestrictedTriState(filterState.waiting);
+  const hasFreeText = !!filterState.freeText.trim();
   const hydrateForSearch =
-    !!filterState.freeText.trim() ||
-    !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
+    hasFreeText || !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
+  // These filters need reply evidence even for cards they currently exclude. Member profile
+  // hydration is separate: People and For Me can match without display names.
+  const needsEncryptedEvidence =
+    hasFreeText ||
+    !!filterState.fromTerms?.length ||
+    !!filterState.people?.length ||
+    filterState.forMe ||
+    isRestrictedTriState(filterState.agent);
   const threadMembers = useVisibleThreadMembers({
     mx,
     rooms,
     activeRoomIds,
     paused,
     hydrateForSearch,
+    // Outside work uses the global catalog but has no People picker. Only cards hydrate there.
+    hydrateForPeople: !outsideView,
   });
   // Ordinary card hydration must not redo filter/sort work. `from:` can resolve new names.
   const searchMemberVersion = hydrateForSearch ? threadMembers.loadedMembersVersion : 0;
   const searchMetaVersion = hydrateForSearch ? metaVersion : 0;
 
+  const liveEntries = useMemo(
+    () =>
+      outsideView
+        ? outsideNeedsYou
+        : measureDeepTracePhase('spaceThreads.collect', () =>
+            mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById)
+          ),
+    [indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
+  );
+  const checkpoint = useAllThreadsCheckpoint({
+    mx,
+    roomById,
+    live: liveEntries,
+    paused,
+    global,
+    scrollMemory,
+    scopeKey,
+    roomsVersion: checkpointVersion,
+    pinnedByRoom,
+    memberVersion: threadMembers.loadedMembersVersion,
+    searchRoomIds: global && needsEncryptedEvidence ? allowedRoomIds : undefined,
+  });
+  const threadListsSettled = useJoinedRoomThreadLists(
+    true,
+    orderedRoomIds,
+    !paused && !outsideView,
+    global ? 'all-threads' : 'foreground',
+    checkpoint.priority,
+    checkpoint.onListed
+  );
   const mergedEntries = useMemo(
     () =>
-      measureDeepTracePhase('spaceThreads.collect', () =>
-        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById, ignoredUsersSet)
-      ),
-    [ignoredUsersSet, indexSnapshot.entries, roomById, standalone]
+      !outsideView && ignoredUsersSet.size
+        ? checkpoint.entries.filter(
+            (entry) => !entry.rootSenderId || !ignoredUsersSet.has(entry.rootSenderId)
+          )
+        : checkpoint.entries,
+    [checkpoint.entries, ignoredUsersSet, outsideView]
   );
-  const triggers = useAllRoomTriggers(!paused);
+  const triggers = useAllRoomTriggers(!paused && !outsideView);
   const snoozeNow = useSnoozeNow(
     useMemo(() => collectWorkflowWakeTimes(mergedEntries, triggers), [mergedEntries, triggers])
   );
@@ -184,6 +251,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const timeNow = useThreadTimeNow(filterState.time, activity, paused);
   // Outside the Waiting filter, only follow rooms whose Later bucket can change on an answer.
   const waitingRoomIds = useMemo(() => {
+    if (outsideView) return [];
     if (waitingFilter) return activeRoomIds;
     const ids = new Set<string>();
     for (const { roomId, threadRecord } of allEntries) {
@@ -192,12 +260,18 @@ export function useAllThreadsController(scope: AllThreadsScope) {
       }
     }
     return [...ids];
-  }, [activeRoomIds, allEntries, allowedRoomIds, snoozeNow, waitingFilter]);
+  }, [activeRoomIds, allEntries, allowedRoomIds, outsideView, snoozeNow, waitingFilter]);
   const { version: waitingSignalsVersion, refresh: refreshWaitingSignals } = useRoomSignalsVersion(
     mx,
     waitingRoomIds,
-    { enabled: !paused }
+    { enabled: !paused && !outsideView }
   );
+
+  const invalidateCheckpoint = checkpoint.refresh;
+  useEffect(() => {
+    void waitingSignalsVersion;
+    if (!paused) invalidateCheckpoint?.();
+  }, [invalidateCheckpoint, paused, waitingSignalsVersion]);
 
   const result = useMemo(() => {
     void searchMemberVersion;
@@ -224,13 +298,20 @@ export function useAllThreadsController(scope: AllThreadsScope) {
         signalsOf: (entry) => {
           const room = roomsById.get(entry.roomId)?.room;
           return room
-            ? getThreadSignalsReader(mx).read(room, entry, myUserId, filterNow)
+            ? getThreadSignalsReader(mx).read(
+                room,
+                entry,
+                myUserId,
+                filterNow,
+                checkpoint.roots?.get(entry.key)
+              )
             : undefined;
         },
       })
     );
   }, [
     allEntries,
+    checkpoint.roots,
     allowedRoomIds,
     filterState,
     hasMindroomAgents,
@@ -249,7 +330,10 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     timeNow,
   ]);
 
-  useWorkflowDeadline(refreshWaitingSignals, paused ? undefined : result.nextFilterWakeTs);
+  useWorkflowDeadline(
+    refreshWaitingSignals,
+    paused || outsideView ? undefined : result.nextFilterWakeTs
+  );
   useQuietClockDeadline(quietClock, paused ? undefined : result.nextQuietWakeTs);
 
   const sortControlSignature = useMemo(
@@ -260,7 +344,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
       })}|${activeRoomIds.join(',')}`,
     [activeRoomIds, result.effectiveFilterState]
   );
-  const effectiveSortFreezeState = !sectionsEnabled ? threadSortFreezeState : null;
+  const effectiveSortFreezeState = !sectionsEnabled && !outsideView ? threadSortFreezeState : null;
   useThreadSortFreezeController({
     activeLiveOverviewThreadRootIds: result.orderedKeys,
     setThreadSortFreezeState,
@@ -289,9 +373,10 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   }, [agentFilter, displayKeys, entryByKey]);
 
   const commitFilter = useCallback(
-    (mutate: (prev: ThreadFilterState) => ThreadFilterState) =>
-      setFilterState((prev) => mutate(prev ?? defaultFilterState)),
-    [defaultFilterState, setFilterState]
+    (mutate: (prev: ThreadFilterState) => ThreadFilterState) => {
+      if (!outsideView) setFilterState((prev) => mutate(prev ?? defaultFilterState));
+    },
+    [defaultFilterState, outsideView, setFilterState]
   );
   const {
     update: updateFilter,
@@ -299,9 +384,16 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     flush: flushSearch,
     clear: clearPendingSearch,
     read: readPendingSearch,
-  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, { crossRoom: true, delayMs: 250 });
+  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, {
+    crossRoom: true,
+    delayMs: 250,
+  });
+  useEffect(() => {
+    clearPendingSearch();
+  }, [clearPendingSearch, outsideView]);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const applyView = (state: ThreadFilterState) => {
+    if (outsideView) return;
     clearPendingSearch();
     setThreadSortFreezeState(null);
     setFilterState(state);
@@ -327,9 +419,9 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   );
 
   const isSettled =
+    checkpoint.ready &&
     indexSnapshot.bootstrapped &&
-    threadListsSettled &&
-    orderedRoomIds.every((id) => standalone.has(id));
+    (outsideView || (threadListsSettled && orderedRoomIds.every((id) => standalone.has(id))));
   const showLoading =
     !isSettled && result.scopedTotalCount === 0 && (!filterState.scope || activeRoomIds.length > 0);
   // A filter that matches no visible threads is not the same as hiding the whole scope.
@@ -355,9 +447,8 @@ export function useAllThreadsController(scope: AllThreadsScope) {
             : undefined;
 
   return {
-    myUserId,
     threadMembers,
-    scopeKey,
+    scopeKey: outsideView ? `${scopeKey}:needsYouOutside` : scopeKey,
     scopeActive: hasThreadScopeRules(result.effectiveFilterState.scope),
     draftKey,
     hasDraft,
@@ -392,6 +483,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     searchResetKey,
     handleOpenThread,
     handleThreadCreated,
-    scrollMemory: getSpaceThreadsScrollMemory(mx),
+    scrollMemory,
+    checkpoint,
   };
 }

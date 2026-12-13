@@ -118,6 +118,20 @@
     "cryptoStoreMissing": "이 계정의 암호화 저장소가 없지만 기기 로그인은 아직 남아 있습니다. 계속하면 이 기기의 ID가 바뀌어 다른 기기에서 암호화된 메시지와 통화를 읽을 수 없게 됩니다. 이 계정을 제거한 후 다시 로그인하세요."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ 추가",
+      "apply": "적용",
+      "calendar": "달력",
+      "choose": "옵션 선택",
+      "clear": "지우기",
+      "datePlaceholder": "날짜 선택",
+      "nextMonth": "다음 달",
+      "noOptions": "옵션이 없습니다",
+      "previousMonth": "이전 달",
+      "remove": "{{label}} 제거",
+      "search": "옵션 검색",
+      "today": "오늘"
+    },
     "pageScroll": {
       "scrollbar": "스크롤"
     },
@@ -160,6 +174,7 @@
       "next": "링크 미리보기 더 보기"
     },
     "emojiBoard": {
+      "frequentlyUsed": "자주 사용하는 이모지",
       "addCustomEmojiName": "이름",
       "cancel": "취소",
       "skinTone": "피부색",
@@ -173,7 +188,10 @@
       }
     },
     "eventReaders": {
-      "close": "닫기"
+      "close": "닫기",
+      "readBy": "읽은 사람",
+      "empty": "아직 표시할 읽음 확인이 없습니다.",
+      "privacyNote": "이 메시지나 그 이후 메시지에 공개 읽음 확인을 보낸 사람만 표시됩니다. 읽음 확인을 비공개로 설정하거나 끈 사람은 표시되지 않습니다. 읽음 확인이 있어도 실제로 내용을 읽었거나 확인했다는 뜻은 아닙니다."
     },
     "imagePackContent": {
       "uploadFailed": "이미지를 업로드하지 못했습니다. 다시 시도하세요.",
@@ -243,7 +261,21 @@
     "textViewer": {
       "close": "닫기"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 문서"
+    },
+    "htmlViewer": {
+      "reload": "새로고침",
+      "escaped": "HTML 미리보기가 샌드박스를 벗어나려고 하여 중지되었습니다."
+    },
+    "attachmentViewer": {
+      "attachments": "첨부 파일",
+      "dock": "사이드 패널에서 열기",
+      "popOut": "대화상자에서 열기",
+      "closeTab": "{{name}} 닫기",
+      "closeAll": "모든 첨부 파일 닫기",
+      "resize": "첨부 파일 패널 크기 조정",
+      "retryLoad": "다시 불러오기",
       "viewMode": "보기 모드",
       "rendered": "서식 적용",
       "raw": "원본",
@@ -503,6 +535,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "프로필",
+      "close": "닫기",
+      "description": "각 프로필은 고유한 아이콘과 계정을 가진 별도의 앱으로 열립니다.",
+      "current": "현재",
+      "open": "열기",
+      "edit": "편집",
+      "name": "프로필 이름",
+      "icon": "앱 아이콘",
+      "chooseImage": "이미지 선택…",
+      "openOnLaunch": "시작할 때 열기",
+      "delete": "삭제",
+      "cancel": "취소",
+      "save": "저장",
+      "create": "새 프로필",
+      "confirmDelete": "이 기기에서 {{name}} 및 해당 로컬 계정과 데이터를 삭제하시겠습니까?",
+      "running": "삭제하기 전에 이 프로필을 닫으세요.",
+      "invalidImage": "각 변이 64~8192픽셀이고 10 MB 이하인 PNG 또는 JPEG를 선택하세요.",
+      "error": "프로필 작업을 완료할 수 없습니다. 다시 시도하세요.",
+      "presets": {
+        "teal": "청록",
+        "cobalt": "코발트",
+        "emerald": "에메랄드",
+        "violet": "보라",
+        "crimson": "진홍",
+        "graphite": "흑연"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -716,11 +776,17 @@
       "failed": "채팅을 시작하지 못했습니다. 다시 시도하세요."
     },
     "homeNav": {
+      "outsideSpaces": "스페이스 외부",
+      "dmsTab": "DM",
+      "lists": "홈 목록",
+      "filterDms": "다이렉트 메시지 필터링",
+      "filterAgents": "에이전트 필터링",
+      "noPeople": "아직 연락처가 없습니다.",
+      "chatBridges": "채팅 브리지",
       "options": "홈 옵션",
       "addRooms": "방 추가",
       "directMessages": "다이렉트 메시지",
       "newDirectMessage": "새 다이렉트 메시지",
-      "showAllDirectMessages": "모두 보기 ({{count}})",
       "agents": "에이전트",
       "agentActive": "에이전트 활동 중"
     },
@@ -728,6 +794,10 @@
       "options": "다이렉트 메시지 옵션"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}}의 방 펼치기 또는 접기",
+      "allThreadsIn": "{{name}}의 모든 스레드",
+      "overview": "개요",
+      "overviewOf": "{{name}} 개요",
       "options": "스페이스 옵션",
       "subspaceUnread": "{{name}}, 읽지 않은 메시지",
       "backToParent": "{{name}}(으)로 돌아가기",
@@ -889,12 +959,11 @@
     "accountMenu": {
       "open": "{{name}} 계정 메뉴 열기",
       "otherAccounts": "다른 계정",
-      "manage": "관리"
+      "manage": "관리",
+      "logOut": "로그아웃"
     },
     "roomOrder": {
-      "sortRooms": "방 정렬",
       "sortHeading": "방 정렬",
-      "displayHeading": "표시",
       "recentActivity": "최근 활동",
       "aToZ": "가나다순",
       "customOrder": "사용자 지정 순서",
@@ -1099,6 +1168,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "이 Mac은 이미 페어링된 컴퓨터에 추가됩니다. 기존 컴퓨터의 연결은 유지됩니다.",
+        "changedRetry": "페어링이 변경되었습니다. 페어링된 컴퓨터 목록을 확인하고 다시 시도하세요.",
+        "cleanupUnconfirmed": "이 Mac에 대한 접근 권한은 해제되었지만 에이전트가 페어링 목록에서 이 Mac을 제거했는지는 확인되지 않았습니다.",
+        "empty": "목록에 페어링된 컴퓨터가 없습니다.",
+        "forget": "목록에서 제거",
+        "forgetHint": "컴퓨터를 제거하면 이 에이전트의 페어링 목록에서만 삭제되며 해당 컴퓨터의 설정은 변경되지 않습니다.",
+        "invalidName": "인쇄 가능한 문자만 사용하세요(최대 128자). 이름은 “pair:”로 시작할 수 없습니다.",
+        "loadFailed": "페어링된 컴퓨터를 불러오지 못했습니다.",
+        "missingThisMac": "이 Mac은 더 이상 이 에이전트와 페어링되어 있지 않습니다. 다시 페어링하거나 연결을 해제하면 이 오래된 항목이 삭제되어 다시 연결할 수 있습니다.",
+        "missingThisMacLastController": "이 Mac은 더 이상 이 에이전트와 페어링되어 있지 않습니다. 다시 페어링하거나 연결을 해제하면 이 오래된 항목이 삭제되고 이 Mac에 저장된 로컬 설정이 지워집니다.",
+        "name": "컴퓨터 이름",
+        "noResponse": "페어링된 컴퓨터에 관한 에이전트의 응답이 없습니다.",
+        "pairAnother": "다른 Mac 페어링",
+        "pairAgain": "이 Mac 다시 페어링",
+        "rename": "이름 변경",
+        "thisMac": "이 Mac",
+        "title": "페어링된 컴퓨터"
+      },
       "actions": {
         "allowFullAccess": "전체 접근 허용",
         "cancel": "취소",
@@ -1198,6 +1286,7 @@
         "statusRuntimeMissing": "런타임 없음"
       },
       "consent": {
+        "sharedDisclosure": "이 공유 에이전트는 외부 운영자가 운영합니다. 운영자를 신뢰할 수 있는 경우에만 접근을 허용하세요.",
         "fullDisclosure": "{{agent}}은(는) 재시작 후에도 묻지 않고 화면을 보고, 모든 앱을 제어하며, macOS 사용자로 셸 명령을 실행할 수 있습니다. 메뉴 막대에서 언제든지 중지할 수 있습니다.",
         "reconnectDescription": "이 연결은 이전 버전의 MindRoom에서 설정했습니다. 지속적인 전체 접근을 다시 활성화하려면 {{agent}}에 한 번 다시 연결하세요.",
         "reconnectHeading": "전체 접근을 활성화하려면 다시 연결해야 합니다",
@@ -1357,6 +1446,246 @@
         "draft": "초안",
         "groupMemberCount_other": "멤버 {{count}}명"
       }
+    },
+    "polls": {
+      "createTitle": "투표 만들기",
+      "editTitle": "투표 수정",
+      "editSubmit": "변경사항 저장",
+      "poll": "투표",
+      "pollAnswers": "투표 선택지",
+      "unavailable": "이 투표를 표시할 수 없어요.",
+      "question": "질문",
+      "answers": "선택지",
+      "editorClose": "투표 편집기 닫기",
+      "selection": "응답 선택 방식",
+      "visibility": "결과 공개 여부",
+      "addAnswer": "선택지 추가",
+      "multipleChoice": "복수 선택",
+      "maxSelections": "최대 선택 개수",
+      "disclosed": "공개",
+      "undisclosed": "비공개",
+      "hiddenResults": "투표가 끝날 때까지 결과를 숨겨요.",
+      "ended": "투표 종료",
+      "edited": "수정됨",
+      "removeVote": "투표 취소",
+      "closePoll": "투표 종료하기",
+      "closePollTitle": "이 투표를 종료할까요?",
+      "closePollDescription": "종료한 투표는 다시 열 수 없어요. 더 이상 투표할 수 없게 됩니다.",
+      "cancel": "취소",
+      "loading": "투표 결과를 불러오는 중…",
+      "retry": "투표 결과 다시 불러오기",
+      "incomplete": "일부 투표 이벤트를 불러오지 못했어요. 결과가 완전하지 않을 수 있어요.",
+      "viewVoters": "투표자 보기",
+      "hideVoters": "투표자 숨기기",
+      "voteError": "투표를 보내지 못했어요. 다시 시도해 주세요.",
+      "closeError": "투표를 종료하지 못했어요. 다시 시도해 주세요.",
+      "editError": "투표를 수정하지 못했어요. 다시 시도해 주세요.",
+      "sendingVote": "투표를 보내는 중…",
+      "closing": "투표를 종료하는 중…",
+      "noVoters": "투표자가 없어요",
+      "cannotEdit": "이 투표는 더 이상 수정할 수 없어요.",
+      "createError": "투표를 만들지 못했어요. 다시 시도해 주세요.",
+      "validation": {
+        "question": "질문을 입력해 주세요.",
+        "answerCount": "선택지를 2개에서 10개까지 추가해 주세요.",
+        "answerText": "모든 선택지에 내용을 입력해 주세요.",
+        "duplicateAnswers": "선택지 내용은 서로 달라야 해요.",
+        "maxSelections": "올바른 최대 선택 개수를 지정해 주세요.",
+        "size": "이 투표는 크기가 너무 커서 보낼 수 없어요."
+      },
+      "singleChoice": "단일 선택",
+      "commandDescription": "이 방에서 투표 만들기",
+      "commandKeywords": "투표, 설문, 설문지, 표결",
+      "answer": "선택지 {{number, digits}}",
+      "removeAnswer": "선택지 {{number, digits}} 삭제",
+      "moveUp": "선택지 {{number, digits}} 위로 이동",
+      "moveDown": "선택지 {{number, digits}} 아래로 이동",
+      "visibilityNote": {
+        "disclosed": "투표가 진행 중일 때도 투표자와 결과가 보여요.",
+        "undisclosed": "투표가 끝날 때까지 결과를 숨겨요. 각 표는 Matrix 이벤트로 기록되므로 익명은 아니에요."
+      },
+      "upToChoices_other": "최대 {{count, digits}}개 선택",
+      "tally_other": "{{count, digits}}표 · {{percent, digits}}%",
+      "winner": "최다 득표"
+    },
+    "savedMessages": {
+      "save": "나중에 보도록 저장",
+      "unsave": "저장된 메시지에서 제거",
+      "saved": "나중에 보도록 저장됨",
+      "capacity": "저장 공간이 가득 찼어요. 저장된 메시지를 하나 제거하고 다시 시도해 주세요.",
+      "unsupportedVersion": "저장된 메시지를 읽기만 할 수 있어요. 변경하려면 앱을 업데이트해 주세요.",
+      "invalid": "이 메시지를 저장하지 못했어요.",
+      "network": "저장된 메시지 목록을 업데이트하지 못했어요. 다시 시도해 주세요.",
+      "tab": "저장됨",
+      "empty": "아직 저장된 메시지가 없어요.",
+      "showMore": "저장된 메시지 더 보기",
+      "remove": "제거",
+      "unavailableRoom": "이 방은 더 이상 사용할 수 없어요.",
+      "redacted": "이 메시지는 삭제되었어요.",
+      "undecryptable": "이 메시지를 복호화하지 못했어요.",
+      "loading": "메시지를 불러오는 중…",
+      "fetchError": "이 메시지를 불러오지 못했어요.",
+      "message": "메시지"
+    },
+    "forwardMessage": {
+      "action": "전달",
+      "title": "메시지 전달",
+      "preview": "전달할 메시지",
+      "close": "닫기",
+      "cancel": "전달 취소",
+      "search": "방 및 다이렉트 메시지 검색",
+      "rooms": "방",
+      "directs": "다이렉트 메시지",
+      "room": "방",
+      "dm": "DM",
+      "encrypted": "암호화됨",
+      "empty": "일치하는 대상이 없어요.",
+      "thread": "보낼 곳",
+      "timeline": "방 타임라인",
+      "untitledThread": "제목 없는 스레드",
+      "note": "메모 추가(선택 사항)",
+      "includeSourceLink": "원본 링크 포함",
+      "sourceLinkDisclosure": "링크를 포함하면 원본 방과 메시지의 ID가 전달 대상에 있는 모든 사람에게 공유됩니다. 원본에 접근할 수 없는 사람도 이 ID를 받습니다.",
+      "forwardedFrom": "⁨{{room}}⁩에서 전달됨",
+      "forwardedMessage": "전달된 메시지",
+      "agentDisclosure": "이 대상의 AI 에이전트가 전달된 메시지에 자동으로 응답할 수 있어요.",
+      "allowAgentTrigger": "이 대상의 에이전트가 응답하도록 허용",
+      "agentConfirmationRequired": "이 대상으로 전달하기 전에 에이전트 응답을 허용하는지 확인해 주세요.",
+      "send": "보내기",
+      "sending": "보내는 중…",
+      "encrypted_to_plaintext": "암호화된 방의 메시지는 암호화된 방으로만 전달할 수 있어요.",
+      "encryptedText": "암호화된 방의 텍스트는 전달할 수 없어요. 첨부 파일은 다른 암호화된 방으로 전달할 수 있어요.",
+      "longTextLoading": "메시지 전문을 아직 불러오고 있어요.",
+      "longTextUnavailable": "메시지 전문을 불러오지 못했어요.",
+      "tooLarge": "이 메시지는 크기가 너무 커서 이벤트 하나로 전달할 수 없어요.",
+      "mediaTooLarge": "이 첨부 파일은 전달 크기 제한을 초과해요.",
+      "invalidMedia": "이 첨부 파일을 전달하지 못했어요.",
+      "noShareableText": "이 메시지에는 전달할 수 있는 텍스트가 없어요.",
+      "unresolvedToolRows": "이 메시지에 안전하게 제거할 수 없는 도구 세부 정보가 포함되어 있어요.",
+      "invalidSource": "이 메시지는 더 이상 전달할 수 없어요.",
+      "invalidTarget": "이 대상은 더 이상 사용할 수 없어요. 다른 대상을 선택해 주세요.",
+      "inactive": "활성 계정이 변경되었어요. 계속하려면 전달 창을 다시 열어 주세요.",
+      "busy": "이 메시지를 이미 전달하는 중이에요.",
+      "failed": "이 메시지를 전달하지 못했어요. 다시 시도해 주세요."
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "이 서버는 알림 예약을 지원하지 않아요.",
+        "not_found": "이 메시지나 예약 알림은 더 이상 사용할 수 없어요.",
+        "forbidden": "이 작업을 수행할 권한이 없어요.",
+        "quota": "예약 알림 한도에 도달했어요. 대기 중인 알림을 취소하고 다시 시도해 주세요.",
+        "conflict": "이 알림은 이미 전송 중이거나 더 이상 대기 중이 아니에요.",
+        "invalid": "알림 시간과 메모를 확인하고 다시 시도해 주세요.",
+        "unavailable": "지금은 알림 예약을 사용할 수 없어요. 잠시 후 다시 시도해 주세요.",
+        "network": "알림 서비스에 연결하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
+        "outcome_unknown": "변경을 확인하지 못했어요. 다시 시도하기 전에 활동 → 예약 알림을 확인해 주세요.",
+        "cancelled": "요청이 취소되었어요."
+      },
+      "create": "나에게 알림 예약",
+      "edit": "편집",
+      "close": "닫기",
+      "save": "예약 알림 저장",
+      "saving": "저장 중…",
+      "created": "알림을 예약했어요.",
+      "updated": "예약 알림을 수정했어요.",
+      "time": "알림 시간",
+      "timeInvalid": "올바른 날짜와 시간을 입력해 주세요.",
+      "tooSoon": "지금부터 30초 이상 지난 시간을 선택해 주세요.",
+      "note": "메모(선택 사항)",
+      "presetsLabel": "알림 시간 빠른 선택",
+      "presets": {
+        "inTwentyMinutes": "20분 후",
+        "inOneHour": "1시간 후",
+        "inThreeHours": "3시간 후",
+        "tomorrow": "내일 오전 9시",
+        "nextMonday": "다음 월요일 오전 9시"
+      },
+      "tab": "예약 알림",
+      "statuses": {
+        "pending": "대기 중",
+        "delivered": "전송됨",
+        "cancelled": "취소됨",
+        "failed": "실패"
+      },
+      "filter": "예약 알림 상태",
+      "overdue": "예약 시간 지남",
+      "cancel": "예약 알림 취소",
+      "cancelling": "취소 중…",
+      "empty": {
+        "pending": "대기 중인 알림이 없어요.",
+        "delivered": "전송된 알림이 없어요.",
+        "cancelled": "취소된 알림이 없어요.",
+        "failed": "전송에 실패한 알림이 없어요."
+      },
+      "loading": "예약 알림을 불러오는 중…",
+      "waitingForNetwork": "예약 알림을 불러오려면 연결이 필요해요…",
+      "more": "예약 알림 더 보기",
+      "retry": "다시 시도",
+      "tabWithCount_other": "예약 알림, {{count, digits}}개 대기 중",
+      "editReminder": "예약 알림 수정"
+    },
+    "agentAudit": {
+      "filters": "에이전트 활동 필터",
+      "server": "MindRoom 서버",
+      "room": "방",
+      "allRooms": "모든 방",
+      "agent": "에이전트 이름",
+      "search": "활동 검색",
+      "category": "카테고리",
+      "allCategories": "모든 카테고리",
+      "status": "상태",
+      "allStatuses": "모든 상태",
+      "since": "시작",
+      "until": "종료",
+      "invalidDate": "올바른 날짜와 시간을 입력해 주세요.",
+      "reversedDates": "시작 시간은 종료 시간과 같거나 그 이전이어야 해요.",
+      "reset": "필터 재설정",
+      "refresh": "활동 새로고침",
+      "loadMore": "더 불러오기",
+      "loadingMore": "활동을 더 불러오는 중…",
+      "loading": "에이전트 활동을 불러오는 중…",
+      "empty": "필터와 일치하는 에이전트 활동이 없어요.",
+      "discovering": "MindRoom 서버 확인 중…",
+      "discoveryUnavailable": "홈서버를 통해 MindRoom 서버를 확인하지 못했어요.",
+      "noDirect": "에이전트 활동을 보려면 MindRoom 서버에 직접 연결할 수 있어야 해요.",
+      "signInUnavailable": "이 MindRoom 서버에 로그인하지 못했어요.",
+      "invalidResponse": "MindRoom 서버가 잘못된 에이전트 활동 응답을 반환했어요.",
+      "unsupported": "이 MindRoom 서버는 아직 에이전트 활동을 지원하지 않아요.",
+      "notFound": "이 작업을 더 이상 사용할 수 없거나 접근 권한이 없어요.",
+      "forbidden": "이 에이전트 활동을 읽을 권한이 없어요.",
+      "unavailable": "에이전트 활동 서비스를 일시적으로 사용할 수 없어요.",
+      "badCursor": "이 활동 페이지가 만료되었어요. 새로고침하여 처음부터 다시 불러와 주세요.",
+      "invalidQuery": "MindRoom 서버가 이 활동 필터를 적용하지 못했어요.",
+      "network": "MindRoom 서버에서 에이전트 활동을 불러오지 못했어요.",
+      "detail": "작업 세부 정보",
+      "loadingDetail": "작업 세부 정보를 불러오는 중…",
+      "close": "작업 세부 정보 닫기",
+      "time": "시간",
+      "duration": "길이",
+      "tool": "도구",
+      "requester": "요청자",
+      "source": "출처",
+      "args": "가림 처리된 인수",
+      "result": "가림 처리된 결과",
+      "error": "가림 처리된 오류",
+      "metadata": "메타데이터",
+      "jump": "방 또는 메시지로 이동",
+      "categories": {
+        "tool_call": "도구 호출",
+        "approval": "승인",
+        "delegation": "위임",
+        "schedule": "일정",
+        "external_write": "외부 쓰기"
+      },
+      "statuses": {
+        "completed": "완료",
+        "approved": "승인됨",
+        "denied": "거부됨",
+        "expired": "만료됨",
+        "failed": "실패",
+        "running": "실행 중"
+      },
+      "milliseconds": "{{value, digits}} ms"
     }
   },
   "mindroomUi": {
@@ -1365,6 +1694,10 @@
       "forward": "앞으로"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "첫 번째 첨부 파일 삭제",
+        "deleteFirstAttachmentDescription": "첫 번째 첨부 파일({{filename}})만 삭제됩니다. 메시지의 나머지 부분은 그대로 남습니다. 이 작업은 되돌릴 수 없습니다."
+      },
       "mindroomMessage": {
         "copySection": "복사",
         "copyAndForkSection": "복사 및 분기"
@@ -2316,6 +2649,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "에이전트 작업"
+  },
   "commandPalette": {
     "state": {
       "on": "켜짐",
@@ -2346,8 +2682,17 @@
     "actions": {
       "goActivity": "활동으로 이동",
       "goActivityDescription": "멘션, 답글, 나를 기다리는 항목",
+      "goAgentActions": "에이전트 작업으로 이동",
+      "goAgentActionsDescription": "여러 방에서 이루어진 도구 호출과 에이전트의 기타 작업을 확인하세요",
+      "goAgentActionsKeywords": "감사, 로그, 기록, 도구 호출, 에이전트 활동, 외부 시스템 쓰기",
       "openCurrentRoomMindroomSettings": "MindRoom 방 설정 열기",
-      "openCurrentRoomMindroomSettingsDescription": "{{room}}의 MindRoom 설정 열기"
+      "openCurrentRoomMindroomSettingsDescription": "{{room}}의 MindRoom 설정 열기",
+      "goSaved": "저장된 메시지로 이동",
+      "goSavedDescription": "활동에서 저장된 메시지 열기",
+      "goSavedKeywords": "저장된 메시지, 북마크, 나중에 읽기",
+      "goReminders": "예약 알림으로 이동",
+      "goRemindersDescription": "활동에서 메시지의 예약 알림 열기",
+      "goRemindersKeywords": "알림 예약, 리마인더, 기한, 대기 중인 알림"
     },
     "recentVisits": {
       "recentlyOpened": "최근에 연 항목",
@@ -2808,23 +3153,22 @@
     "forMe": "나를 위한 스레드",
     "forMeHint": "내가 참여했거나, 에이전트가 나를 대신해 글을 올렸거나, 내가 고정한 스레드만 표시",
     "roomForMeHint": "내가 참여했거나 에이전트가 나를 대신해 글을 올린 스레드만 표시",
-    "emptyForMe": "아직 나를 위한 스레드가 없습니다",
     "group": "그룹",
-    "groupHint": "상태별로 그룹화",
     "columns": "열",
     "columnsHint": "상태별 열 보기",
     "collapseColumn": "{{section}} 접기 ({{count}})",
     "expandColumn": "{{section}} 펼치기 ({{count}})",
     "foldColumn": "접기",
     "showMoreInColumn": "{{count}}개 더 보기",
-    "sections": {
-      "working": "작업 중",
-      "later": "나중에",
-      "idle": "대기 중",
-      "quiet": "조용함",
-      "resolved": "해결됨"
-    },
     "live": {
+      "title": "활성 스레드",
+      "resize": "활성 스레드 크기 조절",
+      "groupHint": "활성 스레드를 상태별로 그룹화",
+      "empty": "여기에 활성 스레드가 없습니다.",
+      "emptyForMe": "여기에 나와 관련된 활성 스레드가 없습니다.",
+      "outsideTitle": "다른 곳에서 응답 필요",
+      "outsideSpace": "{{spaceName}} 외부",
+      "outsideEmpty": "다른 곳에 응답이 필요한 스레드가 없습니다.",
       "tools": "도구",
       "toolsRunning_other": "{{count}}개 실행 중",
       "toolsRunningNamed_other": "{{count}}개 실행 중: {{names}}",

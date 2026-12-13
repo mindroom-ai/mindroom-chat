@@ -1,4 +1,12 @@
-import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Chip, Icon, Icons, Spinner, Text, as } from 'folds';
 import classNames from 'classnames';
@@ -9,12 +17,19 @@ import { BlurHash, getInfoBlurHash } from '../../ui/media/BlurHash';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { revokeBlobUrl, useBlobUrlCleanup } from '../../lib/hooks/useBlobUrlCleanup';
-import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
+import {
+  AttachmentByteLimitError,
+  downloadCachedAttachment,
+} from '../../event-store/cache/attachmentRepository';
 import { canUseServerThumbnail, loadServerScaledPicture } from './serverThumbnail';
 import { revealDirectionControls } from '../../ui/directional';
 import { getBlobSafeMimeType, FALLBACK_MIMETYPE, isHeicMimeType } from '../../lib/mimeTypes';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
+import { useLongPress } from '../../lib/hooks/useLongPress';
+import { hasAttachmentLink } from '../MessageCopyLinkItem';
+import { AttachmentActions } from './AttachmentActions';
 import { ImageGallery } from './ImageGallery';
+import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import * as css from './style.css';
 
 type RenderImageContentProps = {
@@ -31,15 +46,21 @@ type RenderImageContentProps = {
 
 type ImageContentProps = {
   body: string;
+  attachmentKey: string;
   mimeType?: string;
   url: string;
   info?: IImageInfo;
   encInfo?: EncryptedAttachmentInfo;
   owner?: EventAttachmentOwner;
+  /** Show contextual attachment actions on Matrix photos, not stickers. */
+  showAttachmentShortcuts?: boolean;
+  groupedAttachment?: boolean;
   /** Load the image right away instead of on a click. */
   autoPlay?: boolean;
   markedAsSpoiler?: boolean;
   onFallbackToFile?: () => void;
+  fallback?: ReactNode;
+  albumMore?: number;
   renderImage: (props: RenderImageContentProps) => ReactNode;
 };
 
@@ -64,9 +85,13 @@ const getImageThumbnail = (info: IImageInfo | undefined): ImageThumbnail | undef
 };
 
 /** A layer over the whole image box that centres what it holds, such as a button or spinner. */
-function CenteredLayer({ children }: { children: ReactNode }) {
+function CenteredLayer({ children, aboveBadge }: { children: ReactNode; aboveBadge?: boolean }) {
   return (
-    <Box className={css.AbsoluteContainer} alignItems="Center" justifyContent="Center">
+    <Box
+      className={classNames(css.AbsoluteContainer, aboveBadge && css.AbovePhotoMore)}
+      alignItems="Center"
+      justifyContent="Center"
+    >
       {children}
     </Box>
   );
@@ -81,23 +106,31 @@ export const ImageContent = as<'div', ImageContentProps>(
   (
     {
       body,
+      attachmentKey,
       url,
       mimeType,
       info,
       encInfo,
       owner,
+      showAttachmentShortcuts,
+      groupedAttachment,
       autoPlay = true,
       markedAsSpoiler = false,
       onFallbackToFile,
+      fallback,
+      albumMore,
       renderImage,
       className,
+      style,
       ...props
     },
     ref
   ) => {
     const { t } = useTranslation();
+    const filenameId = useId();
     const mx = useMatrixClient();
-    const [viewerOpen, setViewerOpen] = useState(false);
+    const imageSlides = useContext(ImageSlidesContext);
+    const [localSlide, setLocalSlide] = useState<ImageSlide>();
     const [loaded, setLoaded] = useState(false);
     const [failed, setFailed] = useState(false);
     const [spoilerRevealed, setSpoilerRevealed] = useState(!markedAsSpoiler);
@@ -138,7 +171,10 @@ export const ImageContent = as<'div', ImageContentProps>(
         });
         return src;
       } catch (error) {
-        if (error instanceof HeicDecodeError && !controller.signal.aborted) {
+        if (
+          !controller.signal.aborted &&
+          (error instanceof HeicDecodeError || error instanceof AttachmentByteLimitError)
+        ) {
           onFallbackRef.current?.();
         }
         throw error;
@@ -174,51 +210,143 @@ export const ImageContent = as<'div', ImageContentProps>(
       if (autoPlay) load();
     }, [autoPlay, load]);
 
-    const closeViewer = useCallback(() => setViewerOpen(false), []);
+    const closeLocalViewer = useCallback(() => setLocalSlide(undefined), []);
 
     const src = srcState.status === AsyncStatus.Success ? srcState.data : undefined;
+    const ready = !!src && loaded && !failed && spoilerRevealed;
+    const needsLoad = !autoPlay && srcState.status === AsyncStatus.Idle;
+    const loadFailed = failed || srcState.status === AsyncStatus.Error;
+    const unavailable = needsLoad || loadFailed || (!!src && !spoilerRevealed);
+    const shortcuts = showAttachmentShortcuts && hasAttachmentLink(owner);
+    const viewerOpen = !!localSlide || (!!owner && owner.eventId === imageSlides?.openingEventId);
+    const showActions =
+      shortcuts &&
+      !viewerOpen &&
+      (spoilerRevealed || groupedAttachment || (!autoPlay && (needsLoad || loadFailed)));
+    const showFilename = showActions && (needsLoad || loadFailed);
+    const photoGesture = ready && shortcuts;
+    const longPress = useLongPress(
+      (_x, _y, element) => element.focus({ preventScroll: true }),
+      (evt) =>
+        evt.target instanceof Element &&
+        evt.currentTarget.contains(evt.target) &&
+        !!evt.target.closest('[data-photo-preview]')
+    );
     const blurHash = getInfoBlurHash(info);
     const aspectRatio = info?.w && info?.h ? `${info.w} / ${info.h}` : undefined;
     // The name shows its direction controls, so `scan<U+202E>gpj.exe` cannot pass for a JPEG; the
     // viewer gets it as it is, to show it the same way and save the file under it.
     const shownName = revealDirectionControls(body);
     const caption = { alt: shownName, title: shownName };
-    const showViewer = () => setViewerOpen(true);
+    const showViewer = () => {
+      if (!spoilerRevealed) return;
+      // The viewer loads and saves the original, never the timeline's thumbnail.
+      const slide: ImageSlide = {
+        eventId: owner?.eventId ?? '',
+        body,
+        url,
+        mimeType: mimeType ?? FALLBACK_MIMETYPE,
+        info: info ?? {},
+        encInfo,
+        owner,
+      };
+      if (owner && imageSlides?.openViewer) imageSlides.openViewer(slide, attachmentKey);
+      else setLocalSlide(slide);
+    };
     const showViewerOnEnter = (evt: React.KeyboardEvent<HTMLElement>) => {
       if (evt.key !== 'Enter') return;
       evt.preventDefault();
       showViewer();
     };
 
-    return (
+    const actions = showActions && (
+      <>
+        {showFilename && (
+          <Text as="span" id={filenameId} size="T200" className={css.PhotoFilename}>
+            {shownName}
+          </Text>
+        )}
+        <Box
+          className={unavailable ? undefined : css.PhotoActions}
+          alignItems="Center"
+          gap="100"
+          data-file-actions=""
+        >
+          <AttachmentActions
+            filename={body}
+            url={url}
+            mimeType={mimeType ?? FALLBACK_MIMETYPE}
+            encInfo={encInfo}
+            owner={owner}
+          />
+        </Box>
+      </>
+    );
+
+    const more = !!albumMore && !markedAsSpoiler && (
+      <Button
+        type="button"
+        variant="Secondary"
+        fill="None"
+        radii="Pill"
+        size="300"
+        className={classNames(css.PhotoMore, !fallback && css.PhotoMoreOverlay)}
+        aria-label={t('sharedUi.imageContent.viewMorePhotos', { count: albumMore })}
+        onClick={showViewer}
+      >
+        <Text size="B300" dir="ltr">
+          {t('sharedUi.imageContent.morePhotos', { count: albumMore })}
+        </Text>
+      </Button>
+    );
+    const previewStyle = albumMore === undefined ? (style ?? { aspectRatio }) : undefined;
+    const preview = (
       <Box
-        className={classNames(css.RelativeBase, className)}
-        style={{ aspectRatio }}
+        className={classNames(
+          css.RelativeBase,
+          photoGesture && css.PhotoFrame,
+          shortcuts && unavailable && css.PhotoUnavailable,
+          albumMore !== undefined && css.AlbumPhoto,
+          className
+        )}
+        // The frame clips the spoiler's filter output; the revealed action tray can overflow.
+        style={spoilerRevealed ? previewStyle : { ...previewStyle, overflow: 'hidden' }}
         {...props}
+        {...(photoGesture && longPress)}
+        tabIndex={photoGesture ? -1 : undefined}
         ref={ref}
       >
-        {blurHash && !loaded && <BlurHash hash={blurHash} />}
-        {viewerOpen && (
-          // The viewer loads and saves the original, never the timeline's thumbnail.
-          <ImageGallery
-            slide={{
-              eventId: owner?.eventId ?? '',
-              body,
-              url,
-              mimeType: mimeType ?? FALLBACK_MIMETYPE,
-              info: info ?? {},
-              encInfo,
-              owner,
-            }}
-            requestClose={closeViewer}
-          />
-        )}
+        {blurHash && !loaded && <BlurHash hash={blurHash} className={css.PhotoPreview} />}
         {src && (
-          <Box className={classNames(css.AbsoluteContainer, !spoilerRevealed && css.Blur)}>
+          <Box
+            className={classNames(
+              css.AbsoluteContainer,
+              css.PhotoPreview,
+              !spoilerRevealed && css.Blur
+            )}
+            data-photo-preview={photoGesture ? '' : undefined}
+            onContextMenu={
+              photoGesture
+                ? (evt) => {
+                    // Touch holds belong to the photo, but a desktop right-click still opens the message menu.
+                    const { nativeEvent } = evt;
+                    const pointer = 'pointerType' in nativeEvent && nativeEvent.pointerType;
+                    if (
+                      pointer
+                        ? pointer === 'touch'
+                        : globalThis.matchMedia?.('(hover: none)').matches
+                    ) {
+                      evt.preventDefault();
+                      evt.stopPropagation();
+                    }
+                  }
+                : undefined
+            }
+          >
             {renderImage({
               src,
               ...caption,
-              tabIndex: 0,
+              tabIndex: spoilerRevealed ? 0 : -1,
               onClick: showViewer,
               onKeyDown: showViewerOnEnter,
               onLoad: () => setLoaded(true),
@@ -229,17 +357,26 @@ export const ImageContent = as<'div', ImageContentProps>(
             })}
           </Box>
         )}
-        {!spoilerRevealed && src && (
+        {!spoilerRevealed && src && !loadFailed && (
           <CenteredLayer>
             <Chip variant="Secondary" radii="Pill" onClick={() => setSpoilerRevealed(true)}>
               <Text size="B300">{t('sharedUi.imageContent.spoiler')}</Text>
             </Chip>
           </CenteredLayer>
         )}
-        {srcState.status === AsyncStatus.Idle && !autoPlay && (
-          <CenteredLayer>
-            <Button variant="Secondary" fill="Solid" radii="300" size="300" onClick={load}>
-              <Text size="B300">{t('sharedUi.imageContent.view')}</Text>
+        {needsLoad && (
+          <CenteredLayer aboveBadge={!!more}>
+            <Button
+              variant="Secondary"
+              fill="Solid"
+              radii="300"
+              size="300"
+              aria-labelledby={showFilename ? `${filenameId}-view ${filenameId}` : undefined}
+              onClick={load}
+            >
+              <Text id={`${filenameId}-view`} size="B300">
+                {t('sharedUi.imageContent.view')}
+              </Text>
             </Button>
           </CenteredLayer>
         )}
@@ -249,13 +386,14 @@ export const ImageContent = as<'div', ImageContentProps>(
               <Spinner variant="Secondary" size="400" />
             </CenteredLayer>
           )}
-        {(failed || srcState.status === AsyncStatus.Error) && (
-          <CenteredLayer>
+        {loadFailed && (
+          <CenteredLayer aboveBadge={!!more}>
             <Button
               variant="Critical"
               fill="Soft"
               radii="300"
               size="300"
+              aria-labelledby={showFilename ? `${filenameId}-retry ${filenameId}` : undefined}
               onClick={() => {
                 setFailed(false);
                 setLoaded(false);
@@ -263,11 +401,38 @@ export const ImageContent = as<'div', ImageContentProps>(
               }}
               before={<Icon size="50" src={Icons.Warning} />}
             >
-              <Text size="B300">{t('sharedUi.imageContent.retry')}</Text>
+              <Text id={`${filenameId}-retry`} size="B300">
+                {t('sharedUi.imageContent.retry')}
+              </Text>
             </Button>
           </CenteredLayer>
         )}
+        {ready && actions}
+        {more}
       </Box>
+    );
+
+    return (
+      <>
+        {fallback ? (
+          <>
+            {fallback}
+            {more}
+          </>
+        ) : (
+          <>
+            {shortcuts && albumMore === undefined ? (
+              <div className={css.PhotoTraySpace} style={{ inlineSize: style?.width }}>
+                {preview}
+              </div>
+            ) : (
+              preview
+            )}
+            {unavailable && actions}
+          </>
+        )}
+        {localSlide && <ImageGallery slide={localSlide} requestClose={closeLocalViewer} />}
+      </>
     );
   }
 );

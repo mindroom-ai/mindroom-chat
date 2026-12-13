@@ -1,24 +1,18 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { Box, Icon, IconButton, Icons, Line, config, toRem } from 'folds';
+import { Box, Icon, IconButton, Icons, config, toRem } from 'folds';
 import { PopOut } from '../../ui/directional';
 import type { IconSrc, RectCords } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import type { Options as FocusTrapOptions } from 'focus-trap';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Menu } from '../../ui/glass/GlassPrimitives';
+import { Line, Menu } from '../../ui/glass/GlassPrimitives';
 import { LeaveRoomPrompt } from '../../rooms/LeaveRoomPrompt';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import type { HierarchyItem } from '../useSpaceHierarchy';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
 import { stopPropagation } from '../../lib/keyboard';
-import {
-  isSpaceInSidebar,
-  pinSpaceToSidebar,
-  unpinSpaceFromSidebar,
-  useSavedSidebarItems,
-  useTopLevelSpaceIds,
-} from '../sidebarSpaces';
+import { SpaceRailShortcutMenuEntry } from '../SpaceActions';
 import {
   canSendState,
   getMyRoomPermissions,
@@ -76,15 +70,12 @@ export function HierarchyItemMenu({ item, parent, joinedRoom }: HierarchyItemMen
   const [dialog, setDialog] = useState<Dialog>();
   const { t } = useTranslation();
   const client = useMatrixClient();
-  const pinnedSpaces = useSavedSidebarItems();
-  const topLevelSpaces = useTopLevelSpaceIds();
   const showRoomSettings = useOpenRoomSettings();
   const { roomId } = item;
-  const isSpaceItem = !!item.space;
+  const canPin = Boolean(item.space && joinedRoom);
 
   const canEditParent = !!parent && canSendState(client, parent, StateEvent.SpaceChild);
   const canInvite = !!joinedRoom && getMyRoomPermissions(client, joinedRoom).invite();
-  const pinned = isSpaceInSidebar(pinnedSpaces, roomId);
 
   const actions: MenuAction[] = [];
   if (joinedRoom && canInvite) {
@@ -116,19 +107,6 @@ export function HierarchyItemMenu({ item, parent, joinedRoom }: HierarchyItemMen
       },
     });
   }
-  if (isSpaceItem && joinedRoom) {
-    actions.push({
-      key: 'pin',
-      label: pinned
-        ? t('featureUi.lobby.hierarchyItemMenu.unpinFromSidebar')
-        : t('featureUi.lobby.hierarchyItemMenu.pinToSidebar'),
-      icon: Icons.Pin,
-      run: () => {
-        if (pinned) void unpinSpaceFromSidebar(client, roomId);
-        else void pinSpaceToSidebar(client, roomId, topLevelSpaces);
-      },
-    });
-  }
   const parting: MenuAction[] = [];
   if (canEditParent && parent) {
     parting.push({
@@ -152,7 +130,8 @@ export function HierarchyItemMenu({ item, parent, joinedRoom }: HierarchyItemMen
     });
   }
 
-  if (actions.length === 0 && parting.length === 0) return null;
+  const hasMain = actions.length > 0 || canPin;
+  if (!hasMain && parting.length === 0) return null;
 
   const close = () => {
     setAnchor(undefined);
@@ -176,8 +155,9 @@ export function HierarchyItemMenu({ item, parent, joinedRoom }: HierarchyItemMen
       <Menu style={{ width: '100vw', maxWidth: MENU_WIDTH }}>
         <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
           {actions.map(renderAction)}
+          {canPin && <SpaceRailShortcutMenuEntry spaceId={roomId} onClose={close} />}
         </Box>
-        {actions.length > 0 && parting.length > 0 && <Line size="300" />}
+        {hasMain && parting.length > 0 && <Line size="300" />}
         {parting.length > 0 && (
           <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
             {parting.map(renderAction)}

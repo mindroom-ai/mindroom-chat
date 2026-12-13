@@ -1,9 +1,9 @@
 // `@mindroom/client-sdk/ui`, the client SDK's subpath for plugins whose menus, dialogs, pop-outs,
 // rows and text should look like the app's (docs/client-plugins.md "ui"): the app's own
 // components, with the app's props, which keep the app's theme, glass and reading direction, text
-// as the app renders it, and for a surface a plugin draws itself the app's theme kind and name,
-// its screen size, its PDF frame, the motion of the room's side panels and the mark that keeps
-// its pinches, with the hook that hands them to it.
+// as the app renders it, and for a surface a plugin draws itself the app's theme kind, name and
+// palette, its screen size, its PDF frame, the motion of the room's side panels and the mark that
+// keeps its pinches, with the hook that hands them to it.
 // Like `/core` it only grows, and each addition raises CLIENT_PLUGIN_API_VERSION in
 // scripts/client-plugins.mjs.
 import { useMemo, useSyncExternalStore } from 'react';
@@ -14,17 +14,58 @@ import { renderLiveMarkdown, useLiveMarkdownReady } from '../app/messages/live/l
 import { ALL_THEME_NAMES, type ThemeName } from '../app/preferences/themeNames';
 import { sanitizeCustomHtml } from '../app/rich-text/sanitize';
 import { subscribeAppliedTheme } from '../app/theme/appliedTheme';
+import { themePalettes, type ThemePalette } from '../app/theme/colors.css';
 import { ThemeKind } from '../app/theme/useTheme';
 
 export type { ThemeName } from '../app/preferences/themeNames';
-export { Dialog, Header, IconButton, Menu } from '../app/ui/glass/GlassPrimitives';
+export type { ThemePalette } from '../app/theme/colors.css';
+export {
+  Chip,
+  Dialog,
+  Header,
+  IconButton,
+  Menu,
+  MenuItem,
+  Modal,
+  Surface,
+} from '../app/ui/glass/GlassPrimitives';
 export { PopOut } from '../app/ui/directional';
 export { IconTooltip } from '../app/ui/IconTooltip';
-export { MenuEntry, MenuGroup } from '../app/ui/MenuEntry';
+export { MenuEntry, MenuGroup, MenuSwitchEntry } from '../app/ui/MenuEntry';
+export { ChoiceMenu, type Choice } from '../app/ui/ChoiceMenu';
+export { DialogCloseButton, SheetScrollArea } from '../app/ui/DialogChrome';
+export { ActionDialog } from '../app/ui/ActionDialog';
+export { BottomSheet, type BottomSheetProps } from '../app/ui/BottomSheet';
+export { ModalLayer, type ModalLayerProps, type ModalLayerFocus } from '../app/ui/ModalLayer';
+export { KitButton as Button, type KitButtonProps as ButtonProps } from '../app/ui/kit/Button';
+export { DateField, type DateFieldProps, type DatePreset } from '../app/ui/kit/DateField';
+export { FormSheet, type FormSheetProps } from '../app/ui/kit/FormSheet';
+export { InlineEditableText, type InlineEditableTextProps } from '../app/ui/kit/InlineEditableText';
+export {
+  MemberPicker,
+  type MemberPickerProps,
+  type MemberOption,
+} from '../app/ui/kit/MemberPicker';
+export { MultiSelect, type MultiSelectProps } from '../app/ui/kit/MultiSelect';
+export { NativeSelect, type NativeSelectProps } from '../app/ui/kit/NativeSelect';
+export {
+  PropertyList,
+  PropertyRow,
+  SectionLabel,
+  SheetActions,
+  type PropertyListProps,
+  type PropertyRowProps,
+  type SectionLabelProps,
+  type SheetActionsProps,
+} from '../app/ui/kit/PropertyList';
+export { Select, type SelectProps, type SelectOption } from '../app/ui/kit/Select';
+export { TextAreaField, type TextAreaFieldProps } from '../app/ui/kit/TextAreaField';
+export { TextField, type TextFieldProps } from '../app/ui/kit/TextField';
 export { NavButton, NavItem, NavItemContent } from '../app/ui/nav/NavItem';
 // The app's `Mobile`, `Tablet` or `Desktop`, as it lays out, rendered again when that changes.
 export { useScreenSizeContext as useScreenSize } from '../app/lib/hooks/useScreenSize';
 export { pdfFrameUrl } from '../app/messages/viewers/pdfFrame';
+export { saveFile } from '../app/native/nativeFileSave';
 // The attribute that marks an element whose pinches are its own, which the app's page zoom leaves
 // to it, the one that marks chrome inside it whose pinches stay the app's, and the hook that marks
 // one and hands it those pinches, with their scale and centre.
@@ -71,6 +112,12 @@ const appliedThemeName = (): ThemeName => {
  */
 export const useThemeName = (): ThemeName =>
   useSyncExternalStore(subscribeAppliedTheme, appliedThemeName);
+
+/** The active theme's resolved colours, frozen and shared by all consumers. */
+export const useThemePalette = (): ThemePalette =>
+  // Vanilla Extract doesn't serialize the frozen state. Freeze here so other SDK exports
+  // don't pull the palette table into the bundle.
+  Object.freeze(themePalettes[useThemeName()]);
 
 /** `html` with only what the app keeps of a message's HTML, under the app's default policy. */
 export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);

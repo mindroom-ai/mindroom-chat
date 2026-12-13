@@ -6,11 +6,18 @@ import { globalIgnores } from 'eslint/config';
 import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
+  RAW_FOLDS_SURFACES,
+  RAW_FOLDS_OVERLAYS,
   RUNTIME_GLOBALS,
   TYPE_AWARE_RULES,
   createCommonConfigs,
   logicalSidesOverrides,
+  rawFoldsRestrictions,
 } from './scripts/eslint-shared.mjs';
+import {
+  LEGACY_FOLDS_OVERLAY_FILES,
+  LEGACY_RAW_CONTROL_FILES,
+} from './scripts/eslint-legacy-ui.mjs';
 
 const ROOT_DIR = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -32,25 +39,12 @@ function typeScriptFiles() {
   ].filter((file) => /\.tsx?$/.test(file));
 }
 
-// Menus, dialogs, modals and headers come from the glass primitives, which give every surface
-// the same material; only the adapter itself may use the raw folds components.
-const GLASS_SURFACE_MESSAGE =
-  'Use the shared surface from src/app/ui/glass/GlassPrimitives instead of the raw folds component.';
-const RAW_FOLDS_SURFACES = ['default', 'Menu', 'MenuItem', 'Modal', 'Dialog', 'Header'];
-const GLASS_RESTRICTIONS = {
-  paths: [
-    // Named and default imports of the raw surfaces; `import *` and `export *` count too.
-    { name: 'folds', importNames: RAW_FOLDS_SURFACES, message: GLASS_SURFACE_MESSAGE },
-    { name: 'folds/dist', message: GLASS_SURFACE_MESSAGE },
-  ],
-  patterns: [
-    {
-      // Any deep import of folds, except its stylesheet.
-      group: ['folds/*', '!folds/dist', 'folds/dist/*', '!folds/dist/style.css'],
-      message: GLASS_SURFACE_MESSAGE,
-    },
-  ],
-};
+// Glass primitives share surface material and menu styling. Only the adapter itself may use
+// the corresponding raw folds components.
+const GLASS_RESTRICTIONS = rawFoldsRestrictions(
+  RAW_FOLDS_SURFACES,
+  'Use the shared surface from src/app/ui/glass/GlassPrimitives instead of the raw folds component.'
+);
 
 // Module-level atoms come from jotai's own `atom`, which the account state test follows to find
 // account state an account would leave behind (shell/accountState.test.ts); these entry points and
@@ -88,7 +82,7 @@ const IMPORT_RESTRICTIONS = {
   ],
 };
 
-const TESTS = ['**/*.test.{ts,tsx}', '**/__tests__/**'];
+const TESTS = ['**/*.test.{ts,tsx,js,jsx,mjs,cjs}', '**/__tests__/**'];
 
 const DESKTOP_BRIDGE_MESSAGE =
   'Use desktopBridge or isDesktopApp from src/app/lib/nativeShell instead.';
@@ -118,10 +112,10 @@ const LAYERS = [
   ['lib', 'src/boot', 'src/types'],
   ['config', 'i18n', 'preferences', 'routes', 'shortcuts', 'src/sw'],
   ['diagnostics', 'native', 'ui'],
-  ['matrix', 'theme'],
+  ['desktop-profiles', 'matrix', 'theme'],
   ['avatars', 'navigation', 'plugins', 'rich-text', 'server-admin', 'ui-actions', 'usage'],
   ['computer', 'emoji', 'event-store', 'models'],
-  ['approvals', 'bug-reports', 'calls', 'connections', 'editor'],
+  ['agent-audit', 'approvals', 'bug-reports', 'calls', 'connections', 'editor'],
   ['members', 'messages'],
   ['canvas', 'composer', 'notifications', 'schedules', 'search', 'subagents'],
   ['triggers'],
@@ -230,6 +224,28 @@ export default [
     },
   },
   {
+    name: 'mindroom/native-glass-overlays',
+    files: ['src/**/*.{ts,tsx,js,jsx,mjs,cjs}'],
+    ignores: ['src/app/ui/**', ...TESTS, ...LEGACY_FOLDS_OVERLAY_FILES],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          ...IMPORT_RESTRICTIONS,
+          patterns: [
+            ...IMPORT_RESTRICTIONS.patterns,
+            {
+              group: ['folds'],
+              importNames: RAW_FOLDS_OVERLAYS,
+              message:
+                'Use ModalLayer, ActionDialog, BottomSheet or FormSheet from src/app/ui for overlays.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // CommonJS files load modules with `require`.
     files: ['**/*.cjs'],
     rules: {
@@ -279,14 +295,13 @@ export default [
       'no-restricted-syntax': ['error', ...DESKTOP_BRIDGE_SYNTAX],
     },
   },
-  // Physical sides in styles (scripts/eslint-shared.mjs), keeping the bridge syntax checks.
-  ...logicalSidesOverrides('src/', TESTS).map((override) => ({
-    ...override,
-    rules: {
-      ...override.rules,
-      'no-restricted-syntax': [...override.rules['no-restricted-syntax'], ...DESKTOP_BRIDGE_SYNTAX],
+  ...logicalSidesOverrides('src/', TESTS, {
+    base: DESKTOP_BRIDGE_SYNTAX,
+    controls: {
+      ignores: ['src/app/ui/**', ...LEGACY_RAW_CONTROL_FILES],
+      message: 'Use Quiet Glass form controls from src/app/ui/kit or a shared dialog layer.',
     },
-  })),
+  }),
   {
     // Domain layers (LAYERS above). Zones resolve from this directory, so the
     // rule does not depend on the directory ESLint runs in.

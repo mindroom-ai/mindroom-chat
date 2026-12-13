@@ -41,7 +41,7 @@ test('supports three stored accounts with route restore across switches', async 
   await page.goto('/home/create/');
   await expect(page).toHaveURL(/\/home\/create\/?$/);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, {
     homeserver,
     username: secondaryCredentials!.username,
@@ -54,7 +54,7 @@ test('supports three stored accounts with route restore across switches', async 
   await page.goto('/home/join/');
   await expect(page).toHaveURL(/\/home\/join\/?$/);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, {
     homeserver,
     username: thirdCredentials!.username,

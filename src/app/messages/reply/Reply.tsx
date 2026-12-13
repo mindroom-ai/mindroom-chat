@@ -80,6 +80,8 @@ type ReplyProps = {
   replyEventId: string;
   /** The thread the replied-to event belongs to, when known. */
   threadRootId?: string;
+  /** Display count from the timeline, when it has folded loaded replies. */
+  threadReplyCount?: number;
   timelineSet?: EventTimelineSet;
   /** Hides the thread indicator, for replies shown inside that thread. */
   hideThreadIndicator?: boolean;
@@ -94,6 +96,7 @@ export const Reply = as<'div', ReplyProps>(
       room,
       replyEventId,
       threadRootId,
+      threadReplyCount,
       timelineSet,
       hideThreadIndicator,
       onClick,
@@ -127,6 +130,7 @@ export const Reply = as<'div', ReplyProps>(
             data-event-id={threadRootId}
             room={room}
             threadRootId={threadRootId}
+            threadReplyCount={threadReplyCount}
             timelineSet={timelineSet}
             onClick={onThreadClick}
           />

@@ -24,6 +24,7 @@ import { Icon, Icons, Text } from 'folds';
 import * as css from '../../rich-text/CustomHtml.css';
 import * as footnoteCss from '../../rich-text/Footnote.css';
 import * as taskListCss from '../../rich-text/TaskList.css';
+import * as disclosureCss from './RevealDetails.css';
 import { renderCustomHtmlElement } from './customHtmlRenderers';
 import { InlineImage } from './InlineImage';
 import { MermaidBlock } from './MermaidBlock';
@@ -34,9 +35,9 @@ import { FootnoteItem, FootnoteLink } from '../../rich-text/Footnote';
 import { isFootnoteHref, isFootnoteId } from '../../rich-text/sanitize';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
-import { Callout, extractCallout } from '../../rich-text/Callout';
+import { Callout } from '../../rich-text/Callout';
+import { extractCallout } from '../../rich-text/extractCallout';
 import { TaskListItem, extractTaskListItem, hasTaskListMarker } from '../../rich-text/TaskList';
-import { useDetailsRevealOnOpen } from '../../ui/disclosureReveal';
 import { stripBidiControls } from '../../rich-text/linkDestination';
 import { revealDirectionControls } from '../../ui/directional';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
@@ -479,10 +480,18 @@ export function CodeBlock({ children = [], opts, highlightRegex }: CodeBlockProp
   );
 }
 
-/** Native `<details>` disclosure with clamped scroll reveal when opened by the reader. */
-function RevealDetails(props: ComponentPropsWithoutRef<'details'>) {
-  const revealRef = useDetailsRevealOnOpen();
-  return <details {...props} ref={revealRef} />;
+/** Styles native `<details>` so the summary and body align, without scrolling on open. */
+function RevealDetails({ children, className, ...props }: ComponentPropsWithoutRef<'details'>) {
+  const nodes = React.Children.toArray(children);
+  const summaryEnd =
+    nodes.findIndex((child) => React.isValidElement(child) && child.type === 'summary') + 1;
+  const body = nodes.slice(summaryEnd);
+  return (
+    <details {...props} className={classNames(disclosureCss.Disclosure, className)}>
+      {nodes.slice(0, summaryEnd)}
+      {body.length > 0 && <div className={disclosureCss.Body}>{body}</div>}
+    </details>
+  );
 }
 
 /**

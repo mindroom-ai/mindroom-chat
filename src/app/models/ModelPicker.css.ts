@@ -31,13 +31,6 @@ const centeredRow = (gap: string): StyleRule => ({
 
 const ellipsis: StyleRule = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
-// Text fields and selects of the picker.
-const field = {
-  color: color.SurfaceVariant.OnContainer,
-  border: hairline(color.SurfaceVariant.ContainerLine),
-  backgroundColor: color.SurfaceVariant.Container,
-} as const;
-
 // A hover fill and a focus ring in the colors of the control's tone.
 const hoverAndFocus = (fill: string, ring: string) =>
   ({
@@ -268,32 +261,6 @@ export const Controls = style([
   },
 ]);
 
-export const SearchRow = style([
-  centeredRow(config.space.S200),
-  field,
-  {
-    height: toRem(32),
-    paddingInline: config.space.S200,
-    borderRadius: config.radii.R300,
-    selectors: {
-      '&:focus-within': { borderColor: color.Primary.Main },
-    },
-  },
-]);
-
-export const SearchIcon = style([muted, { flexShrink: 0 }]);
-
-export const SearchInput = style({
-  ...blend,
-  flex: '1 1 auto',
-  minWidth: 0,
-  border: 'none',
-  outline: 'none',
-  fontSize: config.fontSize.T300,
-  padding: 0,
-  selectors: { '&::placeholder': { color: 'inherit', opacity: config.opacity.Placeholder } },
-});
-
 export const RuntimeRow = style([
   centeredRow(config.space.S200),
   {
@@ -303,18 +270,6 @@ export const RuntimeRow = style([
 ]);
 
 export const RuntimeLabel = style([muted, { flexShrink: 0 }]);
-
-export const RuntimeSelect = style([
-  field,
-  {
-    flex: '1 1 auto',
-    minWidth: 0,
-    font: 'inherit',
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S200,
-    borderRadius: config.radii.R300,
-  },
-]);
 
 export const StatusRow = style([
   centeredRow(config.space.S200),
@@ -345,17 +300,6 @@ export const ErrorActions = style({
   display: 'flex',
   justifyContent: 'flex-end',
 });
-
-export const TextButton = style([
-  control,
-  {
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S200,
-    borderRadius: config.radii.R300,
-    fontWeight: config.fontWeight.W500,
-    selectors: hoverAndFocus(color.Critical.ContainerHover, color.Critical.Main),
-  },
-]);
 
 // The highlight shows the row the keys are on; the list itself draws no focus ring.
 export const Results = style([

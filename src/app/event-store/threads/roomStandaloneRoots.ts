@@ -34,7 +34,7 @@ import { createPreferLiveHydrator } from '../cache/preferLiveHydrator';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootCandidate } from './compactThreadRootData';
-import { isVisibleThreadTextMessageEventType } from './threadUtils';
+import { THREAD_MESSAGE_EVENT_TYPES, isVisibleThreadTextMessageEventType } from './threadUtils';
 import type { SyncEngine } from '../engine/types';
 import { createThreadListRetry } from './threadListRetry';
 import { getRoomPinnedEventIds } from './threadPinning';
@@ -275,7 +275,9 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     return;
   }
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
-    room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
+    room: {
+      timeline: { types: [...THREAD_MESSAGE_EVENT_TYPES] },
+    },
   });
   const { pendingEdits } = catalog; // Carry unmatched edits forward with the filtered cursor.
   const visited = new Set<string>();

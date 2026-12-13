@@ -2,9 +2,11 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   Fragment,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FocusEvent,
   type KeyboardEventHandler,
   type MouseEvent,
@@ -25,7 +27,6 @@ import {
   Icon,
   IconButton,
   Icons,
-  Line,
   Text,
   color,
   config,
@@ -33,9 +34,9 @@ import {
   type IconSrc,
   type RectCords,
 } from 'folds';
-import { PopOut } from '../ui/directional';
+import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
-import { Menu } from '../ui/glass/GlassPrimitives';
+import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { ForkIcon } from './ForkIcon';
@@ -46,7 +47,8 @@ import { useMemberEventParser } from './useMemberEventParser';
 import { describeRoomStateChange, RoomStateSentence } from './roomStateChange';
 import { Time } from './Time';
 import type { ReplyTiming } from './replyTiming';
-import { LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
+import { LONG_PRESS_MS, LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
+import { today } from '../lib/time';
 import {
   AvatarBase,
   BubbleLayout,
@@ -62,14 +64,16 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { MessageLayout, settingsAtom, type MessageSpacing } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
-import { canEditEvent, getMemberAvatarMxc, getMemberDisplayName } from '../matrix/room';
+import { getMemberAvatarMxc, getMemberDisplayName } from '../matrix/room';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
-import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
+import { FORWARD_SOURCE_KEY, readForwardSourceRef } from '../matrix/protocol/forwardSource';
 import type { LongTextSource } from '../matrix/protocol/longText';
-import { getViaServers } from '../matrix/via-servers';
+import { canEditMessageEvent } from './edit/canEditMessageEvent';
 import { MessageEditor } from './edit/MessageEditor';
+import type { MessageEditDraft } from './edit/useMessageEditDraft';
 import { MessageBugReportItem, useCanReportMessageBug } from '../bug-reports/MessageBugReportItem';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -78,6 +82,7 @@ import { MidTurnLiveChip } from './agent-run/MidTurnLiveChip';
 import {
   isKeyboardFocus,
   MessageInlineCanvasContext,
+  useReadingToolbarFit,
   useToolbarClearance,
 } from './hoverToolbarPlacement';
 import { getSenderNameTone } from './senderNameTone';
@@ -86,19 +91,30 @@ import {
   AiRunMenuItem,
   DownloadOriginalMenuItem,
   useMessageControls,
+  type AiRunControlsRenderProps,
 } from './MessageControls';
 import { AiRunDetailsTarget as aiRunDetailsTarget } from './MessageControls.css';
-import { isCopyTextMessageContent } from './messageCopyText';
-import { MessageToolbarCopyButton, resolveMessageCopyTexts } from './MessageToolbarCopyButton';
+import { isCopyTextMessageContent, resolveMessageCopyTexts } from './messageCopyText';
+import { MessageToolbarCopyButton } from './MessageToolbarCopyButton';
+import { MessageCopyLinkItem } from './MessageCopyLinkItem';
 import {
   MessageAllReactionItem,
   MessageQuickReactions,
+  MessageToolbarQuickReactions,
   type ReactionHandler,
 } from './reactions/MessageReactionActions';
 import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspectionActions';
 import * as css from './styles.css';
 import * as copyCss from './MessageCopyActions.css';
 import * as stateCss from './roomStateChange.css';
+import type { MindroomTransport } from '../computer/mindroomTransport';
+import { MessageRemindItem } from './reminders/MessageRemindItem';
+import { RemindMeDialog } from './reminders/RemindMeDialog';
+import { MessageSaveItem } from './saved/MessageSaveItem';
+import { SavedIndicator } from './saved/SavedIndicator';
+import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
+import { ForwardSourceLabel } from './forward/ForwardSourceLabel';
+import { getForwardSource } from './forward/forwardContent';
 
 type ToolbarActionProps = {
   label: string;
@@ -325,37 +341,6 @@ export function MessageCopyTextItem({
   );
 }
 
-/** "Copy Link": a matrix.to permalink of the message. */
-function MessageCopyLinkItem({
-  room,
-  eventId,
-  onClose,
-}: {
-  room: Room;
-  eventId: string;
-  onClose?: () => void;
-}) {
-  const { t } = useTranslation();
-  const [failed, setFailed] = useState(false);
-  const handleCopy = async () => {
-    const copied = await copyToClipboard(
-      getMatrixToRoomEvent(room.roomId, eventId, getViaServers(room))
-    );
-    setFailed(!copied);
-    if (copied) onClose?.();
-  };
-  return (
-    <MenuEntry
-      label={
-        failed ? t('threadActions.failed') : t('mindroomUi.messages.messageCopyActions.copyLink')
-      }
-      icon={failed ? Icons.Warning : Icons.Link}
-      critical={failed}
-      onSelect={() => void handleCopy()}
-    />
-  );
-}
-
 function MessagePinItem({
   eventId,
   pinned,
@@ -401,7 +386,12 @@ type EventActionItemProps = {
 };
 
 /** "Delete": redacts the message after a confirmation, with an optional reason. */
-function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
+function MessageDeleteItem({
+  room,
+  mEvent,
+  onClose,
+  firstAttachmentName,
+}: EventActionItemProps & { firstAttachmentName?: string | null }) {
   const mx = useMatrixClient();
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -437,10 +427,22 @@ function MessageDeleteItem({ room, mEvent, onClose }: EventActionItemProps) {
       />
       {open && (
         <MessageActionDialog
-          title={t('mindroomUi.messages.messageModerationActions.deleteMessage')}
-          description={t(
-            'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
-          )}
+          title={
+            firstAttachmentName === undefined
+              ? t('mindroomUi.messages.messageModerationActions.deleteMessage')
+              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachment')
+          }
+          description={
+            firstAttachmentName === undefined
+              ? t(
+                  'mindroomUi.messages.messageModerationActions.thisActionIsIrreversibleAreYouSureThatYouWant'
+                )
+              : t('mindroomUi.messages.messageModerationActions.deleteFirstAttachmentDescription', {
+                  filename: firstAttachmentName?.trim()
+                    ? revealDirectionControls(firstAttachmentName)
+                    : t('sharedUi.msgTypeRenderers.unnamedFile'),
+                })
+          }
           reasonLabel={`${t('mindroomUi.messages.messageModerationActions.reason')} ${t(
             'mindroomUi.messages.messageModerationActions.optional'
           )}`}
@@ -539,6 +541,10 @@ type MessageAppearance = {
   embedded?: boolean;
   /** IDs of all group members, including the anchor. A group has no single-event controls. */
   groupedEventIds?: readonly string[];
+  /** Events whose live status belongs under this row without changing its action target. */
+  midTurnStatusEventIds?: readonly string[];
+  /** The name of the grouped send's anchor attachment, or null when it has no name. */
+  firstAttachmentName?: string | null;
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
@@ -553,6 +559,9 @@ export type MessageProps = MessageSubject &
   MessageAppearance & {
     /** Shows the inline editor in place of the body. */
     edit?: boolean;
+    editDraft?: MessageEditDraft;
+    /** The caption's event and shown content for text actions; the caller draws its editor. */
+    inlineCaption?: { event: MatrixEvent; content: Record<string, unknown> };
     onEditId?: (eventId: string | undefined) => void;
     onUserClick?: MouseEventHandler<HTMLButtonElement>;
     onUsernameClick?: MouseEventHandler<HTMLButtonElement>;
@@ -562,6 +571,8 @@ export type MessageProps = MessageSubject &
     canReplyInThread?: boolean;
     /** A message shown in a thread it does not belong to (a fork's prefix): opens it in its own. */
     onOpenInOriginalThread?: () => void;
+    /** The owning row identifies this message as a thread root even without SDK metadata. */
+    sourceIsThreadRoot?: boolean;
     /** Starts a fork of the message's thread that holds the thread up to this message. */
     onForkClick?: (eventId: string) => void;
     /** Opens the target-room picker to fork the message's thread up to this message into another room. */
@@ -579,11 +590,12 @@ export type MessageProps = MessageSubject &
     ref?: Ref<HTMLDivElement>;
   };
 
-type MessageMenuContentProps = Pick<
+type MessageMenuProps = Pick<
   MessageProps,
   | 'room'
   | 'mEvent'
   | 'canDelete'
+  | 'firstAttachmentName'
   | 'canPinEvent'
   | 'canSendReaction'
   | 'canReplyInThread'
@@ -595,7 +607,12 @@ type MessageMenuContentProps = Pick<
   | 'onForkToRoomClick'
   | 'onReactionToggle'
 > & {
+  anchor: RectCords;
+  shown: boolean;
+  hideMenu: () => () => void;
+  time?: ReactNode;
   content: Record<string, unknown>;
+  copyOriginalContent: Record<string, unknown>;
   resolvedLongTextContent?: Record<string, unknown>;
   longTextSource?: LongTextSource;
   longTextLoading: boolean;
@@ -603,17 +620,18 @@ type MessageMenuContentProps = Pick<
   canEdit: boolean;
   imagePackRooms: Room[];
   onOpenAiRun?: () => void;
+  onForward: () => void;
+  onRemind: (route: MindroomTransport) => void;
   onAddReaction: () => void;
   onEdit: () => void;
   onClose: () => void;
 };
 
 /**
- * Grouped message context menu body, mounted only while the menu is open so its hooks
- * (developer tools, pinning, bug-report visibility) add zero per-row overhead.
+ * Message context menu. Mount its action checks only on request and its trap only with actions.
  */
-function MessageMenuContent(props: MessageMenuContentProps) {
-  const { room, mEvent, content, longTextSource, onClose } = props;
+function MessageMenu(props: MessageMenuProps) {
+  const { room, mEvent, content, longTextSource, onClose, anchor, shown } = props;
   const client = useMatrixClient();
   const { t } = useTranslation();
   const [developerTools] = useSetting(settingsAtom, 'developerTools');
@@ -685,6 +703,30 @@ function MessageMenuContent(props: MessageMenuContentProps) {
             onClose={onClose}
           />
         ),
+        confirmed && !mEvent.status && !mEvent.isRedacted() && (
+          <MessageSaveItem
+            key="save"
+            reference={{
+              room_id: room.roomId,
+              event_id: eventId,
+              thread_root_id: mEvent.threadRootId === eventId ? undefined : mEvent.threadRootId,
+            }}
+            onClose={onClose}
+          />
+        ),
+        confirmed && !mEvent.status && !mEvent.isRedacted() && (
+          <MessageRemindItem key="remind" roomId={room.roomId} onOpen={props.onRemind} />
+        ),
+        getForwardSource(room, mEvent) && (
+          <MenuEntry
+            key="forward"
+            label={t('featureUi.forwardMessage.action')}
+            icon={Icons.ArrowRight}
+            directional
+            aria-haspopup="dialog"
+            onSelect={props.onForward}
+          />
+        ),
       ],
     },
     {
@@ -697,7 +739,7 @@ function MessageMenuContent(props: MessageMenuContentProps) {
           <MessageCopyTextItem
             key="copy-text"
             content={content}
-            originalContent={mEvent.getContent()}
+            originalContent={props.copyOriginalContent}
             resolvedContent={props.resolvedLongTextContent}
             toolRows={props.toolRows}
             loading={props.longTextLoading}
@@ -773,7 +815,13 @@ function MessageMenuContent(props: MessageMenuContentProps) {
       id: 'critical',
       items: [
         confirmed && props.canDelete && (
-          <MessageDeleteItem key="delete" room={room} mEvent={mEvent} onClose={onClose} />
+          <MessageDeleteItem
+            key="delete"
+            room={room}
+            mEvent={mEvent}
+            onClose={onClose}
+            firstAttachmentName={props.firstAttachmentName}
+          />
         ),
         confirmed && senderId !== client.getUserId() && (
           <MessageReportItem key="report" room={room} mEvent={mEvent} onClose={onClose} />
@@ -784,15 +832,60 @@ function MessageMenuContent(props: MessageMenuContentProps) {
     .map((group) => ({ ...group, items: group.items.filter(Boolean) }))
     .filter((group) => group.items.length > 0);
 
+  const hasItems = groups.length > 0;
+  useLayoutEffect(() => {
+    if (!hasItems) onClose();
+  }, [hasItems, onClose]);
+  if (!hasItems) return null;
+
+  const side = popOutSide(anchor);
   return (
-    <div className={css.MessageMenuRows}>
-      {groups.map((group, index) => (
-        <Fragment key={group.id}>
-          {index > 0 && <Line variant="Surface" size="300" />}
-          <MenuGroup label={group.label}>{group.items}</MenuGroup>
-        </Fragment>
-      ))}
-    </div>
+    <PopOut
+      anchor={anchor}
+      position={side}
+      align="End"
+      offset={POP_OUT_OFFSET}
+      content={
+        <DialogOpenerContext value={props.hideMenu}>
+          <FocusTrap
+            active={shown}
+            focusTrapOptions={{
+              initialFocus: false,
+              returnFocusOnDeactivate: false,
+              clickOutsideDeactivates: () => {
+                onClose();
+                return true;
+              },
+              escapeDeactivates: () => {
+                onClose();
+                return true;
+              },
+            }}
+          >
+            {/* The entries scroll inside the menu's rim, which stays put around them. */}
+            <Menu
+              style={{
+                minWidth: `min(${toRem(220)}, calc(100vw - 1rem))`,
+                maxWidth: 'calc(100vw - 1rem)',
+                maxHeight: popOutMaxHeight(anchor, side),
+                display: shown ? 'flex' : 'none',
+                flexDirection: 'column',
+              }}
+            >
+              {props.time}
+              <div className={css.MessageMenuRows}>
+                {groups.map((group, index) => (
+                  <Fragment key={group.id}>
+                    {index > 0 && <Line variant="Surface" size="300" />}
+                    <MenuGroup label={group.label}>{group.items}</MenuGroup>
+                  </Fragment>
+                ))}
+              </div>
+            </Menu>
+          </FocusTrap>
+        </DialogOpenerContext>
+      }
+    />
   );
 }
 
@@ -848,6 +941,10 @@ const popOutMaxHeight = (anchor: RectCords, side: 'Top' | 'Bottom'): string => {
  */
 const ROW_FOCUSABLE =
   'a, button, input, textarea, select, summary, [role="button"], [contenteditable="true"], [tabindex]';
+const isDirectPointer = (pointer?: string): boolean => pointer === 'touch' || pointer === 'pen';
+const isReadingBody = (target: Element): boolean =>
+  target.closest('[data-reading-body]') !== null &&
+  !target.closest('audio[controls], video[controls]');
 
 /** A zero-size anchor at one viewport point, so a pop-out opens next to the pointer. */
 const pointRect = (left: number, top: number): RectCords => ({
@@ -865,9 +962,13 @@ export function Message({
   collapse,
   embedded,
   groupedEventIds,
+  midTurnStatusEventIds,
+  firstAttachmentName,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
+  editDraft,
+  inlineCaption,
   onEditId,
   canDelete = false,
   canSendReaction = false,
@@ -890,6 +991,7 @@ export function Message({
   onReplyClick,
   canReplyInThread = true,
   onOpenInOriginalThread,
+  sourceIsThreadRoot,
   onForkClick,
   onForkToRoomClick,
   onReactionToggle,
@@ -902,8 +1004,18 @@ export function Message({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const grouped = Boolean(groupedEventIds?.length);
+  const reading = usePhoneReadingLayout(messageLayout) && !embedded;
+  // A tap starts with its fallback menu anchor, then holds the fitted identity width.
+  const [phoneTap, setPhoneTap] = useState<RectCords | number>();
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
+  const menuOpener = useRef<{ element: HTMLElement; fromTap: boolean }>(undefined);
+  const openMenu = useCallback((at: RectCords, element: HTMLElement, fromTap = false) => {
+    menuOpener.current = { element, fromTap };
+    setMenuAnchor(at);
+  }, []);
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [remindOpen, setRemindOpen] = useState<MindroomTransport>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
   // The menu's entries keep the dialogs they open: the menu hides while one is open rather than
   // stay open behind it, and the entry closes the menu with its dialog.
@@ -928,48 +1040,112 @@ export function Message({
   });
   const { focusWithinProps } = useFocusWithin({
     onFocusWithinChange: (inside: boolean) => {
-      if (!inside) setFocusInside(false);
+      if (!inside) {
+        setFocusInside(false);
+        setPhoneTap(undefined);
+      }
     },
   });
-  // The kind of pointer that pressed in the row, until the focus that press gives arrives.
-  const pressedPointer = useRef<string>(undefined);
+  // The pointer and where it pressed, until the press gives focus, clicks or is cancelled.
+  const pressedPointer = useRef<{ pointerType: string; onControl: boolean }>(undefined);
+  const returningTapFocus = useRef(false);
+  const tapReturnTarget = (element: HTMLElement) => {
+    // The focus trap uses the returned target synchronously, if it restores focus at all.
+    returningTapFocus.current = true;
+    queueMicrotask(() => {
+      returningTapFocus.current = false;
+    });
+    return element;
+  };
+  const toolbarRef = useRef<HTMLDivElement>(null);
   // Whether text was selected when a press that opens a context menu (a right click, or a
   // Control click on macOS) went down, until its contextmenu event. Safari selects the word
   // under the pointer between the two; that word is the click's, not the reader's selection.
   const selectedAtMenuPress = useRef<boolean>(undefined);
-  // Whether a touch or pen press went down while the focus showed the toolbar, until its click.
-  const tapWhileShown = useRef(false);
+  // The existing click either toggles a focus toolbar or answers a plain reading body tap.
+  const tapIntent = useRef<true | { x: number; y: number; time: number }>(undefined);
   const noteRowPointer = (evt: PointerEvent<HTMLDivElement>) => {
     // The row's portaled dialogs do not press or focus the row itself.
     if (!evt.currentTarget.contains(evt.target as Node)) return;
-    pressedPointer.current = evt.pointerType;
+    const pressTarget =
+      evt.target instanceof Element ? evt.target : (evt.target as Node).parentElement;
+    const onControl =
+      !!pressTarget &&
+      !toolbarRef.current?.contains(pressTarget) &&
+      pressTarget.closest(ROW_FOCUSABLE) !== evt.currentTarget;
+    pressedPointer.current = { pointerType: evt.pointerType, onControl };
     if (grouped) return;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
-    tapWhileShown.current =
-      !hasInlineCanvas && evt.pointerType !== 'mouse' && focusInside && !edit && !hasSelectedText();
+    tapIntent.current = undefined;
+    if (!edit && evt.pointerType !== 'mouse' && !hasSelectedText()) {
+      if (reading && isDirectPointer(evt.pointerType)) {
+        if (
+          evt.isPrimary &&
+          evt.button === 0 &&
+          !onControl &&
+          pressTarget &&
+          isReadingBody(pressTarget)
+        ) {
+          tapIntent.current = { x: evt.clientX, y: evt.clientY, time: evt.timeStamp };
+        }
+      } else if (!hasInlineCanvas && focusInside) {
+        tapIntent.current = true;
+      }
+    }
     const opensMenu = evt.button === 2 || (evt.button === 0 && evt.ctrlKey);
     selectedAtMenuPress.current = opensMenu ? hasSelectedText() : undefined;
   };
   // The kind of pointer that last pressed on the header's time: a touch there unfolds the time,
   // other pointers open the reply details. A touchscreen laptop's primary pointer hovers too.
   const timePointer = useRef<string>(undefined);
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on one
-  // of the row's controls, such as a streaming reply's Stop, does not: the focus stayed in the
-  // row and kept the toolbar open over the message above it. A tap on one of the toolbar's own
-  // buttons keeps it: Chromium focuses the button on the tap's mousedown, and a toolbar hidden
-  // then is gone before the click, so Reply did nothing.
+  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on
+  // a nested control, such as a streaming reply's Stop, should not open it. A tap on one of the
+  // toolbar's own buttons keeps it: Chromium focuses the button on the tap's mousedown, and a
+  // toolbar hidden then is gone before the click, so Reply did nothing.
   const noteRowFocus = (evt: FocusEvent<HTMLDivElement>) => {
-    if (!evt.currentTarget.contains(evt.target)) return;
-    const pointer = pressedPointer.current;
+    const row = evt.currentTarget;
+    if (!row.contains(evt.target)) return;
+    const { pointerType: pointer, onControl: fromControl } = pressedPointer.current ?? {};
     pressedPointer.current = undefined;
-    const tapped = evt.target === evt.currentTarget || !!toolbarRef.current?.contains(evt.target);
-    setFocusInside(
+    if (returningTapFocus.current) {
+      setFocusInside(false);
+      return;
+    }
+    // A nested control tap can move focus from Reply back to the row on WebKit. Keep a toolbar
+    // that focus was already showing in this row, without opening one that was closed.
+    const keepOpen = focusInside && row.contains(evt.relatedTarget);
+    if (reading && !grouped && isDirectPointer(pointer)) {
+      // Touch focus precedes click. Do not briefly apply the legacy toolbar's body clearance.
+      setFocusInside(keepOpen);
+      return;
+    }
+    const tapped =
+      (evt.target === row && (!fromControl || keepOpen)) ||
+      !!toolbarRef.current?.contains(evt.target);
+    // Focus returned by an overlay to a tap opener isn't keyboard focus.
+    const show =
       isKeyboardFocus(evt.target) ||
-        pointer === undefined ||
-        (pointer !== 'mouse' && tapped && !hasInlineCanvas)
-    );
+      (pointer === undefined
+        ? !(reading && menuOpener.current?.fromTap)
+        : pointer !== 'mouse' && tapped && !hasInlineCanvas);
+    setFocusInside(show);
+    if (
+      pointer !== undefined &&
+      pointer !== 'mouse' &&
+      fromControl &&
+      evt.target === row &&
+      !show
+    ) {
+      // WebKit touch/pen presses can focus the row for a nested control. Wait a task so focus
+      // has bubbled to useFocusWithin before blurring, and the next tap can focus the row again.
+      window.setTimeout(() => {
+        if (document.activeElement === row) row.blur();
+      }, 0);
+    }
+  };
+  const clearRowPress = () => {
+    pressedPointer.current = undefined;
   };
   // A tap on the message itself hides the toolbar its focus showed: the row keeps the focus, so
   // the tap gives no focus event, and iOS WebKit does not blur the row for a tap on its text.
@@ -977,13 +1153,13 @@ export function Message({
   // on one of the row's controls, on the toolbar or inside the row's pop-outs, which React
   // passes up through their portals, keeps it, as do the tap that ends a text selection and a
   // menu or an emoji board left open.
-  const hideToolbarOnTap = (evt: MouseEvent<HTMLDivElement>) => {
-    const shownAtPress = tapWhileShown.current;
-    tapWhileShown.current = false;
+  const handleRowTap = (evt: MouseEvent<HTMLDivElement>) => {
+    const intent = tapIntent.current;
+    tapIntent.current = undefined;
     const row = evt.currentTarget;
     const target = evt.target as Element;
     if (
-      !shownAtPress ||
+      !intent ||
       menuAnchor ||
       emojiAnchor ||
       hasSelectedText() ||
@@ -992,12 +1168,35 @@ export function Message({
       target.closest(ROW_FOCUSABLE) !== row
     )
       return;
+    if (intent !== true) {
+      if (
+        !reading ||
+        edit ||
+        evt.defaultPrevented ||
+        !evt.detail ||
+        !isReadingBody(target) ||
+        evt.timeStamp - intent.time >= LONG_PRESS_MS ||
+        Math.hypot(evt.clientX - intent.x, evt.clientY - intent.y) > LONG_PRESS_SLOP
+      )
+        return;
+      setPointerInside(false);
+      if (!phoneTap) {
+        setFocusInside(false);
+        setPhoneTap(pointRect(evt.clientX, evt.clientY));
+        return;
+      }
+      setPhoneTap(undefined);
+    }
     setFocusInside(false);
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
-  const rowActive = !edit && (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor);
-  const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
+  const rowActive =
+    !edit &&
+    (pointerInside ||
+      focusInside ||
+      (!(reading && menuOpener.current?.fromTap) &&
+        (!!menuAnchor || !!emojiAnchor || forwardOpen || !!remindOpen)));
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
   const setBaseRef = useCallback(
@@ -1009,16 +1208,35 @@ export function Message({
     [ref]
   );
 
-  const clearance = useToolbarClearance(baseRef, toolbarRef, toolbarVisible);
+  const readingToolbar = reading && !edit && !grouped && !!phoneTap;
+  const floatingToolbar = !readingToolbar && !grouped && rowActive && !hasInlineCanvas;
+  const identityWidth =
+    readingToolbar && !hasInlineCanvas && typeof phoneTap === 'number' ? phoneTap : undefined;
+  const fitReadingToolbar = useCallback(
+    (width?: number) => {
+      setPhoneTap(width);
+      if (width === undefined && typeof phoneTap === 'object' && baseRef.current) {
+        openMenu(phoneTap, baseRef.current, true);
+      }
+    },
+    [phoneTap, openMenu]
+  );
+  useReadingToolbarFit(baseRef, toolbarRef, readingToolbar ? fitReadingToolbar : undefined);
+  const clearance = useToolbarClearance(baseRef, toolbarRef, floatingToolbar);
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
   const confirmed = isConfirmedMatrixEventId(eventId);
   const trustVersion = useAgentTrustVersion(room.roomId);
+  const textEvent = inlineCaption?.event ?? mEvent;
   const content = useMemo(() => {
     void trustVersion;
-    return resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>();
-  }, [mEvent, resolvedMessageContent, trustVersion]);
+    return (
+      inlineCaption?.content ??
+      resolvedMessageContent ??
+      textEvent.getContent<Record<string, unknown>>()
+    );
+  }, [inlineCaption?.content, resolvedMessageContent, textEvent, trustVersion]);
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
   const {
@@ -1026,20 +1244,28 @@ export function Message({
     longTextSource,
     resolvedLongTextContent,
     longTextLoading,
-  } = useMessageControls(content, !!menuAnchor, mEvent);
+  } = useMessageControls(content, !!menuAnchor, textEvent);
   const aiRunInfo = grouped ? undefined : runInfo;
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
     !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
-      ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
+      ? (midTurnStatusEventIds ?? groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
-  // The sender edits their own confirmed text messages, long texts included.
-  const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
-  const startEdit = () => onEditId?.(eventId);
-  const dismissMenu = () => setMenuAnchor(undefined);
-  const menuSide = menuAnchor ? popOutSide(menuAnchor) : 'Bottom';
+  const canEdit = !!onEditId && confirmed && canEditMessageEvent(client, textEvent);
+  const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
+  const dismissMenu = useCallback(() => setMenuAnchor(undefined), []);
+  const restoreMenuOpener = () => {
+    const opener = menuOpener.current;
+    setFocusInside(!opener?.fromTap);
+    // Return focus after the dialog unmounts, before the overlay observer's fallback.
+    window.setTimeout(() => {
+      const target = opener?.element.isConnected ? opener.element : baseRef.current;
+      if (target)
+        (opener?.fromTap ? tapReturnTarget(target) : target).focus({ preventScroll: true });
+    }, 0);
+  };
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
   // A right click opens the message's menu where the pointer is. A menu key has no press before
   // it, so text selected then is the reader's. Right clicks inside the row's own pop-outs and
@@ -1057,7 +1283,7 @@ export function Message({
     evt.preventDefault();
     // The word the click selected would stay highlighted under the menu.
     if (hasSelectedText()) document.getSelection()?.removeAllRanges();
-    setMenuAnchor(pointRect(evt.clientX, evt.clientY));
+    openMenu(pointRect(evt.clientX, evt.clientY), evt.currentTarget);
   };
   // Handle the menu shortcuts directly: Chromium on macOS does not emit contextmenu for Shift+F10.
   const openMenuFromKey: KeyboardEventHandler<HTMLDivElement> = (evt) => {
@@ -1079,20 +1305,22 @@ export function Message({
     const end = getComputedStyle(row).direction === 'rtl' ? rect.left : rect.right;
     const top = Math.min(window.innerHeight, Math.max(0, rect.top));
     const bottom = Math.min(window.innerHeight, Math.max(0, rect.bottom));
-    setMenuAnchor(pointRect(Math.min(window.innerWidth, Math.max(0, end)), (top + bottom) / 2));
+    openMenu(pointRect(Math.min(window.innerWidth, Math.max(0, end)), (top + bottom) / 2), row);
   };
   // A long press opens it where the finger rests, on touch screens whose browser fires no
   // contextmenu for one (iOS Safari). Touches inside the row's own pop-outs, which React passes
-  // up through their portals, are not the row's. Reaction chips handle their own holds. A long
+  // up through their portals, are not the row's. Reaction chips and photos handle their own holds. A long
   // press on text belongs to the platform, which selects the word and shows handles and Copy.
   // A tap shows the toolbar, whose More Options opens the menu too. Text selected before does
   // not hold a press off the text back; the menu clears it when it opens.
   const longPress = useLongPress(
-    (x, y) => setMenuAnchor(pointRect(x, y)),
+    (x, y) => {
+      if (baseRef.current) openMenu(pointRect(x, y), baseRef.current);
+    },
     (evt) =>
       !edit &&
       evt.currentTarget.contains(evt.target as Node) &&
-      !(evt.target as Element).closest('[data-reaction-chip]') &&
+      !(evt.target as Element).closest('[data-reaction-chip], [data-photo-preview]') &&
       !wantsBrowserMenu(evt.target, false),
     (target, x, y, element) =>
       !edit &&
@@ -1109,8 +1337,10 @@ export function Message({
     ? (mxcUrlToHttp(client, avatarMxc, useAuthentication, 96, 96, 'crop') ?? undefined)
     : undefined;
 
-  const reading = usePhoneReadingLayout(messageLayout) && !embedded;
-  const modelBadge = aiRunInfo && <ModelBadge info={aiRunInfo} inline={reading} />;
+  const modelBadge =
+    aiRunInfo && getAiRunCompactModelLabel(aiRunInfo) ? (
+      <ModelBadge info={aiRunInfo} inline={reading} />
+    ) : undefined;
   const avatarFallback = () => <Icon filled size="200" src={Icons.User} />;
   const renderAvatar = () => {
     const avatar = (
@@ -1135,44 +1365,59 @@ export function Message({
   };
 
   const compactLayout = messageLayout === MessageLayout.Compact;
-  const renderBody = (controls?: { open: boolean; openDetails: () => void }) => {
-    const openAiRun = () => {
+  const renderBody = (controls?: AiRunControlsRenderProps) => {
+    const openAiRun = (fromTap = false) => {
       dismissMenu();
-      controls?.openDetails();
+      if (fromTap) setPhoneTap(undefined);
+      controls?.openDetails(() => {
+        const row = baseRef.current;
+        return row && fromTap ? tapReturnTarget(row) : (row ?? false);
+      });
     };
-    // Sender name and timestamp sit together at the start of the header row, freeing the end side
-    // for the hover toolbar pill.
-    const header = (
+    const sender = (
+      <Username
+        as="button"
+        data-find-searchable="sender"
+        data-user-id={senderId}
+        tone={nameTone}
+        onClick={onUsernameClick}
+      >
+        <Text as="span" size="T400" truncate>
+          <UsernameBold>{senderDisplayName}</UsernameBold>
+        </Text>
+      </Username>
+    );
+    const renderHeader = () => (
       <Box
-        className={css.SenderLine}
+        className={classNames(css.SenderLine, reading && css.ReadingSenderLine)}
         data-message-sender-line=""
+        style={
+          identityWidth === undefined
+            ? undefined
+            : ({ '--reading-identity-width': `${identityWidth}px` } as CSSProperties)
+        }
         gap="200"
         justifyContent="Start"
         alignItems="Center"
       >
-        <Username
-          as="button"
-          data-find-searchable="sender"
-          data-user-id={senderId}
-          tone={nameTone}
-          onClick={onUsernameClick}
-        >
-          <Text as="span" size="T400" truncate>
-            <UsernameBold>{senderDisplayName}</UsernameBold>
-          </Text>
-        </Username>
-        {reading && modelBadge}
+        {reading && modelBadge ? (
+          <div className={css.ReadingIdentity}>
+            {sender}
+            {modelBadge}
+          </div>
+        ) : (
+          sender
+        )}
         <Box
-          className={classNames(
-            controls && aiRunDetailsTarget,
-            reading && (modelBadge || replyTiming) && css.ReadingTime
-          )}
+          className={classNames(controls && aiRunDetailsTarget, reading && css.ReadingTime)}
           shrink="No"
           alignItems="Center"
         >
           <Time
             ts={mEvent.getTs()}
+            className={identityWidth === undefined ? undefined : css.ReadingTimeHidden}
             compact={compactLayout}
+            stacked={reading}
             timing={replyTiming}
             hour24Clock={hour24Clock}
             dateFormatString={dateFormatString}
@@ -1189,15 +1434,31 @@ export function Message({
               })
             }
           />
+          {!grouped && confirmed && <SavedIndicator eventId={eventId} />}
         </Box>
+        {readingToolbar && !hasInlineCanvas && options}
       </Box>
     );
+    // Provenance belongs to the original event. A replacement may change the body, not the link.
+    const rawForwardSource: unknown = mEvent.getOriginalContent()[FORWARD_SOURCE_KEY];
+    const forwardSource =
+      rawForwardSource !== undefined &&
+      mEvent.getType() === 'm.room.message' &&
+      !mEvent.isRedacted()
+        ? readForwardSourceRef(rawForwardSource)
+        : undefined;
     // The quoted reply, then the editor or the content, then the reaction chips.
     const body = (
       <>
         {reply}
-        {onEditId && edit ? (
-          <MessageEditor room={room} mEvent={mEvent} onDone={() => onEditId(undefined)} />
+        {forwardSource && <ForwardSourceLabel source={forwardSource} />}
+        {onEditId && edit && !inlineCaption ? (
+          <MessageEditor
+            room={room}
+            mEvent={mEvent}
+            onDone={editDraft?.onDone ?? (() => onEditId(undefined))}
+            draft={editDraft}
+          />
         ) : (
           children
         )}
@@ -1214,79 +1475,59 @@ export function Message({
     );
     // Follow-ups have no header unless the timing identifies a separate agent run.
     const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
-    const menu = menuAnchor && (
-      <FocusTrap
-        active={menuShown}
-        focusTrapOptions={{
-          initialFocus: false,
-          returnFocusOnDeactivate: false,
-          clickOutsideDeactivates: () => {
-            dismissMenu();
-            return true;
-          },
-          escapeDeactivates: () => {
-            dismissMenu();
-            return true;
-          },
-        }}
-      >
-        {/* The entries scroll inside the menu's rim, which stays put around them. */}
-        <Menu
-          style={{
-            minWidth: `min(${toRem(220)}, calc(100vw - 1rem))`,
-            maxWidth: 'calc(100vw - 1rem)',
-            maxHeight: popOutMaxHeight(menuAnchor, menuSide),
-            display: menuShown ? 'flex' : 'none',
-            flexDirection: 'column',
-          }}
-        >
-          {reading && !showHeader && (
+    const menuPopOut = !edit && menuAnchor && (
+      <MessageMenu
+        anchor={menuAnchor}
+        shown={menuShown}
+        hideMenu={hideMenu}
+        time={
+          reading &&
+          (!showHeader || !today(mEvent.getTs())) && (
             <Time
               ts={mEvent.getTs()}
               hour24Clock={hour24Clock}
               dateFormatString={dateFormatString}
               className={css.MessageMenuTime}
             />
-          )}
-          <MessageMenuContent
-            room={room}
-            mEvent={mEvent}
-            content={content}
-            resolvedLongTextContent={resolvedLongTextContent}
-            longTextSource={longTextSource}
-            longTextLoading={longTextLoading}
-            toolRows={toolRows}
-            canSendReaction={canSendReaction}
-            canReplyInThread={canReplyInThread}
-            canEdit={canEdit}
-            canPinEvent={canPinEvent}
-            canDelete={canDelete}
-            hideReadReceipts={hideReadReceipts}
-            imagePackRooms={imagePackRooms}
-            relations={relations}
-            onOpenAiRun={controls ? openAiRun : undefined}
-            onReactionToggle={onReactionToggle}
-            onAddReaction={() => {
-              setEmojiAnchor(menuAnchor);
-              dismissMenu();
-            }}
-            onReplyClick={onReplyClick}
-            onEdit={startEdit}
-            onOpenInOriginalThread={onOpenInOriginalThread}
-            onForkClick={onForkClick}
-            onForkToRoomClick={onForkToRoomClick}
-            onClose={dismissMenu}
-          />
-        </Menu>
-      </FocusTrap>
-    );
-    const menuPopOut = !edit && menuAnchor && (
-      <PopOut
-        anchor={menuAnchor}
-        position={menuSide}
-        align="End"
-        offset={POP_OUT_OFFSET}
-        content={<DialogOpenerContext value={hideMenu}>{menu}</DialogOpenerContext>}
+          )
+        }
+        room={room}
+        mEvent={mEvent}
+        content={content}
+        copyOriginalContent={textEvent.getContent()}
+        resolvedLongTextContent={resolvedLongTextContent}
+        longTextSource={longTextSource}
+        longTextLoading={longTextLoading}
+        toolRows={toolRows}
+        canSendReaction={canSendReaction}
+        canReplyInThread={canReplyInThread}
+        canEdit={canEdit}
+        canPinEvent={canPinEvent}
+        canDelete={canDelete}
+        firstAttachmentName={firstAttachmentName}
+        hideReadReceipts={hideReadReceipts}
+        imagePackRooms={imagePackRooms}
+        relations={relations}
+        onOpenAiRun={controls && (() => openAiRun(menuOpener.current?.fromTap))}
+        onForward={() => {
+          dismissMenu();
+          setForwardOpen(true);
+        }}
+        onRemind={(route) => {
+          dismissMenu();
+          setRemindOpen(route);
+        }}
+        onReactionToggle={onReactionToggle}
+        onAddReaction={() => {
+          setEmojiAnchor(menuAnchor);
+          dismissMenu();
+        }}
+        onReplyClick={onReplyClick}
+        onEdit={startEdit}
+        onOpenInOriginalThread={onOpenInOriginalThread}
+        onForkClick={onForkClick}
+        onForkToRoomClick={onForkToRoomClick}
+        onClose={dismissMenu}
       />
     );
     const emojiBoard = emojiAnchor && onReactionToggle && (
@@ -1301,6 +1542,7 @@ export function Message({
             maxHeight={popOutMaxHeight(emojiAnchor, emojiSide)}
             requestClose={() => setEmojiAnchor(undefined)}
             returnFocusOnDeactivate
+            recordUsage={false}
             onEmojiSelect={(unicode, shortcode) => {
               onReactionToggle(unicode, shortcode);
               setEmojiAnchor(undefined);
@@ -1310,7 +1552,7 @@ export function Message({
               setEmojiAnchor(undefined);
             }}
             onTextReaction={(text) => {
-              onReactionToggle(text);
+              onReactionToggle(text, undefined, false);
               setEmojiAnchor(undefined);
             }}
           />
@@ -1325,9 +1567,14 @@ export function Message({
       <div
         ref={toolbarRef}
         data-find-ignore="true"
-        className={classNames(css.MessageOptionsBase, toolbarAnchorClass)}
+        className={classNames(
+          css.MessageOptionsBase,
+          readingToolbar ? css.ReadingToolbar : toolbarAnchorClass
+        )}
         style={
-          clearance?.offset === undefined ? undefined : { insetBlockStart: `${clearance.offset}px` }
+          readingToolbar
+            ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
+            : { insetBlockStart: clearance?.offset }
         }
       >
         <Menu
@@ -1349,33 +1596,37 @@ export function Message({
                 <span aria-hidden="true" className={css.MessageToolbarSeparator} />
               </>
             )}
-            {controls && (
-              <>
-                <ToolbarAction
-                  label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
-                  icon={RunStatsIcon}
-                  expanded={controls.open}
-                  hasPopup="dialog"
-                  buttonClassName={css.MessageToolbarRunStatsButton}
-                  onClick={openAiRun}
+            {canSendReaction &&
+              confirmed &&
+              onReactionToggle &&
+              floatingToolbar &&
+              canHover() &&
+              !isCoarsePointer() && (
+                <MessageToolbarQuickReactions
+                  rowRef={baseRef}
+                  imagePackRooms={imagePackRooms}
+                  relations={relations}
+                  onReaction={onReactionToggle}
+                  trailingSeparator
                 />
-                <span aria-hidden="true" className={css.MessageToolbarSeparator} />
-              </>
-            )}
-            {canCopyText && (
-              <MessageToolbarCopyButton
-                content={content}
-                originalContent={mEvent.getContent<Record<string, unknown>>()}
-                longTextSource={longTextSource}
-                toolRows={toolRows}
-              />
-            )}
+              )}
             {canSendReaction && confirmed && onReactionToggle && (
               <ToolbarAction
                 label={t('mindroomUi.messages.mindroomMessage.addReaction')}
                 icon={Icons.SmilePlus}
                 pressed={!!emojiAnchor}
-                onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
+                onClick={(evt: MouseEvent<HTMLButtonElement>) => {
+                  menuOpener.current = { element: evt.currentTarget, fromTap: readingToolbar };
+                  setEmojiAnchor(getAnchor(evt));
+                }}
+              />
+            )}
+            {canCopyText && (
+              <MessageToolbarCopyButton
+                content={content}
+                originalContent={textEvent.getContent<Record<string, unknown>>()}
+                longTextSource={longTextSource}
+                toolRows={toolRows}
               />
             )}
             {confirmed && onReplyClick && (
@@ -1401,11 +1652,23 @@ export function Message({
                 onClick={startEdit}
               />
             )}
+            {controls && (
+              <ToolbarAction
+                label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
+                icon={RunStatsIcon}
+                expanded={controls.open}
+                hasPopup="dialog"
+                buttonClassName={css.MessageToolbarRunStatsButton}
+                onClick={() => openAiRun(readingToolbar)}
+              />
+            )}
             <ToolbarAction
               label={t('mindroomUi.messages.mindroomMessage.moreOptions')}
               icon={Icons.VerticalDots}
               pressed={!!menuAnchor}
-              onClick={(evt: MouseEvent<HTMLButtonElement>) => setMenuAnchor(getAnchor(evt))}
+              onClick={(evt: MouseEvent<HTMLButtonElement>) =>
+                openMenu(getAnchor(evt), evt.currentTarget, readingToolbar)
+              }
             />
           </Box>
         </Menu>
@@ -1429,11 +1692,11 @@ export function Message({
     const layout = embedded ? (
       body
     ) : messageLayout === MessageLayout.Compact ? (
-      <CompactLayout before={header}>{body}</CompactLayout>
+      <CompactLayout before={renderHeader()}>{body}</CompactLayout>
     ) : messageLayout === MessageLayout.Bubble ? (
       <BubbleLayout
         before={renderAvatar()}
-        header={showHeader && header}
+        header={showHeader && renderHeader()}
         own={senderId === client.getUserId()}
       >
         {body}
@@ -1441,9 +1704,9 @@ export function Message({
     ) : (
       <ModernLayout
         reading={reading}
-        bodyInset={toolbarVisible ? clearance?.bodyInset : undefined}
+        bodyInset={floatingToolbar ? clearance?.bodyInset : undefined}
         before={showHeader ? renderAvatar() : !reading && collapsedTime}
-        header={showHeader && header}
+        header={showHeader && renderHeader()}
       >
         {body}
         {reading && collapsedTime}
@@ -1464,15 +1727,51 @@ export function Message({
         onKeyDown={grouped ? onKeyDown : openMenuFromKey}
         {...(!grouped && longPress)}
         onPointerDownCapture={noteRowPointer}
+        onPointerCancelCapture={() => {
+          tapIntent.current = undefined;
+          clearRowPress();
+        }}
         onFocusCapture={noteRowFocus}
-        onClick={grouped ? undefined : hideToolbarOnTap}
+        onClickCapture={clearRowPress}
+        onClick={grouped ? undefined : handleRowTap}
         {...hoverProps}
         {...focusWithinProps}
         {...props}
       >
-        {toolbarVisible && options}
+        {floatingToolbar && options}
         {menuPopOut}
         {emojiBoard}
+        {forwardOpen && (
+          <ForwardMessageDialog
+            room={room}
+            event={mEvent}
+            sourceIsThreadRoot={sourceIsThreadRoot}
+            opener={menuOpener.current?.element}
+            onClose={() => {
+              setForwardOpen(false);
+              restoreMenuOpener();
+            }}
+          />
+        )}
+        {remindOpen && (
+          <RemindMeDialog
+            mode="create"
+            route={remindOpen}
+            reference={{
+              room_id: room.roomId,
+              event_id: eventId,
+              thread_root_id: mEvent.threadRootId === eventId ? undefined : mEvent.threadRootId,
+            }}
+            opener={menuOpener.current?.element}
+            onClose={() => {
+              setRemindOpen(undefined);
+              restoreMenuOpener();
+            }}
+          />
+        )}
+        {!grouped && confirmed && (embedded || (!showHeader && !compactLayout)) && (
+          <SavedIndicator eventId={eventId} floating />
+        )}
         <MessageInlineCanvasContext value={setInlineCanvasCount}>
           {layout}
         </MessageInlineCanvasContext>
@@ -1486,7 +1785,7 @@ export function Message({
   // renders through the controls, so a streaming reply whose run details arrive with a later
   // edit keeps its row and the state inside it, such as an open tool-call list.
   return (
-    <AiRunControls info={aiRunInfo} content={content} eventId={eventId} forwardedRef={baseRef}>
+    <AiRunControls info={aiRunInfo} content={content} eventId={eventId}>
       {renderBody}
     </AiRunControls>
   );

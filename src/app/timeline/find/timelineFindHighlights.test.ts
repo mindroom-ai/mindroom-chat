@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { buildForwardContent } from '../../messages/forward/forwardContent';
 import {
   buildTimelineFindIndex,
   timelineFindTermsPattern,
@@ -36,7 +37,7 @@ afterEach(() => {
 it('collects matches across inline markup with original text offsets and field ordinals', () => {
   const root = pane(`
     <div data-message-id="$row">
-      <span data-find-searchable="sender">Hello</span>
+      <button type="button" data-find-searchable="sender">Hello</button>
       <div data-find-searchable="body">İ hel<strong>lo</strong> HELLO</div>
       <span data-find-searchable="body">Hello!</span>
     </div>
@@ -84,6 +85,24 @@ it('indexes and highlights collapsed HTML whitespace and literal code whitespace
     expect(matches).toHaveLength(all.length);
     expect(activeRange).toBe(all[0] ?? null);
   }
+});
+
+it('finds and highlights multiple visible spaces in a forwarded quote', () => {
+  const query = 'Items   Count';
+  const content = buildForwardContent(
+    { kind: 'text', msgtype: 'm.text', content: { body: `${query}\n  Pear      2` } },
+    { sourceEncrypted: false }
+  );
+  const event = new MatrixEvent({ event_id: '$row', type: 'm.room.message', content });
+  const root = pane(
+    `<div data-message-id="$row"><div data-find-searchable="body">${String(content.formatted_body)}</div></div>`
+  );
+  const matches = buildTimelineFindIndex([{ event }], query);
+  expect(matches).toEqual([occurrence()]);
+  const { all, activeRange } = collectPaneFindRanges(root, query, matches[0]);
+  expect(all.map(String)).toEqual([query]);
+  expect(activeRange).toBe(all[0]);
+  expect(buildTimelineFindIndex([{ event }], 'Items Count')).toEqual([]);
 });
 
 it('skips ignored chrome and gives nested fields and rows their own ranges', () => {

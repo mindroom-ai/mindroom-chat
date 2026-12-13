@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { buildLoginPath } from '../env';
 import { createDefaultThreadFilterState, seedRoomOverviewState } from '../helpers/matrix';
@@ -10,7 +10,7 @@ import {
 // Attachments against the disposable homeserver of `just hs-up`: a large picture goes out with a
 // thumbnail that the timeline shows while the viewer opens the original, an encrypted room
 // decrypts both for the other person, files download whole, spoilers stay hidden until revealed,
-// and a file over the server's upload limit fails at once without holding back the rest.
+// and a draft blocked by an oversize file can be sent after removing just that file.
 const PASSWORD = 'media-spec-password';
 
 const matrix = async <T>(path: string, init: { token?: string; body?: unknown } = {}) => {
@@ -133,11 +133,8 @@ const sendWithCaption = async (page: Page, caption: string) => {
   await page.keyboard.press('Enter');
 };
 
-const naturalWidth = (page: Page, selector: string) =>
-  page
-    .locator(selector)
-    .last()
-    .evaluate((image: HTMLImageElement) => image.naturalWidth);
+const naturalWidth = (photo: Locator) =>
+  photo.evaluate((image: HTMLImageElement) => image.naturalWidth);
 
 test('pictures and files reach the other person in an encrypted room', async ({ browser }) => {
   test.skip(
@@ -160,41 +157,144 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
     { name: 'harbor.jpg', mimeType: 'image/jpeg', buffer: await drawPicture(sender, 1600, 1000) },
     { name: 'tides.txt', mimeType: 'text/plain', buffer: Buffer.from(notes) },
   ]);
-  await sendWithCaption(sender, 'Survey pictures');
-  await expect(sender.getByText('Survey pictures', { exact: true })).toBeVisible({
-    timeout: 60_000,
-  });
 
-  // Both timelines show the 800 pixel thumbnail rather than the whole picture.
-  for (const page of [sender, reader]) {
-    const picture = page.locator('img[alt="harbor.jpg"]');
-    await expect(picture).toBeVisible({ timeout: 60_000 });
-    await expect.poll(() => naturalWidth(page, 'img[alt="harbor.jpg"]')).toBe(800);
+  // The encrypted requests are opaque, but the composer sends the photo and file first,
+  // then the caption. Hold that third send until the reader has opened the standalone photo.
+  let sends = 0;
+  let releaseCaption!: () => void;
+  const captionGate = new Promise<void>((resolve) => {
+    releaseCaption = resolve;
+  });
+  await sender.route(
+    (url) =>
+      url.origin === HOMESERVER &&
+      decodeURIComponent(url.pathname).includes(`/rooms/${roomId}/send/m.room.encrypted/`),
+    async (route) => {
+      if (route.request().method() === 'PUT' && ++sends === 3) await captionGate;
+      await route.continue();
+    }
+  );
+
+  const rows = reader.locator('[data-message-id]');
+  const photo = 'img[alt="harbor.jpg"]';
+  const imageRow = rows.filter({ has: reader.locator(photo) });
+  const thumbnail = imageRow.locator(photo);
+  const downloadButton = 'button[aria-label="Download tides.txt"]';
+  const fileRow = rows.filter({ has: reader.locator(downloadButton) });
+  const caption = reader.getByText('Survey pictures', { exact: true });
+  const viewer = reader.locator('[data-image-viewer]');
+  const viewerImage = viewer.locator('img');
+  const grouped = imageRow.filter({ has: reader.locator(downloadButton) }).filter({ has: caption });
+  const groupedThumbnail = grouped.locator(photo);
+  try {
+    await sendWithCaption(sender, 'Survey pictures');
+    await expect.poll(() => sends).toBe(3);
+    await expect(thumbnail).toBeVisible({ timeout: 60_000 });
+    await expect(fileRow).toBeVisible();
+    await expect(caption).toHaveCount(0);
+    await expect(grouped).toHaveCount(0);
+    await expect.poll(() => naturalWidth(thumbnail)).toBe(800);
+    const anchor = await imageRow.getAttribute('data-message-id');
+    expect(await fileRow.getAttribute('data-message-id')).not.toBe(anchor);
+    const standalone = await thumbnail.evaluateHandle((image) => image);
+
+    await thumbnail.click();
+    await expect(viewer).toBeVisible();
+    await expect.poll(() => naturalWidth(viewerImage)).toBe(1600);
+    const original = await viewerImage.evaluate((image: HTMLImageElement) => image.src);
+
+    releaseCaption();
+    await expect(grouped).toHaveAttribute('data-message-id', anchor!);
+    await expect.poll(() => naturalWidth(groupedThumbnail)).toBe(800);
+    expect(await standalone.evaluate((image) => image.isConnected)).toBe(false);
+    await expect(
+      viewer,
+      'viewer stays open after the standalone thumbnail is replaced'
+    ).toHaveCount(1);
+    await expect(viewerImage).toHaveAttribute('src', original);
+    await expect.poll(() => naturalWidth(viewerImage)).toBe(1600);
+  } finally {
+    releaseCaption();
   }
 
-  // The viewer opens the original.
-  await reader.locator('img[alt="harbor.jpg"]').click();
-  const viewer = reader.locator('[data-image-viewer]');
+  await reader.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await groupedThumbnail.click();
   await expect(viewer).toBeVisible();
-  await expect.poll(() => naturalWidth(reader, '[data-image-viewer] img')).toBe(1600);
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(1600);
   await reader.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);
 
-  // The file downloads decrypted and whole.
-  const fileRow = reader.locator('[data-message-id]').filter({ hasText: 'tides.txt' });
+  await expect(sender.getByText('Survey pictures', { exact: true })).toBeVisible();
+  await expect.poll(() => naturalWidth(sender.locator(photo))).toBe(800);
+
+  // The grouped file downloads decrypted and whole.
   const download = reader.waitForEvent('download');
-  await fileRow.getByRole('button', { name: /download/i }).click();
+  await grouped.locator(downloadButton).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('tides.txt');
   const stream = await saved.createReadStream();
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   expect(Buffer.concat(chunks).toString()).toBe(notes);
+
+  // A standalone image can change without a click or a gallery step by the reader.
+  await stageFiles(sender, [
+    { name: 'beacon.jpg', mimeType: 'image/jpeg', buffer: await drawPicture(sender, 96, 60) },
+  ]);
+  await sender.locator('[data-editable-name="RoomInput"]').press('Enter');
+  const beaconSelector = 'img[alt="beacon.jpg"]';
+  const beacon = rows.locator(beaconSelector);
+  await expect.poll(() => naturalWidth(beacon)).toBe(96);
+  // Regrouping already exercises pointer input. Use the photo’s keyboard shortcut here
+  // so the edit and deletion checks do not depend on pointer hit-testing.
+  await beacon.press('Enter');
+  await expect(viewer).toBeVisible();
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(96);
+  const beaconOriginal = await viewerImage.getAttribute('src');
+
+  const beaconRow = rows.filter({ has: reader.locator(beaconSelector) });
+  const beaconId = await beaconRow.getAttribute('data-message-id');
+  const senderRow = sender.locator(`[data-message-id="${beaconId}"]`);
+  const editBeacon = async () => {
+    await senderRow.hover();
+    await senderRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  };
+  const save = senderRow.getByRole('button', { name: 'Save', exact: true });
+  await editBeacon();
+  await senderRow.locator('[data-editable-name="MediaMessageEditor"]').fill('Beacon at dusk');
+  await save.click();
+  await expect(beaconRow.locator('[data-find-searchable="caption"]')).toContainText(
+    'Beacon at dusk'
+  );
+  await expect(viewerImage).toHaveAttribute('src', beaconOriginal!);
+
+  await editBeacon();
+  await senderRow.locator('input[type="file"]').setInputFiles({
+    name: 'beacon-updated.jpg',
+    mimeType: 'image/jpeg',
+    buffer: await drawPicture(sender, 120, 75),
+  });
+  await save.click();
+  const updated = reader.locator('[data-message-id] img[alt="beacon-updated.jpg"]');
+  await expect.poll(() => naturalWidth(updated)).toBe(120);
+  await expect(viewer, 'replacing the opened attachment dismisses its viewer').toHaveCount(0);
+
+  await updated.press('Enter');
+  await expect(viewer).toBeVisible();
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(120);
+  await senderRow.hover();
+  await senderRow.getByRole('button', { name: 'More Options', exact: true }).click();
+  await sender.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await sender
+    .getByRole('dialog', { name: 'Delete Message' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect(updated).toHaveCount(0);
+  await expect(viewer, 'deleting the opened attachment dismisses its viewer').toHaveCount(0);
 });
 
-test('spoilers stay hidden and an oversize file does not hold back the rest', async ({
-  browser,
-}) => {
+test('an oversize file blocks delivery until removed from the draft', async ({ browser }) => {
   test.skip(
     !(await disposableHomeserverIsUp()),
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
@@ -210,29 +310,56 @@ test('spoilers stay hidden and an oversize file does not hold back the rest', as
   );
   await openFullRoom(page, roomId, `lena_${stamp}`);
 
+  const sends: string[] = [];
+  await page.route('**/send/m.room.message/**', async (route) => {
+    const { body } = route.request().postDataJSON() as { body: string };
+    sends.push(body);
+    await route.continue();
+  });
+
   await stageFiles(page, [
     { name: 'plot-twist.jpg', mimeType: 'image/jpeg', buffer: await drawPicture(page, 40, 30) },
     { name: 'archive.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(8_000) },
     { name: 'summary.txt', mimeType: 'text/plain', buffer: Buffer.from('All findings, short.\n') },
   ]);
-  await expect(page.getByText(/File is too large\. Maximum upload size is/)).toBeVisible();
-  await page.getByRole('button', { name: 'Spoiler', exact: true }).click();
-  await sendWithCaption(page, 'Findings attached');
+  const composer = page.locator('[data-footer-of="room"]');
+  const sizeError = composer.getByText(/File is too large\. Maximum upload size is/);
+  const spoiler = composer.getByRole('button', { name: 'Spoiler', exact: true });
+  const caption = 'Findings attached';
+  await expect(sizeError).toBeVisible();
+  await spoiler.click();
+  await sendWithCaption(page, caption);
 
-  // The caption and the files within the limit go out; the oversize file stays with its error.
-  await expect(page.getByText('Findings attached', { exact: true })).toBeVisible({
-    timeout: 60_000,
-  });
-  await expect(page.locator('[data-message-id]').filter({ hasText: 'summary.txt' })).toBeVisible();
-  await expect(page.locator('[data-message-id]').filter({ hasText: 'archive.bin' })).toHaveCount(0);
-  await expect(page.getByText(/File is too large\. Maximum upload size is/)).toBeVisible();
+  // Failed Send restores the entire draft; removing the bad file alone does not send it.
+  await expect(composer.locator('[data-editable-name="RoomInput"]')).toHaveText(caption);
+  for (const name of ['plot-twist.jpg', 'archive.bin', 'summary.txt']) {
+    await expect(composer.getByText(name, { exact: true })).toBeVisible();
+  }
+  await expect(spoiler).toHaveAttribute('aria-pressed', 'true');
+  await expect(sizeError).toBeVisible();
+  await composer
+    .getByText('archive.bin', { exact: true })
+    .locator('xpath=../..')
+    .getByRole('button', { name: 'Cancel Upload', exact: true })
+    .click();
+  await expect(sizeError).toHaveCount(0);
+  expect(sends).toEqual([]);
+  await composer.getByRole('button', { name: 'Send message', exact: true }).click();
 
-  // The spoiler hides the picture until it is revealed.
-  const reveal = page
-    .locator('[data-message-id]')
-    .getByRole('button', { name: 'Spoiler', exact: true });
+  const rows = page.locator('[data-message-id]');
+  const delivery = rows.filter({ has: page.getByText(caption, { exact: true }) });
+  await expect(delivery).toBeVisible({ timeout: 60_000 });
+  await expect(delivery.getByText('summary.txt', { exact: true })).toBeVisible();
+  await expect(rows.filter({ hasText: 'archive.bin' })).toHaveCount(0);
+  await expect.poll(() => sends).toEqual(['plot-twist.jpg', 'summary.txt', caption]);
+
+  // Reveal in the confirmed group, without scrolling the tiny photo's clipped button for a click.
+  const reveal = delivery.getByRole('button', { name: 'Spoiler', exact: true });
+  const picture = delivery.locator('img[alt="plot-twist.jpg"]');
   await expect(reveal).toBeVisible();
-  await reveal.click();
+  await expect(picture.locator('xpath=..')).toHaveCSS('filter', /^blur\(/);
+  await reveal.press('Enter');
   await expect(reveal).toHaveCount(0);
-  await expect(page.locator('img[alt="plot-twist.jpg"]')).toBeVisible();
+  await expect(picture).toBeVisible();
+  await expect(picture.locator('xpath=..')).toHaveCSS('filter', 'none');
 });

@@ -803,16 +803,19 @@ describe('useTimelineRowJumps', () => {
     let jumps: ReturnType<typeof useTimelineRowJumps> | undefined;
     function Jumps() {
       jumps = useTimelineRowJumps({
-        paginatorScrollToItem: (index, opts) => {
-          steps.push(`paginator row ${index} ${opts?.behavior ?? ''}`.trim());
-          return true;
-        },
-        paginatorScrollToElement: (row, opts) => {
-          const offset = opts?.offset === undefined ? '' : ` offset ${opts.offset}`;
-          steps.push(
-            `align row at ${row.getBoundingClientRect().top} ${opts?.behavior ?? ''}${offset}`
-          );
-          return true;
+        paginator: {
+          scrollToItem: (index, opts) => {
+            steps.push(`paginator row ${index} ${opts?.behavior ?? ''}`.trim());
+            return true;
+          },
+          scrollToElement: (row, opts) => {
+            const offset = opts?.offset === undefined ? '' : ` offset ${opts.offset}`;
+            steps.push(
+              `align row at ${row.getBoundingClientRect().top} ${opts?.behavior ?? ''}${offset}`
+            );
+            return true;
+          },
+          cancelScroll: () => undefined,
         },
         activeRangeRef: { current: { start: 0, end: 44 } },
         virtualizerRef: { current: virtualList },

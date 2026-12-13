@@ -432,8 +432,10 @@ const checkJumpEntered = async (page: Page, world: World, label: string, desktop
   await expectRead(page, world, receipts, rootId, replyId, desktop);
   await shot(page, `${label}-jump-entered-read`);
   if (desktop) {
-    // The THREADS category starts collapsed until the person opens it.
     await openThreadsCategory(page);
+    // The new thread is between other members, but its Live row still reflects our receipt.
+    const forMe = page.getByTestId('live-threads-dock').getByRole('button', { name: 'For me' });
+    if ((await forMe.getAttribute('aria-pressed')) === 'true') await forMe.click();
     const entry = page.locator('[data-highlight]').filter({
       has: page.getByRole('button', { name: `Open thread: ${root}` }),
     });

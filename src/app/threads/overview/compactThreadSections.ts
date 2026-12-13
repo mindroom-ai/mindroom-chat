@@ -37,10 +37,10 @@ export const shouldKeepEmptyNeedsYou = (state: ThreadFilterState | undefined): b
 export const isNeedsYouEmptyFiltered = (state: ThreadFilterState | undefined): boolean =>
   Boolean(
     state &&
-      hasNarrowingThreadFilters({
-        ...listedThreadFilterState(state, true),
-        unsupportedQuery: '',
-      })
+    hasNarrowingThreadFilters({
+      ...listedThreadFilterState(state, true),
+      unsupportedQuery: '',
+    })
   );
 
 /** The sections in workflow-tab order, with Quiet folded before Done. */
@@ -52,7 +52,7 @@ export const COMPACT_THREAD_SECTION_ORDER: readonly CompactThreadSectionId[] = [
   'done',
 ];
 
-const isCompactThreadSectionId = (value: unknown): value is CompactThreadSectionId =>
+export const isCompactThreadSectionId = (value: unknown): value is CompactThreadSectionId =>
   COMPACT_THREAD_SECTION_ORDER.some((id) => id === value);
 
 /** Keeps valid unique saved section IDs and appends any missing IDs in canonical order. */
@@ -124,7 +124,6 @@ export const buildCompactThreadSections = ({
     quiet: [],
     done: [],
   };
-  const places = new Map<ThreadRecord, number>();
   const pinRanks = new Map(pinnedRootIds.map((rootId, index) => [rootId, index] as const));
   const finishedTs = new Map<ThreadRecord, number>();
   let nextQuietWakeTs: number | undefined;
@@ -132,7 +131,6 @@ export const buildCompactThreadSections = ({
   threadRootIds.forEach((rootId) => {
     const item = recordMap.get(rootId);
     if (!item) return;
-    places.set(item, places.size);
     const bucket = classifyThreadWorkflow(item.status, now);
     if (bucket !== 'needsYou') {
       grouped[bucket].push(item);
@@ -161,12 +159,13 @@ export const buildCompactThreadSections = ({
     }
   });
 
-  const listOrder: Compare = (left, right) => (places.get(left) ?? 0) - (places.get(right) ?? 0);
+  const activityOf = (item: ThreadRecord) => item.status.lastActivityTs ?? 0;
+  const byActivity: Compare = (left, right) =>
+    activityOf(right) - activityOf(left) || left.threadRootId.localeCompare(right.threadRootId);
   const newestFirst =
     (tsOf: (item: ThreadRecord) => number): Compare =>
     (left, right) =>
-      tsOf(right) - tsOf(left) || listOrder(left, right);
-  const activityOf = (item: ThreadRecord) => item.status.lastActivityTs ?? 0;
+      tsOf(right) - tsOf(left) || byActivity(left, right);
   const byFinished = newestFirst((item) => finishedTs.get(item) ?? 0);
   const compares: Record<CompactThreadSectionId, Compare> = {
     working: newestFirst(
@@ -175,7 +174,7 @@ export const buildCompactThreadSections = ({
     needsYou: byFinished,
     later: (left, right) =>
       threadReturnTs(left.status, now) - threadReturnTs(right.status, now) ||
-      listOrder(left, right),
+      byActivity(left, right),
     quiet: byFinished,
     done: newestFirst((item) => {
       const id = item.threadRootId;
@@ -197,8 +196,9 @@ export const buildCompactThreadSections = ({
   const orderedIds = sectionOrder
     ? normalizeCompactSectionOrder(sectionOrder)
     : COMPACT_THREAD_SECTION_ORDER;
+  const hasCards = orderedIds.some((id) => grouped[id].length > 0);
   const sections = orderedIds.flatMap((id) =>
-    grouped[id].length > 0 || (places.size > 0 && keepEmpty?.includes(id))
+    grouped[id].length > 0 || (hasCards && keepEmpty?.includes(id))
       ? [
           {
             id,
@@ -210,5 +210,9 @@ export const buildCompactThreadSections = ({
   const needsYouActivityTs = new Map(
     grouped.needsYou.map((item) => [item.threadRootId, finishedTs.get(item) ?? 0] as const)
   );
-  return { sections, needsYouActivityTs, ...(nextQuietWakeTs !== undefined && { nextQuietWakeTs }) };
+  return {
+    sections,
+    needsYouActivityTs,
+    ...(nextQuietWakeTs !== undefined && { nextQuietWakeTs }),
+  };
 };

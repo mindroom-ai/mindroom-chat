@@ -25,6 +25,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncState } from '../../matrix/hooks/useSyncState';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { CanonicalRoomLinkRedirect } from '../../navigation/CanonicalRoomLinkRedirect';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
@@ -47,6 +48,8 @@ type JoinBeforeNavigateProps = {
   /** The thread the link opens, kept once the room is joined. */
   threadId?: string;
   viaServers?: string[];
+  /** Whether the preview came from a /room link rather than an in-app room route. */
+  redirectToCanonical?: boolean;
 };
 
 type SummaryData = Omit<Partial<RoomSummary>, 'join_rule'> & {
@@ -353,7 +356,14 @@ function UnreachableRoom({ roomIdOrAlias, retry }: { roomIdOrAlias: string; retr
 /** What the link points at, plus the summary the server gave for it. */
 type SummaryCardProps = JoinBeforeNavigateProps & { summary: SummaryData };
 
-function SummaryCard({ summary, roomIdOrAlias, viaServers, eventId, threadId }: SummaryCardProps) {
+function SummaryCard({
+  summary,
+  roomIdOrAlias,
+  viaServers,
+  eventId,
+  threadId,
+  redirectToCanonical,
+}: SummaryCardProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
@@ -443,14 +453,18 @@ function SummaryCard({ summary, roomIdOrAlias, viaServers, eventId, threadId }: 
         >
           {(access) => (
             <>
-              {access.succeeded && !knock && (
-                <JoinedNavigation
-                  roomId={roomId}
-                  eventId={eventId}
-                  threadId={threadId}
-                  isSpace={summary.room_type === RoomType.Space}
-                />
-              )}
+              {access.succeeded &&
+                !knock &&
+                (redirectToCanonical ? (
+                  <CanonicalRoomLinkRedirect roomId={roomId} eventId={eventId} isSpace={isSpace} />
+                ) : (
+                  <JoinedNavigation
+                    roomId={roomId}
+                    eventId={eventId}
+                    threadId={threadId}
+                    isSpace={isSpace}
+                  />
+                ))}
               <Button
                 className={roomCardCss.ActionButton}
                 variant={knock ? 'Secondary' : 'Primary'}

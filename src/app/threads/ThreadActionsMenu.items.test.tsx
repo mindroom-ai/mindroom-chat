@@ -19,7 +19,6 @@ import { menuSurface } from '../ui/glass/Surface.css';
 // Exercise the real menu's arrow-key behavior rather than the setup's Folds double.
 vi.unmock('../ui/glass/GlassPrimitives');
 
-vi.mock('./ThreadContextBanner.css', () => ({ TagPickerInput: 'i', TagPickerInputContainer: 'c' }));
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
 vi.mock('./fork/ForkToRoomDialog', () => ({
@@ -86,7 +85,12 @@ vi.mock('../matrix/session/useSessionStore', async (original) => ({
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content }: { content: React.ReactNode }) => content,
+  PopOut: ({ children, content, anchor }: React.ComponentProps<typeof import('folds').PopOut>) => (
+    <>
+      {children}
+      {anchor ? content : null}
+    </>
+  ),
 }));
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) => children,
@@ -170,7 +174,7 @@ const menuLayout = () => {
 };
 
 describe('ThreadActionsMenu rows', () => {
-  it('lists the banner menu as triage, details, fork & share, view, each with its icon after the label', () => {
+  it('lists the banner menu as triage, details, fork & share, view, each with a leading icon', () => {
     const items = renderMenu({ onHideDetails: () => undefined });
 
     expect(rows(items)).toEqual([
@@ -191,12 +195,12 @@ describe('ThreadActionsMenu rows', () => {
     expect(rowOf(items, 'resolve')?.querySelector('[data-keys]')?.getAttribute('data-keys')).toBe(
       'Ctrl+Shift+Enter'
     );
-    // The icon follows the label, so the label starts the row and names it.
+    // In reading order the icon leads, and the label names the row.
     items.forEach((item) => {
       const label = item.querySelector('span');
       const icon = item.querySelector('svg');
       expect(label && icon && label.compareDocumentPosition(icon)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING
+        Node.DOCUMENT_POSITION_PRECEDING
       );
     });
   });
@@ -257,6 +261,19 @@ describe('ThreadActionsMenu rows', () => {
       label: 'Reopen thread',
       icon: glyph(Icons.Reload),
     });
+  });
+
+  it('offers the personal sidebar action on a resolved thread without room pin permissions', () => {
+    state.resolved = true;
+    state.canPin = false;
+    const onToggle = vi.fn();
+    const items = renderMenu({ sidebarPin: { pinned: true, onToggle } });
+
+    expect(rowOf(items, 'pin')).toBeUndefined();
+    const personalPin = rowOf(items, 'sidebarPin');
+    expect(personalPin?.textContent).toBe('Unpin from Sidebar');
+    act(() => personalPin?.click());
+    expect(onToggle).toHaveBeenCalledOnce();
   });
 
   it('advertises no resolve shortcut in the menu of a view the keys do not act on', () => {
@@ -643,6 +660,7 @@ describe("ThreadActionsMenu's thread details", () => {
     slashCommands: [],
     roomActions: [],
     messageLinks: [],
+    callTranscriptActions: [],
     threadCardBadges: [],
     threadDetails,
   });

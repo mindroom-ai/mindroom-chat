@@ -1,3 +1,5 @@
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
+import { THREAD_CATALOGUE_LIMIT } from '../../event-store/cache/eventRepository';
 import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
 import {
   getRoomThreadSchedules,
@@ -12,18 +14,23 @@ import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolvement';
-import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import {
+  getBundledThreadPreviews,
+  type ThreadBundleEvidence,
+} from '../../event-store/threads/threadBundledPreviews';
+import { buildThreadRecord, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
+import { getCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
 
-export const MAX_CROSS_ROOM_INDEX_ENTRIES = 5000;
+export { getCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
+
+export const MAX_CROSS_ROOM_INDEX_ENTRIES = THREAD_CATALOGUE_LIMIT;
 export const CROSS_ROOM_INDEX_EVICTION_SLACK = 250;
-const KEY_SEPARATOR = '\u0000';
 
 export type CrossRoomThreadIndexEntry = {
   key: string;
@@ -36,6 +43,8 @@ export type CrossRoomThreadIndexEntry = {
   /** When the root was sent, while it is loaded; unlike `lastActivityTs`, replies leave it. */
   rootTs?: number;
   lastActivityTs: number;
+  /** A global checkpoint projection's selected detached sources; absent on the live index. */
+  threadBundle?: ThreadBundleEvidence;
   isUnread: boolean;
   isResolved: boolean;
   /** Set whenever the snoozed tag parses, also after its time. */
@@ -48,6 +57,8 @@ export type CrossRoomThreadIndexEntry = {
   isInvolved: boolean;
   // For me before any sidebar pin exception.
   isForUser: boolean;
+  /** The cached root names the viewer as sender, while the SDK has no root. */
+  cachedOwnRoot?: boolean;
   summaryText: string;
   rootPreviewText: string;
   searchableText: string;
@@ -79,21 +90,6 @@ export const crossRoomThreadIndexAtom = atom<CrossRoomThreadIndexSnapshot>(
 export const crossRoomThreadIndexBootstrappedAtom = atom(
   (get) => get(crossRoomThreadIndexAtom).bootstrapped
 );
-
-export const getCrossRoomThreadIndexKey = (roomId: string, threadRootId: string): string =>
-  `${roomId}${KEY_SEPARATOR}${threadRootId}`;
-
-export const parseCrossRoomThreadIndexKey = (
-  key: string
-): { roomId: string; threadRootId: string } | undefined => {
-  const separatorIndex = key.indexOf(KEY_SEPARATOR);
-  if (separatorIndex <= 0 || separatorIndex >= key.length - 1) return undefined;
-
-  return {
-    roomId: key.slice(0, separatorIndex),
-    threadRootId: key.slice(separatorIndex + KEY_SEPARATOR.length),
-  };
-};
 
 const getEntryIndexedEventIds = (entry: CrossRoomThreadIndexEntry): string[] => {
   const indexedEventIds = (entry as { indexedEventIds?: string[] }).indexedEventIds;
@@ -263,38 +259,48 @@ export const buildCrossRoomThreadIndexEntry = ({
   tagSnapshot,
   scheduledStatus,
   activeRunThreads,
+  bundledPreviews: previews,
+  evidence,
 }: {
   room: Room;
   threadRootId: string;
-  threadRootEvent?: MatrixEvent;
+  threadRootEvent?: MatrixEvent | null;
   summaryInfo?: ThreadSummaryInfo;
   currentUserId?: string;
   /** null is an explicitly untagged root in a shared room snapshot. */
   tagSnapshot?: ThreadTagSnapshot | null;
   scheduledStatus?: ThreadScheduledStatus;
   activeRunThreads?: ReadonlySet<string>;
+  bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
+  evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
   const resolvedRootEvent =
-    threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId);
-  if (!resolvedRootEvent && !thread) return undefined;
+    threadRootEvent === null
+      ? undefined
+      : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
+  if (!resolvedRootEvent && !thread && !evidence) return undefined;
 
   const resolvedTagSnapshot =
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
-  const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
+  const bundledPreviews = previews ?? getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
     room,
     threadRootId,
-    threadRootEvent: resolvedRootEvent,
+    threadRootEvent: resolvedRootEvent ?? (evidence ? null : undefined),
+    evidence,
     bundledPreviews,
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
+    ...(evidence && {
+      cacheCoverage: { eventCount: 0, tailLoaded: false, relationSnapshotComplete: false },
+    }),
     threadResolution:
-      resolvedTagSnapshot || tagContent !== liveTagContent
+      evidence || resolvedTagSnapshot || tagContent !== liveTagContent
         ? {
             isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)),
             tags: tagContent.tags,
@@ -304,16 +310,22 @@ export const buildCrossRoomThreadIndexEntry = ({
   });
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
   const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
-  const { isInvolved, isForUser, pendingOwnFirstReplyTs } = resolveThreadInvolvement({
+  // Checkpoint evidence is only used in the global merge, never in the shared reverse index.
+  const involvement = resolveThreadInvolvement({
     room,
     threadRootId,
     thread,
-    rootEvent: resolvedRootEvent,
+    rootEvent: threadRootEvent === null ? null : resolvedRootEvent,
+    rootSenderId: evidence?.rootSender,
+    rootContent: evidence?.preview?.root?.content,
     userId: currentUserId,
     visibleReplies,
+    selectedReply: evidence?.preview?.reply,
     bundledPreviews,
-    replyCount: record.status.replyCount,
+    // The badge can already include the pending first reply we're checking for.
+    replyCount: evidence?.exactReplyCount ?? record.status.replyCount,
   });
+  const { pendingOwnFirstReplyTs } = involvement;
   const threadRecord = {
     ...record,
     status: {
@@ -336,7 +348,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     pendingOwnFirstReplyTs !== undefined
       ? Math.max(baseLastActivityTs, pendingOwnFirstReplyTs)
       : baseLastActivityTs;
-  const rootTs = resolvedRootEvent?.getTs?.();
+  const rootTs = resolvedRootEvent?.getTs?.() ?? evidence?.rootTs;
   const isResolved = threadRecord.status.isResolved;
   const resolvedTs = isResolved ? resolvedTagSnapshot?.resolvedTs : undefined;
   const hasAttention =
@@ -359,7 +371,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     threadRootId,
     indexedEventIds: Array.from(indexedEventIds),
     threadRecord,
-    rootSenderId: resolvedRootEvent?.getSender?.(),
+    rootSenderId: resolvedRootEvent?.getSender?.() ?? evidence?.rootSender,
     ...(rootTs !== undefined ? { rootTs } : {}),
     lastActivityTs,
     isUnread: threadRecord.status.isUnread,
@@ -372,8 +384,8 @@ export const buildCrossRoomThreadIndexEntry = ({
       : {}),
     ...(resolvedTs !== undefined ? { resolvedTs } : {}),
     hasAttention,
-    isInvolved,
-    isForUser,
+    isInvolved: involvement.isInvolved || evidence?.involved === true,
+    isForUser: involvement.isForUser || evidence?.involved === true || evidence?.forUser === true,
     summaryText,
     rootPreviewText,
     searchableText: normalizeThreadSearchText(
@@ -414,24 +426,6 @@ const evictOverflowEntries = (
   });
 
   return { entries: nextEntries, evictedEntries };
-};
-
-const arePlainValuesEqual = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-    return left.every((value, index) => arePlainValuesEqual(value, right[index]));
-  }
-  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null) {
-    return false;
-  }
-
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord).filter((key) => leftRecord[key] !== undefined);
-  const rightKeys = Object.keys(rightRecord).filter((key) => rightRecord[key] !== undefined);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => arePlainValuesEqual(leftRecord[key], rightRecord[key]));
 };
 
 export const areCrossRoomThreadIndexEntriesEquivalent = (

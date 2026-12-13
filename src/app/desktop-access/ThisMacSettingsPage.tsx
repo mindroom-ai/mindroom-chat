@@ -22,14 +22,15 @@ import { SettingsSection } from '../ui/settings/SettingsSection';
 import { requireOwnedPairedController } from './agentOwnership';
 import {
   activeDesktopAccountKey,
-  disconnectAgentFromThisMac,
   requireDesktopAccess,
   unwrapDesktopResult,
   updateDesktopAccessLimits,
   useDesktopAccessSnapshot,
 } from './desktopAccessController';
+import { disconnectAgentFromThisMac } from './desktopComputerManagement';
 import {
   controllerNeedsReconnectForFullAccess,
+  desktopDisconnectCleanupWarning,
   extractAgentName,
   isControllerFullAccess,
   useDesktopT,
@@ -354,16 +355,18 @@ function ThisMacSettings({
                           fill="None"
                           disabled={busyKey !== null}
                           before={busyKey === disconnectKey ? <Spinner size="100" /> : undefined}
-                          onClick={() =>
-                            void runAction(disconnectKey, () =>
-                              disconnectAgentFromThisMac(
+                          onClick={() => {
+                            void runAction(disconnectKey, async () => {
+                              const outcome = await disconnectAgentFromThisMac(
                                 mx,
                                 ctrl.controller_key,
                                 ctrl.user_id,
                                 primaryName
-                              )
-                            )
-                          }
+                              );
+                              if (outcome === 'local-only')
+                                setActionError(desktopDisconnectCleanupWarning(dt));
+                            });
+                          }}
                         >
                           <Text size="B300">
                             {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}

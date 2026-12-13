@@ -8,7 +8,10 @@ import {
   getThreadPreviewLocalization,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
-import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  type ThreadBundleEvidence,
+} from '../../event-store/threads/threadBundledPreviews';
 import {
   collectThreadReceiptEdits,
   getFinishingEdit,
@@ -16,7 +19,9 @@ import {
 } from '../../event-store/threads/streamFinish';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
   getAiRunInfo,
@@ -46,7 +51,10 @@ import {
   MINDROOM_TOOL_APPROVAL_EVENT,
   parseToolApprovalExpiryTimestamp,
 } from '../../matrix/protocol/toolApproval';
-import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import {
+  resolveThreadRevision,
+  type ThreadRevision,
+} from '../../event-store/threads/threadRevision';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 
@@ -131,10 +139,16 @@ type Shown = {
   activityTs: number;
 };
 
-const shownOf = (event: MatrixEvent, thread: Thread | null | undefined): Shown => {
-  const id = event.getId();
-  const edit = id ? getEditedEvent(id, event, thread?.timelineSet) : undefined;
-  const content = getLatestMessageContent(event, edit);
+const shownOf = (room: Room, event: MatrixEvent, thread: Thread | null | undefined): Shown => {
+  const revision = resolveThreadRevision(
+    room,
+    event.getId()!,
+    [event],
+    undefined,
+    thread?.timelineSet
+  );
+  const edit = revision?.shown;
+  const content = revision?.content ?? {};
   const finish = getFinishingEdit(event, thread ?? undefined);
   const activityTs = getThreadReplyActivityTs(event, finish);
   if (!edit) return { event, content, activityTs, finish };
@@ -168,22 +182,56 @@ const threadMessagePluginEvent = (
   content,
 });
 
+/** A visit-only override. A saved winner has no event: do not fall back to older live content. */
+export type LocalThreadSignalEvents = {
+  root?: Pick<ThreadRevision, 'source' | 'event' | 'content'>;
+  reply?: MatrixEvent;
+  waiting?: MatrixEvent[];
+  threadBundle?: ThreadBundleEvidence;
+};
+
+export const threadRootForDisplay = (
+  room: Room,
+  id: string,
+  selected?: LocalThreadSignalEvents['root']
+) => {
+  if (!selected)
+    return resolveThreadRevision(
+      room,
+      id,
+      [getThreadRootCandidate(room, id)],
+      undefined,
+      room.getUnfilteredTimelineSet?.()
+    );
+  const { event, source } = selected;
+  if (
+    !event ||
+    event.isRedacted() ||
+    (!event.isEncrypted() && room.hasEncryptionStateEvent()) ||
+    isKnownRedactedEventId(room, id) ||
+    (source.edit && isKnownRedactedEventId(room, source.edit.eventId))
+  )
+    return undefined;
+  return selected;
+};
+
 /**
  * The root of a thread without an AI title as a plugin's message renderer sees it, for a title
  * from the plugin (`useMessagePreview`). Undefined with an AI title or while the root is not loaded.
  */
 export const threadRootPluginEvent = (
   room: Room | null,
-  entry: Pick<CrossRoomThreadIndexEntry, 'threadRecord' | 'threadRootId'>
+  entry: Pick<CrossRoomThreadIndexEntry, 'threadRecord' | 'threadRootId'>,
+  root?: LocalThreadSignalEvents['root'] | null
 ): PluginEvent | undefined => {
   // The index's `summaryText` falls back to the root's text; the AI title is the presentation's.
   if (!room || entry.threadRecord.presentation.summaryText !== undefined) {
     return undefined;
   }
-  const thread = room.getThread(entry.threadRootId);
-  const root = thread?.rootEvent ?? room.findEventById(entry.threadRootId);
-  if (!root) return undefined;
-  return threadMessagePluginEvent(room.roomId, root, shownOf(root, thread).content);
+  const selected = root === undefined ? threadRootForDisplay(room, entry.threadRootId) : root;
+  return selected?.event
+    ? threadMessagePluginEvent(room.roomId, selected.event, selected.content ?? {})
+    : undefined;
 };
 
 const countsAsNews = (
@@ -241,22 +289,44 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
 };
 
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
-const threadEvents = (room: Room, rootId: string) => {
+const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
   const thread = room.getThread(rootId);
-  const all = [...(thread?.events ?? [])];
-  const root = thread?.rootEvent ?? room.findEventById(rootId);
-  const bundled =
-    thread && hasLoadedFirstThreadPage(thread)
-      ? undefined
-      : getBundledThreadPreviews(room, root).reply;
-  for (const reply of [thread?.replyToEvent, bundled]) {
-    const id = reply?.getId();
-    if (!reply || !id || all.some((event) => event.getId() === id)) continue;
-    if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);
+  const loaded = thread?.events ?? [];
+  const all = [...loaded];
+  const permitted = (event?: MatrixEvent) =>
+    !event || event.isEncrypted() || !room.hasEncryptionStateEvent() ? event : undefined;
+  const rootRevision = threadRootForDisplay(room, rootId, local?.root);
+  const root = rootRevision?.event;
+  // The wire sender still identifies an automation while the root awaits its key.
+  const liveRoot = !root && getThreadRootCandidate(room, rootId, thread);
+  const rootSender =
+    root?.getSender() ??
+    (liveRoot && isUnreadableYet(liveRoot) && !isKnownRedactedEventId(room, rootId)
+      ? liveRoot.getSender()
+      : undefined);
+  const selected = local?.threadBundle;
+  const bundled = getBundledThreadPreviews(room, root, selected).reply;
+  let detached: MatrixEvent | undefined;
+  const summary = selected ? selected.sdkReply : thread?.replyToEvent;
+  const reply = permitted(local?.reply);
+  for (const event of [summary, bundled, ...(local?.waiting ?? []).map(permitted), reply]) {
+    const id = event?.getId();
+    if (!event || !id || event.threadRootId !== rootId) continue;
+    const at = all.findIndex((candidate) => candidate.getId() === id);
+    // Once opened, a bundle may upgrade a loaded copy but not add missing history.
+    if (at === -1 && event === bundled && thread && hasLoadedFirstThreadPage(thread)) continue;
+    const live = loaded[at] ?? room.findEventById(id);
+    const winner = resolveThreadRevision(room, id, [all[at] ?? live, event])?.event;
+    if (!winner) continue;
+    const waitingOnly = !local?.reply && at === -1 && local?.waiting?.includes(event);
+    if (!live && (event === reply || (waitingOnly && event.getType() === 'm.room.message')))
+      detached = winner;
+    if (at === -1) all.push(winner);
+    else all[at] = winner;
   }
   all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all.filter((event) => event.getId() !== rootId && isFirstOrder(event));
-  return { thread, all, root, replies };
+  return { thread, all, rootRevision, rootSender, replies, detached };
 };
 
 const readQuestion = ({ event, content }: Shown): ThreadQuestion | undefined => {
@@ -319,18 +389,25 @@ export const readThreadSignals = (
   rootId: string,
   userId: string,
   now = Date.now(),
-  resolvedTs?: number
+  resolvedTs?: number,
+  local?: LocalThreadSignalEvents & { repliesRead?: boolean }
 ): ThreadSignals => {
-  const { thread, all, root, replies } = threadEvents(room, rootId);
+  const { thread, all, rootRevision, rootSender, replies, detached } = threadEvents(
+    room,
+    rootId,
+    local
+  );
+  const root = rootRevision?.event;
   const isAgent = (senderId: string | undefined) => isTrustedMindroomAgent(senderId, userId, room);
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
   const isRelay = ({ event, content }: Shown) =>
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';
   const isNews = (shown: Shown) => countsAsNews(shown, isAgent) && !isRelay(shown);
-  const shown = replies.map((event) => shownOf(event, thread));
+  const shown = replies.map((event) => shownOf(room, event, thread));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
-  const readState = getThreadReadState(thread, userId, undefined, collectThreadReceiptEdits(shown));
+  const edits = collectThreadReceiptEdits(shown);
+  const readState = getThreadReadState(thread, userId, undefined, edits, local?.reply && detached);
   const recent = shown.slice(-SIGNAL_EVENT_LIMIT);
   const floor = recent[0]?.event.getTs() ?? Infinity;
   const lateFinishes = shown
@@ -345,8 +422,13 @@ export const readThreadSignals = (
       )
     : undefined;
   const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
-  const isUnread = ({ event }: Shown) =>
-    thread ? isReplyUnread(thread, userId, event, readState) : event.getSender() !== userId;
+  const isUnread = ({ event, finish }: Shown) => {
+    // The projection checks new finishes on the preview, not on a waiting-only question.
+    const projected = event === detached && (!finish || local?.reply);
+    if (!thread || (projected && readState?.readUpToTs === undefined))
+      return local?.repliesRead !== true && event.getSender() !== userId;
+    return isReplyUnread(thread, userId, event, readState);
+  };
   const unread = counted.filter(isUnread);
   const newest = newestReply(counted);
   const otherCounted = counted.filter(({ event }) => {
@@ -420,8 +502,14 @@ export const readThreadSignals = (
     // The message it answers, or the router's relay of it, names whom the agent asks.
     // The first turn of a thread answers its root, which the thread's events need not hold.
     const sourceId = questionSourceId(newestAgentReply);
-    const source = [...all, ...(root ? [root] : [])].find((event) => event.getId() === sourceId);
-    const asker = source?.getContent()[ORIGINAL_SENDER_KEY] ?? source?.getSender();
+    const source =
+      sourceId === rootId
+        ? root
+        : (all.find((event) => event.getId() === sourceId) ??
+          (local && sourceId ? room.findEventById(sourceId) : undefined));
+    const content = sourceId === rootId ? rootRevision?.content : source?.getContent();
+    const asker =
+      content?.[ORIGINAL_SENDER_KEY] ?? (sourceId === rootId ? rootSender : source?.getSender());
     const askedSomeoneElse = typeof asker === 'string' && asker !== userId && !isAgent(asker);
     if (askedSomeoneElse || now - askedAt >= QUESTION_WAITS_MS) {
       pendingQuestion = undefined;
@@ -430,16 +518,19 @@ export const readThreadSignals = (
 
   // A root that names the user, unread, mentions them too. The root is a main-timeline message:
   // the main timeline's receipts read it, as the room's unread state reads it.
-  const rootShown = root ? shownOf(root, thread) : undefined;
-  const rootUnread = !!root && isMainTimelineMessageUnread(room, root, userId);
-  const mentionCandidates = rootShown && rootUnread ? [rootShown, ...unread] : unread;
-  const mention = mentionCandidates.findLast(({ content }) => namesUser(content, userId));
+  const mention =
+    unread.findLast(({ content }) => namesUser(content, userId))?.event ??
+    (root &&
+    namesUser(rootRevision?.content ?? {}, userId) &&
+    isMainTimelineMessageUnread(room, root, userId)
+      ? root
+      : undefined);
   const mentionedMe =
     !!mention || room.getThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight) > 0;
-  const mentionedBy = mention?.event.getSender();
+  const mentionedBy = mention?.getSender();
 
   const automation =
-    isAgent(root?.getSender()) && !conversation.some(({ event }) => !isAgent(event.getSender()));
+    isAgent(rootSender) && !conversation.some(({ event }) => !isAgent(event.getSender()));
 
   // A summary notice or an edit of an approval card is no news; a new message or card is.
   const approvalTs = pendingApproval

@@ -126,6 +126,20 @@
     "cryptoStoreMissing": "Le stockage de chiffrement de ce compte est manquant, mais la connexion de l’appareil est toujours là. Continuer remplacerait l’identité de cet appareil et rendrait les messages et appels chiffrés illisibles sur les autres appareils. Supprimez ce compte, puis reconnectez-vous."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Ajouter",
+      "apply": "Appliquer",
+      "calendar": "Calendrier",
+      "choose": "Choisir une option",
+      "clear": "Effacer",
+      "datePlaceholder": "Choisir une date",
+      "nextMonth": "Mois suivant",
+      "noOptions": "Aucune option",
+      "previousMonth": "Mois précédent",
+      "remove": "Retirer {{label}}",
+      "search": "Rechercher des options",
+      "today": "Aujourd’hui"
+    },
     "pageScroll": {
       "scrollbar": "Défilement"
     },
@@ -170,6 +184,7 @@
       "next": "Autres aperçus de liens"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Fréquemment utilisés",
       "addCustomEmojiName": "Nom",
       "cancel": "Annuler",
       "skinTone": "Teint",
@@ -183,7 +198,10 @@
       }
     },
     "eventReaders": {
-      "close": "Fermer"
+      "close": "Fermer",
+      "readBy": "Lu par",
+      "empty": "Aucun accusé de lecture visible pour le moment.",
+      "privacyNote": "Seules les personnes ayant envoyé un accusé de lecture public pour ce message ou un message ultérieur apparaissent ici. Celles qui ont masqué ou désactivé leurs accusés de lecture ne figurent pas dans la liste. Un accusé ne garantit pas que la personne a lu le contenu ou en a pris connaissance."
     },
     "imagePackContent": {
       "uploadFailed": "Impossible d’envoyer les images. Réessayez.",
@@ -253,7 +271,21 @@
     "textViewer": {
       "close": "Fermer"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Document HTML"
+    },
+    "htmlViewer": {
+      "reload": "Recharger",
+      "escaped": "L’aperçu HTML a tenté de quitter son bac à sable et a été arrêté."
+    },
+    "attachmentViewer": {
+      "attachments": "Pièces jointes",
+      "dock": "Ouvrir dans le panneau latéral",
+      "popOut": "Ouvrir dans une boîte de dialogue",
+      "closeTab": "Fermer {{name}}",
+      "closeAll": "Fermer toutes les pièces jointes",
+      "resize": "Redimensionner le panneau des pièces jointes",
+      "retryLoad": "Réessayer le chargement",
       "viewMode": "Mode d’affichage",
       "rendered": "Mis en forme",
       "raw": "Brut",
@@ -531,6 +563,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profils",
+      "close": "Fermer",
+      "description": "Chaque profil ouvre une application distincte avec sa propre icône et ses propres comptes.",
+      "current": "Actuel",
+      "open": "Ouvrir",
+      "edit": "Modifier",
+      "name": "Nom du profil",
+      "icon": "Icône de l’application",
+      "chooseImage": "Choisir une image…",
+      "openOnLaunch": "Ouvrir au démarrage",
+      "delete": "Supprimer",
+      "cancel": "Annuler",
+      "save": "Enregistrer",
+      "create": "Nouveau profil",
+      "confirmDelete": "Supprimer {{name}} ainsi que ses comptes et données locales de cet appareil ?",
+      "running": "Fermez ce profil avant de le supprimer.",
+      "invalidImage": "Choisissez un fichier PNG ou JPEG de 10 Mo maximum, de 64 à 8192 pixels par côté.",
+      "error": "Impossible d’effectuer cette action sur le profil. Réessayez.",
+      "presets": {
+        "teal": "Bleu-vert",
+        "cobalt": "Bleu cobalt",
+        "emerald": "Émeraude",
+        "violet": "Violet",
+        "crimson": "Cramoisi",
+        "graphite": "Graphite"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -748,11 +808,17 @@
       "failed": "Impossible de démarrer la discussion. Réessayez."
     },
     "homeNav": {
+      "outsideSpaces": "Hors des espaces",
+      "dmsTab": "Privés",
+      "lists": "Listes de l’accueil",
+      "filterDms": "Filtrer les messages privés",
+      "filterAgents": "Filtrer les agents",
+      "noPeople": "Aucun contact pour le moment.",
+      "chatBridges": "Passerelles de discussion",
       "options": "Options de l’accueil",
       "addRooms": "Ajouter des salles",
       "directMessages": "Messages directs",
       "newDirectMessage": "Nouveau message direct",
-      "showAllDirectMessages": "Tout afficher ({{count}})",
       "agents": "Agents",
       "agentActive": "Agent actif"
     },
@@ -760,6 +826,10 @@
       "options": "Options des messages directs"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Afficher ou masquer les salons de {{name}}",
+      "allThreadsIn": "Tous les fils de {{name}}",
+      "overview": "Vue d’ensemble",
+      "overviewOf": "Vue d’ensemble de {{name}}",
       "options": "Options de l’espace",
       "subspaceUnread": "{{name}}, messages non lus",
       "backToParent": "Retour à {{name}}",
@@ -929,12 +999,11 @@
     "accountMenu": {
       "open": "Ouvrir le menu du compte de {{name}}",
       "otherAccounts": "Autres comptes",
-      "manage": "Gérer"
+      "manage": "Gérer",
+      "logOut": "Se déconnecter"
     },
     "roomOrder": {
-      "sortRooms": "Trier les salons",
       "sortHeading": "Trier les salons",
-      "displayHeading": "Affichage",
       "recentActivity": "Activité récente",
       "aToZ": "De A à Z",
       "customOrder": "Ordre personnalisé",
@@ -1139,6 +1208,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Ce Mac s’ajoute aux ordinateurs déjà associés. Ils restent connectés.",
+        "changedRetry": "Le jumelage a changé. Consultez la liste des ordinateurs jumelés et réessayez.",
+        "cleanupUnconfirmed": "L’accès à ce Mac a été révoqué, mais l’agent n’a pas confirmé son retrait de la liste des ordinateurs associés.",
+        "empty": "Aucun ordinateur associé dans la liste.",
+        "forget": "Oublier",
+        "forgetHint": "Oublier un ordinateur le retire de la liste de cet agent sans modifier ses réglages.",
+        "invalidName": "Utilisez uniquement des caractères imprimables (128 au maximum). Les noms ne peuvent pas commencer par « pair: ».",
+        "loadFailed": "Impossible de charger les ordinateurs associés.",
+        "missingThisMac": "Ce Mac n’est plus jumelé à cet agent. Le jumeler à nouveau ou le déconnecter supprime cette entrée obsolète pour vous permettre de vous reconnecter.",
+        "missingThisMacLastController": "Ce Mac n’est plus jumelé à cet agent. Le jumeler à nouveau ou le déconnecter supprime cette entrée obsolète et efface les réglages locaux enregistrés sur ce Mac.",
+        "name": "Nom de l’ordinateur",
+        "noResponse": "L’agent n’a pas répondu au sujet des ordinateurs associés.",
+        "pairAnother": "Associer un autre Mac",
+        "pairAgain": "Jumeler à nouveau ce Mac",
+        "rename": "Renommer",
+        "thisMac": "Ce Mac",
+        "title": "Ordinateurs associés"
+      },
       "actions": {
         "allowFullAccess": "Autoriser l'accès complet",
         "cancel": "Annuler",
@@ -1242,6 +1330,7 @@
         "statusRuntimeMissing": "Environnement manquant"
       },
       "consent": {
+        "sharedDisclosure": "Un opérateur externe gère cet agent partagé. N’autorisez l’accès que si vous faites confiance à cet opérateur.",
         "fullDisclosure": "{{agent}} peut voir votre écran, contrôler chaque application et exécuter des commandes shell en tant que votre utilisateur macOS sans demander, y compris après redémarrage. Arrêtez à tout moment depuis la barre des menus.",
         "reconnectDescription": "Cette connexion a été configurée avec une ancienne version de MindRoom. Reconnectez {{agent}} une fois pour réactiver l’accès complet persistant.",
         "reconnectHeading": "Reconnexion requise pour l’accès complet",
@@ -1407,6 +1496,252 @@
         "groupMemberCount_one": "{{count}} membre",
         "groupMemberCount_other": "{{count}} membres"
       }
+    },
+    "polls": {
+      "createTitle": "Créer un sondage",
+      "editTitle": "Modifier le sondage",
+      "editSubmit": "Enregistrer les modifications",
+      "poll": "Sondage",
+      "pollAnswers": "Réponses au sondage",
+      "unavailable": "Ce sondage n’a pas pu être affiché.",
+      "question": "Question",
+      "answers": "Réponses",
+      "editorClose": "Fermer l’éditeur de sondage",
+      "selection": "Choix des réponses",
+      "visibility": "Visibilité des résultats",
+      "addAnswer": "Ajouter une réponse",
+      "multipleChoice": "Choix multiple",
+      "maxSelections": "Nombre maximal de réponses",
+      "disclosed": "Visibles",
+      "undisclosed": "Masqués",
+      "hiddenResults": "Résultats masqués jusqu’à la clôture du sondage.",
+      "ended": "Sondage clos",
+      "edited": "Modifié",
+      "removeVote": "Retirer le vote",
+      "closePoll": "Clore le sondage",
+      "closePollTitle": "Clore ce sondage ?",
+      "closePollDescription": "La clôture est définitive. Il ne sera plus possible de voter.",
+      "cancel": "Annuler",
+      "loading": "Chargement des résultats…",
+      "retry": "Réessayer de charger les résultats",
+      "incomplete": "Certains événements du sondage n’ont pas pu être chargés. Les résultats peuvent être incomplets.",
+      "viewVoters": "Voir les votants",
+      "hideVoters": "Masquer les votants",
+      "voteError": "Impossible d’envoyer votre vote. Réessayez.",
+      "closeError": "Impossible de clore le sondage. Réessayez.",
+      "editError": "Impossible de modifier le sondage. Réessayez.",
+      "sendingVote": "Envoi du vote…",
+      "closing": "Clôture du sondage…",
+      "noVoters": "Aucun votant",
+      "cannotEdit": "Ce sondage ne peut plus être modifié.",
+      "createError": "Impossible de créer le sondage. Réessayez.",
+      "validation": {
+        "question": "Saisissez une question.",
+        "answerCount": "Ajoutez entre 2 et 10 réponses.",
+        "answerText": "Saisissez du texte pour chaque réponse.",
+        "duplicateAnswers": "Les réponses doivent être différentes.",
+        "maxSelections": "Choisissez un nombre maximal de réponses valide.",
+        "size": "Ce sondage est trop volumineux pour être envoyé."
+      },
+      "singleChoice": "Choix unique",
+      "commandDescription": "Créer un sondage dans ce salon",
+      "commandKeywords": "vote, enquête, questionnaire, scrutin",
+      "answer": "Réponse {{number, digits}}",
+      "removeAnswer": "Supprimer la réponse {{number, digits}}",
+      "moveUp": "Remonter la réponse {{number, digits}}",
+      "moveDown": "Descendre la réponse {{number, digits}}",
+      "visibilityNote": {
+        "disclosed": "Les votants et les résultats sont visibles tant que le sondage est ouvert.",
+        "undisclosed": "Les résultats sont masqués jusqu’à la clôture. Les votes sont des événements Matrix et ne sont pas anonymes."
+      },
+      "upToChoices_one": "Jusqu’à {{count, digits}} choix",
+      "upToChoices_many": "Jusqu’à {{count, digits}} choix",
+      "upToChoices_other": "Jusqu’à {{count, digits}} choix",
+      "tally_one": "{{count, digits}} voix · {{percent, digits}} %",
+      "tally_many": "{{count, digits}} voix · {{percent, digits}} %",
+      "tally_other": "{{count, digits}} voix · {{percent, digits}} %",
+      "winner": "En tête"
+    },
+    "savedMessages": {
+      "save": "Enregistrer pour plus tard",
+      "unsave": "Retirer des enregistrements",
+      "saved": "Enregistré pour plus tard",
+      "capacity": "La liste est pleine. Retirez un message enregistré et réessayez.",
+      "unsupportedVersion": "Les messages enregistrés sont en lecture seule. Mettez l’application à jour pour les modifier.",
+      "invalid": "Impossible d’enregistrer ce message.",
+      "network": "Impossible de mettre à jour la liste des messages enregistrés. Réessayez.",
+      "tab": "Enregistrés",
+      "empty": "Aucun message enregistré pour le moment.",
+      "showMore": "Afficher plus de messages enregistrés",
+      "remove": "Supprimer",
+      "unavailableRoom": "Ce salon n’est plus disponible.",
+      "redacted": "Ce message a été supprimé.",
+      "undecryptable": "Impossible de déchiffrer ce message.",
+      "loading": "Chargement du message…",
+      "fetchError": "Impossible de charger ce message.",
+      "message": "Message"
+    },
+    "forwardMessage": {
+      "action": "Transférer",
+      "title": "Transférer le message",
+      "preview": "Message à transférer",
+      "close": "Fermer",
+      "cancel": "Annuler le transfert",
+      "search": "Rechercher des salons et des messages directs",
+      "rooms": "Salles",
+      "directs": "Messages directs",
+      "room": "Salle",
+      "dm": "MP",
+      "encrypted": "Chiffrée",
+      "empty": "Aucune destination ne correspond.",
+      "thread": "Envoyer à",
+      "timeline": "Chronologie du salon",
+      "untitledThread": "Fil sans titre",
+      "note": "Ajouter une note (facultative)",
+      "includeSourceLink": "Inclure le lien vers le message d’origine",
+      "sourceLinkDisclosure": "L’ajout du lien partage les identifiants du salon et du message d’origine avec toutes les personnes à destination, même celles qui n’ont pas accès à l’original.",
+      "forwardedFrom": "Transféré depuis ⁨{{room}}⁩",
+      "forwardedMessage": "Message transféré",
+      "agentDisclosure": "Un agent IA peut répondre automatiquement aux messages transférés vers cette destination.",
+      "allowAgentTrigger": "Autoriser les agents de cette destination à répondre",
+      "agentConfirmationRequired": "Confirmez que les agents peuvent répondre avant de transférer vers cette destination.",
+      "send": "Envoyer",
+      "sending": "Envoi en cours…",
+      "encrypted_to_plaintext": "Les messages d’un salon chiffré ne peuvent être transférés que vers un salon chiffré.",
+      "encryptedText": "Le texte des salons chiffrés ne peut pas être transféré. Vous pouvez transférer les pièces jointes vers un autre salon chiffré.",
+      "longTextLoading": "Le message complet est encore en cours de chargement.",
+      "longTextUnavailable": "Impossible de charger le message complet.",
+      "tooLarge": "Ce message est trop volumineux pour être transféré en un seul événement.",
+      "mediaTooLarge": "Cette pièce jointe dépasse la taille maximale autorisée pour le transfert.",
+      "invalidMedia": "Impossible de transférer cette pièce jointe.",
+      "noShareableText": "Ce message ne contient aucun texte pouvant être transféré.",
+      "unresolvedToolRows": "Ce message contient des détails d’outils qui n’ont pas pu être retirés de façon sûre.",
+      "invalidSource": "Ce message ne peut plus être transféré.",
+      "invalidTarget": "Cette destination n’est plus disponible. Choisissez-en une autre.",
+      "inactive": "Le compte actif a changé. Rouvrez le transfert pour continuer.",
+      "busy": "Ce message est déjà en cours de transfert.",
+      "failed": "Impossible de transférer ce message. Réessayez."
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "Ce serveur ne prend pas en charge les rappels.",
+        "not_found": "Ce message ou rappel n’est plus disponible.",
+        "forbidden": "Vous n’êtes pas autorisé à effectuer cette action.",
+        "quota": "Vous avez atteint la limite de rappels. Annulez un rappel en attente et réessayez.",
+        "conflict": "Ce rappel est déjà en cours d’envoi ou n’est plus en attente.",
+        "invalid": "Vérifiez la date, l’heure et la note du rappel, puis réessayez.",
+        "unavailable": "Les rappels sont temporairement indisponibles. Réessayez plus tard.",
+        "network": "Impossible de joindre le service de rappels. Vérifiez votre connexion et réessayez.",
+        "outcome_unknown": "Impossible de confirmer la modification. Consultez Activité → Rappels avant de réessayer.",
+        "cancelled": "La demande a été annulée."
+      },
+      "create": "Me le rappeler",
+      "edit": "Modifier",
+      "close": "Fermer",
+      "save": "Enregistrer le rappel",
+      "saving": "Enregistrement…",
+      "created": "Rappel programmé.",
+      "updated": "Rappel mis à jour.",
+      "time": "Date et heure du rappel",
+      "timeInvalid": "Saisissez une date et une heure valides.",
+      "tooSoon": "Choisissez une heure dans au moins 30 secondes.",
+      "note": "Note (facultative)",
+      "presetsLabel": "Horaires prédéfinis du rappel",
+      "presets": {
+        "inTwentyMinutes": "Dans 20 min",
+        "inOneHour": "Dans 1 heure",
+        "inThreeHours": "Dans 3 heures",
+        "tomorrow": "Demain à 9 h",
+        "nextMonday": "Lundi prochain à 9 h"
+      },
+      "tab": "Rappels",
+      "statuses": {
+        "pending": "En attente",
+        "delivered": "Distribué",
+        "cancelled": "Annulé",
+        "failed": "Échec"
+      },
+      "filter": "État du rappel",
+      "overdue": "En retard",
+      "cancel": "Annuler le rappel",
+      "cancelling": "Annulation…",
+      "empty": {
+        "pending": "Aucun rappel en attente.",
+        "delivered": "Aucun rappel distribué.",
+        "cancelled": "Aucun rappel annulé.",
+        "failed": "Aucun rappel en échec."
+      },
+      "loading": "Chargement des rappels…",
+      "waitingForNetwork": "En attente d’une connexion pour charger les rappels…",
+      "more": "Afficher plus de rappels",
+      "retry": "Réessayer",
+      "tabWithCount_one": "Rappels, {{count, digits}} en attente",
+      "tabWithCount_many": "Rappels, {{count, digits}} en attente",
+      "tabWithCount_other": "Rappels, {{count, digits}} en attente",
+      "editReminder": "Modifier le rappel"
+    },
+    "agentAudit": {
+      "filters": "Filtres d’activité des agents",
+      "server": "Serveur MindRoom",
+      "room": "Salle",
+      "allRooms": "Toutes les salles",
+      "agent": "Nom de l’agent",
+      "search": "Rechercher dans l’activité",
+      "category": "Catégorie",
+      "allCategories": "Toutes les catégories",
+      "status": "État",
+      "allStatuses": "Tous les états",
+      "since": "Depuis",
+      "until": "Jusqu’à",
+      "invalidDate": "Saisissez une date et une heure valides.",
+      "reversedDates": "La date de début doit précéder ou coïncider avec la date de fin.",
+      "reset": "Réinitialiser les filtres",
+      "refresh": "Actualiser l’activité",
+      "loadMore": "Charger plus",
+      "loadingMore": "Chargement d’autres activités…",
+      "loading": "Chargement de l’activité des agents…",
+      "empty": "Aucune activité d’agent ne correspond à ces filtres.",
+      "discovering": "Recherche de serveurs MindRoom…",
+      "discoveryUnavailable": "Impossible de vérifier les serveurs MindRoom auprès de votre serveur d’accueil.",
+      "noDirect": "L’activité des agents nécessite un serveur MindRoom directement accessible.",
+      "signInUnavailable": "Ce serveur MindRoom n’a pas pu vous connecter.",
+      "invalidResponse": "Le serveur MindRoom a renvoyé une réponse d’activité des agents non valide.",
+      "unsupported": "Ce serveur MindRoom ne prend pas encore en charge l’activité des agents.",
+      "notFound": "Cette action n’est plus disponible ou vous n’y avez pas accès.",
+      "forbidden": "Vous n’êtes pas autorisé à consulter cette activité des agents.",
+      "unavailable": "Le service d’activité des agents est temporairement indisponible.",
+      "badCursor": "Cette page d’activité a expiré. Actualisez l’activité pour recommencer.",
+      "invalidQuery": "Le serveur MindRoom n’a pas pu appliquer ces filtres d’activité.",
+      "network": "Impossible de charger l’activité des agents depuis le serveur MindRoom.",
+      "detail": "Détails de l’action",
+      "loadingDetail": "Chargement des détails de l’action…",
+      "close": "Fermer les détails de l’action",
+      "time": "Heure",
+      "duration": "Durée",
+      "tool": "Outil",
+      "requester": "Demandeur",
+      "source": "Source",
+      "args": "Arguments expurgés",
+      "result": "Résultat expurgé",
+      "error": "Erreur expurgée",
+      "metadata": "Métadonnées",
+      "jump": "Aller au salon ou au message",
+      "categories": {
+        "tool_call": "Appel d’outil",
+        "approval": "Approbation",
+        "delegation": "Délégation",
+        "schedule": "Planification",
+        "external_write": "Écriture externe"
+      },
+      "statuses": {
+        "completed": "Terminé",
+        "approved": "Approuvé",
+        "denied": "Refusé",
+        "expired": "Expiré",
+        "failed": "Échec",
+        "running": "En cours"
+      },
+      "milliseconds": "{{value, digits}} ms"
     }
   },
   "mindroomUi": {
@@ -1415,6 +1750,10 @@
       "forward": "Avancer"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Supprimer la première pièce jointe",
+        "deleteFirstAttachmentDescription": "Seule la première pièce jointe ({{filename}}) sera supprimée. Le reste du message sera conservé. Cette action est irréversible."
+      },
       "mindroomMessage": {
         "copySection": "Copier",
         "copyAndForkSection": "Copier et dériver"
@@ -2496,6 +2835,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Actions des agents"
+  },
   "commandPalette": {
     "state": {
       "on": "Activé",
@@ -2526,8 +2868,17 @@
     "actions": {
       "goActivity": "Aller à l’activité",
       "goActivityDescription": "Mentions, réponses et ce qui vous attend",
+      "goAgentActions": "Accéder aux actions des agents",
+      "goAgentActionsDescription": "Consultez les appels d’outils et les autres actions des agents dans les différents salons",
+      "goAgentActionsKeywords": "audit, journal, historique, appels d’outils, activité des agents, modifications de systèmes externes",
       "openCurrentRoomMindroomSettings": "Ouvrir les paramètres MindRoom de la salle",
-      "openCurrentRoomMindroomSettingsDescription": "Ouvrir les paramètres MindRoom pour {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Ouvrir les paramètres MindRoom pour {{room}}",
+      "goSaved": "Ouvrir les messages enregistrés",
+      "goSavedDescription": "Afficher les messages enregistrés dans Activité",
+      "goSavedKeywords": "messages enregistrés, favoris, lire plus tard",
+      "goReminders": "Ouvrir les rappels",
+      "goRemindersDescription": "Afficher les rappels de messages dans Activité",
+      "goRemindersKeywords": "rappels, me le rappeler, échéance, en attente"
     },
     "recentVisits": {
       "recentlyOpened": "Éléments ouverts récemment",
@@ -3020,23 +3371,22 @@
     "forMe": "Pour moi",
     "forMeHint": "Uniquement les fils auxquels vous participez, dans lesquels un agent a publié pour vous ou que vous avez épinglés",
     "roomForMeHint": "Uniquement les fils auxquels vous participez ou dans lesquels un agent a publié pour vous",
-    "emptyForMe": "Pas encore de fils pour vous",
     "group": "Grouper",
-    "groupHint": "Grouper par statut",
     "columns": "Colonnes",
     "columnsHint": "Afficher les colonnes de statut",
     "collapseColumn": "Replier {{section}} ({{count}})",
     "expandColumn": "Déplier {{section}} ({{count}})",
     "foldColumn": "Replier",
     "showMoreInColumn": "Afficher {{count}} de plus",
-    "sections": {
-      "working": "En cours",
-      "later": "Plus tard",
-      "idle": "Inactifs",
-      "quiet": "Calme",
-      "resolved": "Résolus"
-    },
     "live": {
+      "title": "Fils actifs",
+      "resize": "Redimensionner les fils actifs",
+      "groupHint": "Regrouper les fils actifs par état",
+      "empty": "Aucun fil actif ici.",
+      "emptyForMe": "Aucun fil actif pour vous ici.",
+      "outsideTitle": "On vous attend ailleurs",
+      "outsideSpace": "En dehors de {{spaceName}}",
+      "outsideEmpty": "Aucun fil ne vous attend ailleurs.",
       "tools": "Outils",
       "toolsRunning_one": "{{count}} en cours",
       "toolsRunning_many": "{{count}} en cours",

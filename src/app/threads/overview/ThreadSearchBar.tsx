@@ -15,6 +15,7 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { hasOpenOverlay } from '../../lib/openOverlay';
 import { TooltipProvider } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { TextField } from '../../ui/kit/TextField';
 import { threadFilterFreeTextSpan } from '../../event-store/threads/threadFilterDsl';
 import { isComposingKey } from '../../shortcuts/shortcuts';
 import * as css from './RoomThreadOverview.css';
@@ -109,7 +110,9 @@ export function ThreadSearchBar({
       setExpanded(false);
       onEscape?.(draft);
       if (e.currentTarget === e.currentTarget.ownerDocument.activeElement) {
-        containerRef.current?.querySelector('button')?.focus({ preventScroll: true });
+        containerRef.current
+          ?.querySelector<HTMLButtonElement>('[data-search-toggle]')
+          ?.focus({ preventScroll: true });
       }
     }
   };
@@ -150,9 +153,10 @@ export function ThreadSearchBar({
         )}
       </TooltipProvider>
       {expanded && (
-        <input
+        <TextField
           ref={inputRef}
           type="text"
+          appearance="quiet"
           className={css.SearchInput}
           value={searchQuery}
           onChange={(e) => onSearchQueryChange(e.target.value)}
@@ -162,7 +166,7 @@ export function ThreadSearchBar({
               ? t('allThreads.searchPlaceholder')
               : t('mindroomUi.threads.roomThreadOverview.searchThreads2')
           }
-          aria-label={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
+          ariaLabel={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
           data-search-input="true"
         />
       )}

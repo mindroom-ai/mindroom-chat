@@ -6,8 +6,13 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
+import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
+import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { stopPropagation } from '../lib/keyboard';
+import { useNestedMenuHost } from './useNestedMenuHost';
+import { ViewportCenter } from './ModalLayer.css';
 
 type TrapOptions = NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOptions']>;
 
@@ -17,15 +22,26 @@ export type ModalLayerFocus = Pick<
   'initialFocus' | 'fallbackFocus' | 'returnFocusOnDeactivate' | 'setReturnFocus'
 >;
 
-type ModalLayerProps = {
+type ModalLayerName =
+  | { 'aria-label': string; 'aria-labelledby'?: string }
+  | { 'aria-label'?: string; 'aria-labelledby': string };
+
+export type ModalLayerProps = ModalLayerName & {
   /** Defaults to open; a closed layer renders nothing. */
   open?: boolean;
   /** Runs once when Escape or a click outside the dialog dismisses it. */
   onClose: () => void;
   /** While a request runs, Escape and outside clicks leave the dialog open. */
   busy?: boolean;
+  /** The named dialog is the focus trap's default fallback when no controls are tabbable. */
   focus?: ModalLayerFocus;
-  /** The dialog surface. */
+  /** Additional class applied to the overlay center. */
+  centerClassName?: string;
+  /** Fill the overlay center instead of sizing the frame to its content. */
+  fillFrame?: boolean;
+  role?: 'dialog' | 'alertdialog';
+  'aria-describedby'?: string;
+  /** The styled surface, without its own modal role. */
   children: ReactNode;
 };
 
@@ -39,20 +55,28 @@ export const DialogOpenerContext = createContext<(() => () => void) | undefined>
 /**
  * The dimmed, centered layer a small modal dialog sits in. Keyboard focus stays inside while it is
  * open, and Escape or a click outside closes it unless it is busy.
+ * Give a `Modal` child an explicit viewport-bounded size: folds' `Modal` defaults to `height: 100%`.
  */
 export function ModalLayer({
   open = true,
   onClose,
   busy = false,
   focus,
+  centerClassName,
+  fillFrame = false,
+  role = 'dialog',
+  'aria-label': label,
+  'aria-labelledby': labelledBy,
+  'aria-describedby': describedBy,
   children,
 }: ModalLayerProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   // focus-trap reads its options once, when the layer opens; the handlers read the latest props.
-  const latest = useRef({ onClose, busy });
-  latest.current = { onClose, busy };
+  const latest = useLatestRef({ onClose, busy });
   // Before the first paint, so the opener is never seen behind the dialog.
   const hideOpener = useContext(DialogOpenerContext);
   useLayoutEffect(() => (open ? hideOpener?.() : undefined), [open, hideOpener]);
+  const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost(open);
   const dismiss = (): boolean => {
     if (latest.current.busy) return false;
     latest.current.onClose();
@@ -67,15 +91,37 @@ export function ModalLayer({
       data-modal-layer=""
       data-react-aria-top-layer
     >
-      <OverlayCenter>
+      <OverlayCenter
+        className={classNames(ViewportCenter, centerClassName)}
+        data-fill-frame={fillFrame ? '' : undefined}
+      >
         <FocusTrap
           focusTrapOptions={{
             ...focus,
-            escapeDeactivates: dismiss,
-            clickOutsideDeactivates: dismiss,
+            fallbackFocus: focus?.fallbackFocus ?? (() => dialogRef.current ?? document.body),
+            escapeDeactivates: (event) => !hasMenu() && stopPropagation(event) && dismiss(),
+            clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current && dismiss(),
           }}
         >
-          {children}
+          <div
+            ref={dialogRef}
+            role={role}
+            tabIndex={-1}
+            aria-modal="true"
+            aria-label={label}
+            aria-labelledby={labelledBy}
+            aria-describedby={describedBy}
+            style={
+              fillFrame
+                ? { display: 'flex', width: '100%', height: '100%' }
+                : { display: 'inline-flex', maxWidth: '100%', maxHeight: '100%' }
+            }
+          >
+            <PopOutContainerProvider value={menus ?? undefined}>
+              {children}
+              <div ref={mountMenus} />
+            </PopOutContainerProvider>
+          </div>
         </FocusTrap>
       </OverlayCenter>
     </Overlay>

@@ -88,7 +88,12 @@ export function RoomNavItemAvatar({
   // A room without a picture shows the bare privacy icon, with no tinted tile behind it.
   if (!src && !personAvatar) {
     return wrap(
-      <Avatar size="200" radii="400" style={quiet ? { opacity: config.opacity.P300 } : undefined}>
+      <Avatar
+        size="200"
+        radii="400"
+        className={css.RoomGlyph}
+        style={quiet ? { opacity: config.opacity.P300 } : undefined}
+      >
         {renderFallback()}
       </Avatar>
     );
@@ -97,7 +102,7 @@ export function RoomNavItemAvatar({
   // A room picture that fails falls back to the same bare icon as a room without one.
   const failedTone = personAvatar ? undefined : 'plain';
   return wrap(
-    <Avatar size="200" radii="400">
+    <Avatar size="200" radii="400" className={personAvatar ? undefined : css.RoomGlyph}>
       <RoomAvatar
         fallbackTone={failedTone}
         fallbackId={personAvatar ? getDirectPartnerId(room) : undefined}

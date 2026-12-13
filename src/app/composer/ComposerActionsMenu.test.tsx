@@ -30,7 +30,11 @@ afterEach(() => {
 });
 
 /** Opens the menu, in the room page's composer unless `view` names another conversation view. */
-const openMenu = (view?: string, onAttachAppLogs: () => void = () => undefined) => {
+const openMenu = (
+  view?: string,
+  onAttachAppLogs: () => void = () => undefined,
+  onCreatePoll?: () => void
+) => {
   const noop = () => undefined;
   render(
     <ConversationViewContext value={view}>
@@ -40,6 +44,7 @@ const openMenu = (view?: string, onAttachAppLogs: () => void = () => undefined) 
         onAttachAppLogs={onAttachAppLogs}
         onToggleFormatting={noop}
         onEmoji={noop}
+        onCreatePoll={onCreatePoll}
       />
     </ConversationViewContext>
   );
@@ -55,6 +60,17 @@ describe('the composer actions menu', () => {
   it('offers no app logs while debug mode is off', () => {
     openMenu();
     expect(entryNames()).toEqual(['Attach files', 'Formatting', 'Emoji']);
+  });
+
+  it('offers Create poll when enabled and runs it as the menu closes', () => {
+    const onCreatePoll = vi.fn();
+    openMenu(undefined, undefined, onCreatePoll);
+    expect(entryNames()).toEqual(['Attach files', 'Create poll', 'Formatting', 'Emoji']);
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Create poll' }));
+
+    expect(onCreatePoll).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('offers Attach app logs while debug mode is on, and runs it as the menu closes', () => {

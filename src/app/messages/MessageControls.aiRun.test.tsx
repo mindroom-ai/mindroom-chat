@@ -13,7 +13,7 @@ import {
 import { RunStatsIcon } from './RunStatsIcon';
 
 vi.mock('../ui/ModalLayer', () => ({
-  ModalLayer: ({ open, children }: { open: boolean; children?: React.ReactNode }) =>
+  ModalLayer: ({ open = true, children }: { open?: boolean; children?: React.ReactNode }) =>
     open ? <div data-modal="">{children}</div> : null,
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
@@ -55,7 +55,7 @@ describe('AiRunControls', () => {
       return (
         <AiRunControls info={aiRunInfo} content={content}>
           {(controls) => (
-            <button type="button" onClick={controls?.openDetails}>
+            <button type="button" onClick={() => controls?.openDetails()}>
               Open
             </button>
           )}

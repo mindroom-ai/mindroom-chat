@@ -45,6 +45,7 @@ vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
 
 vi.mock('./RoomCard.css', () => ({
   ActionButton: 'ActionButton',
+  ActionButtonLabel: 'ActionButtonLabel',
   CardGrid: 'CardGrid',
   RoomCardBase: 'RoomCardBase',
   RoomCardTopic: 'RoomCardTopic',
@@ -321,6 +322,9 @@ describe('RoomCard room access', () => {
         (button) => button.findAll((node) => node.children.includes('Retry room info')).length > 0
       );
 
+    expect(retryButton?.findByProps({ className: 'ActionButtonLabel' }).children).toEqual([
+      'Retry room info',
+    ]);
     await act(() => retryButton?.props.onClick());
 
     expect(retry).toHaveBeenCalledOnce();

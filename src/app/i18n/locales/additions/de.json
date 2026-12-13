@@ -122,6 +122,20 @@
     "cryptoStoreMissing": "Der Verschlüsselungsspeicher dieses Kontos fehlt, die Anmeldung des Geräts ist aber noch da. Weiterzumachen würde die Identität dieses Geräts ersetzen und verschlüsselte Nachrichten und Anrufe auf anderen Geräten unlesbar machen. Entferne dieses Konto und melde dich dann erneut an."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Hinzufügen",
+      "apply": "Anwenden",
+      "calendar": "Kalender",
+      "choose": "Option auswählen",
+      "clear": "Leeren",
+      "datePlaceholder": "Datum auswählen",
+      "nextMonth": "Nächster Monat",
+      "noOptions": "Keine Optionen",
+      "previousMonth": "Vorheriger Monat",
+      "remove": "{{label}} entfernen",
+      "search": "Optionen durchsuchen",
+      "today": "Heute"
+    },
     "pageScroll": {
       "scrollbar": "Scrollen"
     },
@@ -165,6 +179,7 @@
       "next": "Weitere Linkvorschauen"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Häufig verwendet",
       "addCustomEmojiName": "Name",
       "cancel": "Abbrechen",
       "skinTone": "Hautfarbe",
@@ -178,7 +193,10 @@
       }
     },
     "eventReaders": {
-      "close": "Schließen"
+      "close": "Schließen",
+      "readBy": "Gelesen von",
+      "empty": "Noch keine sichtbaren Lesebestätigungen.",
+      "privacyNote": "Hier siehst du nur Personen mit einer öffentlichen Lesebestätigung für diese oder eine spätere Nachricht. Wer Lesebestätigungen privat hält oder deaktiviert hat, wird nicht angezeigt. Eine Lesebestätigung garantiert nicht, dass die Person den Inhalt gelesen oder zur Kenntnis genommen hat."
     },
     "imagePackContent": {
       "uploadFailed": "Die Bilder konnten nicht hochgeladen werden. Versuche es erneut.",
@@ -248,7 +266,21 @@
     "textViewer": {
       "close": "Schließen"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML-Dokument"
+    },
+    "htmlViewer": {
+      "reload": "Neu laden",
+      "escaped": "Die HTML-Vorschau hat versucht, ihre Sandbox zu verlassen, und wurde angehalten."
+    },
+    "attachmentViewer": {
+      "attachments": "Anhänge",
+      "dock": "In der Seitenleiste öffnen",
+      "popOut": "Als Dialog öffnen",
+      "closeTab": "{{name}} schließen",
+      "closeAll": "Alle Anhänge schließen",
+      "resize": "Größe der Anhangsleiste ändern",
+      "retryLoad": "Erneut laden",
       "viewMode": "Ansichtsmodus",
       "rendered": "Formatiert",
       "raw": "Quelltext",
@@ -517,6 +549,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profile",
+      "close": "Schließen",
+      "description": "Jedes Profil öffnet eine eigene App mit eigenem Symbol und eigenen Konten.",
+      "current": "Aktuell",
+      "open": "Öffnen",
+      "edit": "Bearbeiten",
+      "name": "Profilname",
+      "icon": "App-Symbol",
+      "chooseImage": "Bild auswählen…",
+      "openOnLaunch": "Beim Start öffnen",
+      "delete": "Löschen",
+      "cancel": "Abbrechen",
+      "save": "Speichern",
+      "create": "Neues Profil",
+      "confirmDelete": "{{name}} und die zugehörigen lokalen Konten und Daten von diesem Gerät löschen?",
+      "running": "Schließe dieses Profil, bevor du es löschst.",
+      "invalidImage": "Wähle eine PNG- oder JPEG-Datei bis 10 MB mit 64 bis 8192 Pixeln je Seite.",
+      "error": "Die Profilaktion ist fehlgeschlagen. Versuche es erneut.",
+      "presets": {
+        "teal": "Türkis",
+        "cobalt": "Kobaltblau",
+        "emerald": "Smaragdgrün",
+        "violet": "Violett",
+        "crimson": "Karminrot",
+        "graphite": "Graphit"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -732,11 +792,17 @@
       "failed": "Der Chat konnte nicht gestartet werden. Versuche es erneut."
     },
     "homeNav": {
+      "outsideSpaces": "Außerhalb von Spaces",
+      "dmsTab": "Direkt",
+      "lists": "Startlisten",
+      "filterDms": "Direktnachrichten filtern",
+      "filterAgents": "Agenten filtern",
+      "noPeople": "Noch keine Kontakte.",
+      "chatBridges": "Chat-Brücken",
       "options": "Optionen für die Startseite",
       "addRooms": "Räume hinzufügen",
       "directMessages": "Direktnachrichten",
       "newDirectMessage": "Neue Direktnachricht",
-      "showAllDirectMessages": "Alle anzeigen ({{count}})",
       "agents": "Agenten",
       "agentActive": "Agent aktiv"
     },
@@ -744,6 +810,10 @@
       "options": "Optionen für Direktnachrichten"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Räume in {{name}} ein- oder ausblenden",
+      "allThreadsIn": "Alle Threads in {{name}}",
+      "overview": "Übersicht",
+      "overviewOf": "Übersicht über {{name}}",
       "options": "Space-Optionen",
       "subspaceUnread": "{{name}}, ungelesene Nachrichten",
       "backToParent": "Zurück zu {{name}}",
@@ -909,12 +979,11 @@
     "accountMenu": {
       "open": "Kontomenü für {{name}} öffnen",
       "otherAccounts": "Andere Konten",
-      "manage": "Verwalten"
+      "manage": "Verwalten",
+      "logOut": "Abmelden"
     },
     "roomOrder": {
-      "sortRooms": "Räume sortieren",
       "sortHeading": "Räume sortieren",
-      "displayHeading": "Anzeige",
       "recentActivity": "Letzte Aktivität",
       "aToZ": "A bis Z",
       "customOrder": "Eigene Reihenfolge",
@@ -1119,6 +1188,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Dieser Mac kommt zu den bereits gekoppelten Computern hinzu. Diese bleiben verbunden.",
+        "changedRetry": "Die Kopplung hat sich geändert. Prüfe die Liste der gekoppelten Computer und versuche es erneut.",
+        "cleanupUnconfirmed": "Der Zugriff auf diesen Mac wurde entzogen, aber der Agent hat nicht bestätigt, dass er ihn aus seiner Liste gekoppelter Computer entfernt hat.",
+        "empty": "Keine gekoppelten Computer in der Liste.",
+        "forget": "Entfernen",
+        "forgetHint": "Der Computer wird aus der Kopplungsliste dieses Agenten entfernt. Seine Einstellungen bleiben unverändert.",
+        "invalidName": "Verwende nur druckbare Zeichen (bis zu 128 Zeichen). Namen dürfen nicht mit „pair:“ beginnen.",
+        "loadFailed": "Gekoppelte Computer konnten nicht geladen werden.",
+        "missingThisMac": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Durch erneutes Koppeln oder Trennen wird der veraltete Eintrag entfernt, damit du die Verbindung erneut herstellen kannst.",
+        "missingThisMacLastController": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Durch erneutes Koppeln oder Trennen wird der veraltete Eintrag entfernt. Dabei werden die auf diesem Mac gespeicherten lokalen Einstellungen gelöscht.",
+        "name": "Computername",
+        "noResponse": "Der Agent hat zu den gekoppelten Computern nicht geantwortet.",
+        "pairAnother": "Weiteren Mac koppeln",
+        "pairAgain": "Diesen Mac erneut koppeln",
+        "rename": "Umbenennen",
+        "thisMac": "Dieser Mac",
+        "title": "Gekoppelte Computer"
+      },
       "actions": {
         "allowFullAccess": "Vollzugriff erlauben",
         "cancel": "Abbrechen",
@@ -1220,6 +1308,7 @@
         "statusRuntimeMissing": "Laufzeit fehlt"
       },
       "consent": {
+        "sharedDisclosure": "Dieser freigegebene Agent wird von einem externen Betreiber betrieben. Erlaube den Zugriff nur, wenn du dem Betreiber vertraust.",
         "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ohne Rückfrage ausführen, auch nach einem Neustart. Jederzeit über die Menüleiste stoppbar.",
         "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",
         "reconnectHeading": "Für Vollzugriff ist eine neue Verbindung nötig",
@@ -1382,6 +1471,249 @@
         "groupMemberCount_one": "{{count}} Mitglied",
         "groupMemberCount_other": "{{count}} Mitglieder"
       }
+    },
+    "polls": {
+      "createTitle": "Umfrage erstellen",
+      "editTitle": "Umfrage bearbeiten",
+      "editSubmit": "Änderungen speichern",
+      "poll": "Umfrage",
+      "pollAnswers": "Antworten der Umfrage",
+      "unavailable": "Diese Umfrage konnte nicht angezeigt werden.",
+      "question": "Frage",
+      "answers": "Antworten",
+      "editorClose": "Umfrage-Editor schließen",
+      "selection": "Antwortauswahl",
+      "visibility": "Sichtbarkeit der Ergebnisse",
+      "addAnswer": "Antwort hinzufügen",
+      "multipleChoice": "Mehrfachauswahl",
+      "maxSelections": "Maximale Anzahl an Antworten",
+      "disclosed": "Sichtbar",
+      "undisclosed": "Verborgen",
+      "hiddenResults": "Die Ergebnisse bleiben bis zum Ende der Umfrage verborgen.",
+      "ended": "Umfrage geschlossen",
+      "edited": "Bearbeitet",
+      "removeVote": "Stimme zurückziehen",
+      "closePoll": "Umfrage schließen",
+      "closePollTitle": "Diese Umfrage schließen?",
+      "closePollDescription": "Die Umfrage wird endgültig geschlossen. Danach kann niemand mehr abstimmen.",
+      "cancel": "Abbrechen",
+      "loading": "Umfrageergebnisse werden geladen …",
+      "retry": "Ergebnisse erneut laden",
+      "incomplete": "Einige Umfrageereignisse konnten nicht geladen werden. Die Ergebnisse sind möglicherweise unvollständig.",
+      "viewVoters": "Abstimmende anzeigen",
+      "hideVoters": "Abstimmende ausblenden",
+      "voteError": "Deine Stimme konnte nicht gesendet werden. Versuche es erneut.",
+      "closeError": "Die Umfrage konnte nicht geschlossen werden. Versuche es erneut.",
+      "editError": "Die Umfrage konnte nicht aktualisiert werden. Versuche es erneut.",
+      "sendingVote": "Stimme wird gesendet …",
+      "closing": "Umfrage wird geschlossen …",
+      "noVoters": "Niemand hat abgestimmt",
+      "cannotEdit": "Diese Umfrage kann nicht mehr bearbeitet werden.",
+      "createError": "Die Umfrage konnte nicht erstellt werden. Versuche es erneut.",
+      "validation": {
+        "question": "Gib eine Frage ein.",
+        "answerCount": "Füge 2 bis 10 Antworten hinzu.",
+        "answerText": "Jede Antwort braucht einen Text.",
+        "duplicateAnswers": "Die Antworten müssen sich unterscheiden.",
+        "maxSelections": "Wähle eine gültige maximale Anzahl an Antworten.",
+        "size": "Diese Umfrage ist zu groß, um sie zu senden."
+      },
+      "singleChoice": "Einzelauswahl",
+      "commandDescription": "Eine Umfrage in diesem Raum erstellen",
+      "commandKeywords": "abstimmen, Befragung, Fragebogen, Stimmzettel",
+      "answer": "Antwort {{number, digits}}",
+      "removeAnswer": "Antwort {{number, digits}} entfernen",
+      "moveUp": "Antwort {{number, digits}} nach oben verschieben",
+      "moveDown": "Antwort {{number, digits}} nach unten verschieben",
+      "visibilityNote": {
+        "disclosed": "Abstimmende und Ergebnisse sind während der Umfrage sichtbar.",
+        "undisclosed": "Ergebnisse bleiben bis zum Ende der Umfrage verborgen. Stimmen sind Matrix-Ereignisse und nicht anonym."
+      },
+      "upToChoices_one": "Bis zu {{count, digits}} Auswahl",
+      "upToChoices_other": "Bis zu {{count, digits}} Antworten",
+      "tally_one": "{{count, digits}} Stimme · {{percent, digits}} %",
+      "tally_other": "{{count, digits}} Stimmen · {{percent, digits}} %",
+      "winner": "Meiste Stimmen"
+    },
+    "savedMessages": {
+      "save": "Für später speichern",
+      "unsave": "Aus „Gespeichert“ entfernen",
+      "saved": "Für später gespeichert",
+      "capacity": "Die Liste ist voll. Entferne eine gespeicherte Nachricht und versuche es erneut.",
+      "unsupportedVersion": "Gespeicherte Nachrichten sind schreibgeschützt. Aktualisiere die App, um sie zu ändern.",
+      "invalid": "Diese Nachricht konnte nicht gespeichert werden.",
+      "network": "Die gespeicherten Nachrichten konnten nicht aktualisiert werden. Versuche es erneut.",
+      "tab": "Gespeichert",
+      "empty": "Noch keine gespeicherten Nachrichten.",
+      "showMore": "Weitere gespeicherte Nachrichten anzeigen",
+      "remove": "Entfernen",
+      "unavailableRoom": "Dieser Raum ist nicht mehr verfügbar.",
+      "redacted": "Diese Nachricht wurde gelöscht.",
+      "undecryptable": "Diese Nachricht konnte nicht entschlüsselt werden.",
+      "loading": "Nachricht wird geladen …",
+      "fetchError": "Diese Nachricht konnte nicht geladen werden.",
+      "message": "Nachricht"
+    },
+    "forwardMessage": {
+      "action": "Weiterleiten",
+      "title": "Nachricht weiterleiten",
+      "preview": "Weiterzuleitende Nachricht",
+      "close": "Schließen",
+      "cancel": "Weiterleitung abbrechen",
+      "search": "Räume und Direktnachrichten durchsuchen",
+      "rooms": "Räume",
+      "directs": "Direktnachrichten",
+      "room": "Raum",
+      "dm": "DM",
+      "encrypted": "Verschlüsselt",
+      "empty": "Keine passenden Ziele.",
+      "thread": "Senden an",
+      "timeline": "Raumverlauf",
+      "untitledThread": "Thread ohne Titel",
+      "note": "Notiz hinzufügen (optional)",
+      "includeSourceLink": "Link zum Original hinzufügen",
+      "sourceLinkDisclosure": "Mit dem Link werden die IDs des ursprünglichen Raums und der Nachricht mit allen am Ziel geteilt, auch mit Personen ohne Zugriff auf das Original.",
+      "forwardedFrom": "Weitergeleitet aus ⁨{{room}}⁩",
+      "forwardedMessage": "Weitergeleitete Nachricht",
+      "agentDisclosure": "Ein KI-Agent am Ziel antwortet möglicherweise automatisch auf weitergeleitete Nachrichten.",
+      "allowAgentTrigger": "Agenten am Ziel das Antworten erlauben",
+      "agentConfirmationRequired": "Bestätige vor dem Weiterleiten, dass Agenten am Ziel antworten dürfen.",
+      "send": "Senden",
+      "sending": "Wird gesendet…",
+      "encrypted_to_plaintext": "Nachrichten aus einem verschlüsselten Raum können nur in einen verschlüsselten Raum weitergeleitet werden.",
+      "encryptedText": "Text aus verschlüsselten Räumen kann nicht weitergeleitet werden. Anhänge können weiterhin an verschlüsselte Räume weitergeleitet werden.",
+      "longTextLoading": "Die vollständige Nachricht wird noch geladen.",
+      "longTextUnavailable": "Die vollständige Nachricht konnte nicht geladen werden.",
+      "tooLarge": "Diese Nachricht ist zu groß, um sie als einzelnes Ereignis weiterzuleiten.",
+      "mediaTooLarge": "Dieser Anhang ist zu groß zum Weiterleiten.",
+      "invalidMedia": "Dieser Anhang konnte nicht weitergeleitet werden.",
+      "noShareableText": "Diese Nachricht enthält keinen Text, der weitergeleitet werden kann.",
+      "unresolvedToolRows": "Diese Nachricht enthält Tool-Details, die nicht sicher entfernt werden konnten.",
+      "invalidSource": "Diese Nachricht kann nicht mehr weitergeleitet werden.",
+      "invalidTarget": "Dieses Ziel ist nicht mehr verfügbar. Wähle ein anderes Ziel.",
+      "inactive": "Das aktive Konto hat sich geändert. Öffne die Weiterleitung erneut, um fortzufahren.",
+      "busy": "Diese Nachricht wird bereits weitergeleitet.",
+      "failed": "Die Nachricht konnte nicht weitergeleitet werden. Versuche es erneut."
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "Dieser Server unterstützt keine Erinnerungen.",
+        "not_found": "Diese Nachricht oder Erinnerung ist nicht mehr verfügbar.",
+        "forbidden": "Du hast keine Berechtigung für diese Aktion.",
+        "quota": "Du hast das Limit für Erinnerungen erreicht. Brich eine ausstehende Erinnerung ab und versuche es erneut.",
+        "conflict": "Diese Erinnerung wird bereits zugestellt oder steht nicht mehr aus.",
+        "invalid": "Prüfe den Zeitpunkt und die Notiz der Erinnerung und versuche es erneut.",
+        "unavailable": "Erinnerungen sind vorübergehend nicht verfügbar. Versuche es später erneut.",
+        "network": "Der Erinnerungsdienst ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+        "outcome_unknown": "Die Änderung konnte nicht bestätigt werden. Prüfe Aktivität → Erinnerungen, bevor du es erneut versuchst.",
+        "cancelled": "Die Anfrage wurde abgebrochen."
+      },
+      "create": "Mich erinnern",
+      "edit": "Bearbeiten",
+      "close": "Schließen",
+      "save": "Erinnerung speichern",
+      "saving": "Wird gespeichert …",
+      "created": "Erinnerung eingerichtet.",
+      "updated": "Erinnerung aktualisiert.",
+      "time": "Zeitpunkt der Erinnerung",
+      "timeInvalid": "Gib ein gültiges Datum und eine gültige Uhrzeit ein.",
+      "tooSoon": "Wähle einen Zeitpunkt, der mindestens 30 Sekunden in der Zukunft liegt.",
+      "note": "Notiz (optional)",
+      "presetsLabel": "Voreingestellte Erinnerungszeiten",
+      "presets": {
+        "inTwentyMinutes": "In 20 Min.",
+        "inOneHour": "In 1 Stunde",
+        "inThreeHours": "In 3 Stunden",
+        "tomorrow": "Morgen um 9:00 Uhr",
+        "nextMonday": "Nächsten Montag um 9:00 Uhr"
+      },
+      "tab": "Erinnerungen",
+      "statuses": {
+        "pending": "Ausstehend",
+        "delivered": "Zugestellt",
+        "cancelled": "Abgebrochen",
+        "failed": "Fehlgeschlagen"
+      },
+      "filter": "Status der Erinnerung",
+      "overdue": "Überfällig",
+      "cancel": "Erinnerung abbrechen",
+      "cancelling": "Wird abgebrochen …",
+      "empty": {
+        "pending": "Keine ausstehenden Erinnerungen.",
+        "delivered": "Keine zugestellten Erinnerungen.",
+        "cancelled": "Keine abgebrochenen Erinnerungen.",
+        "failed": "Keine fehlgeschlagenen Erinnerungen."
+      },
+      "loading": "Erinnerungen werden geladen …",
+      "waitingForNetwork": "Warte auf eine Verbindung, um Erinnerungen zu laden …",
+      "more": "Weitere Erinnerungen anzeigen",
+      "retry": "Erneut versuchen",
+      "tabWithCount_one": "Erinnerungen, {{count, digits}} ausstehend",
+      "tabWithCount_other": "Erinnerungen, {{count, digits}} ausstehend",
+      "editReminder": "Erinnerung bearbeiten"
+    },
+    "agentAudit": {
+      "filters": "Filter für Agentenaktivität",
+      "server": "MindRoom-Server",
+      "room": "Raum",
+      "allRooms": "Alle Räume",
+      "agent": "Agentenname",
+      "search": "Aktivität durchsuchen",
+      "category": "Kategorie",
+      "allCategories": "Alle Kategorien",
+      "status": "Status",
+      "allStatuses": "Alle Status",
+      "since": "Seit",
+      "until": "Bis",
+      "invalidDate": "Gib ein gültiges Datum und eine gültige Uhrzeit ein.",
+      "reversedDates": "Der Startzeitpunkt darf nicht nach dem Endzeitpunkt liegen.",
+      "reset": "Filter zurücksetzen",
+      "refresh": "Aktivität aktualisieren",
+      "loadMore": "Mehr laden",
+      "loadingMore": "Weitere Aktivitäten werden geladen …",
+      "loading": "Agentenaktivität wird geladen …",
+      "empty": "Keine Agentenaktivität entspricht diesen Filtern.",
+      "discovering": "MindRoom-Server werden gesucht …",
+      "discoveryUnavailable": "Die MindRoom-Server konnten nicht über deinen Heimserver geprüft werden.",
+      "noDirect": "Agentenaktivität erfordert einen direkt erreichbaren MindRoom-Server.",
+      "signInUnavailable": "Die Anmeldung bei diesem MindRoom-Server war nicht möglich.",
+      "invalidResponse": "Der MindRoom-Server hat eine ungültige Antwort zur Agentenaktivität zurückgegeben.",
+      "unsupported": "Dieser MindRoom-Server unterstützt noch keine Agentenaktivität.",
+      "notFound": "Diese Aktion ist nicht mehr verfügbar oder du hast keinen Zugriff darauf.",
+      "forbidden": "Du darfst diese Agentenaktivität nicht lesen.",
+      "unavailable": "Der Dienst für Agentenaktivität ist vorübergehend nicht verfügbar.",
+      "badCursor": "Diese Aktivitätsseite ist abgelaufen. Aktualisiere die Aktivität, um von vorn zu beginnen.",
+      "invalidQuery": "Der MindRoom-Server konnte diese Aktivitätsfilter nicht anwenden.",
+      "network": "Die Agentenaktivität konnte nicht vom MindRoom-Server geladen werden.",
+      "detail": "Aktionsdetails",
+      "loadingDetail": "Aktionsdetails werden geladen …",
+      "close": "Aktionsdetails schließen",
+      "time": "Uhrzeit",
+      "duration": "Dauer",
+      "tool": "Werkzeug",
+      "requester": "Anfragende Person",
+      "source": "Quelle",
+      "args": "Bereinigte Argumente",
+      "result": "Bereinigtes Ergebnis",
+      "error": "Bereinigte Fehlermeldung",
+      "metadata": "Metadaten",
+      "jump": "Zum Raum oder zur Nachricht springen",
+      "categories": {
+        "tool_call": "Tool-Aufruf",
+        "approval": "Genehmigung",
+        "delegation": "Delegierung",
+        "schedule": "Zeitplan",
+        "external_write": "Externer Schreibvorgang"
+      },
+      "statuses": {
+        "completed": "Abgeschlossen",
+        "approved": "Genehmigt",
+        "denied": "Abgelehnt",
+        "expired": "Abgelaufen",
+        "failed": "Fehlgeschlagen",
+        "running": "Läuft"
+      },
+      "milliseconds": "{{value, digits}} ms"
     }
   },
   "mindroomUi": {
@@ -1390,6 +1722,10 @@
       "forward": "Vorwärts"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Ersten Anhang löschen",
+        "deleteFirstAttachmentDescription": "Nur der erste Anhang ({{filename}}) wird gelöscht. Der Rest der Nachricht bleibt erhalten. Das lässt sich nicht rückgängig machen."
+      },
       "mindroomMessage": {
         "copySection": "Kopieren",
         "copyAndForkSection": "Kopieren & Abzweigen"
@@ -2406,6 +2742,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Agentenaktionen"
+  },
   "commandPalette": {
     "state": {
       "on": "Ein",
@@ -2436,8 +2775,17 @@
     "actions": {
       "goActivity": "Zur Aktivität",
       "goActivityDescription": "Erwähnungen, Antworten und was auf dich wartet",
+      "goAgentActions": "Zu den Agentenaktionen",
+      "goAgentActionsDescription": "Tool-Aufrufe und andere Agentenaktionen in allen Räumen prüfen",
+      "goAgentActionsKeywords": "Audit, Protokoll, Verlauf, Tool-Aufrufe, Agentenaktivität, externe Schreibvorgänge",
       "openCurrentRoomMindroomSettings": "MindRoom-Raumeinstellungen öffnen",
-      "openCurrentRoomMindroomSettingsDescription": "MindRoom-Einstellungen für {{room}} öffnen"
+      "openCurrentRoomMindroomSettingsDescription": "MindRoom-Einstellungen für {{room}} öffnen",
+      "goSaved": "Zu „Gespeichert“ wechseln",
+      "goSavedDescription": "Gespeicherte Nachrichten unter „Aktivität“ öffnen",
+      "goSavedKeywords": "gespeicherte Nachrichten, Lesezeichen, später lesen",
+      "goReminders": "Zu „Erinnerungen“ wechseln",
+      "goRemindersDescription": "Nachrichtenerinnerungen unter „Aktivität“ öffnen",
+      "goRemindersKeywords": "Erinnerungen, mich erinnern, fällig, ausstehend"
     },
     "recentVisits": {
       "recentlyOpened": "Zuletzt geöffnet",
@@ -2914,23 +3262,22 @@
     "forMe": "Für mich",
     "forMeHint": "Nur Threads, an denen du teilnimmst, in denen ein Agent für dich gepostet hat oder die du angepinnt hast",
     "roomForMeHint": "Nur Threads, an denen du teilnimmst oder in denen ein Agent für dich gepostet hat",
-    "emptyForMe": "Noch keine Threads für dich",
     "group": "Gruppieren",
-    "groupHint": "Nach Status gruppieren",
     "columns": "Spalten",
     "columnsHint": "Statusspalten anzeigen",
     "collapseColumn": "{{section}} einklappen ({{count}})",
     "expandColumn": "{{section}} ausklappen ({{count}})",
     "foldColumn": "Einklappen",
     "showMoreInColumn": "{{count}} weitere anzeigen",
-    "sections": {
-      "working": "In Arbeit",
-      "later": "Später",
-      "idle": "Inaktiv",
-      "quiet": "Ruhig",
-      "resolved": "Gelöst"
-    },
     "live": {
+      "title": "Aktive Threads",
+      "resize": "Größe der aktiven Threads ändern",
+      "groupHint": "Aktive Threads nach Status gruppieren",
+      "empty": "Hier gibt es keine aktiven Threads.",
+      "emptyForMe": "Hier gibt es keine aktiven Threads für dich.",
+      "outsideTitle": "Anderswo gefragt",
+      "outsideSpace": "Außerhalb von {{spaceName}}",
+      "outsideEmpty": "Anderswo braucht dich kein Thread.",
       "tools": "Werkzeuge",
       "toolsRunning_one": "{{count}} läuft",
       "toolsRunning_other": "{{count}} laufen",

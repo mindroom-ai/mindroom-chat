@@ -10,12 +10,7 @@ import {
 const headerHeight = 'var(--room-thread-header-height, 0px)';
 
 /**
- * The sticky header that holds a thread's banner. The scroller's top padding keeps the rows a
- * browser brings into view clear of the banner, but it covers the banner too: a control focused
- * in it (by Tab, or as a dialog hands focus back) looked hidden, and the browser scrolled the
- * thread to show it, about 380 px in Chromium, which centers it, and 90 px in WebKit. The header
- * is stuck in view, so everything in it is revealed one header height further down, past the
- * padding, which needs no scrolling.
+ * The sticky header that holds a thread's banner.
  *
  * Folds' `<Scroll size="300">` reserves an 8 px (`0.5rem` / `S200`) inline-end gutter when native
  * scrollbars are hidden (`data-y-scrollbar-width="0"`), keeping message rows and hover toolbars
@@ -43,22 +38,21 @@ export const GapAbove = style({
   background: `linear-gradient(${color.Surface.Container}, ${color.Surface.Container}) top / 100% ${config.space.S300} no-repeat`,
 });
 
+// Without :has(), offset the focus reveal box past the padding while the control stays put.
 globalStyle(`${Header} *`, {
   scrollMarginTop: `calc(-1 * ${headerHeight})`,
   scrollMarginBottom: headerHeight,
 });
 
 /**
- * Typing in a field of the header (the banner's title) reveals the caret after each key, and a
- * caret, unlike a focused element, ignores the scroll margin above. It sat in the scroll padding,
- * so every key scrolled the thread up by the distance to the padding's edge (about 70 px), and the
- * stuck header kept the caret there for the next key. While such a field has the focus, the
- * padding leaves the header out; it overrides the padding the header writes inline. It also sets
- * a flag, by which `readTopInset`, what reads the padding as the top of the reader's view, adds the
- * header back. A browser without `:has()` applies neither.
+ * The scroll padding keeps revealed rows below the sticky header, but it can make a focused
+ * control or caret inside the header look obscured. WebKit 27.2 checks the control's box before
+ * applying scroll margins, and caret reveals ignore those margins. While focus is within the
+ * header, override the inline padding to omit it and keep focus reveals from scrolling.
+ * The flag tells inset readers to still count the header when measuring the space for rows.
  */
 globalStyle(
-  `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:has([${THREAD_HEADER_ATTRIBUTE}] :is(input, textarea, [contenteditable]:not([contenteditable="false"])):focus)`,
+  `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:has([${THREAD_HEADER_ATTRIBUTE}]:focus-within)`,
   {
     scrollPaddingTop: `${headerInset} !important`,
     vars: { [HEADER_OUT_OF_PADDING]: '1' },

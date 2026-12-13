@@ -1,19 +1,34 @@
 import classNames from 'classnames';
+import { IconActivity, IconAlertCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import type { NavigateOptions } from 'react-router-dom';
 import { Box, Icon, IconButton, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
+import {
+  decryptDetachedEvents,
+  loadCachedThreadRootsByIds,
+} from '../../event-store/cache/eventRepository';
+import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
+import { createIsKnownRedacted } from '../../matrix/eventRevision';
+import { resolveMessageEdits } from '../../matrix/room';
+import {
+  resolveThreadPreview,
+  type ThreadPreview,
+} from '../../event-store/threads/threadMessagePreview';
 import { requestCachedThreadRoot, saveThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { preserveHomeRoomsScrollState } from '../../routes/roomNavigateState';
 import { usePinnedEventIds as useRoomPinnedEvents } from '../../event-store/threads/useThreadPinning';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
@@ -28,17 +43,24 @@ import { rowControlsShift } from '../../ui/nav/NavItem.css';
 
 type ThreadNavItemProps = {
   entry: CrossRoomThreadIndexEntry;
+  section: LiveThreadWorkflowRow['section'];
   /** Pinned to the top of this user's sidebar list (not a room pin). */
   pinned: boolean;
   onTogglePin: () => void;
   selected: boolean;
+  /** Hint-only rows may display a saved root but must not give it to the SDK. */
+  rootFallback?: 'adopt' | 'display' | 'none';
 };
 
 /**
  * What a row of one thread shows and does, in the sidebar and on Home: its room, its card's model,
  * its age, and opening it, as the room's view mode opens a thread.
  */
-export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
+export const useThreadEntryRow = (
+  entry: CrossRoomThreadIndexEntry,
+  showCachedRoot = false,
+  options?: NavigateOptions
+) => {
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
@@ -47,26 +69,72 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
   const { viewMode } = useRoomViewMode(entry.roomId);
   const relativeTime = useRelativeTime(entry.lastActivityTs);
   const shownRef = useInitializeShownThread(entry.roomId, entry.threadRootId);
-  const viewModel = useMemo(
+  const { threadRootId, threadRecord } = entry;
+  const rootEvent = room?.getThread(threadRootId)?.rootEvent ?? room?.findEventById(threadRootId);
+  const engine = useSyncEngine();
+  const { sessionId } = engine;
+  const userId = mx.getUserId();
+  const wantCachedRoot = showCachedRoot && entry.cachedOwnRoot === true && !rootEvent;
+  const request = useMemo(
     () =>
-      room
-        ? buildCompactThreadCardViewModelFromRecord({
-            record: entry.threadRecord,
-            room,
-            currentUserId: mx.getUserId() ?? undefined,
-            mx,
-            useAuthentication,
-            t,
-            locale: i18n.language,
-          })
-        : undefined,
-    [entry.threadRecord, i18n.language, mx, room, t, useAuthentication]
+      wantCachedRoot && room && userId ? { mx, room, sessionId, threadRootId, userId } : undefined,
+    [mx, wantCachedRoot, room, sessionId, threadRootId, userId]
   );
+  const [cached, setCached] = useState<{ request: typeof request; preview: ThreadPreview }>();
+  useEffect(() => {
+    if (!request) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadCachedThreadRootsByIds(request.sessionId, request.room.roomId, [request.threadRootId])
+      .then(async ([saved]) => {
+        if (signal.aborted || saved?.rootEvent.sender !== request.userId) return;
+        // The SDK mapper may reuse a live event. Keep this copy private to the row.
+        const root = new MatrixEvent({ ...saved.rootEvent, room_id: request.room.roomId });
+        const edit = getSerializedReplacementEvent(root);
+        const isRedacted = createIsKnownRedacted(request.room, new Set());
+        const edits = isSameSenderEditEvent(root, edit) && !isRedacted(edit) ? [edit] : [];
+        await decryptDetachedEvents(request.mx, [root, ...edits], signal);
+        if (signal.aborted || isRedacted(root)) return;
+        const content = resolveMessageEdits(
+          root,
+          edits.filter((event) => !isRedacted(event))
+        ).content;
+        setCached({ request, preview: resolveThreadPreview(content) });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [request]);
+  const preview = cached && cached.request === request ? cached.preview : undefined;
+  const viewModel = useMemo(() => {
+    if (!room) return undefined;
+    const { presentation } = threadRecord;
+    const record =
+      preview && userId
+        ? {
+            ...threadRecord,
+            presentation: {
+              ...presentation,
+              rootPreviewText: preview.text,
+              rootPreviewLocalization: preview.localization,
+              participantIds: [...new Set([...presentation.participantIds, userId])],
+            },
+          }
+        : threadRecord;
+    return buildCompactThreadCardViewModelFromRecord({
+      record,
+      room,
+      currentUserId: userId ?? undefined,
+      mx,
+      useAuthentication,
+      t,
+      locale: i18n.language,
+    });
+  }, [preview, threadRecord, i18n.language, mx, room, t, useAuthentication, userId]);
   const open = () => {
-    if (viewMode === 'classic') navigateRoom(entry.roomId, entry.threadRootId);
-    else navigateRoomThreadDirect(entry.roomId, entry.threadRootId);
+    if (viewMode === 'classic') navigateRoom(entry.roomId, entry.threadRootId, options);
+    else navigateRoomThreadDirect(entry.roomId, entry.threadRootId, undefined, options);
   };
-  return { room, viewModel, relativeTime, shownRef, open };
+  return { engine, room, rootEvent, viewModel, relativeTime, shownRef, open };
 };
 
 /**
@@ -75,27 +143,37 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
  * pin it in the sidebar and resolve it.
  */
 export const ThreadNavItem = memo(
-  ({ entry, pinned, onTogglePin, selected }: ThreadNavItemProps) => {
+  ({
+    entry,
+    section,
+    pinned,
+    onTogglePin,
+    selected,
+    rootFallback = 'adopt',
+  }: ThreadNavItemProps) => {
     const { t } = useTranslation();
     const mx = useMatrixClient();
-    const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry);
+    const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
+      entry,
+      rootFallback === 'display',
+      { state: preserveHomeRoomsScrollState }
+    );
     const [pinHovered, setPinHovered] = useState(false);
-    const engine = useSyncEngine();
 
     // The row's title is its root's text. A root the SDK has is saved for offline starts; a thread
     // known only from its replies (an offline start) takes its root from the event cache.
-    const rootEvent =
-      room?.getThread(entry.threadRootId)?.rootEvent ?? room?.findEventById(entry.threadRootId);
     useEffect(() => {
       if (!room) return;
       if (rootEvent) saveThreadRoot(engine.persist, room, entry.threadRootId, rootEvent);
-      else requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
-    }, [engine, entry.threadRootId, mx, room, rootEvent]);
+      else if (rootFallback === 'adopt')
+        requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
+    }, [engine, entry.threadRootId, mx, room, rootEvent, rootFallback]);
 
     if (!room) return null;
     return (
       <ThreadNavItemRow
         entry={entry}
+        section={section}
         room={room}
         title={viewModel?.displayTitleText ?? entry.summaryText}
         streaming={viewModel?.isStreaming === true}
@@ -123,10 +201,9 @@ export const ThreadNavItem = memo(
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-const rowWeightStyle = { fontWeight: 'inherit' } as const;
-
 type RowProps = {
   entry: CrossRoomThreadIndexEntry;
+  section: LiveThreadWorkflowRow['section'];
   room: Room;
   title: string;
   /** An agent streams a reply in the thread, which its Compact card shows too. */
@@ -148,6 +225,7 @@ type RowProps = {
 
 function ThreadNavItemRow({
   entry,
+  section,
   room,
   title,
   streaming,
@@ -170,6 +248,8 @@ function ThreadNavItemRow({
   // A thread pinned in the room is kept there on purpose, so the sidebar offers no Resolve for it.
   const roomPinned = roomPinnedIds.includes(entry.threadRootId);
   const pinLabel = pinned ? t('threadNav.unpin') : t('threadNav.pin');
+  const working = section === 'working';
+  const StatusIcon = working ? IconActivity : IconAlertCircle;
 
   const details = (
     <Box direction="Column" gap="200">
@@ -230,6 +310,7 @@ function ThreadNavItemRow({
         <NavItem
           ref={triggerRef}
           className={css.Entry}
+          data-scroll-anchor={entry.key}
           variant="Background"
           radii="400"
           highlight={entry.isUnread}
@@ -240,6 +321,7 @@ function ThreadNavItemRow({
             onClick={onOpen}
             aria-label={[
               t('thread.aria.openThread', { title }),
+              t(working ? 'thread.workflow.working' : 'thread.workflow.needsYou'),
               streaming && t('thread.aria.agentStreaming'),
               triggerLabel,
               revealDirectionControls(entry.roomName),
@@ -248,23 +330,28 @@ function ThreadNavItemRow({
               .filter(Boolean)
               .join('. ')}
           >
-            <NavItemContent as="span">
-              <Box as="span" alignItems="Center" gap="200" style={{ minWidth: 0 }}>
+            <NavItemContent as="span" className={css.EntryContent}>
+              <span className={css.EntryStatusSlot} aria-hidden>
+                <StatusIcon
+                  className={css.EntryStatus}
+                  data-working={working || undefined}
+                  size="1em"
+                  stroke={1.8}
+                />
+                {streaming && <ThreadStreamingDot aria-hidden="true" />}
+              </span>
+              <Box as="span" alignItems="Center" gap="100" grow="Yes" style={{ minWidth: 0 }}>
                 <Text
                   as="span"
                   size="T300"
-                  priority={entry.isUnread ? '500' : '300'}
+                  priority={entry.isUnread || selected ? '500' : '300'}
                   truncate
                   {...ownDirectionLine}
                   className={css.EntrySummary}
-                  // The text size sets its own weight; the title takes the row's instead (medium, bold
-                  // when unread), like a room's name.
-                  style={rowWeightStyle}
                   ref={shownRef}
                 >
                   {title}
                 </Text>
-                {streaming && <ThreadStreamingDot aria-hidden="true" />}
                 {triggerLabel && (
                   <span title={triggerLabel} aria-hidden="true" data-thread-triggers="true">
                     <Icon size="50" src={TriggersIcon} />

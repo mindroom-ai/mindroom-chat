@@ -791,13 +791,14 @@ globalStyle(`${inlineFolded} > ${FoldedActions}`, {
 
 // With all three actions in a narrow room, keep the Stop at the same edge with or without typing.
 // While typing shares the line, give the tile and chevron's room to the title and its approval pill.
-const threeActions = `> ${FoldedActions} > :nth-child(3)`;
-const tightFolded = `${inlineFolded}:has(${threeActions})`;
+// Indexing children in :has() makes unrelated DOM mutations quadratic in WebKit.
+const threeActions = '[data-job-three-actions]';
+const tightFolded = `${inlineFolded}${threeActions}`;
 const tightRoom = `${roomArea} (width < 26rem)`;
 globalStyle(tightFolded, {
   '@container': { [tightRoom]: { vars: { [foldedColumns]: foldedTitle } } },
 });
-globalStyle(`${Bar}:has(${Folded} ${threeActions})`, {
+globalStyle(`${Bar}:has(> ${Folded}${threeActions})`, {
   '@container': {
     [tightRoom]: { '@media': { '(pointer: coarse)': { paddingInline: config.space.S100 } } },
   },

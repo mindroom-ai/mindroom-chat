@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import {
@@ -16,10 +16,16 @@ import {
 import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { TooltipProvider, ownDirectionLine } from '../ui/directional';
+import { useInlineScrollFade } from '../ui/useInlineScrollFade';
 import type { ActivityKind, ActivityTab } from './activityRows';
 import * as css from './ActivityList.css';
 
 export const ACTIVITY_TABS: readonly ActivityTab[] = ['all', 'mentions', 'replies', 'needsYou'];
+
+export type ActivityView = ActivityTab | 'saved' | 'reminders';
+
+export const isSupplementalView = (view: ActivityView): view is 'saved' | 'reminders' =>
+  view === 'saved' || view === 'reminders';
 
 const ACTIVITY_KIND_ICONS: Record<ActivityKind, { icon: IconSrc; className?: string }> = {
   approval: { icon: Icons.Lock, className: css.KindAttention },
@@ -35,6 +41,7 @@ const noop = () => undefined;
 
 export type ActivityListHeaderProps = {
   variant: 'popover' | 'page' | 'sheet';
+  view?: ActivityView;
   unreadOnly?: boolean;
   onUnreadOnlyChange?: (value: boolean) => void;
   onMarkAllRead?: () => void;
@@ -44,6 +51,7 @@ export type ActivityListHeaderProps = {
 /** Activity list header: title (when not in a sheet), Unread switch, Mark all read, Open as page. */
 export function ActivityListHeader({
   variant,
+  view = 'all',
   unreadOnly = false,
   onUnreadOnlyChange = noop,
   onMarkAllRead = noop,
@@ -65,26 +73,34 @@ export function ActivityListHeader({
           {t('activity.title')}
         </Text>
       )}
-      {/* The label names the switch and toggles it too; its title says what it does. */}
-      <label className={css.Toggle} title={t('activity.unreadOnlyHint')}>
-        <Text as="span" size="T200">
-          {t('activity.unreadOnly')}
-        </Text>
-        <Switch value={unreadOnly} onChange={onUnreadOnlyChange} />
-      </label>
-      <TooltipProvider position="Bottom" offset={4} tooltip={tooltip(t('activity.markAllRead'))}>
-        {(triggerRef) => (
-          <IconButton
-            ref={triggerRef}
-            size="300"
-            radii="300"
-            aria-label={t('activity.markAllRead')}
-            onClick={onMarkAllRead}
+      {!isSupplementalView(view) && (
+        <>
+          {/* The label names the switch and toggles it too; its title says what it does. */}
+          <label className={css.Toggle} title={t('activity.unreadOnlyHint')}>
+            <Text as="span" size="T200">
+              {t('activity.unreadOnly')}
+            </Text>
+            <Switch value={unreadOnly} onChange={onUnreadOnlyChange} />
+          </label>
+          <TooltipProvider
+            position="Bottom"
+            offset={4}
+            tooltip={tooltip(t('activity.markAllRead'))}
           >
-            <Icon size="100" src={Icons.CheckTwice} />
-          </IconButton>
-        )}
-      </TooltipProvider>
+            {(triggerRef) => (
+              <IconButton
+                ref={triggerRef}
+                size="300"
+                radii="300"
+                aria-label={t('activity.markAllRead')}
+                onClick={onMarkAllRead}
+              >
+                <Icon size="100" src={Icons.CheckTwice} />
+              </IconButton>
+            )}
+          </TooltipProvider>
+        </>
+      )}
       {onExpand && (
         <TooltipProvider position="Bottom" offset={4} tooltip={tooltip(t('activity.openAsPage'))}>
           {(triggerRef) => (
@@ -105,33 +121,106 @@ export function ActivityListHeader({
 }
 
 export type ActivityListTabsProps = {
-  tab: ActivityTab;
+  tab: ActivityView;
   unreadByTab: Record<ActivityTab, number>;
-  onSelectTab?: (tab: ActivityTab) => void;
+  onSelectTab?: (tab: ActivityView) => void;
+  remindersAvailable?: boolean;
+  pendingRemindersCount?: number;
 };
 
-/** Filter tabs (All, Mentions, Replies, Needs you) with unread counts. */
-export function ActivityListTabs({ tab, unreadByTab, onSelectTab = noop }: ActivityListTabsProps) {
+/** Filter tabs with unread counts, plus the supplemental views. */
+export function ActivityListTabs({
+  tab,
+  unreadByTab,
+  onSelectTab,
+  remindersAvailable,
+  pendingRemindersCount,
+}: ActivityListTabsProps) {
   const { t, i18n } = useTranslation();
+  const listRef = useRef<HTMLDivElement>(null);
+  const userScrolledRef = useRef(false);
+  const lastProgrammaticScrollRef = useRef<number | null>(null);
+  const unreadCounts = ACTIVITY_TABS.map((id) => unreadByTab[id]).join(',');
+  useInlineScrollFade(listRef, onSelectTab ? (remindersAvailable ? 2 : 1) : 0);
+
+  useLayoutEffect(() => {
+    userScrolledRef.current = false;
+  }, [tab]);
+
+  useLayoutEffect(() => {
+    if (userScrolledRef.current) return;
+    const list = listRef.current;
+    const chip = list?.querySelector('[role="tab"][aria-selected="true"]');
+    if (!list || !chip) return;
+
+    const listRect = list.getBoundingClientRect();
+    const chipRect = chip.getBoundingClientRect();
+    // Keep the chip out of the fade, reducing the inset only if the chip would not fit.
+    const inset = Math.min(
+      parseFloat(getComputedStyle(list).scrollPaddingInlineStart) || 0,
+      Math.max(0, (listRect.width - chipRect.width) / 2)
+    );
+    const left = listRect.left + inset;
+    const right = listRect.right - inset;
+    const before = list.scrollLeft;
+    // Move only the tab strip. The physical edge comparisons work in RTL too.
+    if (chipRect.right > right) {
+      list.scrollLeft += chipRect.right - right;
+    } else if (chipRect.left < left) {
+      list.scrollLeft += chipRect.left - left;
+    }
+    // The browser may clamp the requested position. A no-op does not queue a scroll event.
+    if (list.scrollLeft !== before) lastProgrammaticScrollRef.current = list.scrollLeft;
+  }, [tab, remindersAvailable, pendingRemindersCount, unreadCounts]);
+
+  const renderTab = (id: ActivityView, label: string, count = 0, ariaLabel?: string) => (
+    <Chip
+      key={id}
+      role="tab"
+      aria-selected={tab === id}
+      aria-label={ariaLabel}
+      variant={tab === id ? 'Primary' : 'Background'}
+      radii="Pill"
+      onClick={() => onSelectTab?.(id)}
+    >
+      <Text size="T200">{label}</Text>
+      {count > 0 && (
+        <Text as="span" size="L400" aria-hidden>
+          {localDigits(`${count}`, i18n.language)}
+        </Text>
+      )}
+    </Chip>
+  );
   return (
-    <div className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
-      {ACTIVITY_TABS.map((id) => (
-        <Chip
-          key={id}
-          role="tab"
-          aria-selected={tab === id}
-          variant={tab === id ? 'Primary' : 'Background'}
-          radii="Pill"
-          onClick={() => onSelectTab(id)}
-        >
-          <Text size="T200">{t(`activity.tabs.${id}`)}</Text>
-          {unreadByTab[id] > 0 && (
-            <Text as="span" size="L400" aria-hidden>
-              {localDigits(`${unreadByTab[id]}`, i18n.language)}
-            </Text>
-          )}
-        </Chip>
-      ))}
+    <div
+      ref={listRef}
+      className={css.Tabs}
+      role="tablist"
+      aria-label={t('activity.tabsLabel')}
+      onScroll={(event) => {
+        const lastProgrammaticScroll = lastProgrammaticScrollRef.current;
+        lastProgrammaticScrollRef.current = null;
+        if (
+          lastProgrammaticScroll !== null &&
+          Math.abs(event.currentTarget.scrollLeft - lastProgrammaticScroll) <= 1
+        ) {
+          return;
+        }
+        userScrolledRef.current = true;
+      }}
+    >
+      {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
+      {onSelectTab && renderTab('saved', t('featureUi.savedMessages.tab'))}
+      {onSelectTab &&
+        remindersAvailable &&
+        renderTab(
+          'reminders',
+          t('featureUi.reminders.tab'),
+          pendingRemindersCount,
+          pendingRemindersCount
+            ? t('featureUi.reminders.tabWithCount', { count: pendingRemindersCount })
+            : undefined
+        )}
     </div>
   );
 }

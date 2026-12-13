@@ -1,6 +1,7 @@
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AccountDataEvent } from '../matrix/types/accountData';
 
 // A loaded machine can take seconds to load a lazy module's code.
 const LOAD_WAIT = { timeout: 60_000, interval: 20 };
@@ -71,4 +72,48 @@ it('loads the data again after a failed load', async () => {
   vi.doUnmock('./emoji');
   await expect(loadEmojiData()).resolves.toHaveProperty('emojis');
   expect(getEmojiData()?.emojis.length).toBeGreaterThan(1000);
+});
+
+it('follows both account data formats and uses canonical Unicode once emoji data loads', async () => {
+  const { useRecentEmoji } = await import('./useRecentEmoji');
+  const { getEmojiData } = await import('./emojiData');
+  const events = new Map<string, MatrixEvent>();
+  const on = vi.fn();
+  const off = vi.fn();
+  const mx = {
+    on,
+    off,
+    getAccountData: (type: string) => events.get(type),
+  } as unknown as MatrixClient;
+  let seen: ReturnType<typeof useRecentEmoji> = [];
+  function Probe() {
+    seen = useRecentEmoji(mx);
+    return null;
+  }
+  act(() => {
+    renderer = create(<Probe />);
+  });
+  const handle = on.mock.calls.find(([type]) => type === ClientEvent.AccountData)?.[1] as (
+    event: MatrixEvent
+  ) => void;
+  const sync = (type: AccountDataEvent, entries: unknown[]) => {
+    const event = new MatrixEvent({ type, content: { recent_emoji: entries } });
+    events.set(type, event);
+    act(() => handle(event));
+  };
+  sync(AccountDataEvent.RecentEmoji, [{ emoji: '👍️', total: 5 }]);
+  expect(seen).toEqual([{ unicode: '👍️' }]);
+  sync(AccountDataEvent.ElementRecentEmoji, [['❤', 5]]);
+  expect(seen).toEqual([{ unicode: '❤' }, { unicode: '👍️' }]);
+
+  await act(async () => {
+    await vi.waitFor(() => expect(getEmojiData()).toBeDefined(), LOAD_WAIT);
+  });
+  expect(seen).toEqual([
+    expect.objectContaining({ unicode: '❤️', label: 'red heart' }),
+    expect.objectContaining({ unicode: '👍', label: 'thumbs up' }),
+  ]);
+  act(() => renderer!.unmount());
+  renderer = undefined;
+  expect(off).toHaveBeenCalledWith(ClientEvent.AccountData, handle);
 });

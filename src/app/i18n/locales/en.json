@@ -211,7 +211,7 @@
     "openSettingsAria": "Open settings for {{name}}",
     "switchAria": "Switch to account {{name}} ({{userId}})",
     "manageAccounts": "Manage accounts",
-    "addAccount": "Add Account",
+    "addAccount": "Add account",
     "addAccountAria": "Add account"
   },
   "commandPalette": {
@@ -703,6 +703,9 @@
     },
     "imageContent": {
       "view": "View",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_one": "View {{count}} more photo",
+      "viewMorePhotos_other": "View {{count}} more photos",
       "spoiler": "Spoiler",
       "failedToLoadImage": "Failed to load image!",
       "retry": "Retry"

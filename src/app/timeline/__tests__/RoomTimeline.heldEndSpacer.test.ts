@@ -74,9 +74,11 @@ afterEach(() => {
 
 type CommitSnapshot = {
   innerHeight: unknown;
+  spacerNode: ReactTestInstance | undefined;
   spacerHeight: unknown;
   spacerFlexShrink: unknown;
   spacerAriaHidden: unknown;
+  spacerMarker: unknown;
   spacerCountInsideContent: number;
   scrollChildRoles: string[];
   threadHeaderParent?: 'scroll' | 'content' | 'other';
@@ -102,7 +104,10 @@ const readCommitSnapshot = (renderer: ReturnType<typeof create>): CommitSnapshot
   const directChildren = scroll.children.filter(
     (child): child is ReactTestInstance => typeof child !== 'string'
   );
-  const spacer = directChildren.find((child) => child.props['data-held-end-spacer'] !== undefined);
+  // The sticky top inset uses a CSS length, while the end spacer has a numeric height even at 0.
+  const spacer = directChildren.find(
+    (child) => child.type === 'div' && typeof child.props.style?.height === 'number'
+  );
   const scrollChildRoles = directChildren
     .map((child) => {
       if (child === content) return 'content';
@@ -114,9 +119,11 @@ const readCommitSnapshot = (renderer: ReturnType<typeof create>): CommitSnapshot
 
   return {
     innerHeight: inner.props.style?.height,
+    spacerNode: spacer,
     spacerHeight: spacer?.props.style?.height,
     spacerFlexShrink: spacer?.props.style?.flexShrink,
     spacerAriaHidden: spacer?.props['aria-hidden'],
+    spacerMarker: spacer?.props['data-held-end-spacer'],
     spacerCountInsideContent: content.findAll(
       (node) => node.props['data-held-end-spacer'] !== undefined
     ).length,
@@ -127,6 +134,14 @@ const readCommitSnapshot = (renderer: ReturnType<typeof create>): CommitSnapshot
     rowsParentIsContent: hostParent(inner) === content,
   };
 };
+
+const expectedSpacer = (height: number) => ({
+  spacerHeight: height,
+  spacerFlexShrink: 0,
+  spacerAriaHidden: true,
+  spacerMarker: height > 0 ? '' : undefined,
+  scrollChildRoles: ['content', 'spacer', 'endAnchor'],
+});
 
 const setVirtualizerEnd = (lastEnd: number, holdOffset = 0) => {
   const virtualizer = roomTimelineVirtualizerState.lastInstance as {
@@ -267,6 +282,8 @@ describe('RoomTimeline held-list end spacer', () => {
         element,
         makeNodeMock({ top: 0, bottom: 540 }, { top: 0, bottom: 500 })
       );
+      const initial = readCommitSnapshot(renderer);
+      expect(initial).toMatchObject(expectedSpacer(0));
       const commits = await runHeldUpdate(renderer, element, 580, {
         onCommit: (commitIndex) => {
           if (commitIndex !== 0) return;
@@ -277,26 +294,23 @@ describe('RoomTimeline held-list end spacer', () => {
       });
 
       expect(commits.length).toBeGreaterThanOrEqual(3);
-      expect(commits[0]).toEqual({
+      expect(commits[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: 80,
-        spacerFlexShrink: 0,
-        spacerAriaHidden: true,
+        ...expectedSpacer(80),
         spacerCountInsideContent: 0,
-        scrollChildRoles: ['content', 'spacer', 'endAnchor'],
         threadHeaderParent: 'scroll',
         rowsParentIsContent: true,
       });
       expect(commits[1]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: 120,
-        scrollChildRoles: ['content', 'spacer', 'endAnchor'],
+        ...expectedSpacer(120),
       });
       expect(commits.at(-1)).toMatchObject({
         innerHeight: 620,
-        spacerHeight: undefined,
-        scrollChildRoles: ['content', 'endAnchor'],
+        ...expectedSpacer(0),
       });
+      // ReactTestInstance keeps its identity across updates, but not across a remount.
+      expect(commits.every(({ spacerNode }) => spacerNode === initial.spacerNode)).toBe(true);
     } finally {
       styleSpy.mockRestore();
       act(() => renderer?.unmount());
@@ -319,11 +333,11 @@ describe('RoomTimeline held-list end spacer', () => {
       );
       expect((await runHeldUpdate(renderer, threadEl, 650))[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: undefined,
+        ...expectedSpacer(0),
       });
       expect((await runHeldUpdate(renderer, threadEl, 760))[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: 60,
+        ...expectedSpacer(60),
       });
       act(() => renderer?.unmount());
 
@@ -336,7 +350,7 @@ describe('RoomTimeline held-list end spacer', () => {
       );
       expect((await runHeldUpdate(renderer, roomEl, 700))[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: 40,
+        ...expectedSpacer(40),
       });
     } finally {
       styleSpy.mockRestore();
@@ -344,7 +358,7 @@ describe('RoomTimeline held-list end spacer', () => {
     }
   });
 
-  it('renders no spacer on shrink, holdOffset !== 0, or latestAtTop', async () => {
+  it('keeps a zero-height spacer on shrink or holdOffset !== 0, but none with latestAtTop', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
     const { room, rootId } = setupThread('$harbor-guards');
@@ -357,16 +371,16 @@ describe('RoomTimeline held-list end spacer', () => {
       renderer = await mountTimeline(threadEl, createNodeMock);
       expect((await runHeldUpdate(renderer, threadEl, 420))[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: undefined,
+        ...expectedSpacer(0),
       });
       expect((await runHeldUpdate(renderer, threadEl, 500))[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: undefined,
+        ...expectedSpacer(0),
       });
       const heldOffsetCommits = await runHeldUpdate(renderer, threadEl, 580, { holdOffset: 120 });
       expect(heldOffsetCommits[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: undefined,
+        ...expectedSpacer(0),
       });
       act(() => renderer?.unmount());
 
@@ -385,7 +399,7 @@ describe('RoomTimeline held-list end spacer', () => {
       renderer = await mountTimeline(latestAtTopEl, createNodeMock);
       expect((await runHeldUpdate(renderer, latestAtTopEl, 580))[0]).toMatchObject({
         innerHeight: 500,
-        spacerHeight: undefined,
+        spacerNode: undefined,
         scrollChildRoles: ['endAnchor', 'content'],
       });
     } finally {

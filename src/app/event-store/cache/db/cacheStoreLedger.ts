@@ -10,7 +10,7 @@ import {
   type CachedRoomLedgerRecord,
 } from './cacheStoreSchema';
 import { openCacheStore } from './cacheStoreDb';
-import { noteEvictionBytesFreed } from './cacheEviction';
+import { noteEvictionBytesFreed } from './cacheEvictionProof';
 
 // ISSUE-207 P2.2 commit 1: room byte/activity ledger.
 //
@@ -46,7 +46,7 @@ export type LedgerStoreLike = {
   get: (key: IDBValidKey) => IDBRequest<CachedRoomLedgerRecord | undefined>;
   put: (value: CachedRoomLedgerRecord) => IDBRequest<IDBValidKey>;
   delete: (key: IDBValidKey) => IDBRequest<undefined>;
-  transaction?: Partial<Pick<IDBTransaction, 'addEventListener'>>;
+  transaction?: Partial<Pick<IDBTransaction, 'addEventListener' | 'db'>>;
 };
 
 type LedgerBaseline = Pick<
@@ -120,8 +120,8 @@ const writeUpdatedLedger = (
   if (freedBytes > 0) {
     ledgerStore.transaction?.addEventListener?.(
       'complete',
-      () => noteEvictionBytesFreed(freedBytes),
-      { once: true }
+      () => noteEvictionBytesFreed(ledgerStore.transaction?.db, freedBytes),
+      { capture: true, once: true }
     );
   }
 

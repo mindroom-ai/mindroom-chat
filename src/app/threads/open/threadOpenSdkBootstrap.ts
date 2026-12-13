@@ -7,6 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
@@ -51,7 +52,7 @@ type RunThreadOpenSdkBootstrapOptions = {
   debugTraceId: string | undefined;
   isMounted: () => boolean;
   mx: MatrixClient;
-  onThreadLoadError?: (threadId: string) => void;
+  onHistoryUnavailable?: (reportMissing: boolean) => Promise<void>;
   persistThreadEventCache: PersistThreadEventCache;
   pinThreadToBottomOnOpen: () => void;
   room: Room;
@@ -73,7 +74,7 @@ export const runThreadOpenSdkBootstrap = async ({
   debugTraceId,
   isMounted,
   mx,
-  onThreadLoadError,
+  onHistoryUnavailable,
   persistThreadEventCache,
   pinThreadToBottomOnOpen,
   room,
@@ -123,8 +124,8 @@ export const runThreadOpenSdkBootstrap = async ({
         threadId,
       });
       onBootstrap({ kind: 'load-error' });
-      if (isThreadNotFoundError(ctxErr)) {
-        onThreadLoadError?.(threadId);
+      if (isThreadHistoryUnavailable(ctxErr)) {
+        await onHistoryUnavailable?.(isThreadNotFoundError(ctxErr));
       }
       return false;
     }
@@ -141,8 +142,8 @@ export const runThreadOpenSdkBootstrap = async ({
         threadId,
       });
       onBootstrap({ kind: 'load-error' });
-      if (isThreadNotFoundError(relErr)) {
-        onThreadLoadError?.(threadId);
+      if (isThreadHistoryUnavailable(relErr)) {
+        await onHistoryUnavailable?.(isThreadNotFoundError(relErr));
       }
       return false;
     }
@@ -226,6 +227,7 @@ export const runThreadOpenSdkBootstrap = async ({
     }
     if (relErr) {
       if (!knownEmptyRoot()) onBootstrap({ kind: 'load-error' });
+      if (isThreadHistoryUnavailable(relErr)) await onHistoryUnavailable?.(false);
       return false;
     }
     if (relData?.chunk) {

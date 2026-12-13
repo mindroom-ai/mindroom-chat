@@ -92,8 +92,131 @@ afterEach(() => {
 });
 
 const force = { forceRefresh: true };
+const larkShare = {
+  user_id: '@mindroom_lark_ab12cd34:mindroom.chat',
+  agent_name: 'lark',
+  namespace: 'ab12cd34',
+};
+const wrenShare = { user_id: '@mindroom_wren:mindroom.chat', agent_name: 'wren', namespace: '' };
 
 describe('desktop agent ownership', () => {
+  it('does not grant desktop pairing from the obsolete grants field', async () => {
+    listing = () => Response.json({ connections: [], desktop_pairing_grants: [wrenShare.user_id] });
+    await expect(requireOwnedAgent(hosted, wrenShare.user_id)).rejects.toThrow(/does not belong/);
+  });
+
+  it('discovers the exact namespaced and plain shares only for the authenticated viewer', async () => {
+    const namespaced = larkShare.user_id;
+    const plain = wrenShare.user_id;
+    const sibling = '@mindroom_lark_ef56abcd:mindroom.chat';
+    request.mockImplementation(async (url, init) => {
+      expect(url).toBe('https://mindroom.chat/v1/local-mindroom/connections');
+      return new Headers(init?.headers).get('X-Matrix-OpenID-Token') === 'openid'
+        ? Response.json({
+            connections: [],
+            desktop_pairing_shares: [larkShare, wrenShare],
+          })
+        : connections();
+    });
+    const candidates = [namespaced, plain, sibling].map((userId) => ({ userId }));
+    const { result } = renderHook(() => useAgentOwnership(hosted, candidates));
+    await waitFor(() => expect(result.current.kind).toBe('ready'));
+    expect([...result.current.owned!.keys()]).toEqual([namespaced, plain]);
+    const eligibility = await requireOwnedAgent(hosted, namespaced);
+    expect(eligibility).toMatchObject({ source: 'shared', agentName: 'lark' });
+    const binding = ownedAgentNameBinding(eligibility);
+    expect(isValidAgentNameForUserId('lark', namespaced, binding)).toBe(true);
+    expect(isValidAgentNameForUserId('lark_ab12cd34', namespaced, binding)).toBe(false);
+    expect(result.current.owned?.get(plain)).toMatchObject({ source: 'shared', agentName: 'wren' });
+
+    mintToken.mockResolvedValueOnce({ ...openIdToken, access_token: 'other-openid' });
+    await expect(requireOwnedAgent(client('mindroom.chat', 'bob'), namespaced)).rejects.toThrow(
+      /does not belong/
+    );
+  });
+
+  it('ignores malformed shares without suppressing valid shares', async () => {
+    const invalidNamespace = '@mindroom_wren_AB12CD34:mindroom.chat';
+    const inconsistentId = '@mindroom_owl:mindroom.chat';
+    listing = () =>
+      Response.json({
+        connections: [],
+        desktop_pairing_shares: [
+          larkShare,
+          wrenShare.user_id,
+          { ...wrenShare, user_id: '@mindroom_wren:other.example' },
+          { ...wrenShare, user_id: inconsistentId },
+          { ...wrenShare, user_id: invalidNamespace, namespace: 'AB12CD34' },
+          { user_id: wrenShare.user_id, agent_name: 'wren' },
+        ],
+      });
+    const candidates = [larkShare.user_id, wrenShare.user_id, inconsistentId, invalidNamespace].map(
+      (userId) => ({ userId })
+    );
+    const { result } = renderHook(() => useAgentOwnership(hosted, candidates));
+    await waitFor(() => expect(result.current.kind).toBe('ready'));
+    expect([...result.current.owned!.keys()]).toEqual([larkShare.user_id]);
+  });
+
+  it('rejects conflicting exact names for the same shared ID', async () => {
+    listing = () =>
+      Response.json({
+        connections: [],
+        desktop_pairing_shares: [
+          larkShare,
+          { ...larkShare, agent_name: 'lark_ab12cd34', namespace: '' },
+          larkShare,
+        ],
+      });
+    await expect(requireOwnedAgent(hosted, larkShare.user_id)).rejects.toThrow(/does not belong/);
+  });
+
+  it('prefers active namespace and verified exempt ownership to a share', async () => {
+    listing = () =>
+      Response.json({
+        connections: [ownInstall, { namespace: '' }],
+        desktop_pairing_shares: [larkShare, wrenShare],
+      });
+    check = () => Response.json({ owned_usernames: ['mindroom_wren'] });
+    await expect(requireOwnedAgent(hosted, larkShare.user_id)).resolves.toMatchObject({
+      source: 'namespace',
+    });
+    expect(checkCalls()).toHaveLength(0);
+    await expect(requireOwnedAgent(hosted, wrenShare.user_id)).resolves.toMatchObject({
+      source: 'exempt',
+    });
+    expect(checkCalls().map(([, init]) => init?.body)).toEqual(['{"usernames":["mindroom_wren"]}']);
+    check = () => Response.json({ owned_usernames: [] });
+    await expect(requireOwnedAgent(hosted, wrenShare.user_id, force)).resolves.toMatchObject({
+      source: 'shared',
+    });
+  });
+
+  it('rejects a malformed share listing on a fresh check and clears removed shares on refresh', async () => {
+    const userId = larkShare.user_id;
+    listing = () => Response.json({ connections: [], desktop_pairing_shares: [larkShare] });
+    const { result } = renderHook(() => useAgentOwnership(hosted, [{ userId }]));
+    await waitFor(() => expect(result.current.owned?.has(userId)).toBe(true));
+    listing = () => Response.json({ connections: [], desktop_pairing_shares: larkShare });
+    await expect(requireOwnedAgent(hosted, userId, force)).rejects.toThrow(/does not belong/);
+    listing = () => connections();
+    act(() => notifyLocalMindroomConnectionsChanged(hosted.getUserId()!));
+    await waitFor(() => expect(result.current.owned?.has(userId)).toBe(false));
+  });
+
+  it.each([undefined, 'https://example.org/provisioning'])(
+    'ignores desktop pairing shares for a custom server with override %s',
+    async (mindRoomProvisioningUrl) => {
+      vi.mocked(getClientConfig).mockReturnValue({ sidebar: { mindRoomProvisioningUrl } });
+      listing = () =>
+        Response.json({
+          connections: [],
+          desktop_pairing_shares: [{ user_id: safe, agent_name: 'code', namespace: '' }],
+        });
+      await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toThrow(/does not belong/);
+    }
+  );
+
   it('matches only the viewer’s active namespaces and rejects non-agents before HTTP', async () => {
     for (const invalid of [
       '@human:mindroom.chat',

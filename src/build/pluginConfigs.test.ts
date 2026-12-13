@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -165,6 +166,48 @@ describe('eslint.config.plugin.mjs', () => {
     ).toEqual([]);
   });
 
+  it.each([
+    'Menu',
+    'MenuItem',
+    'Modal',
+    'Dialog',
+    'Header',
+    'Overlay',
+    'OverlayBackdrop',
+    'OverlayCenter',
+  ])('directs raw folds %s imports to the SDK', async (name) => {
+    expect(await lint(`export { ${name} } from 'folds';`)).toEqual([
+      {
+        ruleId: 'no-restricted-imports',
+        message: expect.stringContaining('@mindroom/client-sdk/ui'),
+      },
+    ]);
+  });
+
+  it.each([
+    '<input />',
+    '<select />',
+    '<textarea />',
+    '<dialog />',
+    '<input data-child={<input type="file" />} />',
+  ])('directs raw JSX %s to the SDK in TSX and JSX', async (control) => {
+    for (const file of ['src/panel.tsx', 'src/panel.jsx']) {
+      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([
+        {
+          ruleId: 'no-restricted-syntax',
+          message: expect.stringContaining('@mindroom/client-sdk/ui'),
+        },
+      ]);
+    }
+  });
+
+  it('allows file inputs and SDK kit controls', async () => {
+    expect(
+      await lint(`import { TextField, ModalLayer } from '@mindroom/client-sdk/ui';
+      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><TextField ariaLabel="Note" /><input type="file" /></ModalLayer>;`)
+    ).toEqual([]);
+  });
+
   it('passes a spec that takes the e2e helpers through @mindroom/e2e and needs no types', async () => {
     expect(
       await lint(
@@ -235,7 +278,7 @@ describe('eslint.config.plugin.mjs', () => {
   });
 });
 
-describe("a listed plugin's unit tests", () => {
+describe('vitest.config.ts', () => {
   // A plugin whose test imports a package name its build module's resolveId maps to a file of its
   // own, and whose build-only transform would break the test if the unit tests ran it.
   const dir = pluginDir({
@@ -274,6 +317,9 @@ describe("a listed plugin's unit tests", () => {
         env: {
           ...childEnv(),
           MINDROOM_CLIENT_PLUGINS: dir,
+          // childEnv strips the job's cache settings. Disable caching with a fixture-local fallback.
+          VITEST_FS_MODULE_CACHE: '0',
+          VITEST_FS_MODULE_CACHE_PATH: path.join(dir, '.vitest-cache'),
           ...env,
         },
         maxBuffer: 64 * 1024 * 1024,
@@ -293,7 +339,14 @@ describe("a listed plugin's unit tests", () => {
   };
 
   it("runs only them with MINDROOM_CLIENT_PLUGIN_TESTS_ONLY=1, through the build module's resolveId", async () => {
-    expect(await ranTests({ MINDROOM_CLIENT_PLUGIN_TESTS_ONLY: '1' })).toEqual([[TEST, 'passed']]);
+    const cache = path.join(dir, '.vitest-cache-probe');
+    expect(
+      await ranTests({
+        MINDROOM_CLIENT_PLUGIN_TESTS_ONLY: '1',
+        VITEST_FS_MODULE_CACHE_PATH: cache,
+      })
+    ).toEqual([[TEST, 'passed']]);
+    expect(existsSync(cache)).toBe(false);
   }, 120_000);
 
   it('runs only those of a listed plugin inside src/ with MINDROOM_CLIENT_PLUGIN_TESTS_ONLY=1', async () => {

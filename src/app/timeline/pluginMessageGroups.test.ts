@@ -30,11 +30,11 @@ import {
   collectThreadSilentWakeBreaks,
   createGroupedReplyAboveVirtualizer,
   planPluginMessageGroups,
-  usePluginGroupAnchorMeasurements,
   type PluginMessageGroupPlan,
 } from './pluginMessageGroups';
 import { buildClassicRoomRowEntries } from './roomTimelineClassicRows';
 import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
+import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import type { TimelineListLedger } from './TimelineViewport';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useThreadRenderState } from './useThreadRenderState';
@@ -739,7 +739,7 @@ it.each<Split>([
   expect(key).toHaveBeenCalledTimes(2);
 });
 
-describe('usePluginGroupAnchorMeasurements', () => {
+describe('useTimelineRowMeasurementResets (plugin group anchors)', () => {
   const setup = (anchor?: HTMLElement) => {
     const input = {
       ...rows([event('$before'), event('$head'), event('$tail'), event('$last')]),
@@ -758,7 +758,14 @@ describe('usePluginGroupAnchorMeasurements', () => {
     };
     const { rerender } = renderHook<void, Props>(
       ({ plan: next, hiddenIds, estimate }: Props) =>
-        usePluginGroupAnchorMeasurements(virtualizer, input.events, next, hiddenIds, estimate, 1),
+        useTimelineRowMeasurementResets({
+          virtualizer,
+          events: input.events,
+          estimate,
+          indexOffset: 1,
+          hiddenIds,
+          pluginAnchors: next?.byAnchor,
+        }),
       { initialProps: { plan, hiddenIds: plan.hiddenEventIds, estimate: () => 24 } }
     );
     resizeItem.mockClear();
@@ -770,7 +777,11 @@ describe('usePluginGroupAnchorMeasurements', () => {
   it('resets an unmounted anchor to its fresh estimate when its group dissolves', () => {
     const { resizeItem, update } = setup();
     update(undefined);
-    expect(resizeItem).toHaveBeenCalledExactlyOnceWith(2, 42);
+    expect(resizeItem.mock.calls).toEqual([
+      [3, 43],
+      [4, 44],
+      [2, 42],
+    ]);
   });
 
   it('resets a detached anchor to its fresh estimate when its membership changes', () => {
@@ -778,7 +789,11 @@ describe('usePluginGroupAnchorMeasurements', () => {
     update(
       planPluginMessageGroups({ ...input, pinnedIds: new Set(['$before', '$last']) }, undefined)
     );
-    expect(resizeItem).toHaveBeenCalledExactlyOnceWith(2, 42);
+    expect(resizeItem.mock.calls).toEqual([
+      [3, 0],
+      [4, 44],
+      [2, 42],
+    ]);
   });
 
   it('lets a connected anchor measure itself when its group dissolves', () => {
@@ -786,7 +801,10 @@ describe('usePluginGroupAnchorMeasurements', () => {
     try {
       const { resizeItem, update } = setup(anchor);
       update(undefined);
-      expect(resizeItem).not.toHaveBeenCalled();
+      expect(resizeItem.mock.calls).toEqual([
+        [3, 43],
+        [4, 44],
+      ]);
     } finally {
       anchor.remove();
     }
@@ -802,19 +820,30 @@ describe('usePluginGroupAnchorMeasurements', () => {
       contentKey: plan.byAnchor.get('$head')!.contentKey,
     });
     update(next);
-    expect(resizeItem).toHaveBeenCalledExactlyOnceWith(2, 42);
+    expect(resizeItem.mock.calls).toEqual([
+      [3, 0],
+      [4, 0],
+      [2, 42],
+    ]);
   });
 
   it('does not reset an anchor with the same content key and component', () => {
     const { input, resizeItem, update } = setup();
     update(planPluginMessageGroups(input, undefined));
-    expect(resizeItem).not.toHaveBeenCalled();
+    expect(resizeItem.mock.calls).toEqual([
+      [3, 0],
+      [4, 0],
+    ]);
   });
 
-  it('does not reset a former anchor that is now hidden', () => {
+  it('sizes a former anchor to 0 instead of an estimate when it is now hidden', () => {
     const { resizeItem, update } = setup();
     update(undefined, blocked('$head'));
-    expect(resizeItem).not.toHaveBeenCalled();
+    expect(resizeItem.mock.calls).toEqual([
+      [2, 0],
+      [3, 43],
+      [4, 44],
+    ]);
   });
 });
 

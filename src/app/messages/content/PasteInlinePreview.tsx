@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { useContext, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import classNames from 'classnames';
@@ -7,8 +7,8 @@ import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments'
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import * as code from '../../rich-text/CustomHtml.css';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
-import type { PasteAttachmentMatch } from '../pasteAttachments';
-import { FileDownloadButton } from './FileHeader';
+import { PasteAttachmentsContext, type PasteAttachmentMatch } from '../pasteAttachments';
+import { AttachmentActions } from './AttachmentActions';
 import {
   InlineTextAttachmentLoading,
   inlineTextAttachmentKey,
@@ -39,8 +39,13 @@ function PastePreview({
 }: Props & { client: ReturnType<typeof useMatrixClient> }) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
+  const opener = useRef<HTMLButtonElement>(null);
   const { mxcUri: url, mimeType, size, fileName, encryptedFile: encInfo } = match.attachment;
   const owner = getEventAttachmentOwner(match.event);
+  const pasteContext = useContext(PasteAttachmentsContext);
+  // A file kept for a reaction or thread already has these actions on its own card.
+  const showFileActions =
+    !pasteContext || pasteContext.hiddenEventIds.has(match.event.getId() ?? '');
   const media = useInlineTextAttachment({
     client,
     url,
@@ -72,21 +77,23 @@ function PastePreview({
             </Text>
           </div>
         </div>
-        <div className={code.CodeBlockActions} data-code-block-actions="">
-          {actions}
-        </div>
+        {(actions || showFileActions) && (
+          <div className={code.CodeBlockActions} data-code-block-actions="">
+            {actions}
+            {showFileActions && (
+              <AttachmentActions
+                filename={fileName}
+                url={url}
+                mimeType={mimeType}
+                encInfo={encInfo}
+                owner={owner}
+              />
+            )}
+          </div>
+        )}
       </div>
       {body}
     </div>
-  );
-  const download = (
-    <FileDownloadButton
-      filename={fileName}
-      url={url}
-      mimeType={mimeType}
-      encInfo={encInfo}
-      owner={owner}
-    />
   );
   if (text !== undefined && canPreview) {
     return (
@@ -103,14 +110,7 @@ function PastePreview({
             : label('showAllLines', lineCount)
         }
         renderLayout={({ copyAction, sourceBody, lineCount }) =>
-          frame(
-            <>
-              {copyAction}
-              {download}
-            </>,
-            sourceBody,
-            lineCount
-          )
+          frame(copyAction, sourceBody, lineCount)
         }
       />
     );
@@ -118,14 +118,15 @@ function PastePreview({
   return (
     <>
       {frame(
-        download,
+        undefined,
         request ? (
           <InlineTextAttachmentLoading />
         ) : media.canOpen ? (
           <button
+            ref={opener}
             type="button"
             className={classNames(code.CodeBlockAction, css.Footer)}
-            onClick={() => media.open(canPreview ? 'preview' : 'full')}
+            onClick={() => media.open(canPreview ? 'preview' : 'full', opener)}
           >
             {failed
               ? t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')

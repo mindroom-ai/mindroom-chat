@@ -10,11 +10,11 @@ import {
 } from '@playwright/test';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const MAIN_ENTRY = path.join(ROOT, 'build/electron/main.cjs');
 
 export type LaunchDesktopOptions = {
   dist?: string;
   userData?: string;
+  profile?: string;
   offline?: boolean;
   screenShare?: boolean;
   fakeMedia?: boolean;
@@ -99,7 +99,8 @@ export const launchDesktop = async (options?: LaunchDesktopOptions): Promise<Des
     env.MINDROOM_DESKTOP_SCREEN_SHARE = options.screenShare ? '1' : '0';
   }
 
-  const args = [MAIN_ENTRY];
+  const args = [ROOT];
+  if (options?.profile) args.push(`--profile=${options.profile}`);
   if (options?.fakeMedia) {
     args.push('--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream');
   }

@@ -1,0 +1,91 @@
+import { useTranslation } from 'react-i18next';
+import { Button, Text } from 'folds';
+import type { Room } from 'matrix-js-sdk';
+import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useJoinedRoom } from '../../matrix/hooks/useJoinedRoom';
+import type { SavedMessage } from '../../messages/saved/savedMessages';
+import { useIsMessageSavePending } from '../../messages/saved/useSavedMessages';
+import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { useOpenMessage, type MessageReference } from '../useOpenMessage';
+import * as css from '../ActivityList.css';
+import { useSavedRow } from './useSavedRow';
+
+function SavedPreview({
+  room,
+  item,
+  onOpen,
+}: {
+  room: Room;
+  item: MessageReference;
+  onOpen: () => void;
+}) {
+  const { preview, accessible } = useSavedRow(room, item);
+  const content = (
+    <>
+      <Text as="span" size="T300" truncate {...ownDirectionLine}>
+        {revealDirectionControls(room.name || room.roomId)}
+      </Text>
+      <Text as="span" size="T200" className={css.Preview} {...ownDirectionLine}>
+        {preview}
+      </Text>
+    </>
+  );
+  return accessible ? (
+    <button type="button" className={css.OpenButton} onClick={onOpen}>
+      {content}
+    </button>
+  ) : (
+    <div className={css.Body}>{content}</div>
+  );
+}
+
+export function MessageReferencePreview({
+  item,
+  onNavigate,
+}: {
+  item: MessageReference;
+  onNavigate?: () => void;
+}) {
+  const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const room = useJoinedRoom(mx, item.room_id);
+  const open = useOpenMessage(item, onNavigate);
+  return (
+    <div className={css.Body}>
+      {room ? (
+        <SavedPreview room={room} item={item} onOpen={open} />
+      ) : (
+        <Text size="T200">{t('featureUi.savedMessages.unavailableRoom')}</Text>
+      )}
+    </div>
+  );
+}
+
+export function SavedRow({
+  item,
+  readOnly,
+  onNavigate,
+  onRemove,
+}: {
+  item: SavedMessage;
+  readOnly: boolean;
+  onNavigate?: () => void;
+  onRemove: (item: SavedMessage) => void;
+}) {
+  const { t } = useTranslation();
+  const pending = useIsMessageSavePending(item.event_id);
+  return (
+    <div role="listitem" className={css.Row}>
+      <MessageReferencePreview item={item} onNavigate={onNavigate} />
+      <Button
+        size="300"
+        variant="Secondary"
+        fill="None"
+        disabled={readOnly || pending}
+        onClick={() => onRemove(item)}
+      >
+        <Text size="B300">{t('featureUi.savedMessages.remove')}</Text>
+      </Button>
+    </div>
+  );
+}

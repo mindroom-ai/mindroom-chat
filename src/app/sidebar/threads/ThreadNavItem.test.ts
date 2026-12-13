@@ -1,6 +1,6 @@
 import React from 'react';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { act, create, ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
@@ -8,6 +8,9 @@ import {
   type SyncEngineProviderProps,
 } from '../../event-store/engine/engineContext';
 import type { SyncEngine } from '../../event-store/engine/types';
+import * as eventRepository from '../../event-store/cache/eventRepository';
+import * as detachedEventDecryption from '../../matrix/client/detachedEventDecryption';
+import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { ThreadNavItem } from './ThreadNavItem';
 
 const {
@@ -112,6 +115,7 @@ const engine = { sessionId: 'session', persist: {} } as unknown as SyncEngine;
 const mxMock = {
   getRoom: vi.fn(() => room),
   getUserId: vi.fn(() => '@me:example.org'),
+  getCrypto: vi.fn(() => undefined),
 };
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mxMock }));
@@ -165,11 +169,14 @@ vi.mock('../../threads/tags/useRoomThreadTags', () => ({
 vi.mock('./threadNav.css', () => ({
   EntryActions: 'EntryActions',
   Entry: 'Entry',
+  EntryContent: 'EntryContent',
   EntryPinButtonPinned: 'EntryPinButtonPinned',
   EntrySummary: 'EntrySummary',
   EntryTooltip: 'EntryTooltip',
   EntryTooltipDetails: 'EntryTooltipDetails',
   EntryUnreadDot: 'EntryUnreadDot',
+  EntryStatus: 'EntryStatus',
+  EntryStatusSlot: 'EntryStatusSlot',
 }));
 vi.mock('../../ui/nav/NavItem.css', () => ({
   rowControlsHidden: {},
@@ -201,9 +208,9 @@ const viewModel = {
   lastActivityTitle: 'July 15, 2026',
 };
 
-const getText = (renderer: ReactTestRenderer): string =>
-  renderer.root
-    .findAll(() => true)
+const getText = (root: ReactTestInstance): string =>
+  root
+    .findAll((node) => typeof node.type === 'string')
     .flatMap((node) => node.children)
     .filter((child): child is string => typeof child === 'string')
     .join(' ');
@@ -211,7 +218,9 @@ const getText = (renderer: ReactTestRenderer): string =>
 describe('ThreadNavItem', () => {
   let renderer: ReactTestRenderer | undefined;
 
-  beforeEach(() => buildViewModelMock.mockReturnValue(viewModel));
+  beforeEach(() => {
+    buildViewModelMock.mockReturnValue(viewModel);
+  });
 
   afterEach(() => {
     if (renderer) act(() => renderer?.unmount());
@@ -219,9 +228,10 @@ describe('ThreadNavItem', () => {
     roomViewModeState.value = 'compact';
     syncPins([]);
     vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
-  const renderItem = (pinned = false, shown = entry) => {
+  const renderItem = (pinned = false, shown = entry, section: 'working' | 'idle' = 'idle') => {
     const onTogglePin = vi.fn();
     act(() => {
       renderer = create(
@@ -230,6 +240,7 @@ describe('ThreadNavItem', () => {
           { engine } as SyncEngineProviderProps,
           React.createElement(ThreadNavItem, {
             entry: shown,
+            section,
             onTogglePin,
             pinned,
             selected: false,
@@ -255,14 +266,30 @@ describe('ThreadNavItem', () => {
 
     await act(() => getOpenButton().props.onClick());
 
-    expect(navigateRoomThreadDirectMock).toHaveBeenCalledWith(entry.roomId, entry.threadRootId);
+    expect(navigateRoomThreadDirectMock).toHaveBeenCalledWith(
+      entry.roomId,
+      entry.threadRootId,
+      undefined,
+      { state: { homeRoomReveal: 'preserve' } }
+    );
   });
 
-  it('keeps the row summary-first without an inline thread icon or activity time', () => {
+  it('names Working independently of streaming and keeps the unread mark', () => {
+    renderItem(false, entry, 'working');
+    const button = getOpenButton();
+    expect(button.props['aria-label']).toContain('Working');
+    expect(button.props['aria-label']).not.toContain('Needs you');
+    expect(button.findAllByProps({ className: 'EntryUnreadDot' })).toHaveLength(1);
+  });
+
+  it('keeps the row compact without an inline room icon or activity time', () => {
     renderItem();
 
-    expect(renderer!.root.findAllByProps({ 'data-icon-src': 'Thread' })).toHaveLength(0);
-    expect(renderer!.root.findAllByProps({ className: 'EntryMeta' })).toHaveLength(0);
+    const row = renderer!.root.find(
+      (node) => node.type === 'div' && node.props['data-scroll-anchor'] === entry.key
+    );
+    expect(row.findAllByProps({ 'data-icon-src': 'Thread' })).toHaveLength(0);
+    expect(getText(row)).toBe(viewModel.displayTitleText);
     expect(
       renderer!.root.findByProps({ className: 'EntryActions rowControlsShift' })
     ).toBeDefined();
@@ -278,6 +305,85 @@ describe('ThreadNavItem', () => {
       entry.threadRootId
     );
     expect(saveThreadRootMock).not.toHaveBeenCalled();
+  });
+
+  it('projects cached title and participants for a hint-only row without SDK adoption', async () => {
+    const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
+      typeof import('../../threads/overview/compactThreadCardViewModel')
+    >('../../threads/overview/compactThreadCardViewModel');
+    buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
+    const release = vi.spyOn(detachedEventDecryption, 'releaseDetachedDecryptionsOnAbort');
+    vi.spyOn(eventRepository, 'loadCachedThreadRootsByIds').mockResolvedValue([
+      {
+        rootEvent: {
+          event_id: entry.threadRootId,
+          sender: mxMock.getUserId(),
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'Saved title' },
+          unsigned: {
+            'm.relations': {
+              'm.replace': {
+                event_id: '$edit',
+                origin_server_ts: 123,
+                sender: mxMock.getUserId(),
+                type: 'm.room.encrypted',
+                content: { session_id: 'key' },
+              },
+            },
+          },
+        },
+      },
+    ]);
+    const record = buildThreadRecord({
+      room,
+      threadRootId: entry.threadRootId,
+      fallbackParticipantIds: ['@helper:example.org'],
+    });
+    let shown = { ...entry, threadRecord: record, cachedOwnRoot: true };
+    const tree = (rootFallback: 'display' | 'none') =>
+      React.createElement(
+        SyncEngineProvider,
+        { engine } as SyncEngineProviderProps,
+        React.createElement(ThreadNavItem, {
+          entry: shown,
+          section: 'idle',
+          pinned: false,
+          onTogglePin: vi.fn(),
+          selected: false,
+          rootFallback,
+        })
+      );
+    await act(async () => {
+      renderer = create(tree('display'));
+    });
+    expect(getOpenButton().props['aria-label']).toContain('Saved title');
+    expect(release).toHaveBeenCalledOnce();
+    const [, copies, signal] = release.mock.calls[0]!;
+    expect(copies.map((copy) => copy.getId())).toEqual(['$edit']);
+    expect(signal.aborted).toBe(false);
+    expect(buildViewModelMock).toHaveLastReturnedWith(
+      expect.objectContaining({
+        participants: [
+          expect.objectContaining({ userId: '@helper:example.org' }),
+          expect.objectContaining({ userId: mxMock.getUserId() }),
+        ],
+      })
+    );
+    expect(record.presentation.participantIds).toEqual(['@helper:example.org']);
+    shown = {
+      ...shown,
+      threadRecord: {
+        ...record,
+        presentation: { ...record.presentation, summaryText: 'Indexed summary' },
+      },
+    };
+    act(() => renderer?.update(tree('display')));
+    expect(getOpenButton().props['aria-label']).toContain('Indexed summary');
+    shown = { ...shown, threadRecord: record };
+    act(() => renderer?.update(tree('none')));
+    expect(getOpenButton().props['aria-label']).not.toContain('Saved title');
+    expect(signal.aborted).toBe(true);
+    expect(requestCachedThreadRootMock).not.toHaveBeenCalled();
   });
 
   it('saves the root the SDK holds through the engine', () => {
@@ -304,7 +410,9 @@ describe('ThreadNavItem', () => {
 
     await act(() => getOpenButton().props.onClick());
 
-    expect(navigateRoomMock).toHaveBeenCalledWith(entry.roomId, entry.threadRootId);
+    expect(navigateRoomMock).toHaveBeenCalledWith(entry.roomId, entry.threadRootId, {
+      state: { homeRoomReveal: 'preserve' },
+    });
   });
 
   it.each([
@@ -328,7 +436,7 @@ describe('ThreadNavItem', () => {
 
   it('shows room, agent, message count, and activity in the hover details', () => {
     renderItem();
-    const text = getText(renderer!);
+    const text = getText(renderer!.root.findByProps({ className: 'EntryTooltipDetails' }));
     expect(text).toContain('Research');
     expect(text).toContain('Research Agent');
     expect(text).toContain('4 msgs');

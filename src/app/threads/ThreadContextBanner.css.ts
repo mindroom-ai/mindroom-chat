@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
-import { config, color } from 'folds';
+import { config, color, toRem } from 'folds';
+import { textFieldInset } from '../ui/kit/Fields.css';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { roomArea } from '../ui/styles/roomArea.css';
@@ -302,31 +303,25 @@ export const SummaryTextChanged = style({
   },
 });
 
-// The title while it is renamed in place: the title's own type and line, so the row keeps its
-// height, on a tint whose ring stays out of the layout.
+export const TitleEditor = style({ flex: '1 1 0px', minInlineSize: 'min(8rem, 100%)' });
 export const TitleInput = style({
-  flex: '1 1 0px',
-  minWidth: '8rem',
-  margin: 0,
-  padding: 0,
-  border: 'none',
-  borderRadius: config.radii.R300,
-  font: 'inherit',
-  fontSize: config.fontSize.T300,
-  lineHeight: config.lineHeight.T300,
-  letterSpacing: config.letterSpacing.T300,
-  fontWeight: config.fontWeight.W500,
-  color: 'inherit',
-  backgroundColor: color.SurfaceVariant.Container,
-  boxShadow: `0 0 0 ${config.space.S100} ${color.SurfaceVariant.Container}`,
-  outline: 'none',
   selectors: {
-    '&:focus-visible': {
-      boxShadow: `0 0 0 ${config.space.S100} ${color.SurfaceVariant.Container}, 0 0 0 calc(${config.space.S100} + 0.125rem) ${color.Primary.Main}`,
+    '&&&': {
+      vars: { [textFieldInset]: toRem(2) },
+      fontSize: config.fontSize.T300,
+      lineHeight: config.lineHeight.T300,
+      fontWeight: config.fontWeight.W500,
     },
-    '&:disabled': { opacity: config.opacity.Disabled },
+  },
+  // Keep the sticky banner at its resting height while the title is being edited.
+  '@media': {
+    'not all and (pointer: coarse)': {
+      selectors: { '&&&': { minBlockSize: config.lineHeight.T300 } },
+    },
   },
 });
+
+globalStyle(`${TitleInput} > input`, { fontWeight: 'inherit' });
 
 // A narrow title column gives the schedule a line of its own, as it does the byline: beside the
 // title it took all but a letter of the title's room. Short screens keep the one line.
@@ -462,32 +457,4 @@ export const ForkDraftHint = style({
 export const BannerDisabled = style({
   opacity: 0.6,
   pointerEvents: 'none',
-});
-
-export const TagPickerInputContainer = style({
-  borderBottom: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  padding: `0 ${config.space.S100}`,
-});
-
-export const TagPickerInput = style({
-  width: '100%',
-  display: 'block',
-  padding: `${config.space.S200} ${config.space.S300}`,
-  border: 'none',
-  outline: 'none',
-  font: 'inherit',
-  fontSize: '0.8rem',
-  lineHeight: 1.4,
-  background: 'transparent',
-  color: color.SurfaceVariant.OnContainer,
-  caretColor: color.SurfaceVariant.OnContainer,
-  selectors: {
-    '&::placeholder': {
-      color: color.SurfaceVariant.OnContainer,
-      opacity: '0.5',
-    },
-    '&:focus::placeholder': {
-      opacity: '0',
-    },
-  },
 });

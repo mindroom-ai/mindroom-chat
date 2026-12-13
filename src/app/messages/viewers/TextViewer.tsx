@@ -9,6 +9,7 @@ import { copyToClipboard } from '../../lib/dom';
 import { revealDirectionControls } from '../../ui/directional';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { PrismCode } from '../../rich-text/code/ReactPrism';
+import { EmbeddedViewer } from './AttachmentViewer.css';
 import * as css from './TextViewer.css';
 
 /** How long the copy chip shows its check mark. */
@@ -23,8 +24,12 @@ type TextSource = { name: string; langName: string; text: string };
 
 type TextViewerProps = TextSource & {
   requestClose: () => void;
+  embedded?: boolean;
+  headerActions?: ReactNode;
   subheader?: ReactNode;
   body?: ReactNode;
+  /** Disable the outer scrollbar for a body that supplies its own, such as an iframe. */
+  scrollable?: boolean;
   contentClassName?: string;
   viewportClassName?: string;
   viewportProps?: PageScrollViewportProps;
@@ -43,8 +48,11 @@ export const TextViewer = as<'div', TextViewerProps>(
       name,
       requestClose,
       text,
+      embedded,
+      headerActions,
       subheader,
       body,
+      scrollable = true,
       contentClassName,
       viewportClassName,
       viewportProps,
@@ -75,7 +83,7 @@ export const TextViewer = as<'div', TextViewerProps>(
     const copyAll = () => {
       copyToClipboard(text).then(setCopied, () => undefined);
     };
-    const rootClassName = classNames(css.TextViewer, className);
+    const rootClassName = classNames(css.TextViewer, embedded && EmbeddedViewer, className);
     const content =
       body !== undefined ? (
         body
@@ -92,11 +100,14 @@ export const TextViewer = as<'div', TextViewerProps>(
     return (
       <Box direction="Column" className={rootClassName} {...props} ref={ref}>
         <Header size="400" appearance="inherit" className={css.TextViewerHeader}>
-          <Box grow="Yes" style={{ minWidth: 0 }}>
-            <Text title={shownName} truncate size="H4">
-              {shownName}
-            </Text>
-          </Box>
+          {!embedded && (
+            <Box grow="Yes" style={{ minWidth: 0 }}>
+              <Text title={shownName} truncate size="H4">
+                {shownName}
+              </Text>
+            </Box>
+          )}
+          {headerActions}
           <Chip
             before={copied ? <Icon src={Icons.Check} size="50" /> : undefined}
             onClick={copyAll}
@@ -106,16 +117,27 @@ export const TextViewer = as<'div', TextViewerProps>(
           >
             <Text size="B300">{t('sharedUi.textViewer.copyAll')}</Text>
           </Chip>
-          <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
+          {!embedded && (
+            <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
+          )}
         </Header>
         {subheader}
-        <PageScroll
-          className={classNames(css.TextViewerContent, contentClassName)}
-          viewportClassName={viewportClassName}
-          viewportProps={viewportProps}
-        >
-          {content}
-        </PageScroll>
+        {scrollable ? (
+          <PageScroll
+            className={classNames(css.TextViewerContent, contentClassName)}
+            viewportClassName={viewportClassName}
+            viewportProps={viewportProps}
+          >
+            {content}
+          </PageScroll>
+        ) : (
+          <div
+            className={classNames(css.TextViewerFixedContent, contentClassName, viewportClassName)}
+            {...viewportProps}
+          >
+            {content}
+          </div>
+        )}
       </Box>
     );
   }

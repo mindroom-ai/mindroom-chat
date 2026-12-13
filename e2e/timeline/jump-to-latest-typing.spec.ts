@@ -22,15 +22,15 @@ import {
 } from '../helpers/matrix';
 
 /**
- * Verifies that Jump to Latest shares the dock row with typing without shifting vertically on
- * desktop wide, narrow split-pane width, and phone viewports, lifts cleanly above full-width
- * background-job bars, and returns to its low dock-sharing position when jobs clear, while the
- * timeline minimap rail stays vertically still on fine-pointer viewports across dock changes.
+ * Jump to Latest shares the dock without moving when typing changes. Compact docks put it at
+ * inline-end unless Following is visible. Full-width job bars lift it without moving the minimap.
  */
 const PASSWORD = 'PlaceholderPass!23';
 const RUN = Date.now().toString(36);
 const TURN_COUNT = 16;
 const SHOTS = process.env.JUMP_TO_LATEST_TYPING_SHOTS;
+const LONG_NAME = 'Placeholder Assistant With An Extra Long Display Name For Testing';
+const SHORT_TYPING = 'Helper is typing...';
 
 type ViewportCase = {
   label: string;
@@ -78,6 +78,33 @@ const boundsOf = async (locator: Locator, name: string): Promise<RectBounds> => 
   };
 };
 
+const expectStableBounds = (before: RectBounds, after: RectBounds, state: string) => {
+  for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
+    expect(Math.abs(after[edge] - before[edge]), `${state}: ${edge} edge`).toBeLessThanOrEqual(1);
+  }
+};
+
+const expectCompactEndGap = (gap: number) => {
+  // A 32 px button centered in a 44 px lane inset 16 px from the room edge.
+  expect(gap).toBeGreaterThanOrEqual(16);
+  expect(gap).toBeLessThanOrEqual(22.5);
+};
+
+const typingTextWidths = (locator: Locator) =>
+  locator.evaluate((element) => ({ full: element.scrollWidth, visible: element.clientWidth }));
+
+const waitForTypingStrip = async (strip: Locator) => {
+  await expect(strip).toBeVisible({ timeout: 30_000 });
+  await strip.evaluate((element) =>
+    Promise.all(
+      element
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished)
+    )
+  );
+};
+
 const readThreadInsets = (page: Page) =>
   page.evaluate(() => {
     const footer = document.querySelector<HTMLElement>('[data-footer-of="thread"]');
@@ -107,25 +134,27 @@ const verifyJumpToLatestStableWithTyping = async (
 ): Promise<void> => {
   const viewer = await registerDisposableUser(`jtl_viewer_${label}_${RUN}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, `helper_${label}`);
-  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(viewer.userId)}/displayname`, {
-    method: 'PUT',
-    accessToken: viewer.accessToken,
-    body: JSON.stringify({ displayname: 'Avery' }),
-  });
-  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
-    method: 'PUT',
-    accessToken: agent.accessToken,
-    body: JSON.stringify({ displayname: 'Helper' }),
-  });
+  const longAgent =
+    label === 'phone' ? await registerAgentAccount(HOMESERVER, 'long_helper') : null;
+  const setDisplayName = ({ userId, accessToken }: typeof agent, displayname: string) =>
+    matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(userId)}/displayname`, {
+      method: 'PUT',
+      accessToken,
+      body: JSON.stringify({ displayname }),
+    });
+  await setDisplayName(viewer, 'Avery');
+  await setDisplayName(agent, 'Helper');
+  if (longAgent) await setDisplayName(longAgent, LONG_NAME);
   await setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'io.mindroom.settings', {
     tourOffered: true,
   });
 
   const roomId = await createRoom(HOMESERVER, viewer.accessToken, {
     name: `Placeholder room ${label}`,
-    invite: [agent.userId],
+    invite: longAgent ? [agent.userId, longAgent.userId] : [agent.userId],
   });
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  if (longAgent) await joinRoom(HOMESERVER, longAgent.accessToken, roomId);
   await allowActiveRunsState(HOMESERVER, viewer.accessToken, roomId);
   await allowBackgroundJobsState(HOMESERVER, viewer.accessToken, roomId);
 
@@ -161,16 +190,24 @@ const verifyJumpToLatestStableWithTyping = async (
     });
   }
 
-  const setTyping = (typing: boolean) =>
+  const setTyping = (typing: boolean, { userId, accessToken }: typeof agent) =>
     matrixFetch(
       HOMESERVER,
-      `/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(agent.userId)}`,
+      `/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(userId)}`,
       {
         method: 'PUT',
-        accessToken: agent.accessToken,
+        accessToken,
         body: JSON.stringify({ typing, timeout: 120_000 }),
       }
     );
+  const startTyping = async (member = agent) => {
+    await publishActiveRuns(HOMESERVER, member, roomId, [rootId]);
+    await setTyping(true, member);
+  };
+  const stopTyping = async (member = agent) => {
+    await setTyping(false, member);
+    await publishActiveRuns(HOMESERVER, member, roomId, []);
+  };
 
   const publishBackgroundJobs = (jobs: Record<string, unknown>[]) =>
     sendStateEvent(
@@ -197,7 +234,8 @@ const verifyJumpToLatestStableWithTyping = async (
   const threadArea = threadFooter.locator('xpath=../..');
   const scroller = threadArea.locator('[data-thread-count]').locator('xpath=../..');
   const jumpToLatest = threadArea.getByRole('button', { name: 'Jump to Latest', exact: true });
-  const typingStrip = threadArea.getByRole('status').filter({ hasText: 'Helper is typing...' });
+  const typingStrip = threadArea.getByRole('status').filter({ hasText: SHORT_TYPING });
+  const following = threadArea.locator('[data-room-following="true"]');
   const jobsBar = threadArea.locator('[data-jobs-bar]');
   const minimapRail = threadArea.getByTestId('timeline-minimap').getByRole('slider');
 
@@ -208,21 +246,24 @@ const verifyJumpToLatestStableWithTyping = async (
     })
     .toBeGreaterThan(400);
 
-  await expect
-    .poll(
-      async () => {
-        await scroller.evaluate((element) => {
-          element.scrollTop = 0;
-          element.dispatchEvent(new Event('scroll', { bubbles: true }));
-        });
-        return jumpToLatest.isVisible();
-      },
-      { timeout: 15_000 }
-    )
-    .toBe(true);
+  const showJumpToLatest = () =>
+    expect
+      .poll(
+        async () => {
+          await scroller.evaluate((element) => {
+            element.scrollTop = 0;
+            element.dispatchEvent(new Event('scroll', { bubbles: true }));
+          });
+          return jumpToLatest.isVisible();
+        },
+        { timeout: 15_000 }
+      )
+      .toBe(true);
+  await showJumpToLatest();
 
   await expect(typingStrip).toHaveCount(0);
   await expect(jobsBar).toHaveCount(0);
+  await expect(following).toHaveCount(0);
   await expect
     .poll(async () => {
       const insets = await readThreadInsets(page);
@@ -235,6 +276,9 @@ const verifyJumpToLatestStableWithTyping = async (
   const emptyBox = await boundsOf(jumpToLatest, 'Jump to Latest (empty dock)');
   const emptyGapAboveComposer = composerBox.top - emptyBox.bottom;
   if (narrow) {
+    const area = await boundsOf(threadArea, 'Thread area');
+    expectCompactEndGap(area.right - emptyBox.right);
+    expect(emptyBox.left).toBeGreaterThan(area.left + area.width * 0.75);
     expect(emptyGapAboveComposer).toBeGreaterThanOrEqual(7);
     expect(emptyGapAboveComposer).toBeLessThanOrEqual(9);
     expect(emptyBox.width).toBeLessThanOrEqual(34);
@@ -259,17 +303,8 @@ const verifyJumpToLatestStableWithTyping = async (
   };
   await saveShot(page, `empty-dock-${label}`);
 
-  await publishActiveRuns(HOMESERVER, agent, roomId, [rootId]);
-  await setTyping(true);
-  await expect(typingStrip).toBeVisible({ timeout: 30_000 });
-  await typingStrip.evaluate((element) =>
-    Promise.all(
-      element
-        .getAnimations()
-        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
-        .map((animation) => animation.finished)
-    )
-  );
+  await startTyping();
+  await waitForTypingStrip(typingStrip);
   const typingJumpBox = await boundsOf(jumpToLatest, 'Jump to Latest (typing visible)');
   const stripBox = await boundsOf(typingStrip, 'Typing strip');
   await expect
@@ -280,10 +315,14 @@ const verifyJumpToLatestStableWithTyping = async (
     .toBeLessThanOrEqual(1);
   await saveShot(page, `typing-visible-${label}`);
 
-  expect(Math.abs(typingJumpBox.top - emptyBox.top)).toBeLessThanOrEqual(1);
-  expect(Math.abs(typingJumpBox.bottom - emptyBox.bottom)).toBeLessThanOrEqual(1);
+  expectStableBounds(emptyBox, typingJumpBox, 'typing visible');
   expect(stripBox.right).toBeLessThanOrEqual(typingJumpBox.left - 8);
   if (narrow) {
+    await expect(following).toHaveCount(0);
+    const { full, visible } = await typingTextWidths(
+      typingStrip.getByText(SHORT_TYPING, { exact: true })
+    );
+    expect(full).toBeLessThanOrEqual(visible);
     // The slimmer pill sits lower than the arrow, but still shares its row clear of the composer.
     expect(stripBox.height).toBeLessThan(typingJumpBox.height);
     expect(stripBox.top).toBeLessThan(typingJumpBox.bottom);
@@ -293,81 +332,12 @@ const verifyJumpToLatestStableWithTyping = async (
   }
   await expectMinimapStill('typing-visible');
 
-  if (label === 'phone') {
-    await expect
-      .poll(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches), {
-        timeout: 10_000,
-      })
-      .toBe(true);
-    const probeTouchEdges = () =>
-      jumpToLatest.evaluate((button) => {
-        const rect = button.getBoundingClientRect();
-        const centerX = rect.left + rect.width / 2;
-        const centerY = rect.top + rect.height / 2;
-        const leftHit = document.elementFromPoint(centerX - 21, centerY);
-        const rightHit = document.elementFromPoint(centerX + 21, centerY);
-        const topHit = document.elementFromPoint(centerX, centerY - 21);
-        const bottomHit = document.elementFromPoint(centerX, centerY + 21);
-        return {
-          width: rect.width,
-          leftInside: !!leftHit && button.contains(leftHit),
-          rightInside: !!rightHit && button.contains(rightHit),
-          topInside: !!topHit && button.contains(topHit),
-          bottomInside: !!bottomHit && button.contains(bottomHit),
-        };
-      });
-
-    const defaultInsets = await readThreadInsets(page);
-    expect(defaultInsets).not.toBeNull();
-    const defaultTouch = await probeTouchEdges();
-    expect(defaultTouch.leftInside).toBe(true);
-    expect(defaultTouch.rightInside).toBe(true);
-    expect(defaultTouch.topInside).toBe(true);
-    expect(defaultTouch.bottomInside).toBe(true);
-
-    const previousFontSize = await page.evaluate(() => document.documentElement.style.fontSize);
-    try {
-      await page.evaluate(() => {
-        document.documentElement.style.fontSize = '75%';
-      });
-      await expect
-        .poll(async () => {
-          const [insets, probe] = await Promise.all([readThreadInsets(page), probeTouchEdges()]);
-          return (
-            insets !== null && insets.composer === insets.composerOffsetHeight && probe.width <= 25
-          );
-        })
-        .toBe(true);
-      const zoomedTouch = await probeTouchEdges();
-      expect(zoomedTouch.leftInside).toBe(true);
-      expect(zoomedTouch.rightInside).toBe(true);
-      expect(zoomedTouch.topInside).toBe(true);
-      expect(zoomedTouch.bottomInside).toBe(true);
-    } finally {
-      await page.evaluate((size) => {
-        document.documentElement.style.fontSize = size;
-      }, previousFontSize);
-      await expect
-        .poll(async () => {
-          const insets = await readThreadInsets(page);
-          return (
-            insets !== null &&
-            insets.composer === insets.composerOffsetHeight &&
-            Math.abs(insets.composer - (defaultInsets?.composer ?? 0)) <= 1
-          );
-        })
-        .toBe(true);
-    }
-  }
-
-  await setTyping(false);
-  await publishActiveRuns(HOMESERVER, agent, roomId, []);
+  await stopTyping();
   await expect(typingStrip).toHaveCount(0, { timeout: 30_000 });
   await expect.poll(async () => (await readThreadInsets(page))?.dock).toBe(0);
 
   const clearedTypingBox = await boundsOf(jumpToLatest, 'Jump to Latest (typing cleared)');
-  expect(Math.abs(clearedTypingBox.top - emptyBox.top)).toBeLessThanOrEqual(1);
-  expect(Math.abs(clearedTypingBox.bottom - emptyBox.bottom)).toBeLessThanOrEqual(1);
+  expectStableBounds(emptyBox, clearedTypingBox, 'typing cleared');
   await expectMinimapStill('typing-cleared');
 
   await publishBackgroundJobs([
@@ -403,9 +373,162 @@ const verifyJumpToLatestStableWithTyping = async (
   await expect.poll(async () => (await readThreadInsets(page))?.dock).toBe(0);
 
   const clearedJobsBox = await boundsOf(jumpToLatest, 'Jump to Latest (jobs cleared)');
-  expect(Math.abs(clearedJobsBox.top - emptyBox.top)).toBeLessThanOrEqual(1);
-  expect(Math.abs(clearedJobsBox.bottom - emptyBox.bottom)).toBeLessThanOrEqual(1);
+  expectStableBounds(emptyBox, clearedJobsBox, 'jobs cleared');
   await expectMinimapStill('jobs-cleared');
+
+  if (longAgent) {
+    const longSentence = `${LONG_NAME} is typing...`;
+    const longStrip = threadArea.getByRole('status').filter({ hasText: longSentence });
+    await startTyping(longAgent);
+    await waitForTypingStrip(longStrip);
+    await expect(following).toHaveCount(0);
+
+    await expect
+      .poll(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    const probeTouchEdges = () =>
+      jumpToLatest.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        const leftHit = document.elementFromPoint(centerX - 21, centerY);
+        const rightHit = document.elementFromPoint(centerX + 21, centerY);
+        const topHit = document.elementFromPoint(centerX, centerY - 21);
+        const bottomHit = document.elementFromPoint(centerX, centerY + 21);
+        return {
+          width: rect.width,
+          leftInside: !!leftHit && button.contains(leftHit),
+          rightInside: !!rightHit && button.contains(rightHit),
+          topInside: !!topHit && button.contains(topHit),
+          bottomInside: !!bottomHit && button.contains(bottomHit),
+        };
+      });
+
+    const defaultInsets = await readThreadInsets(page);
+    expect(defaultInsets).not.toBeNull();
+    const touchHits = { leftInside: true, rightInside: true, topInside: true, bottomInside: true };
+    const expectLaneFillingStrip = async () => {
+      const { full, visible } = await typingTextWidths(
+        longStrip.getByText(longSentence, { exact: true })
+      );
+      expect(full, 'the long name fills the available lane').toBeGreaterThan(visible);
+      const strip = await boundsOf(longStrip, 'Long typing strip');
+      const jump = await boundsOf(jumpToLatest, 'Jump to Latest beside long typing');
+      expect(jump.left - strip.right).toBeGreaterThanOrEqual(8);
+      expect(jump.left - strip.right).toBeLessThanOrEqual(24);
+    };
+    await expectLaneFillingStrip();
+    expect(await probeTouchEdges()).toMatchObject(touchHits);
+    await saveShot(page, 'long-typing-phone');
+
+    const originalDir = await page.evaluate(() => document.documentElement.getAttribute('dir'));
+    try {
+      await page.evaluate(() => {
+        document.documentElement.dir = 'rtl';
+      });
+      const area = await boundsOf(threadArea, 'RTL thread area');
+      const jump = await boundsOf(jumpToLatest, 'RTL Jump to Latest');
+      const strip = await boundsOf(longStrip, 'RTL typing strip');
+      expectCompactEndGap(jump.left - area.left);
+      expect(Math.abs(area.right - strip.right - 16)).toBeLessThanOrEqual(1);
+      expect(jump.right + 8).toBeLessThanOrEqual(strip.left);
+    } finally {
+      await page.evaluate((dir) => {
+        if (dir === null) document.documentElement.removeAttribute('dir');
+        else document.documentElement.dir = dir;
+      }, originalDir);
+    }
+
+    const previousFontSize = await page.evaluate(() => document.documentElement.style.fontSize);
+    try {
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = '75%';
+      });
+      await expect
+        .poll(async () => {
+          const [insets, probe] = await Promise.all([readThreadInsets(page), probeTouchEdges()]);
+          return (
+            insets !== null && insets.composer === insets.composerOffsetHeight && probe.width <= 25
+          );
+        })
+        .toBe(true);
+      await expectLaneFillingStrip();
+      expect(await probeTouchEdges()).toMatchObject(touchHits);
+    } finally {
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = size;
+      }, previousFontSize);
+      await expect
+        .poll(async () => {
+          const insets = await readThreadInsets(page);
+          return (
+            insets !== null &&
+            insets.composer === insets.composerOffsetHeight &&
+            Math.abs(insets.composer - (defaultInsets?.composer ?? 0)) <= 1
+          );
+        })
+        .toBe(true);
+    }
+    await stopTyping(longAgent);
+    await expect(longStrip).toHaveCount(0);
+
+    // Use a reader other than the latest reply's sender, whose receipts do not count.
+    await matrixFetch(
+      HOMESERVER,
+      `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(previousEventId)}`,
+      {
+        method: 'POST',
+        accessToken: longAgent.accessToken,
+        body: JSON.stringify({ thread_id: rootId }),
+      }
+    );
+    await expect(following).toBeVisible();
+    const expectCenteredJump = async (state: string) => {
+      const area = await boundsOf(threadArea, 'Thread area with Following');
+      const jump = await boundsOf(jumpToLatest, `Jump to Latest (${state})`);
+      const follower = await boundsOf(following, 'Following');
+      expect(Math.abs(jump.left - area.left - (area.right - jump.right))).toBeLessThanOrEqual(2);
+      expect(jump.right + 8).toBeLessThanOrEqual(follower.left);
+      return jump;
+    };
+    await expect(typingStrip).toHaveCount(0);
+    const followingBefore = await expectCenteredJump('Following only');
+    await startTyping();
+    await waitForTypingStrip(typingStrip);
+    const followingWithTyping = await expectCenteredJump('Following and typing');
+    expectStableBounds(followingBefore, followingWithTyping, 'Following and typing');
+    expect(
+      (await boundsOf(typingStrip, 'Typing strip beside Following')).right + 8
+    ).toBeLessThanOrEqual(followingWithTyping.left);
+    await saveShot(page, 'following-typing-phone');
+
+    try {
+      await page.setViewportSize({ width: 480, height: 390 });
+      await expect(following).toHaveCount(1);
+      await expect(following).toBeHidden();
+      await showJumpToLatest();
+      const area = await boundsOf(threadArea, 'Short landscape thread area');
+      const jump = await boundsOf(jumpToLatest, 'Jump to Latest with CSS-hidden Following');
+      expectCompactEndGap(area.right - jump.right);
+      const { full, visible } = await typingTextWidths(
+        typingStrip.getByText(SHORT_TYPING, { exact: true })
+      );
+      expect(full).toBeLessThanOrEqual(visible);
+    } finally {
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+    await stopTyping();
+    await expect(typingStrip).toHaveCount(0);
+    await expect(following).toBeVisible();
+    await showJumpToLatest();
+    expectStableBounds(
+      followingBefore,
+      await expectCenteredJump('Following after typing'),
+      'Following after typing'
+    );
+  }
 
   await jumpToLatest.click();
   await expect(jumpToLatest).toBeHidden({ timeout: 15_000 });

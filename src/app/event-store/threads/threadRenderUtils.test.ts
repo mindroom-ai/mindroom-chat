@@ -1,18 +1,15 @@
-import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../cache/cacheProbe';
 import {
   buildResolveConfirmedEventId,
-  estimateThreadEventRowHeight,
+  compareThreadRenderOrder,
   getThreadInitialRenderMode,
   mergeThreadRenderEvents,
   pickPreferredThreadRenderEvent,
   shouldAutoPaginateThreadBack,
   shouldPinThreadToBottomOnOpen,
 } from './threadRenderUtils';
-
-trustAgentsOfViewer('@viewer:example.org');
 
 const makeMessageEvent = (eventId: string, ts = 1) =>
   new MatrixEvent({
@@ -250,158 +247,6 @@ describe('shouldAutoPaginateThreadBack', () => {
   });
 });
 
-describe('estimateThreadEventRowHeight', () => {
-  const modern = { compact: false };
-
-  it('estimates a one-liner at base + one text line', () => {
-    expect(estimateThreadEventRowHeight(makeMessageEvent('$short'), modern)).toBe(8 + 22);
-  });
-
-  it('adds a line per newline for short bodies', () => {
-    const event = new MatrixEvent({
-      content: { body: 'a\nb\nc', msgtype: 'm.text' },
-      event_id: '$multi',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(event, modern)).toBe(8 + 3 * 22);
-  });
-
-  it('caps human messages past the fold at the collapsed height (long body)', () => {
-    const event = new MatrixEvent({
-      content: { body: 'x'.repeat(2000), msgtype: 'm.text' },
-      event_id: '$long',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(event, modern)).toBe(8 + 9 * 22);
-  });
-
-  it('caps short-but-many-lines human bodies at the collapsed height too', () => {
-    const event = new MatrixEvent({
-      content: { body: 'a\nb\nc\nd\ne\nf\ng\nh\ni\nj', msgtype: 'm.text' },
-      event_id: '$lines',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(event, modern)).toBe(8 + 9 * 22);
-  });
-
-  it('never caps MindRoom agent replies at the human fold and prices past 48 lines', () => {
-    const body = Array.from({ length: 65 }, (_v, i) => `Step ${i + 1}: verify Service X`).join(
-      '\n'
-    );
-    const agent = new MatrixEvent({
-      content: { body, msgtype: 'm.text' },
-      event_id: '$agent-long',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@mindroom_dev:example.org',
-      type: 'm.room.message',
-    });
-    const px = estimateThreadEventRowHeight(agent, modern);
-    expect(px).toBe(8 + 65 * 22);
-    expect(px).toBeGreaterThan(960);
-  });
-
-  it('scans past 4 KiB for long always-expanded agent replies', () => {
-    const body = Array.from(
-      { length: 120 },
-      (_v, i) => `Item ${i + 1}: Service X passed verification check with nominal latency.`
-    ).join('\n');
-    expect(body.length).toBeGreaterThan(4096);
-    const agent = new MatrixEvent({
-      content: { body, msgtype: 'm.text' },
-      event_id: '$agent-very-long',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@mindroom_dev:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(agent, { compact: false, wrapChars: 38 })).toBe(
-      8 + 240 * 22
-    );
-  });
-
-  it.each(['m.replace', 'm.annotation'])('reserves no scroll space for %s relations', (relType) => {
-    const edit = new MatrixEvent({
-      content: {
-        body: '* fixed',
-        msgtype: 'm.text',
-        'm.relates_to': { rel_type: relType, event_id: '$target' },
-      },
-      event_id: '$edit',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(edit, modern)).toBe(0);
-  });
-
-  it('estimates a thread summary at its one-line marker', () => {
-    const summary = 'Service X rollout summary\n'.repeat(4);
-    const event = new MatrixEvent({
-      content: {
-        body: summary,
-        msgtype: 'm.notice',
-        'io.mindroom.thread_summary': { version: 1, summary, message_count: 21 },
-      },
-      event_id: '$summary',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@code:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(event, modern)).toBe(8 + 22);
-  });
-
-  it('uses the smaller compact base', () => {
-    expect(estimateThreadEventRowHeight(makeMessageEvent('$compact'), { compact: true })).toBe(
-      6 + 22
-    );
-  });
-
-  it('estimates always-expanded legacy thread-summary rows uncapped', () => {
-    const body = Array.from({ length: 10 }, (_v, line) => `answer line ${line}`).join('\n');
-    const event = new MatrixEvent({
-      content: {
-        body,
-        msgtype: 'm.text',
-        'io.mindroom.thread_summary': true,
-      },
-      event_id: '$legacy-summary',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(event, modern)).toBe(8 + 10 * 22);
-  });
-
-  it('bounds pathological always-expanded bodies at the line cap', () => {
-    const event = new MatrixEvent({
-      content: {
-        body: 'x\n'.repeat(10_000),
-        msgtype: 'm.text',
-        'io.mindroom.thread_summary': true,
-      },
-      event_id: '$huge',
-      origin_server_ts: 1,
-      room_id: '!room:example.org',
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-    });
-    expect(estimateThreadEventRowHeight(event, modern)).toBe(8 + 240 * 22);
-  });
-});
-
 describe('shouldPinThreadToBottomOnOpen', () => {
   it('pins a plain thread open once cached or live events are ready to render', () => {
     expect(
@@ -493,7 +338,40 @@ describe('shouldPinThreadToBottomOnOpen', () => {
   });
 });
 
+describe('compareThreadRenderOrder', () => {
+  const root = makeMessageEvent('$p', 2);
+  const a = makeMessageEvent('$a', 2);
+  const b = makeMessageEvent('$b', 2);
+
+  it('puts the known root first in a tie, then orders replies by ID', () => {
+    expect(compareThreadRenderOrder(root, a, '$p')).toBeLessThan(0);
+    expect(compareThreadRenderOrder(a, root, '$p')).toBeGreaterThan(0);
+    expect(compareThreadRenderOrder(a, b, '$p')).toBeLessThan(0);
+  });
+
+  it('uses timestamps before root priority and defaults to ID order on ties', () => {
+    expect(compareThreadRenderOrder(root, makeMessageEvent('$a', 1), '$p')).toBeGreaterThan(0);
+    expect(compareThreadRenderOrder(root, makeMessageEvent('$a', 3), '$p')).toBeLessThan(0);
+    expect(compareThreadRenderOrder(root, a)).toBeGreaterThan(0);
+  });
+});
+
 describe('mergeThreadRenderEvents', () => {
+  it('only prioritizes the known root over replies at the same timestamp', () => {
+    const earlier = makeMessageEvent('$z', 1);
+    const root = makeMessageEvent('$p', 2);
+    const a = makeMessageEvent('$a', 2);
+    const b = makeMessageEvent('$b', 2);
+
+    expect(mergeThreadRenderEvents([b], [a, root, earlier], undefined, '$p')).toEqual([
+      earlier,
+      root,
+      a,
+      b,
+    ]);
+    expect(mergeThreadRenderEvents([b], [a, root, earlier])).toEqual([earlier, a, b, root]);
+  });
+
   it('does not overwrite a corrected cached event with a stale duplicate', () => {
     const correctedEvent = makeMessageEvent('$target');
     correctedEvent.makeReplaced(makeEditEvent('$target', '$edit-2', 2));

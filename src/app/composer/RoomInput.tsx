@@ -5,6 +5,7 @@ import React, {
   RefObject,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useLayoutEffect,
   useRef,
@@ -44,6 +45,7 @@ import {
   getVideoMsgContent,
 } from '../matrix/send/msgContent';
 import { AgentCommandAutocomplete, CommandAutocomplete } from './commands/CommandAutocomplete';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { useCommands } from './commands/useCommands';
 import { useComposingCheck } from '../lib/hooks/useComposingCheck';
 import { useImagePackRooms } from '../emoji/useImagePackRooms';
@@ -132,11 +134,17 @@ import { getActiveSession, listSessions } from '../matrix/session/sessions';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
 import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { captureAccountGuard } from './capture/liveCapture';
+import * as uploadCss from './upload/UploadBoard.css';
 
 type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
 
+const CreatePollDialog = React.lazy(async () => ({
+  default: (await import('./polls/CreatePollDialog')).CreatePollDialog,
+}));
+
 export type RoomInputProps = {
   pendingThread?: ReturnType<typeof usePendingThread>;
+  onPollOpenerChange?: (open: (() => void) | undefined) => void;
   editor: Editor;
   /** The area that accepts dropped files, usually the whole room view. */
   fileDropContainerRef: RefObject<HTMLElement | null>;
@@ -279,6 +287,7 @@ export function RoomInput({
   threadingEnabled = true,
   onRoomMessageSent,
   pendingThread,
+  onPollOpenerChange,
   forkFrom,
   stagedDraftKey,
   pauseModelDiscovery,
@@ -362,6 +371,16 @@ export function RoomInput({
   if (conversationHidden && autocompleteQuery) setAutocompleteQuery(undefined);
   const [boardTab, setBoardTab] = useState<EmojiBoardTab>('Emoji');
   const [formattingOpen, setFormattingOpen] = useState(false);
+  const [pollRequest, setPollRequest] = useState<{
+    destination: string;
+    initialQuestion: string;
+  } | null>(null);
+  const pollDestination = `${roomId}:${threadId ?? 'room'}:${threadingEnabled}:${replyDraft?.eventId ?? ''}`;
+  const openPollEditor = useCallback(
+    (initialQuestion = '') => setPollRequest({ destination: pollDestination, initialQuestion }),
+    [pollDestination]
+  );
+  useEffect(() => setPollRequest(null), [pollDestination]);
   // A phone row keeps voice and Send beside the text; Attach, Formatting and Emoji move into a
   // "More actions" menu, so the text gets their width.
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -397,7 +416,34 @@ export function RoomInput({
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   const mindroomCommands = useRoomMindroomCommands(room, { paused: pauseModelDiscovery });
-  const commands = useCommands(room, mindroomCommands, threadingEnabled ? threadId : undefined);
+  const replyThread =
+    replyDraft?.relation?.rel_type === 'm.thread' ? replyDraft.relation.event_id : undefined;
+  const pollAllowed =
+    !ask &&
+    !forkFrom &&
+    !waitingForRoot &&
+    (!threadId || isConfirmedMatrixEventId(threadId)) &&
+    (!replyThread || isConfirmedMatrixEventId(replyThread));
+  const publishedPollOpener = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    if (!onPollOpenerChange || !pollAllowed || conversationHidden) return undefined;
+    // Invalidate captured commands on cleanup, including when this composer changes destination.
+    const open = () => {
+      if (publishedPollOpener.current === open) openPollEditor();
+    };
+    publishedPollOpener.current = open;
+    onPollOpenerChange(open);
+    return () => {
+      publishedPollOpener.current = undefined;
+      onPollOpenerChange(undefined);
+    };
+  }, [conversationHidden, onPollOpenerChange, openPollEditor, pollAllowed]);
+  const commands = useCommands(
+    room,
+    mindroomCommands,
+    threadingEnabled ? threadId : undefined,
+    pollAllowed ? openPollEditor : undefined
+  );
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
   const [commandProblem, setCommandProblem] = useState<
@@ -656,6 +702,7 @@ export function RoomInput({
     recipientId: askedAgent,
     hidden: conversationHidden,
     autocomplete: autocompleteMenuOpen,
+    phone,
     trackSelectionRange: !phone,
     onOpen: closeAutocomplete,
     transcriber: dictation.instructionTranscriber,
@@ -1247,6 +1294,10 @@ export function RoomInput({
       </>
     ));
 
+  const pendingRow =
+    pendingUpload && pendingThread?.selected !== pendingUpload ? (
+      <PendingSubmissionPane pending={pendingUpload} inline={deferredDraft} />
+    ) : null;
   const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
@@ -1259,12 +1310,38 @@ export function RoomInput({
       // Only a press on the expanded composer holds it open (`isComposerExpanded`).
       onPointerDown={phone && expanded ? focus.onPointerDown : undefined}
     >
-      {autocomplete}
-      {pendingUpload && pendingThread?.selected !== pendingUpload && (
-        <PendingSubmissionPane pending={pendingUpload} />
+      {pollRequest?.destination === pollDestination && pollAllowed && (
+        <React.Suspense fallback={null}>
+          <CreatePollDialog
+            room={room}
+            destination={pollDestination}
+            threadId={threadId}
+            threadingEnabled={threadingEnabled}
+            replyDraft={replyDraft}
+            initialQuestion={pollRequest.initialQuestion}
+            onReplyConsumed={clearReplyDraft}
+            onRoomMessageSent={onRoomMessageSent}
+            onClose={() => setPollRequest(null)}
+          />
+        </React.Suspense>
       )}
-      {attachments.board}
-      {/* After the staged files anchor, so that panel floats above the drop hint, not over it. */}
+      {autocomplete}
+      {deferredDraft ? (
+        <>
+          {pendingRow}
+          {attachments.board}
+        </>
+      ) : (
+        (pendingRow || attachments.board) && (
+          <Box className={uploadCss.UploadBoardBase}>
+            <Box className={uploadCss.UploadBoardContainer}>
+              {pendingRow}
+              {attachments.board}
+            </Box>
+          </Box>
+        )
+      )}
+      {/* After the panels' anchor, so they float above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (
         <Box direction="Column" alignItems="Center" gap="100" role="status" style={dropZoneStyle()}>
           <Icon size="400" src={Icons.File} />
@@ -1330,6 +1407,12 @@ export function RoomInput({
           phone={phone}
         />
       )}
+      <ComposerAiEdit
+        ai={aiEdit}
+        phone={phone}
+        floating
+        hasFloatingUploadBoard={!deferredDraft && (!!attachments.board || !!pendingRow)}
+      />
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
@@ -1376,6 +1459,7 @@ export function RoomInput({
                 onAttachAppLogs={attachments.attachAppLogs}
                 onToggleFormatting={toggleFormatting}
                 onEmoji={(anchor) => openBoard('Emoji', anchor)}
+                onCreatePoll={pollAllowed ? () => openPollEditor() : undefined}
                 voiceAction={
                   dictation.available && !forkFrom && !showPhoneEmptyVoice
                     ? {
@@ -1398,6 +1482,13 @@ export function RoomInput({
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
               />
+              {pollAllowed && (
+                <ComposerIconButton
+                  label={t('featureUi.polls.createTitle')}
+                  icon={Icons.UnorderList}
+                  onPress={() => openPollEditor()}
+                />
+              )}
               {/* A fork draft records no voice: one would start a thread, not the fork. */}
               {!forkFrom && voice.microphone}
               <ComposerIconButton

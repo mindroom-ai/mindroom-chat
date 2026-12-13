@@ -9,10 +9,18 @@ type ScrollAnchor = {
   offset: number;
 };
 
+export type ColumnViewport = {
+  left: number;
+  panels: { id: string; top: number; limit?: number }[];
+};
+
 export type ScrollAnchorSnapshot = {
   scrollTop: number;
+  /** Applied padding when saved. Explicit destinations omit this to keep their viewport offset. */
+  paddingTop?: number;
   /** The rows that were in view, so the list can reopen on them after rows reorder. */
   anchors: ScrollAnchor[];
+  columns?: ColumnViewport;
 };
 
 /** Saved positions by memory key; the owner decides how long they live. */
@@ -20,9 +28,17 @@ export type ScrollAnchorMemory = Map<string, ScrollAnchorSnapshot>;
 
 type RowKey = (row: Element) => string | undefined;
 const getAnchorKey: RowKey = (row) => row.getAttribute(SCROLL_ANCHOR_ATTRIBUTE) ?? undefined;
+const readPaddingTop = (view: HTMLElement) =>
+  Number.parseFloat(getComputedStyle(view).paddingTop) || 0;
+
+export const scrollAnchorPaddingDelta = (view: HTMLElement, snapshot?: ScrollAnchorSnapshot) =>
+  snapshot?.paddingTop === undefined ? 0 : readPaddingTop(view) - snapshot.paddingTop;
 
 // Rows render top to bottom, so the rows in view end at the first one below it.
-const captureScrollAnchors = (view: HTMLElement, getRowId: RowKey): ScrollAnchorSnapshot => {
+export const captureScrollAnchors = (
+  view: HTMLElement,
+  getRowId: RowKey = getAnchorKey
+): ScrollAnchorSnapshot => {
   const { top, bottom } = view.getBoundingClientRect();
   const anchors: ScrollAnchor[] = [];
   for (const row of view.querySelectorAll(SCROLL_ANCHOR_SELECTOR)) {
@@ -31,7 +47,8 @@ const captureScrollAnchors = (view: HTMLElement, getRowId: RowKey): ScrollAnchor
     if (rect.top >= bottom) break;
     if (key !== undefined && rect.bottom > top) anchors.push({ key, offset: rect.top - top });
   }
-  return { scrollTop: view.scrollTop, anchors };
+  if (anchors.length === 0) return { scrollTop: view.scrollTop, anchors };
+  return { scrollTop: view.scrollTop, paddingTop: readPaddingTop(view), anchors };
 };
 
 type RowPlacement = {
@@ -56,12 +73,14 @@ const placeRows = (
 
   const offsets = new Map(snapshot.anchors.map((anchor) => [anchor.key, anchor.offset]));
   const viewTop = view.getBoundingClientRect().top;
+  const paddingDelta = scrollAnchorPaddingDelta(view, snapshot);
   const candidates: RowPlacement[] = [];
   view.querySelectorAll(SCROLL_ANCHOR_SELECTOR).forEach((row) => {
     const key = getRowId(row);
     const offset = key === undefined ? undefined : offsets.get(key);
     if (key === undefined || offset === undefined) return;
-    const scrollTop = view.scrollTop + row.getBoundingClientRect().top - viewTop - offset;
+    const scrollTop =
+      view.scrollTop + row.getBoundingClientRect().top - viewTop - offset - paddingDelta;
     const candidate = candidates.find((entry) => Math.abs(entry.scrollTop - scrollTop) <= 1);
     if (candidate) candidate.rows.push(key);
     else candidates.push({ scrollTop, rows: [key] });
@@ -107,6 +126,36 @@ type RestoreState = {
   lastAppliedScrollTop: number;
 };
 
+export type ReportScrollViewport = (snapshot: ScrollAnchorSnapshot, departing?: boolean) => void;
+
+/** The scroll owner coalesces reads. It can deliver an exact final position before parking. */
+export const watchScrollViewport = (
+  view: HTMLElement,
+  read: () => void,
+  content?: HTMLElement | null
+) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      read();
+    }, 150);
+  };
+  const observer = new ResizeObserver(schedule);
+  observer.observe(view);
+  if (content) observer.observe(content);
+  view.addEventListener('scroll', schedule, { capture: true, passive: true });
+  schedule();
+  return {
+    schedule,
+    stop: () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      view.removeEventListener('scroll', schedule, true);
+    },
+  };
+};
+
 type ScrollAnchorMemoryOptions = {
   memory: ScrollAnchorMemory;
   /** Must stay the same for the component's lifetime. */
@@ -117,9 +166,15 @@ type ScrollAnchorMemoryOptions = {
   contentRef: RefObject<HTMLElement | null>;
   /** False until the rows to restore against have rendered. */
   ready: boolean;
+  /** Opt in to saving on departure into a live passive layer, before Activity hides it. */
+  passive?: boolean;
   /** Optional handoff for a window that waits for the first write. */
   progress?: { placed?: boolean; left?: boolean; onWrite?: () => void };
   getRowId?: RowKey;
+  /** Read the actual visible rows as the reader scrolls or the list resizes. */
+  onViewport?: ReportScrollViewport;
+  /** Content can change without changing the layout, e.g. an edit to a fixed-height card. */
+  viewportRevision?: unknown;
 };
 
 /**
@@ -137,13 +192,17 @@ export function useScrollAnchorMemory({
   scrollRef,
   contentRef,
   ready,
+  passive,
   progress,
   getRowId = getAnchorKey,
+  onViewport,
+  viewportRevision,
 }: ScrollAnchorMemoryOptions): (place: ScrollAnchorSnapshot) => void {
   const restoreRef = useRef<RestoreState>(undefined);
   const [restarts, setRestarts] = useState(0);
   const readyRef = useRef(ready);
   const progressRef = useRef(progress);
+  const savedOnDeparture = useRef(false);
   useLayoutEffect(() => {
     readyRef.current = ready;
     progressRef.current = progress;
@@ -151,7 +210,7 @@ export function useScrollAnchorMemory({
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
-    if (!view || !ready) return undefined;
+    if (!view || !ready || (passive && savedOnDeparture.current)) return undefined;
     if (restoreRef.current?.memoryKey !== memoryKey) {
       restoreRef.current = {
         memoryKey,
@@ -163,7 +222,6 @@ export function useScrollAnchorMemory({
     }
     const state = restoreRef.current;
 
-    let observer: ResizeObserver | undefined;
     const stopFollowing = () => {
       state.snapshot = undefined;
       if (progress) progress.placed = progress.left = true;
@@ -180,8 +238,8 @@ export function useScrollAnchorMemory({
       const rowOrder = getRowKeys(view, getRowId);
       // A reader who left at the top stays at the top, where rows that moved
       // up show; one who scrolled since the last write keeps their place.
-      // Late layout moves the placed rows together (the header padding
-      // settling, cards loading above). Rows that move apart or change order
+      // Late layout moves the placed rows together (cards loading above).
+      // Rows that move apart or change order
       // are the list changing under the reader, such as a card leaving or a
       // thread sorting first, and stay where they land.
       if (
@@ -200,10 +258,9 @@ export function useScrollAnchorMemory({
       if (progress) progress.placed = true;
       progress?.onWrite?.();
     };
+    const observer = state.snapshot ? new ResizeObserver(restore) : undefined;
     restore();
-    if (!state.snapshot) return undefined;
-
-    observer = new ResizeObserver(restore);
+    if (!state.snapshot || !observer) return undefined;
     observer.observe(view);
     if (contentRef.current) observer.observe(contentRef.current);
     view.addEventListener('scroll', handleScroll);
@@ -211,11 +268,29 @@ export function useScrollAnchorMemory({
       observer?.disconnect();
       view.removeEventListener('scroll', handleScroll);
     };
-  }, [contentRef, getRowId, memory, memoryKey, progress, ready, restarts, scrollRef]);
+  }, [contentRef, getRowId, memory, memoryKey, passive, progress, ready, restarts, scrollRef]);
 
+  const scheduleViewport = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     const view = scrollRef.current;
+    if (!onViewport || !view || !ready || passive) return undefined;
+    const { schedule, stop } = watchScrollViewport(
+      view,
+      () => {
+        if (view.clientHeight > 0) onViewport(captureScrollAnchors(view, getRowId));
+      },
+      contentRef.current
+    );
+    scheduleViewport.current = schedule;
     return () => {
+      scheduleViewport.current = undefined;
+      stop();
+    };
+  }, [contentRef, getRowId, onViewport, passive, ready, scrollRef]);
+  useLayoutEffect(() => scheduleViewport.current?.(), [viewportRevision]);
+
+  const saveAndReset = useCallback(
+    (view: HTMLElement | null, report?: ReportScrollViewport) => {
       // A list without its rows, before they render or after they all went,
       // keeps the position saved before it. Also skip a zero-height hidden
       // element (`<Activity mode="hidden">` sets `display: none`) while still
@@ -223,7 +298,9 @@ export function useScrollAnchorMemory({
       const rect = view?.getBoundingClientRect();
       const hidden = typeof rect?.height === 'number' && rect.height <= 0;
       if (view && readyRef.current && !hidden) {
-        memory.set(memoryKey, captureScrollAnchors(view, getRowId));
+        const snapshot = captureScrollAnchors(view, getRowId);
+        memory.set(memoryKey, snapshot);
+        report?.(snapshot, true);
       }
       // Reset restore and placement progress so subsequent `<Activity>` reveals (which preserve
       // refs and progress state) re-read the saved anchors and track rows shifted while hidden.
@@ -232,8 +309,29 @@ export function useScrollAnchorMemory({
         progressRef.current.placed = false;
         progressRef.current.left = false;
       }
+    },
+    [getRowId, memory, memoryKey]
+  );
+
+  useLayoutEffect(() => {
+    if (passive !== false) return undefined;
+    savedOnDeparture.current = false;
+    const view = scrollRef.current;
+    return () => {
+      saveAndReset(view, onViewport);
+      savedOnDeparture.current = true;
     };
-  }, [getRowId, memory, memoryKey, scrollRef]);
+  }, [onViewport, passive, saveAndReset, scrollRef]);
+
+  useLayoutEffect(() => {
+    const view = scrollRef.current;
+    return () => {
+      // Keep the departure snapshot when the slide settles. A passive Back peek that
+      // reconnects through Activity can restore normally, without a live departure.
+      if (!savedOnDeparture.current) saveAndReset(view);
+      savedOnDeparture.current = false;
+    };
+  }, [saveAndReset, scrollRef]);
 
   return useCallback(
     (place: ScrollAnchorSnapshot) => {

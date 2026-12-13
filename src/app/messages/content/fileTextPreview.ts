@@ -163,6 +163,19 @@ export const isMarkdownFile = (fileName: unknown, mimeType: unknown): boolean =>
   );
 };
 
+/** Whether the attachment can render as HTML, rather than only showing escaped source. */
+export const isHtmlFile = (fileName: unknown, mimeType: unknown): boolean => {
+  if (!isTextPreviewableFile(fileName, mimeType)) return false;
+  const base = getBaseMimeType(mimeType);
+  const nameLang = getFileNameLanguage(fileName);
+  const extension = typeof fileName === 'string' ? getFileNameExt(fileName.toLowerCase()) : '';
+  return (
+    ((extension === 'html' || extension === 'htm') &&
+      (base === 'text/html' || base === 'text/plain' || FILENAME_FALLBACK_MIME_TYPES.has(base))) ||
+    (base === 'text/html' && (nameLang === undefined || nameLang === 'plaintext'))
+  );
+};
+
 const NUL_SNIFF_BYTES = 8192;
 
 /** Decode a source preview, or return undefined if a NUL in the prefix suggests binary data. */

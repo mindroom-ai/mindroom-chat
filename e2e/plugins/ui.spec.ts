@@ -17,9 +17,9 @@ import { serveBuild } from '../helpers/staticBuildServer';
 // A production build with the example client plugin (src/app/plugins/__fixtures__/example-plugin),
 // served as a deployment serves it, against the disposable homeserver. The plugin's side panel
 // draws its rows, its menu, the menu's pop-out and tooltip, and a dialog with the app's own
-// components from `@mindroom/client-sdk/ui`: each has the classes of the app's counterpart (the
-// sidebar's rows, the room menu's entries, the Leave Room dialog and its header), and the menu and
-// the tooltip line up with the end of their button, its right edge in English and its left edge
+// components from `@mindroom/client-sdk/ui`: the rows and menu entries share the app's classes,
+// and the dialog and its header share the Leave Room dialog's surface styling. The menu and the
+// tooltip line up with the end of their button, its right edge in English and its left edge
 // in Arabic. Screenshots of each, beside the app's counterparts, in the light and the dark scheme.
 // Its card, which draws its own frame, says the app's theme kind and screen size as they change,
 // without a reload, and shows a PDF it holds as a blob in the browser's viewer, through the app's
@@ -72,11 +72,20 @@ const rowClasses = async (action: Locator) => [
   await classes(action.locator(':scope > *').first()),
 ];
 
-/** The classes of a dialog and of its header. */
-const dialogClasses = async (dialog: Locator) => [
-  await classes(dialog),
-  await classes(dialog.locator('header')),
-];
+const surfacePaint = (surface: Locator) =>
+  surface.evaluate((element) => {
+    const { backgroundColor, borderRadius, boxShadow, color } = getComputedStyle(element);
+    return { backgroundColor, borderRadius, boxShadow, color };
+  });
+
+/** Compare the shell and header's surface styling, not their screen-specific layout. */
+const dialogPaint = async (dialog: Locator) => {
+  const header = dialog.locator('header');
+  return {
+    shell: await surfacePaint(header.locator('xpath=..')),
+    header: await surfacePaint(header),
+  };
+};
 
 /** Opens the example panel: its toggle in the room header's row, or on a phone its menu entry. */
 const openExamplePanel = async (page: Page) => {
@@ -125,6 +134,7 @@ for (const [layout, viewport] of Object.entries(LAYOUTS)) {
       await page.emulateMedia({ colorScheme: 'light' });
     };
     try {
+      await page.emulateMedia({ colorScheme: 'light' });
       await loginWithPassword(page, { homeserver: HOMESERVER, ...person });
       await page.goto(`/home/${encodeURIComponent(roomId)}/`);
       await expect(roomMoreOptions(page)).toBeVisible({ timeout: 60_000 });
@@ -137,15 +147,17 @@ for (const [layout, viewport] of Object.entries(LAYOUTS)) {
       await shots('app-menu');
       await page.getByRole('menuitem', { name: 'Leave Room', exact: true }).click();
       const leave = page.getByRole('alertdialog');
-      const appDialogClasses = await dialogClasses(leave);
+      const appDialogPaint = await dialogPaint(leave);
       await shots('app-dialog');
       await page.keyboard.press('Escape');
       await expect(leave).toHaveCount(0);
       // On a phone the sidebar is not beside the room.
-      const appRowClasses =
-        layout === 'wide'
-          ? await rowClasses(page.locator('[data-home-room-action]').first())
-          : undefined;
+      let appRowClasses: string[] | undefined;
+      if (layout === 'wide') {
+        await page.locator('[data-home-tab="dms"]').click();
+        appRowClasses = await rowClasses(page.locator('[data-home-dm-action="new"]'));
+        await page.locator('[data-home-tab="rooms"]').click();
+      }
 
       await openExamplePanel(page);
       for (const direction of ['ltr', 'rtl'] as const) {
@@ -190,7 +202,7 @@ for (const [layout, viewport] of Object.entries(LAYOUTS)) {
           await menuButton(page).click();
           await exampleMenu(page).getByRole('menuitem', { name: 'Show example dialog' }).click();
           await expect(exampleDialog(page)).toContainText('Example dialog of Orchard');
-          expect(await dialogClasses(exampleDialog(page))).toEqual(appDialogClasses);
+          expect(await dialogPaint(exampleDialog(page))).toEqual(appDialogPaint);
           await shots(`${direction}-dialog`);
           await page.getByRole('button', { name: 'Close example dialog' }).click();
           await expect(exampleDialog(page)).toHaveCount(0);

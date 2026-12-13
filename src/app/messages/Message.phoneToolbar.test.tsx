@@ -1,18 +1,28 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ClientEvent, EventStatus } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as roomServer from '../computer/useRoomMindroomServer';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
-import { makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
+import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
+import * as readingLayout from './layout/usePhoneReadingLayout';
+import { matrixRoute } from './reminders/__tests__/fixtures';
+import { useRemindersTransports } from './reminders/useRemindersTransport';
 import type { MessageProps } from './Message';
+import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './styles.css';
 
 vi.unmock('../ui/glass/GlassPrimitives');
+vi.mock('./reminders/useRemindersTransport', () => ({
+  useRemindersTransports: vi.fn().mockReturnValue({ candidates: [], discoveryPending: false }),
+}));
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
@@ -29,7 +39,23 @@ vi.mock('../bug-reports/MessageBugReportItem', () => ({
   useCanReportMessageBug: () => false,
 }));
 vi.mock('../avatars/UserAvatar', () => ({ UserAvatar: () => null }));
-vi.mock('../emoji/board/LazyEmojiBoard', () => ({ EmojiBoard: () => 'Emoji board' }));
+vi.mock('../emoji/board/LazyEmojiBoard', () => ({
+  EmojiBoard: ({
+    recordUsage,
+    onTextReaction,
+  }: {
+    recordUsage: boolean;
+    onTextReaction: (text: string) => void;
+  }) => (
+    <button
+      type="button"
+      data-record-usage={recordUsage}
+      onClick={() => onTextReaction('free text')}
+    >
+      Emoji board
+    </button>
+  ),
+}));
 
 const loadMessage = async () => (await import('./Message')).Message;
 importBeforeTests(loadMessage);
@@ -47,12 +73,27 @@ const mountMessage = async (
   withCanvas = false,
   onKeyDown?: MessageProps['onKeyDown'],
   reactions?: ReactNode,
-  appearance?: Partial<Pick<MessageProps, 'collapse' | 'embedded' | 'messageLayout'>>
+  appearance?: Partial<
+    Pick<
+      MessageProps,
+      | 'collapse'
+      | 'embedded'
+      | 'groupedEventIds'
+      | 'messageLayout'
+      | 'canSendReaction'
+      | 'canReplyInThread'
+    >
+  >,
+  eventFields?: Record<string, unknown>,
+  queryClient?: QueryClient,
+  eventStatus?: EventStatus
 ) => {
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
+  const onReactionToggle = vi.fn();
   const content = { msgtype: 'm.text', body: 'plain reply' };
-  const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content });
+  const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
+  if (eventStatus) mEvent.setStatus(eventStatus);
   const message = (canvas: boolean, edit = false) => (
     <Message
       edit={edit}
@@ -64,7 +105,7 @@ const mountMessage = async (
       messageLayout={MessageLayout.Modern}
       messageSpacing="400"
       canSendReaction={withCanvas}
-      onReactionToggle={vi.fn()}
+      onReactionToggle={onReactionToggle}
       reactions={reactions}
       onReplyClick={vi.fn()}
       data-message-id="$event"
@@ -75,9 +116,19 @@ const mountMessage = async (
     </Message>
   );
   const { rerender } = render(message(withCanvas), {
-    wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
+    wrapper: ({ children }) => (
+      <MatrixClientProvider value={mx}>
+        {queryClient ? (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ) : (
+          children
+        )}
+      </MatrixClientProvider>
+    ),
   });
   return {
+    mx,
+    onReactionToggle,
     text: screen.getByText('plain reply'),
     removeCanvas: () => rerender(message(false)),
     startEdit: () => rerender(message(withCanvas, true)),
@@ -95,6 +146,27 @@ const row = (): HTMLElement => {
 const toolbarShown = (): boolean =>
   row().querySelector('button[aria-label="Reply"], button[aria-label="Add Reaction"]') !== null;
 
+const mockPointerFocus = (element: HTMLElement) => {
+  // jsdom does not distinguish a tap's focus from the keyboard's.
+  const matches = element.matches.bind(element);
+  vi.spyOn(element, 'matches').mockImplementation(
+    (selector) => selector !== ':focus-visible' && matches(selector)
+  );
+};
+
+const mountWithControl = async () => {
+  const { text } = await mountMessage(
+    false,
+    undefined,
+    <button type="button">
+      <span>Reaction chip</span>
+    </button>
+  );
+  const message = row();
+  mockPointerFocus(message);
+  return { text, message, control: screen.getByText('Reaction chip') };
+};
+
 /**
  * A press on `target` with `pointerType`, as a browser sends it: a pointerdown, the focus the
  * press gives (`focus`, or none when the focus stays where it is), what the browser does before
@@ -110,10 +182,11 @@ const press = async (
     // jsdom has no PointerEvent.
     const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
     Object.defineProperty(down, 'pointerType', { value: pointerType });
+    Object.defineProperty(down, 'isPrimary', { value: true });
     target.dispatchEvent(down);
     focus?.focus();
     beforeClick?.();
-    fireEvent.click(target);
+    fireEvent.click(target, { detail: 1 });
   });
 };
 
@@ -139,6 +212,235 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it('reveals the compact timestamp of a grouped follow-up on keyboard focus and touch', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    const { text } = await mountMessage(false, undefined, undefined, {
+      collapse: true,
+      groupedEventIds: ['$event', '$other'],
+    });
+    const message = row();
+    expect(message.querySelector('time')).toBeNull();
+    act(() => message.focus());
+    expect(message.querySelector('time')).not.toBeNull();
+    act(() => message.blur());
+    expect(message.querySelector('time')).toBeNull();
+
+    mockPointerFocus(message);
+    await press(text, 'touch', message);
+    expect(message.querySelector('time')).not.toBeNull();
+    expect(toolbarShown()).toBe(false);
+  });
+
+  it('keeps keyboard focus on the legacy path and uses the menu for a pen tap without a visible header', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const { text } = await mountMessage(false, undefined, undefined, { collapse: true });
+    act(() => row().focus());
+    expect(toolbarShown()).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+    act(() => row().blur());
+
+    const selection = document.getSelection();
+    selection?.selectAllChildren(text);
+    await press(text, 'pen', row(), () => selection?.removeAllRanges());
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    await press(text, 'pen');
+    expect(toolbarShown()).toBe(false);
+    expect(screen.getByRole('menuitem', { name: 'Reply' })).toBeTruthy();
+  });
+
+  it('leaves a headerless failed file send intact when its phone menu has no actions', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const { text } = await mountMessage(
+      false,
+      undefined,
+      undefined,
+      { collapse: true },
+      { event_id: '~local', content: { msgtype: 'm.file', body: 'plain reply' } },
+      undefined,
+      EventStatus.NOT_SENT
+    );
+    await press(text, 'touch');
+    expect(row().contains(text)).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+  });
+
+  it('returns focus from phone Reply details without opening the floating toolbar', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const { text } = await mountMessage(false, undefined, undefined, undefined, {
+      sender: agentId,
+      content: {
+        msgtype: 'm.text',
+        body: 'plain reply',
+        'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+      },
+    });
+    await press(text, 'touch');
+    await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
+    const dialog = screen.getByRole('dialog', { name: 'Reply details' });
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    // The trap restores focus on a timer. Flush the resulting React update before asserting.
+    vi.useFakeTimers();
+    try {
+      fireEvent.keyDown(close, { key: 'Escape' });
+      await act(async () => vi.advanceTimersByTime(0));
+      expect(document.activeElement).toBe(row());
+      expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offers Save or Remove from Saved through the phone toolbar menu', async () => {
+    allowMenuFocus();
+    const { mx, text } = await mountMessage();
+    vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ version: 1, items: [] });
+    vi.spyOn(mx, 'setAccountDataRaw').mockResolvedValue({});
+    await press(text, 'touch', row());
+    await press(screen.getByRole('button', { name: 'More Options' }), 'touch');
+    fireEvent.click(screen.getByText('Save for later'));
+    await waitFor(() => expect(screen.queryByText('Save for later')).toBeNull());
+    expect(screen.getByRole('img', { name: 'Saved for later' })).toBeTruthy();
+    act(() => row().focus());
+    fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+    expect(screen.getByText('Remove from Saved')).toBeTruthy();
+  });
+
+  it.each([true, false])(
+    'keeps Forward open after dismissing the phone menu and restores its opener (reading=%s)',
+    async (reading) => {
+      vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(reading);
+      allowMenuFocus();
+      const { text } = await mountMessage(false, undefined, undefined, { collapse: reading });
+      await press(text, 'touch', row());
+      const opener = reading ? row() : screen.getByRole('button', { name: 'More Options' });
+      if (!reading) await press(opener, 'touch', opener);
+      fireEvent.click(screen.getByText('Forward', { exact: true }));
+      const dialog = screen.getByRole('dialog', { name: 'Forward message' });
+      expect(within(dialog).getByText('plain reply')).toBeTruthy();
+      expect(screen.queryByText('Save for later')).toBeNull();
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      if (reading) expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+    }
+  );
+
+  function mockRoomAgent(hasAgent: boolean) {
+    vi.spyOn(roomServer, 'useRoomMindroomServer').mockReturnValue({
+      hasAgent,
+      apiUrl: undefined,
+      transport: undefined,
+      pending: false,
+      unavailable: false,
+    });
+  }
+
+  it('probes only when the menu opens, opens Remind me, and returns focus to the phone toolbar', async () => {
+    allowMenuFocus();
+    const { route, send } = matrixRoute();
+    mockRoomAgent(true);
+    send.mockResolvedValue(new Response(null, { status: 200 }));
+    vi.mocked(useRemindersTransports)
+      .mockClear()
+      .mockReturnValue({
+        candidates: [route],
+        discoveryPending: false,
+      });
+    const { text } = await mountMessage(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new QueryClient()
+    );
+    expect(useRemindersTransports).not.toHaveBeenCalled();
+    await press(text, 'touch', row());
+    expect(send).not.toHaveBeenCalled();
+    const opener = screen.getByRole('button', { name: 'More Options' });
+    await press(opener, 'touch', opener);
+    fireEvent.click(await screen.findByText('Remind me', { exact: true }));
+    expect(useRemindersTransports).toHaveBeenCalledWith(true);
+    const dialog = screen.getByRole('dialog', { name: 'Remind me' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    await press(opener, 'touch', opener);
+    expect(screen.getByText('Remind me', { exact: true })).toBeTruthy();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer or probe Remind me in a human-only room even with a capable backend', async () => {
+    allowMenuFocus();
+    mockRoomAgent(false);
+    const { route, send } = matrixRoute();
+    send.mockResolvedValue(new Response(null, { status: 200 }));
+    vi.mocked(useRemindersTransports)
+      .mockClear()
+      .mockImplementation((enabled = true) => ({
+        candidates: enabled ? [route] : [],
+        discoveryPending: false,
+      }));
+    const { text } = await mountMessage(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new QueryClient()
+    );
+    await press(text, 'touch', row());
+    fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+    expect(screen.getByText('Save for later', { exact: true })).toBeTruthy();
+    expect(screen.queryByText('Remind me', { exact: true })).toBeNull();
+    expect(useRemindersTransports).toHaveBeenCalledWith(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ event_id: '~local' }, undefined],
+    [{ unsigned: { redacted_because: {} } }, undefined],
+    [undefined, EventStatus.SENDING],
+  ] as const)(
+    'does not discover reminders for an unconfirmed or redacted event %#',
+    async (fields, status) => {
+      allowMenuFocus();
+      vi.mocked(useRemindersTransports).mockClear();
+      const { text } = await mountMessage(
+        false,
+        undefined,
+        undefined,
+        undefined,
+        fields,
+        new QueryClient(),
+        status
+      );
+      await press(text, 'touch', row());
+      fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+      expect(screen.queryByText('Remind me', { exact: true })).toBeNull();
+      expect(useRemindersTransports).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    { event_id: '~local' },
+    { unsigned: { redacted_because: {} } },
+    { content: { msgtype: 'm.location', body: 'Location' } },
+  ])('does not offer Forward for %j', async (fields) => {
+    allowMenuFocus();
+    const { text } = await mountMessage(false, undefined, undefined, undefined, fields);
+    await press(text, 'touch', row());
+    fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+    expect(screen.queryByText('Forward', { exact: true })).toBeNull();
+    if (!('content' in fields)) expect(screen.queryByText('Save for later')).toBeNull();
+  });
+
   it.each([MessageLayout.Modern, MessageLayout.Bubble, MessageLayout.Compact])(
     'keeps embedded messages focusable without timeline chrome (layout=%s)',
     async (messageLayout) => {
@@ -159,6 +461,106 @@ describe('Message toolbar on a phone', () => {
       expect(message.querySelector('[data-message-toolbar] time')?.getAttribute('datetime')).toBe(
         new Date(100_000).toISOString()
       );
+    }
+  );
+
+  it.each([true, false])(
+    'only mounts quick reactions in the open pill on a fine hovering pointer (fine=%s)',
+    async (fine) => {
+      if (fine) vi.stubGlobal('matchMedia', undefined);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 500, 80)
+      );
+      const { mx, onReactionToggle } = await mountMessage(false, undefined, undefined, {
+        canSendReaction: true,
+      });
+      const resting = mx.listenerCount(ClientEvent.AccountData);
+      expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+      act(() => row().focus());
+      const pill = row().querySelector<HTMLElement>('[data-message-toolbar]')!;
+      const toolbar = within(pill);
+      const quick = toolbar
+        .getAllByRole('button')
+        .filter((button) => /^(👍|❤️|😂)$/.test(button.textContent ?? ''));
+      expect(quick).toHaveLength(fine ? 3 : 0);
+      const separator = `.${MessageToolbarSeparator}`;
+      expect(pill.querySelectorAll(separator)).toHaveLength(fine ? 1 : 0);
+      if (fine) {
+        expect(
+          pill.querySelector(`.${MessageToolbarQuickReactionStrip} > ${separator}`)
+        ).not.toBeNull();
+        expect(mx.listenerCount(ClientEvent.AccountData)).toBeGreaterThan(resting);
+      } else {
+        expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+      }
+      fireEvent.click(toolbar.getByRole('button', { name: 'Add Reaction' }));
+      const picker = screen.getByRole('button', { name: 'Emoji board' });
+      expect(picker.getAttribute('data-record-usage')).toBe('false');
+      fireEvent.click(picker);
+      expect(onReactionToggle).toHaveBeenCalledExactlyOnceWith('free text', undefined, false);
+      act(() => row().blur());
+      expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+    }
+  );
+
+  it.each([
+    { width: 390, zoom: 1, visible: false },
+    { width: 420, zoom: 1, visible: true },
+    { width: 420, zoom: 1.5, visible: false },
+    { width: 460, zoom: 1.5, visible: true },
+  ])(
+    'fits the full embedded pill at $width px and $zoom× Page Zoom',
+    async ({ width, zoom, visible }) => {
+      vi.stubGlobal('matchMedia', undefined);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
+        const pill = this.querySelector(':scope > [data-message-toolbar]');
+        if (!pill) return new DOMRect(0, 0, width, 80);
+        // jsdom has no layout. At 150%, the full pill takes 420 px before its end inset.
+        const buttons = [...pill.querySelectorAll('button')].filter(
+          (button) => !button.closest('[hidden]')
+        );
+        this.style.insetInlineEnd = `${16 * zoom}px`;
+        return new DOMRect(0, 0, (56 + buttons.length * 28) * zoom, 32 * zoom);
+      });
+      await mountMessage(
+        false,
+        undefined,
+        undefined,
+        { embedded: true, canSendReaction: true, canReplyInThread: false },
+        {
+          sender: agentId,
+          content: {
+            msgtype: 'm.text',
+            body: 'plain reply',
+            'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+          },
+        }
+      );
+      act(() => row().focus());
+      const pill = row().querySelector<HTMLElement>('[data-message-toolbar]')!;
+      const strip = pill.querySelector<HTMLElement>(`.${MessageToolbarQuickReactionStrip}`)!;
+      expect(strip.hidden).toBe(!visible);
+      expect(strip.lastElementChild?.classList.contains(MessageToolbarSeparator)).toBe(true);
+
+      const order = [...pill.querySelectorAll(`time, button, .${MessageToolbarSeparator}`)]
+        .filter((element) => !element.closest('[hidden]'))
+        .map((element) => {
+          if (element.tagName === 'TIME') return 'Time';
+          if (element.classList.contains(MessageToolbarSeparator)) return 'divider';
+          return strip.contains(element) ? element.textContent : element.getAttribute('aria-label');
+        });
+      expect(order).toEqual([
+        'Time',
+        'divider',
+        ...(visible ? ['👍', '❤️', '😂', 'divider'] : []),
+        'Add Reaction',
+        'Copy Text',
+        'Reply',
+        'Reply details',
+        'More Options',
+      ]);
     }
   );
 
@@ -243,14 +645,80 @@ describe('Message toolbar on a phone', () => {
     expect(toolbarShown()).toBe(true);
   });
 
-  it('keeps the toolbar for a tap on one of its buttons', async () => {
-    const text = await renderMessage();
-    await press(text, 'touch', row());
+  it('releases WebKit row focus from a nested control so a tap on text still toggles the toolbar', async () => {
+    const { text, message, control } = await mountWithControl();
+    // Release focus after its event has bubbled, not during focus capture.
+    await press(control, 'touch', message, () => expect(document.activeElement).toBe(message));
+    expect(toolbarShown()).toBe(false);
+    await waitFor(() => expect(document.activeElement).not.toBe(message));
 
-    const reply = screen.getByRole('button', { name: 'Reply' });
-    await press(reply, 'touch', reply);
+    await press(text, 'touch', message);
+    expect(document.activeElement).toBe(message);
+    expect(toolbarShown()).toBe(true);
+    await press(text, 'touch');
+    expect(toolbarShown()).toBe(false);
+  });
+
+  it('keeps WebKit row focus without opening the toolbar after clicking a nested control with a mouse', async () => {
+    const { message, control } = await mountWithControl();
+    vi.useFakeTimers();
+    try {
+      await press(control, 'mouse', message);
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+
+      expect(toolbarShown()).toBe(false);
+      expect(document.activeElement).toBe(message);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an open toolbar when a nested control tap leaves the row focused', async () => {
+    const { text, message, control } = await mountWithControl();
+    await press(text, 'touch', message);
+    await press(control, 'touch', message);
+    expect(toolbarShown()).toBe(true);
+
+    act(() => message.blur());
+    expect(toolbarShown()).toBe(false);
+    // The tap gave no focus event; it must not be mistaken for later programmatic focus.
+    await act(async () => message.focus());
+    expect(document.activeElement).toBe(message);
     expect(toolbarShown()).toBe(true);
   });
+
+  it('keeps an open toolbar when a nested control tap moves focus from Reply back to the row', async () => {
+    const { text, message, control } = await mountWithControl();
+    await press(text, 'touch', message);
+    const reply = screen.getByRole('button', { name: 'Reply' });
+    act(() => reply.focus());
+    expect(document.activeElement).toBe(reply);
+
+    await press(control, 'touch', message);
+    expect(toolbarShown()).toBe(true);
+    expect(document.activeElement).toBe(message);
+
+    act(() => message.blur());
+    expect(toolbarShown()).toBe(false);
+  });
+
+  it.each(['button', 'row'])(
+    'keeps the toolbar when a tap on Reply focuses the %s',
+    async (target) => {
+      const text = await renderMessage();
+      const message = row();
+      mockPointerFocus(message);
+      await press(text, 'touch', message);
+
+      const reply = screen.getByRole('button', { name: 'Reply' });
+      mockPointerFocus(reply);
+      if (target === 'row') act(() => reply.focus()); // Move focus within the toolbar before WebKit falls back to the row.
+      await press(reply, 'touch', target === 'row' ? message : reply);
+      expect(toolbarShown()).toBe(true);
+    }
+  );
 
   it('keeps the toolbar for a tap that ends a text selection', async () => {
     const text = await renderMessage();
@@ -306,11 +774,7 @@ describe('Message toolbar with an inline canvas', () => {
     expect(document.activeElement).toBe(element);
 
     act(() => element.blur());
-    // jsdom does not distinguish a tap's focus from the keyboard's.
-    const matches = element.matches.bind(element);
-    vi.spyOn(element, 'matches').mockImplementation(
-      (selector) => selector !== ':focus-visible' && matches(selector)
-    );
+    mockPointerFocus(element);
     await press(text, 'touch', element);
     await press(text, 'touch');
     expect(document.activeElement).toBe(element);

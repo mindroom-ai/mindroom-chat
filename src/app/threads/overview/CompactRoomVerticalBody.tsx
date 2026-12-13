@@ -7,9 +7,14 @@ import {
 } from 'react';
 import { Box } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
-import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import {
+  type ReportScrollViewport,
+  type ScrollAnchorMemory,
+  useScrollAnchorMemory,
+} from '../../ui/scrollAnchorMemory';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import * as css from './CompactRoomView.css';
@@ -34,6 +39,7 @@ export type CompactListBodyProps = {
   cards: CompactBodyCards;
   getRowId?: (row: Element) => string | undefined;
   memory: ScrollAnchorMemory;
+  onViewport?: ReportScrollViewport;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
   folded: readonly CompactThreadSectionId[];
@@ -54,7 +60,6 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   focusScope?: string;
   filterBarShown?: boolean;
   indexPending?: boolean;
-  unreachable?: boolean;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -84,7 +89,7 @@ export function CompactRoomVerticalBody({
   focusScope,
   filterBarShown = false,
   indexPending,
-  unreachable,
+  onViewport,
   menuProtectedId,
   pinError,
   emptyContent,
@@ -98,6 +103,7 @@ export function CompactRoomVerticalBody({
   const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const passivePeek = usePassivePeek();
 
   useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
@@ -122,8 +128,7 @@ export function CompactRoomVerticalBody({
     protectedId: menuProtectedId,
     records,
     getRowId,
-    // A read the homeserver cannot answer only retries: the list places on the cards it has.
-    indexPending: indexPending && !unreachable,
+    indexPending,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -146,11 +151,14 @@ export function CompactRoomVerticalBody({
     offWindow
   );
 
-  // Opening a card remounts this view, and threads that got replies meanwhile
-  // sort above the cards that were in view, so restore by those cards.
+  // Replies can sort above the saved rows even if Back interrupts the forward
+  // slide before Activity hides the overview.
   const placeList = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
+    passive: variant === 'room' || onViewport ? passivePeek : undefined,
+    onViewport: passive ? undefined : onViewport,
+    viewportRevision: onViewport ? records : undefined,
   });
 
   // A link followed to the mounted list (a pin's) places its card once the card shows, as a mount
@@ -186,6 +194,18 @@ export function CompactRoomVerticalBody({
     idOf: blocks.idOf,
   });
 
+  // Network discovery and local placement are separate: offline still measures the saved window.
+  const placingCheckpoint =
+    onViewport &&
+    !passive &&
+    blocks.ids.length > 0 &&
+    !indexPending &&
+    !notice &&
+    !emptyContent &&
+    !pinError &&
+    !blocks.progress.placed &&
+    !blocks.placeReady;
+
   return (
     <Box
       ref={viewRef}
@@ -196,6 +216,8 @@ export function CompactRoomVerticalBody({
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
       tabIndex={-1}
+      style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
+      inert={placingCheckpoint || undefined}
     >
       {focusSnapshot}
       <CompactCardList

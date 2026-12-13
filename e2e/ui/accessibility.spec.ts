@@ -313,12 +313,30 @@ test.describe.serial('keyboard and accessibility', () => {
 
   test('a menu opened with Enter takes focus, and Escape gives it back to its button', async () => {
     const homeOptions = page.getByRole('button', { name: 'Home Options', exact: true });
+    const homeMenu = page.getByRole('menu', { name: 'Home Options', exact: true });
     await homeOptions.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitem', { name: 'Mark as Read' })).toBeFocused();
+    await expect(
+      homeMenu.getByRole('menuitemcheckbox', { name: 'Show activity times' })
+    ).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menuitem', { name: 'Mark as Read' })).toHaveCount(0);
+    await expect(homeMenu).toHaveCount(0);
     await expect(homeOptions).toBeFocused();
+
+    const outsideOptions = page.getByRole('button', {
+      name: 'Outside spaces options',
+      exact: true,
+    });
+    const outsideMenu = page.getByRole('menu', { name: 'Outside spaces options', exact: true });
+    await outsideOptions.press('Enter');
+    await expect(outsideMenu.getByRole('menuitemradio', { name: 'Recent activity' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(
+      outsideMenu.getByRole('menuitemradio', { name: 'A to Z', checked: true })
+    ).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(outsideMenu).toHaveCount(0);
+    await expect(outsideOptions).toBeFocused();
 
     await openRoom(page);
     const roomOptions = page

@@ -2,7 +2,7 @@
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
+import { renderTimelineTiles, threadTimelineRowSizing } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { viewThreadTurnFolds, type ThreadTurnFold } from './threadTurnFolds';
 import { estimateThreadRowHeight } from './timelineRowEstimate';
@@ -150,16 +150,9 @@ describe('the tiles of a folded turn', () => {
 
 describe('the estimates of a folded turn', () => {
   const estimates = (open: boolean) => {
-    const { estimateSize } = timelineRowSizing({
-      threadId: ROOT,
+    const { estimateSize } = threadTimelineRowSizing({
       compactLayout: false,
-      showThreadRepliesInRoom: false,
       threadEvents: events,
-      roomWindowRows: [],
-      windowStart: 0,
-      roomRowsRef: { current: [] },
-      activeRangeRef: { current: { start: 0, end: 0 } },
-      threadRecordMapRef: { current: new Map() },
       turnFolds: viewThreadTurnFolds([fold], () => open),
     });
     return events.map((_, index) => estimateSize(index));
@@ -231,8 +224,7 @@ describe('thread predecessor scan and rowless grouping parity', () => {
     const threadEvents = [first, ...relationRun, second];
     const firstIdSpy = vi.spyOn(first, 'getId');
 
-    const { estimateSize } = timelineRowSizing({
-      threadId: '$msg1',
+    const { estimateSize } = threadTimelineRowSizing({
       compactLayout: false,
       threadEvents,
     });

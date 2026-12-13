@@ -1,6 +1,6 @@
 import { readableScrollBounds } from '../../ui/styles/threadHeaderInset';
 import { timelineFindPattern, type TimelineFindOccurrence } from './timelineFindIndex';
-import { createFindText, isFindBlock, isFindPreformatted } from './timelineFindText';
+import { createFindText, findPreservesWhitespace, isFindBlock } from './timelineFindText';
 
 const ALL = 'mindroom-find';
 const ACTIVE = 'mindroom-find-active';
@@ -9,7 +9,8 @@ const ROW = '[data-message-id]';
 const SEARCHABLE = '[data-find-searchable]';
 const OVERVIEW_TITLE = '[data-find-overview-searchable="true"]';
 const IGNORE_TEXT = '[data-find-ignore], [role="toolbar"], [aria-hidden="true"]';
-const IGNORE = `${IGNORE_TEXT}, button:not([data-find-searchable="sender"])`;
+// The Mermaid trigger wraps diagram text, so it is searchable like a sender button.
+const IGNORE = `${IGNORE_TEXT}, button:not([data-find-searchable="sender"], [data-mermaid-diagram-trigger])`;
 
 const panes = new Map<string, { all: Range[]; active: Range | null }>();
 const highlightRegistry = (): HighlightRegistry | undefined =>
@@ -44,8 +45,6 @@ export function clearPaneFindHighlights(paneId: string): void {
 }
 
 type Segment = { node: Text; start: number; end: number; offset: number; length: number };
-const preservesWhitespace = (whiteSpace: string) =>
-  /^(pre|pre-wrap|break-spaces)$/.test(whiteSpace);
 
 const subtreeRanges = (root: HTMLElement, pattern: RegExp): Range[] => {
   const segments: Segment[] = [];
@@ -60,14 +59,18 @@ const subtreeRanges = (root: HTMLElement, pattern: RegExp): Range[] => {
       const block = isFindBlock(tag);
       if (block) projection.blockBreak();
       const whiteSpace = node instanceof HTMLElement ? node.style.whiteSpace : '';
-      read(
-        node,
-        whiteSpace ? preservesWhitespace(whiteSpace) : preserve || isFindPreformatted(tag)
-      );
+      read(node, findPreservesWhitespace(tag, preserve, whiteSpace));
       if (block) projection.blockBreak();
     }
   };
-  read(root, preservesWhitespace(root.style.whiteSpace || getComputedStyle(root).whiteSpace));
+  read(
+    root,
+    findPreservesWhitespace(
+      root.localName,
+      false,
+      root.style.whiteSpace || getComputedStyle(root).whiteSpace
+    )
+  );
 
   const ranges: Range[] = [];
   let segmentIndex = 0;

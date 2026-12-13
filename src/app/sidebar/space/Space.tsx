@@ -1,10 +1,10 @@
-import { type ReactNode } from 'react';
-import { Avatar, Box, Icon, Icons, Text } from 'folds';
-import type { IconSrc } from 'folds';
-import { Navigate, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
+import { type ReactNode, useRef } from 'react';
+import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
+import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
@@ -18,15 +18,13 @@ import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper'
 import { SpaceProvider, useSpace } from '../../matrix/hooks/useSpace';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
-import { ThreadNavCategory } from '../threads/ThreadNavCategory';
-import { RecentlyOpenedNavCategory } from '../threads/RecentlyOpenedNavCategory';
+import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { MenuGroup } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
-import { PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import {
   SpaceAddMenuEntries,
   SpaceMenuGroups,
@@ -35,13 +33,13 @@ import {
 } from '../../spaces/SpaceActions';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import { getRoomSearchParams } from '../../routes/pathSearchParam';
+import { getRoomSearchParams, getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
+import { getHomeRoomReveal } from '../../routes/roomNavigateState';
 import { SPACE_LOBBY_PATH, SPACE_THREADS_PATH } from '../../routes/paths';
 import {
   getDirectRoomPath,
   getHomePath,
   getHomeRoomPath,
-  getRootPath,
   getSpaceLobbyPath,
   getSpacePath,
   getSpaceRoomPath,
@@ -57,19 +55,15 @@ import {
 } from '../../navigation/routeVisibility';
 import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
-import { RoomSortMenu } from '../room-nav/RoomSortMenu';
+import { RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
+import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
+import { TopNavCategory } from '../home/HomeSections.css';
+import { AllThreadsIcon } from '../home/HomeSectionChrome';
+import { ListInset, ListNavigation } from '../ListNavigation.css';
+import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
-
-/** Servers to join through, from `?via=` (app links) or `?viaServers=` (app routes). */
-const readViaServers = (searchParams: URLSearchParams): string[] | undefined => {
-  const via = [
-    ...searchParams.getAll('via'),
-    ...(searchParams.get('viaServers')?.split(',') ?? []),
-  ].filter(Boolean);
-  return via.length > 0 ? via : undefined;
-};
 
 /**
  * The `/:spaceIdOrAlias/` routes: the joined space as context for its pages.
@@ -88,10 +82,10 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
-  const viaServers = readViaServers(searchParams);
-  const { threadId } = getRoomSearchParams(searchParams);
+  const { viaServers, threadId } = getRoomSearchParams(searchParams);
 
-  if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getRootPath()} replace />;
+  // The root would restore the last route, which can be this same invalid address.
+  if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getHomePath()} replace />;
 
   // An alias the client does not know yet resolves through the server first.
   if (isResolvingAlias) return <RouteResolving />;
@@ -160,7 +154,7 @@ function ParentSpaceBack({ parent, others }: { parent: Room; others: Room[] }) {
   );
 }
 
-/** The space's title bar: its name, sort menu, quick add menu when allowed, and space options menu. */
+/** The space's title bar: its name, quick add menu when allowed, and space options menu. */
 function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   const { t } = useTranslation();
   const space = useSpace();
@@ -172,30 +166,29 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   });
   const [parent, ...otherParents] = parents;
   return (
-    <PageNavHeader>
-      <Box gap="300" grow="Yes" alignItems="Center">
-        {parent && <ParentSpaceBack parent={parent} others={otherParents} />}
+    <PageNavHeader className={spaceHeaderCss.SpaceHeader}>
+      <Box gap="100" grow="Yes" alignItems="Center">
+        {parent ? (
+          <ParentSpaceBack parent={parent} others={otherParents} />
+        ) : (
+          <BackToListButton
+            to={getHomePath()}
+            label={t('featureUi.spaceNav.backToParent', { name: t('nav.home') })}
+          />
+        )}
         <Box grow="Yes">
           {/* Not a heading: the lobby's hero names the space as its h2 (page-header-glass). */}
-          <Text truncate size="H4" {...ownDirectionLine}>
+          <Text truncate size="H5" title={name} {...ownDirectionLine}>
             {name}
           </Text>
         </Box>
         <Box alignItems="Center" gap="100" shrink="No">
-          <RoomSortMenu
-            mode={sort.mode}
-            showTimes={sort.showTimes}
-            hasSavedOrder={sort.hasSavedOrder}
-            onModeChange={sort.setMode}
-            onShowTimesChange={sort.setShowTimes}
-            buttonClassName={PairedTouchTarget}
-          />
           {permissions.canAdd && (
             <NavOptionsMenu
               icon={Icons.Plus}
               label={t('featureUi.spaceNav.addToSpace', { name })}
               width={220}
-              buttonClassName={PairedTouchTarget}
+              buttonClassName={spaceHeaderCss.SpaceHeaderAction}
             >
               {(close) => (
                 <MenuGroup>
@@ -212,17 +205,30 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
           <NavOptionsMenu
             label={t('featureUi.spaceNav.options')}
             width={220}
-            buttonClassName={PairedTouchTarget}
+            menuRole="menu"
+            buttonClassName={spaceHeaderCss.SpaceHeaderAction}
           >
             {(close) => (
-              <SpaceMenuGroups
-                space={space}
-                permissions={permissions}
-                dialogs={dialogs}
-                onClose={close}
-                showAdd={false}
-                beforeMain={<MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />}
-              />
+              <>
+                <RoomSortMenuContent
+                  mode={sort.mode}
+                  showTimes={sort.showTimes}
+                  hasSavedOrder={sort.hasSavedOrder}
+                  onModeChange={sort.setMode}
+                  onShowTimesChange={sort.setShowTimes}
+                  onClose={close}
+                />
+                <Line size="300" />
+                <SpaceMenuGroups
+                  space={space}
+                  permissions={permissions}
+                  dialogs={dialogs}
+                  onClose={close}
+                  showAdd={false}
+                  pinMode="toggle"
+                  beforeMain={<MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />}
+                />
+              </>
             )}
           </NavOptionsMenu>
         </Box>
@@ -232,26 +238,26 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   );
 }
 
-/** A shortcut row at the top of the space navigation, linking to one of the space's pages. */
-type SpacePageLinkProps = { icon: IconSrc; label: string; to: string; selected?: boolean };
+type SpacePageLinkProps = {
+  icon: IconSrc;
+  label: string;
+  scopedLabel: string;
+  to: string;
+  selected: boolean;
+};
 
 /** One of the shortcuts above the space's rooms, linking to one of its pages. */
-function SpacePageLink({ icon, label, to, selected }: SpacePageLinkProps) {
-  const content = (
-    <NavItemContent>
-      <Box as="span" alignItems="Center" gap="200" grow="Yes">
-        <Avatar radii="400" size="200">
-          <Icon size="100" src={icon} />
-        </Avatar>
-        <Text as="span" size="Inherit" truncate>
-          {label}
-        </Text>
-      </Box>
-    </NavItemContent>
-  );
+function SpacePageLink({ icon, label, scopedLabel, to, selected }: SpacePageLinkProps) {
   return (
-    <NavItem aria-selected={selected} radii="400" variant="Background">
-      <NavLink to={to}>{content}</NavLink>
+    <NavItem aria-selected={selected} radii="300" className={spaceHeaderCss.ShortcutItem}>
+      <NavLink to={to} aria-label={scopedLabel} title={scopedLabel}>
+        <NavItemContent as="span" className={spaceHeaderCss.ShortcutContent}>
+          <Icon className={spaceHeaderCss.ShortcutIcon} size="50" src={icon} aria-hidden />
+          <Text as="span" size="Inherit">
+            {label}
+          </Text>
+        </NavItemContent>
+      </NavLink>
     </NavItem>
   );
 }
@@ -265,11 +271,22 @@ export function Space() {
   // On a phone, opening the list keeps the remembered room for the next visit.
   useNavToActivePathMapper(space.roomId, true);
   const selectedRoomId = useSelectedRoom();
+  const { key: routeKey, state: routeState } = useLocation();
   // A phone's top bar holds the same field.
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const spaceIdOrAlias = getCanonicalAliasOrRoomId(client, space.roomId);
   const lobbySelected = useMatch(SPACE_LOBBY_PATH) !== null;
-  const threadsSelected = useMatch(SPACE_THREADS_PATH) !== null;
+  const [searchParams] = useSearchParams();
+  const threadsSelected =
+    useMatch(SPACE_THREADS_PATH) !== null &&
+    !getSpaceThreadsSearchParams(searchParams).needsYouOutside;
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const chromeRef = useRef<HTMLDivElement>(null);
+  useNavScrollPosition(
+    makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId),
+    listScrollRef,
+    selectedRoomId && getHomeRoomReveal(routeState) === 'reveal' ? routeKey : undefined
+  );
 
   const parents = useJoinedParentSpaces(space.roomId).flatMap(
     (roomId) => client.getRoom(roomId) ?? []
@@ -306,24 +323,36 @@ export function Space() {
   );
 
   return (
-    <PageNav label={title}>
-      <PageNavContent header={<SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />}>
+    <PageNav label={title} className={ListNavigation}>
+      <PageNavContent
+        scrollRef={listScrollRef}
+        className={ListInset}
+        header={
+          <div ref={chromeRef}>
+            <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
+            <NavCategory className={TopNavCategory}>
+              {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
+              <div className={spaceHeaderCss.ShortcutRow}>
+                <SpacePageLink
+                  icon={AllThreadsIcon}
+                  label={t('home.recent.allThreads')}
+                  scopedLabel={t('featureUi.spaceNav.allThreadsIn', { name: title })}
+                  to={getSpaceThreadsPath(spaceIdOrAlias)}
+                  selected={threadsSelected}
+                />
+                <SpacePageLink
+                  icon={Icons.Category}
+                  label={t('featureUi.spaceNav.overview')}
+                  scopedLabel={t('featureUi.spaceNav.overviewOf', { name: title })}
+                  to={getSpaceLobbyPath(spaceIdOrAlias)}
+                  selected={lobbySelected}
+                />
+              </div>
+            </NavCategory>
+          </div>
+        }
+      >
         <Box direction="Column" gap="300">
-          <NavCategory>
-            {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
-            <SpacePageLink
-              icon={Icons.Category}
-              label={t('sharedUi.space.overview')}
-              to={getSpaceLobbyPath(spaceIdOrAlias)}
-              selected={lobbySelected}
-            />
-            <SpacePageLink
-              icon={Icons.Thread}
-              label={t('home.recent.allThreads')}
-              to={getSpaceThreadsPath(spaceIdOrAlias)}
-              selected={threadsSelected}
-            />
-          </NavCategory>
           <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
             {rootNodes.map(renderSection)}
             {subspaceNodes.length > 0 && (
@@ -332,10 +361,9 @@ export function Space() {
               </div>
             )}
           </SortableRoomGroup>
-          <ThreadNavCategory spaceId={space.roomId} />
         </Box>
       </PageNavContent>
-      <RecentlyOpenedNavCategory />
+      <LiveThreadsDock spaceId={space.roomId} chromeRef={chromeRef} />
     </PageNav>
   );
 }

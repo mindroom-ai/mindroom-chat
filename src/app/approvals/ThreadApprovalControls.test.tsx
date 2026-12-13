@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { isolateInSentence } from '../ui/directional';
 import { expect, it, vi } from 'vitest';
 import {
+  ApprovalDialog,
   ApprovalHistory,
   ApprovalReviewGroup,
   ThreadApprovalPermissions,
@@ -67,7 +71,6 @@ vi.mock('./ThreadApprovals.css', () => ({
   Stack: 'Stack',
   HistoryBody: 'HistoryBody',
   DialogBody: 'DialogBody',
-  DialogScroll: 'DialogScroll',
   Group: 'Group',
   Actions: 'Actions',
   Call: 'Call',
@@ -173,13 +176,57 @@ it.each(['review', 'permissions'] as const)(
         })),
       };
       await act(async () => root.render(<Controls />));
-      await act(async () => close.click());
+      if (mode === 'review') fireEvent.keyDown(close, { key: 'Escape' });
+      else fireEvent.click(close);
       await vi.waitFor(() => expect(document.activeElement).toBe(composer));
       expect(trigger.isConnected).toBe(false);
     } finally {
       act(() => root.unmount());
       document.body.replaceChildren();
       vi.unstubAllGlobals();
+    }
+  }
+);
+
+it.each([ScreenSize.Desktop, ScreenSize.Mobile])(
+  'restores the explicit opener after the approval sheet closes or unmounts on %s',
+  async (size) => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    const onClose = vi.fn();
+    const view = (open: boolean) => (
+      <ScreenSizeProvider value={size}>
+        {open && (
+          <ApprovalDialog
+            title={`${isolateInSentence('Helper')} wants to do 1 thing`}
+            onClose={onClose}
+            returnFocus={{ current: opener }}
+          >
+            <p>Details</p>
+          </ApprovalDialog>
+        )}
+      </ScreenSizeProvider>
+    );
+    const { rerender, unmount } = render(view(true));
+    try {
+      const dialog = screen.getByRole('dialog', { name: 'Helper wants to do 1 thing' });
+      expect(dialog.querySelector('h2 bdi')?.textContent).toBe('Helper');
+      if (size === ScreenSize.Desktop) {
+        const backdrop = dialog.closest('[data-modal-layer]')!.firstElementChild!;
+        fireEvent.mouseDown(backdrop);
+      } else {
+        fireEvent.keyDown(dialog, { key: 'Escape' });
+      }
+      expect(onClose).toHaveBeenCalledTimes(1);
+      rerender(view(false));
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      rerender(view(true));
+      unmount();
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      opener.remove();
     }
   }
 );
@@ -443,7 +490,9 @@ it('asks for a reason only after Deny all, then denies every call with it', asyn
   const button = (label: string) =>
     buttonsIn(container).find((candidate) => candidate.textContent === label);
   const reasonInput = () =>
-    container.querySelector<HTMLInputElement>('[aria-label="Reason for denying all (optional)"]');
+    container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Reason for denying all (optional)"]'
+    );
   try {
     const fiveMinutes = () =>
       buttonsIn(container).find(
@@ -453,32 +502,40 @@ it('asks for a reason only after Deny all, then denies every call with it', asyn
     await act(async () => button('Deny all 2')?.click());
     expect(button('Deny all 2')).toBeUndefined();
     expect(fiveMinutes()).toBeUndefined();
-    await act(async () => button('Cancel')?.click());
+    const cancel = button('Cancel')!;
+    cancel.focus();
+    await act(async () => cancel.click());
     expect(reasonInput()).toBeNull();
+    expect(document.activeElement).toBe(button('Deny all 2'));
     expect(submit).not.toHaveBeenCalled();
     await act(async () => button('Deny all 2')?.click());
     const input = reasonInput();
-    expect(input).not.toBeNull();
-    await act(async () => {
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setValue?.call(input, 'Wrong channel');
-      input?.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input!, { key: 'Enter' });
+    const reason = 'Wrong channel.\nUse the approved channel instead.';
+    fireEvent.change(input!, { target: { value: reason } });
+    expect(submit).not.toHaveBeenCalled();
     await act(async () => button('Confirm deny all 2')?.click());
-    expect(submit).toHaveBeenCalledWith(records[0], { status: 'denied', reason: 'Wrong channel' });
-    expect(submit).toHaveBeenCalledWith(records[1], { status: 'denied', reason: 'Wrong channel' });
+    expect(submit).toHaveBeenCalledWith(records[0], { status: 'denied', reason });
+    expect(submit).toHaveBeenCalledWith(records[1], { status: 'denied', reason });
   } finally {
     cleanup();
   }
 });
 
-it('shows the confirmed outcome when a call resolves while the review is open', async () => {
-  const records = [approvalRecord(0, { status: 'approved', resolved_by: '@alice:example.org' })];
+it.each([
+  [['approved'], 'Approved', true],
+  [['denied'], 'Denied', false],
+  [['expired'], 'Expired', false],
+  [['approved', 'expired'], 'Resolved', false],
+] as const)('styles the review status for %j', async (outcomes, label, success) => {
+  const records = outcomes.map((status, index) => approvalRecord(index, { status }));
   reviewContext(records);
   const { container, cleanup } = await renderInto(<ApprovalReviewGroup records={records} />);
   try {
-    expect(container.textContent).toContain('Approved');
-    expect(container.textContent).not.toContain('Waiting for');
+    const chip = container.querySelector('.StatusChip');
+    expect(chip?.textContent).toBe(label);
+    expect(chip?.classList.contains('StatusChipDone')).toBe(success);
   } finally {
     cleanup();
   }

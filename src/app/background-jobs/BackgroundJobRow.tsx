@@ -2,6 +2,7 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type MouseEvent,
+  type ReactElement,
   type ReactNode,
   type Ref,
   useEffect,
@@ -129,7 +130,7 @@ type RowProps = {
   // Opens the thread with the job's secret request when it is elsewhere.
   onOpenSecretThread?: () => void;
   // The job's Stop, or its Stopping.
-  stop: ReactNode;
+  stop: ReactElement | null;
   // The folded bar's one job, on the title line: its title lists it, and Open shows its run.
   folded?: FoldedToggle;
 };
@@ -190,7 +191,6 @@ export function BackgroundJobRow({
   const modelLabel = meta?.model && getAiRunCompactModelLabel(meta.model);
   const task = meta?.task?.split('\n', 1)[0];
   const [calls, tokens, cost] = useUsageCells(workflowMeta?.usage ?? meta?.usage);
-  const elsewhere = item.threadId !== null && item.threadId !== viewThreadId;
   const name = meta ? agent.name : item.name;
   const described = meta?.title || task;
   const isWorkflow = item.workflow !== undefined;
@@ -273,6 +273,10 @@ export function BackgroundJobRow({
       </button>
     );
   }
+  const openAction = folded && onOpen && <OpenButton name={headline} onOpen={onOpen} />;
+  const threadAction = item.threadId !== null && item.threadId !== viewThreadId && (
+    <ThreadButton room={room} threadId={item.threadId} />
+  );
   const Element = folded ? 'div' : 'li';
   return (
     <Element
@@ -281,6 +285,7 @@ export function BackgroundJobRow({
       data-job-kind={isWorkflow ? 'workflow' : item.subagent ? 'subagent' : 'tool'}
       data-job-depth={item.depth}
       data-job-folded={folded ? '' : undefined}
+      data-job-three-actions={openAction && threadAction && stop ? '' : undefined}
       data-job-actionable={actionableRow ? '' : undefined}
       data-job-reviewable={actionableRow && onReviewApproval ? '' : undefined}
     >
@@ -377,8 +382,8 @@ export function BackgroundJobRow({
         ))}
       <JobElapsed startedAt={item.startedAt} endedAt={endedAt} />
       <span className={folded ? css.FoldedActions : css.Actions}>
-        {folded && onOpen && <OpenButton name={headline} onOpen={onOpen} />}
-        {elsewhere && <ThreadButton room={room} threadId={item.threadId!} />}
+        {openAction}
+        {threadAction}
         {stop}
       </span>
     </Element>

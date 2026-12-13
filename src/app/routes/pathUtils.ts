@@ -30,6 +30,7 @@ import {
   THREADS_PATH,
   THREADS_ROOM_PATH,
   USAGE_PATH,
+  AUDIT_PATH,
 } from './paths';
 
 /** Hash router settings from the client config; `true` means enabled without a basename. */
@@ -203,12 +204,16 @@ export const getThreadsPath = (): string => THREADS_PATH;
 export const getThreadsRoomPath = (roomIdOrAlias: string, eventId?: string): string =>
   roomInSectionPath(THREADS_ROOM_PATH, roomIdOrAlias, eventId);
 
-export const getActivityPath = fixedPath(ACTIVITY_PATH);
+export type ActivitySearchTab = 'saved' | 'reminders';
+
+export const getActivityPath = (tab?: ActivitySearchTab): string =>
+  withSearchParam(ACTIVITY_PATH, { tab });
 export const getActivityInvitesPath = fixedPath(ACTIVITY_INVITES_PATH);
 export const getActivityRoomPath = (roomIdOrAlias: string, eventId?: string): string =>
   roomInSectionPath(ACTIVITY_ROOM_PATH, roomIdOrAlias, eventId);
 export const getCanvasesPath = (): string => CANVASES_PATH;
 export const getUsagePath = (): string => USAGE_PATH;
+export const getAuditPath = fixedPath(AUDIT_PATH);
 
 export const getSpacePath = (spaceIdOrAlias: string): string =>
   generatePath(SPACE_PATH, { spaceIdOrAlias });

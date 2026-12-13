@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 
 export const MenuSurface = style({
   inlineSize: toRem(272),
@@ -27,199 +28,155 @@ export const MenuScrollBody = style({
   scrollPaddingBlock: toRem(6),
 });
 
-export const Divider = style({
-  flexShrink: 0,
-});
-
-export const HeaderCard = style({
+export const Identity = style({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
   textAlign: 'center',
-  paddingBlock: `${config.space.S400} ${toRem(13)}`,
-  paddingInline: toRem(14),
-  gap: toRem(4),
+  padding: `${toRem(18)} ${toRem(13)} ${toRem(14)}`,
+  gap: toRem(3),
 });
 
 export const HeaderName = style({
   maxInlineSize: '100%',
   marginBlockStart: config.space.S100,
+  selectors: { '&&': { fontSize: toRem(17), lineHeight: 1.3 } },
 });
 
-export const HeaderUserId = style({
-  maxInlineSize: '100%',
-});
+export const HeaderUserId = style({ maxInlineSize: '100%' });
 
-export const SettingsPill = style({
-  marginBlockStart: toRem(7),
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: toRem(7),
-  maxInlineSize: '100%',
-  paddingBlock: toRem(6),
-  paddingInline: toRem(14),
-  borderRadius: config.radii.Pill,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  backgroundColor: color.SurfaceVariant.Container,
-  color: color.Surface.OnContainer,
-  font: 'inherit',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: color.SurfaceVariant.ContainerHover,
-    },
-    '&:active': {
-      backgroundColor: color.SurfaceVariant.ContainerActive,
-    },
-    '&:focus-visible': {
-      outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(1),
-    },
-  },
-});
-
-export const AccountWell = style({
-  margin: config.space.S200,
-  borderRadius: config.radii.R400,
-  backgroundColor: color.SurfaceVariant.Container,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  overflow: 'hidden',
-});
-
-export const AccountWellHead = style({
+export const Actions = style({
   display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S200,
-  paddingBlock: `${toRem(7)} ${toRem(4)}`,
-  paddingInline: toRem(10),
+  justifyContent: 'center',
+  gap: toRem(6),
+  marginInline: toRem(13),
+  marginBlockEnd: config.space.S200,
 });
 
-export const WellHeading = style({
-  fontSize: toRem(11),
-  letterSpacing: '0.03em',
-  textTransform: 'uppercase',
+export const PairedActions = style({
+  display: 'grid',
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
 });
 
-export const ManageButton = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  flexShrink: 0,
+const Control = style({
+  minInlineSize: 0,
   border: 0,
   borderRadius: config.radii.R300,
-  paddingBlock: toRem(2),
-  paddingInline: toRem(6),
-  marginInlineEnd: toRem(-6),
   backgroundColor: 'transparent',
-  color: color.SurfaceVariant.OnContainer,
-  opacity: config.opacity.P300,
-  font: 'inherit',
+  color: color.Surface.OnContainer,
+  fontSize: config.fontSize.B400,
+  fontWeight: config.fontWeight.W500,
+  lineHeight: 1.25,
   cursor: 'pointer',
   selectors: {
-    '&:hover': {
-      opacity: 1,
-      backgroundColor: color.SurfaceVariant.ContainerHover,
-    },
-    '&:active': {
-      opacity: 1,
-      backgroundColor: color.SurfaceVariant.ContainerActive,
-    },
+    '&:hover': { backgroundColor: color.Surface.ContainerHover },
+    '&:active': { backgroundColor: color.Surface.ContainerActive },
     '&:focus-visible': {
-      opacity: 1,
       outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
-      outlineOffset: 0,
+      outlineOffset: `calc(0px - ${config.borderWidth.B400})`,
     },
   },
 });
 
-export const AccountWellList = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: toRem(2),
-  paddingBlock: `${toRem(2)} ${toRem(5)}`,
-  paddingInline: config.space.S100,
+export const ActionButton = style([
+  Control,
+  {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    alignContent: 'center',
+    justifyContent: 'center',
+    gap: `${toRem(2)} ${config.space.S100}`,
+    minBlockSize: toRem(37),
+    padding: `${config.space.S100} ${toRem(5)}`,
+    border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+    backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 32%, transparent)`,
+    selectors: { [`${PairedActions} &`]: { paddingInline: toRem(1) } },
+  },
+]);
+
+export const ControlLabel = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
+export const IconShrink = style({ flexShrink: 0 });
+export const ActionIcon = style([IconShrink, { color: color.Primary.Main }]);
+
+export const Accounts = style({
+  padding: `${config.space.S100} ${toRem(13)} ${config.space.S200}`,
 });
+
+export const AccountsHead = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: config.space.S100,
+  overflowWrap: 'anywhere',
+  paddingInline: toRem(7),
+});
+
+export const ManageButton = style([
+  Control,
+  {
+    fontSize: config.fontSize.T200,
+    color: color.Primary.Main,
+    padding: `${config.space.S100} ${toRem(6)}`,
+    marginInlineEnd: toRem(-6),
+  },
+]);
 
 export const AccountRow = style({
   selectors: {
     '&&': {
       blockSize: 'auto',
-      minBlockSize: toRem(42),
-      paddingBlock: toRem(5),
-      paddingInline: toRem(7),
+      minBlockSize: toRem(46),
+      padding: `${toRem(5)} ${toRem(7)}`,
     },
   },
 });
 
-export const TextColumn = style({
-  minInlineSize: 0,
-  flexGrow: 1,
-  textAlign: 'start',
-});
+export const TextColumn = style({ minInlineSize: 0, flexGrow: 1, textAlign: 'start' });
+export const AccountId = style({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
+export const RowArrow = style([IconShrink, { opacity: config.opacity.P300 }]);
+export const Divider = style({ flexShrink: 0, opacity: config.opacity.P300 });
 
 export const SplitFooter = style({
   flexShrink: 0,
   display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-  alignItems: 'stretch',
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gap: config.space.S100,
+  padding: `${toRem(6)} ${config.space.S200}`,
 });
 
-export const SplitFooterButton = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: toRem(6),
-  minInlineSize: 0,
-  minBlockSize: toRem(38),
-  paddingBlock: toRem(8),
-  paddingInline: config.space.S200,
-  border: 0,
-  backgroundColor: 'transparent',
-  color: color.Surface.OnContainer,
-  font: 'inherit',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: color.Surface.ContainerHover,
-    },
-    '&:active': {
-      backgroundColor: color.Surface.ContainerActive,
-    },
-    '&:focus-visible': {
-      outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
-      outlineOffset: `-${config.borderWidth.B400}`,
-    },
+export const SplitFooterButton = style([
+  Control,
+  {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: config.space.S100,
+    minBlockSize: toRem(34),
+    padding: `${config.space.S100} 0`,
+    borderRadius: menuItemRadius,
+    textAlign: 'start',
   },
-});
-
-export const FooterLabel = style({
-  minInlineSize: 0,
-  whiteSpace: 'normal',
-  overflowWrap: 'break-word',
-  lineHeight: 1.25,
-  textAlign: 'start',
-});
+]);
 
 export const SplitFooterSignOut = style({
-  borderInlineStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   color: color.Critical.Main,
+  position: 'relative',
   selectors: {
-    '&:hover': {
-      backgroundColor: color.Critical.Container,
-      color: color.Critical.OnContainer,
+    '&::before': {
+      content: '""',
+      position: 'absolute',
+      insetInlineStart: toRem(-2),
+      insetBlock: toRem(7),
+      borderInlineStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+      pointerEvents: 'none',
     },
+    '&:hover': { backgroundColor: color.Critical.Container, color: color.Critical.OnContainer },
     '&:active': {
       backgroundColor: color.Critical.ContainerActive,
       color: color.Critical.OnContainer,
     },
-    '&:focus-visible': {
-      outline: `${config.borderWidth.B400} solid ${color.Critical.Main}`,
-      outlineOffset: `-${config.borderWidth.B400}`,
-    },
+    '&:focus-visible': { outlineColor: color.Critical.Main },
   },
-});
-
-export const IconShrink = style({
-  flexShrink: 0,
 });

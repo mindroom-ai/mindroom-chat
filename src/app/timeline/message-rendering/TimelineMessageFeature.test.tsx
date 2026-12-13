@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { createRef, type ReactNode } from 'react';
+import { createRef, type ComponentProps, type ReactNode } from 'react';
 import {
+  createClient,
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  Room,
   RoomState,
-  type Room,
   type EventTimelineSet,
+  type Relations,
 } from 'matrix-js-sdk';
 import type {
   CryptoBackend,
@@ -45,6 +47,8 @@ import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { attachmentSendRows } from '../attachmentSendRows';
 
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
@@ -55,6 +59,7 @@ const forksByPoint = vi.hoisted(() => ({
   empty: new Map(),
 }));
 vi.mock('../../threads/fork/useThreadForks', () => ({
+  useRoomThreadForks: () => undefined,
   useThreadForks: (room: { roomId: string }, threadId: string | undefined) => {
     forksByPoint.asked.push([room.roomId, threadId]);
     return threadId ? forksByPoint.value : forksByPoint.empty;
@@ -227,6 +232,7 @@ const mountFeature = async (
     forkTargetRoom?: Room;
     tilePlacement?: { start: number };
     replyCards?: TimelineMessageData['replyCards'];
+    attachmentSends?: TimelineMessageData['attachmentSends'];
   }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
@@ -250,6 +256,7 @@ const mountFeature = async (
     secretRequestTimeline: { hiddenEventIds: new Set<string>() },
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
     replyCards: options?.replyCards,
+    attachmentSends: options?.attachmentSends,
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
@@ -360,6 +367,19 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
   expect(text.findAllByProps(play)).toHaveLength(0);
 });
 
+it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
+  'always expands a %s card so the poll options and controls are not clipped',
+  async (type) => {
+    const { CollapsibleMessage } = await import('../CollapsibleMessage');
+    const poll = makeEvent('$poll-start', {
+      type,
+      threadRootId: '$thread',
+    }) as unknown as MatrixEvent;
+    const { renderer } = await mountFeature([rowFor(poll)], '$thread');
+    expect(renderer.root.findByType(CollapsibleMessage).props.collapseMode).toBe('always-expanded');
+  }
+);
+
 it.each([
   {
     name: 'a ThreadSummaryCard',
@@ -429,6 +449,143 @@ it.each([
   if (mode === 'always-expanded') {
     const { ThreadSummaryCard } = await import('../../messages/thread-summary/ThreadSummaryCard');
     expect(fold.findAllByType(ThreadSummaryCard)).toHaveLength(1);
+  }
+});
+
+it('records only successful emoji additions from the message and chip handlers', async () => {
+  const { Message } = await import('../../messages/Message');
+  const { Reactions } = await import('../../messages/reactions/Reactions');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const relations = {} as Relations;
+  const { renderer } = await mountFeature([
+    {
+      ...rowFor(makeEvent('$message') as unknown as MatrixEvent),
+      timelineSet: {
+        relations: { getChildEventsForEvent: () => relations },
+      } as unknown as EventTimelineSet,
+    },
+  ]);
+  try {
+    const message = renderer.root.findByType(Message);
+    const toggle = message.props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    const chip = message.props.reactions.props.children[0].props.onReactionToggle as ComponentProps<
+      typeof Reactions
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('👍️');
+      await chip('$message', 'mxc://example.org/parrot', 'parrot', relations);
+      await chip('$message', 'free text', undefined, relations);
+      await chip('$message', '🛑', undefined, relations, true);
+      toggle?.('😂', undefined, false); // Even text that happens to be an emoji stays unrecorded.
+      send.mockResolvedValueOnce('removed');
+      toggle?.('❤️');
+      send.mockRejectedValueOnce(new Error('forbidden'));
+      toggle?.('🎉');
+    });
+    expect(send).toHaveBeenCalledTimes(7);
+    expect(record.mock.calls).toEqual([
+      [matrixClientMock, '👍️'],
+      [matrixClientMock, 'mxc://example.org/parrot'],
+    ]);
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
+  }
+});
+
+it.each([
+  { name: 'a live reply', status: 'streaming', recorded: false },
+  { name: 'a finished reply', status: 'completed', recorded: true },
+  { name: 'an ordinary message', status: undefined, recorded: true },
+])(
+  'records a picked 🛑 as an emoji only if it is not a Stop on $name',
+  async ({ status, recorded }) => {
+    const { Message } = await import('../../messages/Message');
+    const emoji = await import('../../emoji/recent-emoji-list');
+    const { loadEmojiData } = await import('../../emoji/emojiData');
+    await loadEmojiData();
+    const transport = await import('../../messages/reactions/reactionToggle');
+    const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+    const content = {
+      msgtype: 'm.text',
+      body: 'A reply',
+      ...(status && { 'io.mindroom.stream_status': status }),
+    };
+    const event = makeEvent('$reply', {
+      ...(status && { sender: '@mindroom_helper:example.org' }),
+      content,
+    }) as unknown as MatrixEvent;
+    const send = vi.spyOn(transport, 'toggleReaction').mockImplementation(() => {
+      // The Stop can finish the reply before the reaction send is acknowledged.
+      if (status === 'streaming') content['io.mindroom.stream_status'] = 'completed';
+      return Promise.resolve('added');
+    });
+    const { renderer } = await mountFeature([rowFor(event)]);
+    try {
+      const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+        typeof Message
+      >['onReactionToggle'];
+      await act(async () => toggle?.('🛑'));
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        matrixClientMock,
+        expect.objectContaining({ targetEventId: '$reply', key: '🛑', resend: false })
+      );
+      expect(record.mock.calls).toEqual(recorded ? [[matrixClientMock, '🛑']] : []);
+    } finally {
+      send.mockRestore();
+      record.mockRestore();
+      act(() => renderer.unmount());
+    }
+  }
+);
+
+it('sends question options from the reaction picker without recording them as emoji usage', async () => {
+  const { Message } = await import('../../messages/Message');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const question = makeEvent('$question', {
+    sender: '@mindroom_helper:example.org',
+    content: {
+      msgtype: 'm.text',
+      body: 'Which city?',
+      'io.mindroom.interactive': {
+        question_text: 'Which city?',
+        options: { '✅': 'Lisbon', '1': 'Lisbon' },
+      },
+    },
+  }) as unknown as MatrixEvent;
+  const { renderer } = await mountFeature([rowFor(question)]);
+  try {
+    const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('✅');
+      toggle?.('👍');
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(
+      1,
+      matrixClientMock,
+      expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
+    );
+    expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
   }
 });
 
@@ -808,6 +965,150 @@ describe('timeline message feature', () => {
     expect(expanded()).toBe(false);
   });
 
+  it.each(['@reader:example.org', '@mindroom_helper:example.org'])(
+    'uses ordinary folding and live expansion for a grouped caption from %s',
+    async (sender) => {
+      const anchor = makeEvent('$file', {
+        sender,
+        content: { msgtype: 'm.file', body: 'notes.txt', url: 'mxc://example.org/notes' },
+      }) as unknown as MatrixEvent;
+      const caption = makeEvent('$caption', {
+        sender,
+        content: { msgtype: 'm.text', body: 'Harbor survey\n'.repeat(100) },
+      }) as unknown as MatrixEvent;
+      const { feature, renderer, update } = await mountFeature(
+        [rowFor(anchor)],
+        '$root',
+        undefined,
+        {
+          attachmentSends: {
+            byAnchor: new Map([['$file', { anchor, caption, members: [anchor, caption] }]]),
+            hiddenEventIds: new Set(['$caption']),
+            anchorByTail: new Map([['$caption', '$file']]),
+          },
+        }
+      );
+      const fold = () => renderer.root.find((node) => node.props.expansionKey === '$caption');
+      if (sender.startsWith('@mindroom_')) {
+        expect(fold().props.collapseMode).toBe('always-expanded');
+        return;
+      }
+      expect(fold().props.collapseMode).toBe('default');
+      act(() => feature().markLiveExpansionCandidate('$caption'));
+      expect(fold().props.collapseMode).toBe('initially-expanded');
+      expect(feature().isLiveExpansionCandidate('$caption')).toBe(false);
+      update();
+      expect(fold().props.collapseMode).toBe('default');
+    }
+  );
+
+  it.each(['native', 'related'])(
+    'quotes a grouped %s part only when another message separates it from the reply',
+    async (kind) => {
+      const related = kind === 'related';
+      const key = 'org.example.source_id';
+      const room = new Room(
+        '!room:example.org',
+        createClient({ baseUrl: 'https://example.org' }),
+        '@viewer:example.org'
+      );
+      const events = ['$anchor', '$part', '$first', '$aside', '$later'].map((id, index) => {
+        const isReply = id === '$first' || id === '$later';
+        const media = index === (related ? 1 : 0);
+        return new MatrixEvent({
+          event_id: id,
+          type: MessageEvent.RoomMessage,
+          room_id: room.roomId,
+          sender: '@reader:example.org',
+          origin_server_ts: Date.UTC(2026, 5, 1, 12, 0, related && index < 2 ? 0 : index),
+          content: {
+            msgtype: media ? 'm.file' : 'm.text',
+            body: media ? 'harbor.txt' : id,
+            ...(media && { url: 'mxc://example.org/harbor' }),
+            ...(index < 2 &&
+              (related
+                ? { [key]: 'send' }
+                : {
+                    [SUBMISSION_CONTENT_KEY]: {
+                      id: 'send',
+                      version: 2,
+                      more: index === 0,
+                      index,
+                      total: 2,
+                      role: media ? 'attachment' : 'caption',
+                    },
+                  })),
+            'm.relates_to': {
+              rel_type: 'm.thread',
+              event_id: '$root',
+              is_falling_back: !isReply,
+              ...(isReply && { 'm.in_reply_to': { event_id: '$part' } }),
+            },
+          },
+        });
+      });
+      const { renderer } = await mountFeature(
+        events.map((event, index) => rowFor(event, index)),
+        '$root',
+        undefined,
+        {
+          tilePlacement: { start: 0 },
+          attachmentSends: attachmentSendRows({
+            room,
+            rows: events,
+            relatedAttachments: related ? { keys: [key] } : undefined,
+          }),
+        }
+      );
+      const reply = (id: string) =>
+        renderer.root.findByProps({ 'data-message-id': id }).props.reply;
+      expect(renderer.root.findAllByProps({ 'data-message-id': '$part' })).toHaveLength(0);
+      expect(reply('$later')?.props.replyEventId).toBe('$part');
+      expect(reply('$first')).toBeUndefined();
+    }
+  );
+
+  it.each([
+    { sender: '@mindroom_agent:example.org', liveIds: ['$caption'] },
+    { sender: '@member:example.org', liveIds: [] },
+  ])(
+    'uses the live renderer only for a trusted related caption ($sender)',
+    async ({ sender, liveIds }) => {
+      const room = new Room(
+        '!room:example.org',
+        createClient({ baseUrl: 'https://example.org' }),
+        '@viewer:example.org'
+      );
+      const key = 'org.example.source_id';
+      const rows = [
+        { msgtype: 'm.text', body: 'Draft', 'io.mindroom.stream_status': 'streaming' },
+        { msgtype: 'm.file', body: 'notes.txt', url: 'mxc://example.org/file' },
+      ].map(
+        (content, index) =>
+          new MatrixEvent({
+            event_id: index === 0 ? '$caption' : '$file',
+            type: MessageEvent.RoomMessage,
+            room_id: room.roomId,
+            sender,
+            origin_server_ts: 1000,
+            content: { ...content, [key]: 'send' },
+          })
+      );
+      const sends = attachmentSendRows({ room, rows, relatedAttachments: { keys: [key] } });
+      expect(sends.hiddenEventIds.has('$file')).toBe(true);
+      const { renderer } = await mountFeature([rowFor(rows[0]!)], undefined, undefined, {
+        room,
+        attachmentSends: sends,
+      });
+      expect(
+        renderer.root.findAllByType(LiveReplyMessageContent).map(({ props }) => props.eventId)
+      ).toEqual(liveIds);
+      expect(
+        renderedContent(renderer).find(({ props }) => props.eventId === '$file')?.props
+      ).toMatchObject({ groupedAttachment: true });
+    }
+  );
+
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
     // Keep the room state construction and sender profile update in the same millisecond.
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
@@ -1017,6 +1318,44 @@ describe('timeline message feature', () => {
 
     expect(renderer.root.findAllByType(FailedSendActions).map((node) => node.props.event)).toEqual([
       reply,
+    ]);
+  });
+
+  it.each([
+    { view: 'room', threadId: undefined, related: true },
+    { view: 'thread reply', threadId: '$thread', related: true },
+    { view: 'open root', threadId: '$anchor', related: true },
+    { view: 'native caption', threadId: undefined, related: false },
+  ])('shows one failed grouped edit action in $view', async ({ threadId, related }) => {
+    const { FailedSendActions } = await import('../../messages/FailedSendActions');
+    const failedEdit = Object.assign(
+      makeEvent('~edit', { content: { body: 'Revised caption', msgtype: 'm.text' } }),
+      { status: EventStatus.NOT_SENT }
+    ) as unknown as MatrixEvent;
+    const threadRootId = threadId === '$thread' ? threadId : undefined;
+    const file = makeEvent(related ? '$file' : '$anchor', {
+      threadRootId,
+      content: { body: 'Photo', msgtype: 'm.image', url: 'mxc://example.org/photo' },
+    }) as unknown as MatrixEvent;
+    const caption = Object.assign(
+      makeEvent(related ? '$anchor' : '$caption', {
+        threadRootId,
+        content: { body: 'Caption', msgtype: 'm.text' },
+      }),
+      { __editedEvent: failedEdit }
+    ) as unknown as MatrixEvent;
+    const anchor = related ? caption : file;
+    const members = related ? [caption, file] : [file, caption];
+    const { renderer } = await mountFeature([rowFor(anchor)], threadId, undefined, {
+      attachmentSends: {
+        byAnchor: new Map([['$anchor', { anchor, caption, members }]]),
+        anchorByTail: new Map([[members[1]!.getId()!, '$anchor']]),
+        hiddenEventIds: new Set([members[1]!.getId()!]),
+      },
+    });
+
+    expect(renderer.root.findAllByType(FailedSendActions).map(({ props }) => props.event)).toEqual([
+      failedEdit,
     ]);
   });
 
@@ -1540,6 +1879,31 @@ describe("a fork's rows of its parent thread", () => {
   });
 });
 
+it.each(['thread', 'room'])(
+  'marks the cached thread root, not a reply, as a forward source root in the %s view',
+  async (view) => {
+    const { Message } = await import('../../messages/Message');
+    // The SDK does not know either row's thread yet.
+    const rows = [makeEvent('$thread'), makeEvent('$reply')] as unknown as MatrixEvent[];
+    const { renderer, data, update } = await mountFeature(
+      rows.map((event, index) => rowFor(event, index)),
+      view === 'thread' ? '$thread' : undefined
+    );
+    if (view === 'room') {
+      data.threadRecordMap.set('$thread', {
+        roomId: '!room:example.org',
+        threadRootId: '$thread',
+        status: { isKnownThreadRoot: true, replyCount: 1, isResolved: false },
+        presentation: { replyParticipantIds: [] },
+      });
+      update();
+    }
+    expect(
+      renderer.root.findAllByType(Message).map(({ props }) => props.sourceIsThreadRoot)
+    ).toEqual([true, false]);
+  }
+);
+
 describe('Fork from here', () => {
   const forkRefs = () => startFork.mock.calls.map(([ref]) => ref as unknown);
 
@@ -1571,6 +1935,102 @@ describe('Fork from here', () => {
       { threadId: '$fork', eventId: '$fork' },
       { threadId: '$fork', eventId: '$r1' },
     ]);
+  });
+
+  it.each([
+    { textAnchor: true, threadRootId: '$thread' },
+    { textAnchor: true, threadRootId: undefined },
+    { textAnchor: false, threadRootId: '$thread' },
+    { textAnchor: false, threadRootId: undefined },
+  ])('preserves the cutoff and member edit set (%j)', async ({ textAnchor, threadRootId }) => {
+    const { Message } = await import('../../messages/Message');
+    const room = makeRoom() as unknown as Room;
+    const anchorId = threadRootId ? '$answer' : '$thread';
+    const fileId = '$z-file';
+    const anchor = makeEvent(anchorId, {
+      ts: 1,
+      threadRootId,
+      content: textAnchor
+        ? { msgtype: 'm.text', body: 'Caption' }
+        : { msgtype: 'm.file', body: 'First file', url: 'mxc://example.org/first' },
+    }) as unknown as MatrixEvent;
+    // At the same timestamp, the file sorts after both the anchor and an unrelated reply.
+    const file = makeEvent(fileId, {
+      ts: 1,
+      threadRootId,
+      content: { msgtype: 'm.file', body: 'Old filename', url: 'mxc://example.org/file' },
+    }) as unknown as MatrixEvent;
+    const caption = textAnchor ? anchor : undefined;
+    const edit = new MatrixEvent({
+      event_id: '$edit',
+      type: 'm.room.message',
+      sender: file.getSender(),
+      origin_server_ts: 4,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: fileId },
+        'm.new_content': {
+          msgtype: 'm.file',
+          body: 'Updated filename',
+          url: 'mxc://example.org/file',
+        },
+      },
+    });
+    const relations = {
+      getChildEventsForEvent: (id: string, relation: string) =>
+        id === fileId && relation === 'm.replace' ? { getRelations: () => [edit] } : undefined,
+    };
+    if (threadRootId) {
+      vi.spyOn(room, 'getThread').mockReturnValue({
+        timelineSet: { relations },
+      } as unknown as ReturnType<Room['getThread']>);
+    } else {
+      Object.assign(room.getUnfilteredTimelineSet(), { relations });
+    }
+    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
+    const content = vi
+      .spyOn(roomEdits, 'getLatestMessageContent')
+      .mockImplementation(actual.getLatestMessageContent);
+    try {
+      const rows = [rowFor(anchor)];
+      if (threadRootId) {
+        const middle = makeEvent('$middle', {
+          ts: 1,
+          threadRootId,
+          content: { msgtype: 'm.text', body: 'Unrelated reply' },
+        }) as unknown as MatrixEvent;
+        rows.push(rowFor(middle, 1));
+      }
+      const { renderer, feature } = await mountFeature(rows, '$thread', undefined, {
+        room,
+        attachmentSends: {
+          byAnchor: new Map([[anchorId, { anchor, caption, members: [anchor, file] }]]),
+          anchorByTail: new Map([[fileId, anchorId]]),
+          hiddenEventIds: new Set([fileId]),
+        },
+      });
+      const message = renderer.root.findAllByType(Message)[0]!;
+      expect(message.props.firstAttachmentName).toBe(textAnchor ? undefined : 'First file');
+      expect(
+        renderedContent(renderer)
+          .find(({ props }) => props.eventId === fileId)
+          ?.props.getContent().body
+      ).toBe('Updated filename');
+      startFork.mockClear();
+      act(() => {
+        message.props.onForkClick?.(anchorId);
+        message.props.onForkToRoomClick?.(anchorId);
+      });
+      const targetRoomId = '!destination:example.org';
+      const dialogProps = feature().forkToRoomDialog?.props as
+        { onSelect: (roomId: string) => void } | undefined;
+      act(() => dialogProps?.onSelect(targetRoomId));
+      const ref = { threadId: '$thread', eventId: !textAnchor && threadRootId ? fileId : anchorId };
+      expect(startFork.mock.calls).toEqual([[ref], [ref, targetRoomId]]);
+    } finally {
+      edited.mockRestore();
+      content.mockRestore();
+    }
   });
 
   it('is offered on messages the server confirmed inside a thread, and nowhere else', async () => {

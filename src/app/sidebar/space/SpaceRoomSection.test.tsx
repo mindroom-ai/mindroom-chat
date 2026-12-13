@@ -1,7 +1,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, atom, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
@@ -48,13 +48,17 @@ const renderSections = (
   parentsByRoom: Record<string, string[]>,
   accountData: Record<string, unknown> = {}
 ) => {
-  const event = { getContent: () => accountData } as unknown as MatrixEvent;
-  const setAccountData = vi.fn(async () => ({}));
+  const type = 'io.mindroom.room_order';
+  let event = new MatrixEvent({ type, content: accountData });
+  const setAccountData = vi.fn(async (eventType: string, content: Record<string, unknown>) => {
+    event = new MatrixEvent({ type: eventType, content });
+    return {};
+  });
   const roomMap = new Map(Object.entries(rooms).map(([id, entry]) => [id, makeRoom(id, entry)]));
   const client = {
     getSafeUserId: () => '@alice:example.org',
     getRoom: (roomId: string) => roomMap.get(roomId) ?? null,
-    getAccountData: (type: string) => (type === 'io.mindroom.room_order' ? event : undefined),
+    getAccountData: (eventType: string) => (eventType === type ? event : undefined),
     setAccountData,
     on: vi.fn(),
     off: vi.fn(),
@@ -137,7 +141,7 @@ describe('useSpaceRoomSections room in a space and its sub-space', () => {
 });
 
 describe('useSpaceRoomSections inherited Custom snapshot', () => {
-  it('freezes inheriting sub-space Recent order on first switch to Custom and keeps parent inheritance', () => {
+  it('freezes inheriting sub-space Recent order on first switch to Custom and keeps parent inheritance', async () => {
     const rooms: Record<string, RoomFixture> = {
       '!root': { name: 'Root', space: true },
       '!sub': { name: 'Sub', space: true },
@@ -184,7 +188,7 @@ describe('useSpaceRoomSections inherited Custom snapshot', () => {
 
     // Switching root to Custom freezes !sub's [Zebra, Alder] with mode "inherit" in one write,
     // without touching !overridden, !shadowed (inherits from !overridden), or !savedSub.
-    act(() => result.latest.sort.setMode('manual'));
+    await act(async () => result.latest.sort.setMode('manual'));
     expect(setAccountData).toHaveBeenCalledTimes(1);
     expect(setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
       lists: { '!savedSub': ['!pine', '!cedar'], '!sub': ['!zebra', '!alder'] },
@@ -200,16 +204,16 @@ describe('useSpaceRoomSections inherited Custom snapshot', () => {
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
 
     // Switching root back to A to Z and Recent still carries down to !sub.
-    act(() => result.latest.sort.setMode('name'));
+    await act(async () => result.latest.sort.setMode('name'));
     expect(sectionOf('!sub').mode).toBe('name');
     expect(sectionOf('!sub').orderedTop).toEqual(['!alder', '!zebra']);
 
-    act(() => result.latest.sort.setMode('recent'));
+    await act(async () => result.latest.sort.setMode('recent'));
     expect(sectionOf('!sub').mode).toBe('recent');
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
 
     // Switching root back to Custom restores the preserved [Zebra, Alder] order.
-    act(() => result.latest.sort.setMode('manual'));
+    await act(async () => result.latest.sort.setMode('manual'));
     expect(sectionOf('!sub').mode).toBe('manual');
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
   });

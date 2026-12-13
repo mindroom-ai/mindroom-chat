@@ -66,6 +66,7 @@ const makePlugin = (
   slashCommands: [],
   roomActions: [],
   messageLinks: [],
+  callTranscriptActions: [],
   threadCardBadges: [],
   threadDetails: [],
 });

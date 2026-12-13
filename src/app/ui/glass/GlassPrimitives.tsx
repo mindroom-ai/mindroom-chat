@@ -6,6 +6,7 @@ import {
   Dialog as FoldsDialog,
   Header as FoldsHeader,
   IconButton as FoldsIconButton,
+  Line as FoldsLine,
   Menu as FoldsMenu,
   MenuItem as FoldsMenuItem,
   Modal as FoldsModal,
@@ -27,7 +28,15 @@ import {
   useScrollHeaderContext,
   useSurfaceContext,
 } from './SurfaceContext';
-import { iconButtonSurface, inheritSurface, menuItemSurface, menuSurface } from './Surface.css';
+import {
+  chipSurface,
+  iconButtonSurface,
+  inheritSurface,
+  menuDividerSurface,
+  menuItemSurface,
+  menuSurface,
+  overlaySurface,
+} from './Surface.css';
 import { DialogNoticeSlot } from '../noticeSlots';
 import { MenuRoleProvider, useMenuBehaviour, useMenuItemRole } from './menuBehaviour';
 import { useScrolledBeneath } from './useScrolledBeneath';
@@ -83,15 +92,17 @@ type ChipProps = Pick<
 >;
 
 export const Chip = as<'button', ChipProps>(
-  ({ className, variant = 'SurfaceVariant', ...props }, ref) => (
+  ({ className, size, variant = 'SurfaceVariant', ...props }, ref) => (
     <FoldsChip
       {...props}
       ref={ref}
       variant={variant}
+      size={size}
       className={classNames(
         glassSurface({ level: 'control', variant }),
         glassFloating,
         glassOutline,
+        chipSurface({ size }),
         className
       )}
     />
@@ -123,6 +134,7 @@ export const Surface = as<'div', SurfaceProps>(
               surface.className,
               appearance === 'glass' && level === 'overlay' && glassScrollPanel,
               appearance === 'glass' && level === 'overlay' && glassFloating,
+              level === 'overlay' && overlaySurface,
               className
             )}
           />
@@ -284,3 +296,13 @@ export const MenuItem = as<'button', MenuItemProps>(
     />
   )
 );
+
+type LineProps = Pick<ComponentProps<typeof FoldsLine>, 'variant' | 'direction' | 'size'>;
+export const Line = as<'div', LineProps>(({ direction, className, ...props }, ref) => (
+  <FoldsLine
+    {...props}
+    direction={direction}
+    className={classNames(direction !== 'Vertical' && menuDividerSurface, className)}
+    ref={ref}
+  />
+));

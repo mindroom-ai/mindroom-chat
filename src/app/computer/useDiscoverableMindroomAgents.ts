@@ -232,7 +232,7 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
   const [preference] = useComputerServicePreference();
   const { urls } = useAgentServerDiscovery(!!viewerId); // Only exposes trusted origins once OpenID is bound.
   const { pending, transport: roomTransport } = useRoomMindroomServer(mx, roomId, !!viewerId);
-  const roomMap = useRoomMindroomServerMap(mx, !!viewerId);
+  const { routes: roomMap } = useRoomMindroomServerMap(mx, !!viewerId);
   const primary = useMemo(() => {
     const routes: MindroomTransport[] = [];
     for (const url of new Set([

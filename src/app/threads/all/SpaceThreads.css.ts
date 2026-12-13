@@ -1,5 +1,8 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { ClearButton } from '../../ui/kit/Fields.css';
+import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -16,12 +19,6 @@ const OutlinedPill = style([
     color: color.SurfaceVariant.OnContainer,
   },
 ]);
-
-export const OverviewSlot = style({
-  flexShrink: 0,
-  position: 'relative',
-  zIndex: 5,
-});
 
 export const HeaderBadge = style([
   OutlinedPill,
@@ -94,14 +91,17 @@ export const RoomDot = style({
   flexShrink: 0,
 });
 
-export const ThreadListHost = style({
+const ThreadRegion = style({
+  position: 'relative',
   display: 'flex',
   flexDirection: 'column',
   flex: '1 1 auto',
-  minBlockSize: 0,
   minInlineSize: 0,
   overflow: 'hidden',
 });
+export const ThreadPage = style([ThreadRegion, { minBlockSize: 0 }]);
+// If the list has to collapse, keep the in-flow composer below the floating filters.
+export const ThreadListHost = style([ThreadRegion, { minBlockSize: overviewInset }]);
 
 export const RoomBadge = style([
   OutlinedPill,
@@ -116,6 +116,7 @@ export const RoomBadge = style([
 ]);
 
 export const ComposerDock = style({
+  position: 'relative',
   flexShrink: 0,
   display: 'flex',
   flexDirection: 'column',
@@ -125,6 +126,16 @@ export const ComposerDock = style({
   borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   backgroundColor: color.Surface.Container,
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+});
+
+// Float above the destination bar while keeping AI controls next to the editor in tab order.
+const dockAiEditAnchor = `${ComposerDock} ${AiEditAnchor}`;
+globalStyle(`${dockAiEditAnchor}:has(> ${PhoneSelection})`, { position: 'static' });
+globalStyle(`${dockAiEditAnchor} > ${PhoneSelection}`, {
+  insetInlineStart: config.space.S400,
+  maxInlineSize: `calc(100% - 2 * ${config.space.S400})`,
+  // Draw after the filters at the same level when a short viewport leaves no room for the list.
+  zIndex: overviewZIndex,
 });
 
 // A zero-height anchor over the list, immediately above the in-flow composer.
@@ -149,12 +160,8 @@ export const ReadOnlyNotice = style({
   opacity: config.opacity.P400,
 });
 
-export const ComposerRoomSearch = style({
-  padding: config.space.S200,
-  margin: config.space.S100,
-  inlineSize: `calc(100% - 2 * ${config.space.S100})`,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  borderRadius: config.radii.R300,
-  background: color.SurfaceVariant.Container,
-  color: color.SurfaceVariant.OnContainer,
-});
+export const ComposerRoomSearch = style({ padding: config.space.S100 });
+export const ComposerSearchClear = style([
+  ClearButton,
+  { selectors: { '&&': { inlineSize: toRem(22), blockSize: toRem(22) } } },
+]);

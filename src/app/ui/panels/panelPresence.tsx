@@ -66,12 +66,14 @@ const isClosing = (slot: Slot) => slot.key === undefined && slot.shownKey !== un
  * show (with a key naming which one) or undefined; the slot keeps a closing panel mounted until it
  * has moved out, and tells a new panel whether it opens, replaces another, or was there from the
  * start. With `opening`, a panel there from the start opens all the same: the place came with the
- * panel that was just opened (a new page with the navigation the same click opened). Returns what
+ * panel that was just opened (a new page with the navigation the same click opened). A panel
+ * with an invalidated key (`retainOnExit`) skips its exit animation. Returns what
  * to render in that place, or undefined when nothing is there.
  */
 export function usePanelSlot(
   panel: ReactElement | undefined,
-  opening = false
+  opening = false,
+  retainOnExit?: (key: string) => boolean
 ): ReactElement | undefined {
   const key = panel ? String(panel.key) : undefined;
   const [slot, setSlot] = useState<Slot>({
@@ -79,16 +81,17 @@ export function usePanelSlot(
     shownKey: key,
     phase: opening && panel ? 'enter' : 'shown',
   });
-  if (slot.key !== key) {
+  const retain = slot.shownKey !== undefined && (retainOnExit?.(slot.shownKey) ?? true);
+  if (slot.key !== key || (slot.shownKey !== undefined && !retain && key === undefined)) {
     let phase: PanelPhase = 'exit';
     if (key !== undefined) {
       phase = slot.shownKey === undefined || slot.shownKey === key ? 'enter' : 'swap';
     }
-    setSlot({ key, shownKey: key ?? slot.shownKey, phase });
+    setSlot({ key, shownKey: key ?? (retain ? slot.shownKey : undefined), phase });
   }
   const lastPanel = useRef(panel);
   useLayoutEffect(() => {
-    if (panel) lastPanel.current = panel;
+    if (panel || !retain) lastPanel.current = panel;
   });
   const lastWidth = useRef<number>(undefined);
   /** Whether the panel was closing at the last commit, until `done`. */
@@ -126,7 +129,7 @@ export function usePanelSlot(
     () => ({ phase: slot.phase, done, register, lastWidth }),
     [slot.phase, done, register]
   );
-  const shown = panel ?? (slot.shownKey === undefined ? undefined : lastPanel.current);
+  const shown = panel ?? (retain ? lastPanel.current : undefined);
   return shown && <PanelPresenceContext value={value}>{shown}</PanelPresenceContext>;
 }
 

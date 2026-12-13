@@ -3,7 +3,7 @@ import { MsgType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk'
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { IImageInfo } from '../../matrix/types/common';
 import {
-  getEventAttachmentOwner,
+  getEventAttachmentOwnerForEdit,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
@@ -21,13 +21,18 @@ export type ImageSlide = {
   owner?: EventAttachmentOwner;
 };
 
+type ImageSlidesScope = {
+  getSlides: () => readonly ImageSlide[];
+  openViewer?: (slide: ImageSlide, attachmentKey: string) => void;
+  /** The photo whose shortcuts stay hidden until the viewer closes, even while paging. */
+  openingEventId?: string;
+};
+
 /**
- * The open conversation's pictures, read when the viewer opens and on each step. Without one
- * (search results, pins, a sub-agent's view), the viewer shows only the picture it opened on.
+ * The open conversation's pictures and viewer. Without a scope (search results, pins, a
+ * sub-agent's view), the viewer shows only the picture it opened on.
  */
-export const ImageSlidesContext = createContext<(() => readonly ImageSlide[]) | undefined>(
-  undefined
-);
+export const ImageSlidesContext = createContext<ImageSlidesScope | undefined>(undefined);
 
 /**
  * The pictures among `events`, in their order, as the timeline shows them: at their newest edit
@@ -50,6 +55,5 @@ export const buildImageSlides = (
     if (content.msgtype !== MsgType.Image || content[MEDIA_SPOILER_PROPERTY] === true) return [];
     const image = readImageAttachment(content);
     if (!image || image === 'file' || isHidden(event)) return [];
-    const owner = edit ? getEventAttachmentOwner(edit, event) : getEventAttachmentOwner(event);
-    return [{ eventId, ...image, owner }];
+    return [{ eventId, ...image, owner: getEventAttachmentOwnerForEdit(event, edit) }];
   });

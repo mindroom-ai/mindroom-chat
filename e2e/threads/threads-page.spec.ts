@@ -7,6 +7,7 @@ import {
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
+import { expectScrollbarBounds } from '../helpers/insetScrollbar';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -23,6 +24,7 @@ import {
   openFilterFacet,
   openFilters,
   saveCurrentThreadFilter,
+  selectThreadLayout,
 } from '../helpers/threadOverview';
 
 const PASSWORD = 'all-threads-e2e-password';
@@ -90,6 +92,7 @@ test.use({ viewport: { width: 1440, height: 900 }, launchOptions: CHROMIUM_WITH_
 let person: DisposableUser;
 let cuttingRoomId: string;
 let agentDmId: string;
+let humanDmThreadKey: string;
 
 test.beforeAll(async () => {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
@@ -126,10 +129,11 @@ test.beforeAll(async () => {
     invite: [peer.userId],
   });
   await joinRoom(HOMESERVER, peer.accessToken, dmId);
-  await sendThreadInRoom(HOMESERVER, peer.accessToken, dmId, {
+  const { rootId: humanDmRootId } = await sendThreadInRoom(HOMESERVER, peer.accessToken, dmId, {
     rootBody: HUMAN_DM,
     replyBody: 'I have a striped template to share.',
   });
+  humanDmThreadKey = `${dmId}\u0000${humanDmRootId}`;
 
   agentDmId = await createPrivateRoom(HOMESERVER, token, {
     name: 'Paper Helper',
@@ -166,6 +170,64 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test('All Threads cards scroll behind the filter bar in List and Group', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+
+  const bar = overview(page);
+  const scroller = list(page);
+  const composer = page.locator('[data-space-composer]');
+  const firstCard = scroller.locator('[data-thread-root-id]').first();
+  const checkLayout = async (layout: 'list' | 'group') => {
+    await selectThreadLayout(bar, layout);
+    await scroller.evaluate((el) => (el.scrollTop = 0));
+
+    await expectScrollbarBounds(scroller, bar, composer);
+    const track = scroller.getByRole('scrollbar');
+    await expect(track).toHaveAttribute('aria-valuenow', '0');
+    const {
+      x,
+      y: thumbTop,
+      width,
+      height: thumbHeight,
+    } = (await track.locator('[data-scrollbar-thumb]').boundingBox())!;
+    await page.mouse.move(x + width / 2, thumbTop + thumbHeight / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, thumbTop + thumbHeight / 2 + 20);
+    await page.mouse.up();
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await scroller.evaluate((el) => (el.scrollTop = 0));
+
+    const { y, height } = (await bar.boundingBox())!;
+    const content = scroller.locator('[data-allow-body-swipe]');
+    expect(
+      (await content.boundingBox())!.y,
+      'content clears the bar at rest'
+    ).toBeGreaterThanOrEqual(y + height - 1);
+    const { y: cardTop } = (await firstCard.boundingBox())!;
+    await scroller.evaluate((el, delta) => (el.scrollTop = delta), cardTop - y - height / 2);
+
+    // The card's own rect can extend above a scroller that clips it there. Measure the
+    // un-clipped intersection, which must reach into the area behind the stationary bar.
+    const exposedTop = await firstCard.evaluate(
+      (card) =>
+        new Promise<number>((resolve) => {
+          const observer = new IntersectionObserver(([entry]) => {
+            observer.disconnect();
+            resolve(entry?.isIntersecting ? entry.intersectionRect.top : Infinity);
+          });
+          observer.observe(card);
+        })
+    );
+    expect((await bar.boundingBox())!.y).toBeCloseTo(y, 0);
+    expect(exposedTop, `${layout}: card is not clipped below the bar`).toBeLessThan(y + height - 8);
+  };
+  await checkLayout('list');
+  await checkLayout('group');
+});
+
 test('Home opens Welcome and links to the full-width All Threads view', async ({
   page,
 }, testInfo) => {
@@ -193,6 +255,21 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
   const roomBadges = list(page).locator('[data-space-thread-room-badge]');
   await expect(roomBadges.getByText('DM · Paper Pal', { exact: true })).toBeVisible();
   await expect(roomBadges.getByText('Agent · Paper Helper', { exact: true })).toBeVisible();
+  // Both kinds of DM are discoverable here, but neither can consume a personal Live dock pin.
+  const options = page.getByRole('menu', { name: 'Thread options' });
+  const expectNoDockPin = async (title: string) => {
+    await list(page)
+      .getByRole('button', { name: `Open thread: ${title}` })
+      .click({ button: 'right' });
+    await expect(options).toBeVisible();
+    await expect(
+      options.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(options).toBeHidden();
+  };
+  await expectNoDockPin(HUMAN_DM);
+  await expectNoDockPin(AGENT_DM);
   if (process.env.CAPTURE_SHOTS === '1') {
     await page.screenshot({ path: testInfo.outputPath('all-threads.png') });
   }
@@ -232,12 +309,68 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
   await expect(page).toHaveURL(/\/home\/$/);
 });
 
+test('All threads can remove a saved DM sidebar pin without offering to add it again', async ({
+  page,
+}) => {
+  const key = `threadSidebarPreferences:${person.userId}`;
+  await page.evaluate(
+    ({ key, pin }) => localStorage.setItem(key, JSON.stringify({ v: 1, pinnedThreadKeys: [pin] })),
+    { key, pin: humanDmThreadKey }
+  );
+  await page.goto('/threads/');
+  await list(page)
+    .getByRole('button', { name: `Open thread: ${HUMAN_DM}` })
+    .click({ button: 'right' });
+  const options = page.getByRole('menu', { name: 'Thread options' });
+  const unpin = options.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true });
+  await expect(unpin).toBeVisible();
+  await unpin.click();
+  await expect(unpin).toHaveCount(0);
+  await expect(options.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toHaveCount(
+    0
+  );
+  await expect
+    .poll(() => page.evaluate((id) => localStorage.getItem(id), key))
+    .toContain('"pinnedThreadKeys":[]');
+});
+
 test.describe('on phones', () => {
   test.use({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
     reducedMotion: 'reduce',
+  });
+
+  test('the destination picker clears the expanded filters on a short screen', async ({ page }) => {
+    await page.goto('/threads/');
+    await expectThreads(page, TITLES);
+
+    const composer = page.locator('[data-space-composer]');
+    const editor = composer.locator('[contenteditable="true"]');
+    await editor.fill('Fold the paper.');
+    for (let line = 0; line < 6; line += 1) {
+      await editor.press('Shift+Enter');
+      await page.keyboard.insertText('Press the crease.');
+    }
+    const bar = overview(page);
+    await bar.getByRole('button', { name: 'Search threads', exact: true }).tap();
+    await expect(bar.getByRole('textbox', { name: 'Search threads', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 270 });
+
+    await expect
+      .poll(
+        async () => {
+          const { y, height } = (await bar.boundingBox())!;
+          return (await composer.boundingBox())!.y - (y + height);
+        },
+        { message: 'the composer starts below the expanded toolbar' }
+      )
+      .toBeGreaterThanOrEqual(-1);
+    await composer.locator('[data-space-composer-picker] button').tap({ timeout: 5_000 });
+    await expect(
+      page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })
+    ).toBeVisible();
   });
 
   test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({

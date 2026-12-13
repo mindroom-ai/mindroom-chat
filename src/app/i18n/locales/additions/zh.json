@@ -118,6 +118,20 @@
     "cryptoStoreMissing": "此账户的加密存储已丢失，但其设备登录仍然存在。继续操作将替换此设备的身份，并使其他设备上的加密消息和通话无法读取。请移除此账户，然后重新登录。"
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ 添加",
+      "apply": "应用",
+      "calendar": "日历",
+      "choose": "选择一个选项",
+      "clear": "清除",
+      "datePlaceholder": "选择日期",
+      "nextMonth": "下个月",
+      "noOptions": "没有选项",
+      "previousMonth": "上个月",
+      "remove": "移除{{label}}",
+      "search": "搜索选项",
+      "today": "今天"
+    },
     "pageScroll": {
       "scrollbar": "滚动"
     },
@@ -160,6 +174,7 @@
       "next": "更多链接预览"
     },
     "emojiBoard": {
+      "frequentlyUsed": "常用表情",
       "addCustomEmojiName": "名称",
       "cancel": "取消",
       "skinTone": "肤色",
@@ -173,7 +188,10 @@
       }
     },
     "eventReaders": {
-      "close": "关闭"
+      "close": "关闭",
+      "readBy": "已读成员",
+      "empty": "暂无可见的已读回执。",
+      "privacyNote": "这里只列出对这条消息或之后的消息发送过公开已读回执的人。将已读回执设为私密或关闭已读回执的人不会列出。有已读回执并不代表对方确实阅读或确认了消息内容。"
     },
     "imagePackContent": {
       "uploadFailed": "无法上传图片，请重试。",
@@ -243,7 +261,21 @@
     "textViewer": {
       "close": "关闭"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 文档"
+    },
+    "htmlViewer": {
+      "reload": "重新加载",
+      "escaped": "HTML 预览尝试离开沙盒，已停止。"
+    },
+    "attachmentViewer": {
+      "attachments": "附件",
+      "dock": "在侧边面板中打开",
+      "popOut": "在对话框中打开",
+      "closeTab": "关闭 {{name}}",
+      "closeAll": "关闭所有附件",
+      "resize": "调整附件面板大小",
+      "retryLoad": "重试加载",
       "viewMode": "查看模式",
       "rendered": "格式化",
       "raw": "原文",
@@ -503,6 +535,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "配置档",
+      "close": "关闭",
+      "description": "每个配置档都会打开一个独立的应用，拥有自己的图标和账号。",
+      "current": "当前",
+      "open": "打开",
+      "edit": "编辑",
+      "name": "配置档名称",
+      "icon": "应用图标",
+      "chooseImage": "选择图片…",
+      "openOnLaunch": "启动时打开",
+      "delete": "删除",
+      "cancel": "取消",
+      "save": "保存",
+      "create": "新建配置档",
+      "confirmDelete": "要从此设备删除 {{name}} 及其本地账号和数据吗？",
+      "running": "请先关闭此配置档，再将其删除。",
+      "invalidImage": "请选择不超过 10 MB 的 PNG 或 JPEG，每边为 64 至 8192 像素。",
+      "error": "无法完成配置档操作。请重试。",
+      "presets": {
+        "teal": "蓝绿",
+        "cobalt": "钴蓝",
+        "emerald": "翠绿",
+        "violet": "紫色",
+        "crimson": "绯红",
+        "graphite": "石墨灰"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -716,11 +776,17 @@
       "failed": "无法开始聊天，请重试。"
     },
     "homeNav": {
+      "outsideSpaces": "空间之外",
+      "dmsTab": "私聊",
+      "lists": "主页列表",
+      "filterDms": "筛选私聊",
+      "filterAgents": "筛选智能体",
+      "noPeople": "还没有联系人。",
+      "chatBridges": "聊天桥接",
       "options": "首页选项",
       "addRooms": "添加房间",
       "directMessages": "私信",
       "newDirectMessage": "新建私信",
-      "showAllDirectMessages": "显示全部 ({{count}})",
       "agents": "代理",
       "agentActive": "代理正在运行"
     },
@@ -728,6 +794,10 @@
       "options": "私信选项"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "展开或折叠 {{name}} 中的房间",
+      "allThreadsIn": "{{name}} 中的所有话题",
+      "overview": "概览",
+      "overviewOf": "{{name}} 的概览",
       "options": "空间选项",
       "subspaceUnread": "{{name}}，有未读消息",
       "backToParent": "返回 {{name}}",
@@ -889,12 +959,11 @@
     "accountMenu": {
       "open": "打开 {{name}} 的账户菜单",
       "otherAccounts": "其他账户",
-      "manage": "管理"
+      "manage": "管理",
+      "logOut": "退出登录"
     },
     "roomOrder": {
-      "sortRooms": "排序房间",
       "sortHeading": "排序房间",
-      "displayHeading": "显示",
       "recentActivity": "最近活跃",
       "aToZ": "A 到 Z",
       "customOrder": "自定义顺序",
@@ -1099,6 +1168,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "配对这台 Mac 会将它添加到现有配对列表中。其他电脑将保持连接。",
+        "changedRetry": "配对已更改。请查看已配对的电脑列表，然后重试。",
+        "cleanupUnconfirmed": "对此 Mac 的访问权限已撤销，但代理未确认将其从已配对列表中移除。",
+        "empty": "列表中没有已配对的电脑。",
+        "forget": "忘记",
+        "forgetHint": "忘记电脑会将它从此智能体的配对列表中移除，不会更改该电脑上的设置。",
+        "invalidName": "只能使用可打印字符（最多 128 个）。名称不能以“pair:”开头。",
+        "loadFailed": "无法加载已配对的计算机。",
+        "missingThisMac": "这台 Mac 已不再与此智能体配对。重新配对或断开连接会移除此过时条目，以便你重新连接。",
+        "missingThisMacLastController": "这台 Mac 已不再与此智能体配对。重新配对或断开连接会移除此过时条目，并清除这台 Mac 上保存的本地设置。",
+        "name": "电脑名称",
+        "noResponse": "代理未回复有关已配对计算机的请求。",
+        "pairAnother": "配对另一台 Mac",
+        "pairAgain": "重新配对这台 Mac",
+        "rename": "重命名",
+        "thisMac": "这台 Mac",
+        "title": "已配对的电脑"
+      },
       "actions": {
         "allowFullAccess": "允许完全访问",
         "cancel": "取消",
@@ -1198,6 +1286,7 @@
         "statusRuntimeMissing": "缺少运行时"
       },
       "consent": {
+        "sharedDisclosure": "此共享代理由外部运营方运行。只有在你信任该运营方时才允许访问。",
         "fullDisclosure": "{{agent}} 可以查看你的屏幕、控制所有应用，并无需询问即可作为你的 macOS 用户运行 Shell 命令（包括重启后）。可随时从菜单栏停止。",
         "reconnectDescription": "此连接是使用旧版 MindRoom 设置的。请重新连接 {{agent}} 一次，以恢复持续的完全访问。",
         "reconnectHeading": "需重新连接才能启用完全访问",
@@ -1357,6 +1446,246 @@
         "draft": "草稿",
         "groupMemberCount_other": "{{count}} 位成员"
       }
+    },
+    "polls": {
+      "createTitle": "创建投票",
+      "editTitle": "编辑投票",
+      "editSubmit": "保存更改",
+      "poll": "投票",
+      "pollAnswers": "投票选项",
+      "unavailable": "无法显示此投票。",
+      "question": "问题",
+      "answers": "选项",
+      "editorClose": "关闭投票编辑器",
+      "selection": "选择方式",
+      "visibility": "结果可见性",
+      "addAnswer": "添加选项",
+      "multipleChoice": "多选",
+      "maxSelections": "最多可选数量",
+      "disclosed": "公开",
+      "undisclosed": "隐藏",
+      "hiddenResults": "投票结束前不显示结果。",
+      "ended": "投票已结束",
+      "edited": "已编辑",
+      "removeVote": "撤回投票",
+      "closePoll": "结束投票",
+      "closePollTitle": "结束此投票？",
+      "closePollDescription": "结束后无法重新开放，也不能再投票。",
+      "cancel": "取消",
+      "loading": "正在加载投票结果…",
+      "retry": "重新加载投票结果",
+      "incomplete": "部分投票事件未能加载，结果可能不完整。",
+      "viewVoters": "查看投票者",
+      "hideVoters": "隐藏投票者",
+      "voteError": "未能提交你的投票，请重试。",
+      "closeError": "未能结束投票，请重试。",
+      "editError": "未能更新投票，请重试。",
+      "sendingVote": "正在提交投票…",
+      "closing": "正在结束投票…",
+      "noVoters": "暂无投票者",
+      "cannotEdit": "此投票已无法编辑。",
+      "createError": "未能创建投票，请重试。",
+      "validation": {
+        "question": "请输入问题。",
+        "answerCount": "请添加 2 至 10 个选项。",
+        "answerText": "每个选项都必须填写内容。",
+        "duplicateAnswers": "选项不能重复。",
+        "maxSelections": "请设置有效的最多可选数量。",
+        "size": "此投票内容过大，无法发送。"
+      },
+      "singleChoice": "单选",
+      "commandDescription": "在此房间创建投票",
+      "commandKeywords": "投票, 调查, 问卷, 表决",
+      "answer": "选项 {{number, digits}}",
+      "removeAnswer": "删除选项 {{number, digits}}",
+      "moveUp": "上移选项 {{number, digits}}",
+      "moveDown": "下移选项 {{number, digits}}",
+      "visibilityNote": {
+        "disclosed": "投票进行期间，投票者和结果均可见。",
+        "undisclosed": "投票结束前不显示结果。投票记录是 Matrix 事件，并非匿名。"
+      },
+      "upToChoices_other": "最多选 {{count, digits}} 项",
+      "tally_other": "{{count, digits}} 票 · {{percent, digits}}%",
+      "winner": "得票最高"
+    },
+    "savedMessages": {
+      "save": "保存以便稍后查看",
+      "unsave": "从收藏中移除",
+      "saved": "已保存以便稍后查看",
+      "capacity": "收藏已满，请移除一条收藏后再试。",
+      "unsupportedVersion": "收藏为只读。请更新应用后再修改收藏。",
+      "invalid": "无法保存此消息。",
+      "network": "未能更新收藏，请重试。",
+      "tab": "收藏",
+      "empty": "尚未收藏消息。",
+      "showMore": "显示更多收藏消息",
+      "remove": "移除",
+      "unavailableRoom": "此房间已不可用。",
+      "redacted": "此消息已删除。",
+      "undecryptable": "无法解密此消息。",
+      "loading": "正在加载消息…",
+      "fetchError": "无法加载此消息。",
+      "message": "消息"
+    },
+    "forwardMessage": {
+      "action": "转发",
+      "title": "转发消息",
+      "preview": "待转发的消息",
+      "close": "关闭",
+      "cancel": "取消转发",
+      "search": "搜索房间和私聊",
+      "rooms": "房间",
+      "directs": "私信",
+      "room": "房间",
+      "dm": "私聊",
+      "encrypted": "已加密",
+      "empty": "没有匹配的目标。",
+      "thread": "发送至",
+      "timeline": "房间时间线",
+      "untitledThread": "无标题话题",
+      "note": "添加备注（可选）",
+      "includeSourceLink": "附上原消息链接",
+      "sourceLinkDisclosure": "附上链接会向目标中的所有人共享原房间和消息的 ID，包括无法访问原消息的人。",
+      "forwardedFrom": "转发自 ⁨{{room}}⁩",
+      "forwardedMessage": "转发的消息",
+      "agentDisclosure": "此目标中的 AI 智能体可能会自动回复转发的消息。",
+      "allowAgentTrigger": "允许目标中的智能体回复",
+      "agentConfirmationRequired": "转发到此目标前，请确认允许智能体回复。",
+      "send": "发送",
+      "sending": "正在发送…",
+      "encrypted_to_plaintext": "加密房间中的消息只能转发到加密房间。",
+      "encryptedText": "无法转发加密房间中的文本，但仍可将附件转发到其他加密房间。",
+      "longTextLoading": "完整消息仍在加载中。",
+      "longTextUnavailable": "无法加载完整消息。",
+      "tooLarge": "此消息过大，无法作为单个事件转发。",
+      "mediaTooLarge": "此附件超出了转发大小限制。",
+      "invalidMedia": "无法转发此附件。",
+      "noShareableText": "此消息没有可转发的文本。",
+      "unresolvedToolRows": "此消息包含无法安全移除的工具详情。",
+      "invalidSource": "此消息已无法转发。",
+      "invalidTarget": "此目标已不可用，请选择其他目标。",
+      "inactive": "当前账号已更改。请重新打开转发窗口以继续。",
+      "busy": "此消息正在转发中。",
+      "failed": "未能转发此消息，请重试。"
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "此服务器不支持提醒。",
+        "not_found": "此消息或提醒已不可用。",
+        "forbidden": "你无权执行此操作。",
+        "quota": "已达到提醒数量上限。请取消一条待发送提醒后重试。",
+        "conflict": "此提醒正在发送，或已不再处于待发送状态。",
+        "invalid": "请检查提醒时间和备注后重试。",
+        "unavailable": "提醒暂时不可用，请稍后重试。",
+        "network": "无法连接提醒服务。请检查网络连接后重试。",
+        "outcome_unknown": "无法确认更改。请先查看「动态 → 提醒」，再重试。",
+        "cancelled": "请求已取消。"
+      },
+      "create": "提醒我",
+      "edit": "编辑",
+      "close": "关闭",
+      "save": "保存提醒",
+      "saving": "正在保存…",
+      "created": "已设置提醒。",
+      "updated": "已更新提醒。",
+      "time": "提醒时间",
+      "timeInvalid": "请输入有效的日期和时间。",
+      "tooSoon": "请选择至少 30 秒后的时间。",
+      "note": "备注（可选）",
+      "presetsLabel": "预设提醒时间",
+      "presets": {
+        "inTwentyMinutes": "20 分钟后",
+        "inOneHour": "1 小时后",
+        "inThreeHours": "3 小时后",
+        "tomorrow": "明天上午 9:00",
+        "nextMonday": "下周一上午 9:00"
+      },
+      "tab": "提醒",
+      "statuses": {
+        "pending": "待处理",
+        "delivered": "已送达",
+        "cancelled": "已取消",
+        "failed": "失败"
+      },
+      "filter": "提醒状态",
+      "overdue": "已逾期",
+      "cancel": "取消提醒",
+      "cancelling": "正在取消…",
+      "empty": {
+        "pending": "没有待发送的提醒。",
+        "delivered": "没有已送达的提醒。",
+        "cancelled": "没有已取消的提醒。",
+        "failed": "没有发送失败的提醒。"
+      },
+      "loading": "正在加载提醒…",
+      "waitingForNetwork": "正在等待网络连接以加载提醒…",
+      "more": "显示更多提醒",
+      "retry": "重试",
+      "tabWithCount_other": "提醒，{{count, digits}} 条待发送",
+      "editReminder": "编辑提醒"
+    },
+    "agentAudit": {
+      "filters": "智能体活动筛选器",
+      "server": "MindRoom 服务器",
+      "room": "房间",
+      "allRooms": "所有房间",
+      "agent": "智能体名称",
+      "search": "搜索活动",
+      "category": "类别",
+      "allCategories": "所有类别",
+      "status": "状态",
+      "allStatuses": "所有状态",
+      "since": "起始时间",
+      "until": "结束时间",
+      "invalidDate": "请输入有效的日期和时间。",
+      "reversedDates": "起始时间不能晚于结束时间。",
+      "reset": "重置筛选条件",
+      "refresh": "刷新活动",
+      "loadMore": "加载更多",
+      "loadingMore": "正在加载更多活动…",
+      "loading": "正在加载智能体活动…",
+      "empty": "没有符合筛选条件的智能体活动。",
+      "discovering": "正在检查 MindRoom 服务器…",
+      "discoveryUnavailable": "无法通过你的主服务器验证 MindRoom 服务器。",
+      "noDirect": "查看智能体活动需要可直接访问的 MindRoom 服务器。",
+      "signInUnavailable": "无法登录此 MindRoom 服务器。",
+      "invalidResponse": "MindRoom 服务器返回了无效的智能体活动响应。",
+      "unsupported": "此 MindRoom 服务器尚不支持智能体活动。",
+      "notFound": "此操作已不可用，或你无权访问。",
+      "forbidden": "你无权查看此智能体活动。",
+      "unavailable": "智能体活动服务暂时不可用。",
+      "badCursor": "此活动页面已过期，请刷新活动以重新加载。",
+      "invalidQuery": "MindRoom 服务器无法应用这些活动筛选条件。",
+      "network": "无法从 MindRoom 服务器加载智能体活动。",
+      "detail": "操作详情",
+      "loadingDetail": "正在加载操作详情…",
+      "close": "关闭操作详情",
+      "time": "时间",
+      "duration": "时长",
+      "tool": "工具",
+      "requester": "请求者",
+      "source": "来源",
+      "args": "已脱敏的参数",
+      "result": "已脱敏的结果",
+      "error": "已脱敏的错误",
+      "metadata": "元数据",
+      "jump": "跳转到房间或消息",
+      "categories": {
+        "tool_call": "工具调用",
+        "approval": "批准",
+        "delegation": "委派",
+        "schedule": "安排",
+        "external_write": "外部写入"
+      },
+      "statuses": {
+        "completed": "已完成",
+        "approved": "已批准",
+        "denied": "被拒绝",
+        "expired": "已到期",
+        "failed": "失败",
+        "running": "运行中"
+      },
+      "milliseconds": "{{value, digits}} 毫秒"
     }
   },
   "mindroomUi": {
@@ -1365,6 +1694,10 @@
       "forward": "前进"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "删除第一个附件",
+        "deleteFirstAttachmentDescription": "只会删除第一个附件（{{filename}}）。消息的其余部分会保留。此操作无法撤销。"
+      },
       "mindroomMessage": {
         "copySection": "复制",
         "copyAndForkSection": "复制与分支"
@@ -2316,6 +2649,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "智能体操作"
+  },
   "commandPalette": {
     "state": {
       "on": "开",
@@ -2346,8 +2682,17 @@
     "actions": {
       "goActivity": "前往动态",
       "goActivityDescription": "提及、回复和等待你处理的事项",
+      "goAgentActions": "前往智能体操作",
+      "goAgentActionsDescription": "查看各房间中的工具调用及智能体的其他操作",
+      "goAgentActionsKeywords": "审计，日志，历史记录，工具调用，智能体活动，写入外部系统",
       "openCurrentRoomMindroomSettings": "打开 MindRoom 房间设置",
-      "openCurrentRoomMindroomSettingsDescription": "打开 {{room}} 的 MindRoom 设置"
+      "openCurrentRoomMindroomSettingsDescription": "打开 {{room}} 的 MindRoom 设置",
+      "goSaved": "前往收藏",
+      "goSavedDescription": "在动态中打开收藏的消息",
+      "goSavedKeywords": "已收藏消息, 书签, 稍后阅读",
+      "goReminders": "前往提醒",
+      "goRemindersDescription": "在动态中打开消息提醒",
+      "goRemindersKeywords": "提醒, 提醒我, 到期, 待发送提醒"
     },
     "recentVisits": {
       "recentlyOpened": "最近打开",
@@ -2808,23 +3153,22 @@
     "forMe": "与我相关",
     "forMeHint": "只显示你参与过、代理代你发过消息或你已置顶的讨论串",
     "roomForMeHint": "只显示你参与过或代理代你发过消息的讨论串",
-    "emptyForMe": "暂无与你相关的讨论串",
     "group": "分组",
-    "groupHint": "按状态分组",
     "columns": "分栏",
     "columnsHint": "按状态分栏显示",
     "collapseColumn": "折叠{{section}} ({{count}})",
     "expandColumn": "展开{{section}} ({{count}})",
     "foldColumn": "折叠",
     "showMoreInColumn": "再显示 {{count}} 项",
-    "sections": {
-      "working": "进行中",
-      "later": "稍后",
-      "idle": "空闲",
-      "quiet": "安静",
-      "resolved": "已解决"
-    },
     "live": {
+      "title": "活跃话题",
+      "resize": "调整活跃话题面板大小",
+      "groupHint": "按状态对活跃话题分组",
+      "empty": "这里没有活跃话题。",
+      "emptyForMe": "这里没有与你相关的活跃话题。",
+      "outsideTitle": "其他位置待你处理",
+      "outsideSpace": "{{spaceName}} 之外",
+      "outsideEmpty": "其他位置没有待你处理的话题。",
       "tools": "工具",
       "toolsRunning_other": "{{count}} 个运行中",
       "toolsRunningNamed_other": "{{count}} 个运行中：{{names}}",

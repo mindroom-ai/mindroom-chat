@@ -1,4 +1,4 @@
-import { ComponentProps, ReactNode, useId, useLayoutEffect, useRef } from 'react';
+import { ComponentProps, ReactNode, useContext, useId, useLayoutEffect, useRef } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
@@ -8,6 +8,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { setOverlayOpener } from '../lib/overlayFocus';
+import { DialogOpenerContext } from './ModalLayer';
 import * as css from './Modal500.css';
 
 interface Modal500Props {
@@ -19,7 +20,7 @@ interface Modal500Props {
   /**
    * On phones, fill the screen instead of floating inside a margin. Personal settings keep the
    * margin; the other large dialogs (room and space settings, the account switcher, creating a
-   * room or space, "Seen by") fill the screen.
+   * room or space, "Read by") fill the screen.
    */
   fillPhoneScreen?: boolean;
   /**
@@ -81,6 +82,8 @@ export function Modal500({
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const fullScreen = phone && fillPhoneScreen;
   const modalRef = useModalRef(opener);
+  const pauseOpener = useContext(DialogOpenerContext);
+  useLayoutEffect(() => pauseOpener?.(), [pauseOpener]);
   // FocusTrap reads its options only on mount. The callbacks must see the current close lock.
   const close = useLatestRef({ closeDisabled, requestClose });
   const canDismiss = () => {
@@ -101,7 +104,7 @@ export function Modal500({
   // The glass is tinted nearly opaque: settings and the other large dialogs hold dense text, and
   // the page behind them would otherwise read through their menus and lower their contrast.
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
+    <Overlay open backdrop={<OverlayBackdrop />} data-react-aria-top-layer>
       <OverlayCenter className={centerClass(phone, fillPhoneScreen)}>
         <FocusTrap focusTrapOptions={trapOptions}>
           <Modal

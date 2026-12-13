@@ -1,16 +1,20 @@
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { useAtom, useAtomValue } from 'jotai';
 import { Button, Icon, Icons, Spinner, Text } from 'folds';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { IconListSearch } from '@tabler/icons-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
@@ -18,7 +22,19 @@ import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getViewedPlace } from '../navigation/viewedPlace';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
-import { getActivityInvitesPath, getActivityRoomPath, withSearchParam } from '../routes/pathUtils';
+import {
+  getActivityInvitesPath,
+  getActivityRoomPath,
+  getAuditPath,
+  withSearchParam,
+} from '../routes/pathUtils';
+import type { MindroomTransport } from '../computer/mindroomTransport';
+import {
+  reminderRouteKey,
+  useRemindersRoute,
+  useRemindersList,
+} from '../messages/reminders/useReminders';
+import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { useListMotion } from '../ui/listMotion';
 import {
   activityDay,
@@ -31,9 +47,17 @@ import {
 import { markActivityRowsRead } from './activityActions';
 import { activityShowAutomationsAtom, activityUnreadOnlyAtom } from './activityState';
 import { useActivityRows } from './useActivityRows';
-import { ACTIVITY_TABS, ActivityListHeader, ActivityListTabs } from './ActivityListChrome';
+import {
+  ACTIVITY_TABS,
+  ActivityListHeader,
+  ActivityListTabs,
+  isSupplementalView,
+} from './ActivityListChrome';
+import { RemindersList } from './reminders/RemindersList';
+import { SavedList } from './saved/SavedList';
 import { ActivityRowItem } from './ActivityRowItem';
 import { ActivityInvitesRow, INVITES_GATHERED_FROM } from './ActivityInvitesRow';
+import { useActivityViewTab } from './useActivityViewTab';
 import * as css from './ActivityList.css';
 
 const PAGE_SIZE = 40;
@@ -52,6 +76,8 @@ type ActivityListProps = {
   variant: 'popover' | 'page' | 'sheet';
   /** Called after the list opened a thread, a room or the invite list, so a popover or sheet can close. */
   onNavigate?: () => void;
+  /** Closes a popover or sheet without opening the Activity navigation panel. */
+  onClose?: () => void;
   /** Opens the Activity page; offered by the popover. */
   onExpand?: () => void;
 };
@@ -66,13 +92,53 @@ const rowPath = (roomSegment: string, row: ActivityRow): string =>
  * Activity's list: tabs, the Unread switch and Mark all read, then the rows, what waits for an
  * answer first and the rest under day dividers, and how many automation runs it leaves out.
  */
-export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProps) {
+export function ActivityList(props: ActivityListProps) {
+  return useContext(QueryClientContext) ? (
+    <ActivityListWithReminders {...props} />
+  ) : (
+    <ActivityListContent {...props} />
+  );
+}
+
+function ActivityListWithReminders(props: ActivityListProps) {
+  const { candidates, discoveryPending } = useRemindersTransports();
+  const { route: selectedRoute, availability, checking } = useRemindersRoute(candidates);
+  const route = availability === 'available' ? selectedRoute : undefined;
+  const { items } = useRemindersList(route, 'pending');
+  return (
+    <ActivityListContent
+      {...props}
+      route={route}
+      remindersLoading={discoveryPending || checking}
+      remindersUnavailable={!!selectedRoute && availability === undefined}
+      pendingRemindersCount={items?.length}
+    />
+  );
+}
+
+function ActivityListContent({
+  variant,
+  onNavigate,
+  onClose,
+  onExpand,
+  route,
+  remindersLoading = false,
+  remindersUnavailable = false,
+  pendingRemindersCount,
+}: ActivityListProps & {
+  route?: MindroomTransport;
+  remindersLoading?: boolean;
+  remindersUnavailable?: boolean;
+  pendingRemindersCount?: number;
+}) {
   const result = useActivityRows();
   const { rows, hiddenAutomations, loading = false } = result;
   const { t } = useTranslation();
-  const [tab, setTab] = useState<ActivityTab>('all');
-  const mx = useMatrixClient();
+  const auditAvailable = useAgentAuditAvailable();
+  const location = useLocation();
   const navigate = useNavigate();
+  const { activeView, selectView, tab } = useActivityViewTab(variant === 'page');
+  const mx = useMatrixClient();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
   const [showAutomations, setShowAutomations] = useAtom(activityShowAutomationsAtom);
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
@@ -80,7 +146,7 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
 
   // Every pending invite, also those Activity leaves out as spam: the list sorts them.
   const hasInvites = useAtomValue(allInvitesAtom).length > 0;
-  const place = getViewedPlace(mx, useLocation());
+  const place = getViewedPlace(mx, location);
   // The row of the thread, or the invite's room, that the page shows beside the list.
   const { roomId: shownRoomId, threadId: shownThreadId } = place;
   const isCurrent = useCallback(
@@ -105,7 +171,7 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // The window over the ordinary rows belongs to one filter: a tab or Unread change, automation
   // runs shown or hidden, and the loaded index each start it again at one page, from the first
   // render on. The last two come with the rows, which arrive a commit after their switch.
-  const filterKey = `${tab}:${unreadOnly}:${result.showAutomations}:${loading}`;
+  const filterKey = `${activeView}:${unreadOnly}:${result.showAutomations}:${loading}`;
   const [paged, setPaged] = useState({ filterKey, limit: PAGE_SIZE });
   if (paged.filterKey !== filterKey) setPaged({ filterKey, limit: PAGE_SIZE });
   const limit = paged.filterKey === filterKey ? paged.limit : PAGE_SIZE;
@@ -144,7 +210,9 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // Senders are named from the member lists, which a room the user has not opened lacks.
   const namesVersion = useLoadedRoomMembers(
     mx,
-    visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
+    isSupplementalView(activeView)
+      ? []
+      : visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
   );
 
   // Show more appends a page when it is activated and when it nears the view. Its focus then
@@ -222,69 +290,81 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
     <div className={css.List} data-activity-list={variant}>
       <ActivityListHeader
         variant={variant}
+        view={activeView}
         unreadOnly={unreadOnly}
         onUnreadOnlyChange={setUnreadOnly}
         onMarkAllRead={() => void markActivityRowsRead(mx, rows, hideActivity)}
         onExpand={onExpand}
       />
-      <ActivityListTabs tab={tab} unreadByTab={unreadByTab} onSelectTab={setTab} />
-      {shown.length === 0 ? (
-        <div className={css.Empty}>
-          {/* Before the index scanned the rooms, an empty list says nothing yet. */}
-          {loading ? (
-            <>
-              <Spinner size="400" variant="Secondary" />
-              <Text size="T200" priority="300">
-                {t('sharedUi.threadsView.loadingThreads')}
-              </Text>
-            </>
-          ) : (
-            <>
-              <Icon size="400" src={Icons.Bell} />
-              <Text size="H6">{t('activity.caughtUp')}</Text>
-              <Text size="T200" priority="300">
-                {t('activity.caughtUpDescription')}
-              </Text>
-            </>
-          )}
+      <ActivityListTabs
+        tab={activeView}
+        unreadByTab={unreadByTab}
+        onSelectTab={selectView}
+        remindersAvailable={!!route || activeView === 'reminders'}
+        pendingRemindersCount={pendingRemindersCount}
+      />
+      {auditAvailable && (
+        <Link
+          className={css.AuditLink}
+          to={getAuditPath()}
+          onClick={(event) => {
+            if (event.defaultPrevented || event.button !== 0) return;
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            onClose?.();
+          }}
+        >
+          <IconListSearch size={18} aria-hidden="true" />
+          <Text as="span" size="T300" className={css.Grow}>
+            {t('agentAudit.title')}
+          </Text>
+          <Icon size="100" src={Icons.ChevronRight} aria-hidden="true" data-directional />
+        </Link>
+      )}
+      {activeView === 'reminders' && route ? (
+        <RemindersList key={reminderRouteKey(route)} route={route} onNavigate={onNavigate} />
+      ) : activeView === 'reminders' ? (
+        <div role="status" className={css.Empty}>
+          {remindersLoading && <Spinner size="400" variant="Secondary" />}
+          <Text size="T200">
+            {t(
+              remindersLoading
+                ? 'featureUi.reminders.loading'
+                : remindersUnavailable
+                  ? 'featureUi.reminders.errors.unavailable'
+                  : 'featureUi.reminders.errors.unsupported'
+            )}
+          </Text>
         </div>
+      ) : activeView === 'saved' ? (
+        <SavedList onNavigate={onNavigate} />
       ) : (
         <>
-          <div ref={rowsRef} role="list" className={css.Rows}>
-            {listMotion}
-            {waitingRows.map((row) => (
-              <div role="listitem" key={row.key} data-motion-row={row.key}>
-                <ActivityRowItem
-                  row={row}
-                  onOpen={open}
-                  namesVersion={namesVersion}
-                  current={isCurrent(row)}
-                />
-              </div>
-            ))}
-            {gathered && (
-              <div role="listitem" data-motion-row="invites">
-                <ActivityInvitesRow invites={invites} onOpen={openInvites} />
-              </div>
-            )}
-            {visibleRest.map((row, index) => {
-              const day = activityDay(row.ts, now);
-              const previous = visibleRest[index - 1];
-              const divider = !previous || activityDay(previous.ts, now) !== day;
-              return (
-                <Fragment key={row.key}>
-                  {divider && (
-                    <Text
-                      size="L400"
-                      priority="300"
-                      className={css.Divider}
-                      role="presentation"
-                      data-motion-row={`day:${day}`}
-                    >
-                      {t(`activity.days.${day}`)}
-                    </Text>
-                  )}
-                  <div role="listitem" data-motion-row={row.key}>
+          {shown.length === 0 ? (
+            <div className={css.Empty}>
+              {/* Before the index scanned the rooms, an empty list says nothing yet. */}
+              {loading ? (
+                <>
+                  <Spinner size="400" variant="Secondary" />
+                  <Text size="T200" priority="300">
+                    {t('sharedUi.threadsView.loadingThreads')}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Icon size="400" src={Icons.Bell} />
+                  <Text size="H6">{t('activity.caughtUp')}</Text>
+                  <Text size="T200" priority="300">
+                    {t('activity.caughtUpDescription')}
+                  </Text>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              <div ref={rowsRef} role="list" className={css.Rows}>
+                {listMotion}
+                {waitingRows.map((row) => (
+                  <div role="listitem" key={row.key} data-motion-row={row.key}>
                     <ActivityRowItem
                       row={row}
                       onOpen={open}
@@ -292,65 +372,104 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
                       current={isCurrent(row)}
                     />
                   </div>
-                </Fragment>
-              );
-            })}
-          </div>
-          {hasMore && (
-            <div ref={moreRef} className={css.ShowMore}>
-              <Button size="300" variant="Secondary" fill="None" radii="300" onClick={appendPage}>
-                <Text size="B300">{t('threadsPage.showMore')}</Text>
+                ))}
+                {gathered && (
+                  <div role="listitem" data-motion-row="invites">
+                    <ActivityInvitesRow invites={invites} onOpen={openInvites} />
+                  </div>
+                )}
+                {visibleRest.map((row, index) => {
+                  const day = activityDay(row.ts, now);
+                  const previous = visibleRest[index - 1];
+                  const divider = !previous || activityDay(previous.ts, now) !== day;
+                  return (
+                    <Fragment key={row.key}>
+                      {divider && (
+                        <Text
+                          size="L400"
+                          priority="300"
+                          className={css.Divider}
+                          role="presentation"
+                          data-motion-row={`day:${day}`}
+                        >
+                          {t(`activity.days.${day}`)}
+                        </Text>
+                      )}
+                      <div role="listitem" data-motion-row={row.key}>
+                        <ActivityRowItem
+                          row={row}
+                          onOpen={open}
+                          namesVersion={namesVersion}
+                          current={isCurrent(row)}
+                        />
+                      </div>
+                    </Fragment>
+                  );
+                })}
+              </div>
+              {hasMore && (
+                <div ref={moreRef} className={css.ShowMore}>
+                  <Button
+                    size="300"
+                    variant="Secondary"
+                    fill="None"
+                    radii="300"
+                    onClick={appendPage}
+                  >
+                    <Text size="B300">{t('threadsPage.showMore')}</Text>
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+          {(hiddenAutomations > 0 || showAutomations) && (
+            <div className={css.Footer}>
+              <Icon size="100" src={Icons.Thread} />
+              {showAutomations ? (
+                <Button
+                  size="300"
+                  variant="Secondary"
+                  fill="None"
+                  radii="300"
+                  className={css.ActionButton}
+                  onClick={() => setShowAutomations(false)}
+                >
+                  <Text size="B300">{t('activity.hideAutomations')}</Text>
+                </Button>
+              ) : (
+                <>
+                  <Text size="T200" className={css.FooterText}>
+                    {t('activity.automationsHidden', { count: hiddenAutomations })}
+                  </Text>
+                  <Button
+                    size="300"
+                    variant="Primary"
+                    fill="None"
+                    radii="300"
+                    className={css.ActionButton}
+                    onClick={() => setShowAutomations(true)}
+                  >
+                    <Text size="B300">{t('activity.showAutomations')}</Text>
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          {hasInvites && (
+            <div className={css.Footer}>
+              <Button
+                size="300"
+                variant="Secondary"
+                fill="None"
+                radii="300"
+                className={css.ActionButton}
+                onClick={openInvites}
+              >
+                <Text size="B300">{t('activity.allInvites')}</Text>
               </Button>
             </div>
           )}
         </>
-      )}
-      {(hiddenAutomations > 0 || showAutomations) && (
-        <div className={css.Footer}>
-          <Icon size="100" src={Icons.Thread} />
-          {showAutomations ? (
-            <Button
-              size="300"
-              variant="Secondary"
-              fill="None"
-              radii="300"
-              className={css.ActionButton}
-              onClick={() => setShowAutomations(false)}
-            >
-              <Text size="B300">{t('activity.hideAutomations')}</Text>
-            </Button>
-          ) : (
-            <>
-              <Text size="T200" className={css.FooterText}>
-                {t('activity.automationsHidden', { count: hiddenAutomations })}
-              </Text>
-              <Button
-                size="300"
-                variant="Primary"
-                fill="None"
-                radii="300"
-                className={css.ActionButton}
-                onClick={() => setShowAutomations(true)}
-              >
-                <Text size="B300">{t('activity.showAutomations')}</Text>
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-      {hasInvites && (
-        <div className={css.Footer}>
-          <Button
-            size="300"
-            variant="Secondary"
-            fill="None"
-            radii="300"
-            className={css.ActionButton}
-            onClick={openInvites}
-          >
-            <Text size="B300">{t('activity.allInvites')}</Text>
-          </Button>
-        </div>
       )}
     </div>
   );

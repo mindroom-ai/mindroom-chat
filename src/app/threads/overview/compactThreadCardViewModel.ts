@@ -240,6 +240,9 @@ type BuildCompactThreadCardViewModelFromRecordOptions = {
   locale?: string;
 };
 
+export const displayThreadMessageCount = (record: ThreadRecord): number =>
+  Math.max(0, record.presentation.messageCount - (record.foldedAttachmentReplies ?? 0));
+
 export const buildCompactThreadCardViewModelFromRecord = ({
   record,
   room,
@@ -254,6 +257,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   locale,
 }: BuildCompactThreadCardViewModelFromRecordOptions): CompactThreadCardViewModel => {
   const { presentation, status } = record;
+  const messageCount = displayThreadMessageCount(record);
   const titleText = getCompactThreadTitleText(room, presentation, t);
   const replyPreviewText = localizeThreadPreview(
     presentation.latestReplyPreviewText,
@@ -269,7 +273,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     room,
     replyPreviewText ??
       rootPreviewText ??
-      (presentation.messageCount > 0
+      (messageCount > 0
         ? titleText
         : (t?.('mindroomUi.threads.compactThreadCardViewModel.noRepliesYet') ?? 'No replies yet'))
   );
@@ -291,8 +295,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
       : undefined) ??
     (previewSenderId ? (getMxIdLocalPart(previewSenderId) ?? previewSenderId) : undefined);
   // A root nobody answered, which the card titles with its own text, says so rather than repeat it.
-  const repeatsTitle =
-    presentation.messageCount === 0 && !replyPreviewText && !presentation.summaryText;
+  const repeatsTitle = messageCount === 0 && !replyPreviewText && !presentation.summaryText;
   const isPlainHookAlert =
     repeatsTitle &&
     !presentation.summaryInfo &&
@@ -351,9 +354,9 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     isPlainHookAlert: isPlainHookAlert ? true : undefined,
     primarySummaryText: getThreadPrimarySummaryText(presentation),
     recentThreadSummaryText: presentation.recentThreadSummaryText,
-    messageCount: presentation.messageCount,
-    messageCountLabel: getCompactThreadMessageCountLabel(presentation.messageCount, t, locale),
-    messageCountText: formatCompactThreadMessageCount(presentation.messageCount, locale),
+    messageCount,
+    messageCountLabel: getCompactThreadMessageCountLabel(messageCount, t, locale),
+    messageCountText: formatCompactThreadMessageCount(messageCount, locale),
     attentionState,
     attentionStatusText: getCompactThreadAttentionStatusText(attentionState, t),
     participants: getCompactThreadParticipants({
@@ -534,6 +537,7 @@ export const useCompactThreadCardViewModels = ({
         record.roomId,
         record.threadRootId,
         record.presentation,
+        record.foldedAttachmentReplies ?? 0,
         record.status,
         workflow,
         // Read from the SDK room, which may not hold the root yet when the record is built.

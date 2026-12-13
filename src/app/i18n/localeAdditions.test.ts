@@ -46,11 +46,21 @@ const overlayCodes = readdirSync(ADDITIONS_DIR)
 
 describe('language overlays (locales/additions/<code>.json)', () => {
   it.each([DEFAULT_LANGUAGE_CODE, ...overlayCodes])(
-    '%s names the shared sidebar section Later',
+    '%s has localized sidebar and workflow labels',
     (code) => {
       const values = new Map(leaves(readTree(`${ADDITIONS_DIR}${code}.json`)));
-      expect(values.get('threadNav.sections.later')).toBe(values.get('thread.workflow.later'));
-      expect(values.has('threadNav.sections.snoozed')).toBe(false);
+      expect(values.get('featureUi.homeNav.outsideSpaces')).toBeTruthy();
+      const overview = values.get('featureUi.spaceNav.overview');
+      expect(overview).toBeTruthy();
+      const overviewOf = values.get('featureUi.spaceNav.overviewOf');
+      expect(overviewOf?.toLocaleLowerCase(code)).toContain(overview?.toLocaleLowerCase(code));
+      expect(overviewOf).toContain('{{name}}');
+      expect(values.get('featureUi.spaceNav.allThreadsIn')?.toLocaleLowerCase(code)).toContain(
+        values.get('home.recent.allThreads')?.toLocaleLowerCase(code)
+      );
+      expect(values.get('threadNav.live.title')).toBeTruthy();
+      expect(values.get('thread.workflow.needsYou')).toBeTruthy();
+      expect(values.get('thread.workflow.working')).toBeTruthy();
     }
   );
 
@@ -161,9 +171,12 @@ describe('i18n backend with a language overlay', () => {
 
     expect(i18n.t('settings.general.language.appLanguage')).toBe('Sprache der App');
     expect(i18n.t('sharedUi.passwordInput.show')).toBe('Aus dem Katalog');
+    expect(i18n.t('sharedUi.emojiBoard.frequentlyUsed')).toBe('Häufig verwendet');
     expect(i18n.t('sharedUi.passwordInput.hide')).toBe(
       germanText.get('sharedUi.passwordInput.hide')
     );
+    expect(i18n.t('featureUi.desktopAccess.computers.title')).toBe('Gekoppelte Computer');
+    expect(i18n.t('featureUi.desktopAccess.computers.pairAgain')).toBe('Diesen Mac erneut koppeln');
     expect(i18n.t('mindroomUi.notifications.invitation.body', { count: 3 })).toBe(
       germanText.get('mindroomUi.notifications.invitation.body_other')?.replace('{{count}}', '3')
     );

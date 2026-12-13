@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { Box, Spinner } from 'folds';
+import { FilterBarSlot } from '../ui/FilterBarSlot';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
@@ -75,7 +76,7 @@ import { collectThreadWriterIds, recordThreadWriters } from '../event-store/thre
 import { useThreadWritersBackfill } from '../threads/overview/useThreadWritersBackfill';
 import type { FetchedRelationOverviewUpdateOptions } from '../threads/overview/threadOverviewCacheHydration';
 import { countsRoomRows } from './roomTimelineClassicRows';
-import { FilterBarSlot, roomViewStyleUnder } from './RoomTimelineOverlays';
+import { roomViewStyleUnder } from './RoomTimelineOverlays';
 import { useTimelineEnvironment, useTrustedRoomAccounts } from './TimelineViewport';
 import { useTimelineExpansionState } from './message-rendering/useTimelineMessageFeature';
 import {
@@ -738,6 +739,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     paginateRoom,
     threadIndex,
     windowState,
+    renderableEvents,
     loadedWindowRows,
     classicRows,
     compactCards,

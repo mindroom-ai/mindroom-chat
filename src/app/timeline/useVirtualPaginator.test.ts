@@ -35,6 +35,7 @@ type PaginatorHarnessProps = {
   shouldSuppressPagination?: () => boolean;
   deferAutomaticPagination?: (retry: () => boolean) => boolean;
   onEnd?: (back: boolean) => void;
+  getPinnedRange?: () => { start: number; end: number } | undefined;
 };
 
 function PaginatorHarness({
@@ -48,6 +49,7 @@ function PaginatorHarness({
   shouldSuppressPagination,
   deferAutomaticPagination,
   onEnd,
+  getPinnedRange,
 }: PaginatorHarnessProps) {
   const [range, setRange] = React.useState(initialRange);
   const paginator = useVirtualPaginator({
@@ -63,6 +65,7 @@ function PaginatorHarness({
     shouldSuppressPagination,
     ...{ deferAutomaticPagination },
     onEnd,
+    getPinnedRange,
   });
 
   React.useLayoutEffect(() => {
@@ -79,6 +82,52 @@ const makeRect = (top: number, height: number) => ({
 });
 
 describe('useVirtualPaginator', () => {
+  it.each([
+    { direction: 'B', scrollTop: 100, expected: { start: 0, end: 53 } },
+    { direction: 'F', scrollTop: 580, expected: { start: 51, end: 70 } },
+  ])(
+    'keeps offscreen selected rows while paginating towards $direction',
+    ({ direction, scrollTop, expected }) => {
+      const anchor = {
+        getAttribute: () => direction,
+        getBoundingClientRect: () => makeRect(20, 10),
+      } as unknown as Element;
+      const root = {
+        offsetHeight: 100,
+        scrollTop,
+        getBoundingClientRect: () => makeRect(0, 100),
+        querySelector: () => null,
+      } as unknown as HTMLElement;
+      const onRangeChange = vi.fn();
+      let renderer: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(
+          React.createElement(PaginatorHarness, {
+            initialRange: { start: 10, end: 60 },
+            getScrollElement: () => root,
+            getItemElement: (index) =>
+              ({
+                offsetParent: root,
+                offsetTop: index * 10,
+                clientHeight: 10,
+                getBoundingClientRect: () => makeRect(index * 10 - scrollTop, 10),
+              }) as unknown as HTMLElement,
+            onApi: () => {},
+            onRangeChange,
+            getPinnedRange: () => ({ start: 51, end: 53 }),
+          })
+        );
+      });
+      act(() =>
+        intersectionState.callback?.([
+          { target: anchor, isIntersecting: true } as IntersectionObserverEntry,
+        ])
+      );
+      expect(onRangeChange).toHaveBeenCalledWith(expected);
+      act(() => renderer.unmount());
+    }
+  );
+
   it.each(['disabled', 'cancelled', 'completed', 'absent', 'active'])(
     'dispatches a forward-only intersection with both sentinels visible (%s owner)',
     (state) => {
@@ -651,5 +700,84 @@ describe('useVirtualPaginator', () => {
       top: -80,
       behavior: 'instant',
     });
+  });
+
+  it('defers ResizeObserver rechecks to one coalesced macrotask and cancels on unmount', () => {
+    vi.useFakeTimers();
+    let roCallback: ResizeObserverCallback | undefined;
+    const disconnect = vi.fn();
+    class StubResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+    const onRangeChange = vi.fn();
+    const scrollElement = {
+      offsetTop: 0,
+      offsetHeight: 100,
+      scrollHeight: 1000,
+      scrollTop: 0,
+      getBoundingClientRect: () => makeRect(0, 100),
+      querySelector: () => null,
+      scrollBy: vi.fn(),
+    } as unknown as HTMLElement;
+
+    let paginator: ReturnType<typeof useVirtualPaginator> | undefined;
+    const backAnchor = {
+      setAttribute: vi.fn(),
+      getBoundingClientRect: () => makeRect(10, 10),
+    } as unknown as HTMLElement;
+    let renderer!: ReturnType<typeof create>;
+    try {
+      act(() => {
+        renderer = create(
+          React.createElement(PaginatorHarness, {
+            initialRange: { start: 20, end: 30 },
+            getScrollElement: () => scrollElement,
+            onApi: (api) => {
+              paginator = api;
+            },
+            onRangeChange,
+          })
+        );
+      });
+      paginator!.observeBackAnchor(backAnchor);
+      expect(roCallback).toBeDefined();
+
+      // Multiple ResizeObserver notifications inside the same pass must not paginate synchronously
+      // and must coalesce into a single macrotask recheck.
+      act(() => {
+        roCallback!([], {} as ResizeObserver);
+        roCallback!([], {} as ResizeObserver);
+      });
+      expect(onRangeChange).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(onRangeChange).toHaveBeenCalledTimes(1);
+
+      // Unmounting cancels any pending ResizeObserver macrotask recheck.
+      onRangeChange.mockClear();
+      act(() => {
+        roCallback!([], {} as ResizeObserver);
+        expect(vi.getTimerCount()).toBe(1);
+        renderer.unmount();
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(disconnect).toHaveBeenCalledTimes(1);
+      expect(onRangeChange).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 });

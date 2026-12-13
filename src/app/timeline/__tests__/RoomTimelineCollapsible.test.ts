@@ -242,6 +242,7 @@ vi.mock('../useVirtualPaginator', () => ({
       ),
     scrollToItem: vi.fn(() => false),
     scrollToElement: vi.fn(() => false),
+    cancelScroll: vi.fn(),
     observeBackAnchor: vi.fn(),
     observeFrontAnchor: vi.fn(),
   }),
@@ -365,6 +366,7 @@ vi.mock('../RoomTimeline.css', () => ({
   JumpToLatestFloat: 'JumpToLatestFloat',
   JumpToLatestLabel: 'JumpToLatestLabel',
   TimelineFloat: () => 'TimelineFloat',
+  VirtualGeometry: 'VirtualGeometry',
 }));
 
 vi.mock('../TimelineMinimap.css', () => ({
@@ -556,6 +558,9 @@ vi.mock('../../ui/media/Media', () => ({
 vi.mock('../../messages/viewers/ImageViewer', () => ({
   ImageViewer: passthrough,
 }));
+
+// The Node harness has no DOM for the fork dialog's focus listeners.
+vi.mock('../../threads/fork/ForkToRoomDialog', () => ({ ForkToRoomDialog: () => null }));
 
 vi.mock('../../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),

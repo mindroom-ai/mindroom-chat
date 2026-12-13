@@ -5,6 +5,7 @@ import {
   matrixFetch,
   sendRoomMessage,
   sendStateEvent,
+  setAccountData,
   type MatrixSession,
 } from '../helpers/matrix';
 import { createRoom } from '../helpers/createRoom';
@@ -48,7 +49,7 @@ const row = (page: Page, nav: string, roomId: string) =>
 type SavedRoomOrder = {
   lists?: Record<string, unknown>;
   modes?: Record<string, unknown>;
-  showTimes?: Record<string, unknown>;
+  showTimes?: boolean;
 };
 
 /** The stored `io.mindroom.room_order` account data, straight from the homeserver. */
@@ -184,9 +185,14 @@ test('a room dragged above another keeps its place after a reload and on a secon
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, cedar, birch]);
   await expect.poll(() => savedLists(account)).toEqual({ home: [alder, cedar, birch] });
 
-  // Home's Sort rooms menu switches back to A to Z while preserving the saved Custom order.
-  await page.getByRole('button', { name: 'Sort rooms' }).click();
-  await page.getByRole('menuitemradio', { name: 'A to Z' }).click();
+  // Outside spaces offers sort choices immediately and leaves the saved Custom order intact.
+  const outsideOptions = page.getByRole('button', { name: 'Outside spaces options', exact: true });
+  const sortMenu = page.getByRole('menu', { name: 'Outside spaces options', exact: true });
+  const customOrder = sortMenu.getByRole('menuitemradio', { name: /Custom order/ });
+  await outsideOptions.click();
+  await expect(customOrder).toHaveAttribute('aria-checked', 'true');
+  await expect(sortMenu.getByRole('menuitemcheckbox')).toHaveCount(0);
+  await sortMenu.getByRole('menuitemradio', { name: 'A to Z' }).click();
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, birch, cedar]);
   await expect
     .poll(() => savedRoomOrder(account))
@@ -196,9 +202,9 @@ test('a room dragged above another keeps its place after a reload and on a secon
     });
 
   // Switching back to Custom order restores the preserved custom list.
-  await page.getByRole('button', { name: 'Sort rooms' }).click();
-  await expect(page.getByRole('menuitemradio', { name: /Custom order/ })).toContainText('Saved');
-  await page.getByRole('menuitemradio', { name: /Custom order/ }).click();
+  await outsideOptions.click();
+  await expect(customOrder).toContainText('Saved');
+  await customOrder.click();
   await expect.poll(() => rowOrder(page, 'Home')).toEqual([alder, cedar, birch]);
 });
 
@@ -241,8 +247,17 @@ test('a room dragged slowly moves without opening it or reloading the page', asy
 test("a space's rooms and the rail's spaces move by drag and drop", async ({ page }) => {
   test.setTimeout(240_000);
   const account = await registerAndLogin('space');
-  const grove = await createRoom(HOMESERVER, account.accessToken, { name: 'Grove', space: true });
-  const meadow = await createRoom(HOMESERVER, account.accessToken, { name: 'Meadow', space: true });
+  const grove = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Grove',
+    space: true,
+  });
+  const meadow = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Meadow',
+    space: true,
+  });
+  await setAccountData(HOMESERVER, account.accessToken, account.userId, 'io.mindroom.spaces', {
+    sidebar: [grove, meadow],
+  });
   const roomIds: string[] = [];
   for (const name of ['Dahlia', 'Elm', 'Fern']) {
     const roomId = await createRoom(HOMESERVER, account.accessToken, { name });
@@ -320,8 +335,7 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   await addRoomToSpace(HOMESERVER, account.accessToken, canopy, dahlia);
 
   await signIn(page, account);
-  const rail = page.getByRole('group', { name: 'Spaces' });
-  await rail.locator(`button[data-id="${grove}"]`).click();
+  await page.locator('button[data-space-focus]', { hasText: 'Grove' }).click();
   await expect
     .poll(() => rowOrder(page, 'Grove'), { timeout: 30_000 })
     .toEqual([alder, birch, cedar, dahlia]);
@@ -331,12 +345,16 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   await expect.poll(() => rowOrder(page, 'Grove')).toEqual([birch, alder, cedar, dahlia]);
   await expect.poll(() => savedLists(account)).toEqual({ [grove]: [birch, alder] });
 
-  // Open Grove's Sort rooms menu: enable Show activity times, then switch to Recent activity.
+  // In Space Options, enable Show activity times, then switch to Recent activity.
   const groveNav = page.getByRole('navigation', { name: 'Grove', exact: true });
-  await groveNav.getByRole('button', { name: 'Sort rooms' }).click();
+  const spaceOptions = groveNav.getByRole('button', { name: 'Space Options', exact: true });
+  await expect(groveNav.getByRole('button', { name: 'Sort rooms', exact: true })).toHaveCount(0);
+  await spaceOptions.click();
   const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
   await showTimesToggle.click();
   await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
+  const sortRooms = page.getByRole('menuitem', { name: /^Sort rooms/ });
+  await sortRooms.click();
   await page.getByRole('menuitemradio', { name: 'Recent activity' }).click();
 
   // Send live messages: Birch first, then Alder so Alder moves to the top; Dahlia moves above Cedar.
@@ -377,6 +395,7 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   // Override Canopy sub-space to A to Z independently of Grove.
   await groveNav.getByRole('button', { name: 'Canopy', exact: true }).hover();
   await groveNav.getByRole('button', { name: 'Canopy options' }).click();
+  await sortRooms.click();
   await expect(page.getByRole('menuitemradio', { name: 'Match space (Recent)' })).toHaveAttribute(
     'aria-checked',
     'true'
@@ -387,11 +406,13 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   // Reset Canopy back to Match space (Recent).
   await groveNav.getByRole('button', { name: 'Canopy', exact: true }).hover();
   await groveNav.getByRole('button', { name: 'Canopy options' }).click();
+  await sortRooms.click();
   await page.getByRole('menuitemradio', { name: 'Match space (Recent)' }).click();
   await expect.poll(() => rowOrder(page, 'Grove')).toEqual([alder, birch, dahlia, cedar]);
 
   // Switching Grove back to Custom order restores Grove's [birch, alder] and freezes Canopy's [dahlia, cedar].
-  await groveNav.getByRole('button', { name: 'Sort rooms' }).click();
+  await spaceOptions.click();
+  await sortRooms.click();
   await expect(page.getByRole('menuitemradio', { name: /Custom order/ })).toContainText('Saved');
   await page.getByRole('menuitemradio', { name: /Custom order/ }).click();
   await expect.poll(() => rowOrder(page, 'Grove')).toEqual([birch, alder, dahlia, cedar]);
@@ -400,7 +421,7 @@ test('sorts by recent activity with activity times, preserves custom order, and 
     .toEqual({
       lists: { [grove]: [birch, alder], [canopy]: [dahlia, cedar] },
       modes: { [grove]: 'manual', [canopy]: 'inherit' },
-      showTimes: { [grove]: true },
+      showTimes: true,
     });
 
   // Reload preserves the mode and activity times.
@@ -410,4 +431,24 @@ test('sorts by recent activity with activity times, preserves custom order, and 
     .toEqual([birch, alder, dahlia, cedar]);
   await page.mouse.move(0, 0);
   await expect(row(page, 'Grove', birch).locator('[data-room-activity-time]')).toBeVisible();
+
+  // The preference set in Space Options is on in Home; turning it off there clears it globally.
+  await page
+    .getByRole('navigation', { name: 'Main', exact: true })
+    .getByRole('button', { name: 'Home', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Home Options', exact: true }).click();
+  await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
+  await showTimesToggle.click();
+  await expect(showTimesToggle).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => savedRoomOrder(account))
+    .toEqual({
+      lists: { [grove]: [birch, alder], [canopy]: [dahlia, cedar] },
+      modes: { [grove]: 'manual', [canopy]: 'inherit' },
+    });
+  await page.locator('button[data-space-focus]', { hasText: 'Grove' }).click();
+  await expect(row(page, 'Grove', birch)).toBeVisible();
+  await expect(row(page, 'Grove', birch).locator('[data-room-activity-time]')).toHaveCount(0);
 });

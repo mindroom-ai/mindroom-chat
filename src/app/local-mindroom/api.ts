@@ -27,6 +27,8 @@ export type LocalMindroomPairDevice = {
 
 export type LocalMindroomConnectionsResponse = {
   connections: LocalMindroomConnection[];
+  /** Shared agents eligible for desktop pairing, not connections. An empty namespace denotes an exempt installation. */
+  desktop_pairing_shares?: { user_id: string; agent_name: string; namespace: string }[];
 };
 
 const LOCAL_MINDROOM_API_PATH = '/v1/local-mindroom';

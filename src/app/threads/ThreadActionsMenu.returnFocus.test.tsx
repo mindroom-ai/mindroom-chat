@@ -15,7 +15,6 @@ import {
 import { threadIgnoreUndoAtom } from './ignore/threadIgnoreUndo';
 import { ThreadActionsMenu } from './ThreadActionsMenu';
 
-vi.mock('./ThreadContextBanner.css', () => ({ TagPickerInput: 'i', TagPickerInputContainer: 'c' }));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
@@ -38,7 +37,12 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) 
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content }: { content: React.ReactNode }) => content,
+  PopOut: ({ children, content, anchor }: React.ComponentProps<typeof import('folds').PopOut>) => (
+    <>
+      {children}
+      {anchor ? content : null}
+    </>
+  ),
 }));
 // JSDOM lays nothing out, so every element counts as shown for the trap.
 vi.mock('focus-trap-react', async (original) => {
@@ -134,6 +138,7 @@ it('returns focus to the trigger when a thread detail calls onClose', async () =
     slashCommands: [],
     roomActions: [],
     messageLinks: [],
+    callTranscriptActions: [],
     threadCardBadges: [],
     threadDetails: [{ Component: InteractiveDetail }],
   };

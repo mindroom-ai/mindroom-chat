@@ -55,3 +55,25 @@ describe('isRenderableEvent', () => {
     );
   });
 });
+
+it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
+  'admits %s as a normal message',
+  (type) => {
+    const event = new MatrixEvent({ event_id: '$poll', type });
+    expect(isRenderableEvent(event, {} as Room, undefined, new Set(), false, false, false)).toBe(
+      true
+    );
+  }
+);
+
+it.each([
+  'm.poll.response',
+  'org.matrix.msc3381.poll.response',
+  'm.poll.end',
+  'org.matrix.msc3381.poll.end',
+])('never shows %s, even in debug mode or without a relation', (type) => {
+  const event = new MatrixEvent({ event_id: '$relation', type, content: { body: 'Fallback' } });
+  expect(isRenderableEvent(event, {} as Room, undefined, new Set(), true, false, false)).toBe(
+    false
+  );
+});

@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import { Box, Icon, IconButton, Icons, Spinner, Text, Tooltip, toRem } from 'folds';
 import { PopOut, TooltipProvider } from '../../ui/directional';
-import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
+import { Menu } from '../../ui/glass/GlassPrimitives';
+import { MenuEntry } from '../../ui/MenuEntry';
 import { RestoreHeaderFocus, useHeaderPopup } from '../../ui/useHeaderPopup';
 import { useRoom } from '../../matrix/hooks/useRoom';
 import type { AgentCallCandidate } from './agentCallCandidates';
@@ -36,21 +37,15 @@ function AgentChooser({ candidates, onChoose, ref }: ChooserProps) {
           {t('mindroomUi.calls.agentCallHeaderButton.chooseAgent')}
         </Text>
         {candidates.map((candidate) => (
-          <MenuItem
+          <MenuEntry
             key={candidate.userId}
-            size="300"
-            radii="300"
-            variant="Surface"
             role="menuitem"
-            after={<Icon size="100" src={Icons.Phone} />}
-            onClick={() => onChoose(candidate)}
-          >
-            <Text as="span" size="T300" align="Left" truncate style={{ flexGrow: 1 }}>
-              {t('mindroomUi.calls.agentCallHeaderButton.callAgent', {
-                name: candidate.displayName,
-              })}
-            </Text>
-          </MenuItem>
+            label={t('mindroomUi.calls.agentCallHeaderButton.callAgent', {
+              name: candidate.displayName,
+            })}
+            icon={Icons.Phone}
+            onSelect={() => onChoose(candidate)}
+          />
         ))}
       </Box>
     </Menu>

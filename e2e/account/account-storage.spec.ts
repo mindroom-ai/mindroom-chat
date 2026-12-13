@@ -52,7 +52,7 @@ test('cleans up session-scoped browser storage after account removal and final l
   const primaryIndexedDbNames = await readIndexedDbNames(page);
   primaryDbNames.forEach((name) => expect(primaryIndexedDbNames).toContain(name));
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, {
     homeserver,
     username: secondaryCredentials!.username,

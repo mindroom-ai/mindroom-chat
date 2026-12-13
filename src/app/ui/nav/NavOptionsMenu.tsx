@@ -14,8 +14,6 @@ type NavOptionsMenuProps = {
   icon?: IconSrc;
   /** The menu's width in pixels. */
   width?: number;
-  /** Highlights the trigger button with a soft Primary fill when non-default state is active. */
-  active?: boolean;
   /** Explicit ARIA role on the menu container (labels it with `label` when set). */
   menuRole?: string;
   /** Touch-target or layout class on the trigger button; defaults to `LoneTouchTarget`. */
@@ -32,7 +30,6 @@ export function NavOptionsMenu({
   label,
   icon = Icons.VerticalDots,
   width = 160,
-  active = false,
   menuRole,
   buttonClassName = LoneTouchTarget,
   children,
@@ -83,13 +80,11 @@ export function NavOptionsMenu({
     <>
       <IconButton
         ref={buttonRef}
-        variant={active ? 'Primary' : 'Background'}
-        fill={active ? 'Soft' : undefined}
+        variant="Background"
         className={buttonClassName}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={Boolean(anchor)}
-        data-active={active ? 'true' : undefined}
         onClick={open}
       >
         <Icon size="200" src={icon} />

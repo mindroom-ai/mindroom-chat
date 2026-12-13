@@ -1,11 +1,16 @@
 import { useThreadListFind } from '../overview/useThreadListFind';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
+import { useLocation } from 'react-router-dom';
+import { historyPageOf, isSpaceThreadsPage } from '../../routes/historyStack';
+import { getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
+import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
 import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
+import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
@@ -26,6 +31,20 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
   const passive = usePassivePeek();
   const paused = usePanePaused();
+  const location = useLocation();
+  // The phone keeps this same list behind a thread opened from it. While parked, use its
+  // recorded origin rather than reading the open thread's search parameters.
+  const exitPath = passive
+    ? getRoomThreadExitTargetFromHistoryState({ usr: location.state })?.exitPath
+    : undefined;
+  const threadsLocation = exitPath ? historyPageOf(exitPath) : location;
+  const needsYouOutside =
+    scope.kind === 'space' &&
+    isSpaceThreadsPage(threadsLocation) &&
+    getSpaceThreadsSearchParams(new URLSearchParams(threadsLocation.search)).needsYouOutside
+      ? scope.space.roomId
+      : undefined;
+  const outsideView = needsYouOutside !== undefined;
   const {
     threadMembers,
     scopeKey,
@@ -64,11 +83,14 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
-  } = useAllThreadsController(scope);
+    checkpoint,
+  } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
+  const [barHeight, setBarHeight] = useState<number>();
+  const showOverview = !outsideView && (rooms.length > 0 || scopeActive);
   const find = useThreadListFind({
     containerRef: pageRef,
-    enabled: !paused && (rooms.length > 0 || scopeActive),
+    enabled: !paused && showOverview,
     scopeKey,
     flushSearch,
   });
@@ -92,7 +114,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           labelOf,
           panel: (
             <ScopeRoomFilter
-              appWide={scope.kind === 'all'}
+              appWide={outsideView || scope.kind === 'all'}
               groups={scopeGroups}
               labelOf={labelOf}
               rules={scopeRules}
@@ -108,15 +130,19 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     <Page ref={pageRef} data-space-threads-page={scope.kind === 'space' ? scopeKey : undefined}>
       <AllThreadsHeader
         scope={scope}
+        needsYouOutside={needsYouOutside}
         activeRoomCount={activeRoomIds.length}
         totalRoomCount={rooms.length}
       />
 
-      <div className={css.ThreadListHost}>
-        {(rooms.length > 0 || scopeActive) && (
-          <div className={css.OverviewSlot}>
+      <div
+        key={scopeKey}
+        className={css.ThreadPage}
+        style={showOverview && barHeight !== undefined ? overviewInsetStyle(barHeight) : undefined}
+      >
+        {showOverview && (
+          <FilterBarSlot onHeight={setBarHeight}>
             <RoomThreadOverview
-              key={scopeKey}
               crossRoomDsl
               view="space"
               roomsFacet={roomsFacet}
@@ -140,6 +166,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
+              countPending={scope.kind === 'all' ? !checkpoint.ready : undefined}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}
@@ -187,23 +214,24 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
                   : undefined
               }
             />
-          </div>
-        )}
-
-        {allIgnored && (
-          <div className={overviewCss.EmptyState} data-space-threads-empty="all-ignored">
-            <Text size="T200">{t('allThreads.allIgnored')}</Text>
-            <button
-              type="button"
-              className={overviewCss.ResetLink}
-              onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
-            >
-              <Text size="T200">{t('threadFilters.showIgnored')}</Text>
-            </button>
-          </div>
+            {/* Keep the reset below the controls, within the measured inset. */}
+            {allIgnored && (
+              <div className={overviewCss.EmptyState} data-space-threads-empty="all-ignored">
+                <Text size="T200">{t('allThreads.allIgnored')}</Text>
+                <button
+                  type="button"
+                  className={overviewCss.ResetLink}
+                  onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
+                >
+                  <Text size="T200">{t('threadFilters.showIgnored')}</Text>
+                </button>
+              </div>
+            )}
+          </FilterBarSlot>
         )}
 
         <AllThreadsList
+          key={checkpoint.coldPosition ? 'cold-position' : scopeKey}
           findListRef={find.listRef}
           freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}
@@ -225,20 +253,25 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}
           pinnedKeys={pinnedKeys}
-          showRoomBadge={scope.kind === 'all' || activeRoomIds.length > 1}
+          showRoomBadge={outsideView || scope.kind === 'all' || activeRoomIds.length > 1}
           snoozeNow={snoozeNow}
           metaVersion={metaVersion}
           loadedMembersVersion={loadedMembersVersion}
           onRoomMounted={onRoomMounted}
-          appWide={scope.kind === 'all'}
+          appWide={outsideView || scope.kind === 'all'}
           showLoading={showLoading}
-          emptyKey={emptyKey}
+          emptyKey={
+            outsideView && isSettled && displayKeys.length === 0 ? 'outside-needs-you' : emptyKey
+          }
           scrollMemory={scrollMemory}
+          cachedRoots={checkpoint.roots}
+          checkpointRestored={checkpoint.restored}
+          onViewport={checkpoint.onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}
         />
 
-        {(rooms.length > 0 || scopeActive || hasDraft) && (
+        {!outsideView && (rooms.length > 0 || scopeActive || hasDraft) && (
           <>
             {!passive && (
               <div className={css.ComposerNoticeAnchor}>

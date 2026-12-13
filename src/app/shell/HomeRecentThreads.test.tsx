@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
+import { SyncState } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   crossRoomThreadIndexAtom,
@@ -12,16 +13,25 @@ import { HomeRecentThreads } from './HomeRecentThreads';
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
-    getUserId: () => '@robin:example.org',
-    getRoom: (roomId: string) =>
-      roomId === '!gone' ? null : { getThread: () => null, findEventById: () => undefined },
-  }),
+  useMatrixClient: (() => {
+    const mx = {
+      getUserId: () => '@robin:example.org',
+      getSyncState: () => SyncState.Syncing,
+      getRoom: (roomId: string) =>
+        roomId === '!gone' ? null : { getThread: () => null, findEventById: () => undefined },
+    };
+    return () => mx;
+  })(),
 }));
 vi.mock('../sidebar/threads/ThreadNavItem', () => ({
-  useThreadEntryRow: () => ({ room: {}, relativeTime: 'now', open: vi.fn() }),
+  useThreadEntryRow: () => ({
+    room: {},
+    relativeTime: 'now',
+    viewModel: { participants: [{ userId: '@ada:example.org', displayName: 'Ada' }] },
+    open: vi.fn(),
+  }),
 }));
-vi.mock('./HomeAsk', () => ({ Badge: () => null }));
+vi.mock('./HomeAsk', () => ({ Badge: () => <span aria-hidden="true">A</span> }));
 
 const NOW = 60_000_000;
 
@@ -43,6 +53,7 @@ describe('HomeRecentThreads', () => {
       roomName: 'Engineering',
       threadRootId: '$plan',
       summaryText: 'Plan the release',
+      isUnread: true,
       lastActivityTs: NOW - 1000,
       snoozedUntilTs: NOW + 20_000,
     } as unknown as CrossRoomThreadIndexEntry;
@@ -61,7 +72,13 @@ describe('HomeRecentThreads', () => {
     act(() => {
       vi.advanceTimersByTime(20_000);
     });
-    expect(screen.getByText('Plan the release')).toBeTruthy();
+    const row = screen.getByRole('button', {
+      name: 'Open thread: Plan the release Engineering now. Unread',
+    });
+    const initials = screen.getByText('A');
+    expect(row.closest('li')?.contains(initials)).toBe(true);
+    expect(row.contains(initials)).toBe(false);
+    expect(row.textContent).toBe('Plan the release Engineering now');
   });
 
   it('removes an ignored thread from Home without an index refresh', () => {

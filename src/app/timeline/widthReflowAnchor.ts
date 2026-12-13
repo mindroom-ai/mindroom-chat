@@ -13,15 +13,24 @@ export const widthChangedFrom = (previous: number, next: number) =>
 export const bottomOffset = ({ scrollHeight, clientHeight }: Omit<ScrollGeometry, 'scrollTop'>) =>
   Math.max(0, scrollHeight - clientHeight);
 
+export const unshiftedListHeight = (
+  options: { paddingStart: number; paddingEnd: number; scrollMargin: number },
+  measurements: readonly Pick<RowMeasurement, 'end'>[]
+) => {
+  const last = measurements.at(-1);
+  return Math.max(
+    0,
+    (last ? last.end - options.scrollMargin : options.paddingStart) + options.paddingEnd
+  );
+};
+
 export const measureUnshiftedListLayout = (
   v: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache' | 'options'>,
   scroll: HTMLElement,
   inner: HTMLElement
 ) => {
   // Mirror virtual-core's single-lane layout size without its rendered hold or sizer clamp.
-  const { paddingStart, paddingEnd, scrollMargin } = v.options;
-  const last = v.measurementsCache.at(-1);
-  const listHeight = Math.max(0, (last ? last.end - scrollMargin : paddingStart) + paddingEnd);
+  const listHeight = unshiftedListHeight(v.options, v.measurementsCache);
   const { clientHeight } = scroll;
   const content = inner.parentElement;
   if (!content) return { listTop: 0, maxScroll: Math.max(0, listHeight - clientHeight) };
@@ -54,31 +63,6 @@ export const measureUnshiftedListLayout = (
   const slack = justifyContent === 'flex-end' ? Math.max(0, clientHeight - contentHeight) : 0;
   return { listTop: contentTop + padTop + slack + before, maxScroll };
 };
-
-type VirtualizerInternals = {
-  getMeasurements?: () => VirtualItem[];
-  pendingMin?: number | null;
-  itemSizeCacheVersion?: number;
-  _holdOffset?: number;
-  _canWriteScroll?: () => boolean;
-  _liveClassificationOffset?: () => number | null;
-  applyScrollAdjustment?: (delta: number) => boolean;
-  pendingScrollAnchor?: unknown;
-  scrollState?: { phase?: string } | null;
-  notify?: (sync: boolean) => void;
-};
-
-export const asInternals = (virtualizer: unknown): VirtualizerInternals | undefined =>
-  (virtualizer as VirtualizerInternals | null | undefined) ?? undefined;
-
-export const canWriteScroll = (virtualizer: unknown): boolean =>
-  asInternals(virtualizer)?._canWriteScroll?.() !== false;
-
-export const hasSmoothScroll = (virtualizer: unknown) =>
-  asInternals(virtualizer)?.scrollState?.phase?.startsWith('smooth');
-
-export const readVirtualizerHoldOffset = (virtualizer: unknown): number =>
-  asInternals(virtualizer)?._holdOffset ?? 0;
 
 type ElementAnchor = {
   element: Element;

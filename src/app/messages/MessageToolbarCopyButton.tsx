@@ -6,11 +6,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { copyTextPromiseToClipboard, copyToClipboard } from '../lib/dom';
 import { getCachedLongTextContent, type LongTextSource } from '../matrix/protocol/longText';
 import { hydrateCachedLongText } from '../event-store/cache/attachmentRepository';
-import {
-  getMessageCopyTexts,
-  getMessageCopyTextSource,
-  scanToolMarkerLines,
-} from './messageCopyText';
+import { resolveMessageCopyTexts } from './messageCopyText';
 import * as css from './styles.css';
 
 export const COPIED_FEEDBACK_MS = 1200;
@@ -22,23 +18,6 @@ export const CopyIconSrc: IconSrc = () => (
     <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
   </g>
 );
-
-export const resolveMessageCopyTexts = (
-  content: Record<string, unknown>,
-  originalContent: Record<string, unknown>,
-  resolvedContent: Record<string, unknown> | undefined,
-  toolRows: boolean
-) => {
-  const source = getMessageCopyTextSource(content, originalContent, resolvedContent);
-  if (!source) return undefined;
-  const scan = scanToolMarkerLines(
-    source.body,
-    source.formattedBody,
-    source.plainBodyFallback,
-    toolRows
-  );
-  return getMessageCopyTexts(source, scan);
-};
 
 /**
  * One-click Copy Text button on the message hover toolbar. Copies normal and cached long-text

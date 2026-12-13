@@ -20,24 +20,58 @@ import {
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { withReasoning } from '../app/messages/agent-run/Reasoning';
 import { pdfFrameUrl as appPdfFrameUrl } from '../app/messages/viewers/pdfFrame';
+import { saveFile as appSaveFile } from '../app/native/nativeFileSave';
+import { ALL_THEME_NAMES } from '../app/preferences/themeNames';
 import { PluginSidePanel } from '../app/room/PluginSidePanel';
 import { applyAppTheme } from '../app/theme/appliedTheme';
+import { pageColors, primaryColors, themePalettes } from '../app/theme/colors.css';
 import {
   PINCH_CHROME_ATTRIBUTE as APP_PINCH_CHROME_ATTRIBUTE,
   PINCH_SURFACE_ATTRIBUTE as APP_PINCH_SURFACE_ATTRIBUTE,
   usePinchSurface as appUsePinchSurface,
 } from '../app/theme/usePinchToZoom';
-import { DarkTheme, LightTheme, MidnightTheme, SilverTheme } from '../app/theme/useTheme';
-import { Dialog, Header, IconButton, Menu } from '../app/ui/glass/GlassPrimitives';
+import {
+  DarkTheme,
+  getThemeById,
+  LightTheme,
+  MidnightTheme,
+  SilverTheme,
+} from '../app/theme/useTheme';
+import {
+  Chip,
+  Dialog,
+  Header,
+  IconButton,
+  Menu,
+  MenuItem,
+  Modal,
+  Surface,
+} from '../app/ui/glass/GlassPrimitives';
 import { PopOut } from '../app/ui/directional';
 import { IconTooltip } from '../app/ui/IconTooltip';
-import { MenuEntry, MenuGroup } from '../app/ui/MenuEntry';
+import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../app/ui/MenuEntry';
 import { NavButton, NavItem, NavItemContent } from '../app/ui/nav/NavItem';
 import {
   animatePanel as appAnimatePanel,
   usePanelPresence as appUsePanelPresence,
   usePanelSlot,
 } from '../app/ui/panels/panelPresence';
+import { ChoiceMenu } from '../app/ui/ChoiceMenu';
+import { DialogCloseButton, SheetScrollArea } from '../app/ui/DialogChrome';
+import { ActionDialog } from '../app/ui/ActionDialog';
+import { BottomSheet } from '../app/ui/BottomSheet';
+import { ModalLayer } from '../app/ui/ModalLayer';
+import { KitButton as Button } from '../app/ui/kit/Button';
+import { DateField } from '../app/ui/kit/DateField';
+import { FormSheet } from '../app/ui/kit/FormSheet';
+import { InlineEditableText } from '../app/ui/kit/InlineEditableText';
+import { MemberPicker } from '../app/ui/kit/MemberPicker';
+import { MultiSelect } from '../app/ui/kit/MultiSelect';
+import { NativeSelect } from '../app/ui/kit/NativeSelect';
+import { PropertyList, PropertyRow, SectionLabel, SheetActions } from '../app/ui/kit/PropertyList';
+import { Select } from '../app/ui/kit/Select';
+import { TextAreaField } from '../app/ui/kit/TextAreaField';
+import { TextField } from '../app/ui/kit/TextField';
 import * as ui from './ui';
 import {
   MarkdownContent,
@@ -51,10 +85,12 @@ import {
   useScreenSize,
   useThemeKind,
   useThemeName,
+  useThemePalette,
   type PanelMotion,
   type PanelPresence,
   type PanelRegistration,
   type ThemeName,
+  type ThemePalette,
 } from './ui';
 
 // The test setup stands folds' plain components in for the glass ones; compare the real modules.
@@ -67,8 +103,45 @@ afterEach(() => {
 });
 
 describe('@mindroom/client-sdk/ui', () => {
+  it('accepts a DateField name only in native field mode', () => {
+    type NamedDate = {
+      ariaLabel: string;
+      value: string;
+      onChange: (value: string) => void;
+      name: string;
+    };
+    expectTypeOf<NamedDate>().toExtend<ComponentProps<typeof ui.DateField>>();
+    expectTypeOf<NamedDate & { variant: 'field' }>().toExtend<ui.DateFieldProps>();
+    expectTypeOf<NamedDate & { variant: 'popover' }>().not.toExtend<ui.DateFieldProps>();
+  });
+
   it("is the app's own components, not copies, so a plugin's menus, dialogs and rows look like the app's", () => {
     const app = {
+      ActionDialog,
+      BottomSheet,
+      Button,
+      Chip,
+      ChoiceMenu,
+      DateField,
+      DialogCloseButton,
+      FormSheet,
+      InlineEditableText,
+      MemberPicker,
+      MenuItem,
+      MenuSwitchEntry,
+      Modal,
+      ModalLayer,
+      MultiSelect,
+      NativeSelect,
+      PropertyList,
+      PropertyRow,
+      SectionLabel,
+      Select,
+      SheetActions,
+      SheetScrollArea,
+      Surface,
+      TextAreaField,
+      TextField,
       Dialog,
       Header,
       IconButton,
@@ -80,6 +153,7 @@ describe('@mindroom/client-sdk/ui', () => {
       NavItem,
       NavItemContent,
       PopOut,
+      saveFile: appSaveFile,
     };
     const text = [
       'MarkdownContent',
@@ -95,6 +169,7 @@ describe('@mindroom/client-sdk/ui', () => {
       'useScreenSize',
       'useThemeKind',
       'useThemeName',
+      'useThemePalette',
     ];
     const panelMotion = ['animatePanel', 'usePanelPresence'];
     // The SDK only grows: a name a plugin imports never goes.
@@ -111,6 +186,7 @@ describe('@mindroom/client-sdk/ui', () => {
     // The page zoom hands a surface of this hook its pinches.
     expect(ui.usePinchSurface).toBe(appUsePinchSurface);
     expectTypeOf(useThemeName).returns.toEqualTypeOf<ThemeName>();
+    expectTypeOf(useThemePalette).returns.toEqualTypeOf<ThemePalette>();
   });
 });
 
@@ -501,6 +577,70 @@ describe('useThemeName', () => {
         expect(renderHook(useThemeName).result.current).toBe(kind);
       }
     );
+  });
+});
+
+describe('useThemePalette', () => {
+  const applyNamedTheme = (name: ThemeName) => {
+    const theme = getThemeById(`${name}-theme`);
+    if (!theme) throw new Error(`Missing theme: ${name}`);
+    applyAppTheme(theme);
+  };
+
+  it.each(ALL_THEME_NAMES)('returns the frozen %s palette as resolved hex colours', (name) => {
+    applyNamedTheme(name);
+    const { result } = renderHook(useThemePalette);
+    const palette = result.current;
+    const fields = [
+      'background',
+      'surface',
+      'surfaceVariant',
+      'surfaceHover',
+      'surfaceActive',
+      'surfaceLine',
+      'onSurface',
+      'primary',
+      'primaryHover',
+      'onPrimary',
+      'primaryContainer',
+      'onPrimaryContainer',
+    ] as const satisfies readonly (keyof ThemePalette)[];
+
+    expect(Object.isFrozen(palette)).toBe(true);
+    expect(Object.keys(palette).sort()).toEqual([...fields].sort());
+    fields.forEach((field) => expect(palette[field], field).toMatch(/^#[\da-f]{6}$/i));
+    expect(palette.background).toBe(pageColors[name]);
+    expect(palette.primary).toBe(primaryColors[name]);
+  });
+
+  it.each([
+    { initial: 'sakura', next: 'matcha' },
+    { initial: 'light', next: 'tokyoNight' },
+  ] as const)('follows a switch from $initial to $next', ({ initial, next }) => {
+    applyNamedTheme(initial);
+    const { result } = renderHook(useThemePalette);
+    expect(result.current).toBe(themePalettes[initial]);
+
+    act(() => applyNamedTheme(next));
+    expect(result.current).toBe(themePalettes[next]);
+  });
+
+  describe.each(['light', 'dark'] as const)('with %s theme kind', (kind) => {
+    it.each([undefined, 'toString'])('falls back to the kind when the name is %j', (name) => {
+      const { dataset } = document.documentElement;
+      dataset.themeKind = kind;
+      if (name !== undefined) dataset.themeName = name;
+
+      expect(renderHook(useThemePalette).result.current).toBe(themePalettes[kind]);
+    });
+  });
+
+  it('keeps the same palette across re-renders without a theme change', () => {
+    applyNamedTheme('sakura');
+    const { result, rerender } = renderHook(useThemePalette);
+    const palette = result.current;
+    rerender();
+    expect(result.current).toBe(palette);
   });
 });
 

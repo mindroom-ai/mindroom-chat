@@ -12,10 +12,11 @@ import {
   joinRoom,
   listedRooms,
   sendRoomMessage,
+  sendStateEvent,
   setDirectAccountData,
 } from '../helpers/matrix';
 
-// Home groups rooms outside spaces under Rooms first, then renders a nested space tree in rail
+// Home lists Outside spaces first, then renders a nested space tree in rail
 // order. Multi-space or mixed Home starts spaces collapsed with subtree unread roll-up; a lone
 // space with zero unspaced rooms opens expanded. Set HOME_SPACE_SECTIONS_SHOTS=<directory> to
 // capture collapsed.png, expanded.png, single-space.png, rooms-menu.png, and after-dnd.png.
@@ -31,6 +32,22 @@ test.beforeEach(async () => {
 
 const homeNav = (page: Page) => page.getByRole('navigation', { name: 'Home', exact: true });
 
+const openHomeOptions = async (page: Page) => {
+  await homeNav(page).getByRole('button', { name: 'Home Options', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Home Options', exact: true });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /^Sort rooms/ })).toHaveCount(0);
+  return menu.getByRole('menuitemcheckbox', { name: 'Show activity times' });
+};
+
+const expectAllSpacedOptions = async (page: Page, showTimes: boolean) => {
+  await expect(homeNav(page).getByRole('button', { name: 'Outside spaces options' })).toHaveCount(
+    0
+  );
+  await expect(await openHomeOptions(page)).toHaveAttribute('aria-checked', String(showTimes));
+  await page.keyboard.press('Escape');
+};
+
 /** Rendered room rows inside a page navigation, top to bottom. */
 const navRowOrder = (page: Page, navName: string) =>
   page
@@ -41,8 +58,15 @@ const navRowOrder = (page: Page, navName: string) =>
 /** Rendered section category buttons inside Home, top to bottom. */
 const homeSectionLabels = (page: Page) =>
   homeNav(page)
-    .locator('button[data-category-id^="home|"]')
-    .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? ''));
+    .locator(
+      'button[data-category-id="home|room"], button[data-category-id="home|spaces"], button[data-space-focus]'
+    )
+    .evaluateAll((buttons) =>
+      buttons.map(
+        (button) =>
+          (button.querySelector('[data-own-direction]') ?? button).textContent?.trim() ?? ''
+      )
+    );
 
 const captureShot = async (page: Page, name: string) => {
   if (!SHOTS) return;
@@ -89,6 +113,10 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await addRoomToSpace(HOMESERVER, account.accessToken, designTeam, sketches);
   await addRoomToSpace(HOMESERVER, account.accessToken, gardenClub, plantCare);
 
+  await sendRoomMessage(HOMESERVER, account.accessToken, personalNotes, {
+    msgtype: 'm.text',
+    body: 'A note',
+  });
   await sendRoomMessage(HOMESERVER, account.accessToken, weeklyPlanning, {
     msgtype: 'm.text',
     body: 'Agenda ready',
@@ -111,23 +139,23 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   // 1. Mixed Home starts spaces collapsed with unread rolled up from nested Design Team -> Sketches.
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
-    .toEqual(['Rooms', 'Work', 'Garden Club']);
+    .toEqual(['Outside spaces', 'Spaces', 'Work', 'Garden Club']);
   await expect.poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 }).toEqual([personalNotes]);
   await expect(workCategory).toHaveAttribute('aria-expanded', 'false');
   await expect(gardenCategory).toHaveAttribute('aria-expanded', 'false');
-  await expect(workCategory.locator('[data-unread]')).toHaveCount(1);
-  await expect(gardenCategory.locator('[data-unread]')).toHaveCount(0);
+  await expect(workCategory.locator('xpath=..').locator('[data-unread]')).toHaveCount(1);
+  await expect(gardenCategory.locator('xpath=..').locator('[data-unread]')).toHaveCount(0);
   await captureShot(page, 'collapsed');
 
   // 2. Expanding Work reveals Weekly Planning and indented Design Team (collapsed with its unread dot).
   await workCategory.click();
   await expect
     .poll(() => homeSectionLabels(page))
-    .toEqual(['Rooms', 'Work', 'Design Team', 'Garden Club']);
+    .toEqual(['Outside spaces', 'Spaces', 'Work', 'Design Team', 'Garden Club']);
   await expect.poll(() => navRowOrder(page, 'Home')).toEqual([personalNotes, weeklyPlanning]);
-  await expect(workCategory.locator('[data-unread]')).toHaveCount(0);
+  await expect(workCategory.locator('xpath=..').locator('[data-unread]')).toHaveCount(0);
   await expect(designCategory).toHaveAttribute('aria-expanded', 'false');
-  await expect(designCategory.locator('[data-unread]')).toHaveCount(1);
+  await expect(designCategory.locator('xpath=..').locator('[data-unread]')).toHaveCount(1);
 
   const workBox = await workCategory.boundingBox();
   const designBox = await designCategory.boundingBox();
@@ -144,34 +172,64 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await page.reload();
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
-    .toEqual(['Rooms', 'Work', 'Design Team', 'Garden Club']);
+    .toEqual(['Outside spaces', 'Spaces', 'Work', 'Design Team', 'Garden Club']);
   await expect
     .poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 })
     .toEqual([personalNotes, weeklyPlanning, sketches]);
 
   await workCategory.click();
-  await expect.poll(() => homeSectionLabels(page)).toEqual(['Rooms', 'Work', 'Garden Club']);
+  await expect
+    .poll(() => homeSectionLabels(page))
+    .toEqual(['Outside spaces', 'Spaces', 'Work', 'Garden Club']);
   await expect.poll(() => navRowOrder(page, 'Home')).toEqual([personalNotes]);
-  await expect(workCategory.locator('[data-unread]')).toHaveCount(1);
+  await expect(workCategory.locator('xpath=..').locator('[data-unread]')).toHaveCount(1);
 
   await page.reload();
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
-    .toEqual(['Rooms', 'Work', 'Garden Club']);
+    .toEqual(['Outside spaces', 'Spaces', 'Work', 'Garden Club']);
   await expect.poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 }).toEqual([personalNotes]);
 
-  // Viewing Work directly from the rail still shows Weekly Planning and Sketches expanded.
+  // Name focuses the space without opening its fold, and the focused header can add a rail shortcut.
   const rail = page.getByRole('group', { name: 'Spaces' });
-  await rail.locator(`button[data-id="${work}"]`).click();
+  const workShortcut = rail.locator(`button[data-id="${work}"]`);
+  const railHome = page
+    .getByRole('navigation', { name: 'Main', exact: true })
+    .getByRole('button', { name: 'Home', exact: true });
+  const homeBadge = railHome
+    .locator('xpath=ancestor::*[@data-sidebar-item][1]')
+    .getByText('1', { exact: true });
+  await expect(workShortcut).toHaveCount(0);
+  await expect(homeBadge).toBeVisible();
+  await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).click();
+  const focused = page.getByRole('navigation', { name: 'Work', exact: true });
+  await expect(focused.getByRole('link', { name: 'All threads in Work' })).toBeVisible();
   await expect
     .poll(() => navRowOrder(page, 'Work'), { timeout: 30_000 })
     .toEqual([weeklyPlanning, sketches]);
+  await focused.getByRole('button', { name: 'Space Options' }).click();
+  await page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
+  await expect(workShortcut).toBeVisible();
+  await expect(homeBadge).toBeVisible();
+  await focused.locator(`[data-room-id="${weeklyPlanning}"]`).click();
+  const roomUrl = page.url();
+  await workShortcut.click();
+  await expect(page).toHaveURL(roomUrl);
+  // Selecting the active rail item still toggles the resizable sidebar, not the conversation.
+  await expect(focused).toHaveCount(0);
+  await workShortcut.click();
+  await expect(focused).toBeVisible();
+  await expect(page).toHaveURL(roomUrl);
+  await focused.getByRole('button', { name: 'Space Options' }).click();
+  await page.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true }).click();
+  await expect(workShortcut).toHaveCount(0);
+  await expect(homeBadge).toBeVisible();
+  await railHome.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mark as Read', exact: true }).click();
+  await expect(homeBadge).toHaveCount(0);
 
   // Return to Home and re-expand Work; Design Team remembers its expanded state.
-  await page
-    .getByRole('navigation', { name: 'Main', exact: true })
-    .getByRole('button', { name: 'Home', exact: true })
-    .click();
+  await railHome.click();
   await expect.poll(() => navRowOrder(page, 'Home')).toEqual([personalNotes]);
   await workCategory.click();
   await expect
@@ -190,21 +248,27 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await page.getByRole('menuitem', { name: 'Message Search', exact: true }).click();
   await expect(page).toHaveURL(/\/home\/search/);
 
-  // 5. Home space section options menu: no Match space / Pin on top-level, WITH Space overview; Recent + times apply.
-  await homeNav(page).getByRole('button', { name: 'Work', exact: true }).hover();
-  await homeNav(page).getByRole('button', { name: 'Work options' }).click();
-  await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
-  await expect(
-    page.getByRole('menuitem', { name: /Pin to Sidebar|Unpin from Sidebar/ })
-  ).toHaveCount(0);
-  await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
-
-  const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
+  const showTimesToggle = await openHomeOptions(page);
   await showTimesToggle.click();
   await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+
+  // 5. A top-level Space has no inherited sort, but does have shortcut and overview actions.
+  await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).hover();
+  await homeNav(page).getByRole('button', { name: 'Work options' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
+
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show activity times' })).toHaveCount(0);
+  const sortRooms = page.getByRole('menuitem', { name: /^Sort rooms/ });
+  await sortRooms.click();
+  await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
   await page.getByRole('menuitemradio', { name: 'Recent activity' }).click();
 
   await page.mouse.move(0, 0);
+  await expect(
+    homeNav(page).locator(`[data-room-id="${personalNotes}"] [data-room-activity-time]`)
+  ).toBeVisible();
   await expect(weeklyRow.locator('[data-room-activity-time]')).toBeVisible();
   // Mark Sketches read by opening it briefly (its unread count badge takes the trailing slot while unread).
   await homeNav(page).locator(`[data-room-id="${sketches}"]`).click();
@@ -217,8 +281,11 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   ).toBeVisible();
 
   // Sub-space menu DOES show Match space (Recent), Pin to Sidebar, and Space overview.
-  await homeNav(page).getByRole('button', { name: 'Design Team', exact: true }).hover();
+  await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Design Team' }).hover();
   await homeNav(page).getByRole('button', { name: 'Design Team options' }).click();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show activity times' })).toHaveCount(0);
+  await expect(sortRooms).toHaveText(/Match space \(Recent\)/);
+  await sortRooms.click();
   await expect(page.getByRole('menuitemradio', { name: 'Match space (Recent)' })).toHaveAttribute(
     'aria-checked',
     'true'
@@ -227,15 +294,17 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // 6. Move Personal Notes into Garden Club: zero unspaced rooms hides Rooms heading and Home Sort, never shows No Rooms.
+  // 6. With no unspaced rooms, Home keeps an empty drop target and the global toggle.
   await page.goto('/home');
   await expect(homeNav(page)).toBeVisible({ timeout: 30_000 });
   await addRoomToSpace(HOMESERVER, account.accessToken, gardenClub, personalNotes);
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
-    .toEqual(['Work', 'Design Team', 'Garden Club']);
-  await expect(homeNav(page).getByTestId('room-nav-category')).toHaveCount(0);
-  await expect(homeNav(page).getByRole('button', { name: 'Sort rooms' })).toHaveCount(0);
+    .toEqual(['Outside spaces', 'Spaces', 'Work', 'Design Team', 'Garden Club']);
+  await expect(
+    homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
+  ).toHaveCount(0);
+  await expectAllSpacedOptions(page, true);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
   await gardenCategory.click();
   await expect
@@ -243,7 +312,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
     .toEqual([weeklyPlanning, sketches, personalNotes, plantCare]);
 });
 
-test('opens a single-space all-spaced Home expanded by default without Rooms header or No Rooms', async ({
+test('opens a single-space all-spaced Home expanded by default with an empty Rooms target', async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -268,12 +337,14 @@ test('opens a single-space all-spaced Home expanded by default without Rooms hea
 
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
-    .toEqual(['Studio', 'Prototypes']);
+    .toEqual(['Outside spaces', 'Spaces', 'Studio', 'Prototypes']);
   await expect
     .poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 })
     .toEqual([lounge, mockups]);
-  await expect(homeNav(page).getByTestId('room-nav-category')).toHaveCount(0);
-  await expect(homeNav(page).getByRole('button', { name: 'Sort rooms' })).toHaveCount(0);
+  await expect(
+    homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
+  ).toHaveCount(0);
+  await expectAllSpacedOptions(page, false);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
 
   const studioCategory = homeNav(page).locator(`button[data-category-id="home|space|${studio}"]`);
@@ -312,10 +383,14 @@ test('creates a space without leaving Home and drags rooms across editable secti
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
   const home = homeNav(page);
-  const header = (name: string) => home.getByRole('button', { name, exact: true });
+  const header = (name: string) =>
+    name === 'Outside spaces' || name === 'New Space' || name === 'Add rooms'
+      ? home.getByRole('button', { name, exact: true })
+      : home.locator('[data-space-focus]').filter({ hasText: name });
+  const disclosure = (name: string) =>
+    header(name).locator('xpath=..').locator('[data-category-id]');
   const section = (name: string) => header(name).locator('xpath=../..');
   const notesRow = `[data-room-id="${notes}"]`;
-  await header('Rooms').hover();
   const homeUrl = page.url();
   await home.getByLabel('Add rooms', { exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'New Space', exact: true })).toBeVisible();
@@ -327,11 +402,13 @@ test('creates a space without leaving Home and drags rooms across editable secti
   await dialog.getByRole('textbox', { name: 'Name' }).fill('New Studio');
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(header('New Studio')).toHaveAttribute('aria-expanded', 'false');
+  await expect(disclosure('New Studio')).toHaveAttribute('aria-expanded', 'false');
   await expect(section('New Studio').locator('[data-room-id]')).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
 
-  const drag = async (from: string, to: string, allowed = true) => {
+  const drag = async (from: string, to: string, allowed = true, ontoDock = false) => {
+    await header(to).scrollIntoViewIfNeeded();
+    await section(from).locator(notesRow).scrollIntoViewIfNeeded();
     const start = await section(from).locator(notesRow).boundingBox();
     const target = await header(to).boundingBox();
     if (!start || !target) throw new Error(`Could not drag notes from ${from} to ${to}`);
@@ -344,18 +421,27 @@ test('creates a space without leaving Home and drags rooms across editable secti
     const highlight = expect(section(to));
     if (allowed) await highlight.toHaveAttribute('data-section-drop-target', 'true');
     else await expect(home.locator('[data-section-drop-target]')).toHaveCount(0);
+    if (ontoDock) {
+      const dock = await home.getByTestId('live-threads-dock').boundingBox();
+      if (!dock) throw new Error('Live threads dock is unavailable');
+      await page.mouse.move(dock.x + dock.width / 2, dock.y + dock.height / 2, { steps: 12 });
+      await expect(home.locator('[data-section-drop-target]')).toHaveCount(0);
+    }
     await page.mouse.up();
   };
 
-  await drag('Rooms', 'New Studio');
-  await expect(header('Rooms')).toHaveCount(0);
+  await drag('Outside spaces', 'New Studio');
+  await expect(section('Outside spaces').locator(notesRow)).toHaveCount(0);
   await page.reload();
-  await expect(header('New Studio')).toHaveAttribute('aria-expanded', 'false');
-  await header('New Studio').click();
+  await expect(disclosure('New Studio')).toHaveAttribute('aria-expanded', 'false');
+  await disclosure('New Studio').click();
   await expect(section('New Studio').locator(notesRow)).toBeVisible();
 
-  await header('Work').click();
-  await header('Design').click();
+  await disclosure('Work').click();
+  await disclosure('Design').click();
+  await drag('New Studio', 'Design', true, true);
+  await expect(section('New Studio').locator(notesRow)).toBeVisible();
+  await expect.poll(() => listedRooms(HOMESERVER, account.accessToken, design)).toEqual([]);
   await drag('New Studio', 'Design');
   await expect(section('Design').locator(notesRow)).toBeVisible();
   await expect(section('New Studio').locator(notesRow)).toHaveCount(0);
@@ -368,11 +454,14 @@ test('creates a space without leaving Home and drags rooms across editable secti
     .toEqual([bulletin]);
 
   await drag('Design', 'New Space', false);
-  await drag('Design', 'Add rooms');
-  await expect(header('Rooms')).toBeVisible();
-  await expect(section('Rooms').locator(notesRow)).toBeVisible();
+  await drag('Design', 'Outside spaces');
+  await expect(header('Outside spaces')).toBeVisible();
+  await expect(section('Outside spaces').locator(notesRow)).toBeVisible();
   await expect(section('Design').locator(notesRow)).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
+  await page.reload();
+  await expect(section('Outside spaces').locator(notesRow)).toBeVisible();
+  await expect(section('Design').locator(notesRow)).toHaveCount(0);
 });
 
 test('moves keyboard focus to the first Space when the empty Home opener disappears', async ({
@@ -409,12 +498,14 @@ test('returns keyboard focus to New Space after creating the first Space on DM-o
   await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
 
   const home = homeNav(page);
+  await home.getByRole('tab', { name: /^DMs/ }).click();
   await expect(
     home
       .getByTestId('home-direct-section')
       .locator(`a[href*="${encodeURIComponent(dm)}"], a[href*="${dm}"]`)
   ).toBeVisible();
-  await expect.poll(() => homeSectionLabels(page)).toEqual([]);
+  await home.getByRole('tab', { name: /^Rooms/ }).click();
+  await expect.poll(() => homeSectionLabels(page)).toEqual(['Outside spaces', 'Spaces']);
   const opener = home.getByRole('button', { name: 'New Space', exact: true });
   await opener.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Create Space' });
@@ -425,4 +516,38 @@ test('returns keyboard focus to New Space after creating the first Space on DM-o
   await expect(home.getByRole('button', { name: 'First Studio', exact: true })).toBeVisible();
   await expect(opener).toBeFocused();
   await expect(page).toHaveURL(/\/home\/?$/);
+});
+
+test('groups spaces by bridge metadata, not names, and remembers independent folds', async ({
+  page,
+}) => {
+  const account = await registerDisposableUser(`hss_bridges_${RUN}`, PASSWORD);
+  const bridge = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Sync source',
+    space: true,
+  });
+  await sendStateEvent(HOMESERVER, account.accessToken, bridge, 'm.bridge', 'example', {
+    bridgebot: account.userId,
+    protocol: { id: 'example', displayname: 'Example' },
+  });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+  const home = homeNav(page);
+  const group = (name: string) => home.getByRole('button', { name, exact: true });
+  const space = (id: string) => home.locator(`button[data-category-id="home|space|${id}"]`);
+  await expect(space(bridge)).toBeVisible();
+  await expect(group('New Space')).toBeVisible();
+  const ordinary = await createRoom(HOMESERVER, account.accessToken, {
+    name: 'Signal',
+    space: true,
+  });
+  await group('Chat bridges').click();
+  await expect(space(bridge)).toHaveCount(0);
+  await expect(space(ordinary)).toBeVisible();
+  await page.reload();
+  await expect(group('Chat bridges')).toHaveAttribute('aria-expanded', 'false');
+  await group('Spaces').click();
+  await expect(space(ordinary)).toHaveCount(0);
+  await group('Chat bridges').click();
+  await expect(space(bridge)).toBeVisible();
+  await expect(space(ordinary)).toHaveCount(0);
 });

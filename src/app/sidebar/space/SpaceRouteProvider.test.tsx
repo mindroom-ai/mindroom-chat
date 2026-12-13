@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { useSpace } from '../../matrix/hooks/useSpace';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import { HOME_ROOM_PATH, ROOT_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
+import { HOME_PATH, HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
 import { ClientStartupProvider } from '../../matrix/ClientStartupContext';
 import { SpaceRouteProvider } from './Space';
@@ -22,8 +22,7 @@ vi.mock('../../ui/nav/NavItem', () => ({}));
 vi.mock('../../ui/nav/NavCategoryHeader', () => ({}));
 vi.mock('../room-nav/RoomNavCategoryButton', () => ({}));
 vi.mock('../room-nav/RoomNavItem', () => ({}));
-vi.mock('../threads/ThreadNavCategory', () => ({}));
-vi.mock('../threads/RecentlyOpenedNavCategory', () => ({}));
+vi.mock('../threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
 vi.mock('../../notifications/MarkRoomsReadMenuItem', () => ({}));
 
 const SPACE_ID = '!space:example.org';
@@ -69,7 +68,7 @@ const renderRoute = (
           <ClientStartupProvider hasCompletedInitialSync={synced}>
             <MemoryRouter initialEntries={[path]}>
               <Routes>
-                <Route path={ROOT_PATH} element={<div data-root />} />
+                <Route path={HOME_PATH} element={<Landed />} />
                 <Route path={HOME_ROOM_PATH} element={<Landed />} />
                 <Route
                   path={SPACE_PATH}
@@ -162,9 +161,9 @@ describe('SpaceRouteProvider', () => {
     expect(joinOffers(renderer)).toEqual([]);
   });
 
-  it('sends a first segment that is no room ID or alias to the root', () => {
-    const renderer = renderRoute(makeClient([]), '/not-a-room/');
-    expect(renderer.root.findAll((node) => node.props['data-root'] !== undefined)).toHaveLength(1);
+  it.each(['/not-a-space/', '/not-a-space/not-a-room'])('sends %s straight to Home', (path) => {
+    const renderer = renderRoute(makeClient([]), path);
+    expect(renderer.root.findByProps({ 'data-landed': HOME_PATH })).toBeDefined();
     expect(joinOffers(renderer)).toEqual([]);
   });
 

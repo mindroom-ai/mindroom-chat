@@ -8,6 +8,13 @@ const entries = vi.hoisted(() => {
   const Component = (): null => null;
   const renderer = { match: () => true, Component };
   const formatter = { format: () => '<b>Example</b>' };
+  const attachmentKeys = [
+    'org.example.source_id',
+    'm.relates_to',
+    'org.example.source_id',
+    'org.example. invalid',
+    81,
+  ];
   const formatters = [formatter, null, {}, { format: true }];
   const icon = () => null;
   const panel = { id: 'notes', label: 'Notes', Component };
@@ -37,6 +44,7 @@ const entries = vi.hoisted(() => {
   const threadSlot = [threadButton];
   const cover = { covers: () => false, subscribe: () => () => undefined, Component };
   const badge = { Component };
+  const transcriptAction = { id: 'save', Component };
   const detail = { Component, shows: () => true };
   const forgotten: string[] = [];
   const page = { path: 'board', Component: (): null => null };
@@ -44,6 +52,7 @@ const entries = vi.hoisted(() => {
   return {
     renderer,
     formatter,
+    attachmentKeys,
     formatters,
     page,
     tab,
@@ -59,6 +68,7 @@ const entries = vi.hoisted(() => {
     threadSlot,
     cover,
     badge,
+    transcriptAction,
     detail,
     Component,
     list: [
@@ -66,6 +76,7 @@ const entries = vi.hoisted(() => {
         id: 'alpha',
         version: '1.0.0',
         plugin: {
+          relatedAttachmentKeys: 'org.example.source_id',
           messageRenderers: 'not a list',
           messageBodyFormatters: formatter,
           pages: {},
@@ -79,6 +90,7 @@ const entries = vi.hoisted(() => {
           threadHeaderSlot: threadButton,
           conversationCovers: cover,
           threadCardBadges: badge,
+          callTranscriptActions: transcriptAction,
           threadDetails: detail,
           forgetAccount: 'not a function',
         },
@@ -87,6 +99,7 @@ const entries = vi.hoisted(() => {
         id: 'beta',
         version: '2.1.0',
         plugin: {
+          relatedAttachmentKeys: attachmentKeys,
           messageRenderers: [renderer, null, { Component }],
           messageBodyFormatters: formatters,
           pages: [page, null, { path: 'other' }, { path: 7, Component: (): null => null }],
@@ -165,6 +178,15 @@ const entries = vi.hoisted(() => {
             { ...cover, close: 'not a function' },
           ],
           threadCardBadges: [badge, { nope: 1 }],
+          callTranscriptActions: [
+            null,
+            { ...transcriptAction, id: '' },
+            { ...transcriptAction, id: ' save ' },
+            { id: 'bad-id', Component: {} },
+            { ...transcriptAction, Component: { $$typeof: 'not a symbol' } },
+            transcriptAction,
+            { ...transcriptAction, Component: banner },
+          ],
           threadDetails: [detail, { Component }, { nope: 1 }, { Component, shows: 'x' }],
           forgotten,
           // A method of the plugin object, which it calls with the plugin as `this`.
@@ -232,6 +254,8 @@ describe('registeredPlugins', () => {
     // A thread card badge needs a component.
     expect(plugins[0]?.threadCardBadges).toEqual([]);
     expect(plugins[1]?.threadCardBadges).toEqual([entries.badge]);
+    expect(plugins[0]?.callTranscriptActions).toEqual([]);
+    expect(plugins[1]?.callTranscriptActions).toEqual([entries.transcriptAction]);
     // A thread detail needs a component and no shows or a shows function.
     expect(plugins[0]?.threadDetails).toEqual([]);
     expect(plugins[1]?.threadDetails).toEqual([entries.detail, { Component: entries.Component }]);
@@ -258,6 +282,7 @@ describe('registeredPlugins', () => {
       expect(Object.isFrozen(plugin.threadHeaderSlot)).toBe(true);
       expect(Object.isFrozen(plugin.conversationCovers)).toBe(true);
       expect(Object.isFrozen(plugin.threadCardBadges)).toBe(true);
+      expect(Object.isFrozen(plugin.callTranscriptActions)).toBe(true);
       expect(Object.isFrozen(plugin.threadDetails)).toBe(true);
     }
     // The plugin's own list stays as it was.
@@ -338,4 +363,17 @@ describe('registeredPlugins', () => {
       entries.list.splice(0, entries.list.length, ...original);
     }
   });
+});
+
+it('registers a frozen snapshot of only valid attachment identity keys', () => {
+  const [alpha, beta] = registeredPlugins;
+  expect(alpha?.relatedAttachmentKeys).toEqual([]);
+  expect(Object.isFrozen(alpha?.relatedAttachmentKeys)).toBe(true);
+  expect(Object.isFrozen(beta?.relatedAttachmentKeys)).toBe(true);
+  entries.attachmentKeys.push('org.example.late');
+  try {
+    expect(beta?.relatedAttachmentKeys).toEqual(['org.example.source_id']);
+  } finally {
+    entries.attachmentKeys.pop();
+  }
 });

@@ -61,6 +61,7 @@ const getRoomTopSpace = (mx: MatrixClient, parentsByRoom: RoomToParents, roomId:
 type RoutePlace = {
   spaceId?: string;
   direct: boolean;
+  keepHomeDms?: boolean;
   section?: 'activity' | 'threads';
   roomSegment?: string;
 };
@@ -108,7 +109,11 @@ const getRoomPath = (
       ? getDirectRoomPath(roomIdOrAlias, eventId)
       : getHomeRoomPath(roomIdOrAlias, eventId);
   }
-  if (directRooms.has(roomId)) return getDirectRoomPath(roomIdOrAlias, eventId);
+  if (directRooms.has(roomId)) {
+    return route.keepHomeDms
+      ? getHomeRoomPath(roomIdOrAlias, eventId)
+      : getDirectRoomPath(roomIdOrAlias, eventId);
+  }
 
   const spaceId = getRoomTopSpace(mx, roomToParents, roomId);
   if (spaceId) {
@@ -122,7 +127,7 @@ const getRoomPath = (
  * Another room opens in the selected space when it is part of it, as a direct room when it is
  * one, in its space otherwise, and on Home last.
  */
-export const useRoomNavigate = () => {
+export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean } = {}) => {
   // Where each room sits and which rooms are direct chats decide the section a room opens in.
   const roomToParents = useAtomValue(roomToParentsAtom);
   const directChats = useAtomValue(mDirectAtom);
@@ -147,11 +152,20 @@ export const useRoomNavigate = () => {
         client,
         roomToParents,
         directChats,
-        { spaceId: selectedSpaceId, direct: inDirect, section, roomSegment },
+        { spaceId: selectedSpaceId, direct: inDirect, section, roomSegment, keepHomeDms },
         roomId,
         eventId
       ),
-    [client, roomToParents, directChats, selectedSpaceId, inDirect, section, roomSegment]
+    [
+      client,
+      roomToParents,
+      directChats,
+      selectedSpaceId,
+      inDirect,
+      section,
+      roomSegment,
+      keepHomeDms,
+    ]
   );
 
   /** Opens an app path as it is, such as a path recorded earlier. */

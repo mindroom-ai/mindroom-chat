@@ -23,6 +23,8 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
+import { loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isNestedThreadReplyEvent } from '../../event-store/threads/compactThreadRootData';
 import {
   ensureThreadSummaryStateLoaded,
@@ -51,12 +53,12 @@ import {
   emptyCrossRoomThreadIndexSnapshot,
   getCrossRoomThreadRootsForEvent,
   getCrossRoomThreadIndexKey,
-  parseCrossRoomThreadIndexKey,
   removeCrossRoomThreadIndexEntry,
   removeRoomCrossRoomThreadIndexEntries,
   type CrossRoomThreadIndexBatchRemoval,
   type CrossRoomThreadIndexEntry,
 } from './crossRoomThreadIndex';
+import { parseCrossRoomThreadIndexKey } from './crossRoomThreadIndexKey';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getViewedPlace } from '../../navigation/viewedPlace';
 import { currentHistoryLocation } from '../../routes/historyStack';
@@ -247,6 +249,7 @@ export const useCrossRoomThreadIndex = () => {
       sessionIdRef.current === effectSessionId &&
       (mx.getUserId() ?? effectUserId) === effectUserId;
     const roomDisposers = roomDisposersRef.current;
+    const cachedOwnRoots = new WeakSet<Thread>();
 
     const buildEntry = (
       roomId: string,
@@ -279,13 +282,16 @@ export const useCrossRoomThreadIndex = () => {
         roomSnapshots.set(roomId, snapshot);
       }
 
-      return buildCrossRoomThreadIndexEntry({
+      const entry = buildCrossRoomThreadIndexEntry({
         room,
         threadRootId,
         summaryInfo: summaryMap.get(threadRootId),
         currentUserId: userIdRef.current,
         ...snapshot(threadRootId),
       });
+      return entry && !rootEvent && thread && cachedOwnRoots.has(thread)
+        ? { ...entry, cachedOwnRoot: true }
+        : entry;
     };
 
     const flushDirtyKeys = (keys: string[]) => {
@@ -366,6 +372,35 @@ export const useCrossRoomThreadIndex = () => {
       });
     };
 
+    // Recover immutable authorship, not a root the SDK might mistake for a live one.
+    const loadCachedOwnRoots = async (room: Room, sessionId: string) => {
+      const { roomId } = room;
+      const disposer = roomDisposers.get(roomId);
+      const isRootless = (thread: Thread) => !thread.rootEvent && !room.findEventById(thread.id);
+      const candidates = new Map(
+        getRoomThreads(room)
+          .filter((thread) => isConfirmedMatrixEventId(thread.id) && isRootless(thread))
+          .map((thread) => [thread.id, thread] as const)
+      );
+      if (!candidates.size) return;
+      const roots = await loadCachedThreadRootsByIds(sessionId, roomId, [...candidates.keys()]);
+      if (
+        !isEffectCurrent() ||
+        roomDisposers.get(roomId) !== disposer ||
+        mx.getRoom(roomId) !== room ||
+        !isJoinedTimelineRoom(room)
+      )
+        return;
+      for (const { rootEvent } of roots) {
+        const id = rootEvent.event_id;
+        if (!id || rootEvent.sender !== effectUserId) continue;
+        const thread = candidates.get(id);
+        if (!thread || room.getThread(id) !== thread || !isRootless(thread)) continue;
+        cachedOwnRoots.add(thread);
+        enqueueThread(roomId, id);
+      }
+    };
+
     const pendingSummaryRooms = new Map<string, Room>();
     let summaryIdleHandle: number | undefined;
     let summaryLoadsInFlight = 0;
@@ -386,20 +421,20 @@ export const useCrossRoomThreadIndex = () => {
 
         const loadRoom = (roomId: string) => {
           pendingSummaryRooms.delete(roomId);
-          if (
-            isThreadSummaryStateLoaded(effectSessionId, roomId) ||
-            !isJoinedTimelineRoom(mx.getRoom(roomId))
-          )
-            return;
+          const room = mx.getRoom(roomId);
+          if (!isJoinedTimelineRoom(room)) return;
 
           summaryLoadsInFlight += 1;
-          void ensureThreadSummaryStateLoaded(effectSessionId, roomId)
-            .catch(() => {})
-            .finally(() => {
-              summaryLoadsInFlight -= 1;
-              // Refill a free slot on a later turn, even if the other read is stalled.
-              scheduleSummaryHydration();
-            });
+          void Promise.allSettled([
+            isThreadSummaryStateLoaded(effectSessionId, roomId)
+              ? undefined
+              : ensureThreadSummaryStateLoaded(effectSessionId, roomId),
+            loadCachedOwnRoots(room, effectSessionId),
+          ]).finally(() => {
+            summaryLoadsInFlight -= 1;
+            // Refill a free slot on a later turn, even if the other read is stalled.
+            scheduleSummaryHydration();
+          });
         };
 
         // Read the current room without restarting the queues or listeners on navigation.
@@ -439,7 +474,7 @@ export const useCrossRoomThreadIndex = () => {
       setSnapshot((current) =>
         current.bootstrapped ? current : { ...current, bootstrapped: true }
       );
-      // Cached summaries enrich the SDK index via the room listeners after bootstrap.
+      // Cached summaries and authorship enrich the index after bootstrap.
       scheduleSummaryHydration();
     };
 

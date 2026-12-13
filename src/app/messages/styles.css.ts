@@ -1,8 +1,11 @@
-import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
+import { motion } from '../ui/styles/Motion.css';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { inlineBadgeGap } from './agent-run/ModelBadge.css';
+import { MESSAGE_SENDER_TARGET_PX as senderTargetPx } from './layout/config';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -10,18 +13,17 @@ export const MessageBase = style({
   outline: 'none',
 });
 
-const senderTargetPx = 44;
-
+const readingIdentityMax = 'min(100%, var(--reading-identity-width, 100%))';
 /**
- * Tight wrapper around the sender name and timestamp at the start of the header row so hover
- * toolbar placement measures only the occupied header width. The sender button reserves its touch
- * area in the row so no invisible layer covers links in the first body line.
+ * Outside phone reading, keep the header tight so the hover toolbar measures only its occupied
+ * width. Reserve the sender's touch area in the row without covering links in the body.
  */
 export const SenderLine = style({
   width: 'fit-content',
   maxWidth: '100%',
 });
-globalStyle(`${SenderLine} button`, {
+// The inline pill keeps its compact button sizes. :where() leaves the identity rules' precedence.
+globalStyle(`${SenderLine} button:not(:where([data-message-toolbar] *))`, {
   '@media': {
     '(pointer: coarse)': {
       minBlockSize: senderTargetPx,
@@ -31,17 +33,71 @@ globalStyle(`${SenderLine} button`, {
   },
 });
 
-/** Reserve touch targets when timing unfolds, without squeezing a short, fitted header. */
-export const ReadingTime = style({
-  maxInlineSize: `max(80px, calc(100% - ${2 * senderTargetPx}px - 2 * ${config.space.S200}))`,
+/** Fit both touch targets to the wider label, within the space the clock leaves. */
+export const ReadingIdentity = style({
+  display: 'contents',
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'grid',
+      gridTemplateRows: 'subgrid',
+      gridArea: '1 / 1 / span 2',
+      justifySelf: 'start',
+      minInlineSize: senderTargetPx,
+      maxInlineSize: readingIdentityMax,
+    },
+  },
 });
-globalStyle(`${ReadingTime} time`, {
-  maxInlineSize: '100%',
-  minInlineSize: 0,
-  whiteSpace: 'normal',
-  flexWrap: 'wrap',
-  overflowWrap: 'anywhere',
+
+/** One header track beside the avatar, with a second row only for a model or duration. */
+export const ReadingSenderLine = style({
+  alignSelf: 'stretch',
+  selectors: {
+    '&&': {
+      position: 'relative',
+      display: 'grid',
+      width: '100%',
+      gridTemplateColumns: `minmax(${senderTargetPx}px, 1fr) minmax(0, max-content)`,
+      gridTemplateRows: 'auto',
+      rowGap: 0,
+    },
+    [`&&:has(> ${ReadingIdentity}, [data-reply-time-part="duration"])`]: {
+      gridTemplateRows: 'auto auto',
+    },
+  },
+  '@media': {
+    '(pointer: coarse)': {
+      minBlockSize: senderTargetPx,
+      selectors: {
+        [`&&:has(> ${ReadingIdentity})`]: {
+          // The header owns the gap up to the body, including when the toolbar measures it.
+          minBlockSize: `calc(${senderTargetPx}px + ${inlineBadgeGap})`,
+          marginBlockEnd: `calc(-1 * ${inlineBadgeGap})`,
+        },
+      },
+    },
+  },
 });
+const readingSender = '[data-find-searchable="sender"]';
+globalStyle(`${ReadingSenderLine} > ${readingSender}, ${ReadingIdentity} > ${readingSender}`, {
+  gridArea: '1 / 1 / -1',
+  justifySelf: 'start',
+  alignSelf: 'stretch',
+  alignItems: 'center',
+  maxInlineSize: readingIdentityMax,
+  // Match the visual center of the avatar, whose wrapper has a 4 px top inset.
+  paddingBlockStart: toRem(4),
+});
+globalStyle(`${ReadingIdentity} > ${readingSender}`, {
+  gridRowEnd: 'span 1',
+  alignItems: 'end',
+  minBlockSize: 0,
+  '@media': { '(pointer: coarse)': { justifySelf: 'stretch' } },
+});
+
+/** Let the single time control take one or both rows of the reading header. */
+export const ReadingTime = style({ selectors: { '&&': { display: 'contents' } } });
+// Keep both clock rows in layout while the pill takes their place.
+export const ReadingTimeHidden = style({ visibility: 'hidden' });
 
 /** Subtle compact timestamp in the empty avatar column of a hovered follow-up row. */
 export const CollapsedTime = style({
@@ -128,6 +184,7 @@ export const MessageOptionsBase = style([
   {
     zIndex: 1,
     position: 'absolute',
+    inlineSize: 'max-content',
     insetBlockStart: toRem(-10),
     insetInlineEnd: config.space.S400,
     '@media': {
@@ -161,6 +218,16 @@ export const MessageOptionsBaseAbove = style({
   },
 });
 
+const readingToolbarFade = keyframes({ from: { opacity: 0 } });
+export const ReadingToolbar = style({
+  selectors: { '&&': { insetBlockStart: '50%', insetInlineEnd: 0, translate: '0 -50%' } },
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      animation: `${readingToolbarFade} ${motion.duration.Fast} ${motion.easing.Decelerate}`,
+    },
+  },
+});
+
 /**
  * The compact bordered glass pill around the hover toolbar's buttons. Its corners are concentric
  * with theirs: the pill's radius is the button's plus the padding and the rim between their edges.
@@ -180,7 +247,7 @@ export const MessageOptionsBar = style([
 ]);
 
 /** The row of buttons and optional separator inside the pill. */
-export const MessageOptionsRow = style({ gap: toRem(2), alignItems: 'center' });
+export const MessageOptionsRow = style({ gap: compactToolbarPadding, alignItems: 'center' });
 
 /**
  * A compact 26 px square button inside the message hover toolbar: transparent at rest so the pill
@@ -236,10 +303,12 @@ export const MessageToolbarTime = style({
   paddingInline: config.space.S100,
 });
 
-/** A phone follow-up's time is in its menu, not competing with the toolbar actions for space. */
+/** The menu shows times missing from the phone header and dates that might be clipped there. */
 export const MessageMenuTime = style({
   padding: `${config.space.S100} ${config.space.S200}`,
   fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
 });
 
 /** Hairline vertical divider between sections of the message toolbar. */
@@ -295,11 +364,33 @@ export const MessageOptionsButton = style([
  */
 export const MessageOptionsReplyIcon = style({ translate: '0 calc(-100% / 24)' });
 
-/** A quick-reaction emoji in the message menu; emoji read better a little larger than text. */
-export const MessageQuickReaction = style({
-  lineHeight: 1,
-  minInlineSize: toRem(32),
+/** A quick-reaction button in the message menu. */
+export const MessageQuickReaction = style({ minInlineSize: toRem(32) });
+export const MessageQuickReactionGlyph = style({
   fontSize: toRem(18),
+  lineHeight: 1,
+  maxInlineSize: '100%',
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+});
+export const MessageQuickReactionImage = style({
+  inlineSize: toRem(18),
+  blockSize: toRem(18),
+  objectFit: 'contain',
+});
+export const MessageToolbarQuickReactionStrip = style({
+  alignItems: 'center',
+  gap: compactToolbarPadding,
+  selectors: { '&:not([hidden])': { display: 'flex' } },
+  '@media': {
+    '(hover: none), (pointer: coarse)': { selectors: { '&&': { display: 'none' } } },
+  },
+});
+
+export const MessageToolbarQuickReaction = style({
+  selectors: {
+    '&&[aria-pressed="true"]': { backgroundColor: color.SurfaceVariant.ContainerHover },
+  },
 });
 
 /**

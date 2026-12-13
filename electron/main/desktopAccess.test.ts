@@ -604,6 +604,8 @@ describe('desktopAccess', () => {
       expect(onStatusChange.mock.calls[0]?.[0]).toMatchObject({
         helperRunning: false,
         helperError: 'MindRoom Desktop Helper exited unexpectedly.',
+        hostname: os.hostname(),
+        platform: 'darwin',
         accounts: {},
       });
       if (saved) {
@@ -770,15 +772,23 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   };
 
   it('does not auto-recover again if the replacement helper publishes status and then exits', async () => {
-    const { access, fake, storagePath, crash } = makeConsentHarness();
+    const { access, fake, storagePath, crash, onStatusChange } = makeConsentHarness();
     writeSavedAccountConfig(storagePath, testAccountKey);
     await access.start();
     expect(fake.client.start).toHaveBeenCalledTimes(1);
 
     // The fake publishes initial status on every start. Let the first recovery finish.
+    onStatusChange.mockClear();
     await crash();
+    expect(onStatusChange).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ accounts: {}, accountsKnown: false, helperRunning: false })
+    );
     expect(fake.client.start).toHaveBeenCalledTimes(2);
-    expect(await access.getStatus()).toMatchObject({ ok: true, value: { helperRunning: true } });
+    expect(await access.getStatus()).toMatchObject({
+      ok: true,
+      value: { helperRunning: true, accountsKnown: true },
+    });
 
     await crash();
     expect(fake.client.start).toHaveBeenCalledTimes(2);
@@ -946,7 +956,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         testAccountKey
       );
 
-    expect(await startSetup()).toMatchObject({ ok: true, value: { accounts: {} } });
+    expect(await startSetup()).toMatchObject({
+      ok: true,
+      value: { accounts: {}, accountsKnown: true },
+    });
     expect(fake.client.start).not.toHaveBeenCalled();
     expect(await login()).toEqual({ ok: false, code: timeout.code, message: timeout.message });
 

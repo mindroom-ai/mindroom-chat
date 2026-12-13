@@ -12,7 +12,7 @@ export const footerInset = 'var(--room-footer-height, 0px)';
 export const jumpLane = createVar();
 export const overviewInset = 'var(--room-overview-height, 0px)';
 /**
- * For the container of a room's rows or cards, which reads no inset. The room's box sets the
+ * For the container of rows or cards, which reads no inset. The room or All Threads page sets the
  * overview inset for its whole view, and a custom property is inherited: without a fixed value
  * here, every change of the filter bar's height would restyle each row and card below. A new
  * reader of the inset must not render inside the Compact card list or the room's virtual inner
@@ -40,10 +40,9 @@ const footerGap = createVar();
 const homeIndicatorClearance = '14px';
 // The footer ends above the bottom safe area, which holds system buttons on Android. Over an
 // iPhone's or iPad's home indicator, the composer reaches into it instead, down to 14 px above the
-// screen's edge, so it sits low without meeting the indicator. It shares the z-index of the
-// dock of jobs and approvals above it and comes after it, so what rises from the composer, such
-// as its suggestions, covers the dock. The conversation scrolls on beneath it and its gap: only
-// its children take clicks.
+// screen's edge, so it sits low without meeting the indicator. It normally shares the z-index of
+// the dock and comes after it, so composer popups cover the folded dock. The conversation scrolls
+// on beneath it and its gap: only its children take clicks.
 export const Footer = style({
   vars: { [footerGap]: config.space.S300 },
   position: 'absolute',
@@ -61,6 +60,9 @@ export const Footer = style({
 });
 export const FooterOnPhone = style({ vars: { [footerGap]: config.space.S200 } });
 globalStyle(`${Footer} > *`, { pointerEvents: 'auto' });
+// With jobs listed, the header (6) stays above the dock (5), which covers the footer (4).
+// The footer stays above the scrollbars, minimap and thread header (3).
+globalStyle(`[data-room-dock="true"]:has([data-jobs-bar="expanded"]) ~ ${Footer}`, { zIndex: 4 });
 // The dock's row: the typing strip and the background jobs bar (`DockBars`) and, at its end,
 // who has read the latest message. Only the strip, the bar and the names take clicks, so the
 // timeline beside them stays usable.
@@ -85,6 +87,7 @@ export const DockBars = style({
   pointerEvents: 'none',
 });
 globalStyle(`${DockBars} > *`, { pointerEvents: 'auto' });
+export const overviewZIndex = 5;
 export const Overview = style([
   glassFadeDown,
   {
@@ -92,15 +95,21 @@ export const Overview = style([
     insetInline: 0,
     top: headerInset,
     // Holds the fade behind the bar but above the timeline.
-    zIndex: 5,
+    zIndex: overviewZIndex,
     display: 'flow-root',
   },
 ]);
-export const Scroll = style([
+export const ScrollViewport = style([
   Viewport,
   {
     scrollPaddingTop: topInset,
     scrollPaddingBottom: footerInset,
+  },
+]);
+export const Scroll = style([
+  ScrollViewport,
+  {
+    overflowAnchor: 'none',
   },
 ]);
 export const Scrollbar = style({ top: controlsTopInset, bottom: footerInset, zIndex: 3 });

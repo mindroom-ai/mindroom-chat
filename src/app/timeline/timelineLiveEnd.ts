@@ -20,13 +20,16 @@ import type {
 } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
+import type {
+  DirectLiveEndPinFollow,
+  TimelineScrollLedgerController,
+  WidthReflowControl,
+} from './timelineScrollLedgerController';
 import {
   clearVirtualizerHoldOffset,
   hasPendingVirtualizerAnchor,
   readVirtualizerHoldOffset,
-  type TimelineScrollLedgerController,
-  type WidthReflowControl,
-} from './timelineScrollLedgerController';
+} from './virtualizerPort';
 
 /** How much further from the newest row a scroll must leave the reader to count as theirs. */
 const LEFT_LATEST_ROW_PX = 32;
@@ -85,6 +88,7 @@ export type HeldRowsLayoutLedger = Pick<
   'unrenderedRowMove' | 'unrenderedRewrap' | 'unrenderedInRowReport' | 'virtualInnerRef'
 > & {
   rowReportHoldActive?: () => boolean;
+  rowReportWindowMoved?: () => boolean;
   virtualizer: Pick<TimelineScrollLedgerController['virtualizer'], 'measurementsCache'> & {
     getTotalSize: () => number;
     getVirtualItems: () => VirtualItem[];
@@ -110,9 +114,9 @@ export type HeldRowsLayout = {
 };
 
 /**
- * Holds the list height and mounted row set during a ResizeObserver row-report commit so the
- * scroll content does not resize inside the RO loop (avoiding WebKit undelivered-notification
- * errors) and exposes any net growth via `heldEndSpacer` outside `contentRef`.
+ * Holds the list height during a ResizeObserver row-report commit to avoid WebKit
+ * undelivered-notification errors. Stationary passes also defer newly admitted rows;
+ * a moving viewport needs those rows even while the sizer is still held.
  */
 export const useHeldRowsLayout = ({
   ledger,
@@ -146,7 +150,7 @@ export const useHeldRowsLayout = ({
   const mountedRowKeysRef = useRef<ReadonlySet<VirtualItem['key']>>(undefined);
   const mountedRowKeys = mountedRowKeysRef.current;
   const virtualItems =
-    deferRowReport && mountedRowKeys
+    deferRowReport && !ledger.rowReportWindowMoved?.() && mountedRowKeys
       ? windowItems.filter((item) => mountedRowKeys.has(item.key))
       : windowItems;
   useLayoutEffect(() => {
@@ -183,11 +187,41 @@ export const useHeldRowsLayout = ({
   };
 };
 
+const followDirectLiveEnd = (
+  ctx: Parameters<DirectLiveEndPinFollow>[0],
+  content: HTMLElement | null,
+  startAligned: boolean
+): number | undefined => {
+  const { scrollElement, virtualInner, measurements, setSpacerHeight, writeScrollTop } = ctx;
+  const renderedHeight = Number.parseFloat(virtualInner.style.height) || 0;
+  if (renderedHeight <= 0 || measurements.length === 0) return undefined;
+  const lastEnd = measurements[measurements.length - 1]?.end;
+  const targetSpacer = computeHeldEndSpacer(
+    lastEnd,
+    renderedHeight,
+    virtualInner,
+    content,
+    startAligned
+  );
+  setSpacerHeight(targetSpacer);
+  // Direct placement has moved the tiles, but the held sizer still includes any pending shrink.
+  const pendingShrink = listShrinkNotRendered(virtualInner, measurements);
+  if (isAtHeldListEnd(scrollElement, true, () => pendingShrink)) return undefined;
+  const bottom = Math.max(
+    0,
+    scrollElement.scrollHeight - scrollElement.clientHeight - pendingShrink
+  );
+  return writeScrollTop(bottom);
+};
+
 export type ThreadOpeningPinOptions = Pick<
   RoomFocusScrollControllerOptions,
+  | 'contentRef'
   | 'listHeightHeld'
   | 'pendingListShrinkPx'
   | 'readMeasurementCorrectionPx'
+  | 'registerLiveEndPin'
+  | 'startAligned'
   | 'isThreadOpenBottomPinSuppressed'
   | 'requestThreadOpenBottomPin'
   | 'scrollRef'
@@ -199,6 +233,7 @@ export type ThreadOpeningPinOptions = Pick<
   | 'threadLatestOpenPending'
   | 'threadOpenedAtLatest'
   | 'threadUserScrolled'
+  | 'widthReflowRef'
 >;
 
 const canPinThreadOpening = (o: ThreadOpeningPinOptions): boolean =>
@@ -237,6 +272,7 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
     ) {
       return;
     }
+    cur.widthReflowRef?.current.noteThreadOpeningPin?.();
     cur.setAtBottom(true);
     pinnedInCommitRef.current = true;
     pinnedPositionRef.current = {
@@ -279,6 +315,28 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
     if (!tryPinThreadOpening(o, scrollArea)) return;
     pinnedPositionRef.current = { top: scrollArea.scrollTop, correction };
   });
+  useLayoutEffect(() => {
+    const registerLiveEndPin = o.registerLiveEndPin;
+    if (!registerLiveEndPin) return undefined;
+    return registerLiveEndPin((ctx) => {
+      const cur = optsRef.current;
+      const scrollArea = cur.scrollRef.current;
+      if (!cur.threadId || !scrollArea || !canPinThreadOpening(cur)) return false;
+      const prev = pinnedPositionRef.current;
+      if (!prev) return false;
+      const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
+      if (scrollArea.scrollTop < prev.top + correction - prev.correction - 1) return false;
+      const written = followDirectLiveEnd(
+        ctx,
+        cur.contentRef?.current ?? null,
+        cur.startAligned ?? true
+      );
+      if (written !== undefined) {
+        pinnedPositionRef.current = { top: written, correction };
+      }
+      return true;
+    });
+  }, [o.registerLiveEndPin, optsRef]);
 };
 
 export type TimelineLiveEndViewState = {
@@ -304,6 +362,10 @@ export type TimelineLiveEndOptions = {
   /** The bottom pins asked for: each new `count` that a commit sees asks for the newest row. */
   scrollToBottomRef?: MutableRefObject<ScrollToBottomState>;
   widthReflowRef?: RefObject<WidthReflowControl>;
+  /** Registers active live-end pin ownership for direct ResizeObserver placement. */
+  registerLiveEndPin?: TimelineScrollLedgerController['registerLiveEndPin'];
+  /** Whether the list is start-aligned inside `contentRef` (for held spacer slack). */
+  startAligned?: boolean;
   committedView?: string;
   /** Persistent committed view/room state across remounts (e.g. RoomSurface ↔ Compact switches). */
   viewStateRef?: MutableRefObject<TimelineLiveEndViewState>;
@@ -346,6 +408,8 @@ export const useTimelineLiveEnd = ({
   scrollElement,
   scrollToBottomRef,
   widthReflowRef,
+  registerLiveEndPin,
+  startAligned = false,
   committedView,
   viewStateRef,
   focusItem,
@@ -364,13 +428,31 @@ export const useTimelineLiveEnd = ({
   const activeViewStateRef = viewStateRef ?? internalViewStateRef;
   const latestRef = useLatestRef({
     surface,
+    itemCount,
     virtualizer,
     onReaderGesture,
     latestAtTop,
     pendingListShrinkPx,
     scrollToBottomRef,
     widthReflowRef,
+    contentRef,
+    startAligned,
   });
+
+  useLayoutEffect(() => {
+    if (!registerLiveEndPin) return undefined;
+    return registerLiveEndPin((ctx) => {
+      const cur = latestRef.current;
+      if (!cur.surface || cur.latestAtTop || cur.itemCount === 0) return false;
+      const hasRequest =
+        requestRef.current ||
+        (cur.scrollToBottomRef !== undefined &&
+          cur.scrollToBottomRef.current.count !== seenCountRef.current);
+      if (!hasRequest) return false;
+      followDirectLiveEnd(ctx, cur.contentRef?.current ?? null, cur.startAligned);
+      return true;
+    });
+  }, [latestRef, registerLiveEndPin]);
 
   useLayoutEffect(() => {
     if (activeViewStateRef.current.view === committedView) return;

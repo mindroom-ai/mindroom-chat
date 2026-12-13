@@ -145,6 +145,26 @@ test('another setting opens Settings at it', async ({ page }) => {
     .toBe(true);
 });
 
+test('Back from Go to Saved returns Activity to All', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page, await register('saved'));
+  await page.goto('/activity/');
+  const list = page.getByRole('navigation', { name: 'Activity' });
+  const all = list.getByRole('tab', { name: 'All' });
+  const saved = list.getByRole('tab', { name: 'Saved' });
+  await expect(all).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+
+  await pressPaletteShortcut(page);
+  await findRow(page, 'bookmarks', 'go-saved');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/activity\/\?tab=saved$/);
+  await expect(saved).toHaveAttribute('aria-selected', 'true');
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/activity\/$/);
+  await expect(all).toHaveAttribute('aria-selected', 'true');
+});
+
 test('a room command', async ({ page }) => {
   test.setTimeout(120_000);
   const user = await register('room');

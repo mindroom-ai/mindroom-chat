@@ -60,7 +60,7 @@ const lateKeyBackupAnswer = async (page: Page, browserName: string) => {
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...first });
   await expectShellOf(page, first, firstRoom);
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, { homeserver: HOMESERVER, ...second, addAccount: true });
   await expectShellOf(page, second, secondRoom);
 
@@ -121,7 +121,7 @@ const lateKeyUploadAnswer = async (page: Page, browserName: string) => {
   await loginWithPassword(page, { homeserver: HOMESERVER, ...first });
   await expectShellOf(page, first, firstRoom);
   await turnOnKeyBackup(page);
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, { homeserver: HOMESERVER, ...second, addAccount: true });
   await expectShellOf(page, second, secondRoom);
 

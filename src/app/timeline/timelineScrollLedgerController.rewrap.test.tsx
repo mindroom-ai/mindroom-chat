@@ -283,24 +283,26 @@ it('hands all size corrections in a width reflow to the row anchor', async () =>
   expect(commits).toEqual([true]);
   await reportScrollArea();
 
-  // A row in view grows alone in a later pass: the list keeps its height in that render.
+  // A row in view grows alone in a later pass: no flushSync runs inside ResizeObserver delivery;
+  // the release task commits the updated height once the observer pass finishes.
   await reportRows({ end: 3900, index: 38 });
-  expect(commits).toEqual([true, false]);
+  expect(commits).toEqual([true]);
+  await vi.waitFor(() => expect(commits).toEqual([true, false]));
   unmount();
 });
 
 it('tells a size the rows observer reported from one set outside of its report', async () => {
   const { callbackReturns, correct, inRowReport, reportRows, unmount } = mount();
-  // A row in view grows in a report of the rows' observer: the render before the paint runs in
-  // the browser's ResizeObserver loop, where the list keeps its height.
+  // A non-rewrap row observer report places tiles imperatively without committing inside the
+  // ResizeObserver loop; the release task commits afterward with inRowReport cleared.
   await reportRows({ end: 3900, index: 38 });
-  expect(inRowReport).toEqual([true]);
+  expect(inRowReport).toEqual([]);
+  await vi.waitFor(() => expect(inRowReport).toEqual([false]));
 
-  // A row measured as it mounts is sized outside of that loop: the render may resize the list.
-  await vi.waitFor(() => expect(inRowReport).toEqual([true, false]));
+  // A row measured as it mounts is sized outside of that loop: it still commits before paint.
   expect(correct({ end: 3900, index: 38 }, 22)).toBe(false);
   await callbackReturns();
-  expect(inRowReport).toEqual([true, false, false]);
+  expect(inRowReport).toEqual([false, false]);
   unmount();
 });
 

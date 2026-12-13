@@ -118,6 +118,40 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   expect(download).toHaveBeenCalledOnce();
 });
 
+it('leaves HTML compact with auto-load enabled but can preview source or open the sandbox', async () => {
+  const name = 'quarterly-report.html';
+  const text = '<style>h1 { color: navy; }</style><h1>Project metrics</h1>';
+  provideFile(text);
+  const { container } = render(
+    <MatrixClientProvider value={client}>
+      <InlineFilePreview
+        client={client}
+        body={name}
+        mimeType="text/html"
+        url="mxc://example.org/report"
+        size={text.length}
+        autoPreview
+        renderRow={(actions) => <div>{actions}</div>}
+      >
+        <button type="button">Download report</button>
+      </InlineFilePreview>
+    </MatrixClientProvider>
+  );
+  expect(download).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Preview', expanded: false })).toBeTruthy();
+  expect(embedded(container)).toBeNull();
+
+  click('Preview');
+  await waitFor(() => expect(embedded(container)?.querySelector('code')?.textContent).toBe(text));
+  click('Hide preview');
+  click(`Open ${name}`);
+  const opened = await screen.findByRole('dialog', { name });
+  expect(within(opened).getByRole('tab', { name: 'Rendered', selected: true })).toBeTruthy();
+  expect(opened.querySelector('iframe')?.title).toBe(name);
+  expect(embedded(container)).toBeNull();
+  expect(download).toHaveBeenCalledOnce();
+});
+
 const encryption: EncryptedAttachmentInfo = {
   v: 'v2',
   iv: 'fixture-iv',

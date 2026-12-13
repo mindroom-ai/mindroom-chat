@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconChevronDown, IconClock } from '@tabler/icons-react';
 import { Text } from 'folds';
@@ -10,9 +10,11 @@ import {
 } from '../../event-store/threads/threadTimeFilter';
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { KitButton } from '../../ui/kit/Button';
+import { ErrorText } from '../../ui/kit/Fields.css';
+import { TextField } from '../../ui/kit/TextField';
 import { ToolbarPopover } from './ToolbarPopover';
 import { TightTriggerIcon, TightTriggerLabel } from './RoomThreadOverview.css';
-import * as shared from './ThreadFilterDropdown.css';
 import * as css from './ThreadTimeFilter.css';
 
 const PRESETS = [
@@ -58,6 +60,7 @@ function TimeOptions({
   const labels = useThreadTimeLabels();
   const [days, setDays] = useState(value?.kind === 'within' ? String(value.days) : '');
   const [invalid, setInvalid] = useState(false);
+  const errorId = useId();
   const isCurrent = (option: TimeFilter | undefined) =>
     value?.kind === option?.kind && value?.days === option?.days;
 
@@ -101,33 +104,35 @@ function TimeOptions({
           onChange({ kind: 'within', days: parsed });
         }}
       >
-        <label className={css.Options}>
-          {t('threadFilter.customDays')}
-          <input
-            className={shared.Search}
-            type="number"
-            inputMode="numeric"
-            min={THREAD_TIME_FILTER_MIN_DAYS}
-            max={THREAD_TIME_FILTER_MAX_DAYS}
-            step={1}
-            value={days}
-            aria-invalid={invalid}
-            onChange={(event) => {
-              setDays(event.target.value);
-              setInvalid(false);
-            }}
-          />
-        </label>
-        <button
-          className={shared.Clear}
+        <TextField
+          type="number"
+          inputMode="numeric"
+          min={THREAD_TIME_FILTER_MIN_DAYS}
+          max={THREAD_TIME_FILTER_MAX_DAYS}
+          step={1}
+          value={days}
+          label={t('threadFilter.customDays')}
+          aria-invalid={invalid ? true : undefined}
+          data-invalid={invalid ? '' : undefined}
+          aria-describedby={invalid ? errorId : undefined}
+          onChange={(event) => {
+            setDays(event.target.value);
+            setInvalid(false);
+          }}
+        />
+        <KitButton
+          className={css.Apply}
           type="submit"
+          size="sm"
+          tone="primary"
+          fill="Soft"
           onMouseDown={(event) => event.preventDefault()}
         >
           {t('threadFilter.apply')}
-        </button>
+        </KitButton>
       </form>
       {invalid && (
-        <Text size="T200" role="alert">
+        <Text id={errorId} className={ErrorText} size="T200" role="alert">
           {t('threadFilter.invalidDays')}
         </Text>
       )}

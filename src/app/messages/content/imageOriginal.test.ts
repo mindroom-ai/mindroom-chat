@@ -1,5 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
 import {
   HeicDecodeError,
   loadImageOriginal,
@@ -8,7 +9,8 @@ import {
 } from './imageOriginal';
 
 const mocks = vi.hoisted(() => ({ downloadCachedAttachment: vi.fn(), decodeHeicBlob: vi.fn() }));
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: mocks.downloadCachedAttachment,
 }));
 vi.mock('./heicDecode', () => ({ decodeHeicBlob: mocks.decodeHeicBlob }));
@@ -55,21 +57,26 @@ describe('imageOriginal', () => {
   });
 
   it('skips probing for non-HEIC and caches native support only for real HEIF containers', async () => {
-    mocks.downloadCachedAttachment.mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
-    expect(await load('mxc://ex/png', 'image/png')).toEqual({ src: 'blob:img-1' });
+    const png = new Blob(['png'], { type: 'image/png' });
+    mocks.downloadCachedAttachment.mockResolvedValueOnce(png);
+    expect(await load('mxc://ex/png', 'image/png')).toEqual({
+      src: 'blob:img-1',
+      downloadBlob: png,
+    });
     expect(probe).not.toHaveBeenCalled();
 
     const close = vi.fn();
     probe.mockResolvedValue({ close });
     const jpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: 'image/heic' });
     const signal = new AbortController().signal;
+    const heic = makeHeicBlob('heic');
     mocks.downloadCachedAttachment
       .mockResolvedValueOnce(jpeg)
-      .mockResolvedValueOnce(makeHeicBlob('heic'))
+      .mockResolvedValueOnce(heic)
       .mockResolvedValueOnce(makeHeicBlob('mif1'));
 
     await load('mxc://ex/jpg');
-    await load('mxc://ex/h1');
+    expect((await load('mxc://ex/h1')).downloadBlob).toBe(heic);
     await load('mxc://ex/h2', 'image/heic', signal);
 
     // Mislabeled JPEG did not cache native support; h1 did, so h2 skipped probing while keeping cap+signal.
@@ -133,7 +140,7 @@ describe('imageOriginal', () => {
     expect(mocks.decodeHeicBlob).toHaveBeenCalledTimes(5);
   });
 
-  it('wraps decode/budget errors in HeicDecodeError without caching and preserves network errors', async () => {
+  it('wraps decode errors with the original and preserves byte-limit and network errors', async () => {
     const corrupt = makeHeicBlob();
     mocks.downloadCachedAttachment.mockResolvedValueOnce(corrupt);
     mocks.decodeHeicBlob.mockRejectedValueOnce(new Error('Invalid HEIF box'));
@@ -142,10 +149,9 @@ describe('imageOriginal', () => {
     expect((decodeErr as HeicDecodeError).message).toBe('Invalid HEIF box');
     expect((decodeErr as HeicDecodeError).originalBlob).toBe(corrupt);
 
-    mocks.downloadCachedAttachment.mockRejectedValueOnce(
-      new Error(`Attachment exceeds the ${MAX_HEIC_BYTES} byte limit`)
-    );
-    await expect(load('mxc://ex/huge')).rejects.toBeInstanceOf(HeicDecodeError);
+    const limit = new AttachmentByteLimitError(MAX_HEIC_BYTES);
+    mocks.downloadCachedAttachment.mockRejectedValueOnce(limit);
+    await expect(load('mxc://ex/huge')).rejects.toBe(limit);
 
     mocks.downloadCachedAttachment.mockRejectedValueOnce(new Error('offline'));
     const netErr = await load('mxc://ex/net').catch((e: unknown) => e);

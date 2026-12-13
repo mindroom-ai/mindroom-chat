@@ -1,4 +1,5 @@
 import React, { CSSProperties, ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -330,7 +331,7 @@ export function ResizablePanel({
       const narrowest = onCollapse ? Math.min(0, minWidth - COLLAPSE_PAST) : minWidth;
       drag.width = Math.max(narrowest, widest);
     } else drag.width = clamp(requestedWidth, maxWidth, minWidth);
-    setPreviewWidth(drag.width);
+    flushSync(() => setPreviewWidth(drag.width));
   };
   const finishResize = (event: React.PointerEvent<HTMLDivElement>, commit: boolean) => {
     const drag = dragRef.current;

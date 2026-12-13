@@ -100,12 +100,10 @@ import { FocusTrap } from 'focus-trap-react';
 import {
   Avatar,
   Box,
+  Button,
   Icon,
   IconButton as FoldsIconButton,
   Icons,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
   Text,
   color,
   config,
@@ -123,6 +121,7 @@ import {
   usePluginStorage,
   usePluginTranslation,
   useRoomSidePanel,
+  type CallTranscriptActionProps,
   type ClientPlugin,
   type MessageLinkCardProps,
   type MessageLinkHoverCardProps,
@@ -176,12 +175,15 @@ import {
   Menu,
   MenuEntry,
   MenuGroup,
+  ModalLayer,
   NavButton,
   NavItem,
   NavItemContent,
   PopOut,
+  TextField,
   pdfFrameUrl,
   replaceMatrixUserIdsWithDisplayNames,
+  saveFile,
   useMarkdownHtml,
   usePanelPresence,
   usePinchSurface,
@@ -492,8 +494,8 @@ function ServerGreeting({ roomId }: { roomId: string }) {
       {hello !== undefined && <p>Hello: {hello}</p>}
       <p>Socket: {socketOpen ? 'open' : 'closed'}</p>
       {lastClose !== undefined && <p>Last close: {lastClose}</p>}
-      <input
-        aria-label="Echo text"
+      <TextField
+        ariaLabel="Echo text"
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
@@ -885,7 +887,14 @@ function ExamplePanel({ roomId, request }: { roomId: string; request?: unknown }
       {/* A room ID breaks anywhere, so it never widens the panel past its edge. */}
       <p style={{ overflowWrap: 'anywhere' }}>Example panel of {roomId}</p>
       {/* Kept whole in a panel shorter than what it shows, which scrolls then. */}
-      <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" shrink="No">
+      {/* Keep the menu anchor clear of the safe edge so the pop-out can align with it. */}
+      <Box
+        alignItems="Center"
+        justifyContent="SpaceBetween"
+        gap="200"
+        shrink="No"
+        style={{ paddingInlineEnd: config.space.S300 }}
+      >
         <Text size="L400">Example rows</Text>
         <ExampleMenu
           onShowDialog={() => setDialogOpen(true)}
@@ -1160,7 +1169,7 @@ function ExampleCover({ room }: { room: Room }) {
   return (
     <div data-example-plugin-cover style={{ padding: 16 }}>
       <h2>Example cover of {room.name}</h2>
-      <input aria-label="Example cover note" />
+      <TextField ariaLabel="Example cover note" />
       <button type="button" onClick={() => setCovered(room.roomId, false)}>
         Close example cover
       </button>
@@ -1170,23 +1179,21 @@ function ExampleCover({ room }: { room: Room }) {
 
 function RoomDialog({ room, close }: { room: Room; close: () => void }) {
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        <Dialog role="dialog" aria-label="Example dialog">
-          <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
-            <Text size="H4" style={{ flexGrow: 1 }}>
-              Example dialog
-            </Text>
-            <IconButton aria-label="Close example dialog" size="300" radii="300" onClick={close}>
-              <Icon src={Icons.Cross} size="200" />
-            </IconButton>
-          </Header>
-          <Text size="T300" style={{ padding: config.space.S400 }}>
-            Example dialog of {room.name}
+    <ModalLayer aria-label="Example dialog" onClose={close}>
+      <Dialog>
+        <Header size="500" style={{ paddingInline: `${config.space.S400} ${config.space.S200}` }}>
+          <Text size="H4" style={{ flexGrow: 1 }}>
+            Example dialog
           </Text>
-        </Dialog>
-      </OverlayCenter>
-    </Overlay>
+          <IconButton aria-label="Close example dialog" size="300" radii="300" onClick={close}>
+            <Icon src={Icons.Cross} size="200" />
+          </IconButton>
+        </Header>
+        <Text size="T300" style={{ padding: config.space.S400 }}>
+          Example dialog of {room.name}
+        </Text>
+      </Dialog>
+    </ModalLayer>
   );
 }
 
@@ -1295,7 +1302,51 @@ function GreetingBadge({ room, threadId }: ThreadCardBadgeProps) {
   );
 }
 
+function SaveTranscript({ transcript }: CallTranscriptActionProps) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <Box
+      direction="Column"
+      alignItems="End"
+      gap="100"
+      style={{ marginBlockStart: config.space.S200 }}
+    >
+      <Button
+        type="button"
+        variant="Primary"
+        fill="Soft"
+        size="300"
+        radii="Pill"
+        style={{
+          minBlockSize: 44,
+          blockSize: 'auto',
+          maxInlineSize: '100%',
+          paddingBlock: config.space.S100,
+        }}
+        onClick={() => {
+          setFailed(false);
+          const text = transcript.turns
+            .map(({ sender, text: turn }) => `${sender}: ${turn}`)
+            .join('\n');
+          const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+          void saveFile(blob, 'transcript.txt').catch(() => setFailed(true));
+        }}
+      >
+        <Text as="span" size="B300" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          Save example transcript
+        </Text>
+      </Button>
+      {failed && (
+        <Text as="span" size="T200" role="alert" style={{ color: color.Critical.Main }}>
+          Could not save the transcript. Try again.
+        </Text>
+      )}
+    </Box>
+  );
+}
+
 const plugin: ClientPlugin = {
+  relatedAttachmentKeys: ['org.example.source_id'],
   conversationCovers: [
     {
       covers: (room) => coveredRooms.has(room.roomId),
@@ -1416,6 +1467,7 @@ const plugin: ClientPlugin = {
     },
   ],
   threadCardBadges: [{ Component: GreetingBadge }],
+  callTranscriptActions: [{ id: 'save', Component: SaveTranscript }],
   threadHeaderSlot: [GreetingButton],
   threadDetails: [
     {

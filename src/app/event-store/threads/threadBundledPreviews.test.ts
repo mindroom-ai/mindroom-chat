@@ -8,13 +8,14 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord } from './threadRecord';
-import { resolveThreadPresentationSnapshot } from './threadPresentation';
+import { resolveThreadPresentationSnapshot, type CachedThreadReply } from './threadPresentation';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../../matrix/protocol/secretRequest';
 import {
   secretRequestEditContent,
   secretRequestPayload,
 } from '../../matrix/protocol/secretRequest.test.shared';
 import { getBundledThreadPreviews, getThreadPreviewRevisionTs } from './threadBundledPreviews';
+import { hasLoadedEveryThreadReply } from './threadUtils';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { buildThreadHeaderViewModelFromRecord } from '../../threads/threadHeaderViewModel';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -66,7 +67,7 @@ const summaryShape = () => {
   };
 };
 
-const fixture = (bundle = summaryShape()) => {
+const fixture = (bundle: Partial<ReturnType<typeof summaryShape>> = summaryShape()) => {
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
   const room = new Room(roomId, mx, userId, { timelineSupport: true });
   mx.store.storeRoom(room);
@@ -211,6 +212,29 @@ describe('fresh-device bundled thread presentation', () => {
     });
     expect(record.presentation.latestReplyPreviewText).toBe('Final answer with dates');
     expect(record.presentation.lastSenderId).toBe(author);
+  });
+
+  it.each([
+    { bundledEdited: false, cachedTs: 1500, cachedEditTs: 5000, expected: 'Bundled answer' },
+    { bundledEdited: true, cachedTs: 2500, cachedEditTs: undefined, expected: 'Cached answer' },
+  ])('orders different reply IDs by activity (bundled edit: $bundledEdited)', (test) => {
+    const { bundledEdited, cachedTs, cachedEditTs, expected } = test;
+    const shape = summaryShape();
+    if (!bundledEdited) shape['io.mindroom.latest_reply'] = reply('$reply', 'Bundled answer', 2000);
+    const { room, root } = fixture(shape);
+    const record = buildThreadRecord({
+      room,
+      threadRootId: rootId,
+      threadRootEvent: root,
+      fallbackReply: {
+        eventId: '$cached',
+        ts: cachedTs,
+        edit:
+          cachedEditTs === undefined ? undefined : { eventId: '$cached-edit', ts: cachedEditTs },
+        text: 'Cached answer',
+      },
+    });
+    expect(record.presentation.latestReplyPreviewText).toBe(expected);
   });
 
   it('uses a newer bundle over an older loaded reply and cached title', () => {
@@ -381,6 +405,171 @@ describe('fresh-device bundled thread presentation', () => {
     expect(presentation(room, root).summaryText).toBeUndefined();
     expect(presentation(room, root).latestReplyPreviewText).toBeUndefined();
   });
+});
+
+describe('dated cached previews with related files', () => {
+  const support = Thread.hasServerSideSupport;
+  afterEach(() => {
+    Thread.hasServerSideSupport = support;
+    vi.restoreAllMocks();
+  });
+
+  const setup = async (extended = true) => {
+    const key = 'org.example.source_id';
+    const text = reply('$description', 'Older description', 2000);
+    text.content[key] = 'pair';
+    const file = reply('$file', 'notes.txt', 2000);
+    Object.assign(file.content, {
+      msgtype: 'm.file',
+      url: 'mxc://example.org/file',
+      [key]: 'pair',
+    });
+    const cache = {
+      fallbackLatestReplyPreviewText: 'Newer ordinary reply',
+      fallbackLatestReplyTs: 3000,
+      fallbackLastSenderId: '@writer:example.org',
+    };
+    const newer = {
+      ...reply('$newer', cache.fallbackLatestReplyPreviewText, cache.fallbackLatestReplyTs),
+      sender: cache.fallbackLastSenderId,
+    };
+    // The server bundle and loaded page predate the reply held in the overview cache.
+    const { room, root, mx } = fixture({
+      count: 2,
+      current_user_participated: true,
+      latest_event: file,
+      ...(extended && { 'io.mindroom.latest_reply': file }),
+    });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    vi.spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({
+        chunk: [file, text].map((event) => ({ ...event, room_id: roomId })),
+        next_batch: 'older',
+      })
+      .mockResolvedValueOnce({ chunk: [] });
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    room.processThreadRoots([root], true);
+    const thread = room.getThread(rootId)!;
+    await thread.initialize();
+    expect(thread.events.map((event) => event.getId())).toEqual(['$description', '$file']);
+    const ingest = (raw: IEvent) =>
+      room.addLiveEvents([mx.getEventMapper()({ ...raw, room_id: roomId })], { addToState: false });
+    const redactNewer = () =>
+      ingest({
+        ...reply('$redaction', '', 4000),
+        sender: newer.sender,
+        type: 'm.room.redaction',
+        redacts: newer.event_id,
+        content: { redacts: newer.event_id },
+      });
+    const record = (useRelated = true, cached = cache, fallbackReply?: CachedThreadReply) =>
+      buildThreadRecord({
+        room,
+        threadRootId: rootId,
+        ...cached,
+        fallbackReply,
+        relatedAttachments: useRelated ? { keys: [key] } : undefined,
+      });
+    return { room, mx, thread, newer, cache, ingest, redactNewer, record };
+  };
+
+  it.each([
+    { extended: false, encrypted: false },
+    { extended: true, encrypted: false },
+    { extended: false, encrypted: true },
+  ])(
+    'keeps the newer dated cache over a folded summary file (extended: $extended, encrypted: $encrypted)',
+    async ({ extended, encrypted }) => {
+      const { room, thread, record, cache, newer } = await setup(extended);
+      if (encrypted) vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      const identified = encrypted
+        ? { eventId: newer.event_id, ts: newer.origin_server_ts }
+        : undefined;
+      expect(thread.replyToEvent?.getId()).toBe('$file');
+      expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+      const expected = {
+        latestReplyPreviewText: 'Newer ordinary reply',
+        latestReplyTs: 3000,
+        lastSenderId: '@writer:example.org',
+      };
+      expect(record(false, cache, identified).presentation).toMatchObject(expected);
+      expect(record(true, cache, identified)).toMatchObject({
+        foldedAttachmentReplies: 1,
+        presentation: expected,
+      });
+    }
+  );
+
+  it('orders cached replies against a loaded attachment owner independently of edits', async () => {
+    const { thread, cache, ingest, record } = await setup();
+    const edit = (body: string, ts: number) =>
+      ingest({
+        ...reply(`$edit-${ts}`, `* ${body}`, ts),
+        content: {
+          msgtype: 'm.text',
+          body: `* ${body}`,
+          'm.new_content': { msgtype: 'm.text', body },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$description' },
+        },
+      });
+    await edit('First edit', 3000);
+    await edit('Second edit', 4000);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+    expect(
+      record(true, {
+        ...cache,
+        fallbackLatestReplyPreviewText: 'First edit',
+        fallbackLastSenderId: author,
+      })
+    ).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'Second edit', latestReplyTs: 4000 },
+    });
+
+    const preview = (fallback: CachedThreadReply) => record(true, cache, fallback).presentation;
+    expect(
+      preview({ eventId: '$newer', ts: 3000, text: 'Separate reply', senderId: author })
+    ).toMatchObject({ latestReplyPreviewText: 'Separate reply', latestReplyTs: 3000 });
+    expect(
+      preview({
+        eventId: '$description',
+        ts: 2000,
+        edit: { eventId: '$edit-5000', ts: 5000 },
+        text: 'Third edit',
+        senderId: author,
+      })
+    ).toMatchObject({ latestReplyPreviewText: 'Third edit', latestReplyTs: 5000 });
+  });
+
+  it('ignores a deleted cached reply in partial history without a bundle', async () => {
+    const { room, thread, newer, ingest, redactNewer, record } = await setup();
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    await ingest(newer);
+    await redactNewer();
+
+    expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+    expect(record()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'Older description', latestReplyTs: 2000 },
+    });
+  });
+
+  it.each([false, true])(
+    'does not revive a redacted cached reply from fully loaded history (extended bundle: %s)',
+    async (extended) => {
+      const { mx, thread, newer, ingest, redactNewer, record } = await setup(extended);
+      await ingest(newer);
+      await mx.paginateEventTimeline(thread.liveTimeline, { backwards: true });
+      await redactNewer();
+      expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+      expect(record()).toMatchObject({
+        foldedAttachmentReplies: 1,
+        presentation: { latestReplyPreviewText: 'Older description', latestReplyTs: 2000 },
+      });
+    }
+  );
 });
 
 // A redaction of a reply's edit that names an event the client does not hold reaches the copies of

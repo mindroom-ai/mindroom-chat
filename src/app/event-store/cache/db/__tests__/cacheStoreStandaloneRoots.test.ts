@@ -152,3 +152,27 @@ it('stops between cache transactions on abort without returning a partial cursor
   expect(result?.events).toHaveLength(rows.length);
   expect(result?.nextBefore).toBeUndefined();
 });
+
+it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
+  'admits a standalone %s without admitting relations',
+  (type) => {
+    const poll = { ...message('$poll', 1), type };
+    expect(isRawStandaloneRootCandidate(poll, roomId)).toBe(true);
+    expect(isRawStandaloneRootCandidate({ ...poll, room_id: '!other:example.org' }, roomId)).toBe(
+      false
+    );
+    expect(isRawStandaloneRootCandidate({ ...poll, state_key: '' }, roomId)).toBe(false);
+    expect(isRawStandaloneRootCandidate({ ...poll, event_id: '~pending' }, roomId)).toBe(false);
+    for (const rel_type of ['m.replace', 'm.thread']) {
+      expect(
+        isRawStandaloneRootCandidate(
+          { ...poll, content: { 'm.relates_to': { rel_type, event_id: '$root' } } },
+          roomId
+        )
+      ).toBe(false);
+    }
+    expect(
+      isRawStandaloneRootCandidate({ ...poll, type: type.replace(/start$/, 'response') }, roomId)
+    ).toBe(false);
+  }
+);

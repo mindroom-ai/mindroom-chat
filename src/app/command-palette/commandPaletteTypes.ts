@@ -35,7 +35,7 @@ export type CommandPaletteActionItem = CommandPaletteBaseItem & {
   /** The language of the title, when it is not the app's. */
   lang?: string;
   description?: string;
-  keywords?: string[];
+  keywords?: readonly string[];
   /** Its own icon; without one, the terminal. */
   icon?: IconSrc;
   /** A word after the title that says what kind of row it is. */
@@ -68,8 +68,12 @@ export type CommandPaletteRoomItem = CommandPaletteBaseItem & {
   tag?: string;
   unreadCount?: number;
   unreadHighlight?: boolean;
-  /** Promoted by recent visits while nothing is typed. */
+  /** A direct chat surfaced by room history rather than the ordinary rooms source. */
+  recentDirectRoom?: boolean;
+  /** Promoted in All while nothing is typed. */
   recentVisit?: boolean;
+  /** Newest visit is zero; the dedicated tab exposes the whole history. */
+  recentVisitRank?: number;
 };
 
 export type CommandPaletteUserItem = CommandPaletteBaseItem & {
@@ -103,8 +107,10 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   tags?: string[];
   isResolved?: boolean;
   messageCount?: number;
-  /** Promoted by recent visits while nothing is typed. */
+  /** Promoted in All while nothing is typed. */
   recentVisit?: boolean;
+  /** Newest visit is zero; the dedicated tab exposes the whole history. */
+  recentVisitRank?: number;
 };
 
 /** One message the server found for the typed text. */

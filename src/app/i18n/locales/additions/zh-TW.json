@@ -118,6 +118,20 @@
     "cryptoStoreMissing": "此帳號的加密儲存空間已遺失，但其裝置登入仍然存在。繼續將取代此裝置的身分，並使其他裝置上的加密訊息和通話無法讀取。請移除此帳號，然後重新登入。"
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ 新增",
+      "apply": "套用",
+      "calendar": "月曆",
+      "choose": "選擇一個選項",
+      "clear": "清除",
+      "datePlaceholder": "選擇日期",
+      "nextMonth": "下個月",
+      "noOptions": "沒有選項",
+      "previousMonth": "上個月",
+      "remove": "移除{{label}}",
+      "search": "搜尋選項",
+      "today": "今天"
+    },
     "pageScroll": {
       "scrollbar": "捲動"
     },
@@ -160,6 +174,7 @@
       "next": "更多連結預覽"
     },
     "emojiBoard": {
+      "frequentlyUsed": "常用表情符號",
       "addCustomEmojiName": "名稱",
       "cancel": "取消",
       "skinTone": "膚色",
@@ -173,7 +188,10 @@
       }
     },
     "eventReaders": {
-      "close": "關閉"
+      "close": "關閉",
+      "readBy": "已讀成員",
+      "empty": "目前沒有可顯示的已讀回條。",
+      "privacyNote": "這裡只列出對這則訊息或之後的訊息傳送過公開已讀回條的人。將已讀回條設為私人或關閉已讀回條的人不會列出。有已讀回條並不代表對方確實閱讀或確認了訊息內容。"
     },
     "imagePackContent": {
       "uploadFailed": "無法上傳圖片，請再試一次。",
@@ -243,7 +261,21 @@
     "textViewer": {
       "close": "關閉"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 文件"
+    },
+    "htmlViewer": {
+      "reload": "重新載入",
+      "escaped": "HTML 預覽嘗試離開沙箱，已停止。"
+    },
+    "attachmentViewer": {
+      "attachments": "附件",
+      "dock": "在側邊面板中開啟",
+      "popOut": "在對話框中開啟",
+      "closeTab": "關閉 {{name}}",
+      "closeAll": "關閉所有附件",
+      "resize": "調整附件面板大小",
+      "retryLoad": "重新載入",
       "viewMode": "檢視模式",
       "rendered": "格式化",
       "raw": "原文",
@@ -503,6 +535,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "設定檔",
+      "close": "關閉",
+      "description": "每個設定檔都會開啟獨立的應用程式，並有自己的圖示和帳號。",
+      "current": "目前",
+      "open": "開啟",
+      "edit": "編輯",
+      "name": "設定檔名稱",
+      "icon": "應用程式圖示",
+      "chooseImage": "選擇圖片…",
+      "openOnLaunch": "啟動時開啟",
+      "delete": "刪除",
+      "cancel": "取消",
+      "save": "儲存",
+      "create": "新增設定檔",
+      "confirmDelete": "要從這部裝置刪除 {{name}} 及其本機帳號和資料嗎？",
+      "running": "請先關閉此設定檔再刪除。",
+      "invalidImage": "請選擇不超過 10 MB 且每邊為 64 至 8192 像素的 PNG 或 JPEG。",
+      "error": "無法完成設定檔操作，請再試一次。",
+      "presets": {
+        "teal": "藍綠",
+        "cobalt": "鈷藍",
+        "emerald": "祖母綠",
+        "violet": "紫色",
+        "crimson": "深紅",
+        "graphite": "石墨灰"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -716,11 +776,17 @@
       "failed": "無法開始聊天，請再試一次。"
     },
     "homeNav": {
+      "outsideSpaces": "空間之外",
+      "dmsTab": "私訊",
+      "lists": "首頁清單",
+      "filterDms": "篩選私人訊息",
+      "filterAgents": "篩選代理程式",
+      "noPeople": "目前沒有聯絡人。",
+      "chatBridges": "聊天橋接",
       "options": "首頁選項",
       "addRooms": "新增房間",
       "directMessages": "私訊",
       "newDirectMessage": "新增私訊",
-      "showAllDirectMessages": "顯示全部 ({{count}})",
       "agents": "代理",
       "agentActive": "代理正在執行"
     },
@@ -728,6 +794,10 @@
       "options": "私訊選項"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "展開或收合 {{name}} 中的聊天室",
+      "allThreadsIn": "{{name}} 中的所有討論串",
+      "overview": "概覽",
+      "overviewOf": "{{name}} 的概覽",
       "options": "空間選項",
       "subspaceUnread": "{{name}}，有未讀訊息",
       "backToParent": "返回 {{name}}",
@@ -889,12 +959,11 @@
     "accountMenu": {
       "open": "開啟 {{name}} 的帳戶選單",
       "otherAccounts": "其他帳戶",
-      "manage": "管理"
+      "manage": "管理",
+      "logOut": "登出"
     },
     "roomOrder": {
-      "sortRooms": "排序房間",
       "sortHeading": "排序房間",
-      "displayHeading": "顯示",
       "recentActivity": "最近動態",
       "aToZ": "A 到 Z",
       "customOrder": "自訂順序",
@@ -1099,6 +1168,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "配對這台 Mac 會將它加入現有配對清單。其他電腦將保持連線。",
+        "changedRetry": "配對已變更。請查看已配對的電腦清單，然後再試一次。",
+        "cleanupUnconfirmed": "此 Mac 的存取權限已撤銷，但代理程式尚未確認已將它從配對清單中移除。",
+        "empty": "清單中沒有已配對的電腦。",
+        "forget": "忘記",
+        "forgetHint": "忘記電腦會將它從此代理的配對清單中移除，不會變更該電腦的設定。",
+        "invalidName": "請只使用可列印字元（最多 128 個）。名稱不能以「pair:」開頭。",
+        "loadFailed": "無法載入已配對的電腦。",
+        "missingThisMac": "這部 Mac 已不再與此代理程式配對。重新配對或中斷連線會移除此過時項目，讓你可以重新連線。",
+        "missingThisMacLastController": "這部 Mac 已不再與此代理程式配對。重新配對或中斷連線會移除此過時項目，並清除這部 Mac 上儲存的本機設定。",
+        "name": "電腦名稱",
+        "noResponse": "代理程式未回覆有關已配對電腦的請求。",
+        "pairAnother": "配對另一台 Mac",
+        "pairAgain": "重新配對這部 Mac",
+        "rename": "重新命名",
+        "thisMac": "這台 Mac",
+        "title": "已配對的電腦"
+      },
       "actions": {
         "allowFullAccess": "允許完整存取",
         "cancel": "取消",
@@ -1198,6 +1286,7 @@
         "statusRuntimeMissing": "缺少執行環境"
       },
       "consent": {
+        "sharedDisclosure": "此共享代理由外部營運方運作。只有在你信任該營運方時才允許存取。",
         "fullDisclosure": "{{agent}} 可以檢視你的螢幕、控制每個應用程式，並在未經詢問的情況下以你的 macOS 使用者身分執行 Shell 指令（包括重新開機後）。可隨時從選單列停止。",
         "reconnectDescription": "這個連線是使用舊版 MindRoom 設定的。請重新連線至 {{agent}} 一次，以恢復持續完整存取。",
         "reconnectHeading": "需重新連線才能啟用完整存取",
@@ -1357,6 +1446,246 @@
         "draft": "草稿",
         "groupMemberCount_other": "{{count}} 位成員"
       }
+    },
+    "polls": {
+      "createTitle": "創建投票",
+      "editTitle": "編輯投票",
+      "editSubmit": "儲存更改",
+      "poll": "投票",
+      "pollAnswers": "投票選項",
+      "unavailable": "無法顯示此投票。",
+      "question": "問題",
+      "answers": "選項",
+      "editorClose": "關閉投票編輯器",
+      "selection": "選擇方式",
+      "visibility": "結果可見性",
+      "addAnswer": "添加選項",
+      "multipleChoice": "多選",
+      "maxSelections": "最多可選數量",
+      "disclosed": "公開",
+      "undisclosed": "隱藏",
+      "hiddenResults": "投票結束前不顯示結果。",
+      "ended": "投票已結束",
+      "edited": "已編輯",
+      "removeVote": "撤回投票",
+      "closePoll": "結束投票",
+      "closePollTitle": "結束此投票？",
+      "closePollDescription": "結束後無法重新開放，也不能再投票。",
+      "cancel": "取消",
+      "loading": "正在載入投票結果…",
+      "retry": "重新整理投票結果",
+      "incomplete": "部分投票事件未能載入，結果可能不完整。",
+      "viewVoters": "查看投票者",
+      "hideVoters": "隱藏投票者",
+      "voteError": "未能提交你的投票，請重試。",
+      "closeError": "未能結束投票，請重試。",
+      "editError": "未能更新投票，請重試。",
+      "sendingVote": "正在提交投票…",
+      "closing": "正在結束投票…",
+      "noVoters": "暫無投票者",
+      "cannotEdit": "此投票已無法編輯。",
+      "createError": "未能創建投票，請重試。",
+      "validation": {
+        "question": "請輸入問題。",
+        "answerCount": "請添加 2 至 10 個選項。",
+        "answerText": "每個選項都必須填寫內容。",
+        "duplicateAnswers": "選項不能重復。",
+        "maxSelections": "請設定有效的最多可選數量。",
+        "size": "此投票內容過大，無法傳送。"
+      },
+      "singleChoice": "單選",
+      "commandDescription": "在此房間創建投票",
+      "commandKeywords": "投票, 調查, 問卷, 表決",
+      "answer": "選項 {{number, digits}}",
+      "removeAnswer": "刪除選項 {{number, digits}}",
+      "moveUp": "上移選項 {{number, digits}}",
+      "moveDown": "下移選項 {{number, digits}}",
+      "visibilityNote": {
+        "disclosed": "投票進行期間，投票者和結果均可見。",
+        "undisclosed": "投票結束前不顯示結果。投票記錄是 Matrix 事件，並非匿名。"
+      },
+      "upToChoices_other": "最多選 {{count, digits}} 項",
+      "tally_other": "{{count, digits}} 票 · {{percent, digits}}%",
+      "winner": "得票最高"
+    },
+    "savedMessages": {
+      "save": "儲存以便稍後查看",
+      "unsave": "從已儲存中移除",
+      "saved": "已儲存以便稍後查看",
+      "capacity": "已儲存的訊息已達上限，請移除一則已儲存的訊息後再試。",
+      "unsupportedVersion": "已儲存的訊息是唯讀的。請更新應用程式後再修改已儲存。",
+      "invalid": "無法儲存此訊息。",
+      "network": "未能更新已儲存，請重試。",
+      "tab": "已儲存",
+      "empty": "尚未儲存任何訊息。",
+      "showMore": "顯示更多已儲存訊息",
+      "remove": "移除",
+      "unavailableRoom": "此房間已不可用。",
+      "redacted": "此訊息已刪除。",
+      "undecryptable": "無法解密此訊息。",
+      "loading": "正在載入訊息…",
+      "fetchError": "無法載入此訊息。",
+      "message": "訊息"
+    },
+    "forwardMessage": {
+      "action": "轉發",
+      "title": "轉發訊息",
+      "preview": "待轉發的訊息",
+      "close": "關閉",
+      "cancel": "取消轉發",
+      "search": "搜索房間和私聊",
+      "rooms": "房間",
+      "directs": "私訊",
+      "room": "房間",
+      "dm": "私聊",
+      "encrypted": "已加密",
+      "empty": "沒有匹配的目標。",
+      "thread": "傳送至",
+      "timeline": "房間時間軸",
+      "untitledThread": "無標題話題",
+      "note": "添加備注（可選）",
+      "includeSourceLink": "附上原始訊息連結",
+      "sourceLinkDisclosure": "附上連結會與轉發目的地的所有人分享原始聊天室與訊息的 ID，包括無法存取原始訊息的人。",
+      "forwardedFrom": "轉發自 ⁨{{room}}⁩",
+      "forwardedMessage": "轉發的訊息",
+      "agentDisclosure": "此目標中的 AI 代理程式可能會自動回復轉發的訊息。",
+      "allowAgentTrigger": "允許目標中的代理程式回復",
+      "agentConfirmationRequired": "轉發到此目標前，請確認允許代理程式回復。",
+      "send": "傳送",
+      "sending": "正在傳送…",
+      "encrypted_to_plaintext": "加密房間中的訊息只能轉發到加密房間。",
+      "encryptedText": "無法轉發加密房間中的文本，但仍可將附件轉發到其他加密房間。",
+      "longTextLoading": "完整訊息仍在載入中。",
+      "longTextUnavailable": "無法載入完整訊息。",
+      "tooLarge": "此訊息過大，無法作為單個事件轉發。",
+      "mediaTooLarge": "此附件超出了轉發大小限制。",
+      "invalidMedia": "無法轉發此附件。",
+      "noShareableText": "此訊息沒有可轉發的文本。",
+      "unresolvedToolRows": "此訊息包含無法安全移除的工具詳情。",
+      "invalidSource": "此訊息已無法轉發。",
+      "invalidTarget": "此目標已不可用，請選擇其他目標。",
+      "inactive": "目前帳號已更改。請重新開啟轉發窗口以繼續。",
+      "busy": "此訊息正在轉發中。",
+      "failed": "未能轉發此訊息，請重試。"
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "此伺服器不支持提醒。",
+        "not_found": "此訊息或提醒已不可用。",
+        "forbidden": "你無權執行此操作。",
+        "quota": "已達到提醒數量上限。請取消一條待傳送提醒後重試。",
+        "conflict": "此提醒正在傳送，或已不再處於待傳送狀態。",
+        "invalid": "請檢查提醒時間和備注後重試。",
+        "unavailable": "提醒暫時不可用，請稍後重試。",
+        "network": "無法連線提醒服務。請檢查網路連線後重試。",
+        "outcome_unknown": "無法確認更改。請先查看「活動 → 提醒」，再重試。",
+        "cancelled": "請求已取消。"
+      },
+      "create": "提醒我",
+      "edit": "編輯",
+      "close": "關閉",
+      "save": "儲存提醒",
+      "saving": "正在儲存…",
+      "created": "已設定提醒。",
+      "updated": "已更新提醒。",
+      "time": "提醒時間",
+      "timeInvalid": "請輸入有效的日期和時間。",
+      "tooSoon": "請選擇至少 30 秒後的時間。",
+      "note": "備注（可選）",
+      "presetsLabel": "預設提醒時間",
+      "presets": {
+        "inTwentyMinutes": "20 分鐘後",
+        "inOneHour": "1 小時後",
+        "inThreeHours": "3 小時後",
+        "tomorrow": "明天上午 9:00",
+        "nextMonday": "下週一上午 9:00"
+      },
+      "tab": "提醒",
+      "statuses": {
+        "pending": "待處理",
+        "delivered": "已送達",
+        "cancelled": "已取消",
+        "failed": "失敗"
+      },
+      "filter": "提醒狀態",
+      "overdue": "已逾期",
+      "cancel": "取消提醒",
+      "cancelling": "正在取消…",
+      "empty": {
+        "pending": "沒有待傳送的提醒。",
+        "delivered": "沒有已送達的提醒。",
+        "cancelled": "沒有已取消的提醒。",
+        "failed": "沒有傳送失敗的提醒。"
+      },
+      "loading": "正在載入提醒…",
+      "waitingForNetwork": "正在等待網路連線以載入提醒…",
+      "more": "顯示更多提醒",
+      "retry": "再試一次",
+      "tabWithCount_other": "提醒，{{count, digits}} 條待傳送",
+      "editReminder": "編輯提醒"
+    },
+    "agentAudit": {
+      "filters": "代理程式活動篩選器",
+      "server": "MindRoom 伺服器",
+      "room": "房間",
+      "allRooms": "所有房間",
+      "agent": "代理程式名稱",
+      "search": "搜索活動",
+      "category": "類別",
+      "allCategories": "所有類別",
+      "status": "狀態",
+      "allStatuses": "所有狀態",
+      "since": "起始時間",
+      "until": "結束時間",
+      "invalidDate": "請輸入有效的日期和時間。",
+      "reversedDates": "起始時間不能晚於結束時間。",
+      "reset": "重設篩選條件",
+      "refresh": "刷新活動",
+      "loadMore": "載入更多",
+      "loadingMore": "正在載入更多活動…",
+      "loading": "正在載入代理程式活動…",
+      "empty": "沒有符合篩選條件的代理程式活動。",
+      "discovering": "正在檢查 MindRoom 伺服器…",
+      "discoveryUnavailable": "無法通過你的主伺服器驗證 MindRoom 伺服器。",
+      "noDirect": "查看代理程式活動需要可直接訪問的 MindRoom 伺服器。",
+      "signInUnavailable": "無法登錄此 MindRoom 伺服器。",
+      "invalidResponse": "MindRoom 伺服器返回了無效的代理程式活動回應。",
+      "unsupported": "此 MindRoom 伺服器尚不支持代理程式活動。",
+      "notFound": "此操作已不可用，或你無權訪問。",
+      "forbidden": "你無權查看此代理程式活動。",
+      "unavailable": "代理程式活動服務暫時不可用。",
+      "badCursor": "此活動頁面已過期，請刷新活動以重新整理。",
+      "invalidQuery": "MindRoom 伺服器無法套用這些活動篩選條件。",
+      "network": "無法從 MindRoom 伺服器載入代理程式活動。",
+      "detail": "操作詳情",
+      "loadingDetail": "正在載入操作詳情…",
+      "close": "關閉操作詳情",
+      "time": "時間",
+      "duration": "時長",
+      "tool": "工具",
+      "requester": "請求者",
+      "source": "來源",
+      "args": "已脫敏的參數",
+      "result": "已脫敏的結果",
+      "error": "已脫敏的錯誤",
+      "metadata": "中繼資料",
+      "jump": "跳轉到房間或訊息",
+      "categories": {
+        "tool_call": "工具呼叫",
+        "approval": "核准",
+        "delegation": "委派",
+        "schedule": "排程",
+        "external_write": "外部寫入"
+      },
+      "statuses": {
+        "completed": "已完成",
+        "approved": "已核准",
+        "denied": "被拒絕",
+        "expired": "已到期",
+        "failed": "失敗",
+        "running": "執行中"
+      },
+      "milliseconds": "{{value, digits}} 毫秒"
     }
   },
   "mindroomUi": {
@@ -1365,6 +1694,10 @@
       "forward": "前進"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "刪除第一個附件",
+        "deleteFirstAttachmentDescription": "只會刪除第一個附件（{{filename}}）。訊息的其餘部分將保留。此操作無法復原。"
+      },
       "mindroomMessage": {
         "copySection": "複製",
         "copyAndForkSection": "複製與分支"
@@ -2316,6 +2649,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "代理程式操作"
+  },
   "commandPalette": {
     "state": {
       "on": "開",
@@ -2346,8 +2682,17 @@
     "actions": {
       "goActivity": "前往動態",
       "goActivityDescription": "提及、回覆和等待你處理的事項",
+      "goAgentActions": "前往代理程式操作",
+      "goAgentActionsDescription": "查看各聊天室中的工具呼叫及代理程式的其他操作",
+      "goAgentActionsKeywords": "稽核、日誌、歷史記錄、工具呼叫、代理程式活動、寫入外部系統",
       "openCurrentRoomMindroomSettings": "開啟 MindRoom 房間設定",
-      "openCurrentRoomMindroomSettingsDescription": "開啟 {{room}} 的 MindRoom 設定"
+      "openCurrentRoomMindroomSettingsDescription": "開啟 {{room}} 的 MindRoom 設定",
+      "goSaved": "前往已儲存的訊息",
+      "goSavedDescription": "在活動中開啟已儲存的訊息",
+      "goSavedKeywords": "已儲存訊息, 書籤, 稍後閱讀",
+      "goReminders": "前往提醒",
+      "goRemindersDescription": "在活動中開啟訊息提醒",
+      "goRemindersKeywords": "提醒, 提醒我, 到期, 待傳送提醒"
     },
     "recentVisits": {
       "recentlyOpened": "最近開啟",
@@ -2808,23 +3153,22 @@
     "forMe": "與我相關",
     "forMeHint": "只顯示你參與過、代理程式代你發過訊息或你已釘選的討論串",
     "roomForMeHint": "只顯示你參與過或代理程式代你發過訊息的討論串",
-    "emptyForMe": "目前沒有與你相關的討論串",
     "group": "分組",
-    "groupHint": "依狀態分組",
     "columns": "分欄",
     "columnsHint": "依狀態分欄顯示",
     "collapseColumn": "摺疊{{section}} ({{count}})",
     "expandColumn": "展開{{section}} ({{count}})",
     "foldColumn": "摺疊",
     "showMoreInColumn": "再顯示 {{count}} 項",
-    "sections": {
-      "working": "進行中",
-      "later": "稍後",
-      "idle": "閒置",
-      "quiet": "安靜",
-      "resolved": "已解決"
-    },
     "live": {
+      "title": "活躍討論串",
+      "resize": "調整活躍討論串面板大小",
+      "groupHint": "依狀態將活躍討論串分組",
+      "empty": "這裡沒有活躍討論串。",
+      "emptyForMe": "這裡沒有與你相關的活躍討論串。",
+      "outsideTitle": "其他位置待你處理",
+      "outsideSpace": "{{spaceName}} 以外",
+      "outsideEmpty": "其他位置沒有待你處理的討論串。",
       "tools": "工具",
       "toolsRunning_other": "{{count}} 個執行中",
       "toolsRunningNamed_other": "{{count}} 個執行中：{{names}}",

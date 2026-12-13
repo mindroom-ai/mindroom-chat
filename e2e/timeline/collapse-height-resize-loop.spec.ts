@@ -81,6 +81,47 @@ const collapseAtFixedWidth = async (page: Page, engine: string) => {
   await expect(toggle).toBeVisible();
   await afterPaint(page);
 
+  // Finish backward pagination without a touch gesture deferring the prepend.
+  const scroller = await sizer.evaluateHandle((inner) => {
+    let element = inner.parentElement;
+    while (element && !/auto|scroll/.test(getComputedStyle(element).overflowY))
+      element = element.parentElement;
+    if (!element) throw new Error('Timeline scroller missing');
+    return element;
+  });
+  const first = sizer.getByText('Berth 1: lines checked.', { exact: true });
+  const backSentinel = sizer.locator('[data-paginator-anchor="B"]');
+  // Start read-ahead without mounting the room intro during the prepend.
+  await scroller.evaluate((element) => {
+    element.scrollTop -= element.clientHeight / 2;
+  });
+  await expect(backSentinel).toHaveCount(0, { timeout: 60_000 });
+  await expect
+    .poll(
+      async () => {
+        await scroller.evaluate((element) => {
+          element.scrollTop = 0;
+        });
+        await afterPaint(page);
+        return (await first.isVisible()) && (await backSentinel.count()) === 0;
+      },
+      { timeout: 60_000 }
+    )
+    .toBe(true);
+  await scroller.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(following).toBeInViewport();
+  await expect(toggle).toBeInViewport();
+  await expect
+    .poll(async () => {
+      const before = await height(sizer);
+      await afterPaint(page);
+      return (await height(sizer)) - before;
+    })
+    .toBe(0);
+  await expect(backSentinel).toHaveCount(0);
+
   const expandAndCollapse = async () => {
     if ((await toggle.getAttribute('aria-expanded')) === 'false') await more.tap();
     await expect(less).toBeVisible();

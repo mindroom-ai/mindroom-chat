@@ -1,12 +1,8 @@
-import {
-  type MouseEvent,
-  type MouseEventHandler,
-  type ReactNode,
-  useCallback,
-  useState,
-} from 'react';
-import { Avatar, Box, Icon, Icons, Line, Text, type IconSrc, type RectCords } from 'folds';
+import { type MouseEventHandler, useCallback, useState } from 'react';
+import { Avatar, Box, Icon, Icons, Text, type IconSrc, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { IconMessage2 } from '@tabler/icons-react';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
@@ -19,24 +15,21 @@ import {
 } from '../space/SpaceSectionHeader';
 import * as spaceHeaderCss from '../space/SpaceSectionHeader.css';
 
+export const AllThreadsIcon: IconSrc = () => <IconMessage2 size="100%" stroke={1.7} />;
+
 /** Shared leading-icon + label layout for Home's inline and empty-state action rows. */
 export function HomeActionRowContent({
   icon,
   label,
   tintedTile = false,
-  iconClassName,
   quiet = true,
-  after,
 }: {
   icon: IconSrc;
   label: string;
   /** Render the subtle rounded tile behind `+` action icons. */
   tintedTile?: boolean;
-  iconClassName?: string;
   /** Use muted `300` text priority (default for inline rows); empty-state rows omit priority. */
   quiet?: boolean;
-  /** Optional trailing slot aligned to the end edge (such as a hidden-unread badge). */
-  after?: ReactNode;
 }) {
   return (
     <NavItemContent>
@@ -46,14 +39,13 @@ export function HomeActionRowContent({
           radii="400"
           className={tintedTile ? roomNavCss.SubtleAvatarTile : undefined}
         >
-          <Icon size="100" src={icon} className={iconClassName} aria-hidden="true" />
+          <Icon size="100" src={icon} aria-hidden="true" />
         </Avatar>
         <Box as="span" grow="Yes">
           <Text as="span" size="Inherit" priority={quiet ? '300' : undefined} truncate>
             {label}
           </Text>
         </Box>
-        {after}
       </Box>
     </NavItemContent>
   );
@@ -92,15 +84,19 @@ export type HomeSectionHeaderProps = {
   onCategoryClick: MouseEventHandler<HTMLElement>;
   addAction?: {
     label: string;
-    hasMenu?: boolean;
+    action: 'add' | 'new-space';
+    menuOpen?: boolean;
+    onClick: MouseEventHandler<HTMLButtonElement>;
+  };
+  optionsAction?: {
+    label: string;
     menuOpen?: boolean;
     onClick: MouseEventHandler<HTMLButtonElement>;
   };
 };
 
 /**
- * Compact collapsible heading for Home sections (`Rooms`, `Direct messages`, `Agents`) with a
- * collapsed quiet unread dot and optional hover `+` quick action.
+ * A Home tree heading with a collapsed unread dot and optional always-visible actions.
  */
 export function HomeSectionHeader({
   label,
@@ -110,14 +106,10 @@ export function HomeSectionHeader({
   selectedRoomId,
   onCategoryClick,
   addAction,
+  optionsAction,
 }: HomeSectionHeaderProps) {
   return (
-    <NavCategoryHeader
-      className={spaceHeaderCss.Header}
-      style={COMPACT_HEADER_STYLE}
-      data-actions-count={addAction ? 1 : undefined}
-      data-menu-open={addAction?.menuOpen ? 'true' : undefined}
-    >
+    <NavCategoryHeader className={spaceHeaderCss.HomeHeader} style={COMPACT_HEADER_STYLE}>
       <SectionHeaderButton
         label={label}
         categoryId={categoryId}
@@ -127,68 +119,51 @@ export function HomeSectionHeader({
         quietUnread
         onClick={onCategoryClick}
       />
-      {addAction && (
-        <div className={spaceHeaderCss.SectionActions}>
-          <SectionActionButton
-            icon={Icons.Plus}
-            label={addAction.label}
-            hasMenu={addAction.hasMenu}
-            menuOpen={addAction.menuOpen}
-            onClick={addAction.onClick}
-          />
+      {(addAction || optionsAction) && (
+        <div className={spaceHeaderCss.GroupActions}>
+          {addAction && (
+            <SectionActionButton
+              icon={Icons.Plus}
+              data-home-room-action={addAction.action}
+              label={addAction.label}
+              menuOpen={addAction.menuOpen}
+              onClick={addAction.onClick}
+            />
+          )}
+          {optionsAction && <SectionActionButton icon={Icons.VerticalDots} {...optionsAction} />}
         </div>
       )}
     </NavCategoryHeader>
   );
 }
 
-export type AddRoomsMenuSource = 'header' | 'row';
-
 type AddRoomsMenuState = {
-  source: AddRoomsMenuSource;
   anchor: RectCords;
-  opener: HTMLElement | null;
+  opener: HTMLElement;
 };
 
-/** Manages the popover shared by the Rooms header `+` and `+ Add rooms`. */
+/** The menu anchored to the Outside spaces header action. */
 export function useHomeAddRoomsMenu({
   onCreate,
   onJoin,
   onCreateSpace,
 }: {
   onCreate: () => void;
-  onJoin: (opener: HTMLElement | null) => void;
+  onJoin: (opener: HTMLElement) => void;
   onCreateSpace?: () => void;
 }) {
   const { t } = useTranslation();
   const [menu, setMenu] = useState<AddRoomsMenuState>();
 
   const close = useCallback(() => setMenu(undefined), []);
-  const open = useCallback(
-    (source: AddRoomsMenuSource, event: MouseEvent<HTMLButtonElement>) =>
-      setMenu({
-        source,
-        anchor: event.currentTarget.getBoundingClientRect(),
-        opener: event.currentTarget,
-      }),
-    []
-  );
-  const openFromHeader = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => open('header', event),
-    [open]
-  );
-  const openFromRow = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => open('row', event),
-    [open]
-  );
+  const open: MouseEventHandler<HTMLButtonElement> = (event) =>
+    setMenu({
+      anchor: event.currentTarget.getBoundingClientRect(),
+      opener: event.currentTarget,
+    });
 
   const popover = menu ? (
-    <SectionMenuPopOut
-      anchor={menu.anchor}
-      align={menu.source === 'header' ? 'End' : 'Start'}
-      returnFocusTo={menu.opener}
-      onClose={close}
-    >
+    <SectionMenuPopOut anchor={menu.anchor} align="End" returnFocusTo={menu.opener} onClose={close}>
       <MenuGroup>
         <MenuEntry
           icon={Icons.Plus}
@@ -229,44 +204,7 @@ export function useHomeAddRoomsMenu({
     </SectionMenuPopOut>
   ) : null;
 
-  return { source: menu?.source, openFromHeader, openFromRow, popover };
+  return { isOpen: Boolean(menu), open, popover };
 }
 
 export type HomeAddRoomsMenu = ReturnType<typeof useHomeAddRoomsMenu>;
-
-/** Inline `+ Add rooms` row at the bottom of expanded Rooms (or below search/Spaces when unspaced is empty). */
-export function HomeAddRoomsRow({ addRoomsMenu }: { addRoomsMenu: HomeAddRoomsMenu }) {
-  const { t } = useTranslation();
-  return (
-    <NavItem radii="400" variant="Background">
-      <NavButton
-        data-home-room-action="add"
-        aria-haspopup="menu"
-        aria-expanded={addRoomsMenu.source === 'row'}
-        onClick={addRoomsMenu.openFromRow}
-      >
-        <HomeActionRowContent
-          icon={Icons.Plus}
-          label={t('featureUi.homeNav.addRooms')}
-          tintedTile
-        />
-      </NavButton>
-    </NavItem>
-  );
-}
-
-/** Inline `+ New Space` row below the Home space sections. */
-export function HomeNewSpaceRow({ onCreateSpace }: { onCreateSpace: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <NavItem radii="400" variant="Background">
-      <NavButton data-home-room-action="new-space" onClick={onCreateSpace}>
-        <HomeActionRowContent
-          icon={Icons.Plus}
-          label={t('featureUi.createSpace.createSpaceModal.newSpace')}
-          tintedTile
-        />
-      </NavButton>
-    </NavItem>
-  );
-}

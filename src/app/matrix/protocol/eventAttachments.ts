@@ -101,6 +101,15 @@ export const getEventAttachmentOwnerForRevision = (
   return getEventAttachmentOwner(edit, event);
 };
 
+/** The owner of content read from the selected edit, or the original when none was selected. */
+export const getEventAttachmentOwnerForEdit = (
+  event: MatrixEvent,
+  edit?: MatrixEvent
+): EventAttachmentOwner | undefined => {
+  const revisionId = edit ? edit.getId() : event.getId();
+  return revisionId ? getEventAttachmentOwnerForRevision(event, revisionId, edit) : undefined;
+};
+
 /** Pure description of current message revisions; no cache, I/O or decrypted-key persistence. */
 export const collectEventAttachments = (
   events: readonly MatrixEvent[]

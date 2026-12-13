@@ -5,7 +5,9 @@ import {
   getHomePath,
   getHomeSearchPath,
   getActivityPath,
+  getAuditPath,
 } from '../routes/pathUtils';
+import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { MindroomIcon } from '../ui/branding/MindroomIcon';
 import { COMMAND_PALETTE_PAGE_ICONS } from './commandPalettePages';
 import type { CommandPaletteActionItem } from './commandPaletteTypes';
@@ -17,6 +19,9 @@ export type CommandPaletteQuickActionId =
   | 'go-home'
   | 'go-direct'
   | 'go-activity'
+  | 'go-agent-actions'
+  | 'go-saved'
+  | 'go-reminders'
   | 'create-room'
   | 'create-space'
   | 'mark-current-room-read'
@@ -111,6 +116,11 @@ export const getCommandPaletteQuickActions = (
       keywords: ['inbox', 'invites', 'notifications', 'mentions'],
       icon: Icons.Bell,
     }),
+    actionItem('go-agent-actions', t('commandPalette.actions.goAgentActions'), 95, {
+      description: t('commandPalette.actions.goAgentActionsDescription'),
+      keywords: splitLocalizedKeywords(t('commandPalette.actions.goAgentActionsKeywords')),
+      icon: Icons.File,
+    }),
     actionItem('create-room', t('commandPalette.actions.createRoom'), 90, {
       description: t('commandPalette.actions.createRoomDescription'),
       keywords: ['new room'],
@@ -120,6 +130,16 @@ export const getCommandPaletteQuickActions = (
       description: t('commandPalette.actions.createSpaceDescription'),
       keywords: ['new space'],
       icon: Icons.SpacePlus,
+    }),
+    actionItem('go-saved', t('commandPalette.actions.goSaved'), 78, {
+      description: t('commandPalette.actions.goSavedDescription'),
+      keywords: splitLocalizedKeywords(t('commandPalette.actions.goSavedKeywords')),
+      icon: Icons.Bookmark,
+    }),
+    actionItem('go-reminders', t('commandPalette.actions.goReminders'), 77, {
+      description: t('commandPalette.actions.goRemindersDescription'),
+      keywords: splitLocalizedKeywords(t('commandPalette.actions.goRemindersKeywords')),
+      icon: Icons.Clock,
     }),
     actionItem('page-theme', t('settings.general.appearance.theme'), 25, {
       keywords: ['appearance', 'dark', 'light', 'colors'],
@@ -152,7 +172,7 @@ export const getCommandPaletteQuickActions = (
 
   if (currentRoomName) {
     actions.splice(
-      6,
+      actions.findIndex((item) => item.id === 'page-theme'),
       0,
       actionItem('mark-current-room-read', t('commandPalette.actions.markCurrentRoomRead'), 70, {
         description: t('commandPalette.actions.markCurrentRoomReadDescription', {
@@ -252,4 +272,7 @@ export const commandPaletteStaticActionPaths = {
   goHome: getHomePath(),
   goDirect: getDirectPath(),
   goActivity: getActivityPath(),
+  goSaved: getActivityPath('saved'),
+  goReminders: getActivityPath('reminders'),
+  goAgentActions: getAuditPath(),
 } as const;

@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { createRef, useEffect, useState, type ReactNode, type RefObject } from 'react';
+import {
+  createRef,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -90,6 +98,7 @@ afterEach(() => {
   seen.jobsThrow = false;
   seen.reported = [];
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const layout = (props: Partial<Parameters<typeof ConversationLayout>[0]> = {}) => (
@@ -312,6 +321,50 @@ it('keeps observing overlay insets on the same dock when keep-alive changes', ()
     vi.unstubAllGlobals();
   }
 });
+
+it.each([false, true])(
+  'publishes the measured header before timeline layout effects on Back (keep-alive %s)',
+  (keepAliveOnCollapse) => {
+    // The timeline's first placement cannot rely on resize notifications.
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+      }
+    );
+    let headerHeight = 54;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.hasAttribute('data-room-header') ? headerHeight : 0;
+    });
+    const areaRef = createRef<HTMLDivElement>();
+    const inset = (area: HTMLElement) => area.style.getPropertyValue('--room-header-height');
+    const timelineInsets: string[] = [];
+    function TimelineProbe() {
+      const timelineRef = useRef<HTMLDivElement>(null);
+      useLayoutEffect(() => {
+        const area = timelineRef.current!.closest<HTMLElement>('[data-page-panel-sibling]')!;
+        timelineInsets.push(inset(area));
+      }, []);
+      return <div ref={timelineRef} />;
+    }
+    const props = {
+      areaRef,
+      header: () => <div />,
+      keepAliveOnCollapse,
+      timeline: <TimelineProbe />,
+    };
+    const { rerender } = render(layout(props));
+    rerender(layout({ ...props, collapsed: true }));
+    expect(inset(areaRef.current!)).toBe(keepAliveOnCollapse ? '54px' : '0px');
+
+    headerHeight = 72;
+    rerender(layout(props));
+    expect(timelineInsets).toEqual(['54px', '72px']);
+  }
+);
 
 it('keeps the timeline DOM and state warm, but disconnects effects and removes chrome', () => {
   const mount = vi.fn();

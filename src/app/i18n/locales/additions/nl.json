@@ -122,6 +122,20 @@
     "cryptoStoreMissing": "De versleutelingsopslag van dit account ontbreekt, maar de aanmelding van het apparaat is er nog. Doorgaan zou de identiteit van dit apparaat vervangen en versleutelde berichten en gesprekken op andere apparaten onleesbaar maken. Verwijder dit account en log daarna opnieuw in."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Toevoegen",
+      "apply": "Toepassen",
+      "calendar": "Kalender",
+      "choose": "Kies een optie",
+      "clear": "Wissen",
+      "datePlaceholder": "Kies een datum",
+      "nextMonth": "Volgende maand",
+      "noOptions": "Geen opties",
+      "previousMonth": "Vorige maand",
+      "remove": "{{label}} verwijderen",
+      "search": "Zoek opties",
+      "today": "Vandaag"
+    },
     "pageScroll": {
       "scrollbar": "Scrollen"
     },
@@ -165,6 +179,7 @@
       "next": "Meer linkvoorvertoningen"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Veelgebruikt",
       "addCustomEmojiName": "Naam",
       "cancel": "Annuleren",
       "skinTone": "Huidskleur",
@@ -178,7 +193,10 @@
       }
     },
     "eventReaders": {
-      "close": "Sluiten"
+      "close": "Sluiten",
+      "readBy": "Gelezen door",
+      "empty": "Nog geen zichtbare leesbevestigingen.",
+      "privacyNote": "Je ziet alleen mensen met een openbare leesbevestiging voor dit bericht of een later bericht. Wie leesbevestigingen privé houdt of heeft uitgeschakeld, staat niet in de lijst. Een leesbevestiging garandeert niet dat iemand de inhoud heeft gelezen of er kennis van heeft genomen."
     },
     "imagePackContent": {
       "uploadFailed": "De afbeeldingen konden niet worden geüpload. Probeer het opnieuw.",
@@ -248,7 +266,21 @@
     "textViewer": {
       "close": "Sluiten"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML-document"
+    },
+    "htmlViewer": {
+      "reload": "Opnieuw laden",
+      "escaped": "Het HTML-voorbeeld probeerde de sandbox te verlaten en is gestopt."
+    },
+    "attachmentViewer": {
+      "attachments": "Bijlagen",
+      "dock": "Openen in zijpaneel",
+      "popOut": "Openen in dialoogvenster",
+      "closeTab": "{{name}} sluiten",
+      "closeAll": "Alle bijlagen sluiten",
+      "resize": "Grootte van bijlagenpaneel aanpassen",
+      "retryLoad": "Opnieuw laden",
       "viewMode": "Weergavemodus",
       "rendered": "Opgemaakt",
       "raw": "Brontekst",
@@ -517,6 +549,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profielen",
+      "close": "Sluiten",
+      "description": "Elk profiel opent een aparte app met een eigen pictogram en eigen accounts.",
+      "current": "Huidig",
+      "open": "Openen",
+      "edit": "Bewerken",
+      "name": "Profielnaam",
+      "icon": "App-pictogram",
+      "chooseImage": "Afbeelding kiezen…",
+      "openOnLaunch": "Openen bij opstarten",
+      "delete": "Verwijderen",
+      "cancel": "Annuleren",
+      "save": "Opslaan",
+      "create": "Nieuw profiel",
+      "confirmDelete": "{{name}} en de lokale accounts en gegevens ervan van dit apparaat verwijderen?",
+      "running": "Sluit dit profiel voordat je het verwijdert.",
+      "invalidImage": "Kies een PNG of JPEG van maximaal 10 MB en 64 tot 8192 pixels per zijde.",
+      "error": "De profielactie is mislukt. Probeer het opnieuw.",
+      "presets": {
+        "teal": "Blauwgroen",
+        "cobalt": "Kobaltblauw",
+        "emerald": "Smaragdgroen",
+        "violet": "Violet",
+        "crimson": "Karmozijn",
+        "graphite": "Grafiet"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -732,11 +792,17 @@
       "failed": "De chat kon niet worden gestart. Probeer het opnieuw."
     },
     "homeNav": {
+      "outsideSpaces": "Buiten spaces",
+      "dmsTab": "Direct",
+      "lists": "Startlijsten",
+      "filterDms": "Privéberichten filteren",
+      "filterAgents": "Agenten filteren",
+      "noPeople": "Nog geen contacten.",
+      "chatBridges": "Chatbruggen",
       "options": "Opties voor Home",
       "addRooms": "Kamers toevoegen",
       "directMessages": "Directe berichten",
       "newDirectMessage": "Nieuw direct bericht",
-      "showAllDirectMessages": "Alles tonen ({{count}})",
       "agents": "Agenten",
       "agentActive": "Agent actief"
     },
@@ -744,6 +810,10 @@
       "options": "Opties voor directe berichten"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Kamers in {{name}} tonen of verbergen",
+      "allThreadsIn": "Alle threads in {{name}}",
+      "overview": "Overzicht",
+      "overviewOf": "Overzicht van {{name}}",
       "options": "Opties voor space",
       "subspaceUnread": "{{name}}, ongelezen berichten",
       "backToParent": "Terug naar {{name}}",
@@ -909,12 +979,11 @@
     "accountMenu": {
       "open": "Accountmenu voor {{name}} openen",
       "otherAccounts": "Andere accounts",
-      "manage": "Beheren"
+      "manage": "Beheren",
+      "logOut": "Uitloggen"
     },
     "roomOrder": {
-      "sortRooms": "Kamers sorteren",
       "sortHeading": "Kamers sorteren",
-      "displayHeading": "Weergave",
       "recentActivity": "Recente activiteit",
       "aToZ": "A tot Z",
       "customOrder": "Aangepaste volgorde",
@@ -1119,6 +1188,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Deze Mac wordt toegevoegd aan de bestaande gekoppelde computers. Die blijven verbonden.",
+        "changedRetry": "De koppeling is gewijzigd. Controleer de lijst met gekoppelde computers en probeer het opnieuw.",
+        "cleanupUnconfirmed": "Toegang tot deze Mac is ingetrokken, maar de agent heeft niet bevestigd dat deze uit de lijst met gekoppelde computers is verwijderd.",
+        "empty": "Geen gekoppelde computers in de lijst.",
+        "forget": "Vergeten",
+        "forgetHint": "Een computer vergeten verwijdert deze uit de lijst van deze agent zonder de instellingen op die computer te wijzigen.",
+        "invalidName": "Gebruik alleen afdrukbare tekens (maximaal 128). Namen mogen niet beginnen met ‘pair:’.",
+        "loadFailed": "Gekoppelde computers konden niet worden geladen.",
+        "missingThisMac": "Deze Mac is niet meer aan deze agent gekoppeld. Door opnieuw te koppelen of los te koppelen, verwijder je deze verouderde vermelding zodat je opnieuw verbinding kunt maken.",
+        "missingThisMacLastController": "Deze Mac is niet meer aan deze agent gekoppeld. Door opnieuw te koppelen of los te koppelen, verwijder je deze verouderde vermelding en wis je de lokale instellingen die op deze Mac zijn opgeslagen.",
+        "name": "Computernaam",
+        "noResponse": "De agent heeft niet geantwoord over de gekoppelde computers.",
+        "pairAnother": "Een andere Mac koppelen",
+        "pairAgain": "Deze Mac opnieuw koppelen",
+        "rename": "Naam wijzigen",
+        "thisMac": "Deze Mac",
+        "title": "Gekoppelde computers"
+      },
       "actions": {
         "allowFullAccess": "Volledige toegang toestaan",
         "cancel": "Annuleren",
@@ -1220,6 +1308,7 @@
         "statusRuntimeMissing": "Runtime ontbreekt"
       },
       "consent": {
+        "sharedDisclosure": "Deze gedeelde agent wordt beheerd door een externe beheerder. Sta toegang alleen toe als je de beheerder vertrouwt.",
         "fullDisclosure": "{{agent}} kan je scherm zien, elke app bedienen en zonder te vragen shell-opdrachten uitvoeren als jouw macOS-gebruiker, ook na herstart. Je kunt dit op elk moment stoppen via de menubalk.",
         "reconnectDescription": "Deze verbinding is ingesteld met een oudere versie van MindRoom. Verbind {{agent}} één keer opnieuw om blijvende volledige toegang weer in te schakelen.",
         "reconnectHeading": "Opnieuw verbinden is nodig voor volledige toegang",
@@ -1382,6 +1471,249 @@
         "groupMemberCount_one": "{{count}} lid",
         "groupMemberCount_other": "{{count}} leden"
       }
+    },
+    "polls": {
+      "createTitle": "Peiling maken",
+      "editTitle": "Peiling bewerken",
+      "editSubmit": "Wijzigingen opslaan",
+      "poll": "Peiling",
+      "pollAnswers": "Antwoorden op de peiling",
+      "unavailable": "Deze peiling kon niet worden weergegeven.",
+      "question": "Vraag",
+      "answers": "Antwoorden",
+      "editorClose": "Peilingbewerker sluiten",
+      "selection": "Antwoordselectie",
+      "visibility": "Zichtbaarheid van resultaten",
+      "addAnswer": "Antwoord toevoegen",
+      "multipleChoice": "Meerdere antwoorden",
+      "maxSelections": "Maximumaantal antwoorden",
+      "disclosed": "Zichtbaar",
+      "undisclosed": "Verborgen",
+      "hiddenResults": "Resultaten blijven verborgen tot de peiling sluit.",
+      "ended": "Peiling gesloten",
+      "edited": "Bewerkt",
+      "removeVote": "Stem intrekken",
+      "closePoll": "Peiling sluiten",
+      "closePollTitle": "Deze peiling sluiten?",
+      "closePollDescription": "De peiling wordt definitief gesloten. Daarna kan niemand meer stemmen.",
+      "cancel": "Annuleren",
+      "loading": "Peilingresultaten laden…",
+      "retry": "Resultaten opnieuw laden",
+      "incomplete": "Sommige peilinggebeurtenissen konden niet worden geladen. De resultaten zijn mogelijk onvolledig.",
+      "viewVoters": "Stemmers tonen",
+      "hideVoters": "Stemmers verbergen",
+      "voteError": "Je stem kon niet worden verstuurd. Probeer het opnieuw.",
+      "closeError": "De peiling kon niet worden gesloten. Probeer het opnieuw.",
+      "editError": "De peiling kon niet worden bijgewerkt. Probeer het opnieuw.",
+      "sendingVote": "Stem versturen…",
+      "closing": "Peiling sluiten…",
+      "noVoters": "Niemand heeft gestemd",
+      "cannotEdit": "Deze peiling kan niet meer worden bewerkt.",
+      "createError": "De peiling kon niet worden gemaakt. Probeer het opnieuw.",
+      "validation": {
+        "question": "Voer een vraag in.",
+        "answerCount": "Voeg 2 tot 10 antwoorden toe.",
+        "answerText": "Vul bij elk antwoord tekst in.",
+        "duplicateAnswers": "Antwoorden moeten verschillend zijn.",
+        "maxSelections": "Kies een geldig maximumaantal antwoorden.",
+        "size": "Deze peiling is te groot om te versturen."
+      },
+      "singleChoice": "Eén antwoord",
+      "commandDescription": "Maak een peiling in deze ruimte",
+      "commandKeywords": "stemmen, enquête, vragenlijst, stemming",
+      "answer": "Antwoord {{number, digits}}",
+      "removeAnswer": "Antwoord {{number, digits}} verwijderen",
+      "moveUp": "Antwoord {{number, digits}} omhoog",
+      "moveDown": "Antwoord {{number, digits}} omlaag",
+      "visibilityNote": {
+        "disclosed": "Stemmers en resultaten zijn zichtbaar zolang de peiling openstaat.",
+        "undisclosed": "Resultaten blijven verborgen tot de peiling sluit. Stemmen zijn Matrix-gebeurtenissen en zijn niet anoniem."
+      },
+      "upToChoices_one": "Maximaal {{count, digits}} antwoord",
+      "upToChoices_other": "Maximaal {{count, digits}} antwoorden",
+      "tally_one": "{{count, digits}} stem · {{percent, digits}}%",
+      "tally_other": "{{count, digits}} stemmen · {{percent, digits}}%",
+      "winner": "Winnaar"
+    },
+    "savedMessages": {
+      "save": "Opslaan voor later",
+      "unsave": "Verwijderen uit Opgeslagen",
+      "saved": "Opgeslagen voor later",
+      "capacity": "De lijst met opgeslagen berichten is vol. Verwijder een opgeslagen bericht en probeer het opnieuw.",
+      "unsupportedVersion": "Opgeslagen berichten zijn alleen-lezen. Werk de app bij om de lijst aan te passen.",
+      "invalid": "Dit bericht kon niet worden opgeslagen.",
+      "network": "Opgeslagen berichten konden niet worden bijgewerkt. Probeer het opnieuw.",
+      "tab": "Opgeslagen",
+      "empty": "Nog geen opgeslagen berichten.",
+      "showMore": "Meer opgeslagen berichten tonen",
+      "remove": "Verwijderen",
+      "unavailableRoom": "Deze ruimte is niet meer beschikbaar.",
+      "redacted": "Dit bericht is verwijderd.",
+      "undecryptable": "Dit bericht kon niet worden ontsleuteld.",
+      "loading": "Bericht laden…",
+      "fetchError": "Dit bericht kon niet worden geladen.",
+      "message": "Bericht"
+    },
+    "forwardMessage": {
+      "action": "Doorsturen",
+      "title": "Bericht doorsturen",
+      "preview": "Door te sturen bericht",
+      "close": "Sluiten",
+      "cancel": "Doorsturen annuleren",
+      "search": "Ruimtes en privégesprekken zoeken",
+      "rooms": "Kamers",
+      "directs": "Directe berichten",
+      "room": "Kamer",
+      "dm": "DM",
+      "encrypted": "Versleuteld",
+      "empty": "Geen passende bestemmingen.",
+      "thread": "Versturen naar",
+      "timeline": "Ruimtetijdlijn",
+      "untitledThread": "Gesprek zonder titel",
+      "note": "Notitie toevoegen (optioneel)",
+      "includeSourceLink": "Link naar origineel opnemen",
+      "sourceLinkDisclosure": "Als je de link opneemt, deel je de ID’s van de oorspronkelijke ruimte en het bericht met iedereen op de bestemming, ook met mensen die geen toegang hebben tot het origineel.",
+      "forwardedFrom": "Doorgestuurd vanuit ⁨{{room}}⁩",
+      "forwardedMessage": "Doorgestuurd bericht",
+      "agentDisclosure": "Een AI-agent op deze bestemming kan automatisch antwoorden op doorgestuurde berichten.",
+      "allowAgentTrigger": "Toestaan dat agents op deze bestemming antwoorden",
+      "agentConfirmationRequired": "Bevestig dat agents mogen antwoorden voordat je naar deze bestemming doorstuurt.",
+      "send": "Versturen",
+      "sending": "Bezig met verzenden…",
+      "encrypted_to_plaintext": "Berichten uit een versleutelde ruimte kunnen alleen naar een versleutelde ruimte worden doorgestuurd.",
+      "encryptedText": "Tekst uit versleutelde ruimtes kan niet worden doorgestuurd. Bijlagen kunnen wel naar een andere versleutelde ruimte worden doorgestuurd.",
+      "longTextLoading": "Het volledige bericht wordt nog geladen.",
+      "longTextUnavailable": "Het volledige bericht kon niet worden geladen.",
+      "tooLarge": "Dit bericht is te groot om als één gebeurtenis door te sturen.",
+      "mediaTooLarge": "Deze bijlage overschrijdt de groottelimiet voor doorsturen.",
+      "invalidMedia": "Deze bijlage kon niet worden doorgestuurd.",
+      "noShareableText": "Dit bericht bevat geen tekst die kan worden doorgestuurd.",
+      "unresolvedToolRows": "Dit bericht bevat tooldetails die niet veilig konden worden verwijderd.",
+      "invalidSource": "Dit bericht kan niet meer worden doorgestuurd.",
+      "invalidTarget": "Deze bestemming is niet meer beschikbaar. Kies een andere bestemming.",
+      "inactive": "Het actieve account is gewijzigd. Open Doorsturen opnieuw om door te gaan.",
+      "busy": "Dit bericht wordt al doorgestuurd.",
+      "failed": "Dit bericht kon niet worden doorgestuurd. Probeer het opnieuw."
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "Deze server ondersteunt geen herinneringen.",
+        "not_found": "Dit bericht of deze herinnering is niet meer beschikbaar.",
+        "forbidden": "Je hebt geen toestemming voor deze actie.",
+        "quota": "Je hebt de limiet voor herinneringen bereikt. Annuleer een geplande herinnering en probeer het opnieuw.",
+        "conflict": "Deze herinnering wordt al bezorgd of staat niet meer gepland.",
+        "invalid": "Controleer het tijdstip en de notitie en probeer het opnieuw.",
+        "unavailable": "Herinneringen zijn tijdelijk niet beschikbaar. Probeer het later opnieuw.",
+        "network": "De herinneringsdienst is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.",
+        "outcome_unknown": "De wijziging kon niet worden bevestigd. Controleer Activiteit → Herinneringen voordat je het opnieuw probeert.",
+        "cancelled": "Het verzoek is geannuleerd."
+      },
+      "create": "Herinner mij",
+      "edit": "Bewerken",
+      "close": "Sluiten",
+      "save": "Herinnering opslaan",
+      "saving": "Opslaan…",
+      "created": "Herinnering ingesteld.",
+      "updated": "Herinnering bijgewerkt.",
+      "time": "Tijdstip van herinnering",
+      "timeInvalid": "Voer een geldige datum en tijd in.",
+      "tooSoon": "Kies een tijdstip dat minstens 30 seconden in de toekomst ligt.",
+      "note": "Notitie (optioneel)",
+      "presetsLabel": "Vooraf ingestelde herinneringstijden",
+      "presets": {
+        "inTwentyMinutes": "Over 20 min",
+        "inOneHour": "Over 1 uur",
+        "inThreeHours": "Over 3 uur",
+        "tomorrow": "Morgen om 09.00 uur",
+        "nextMonday": "Volgende maandag om 09.00 uur"
+      },
+      "tab": "Herinneringen",
+      "statuses": {
+        "pending": "In behandeling",
+        "delivered": "Bezorgd",
+        "cancelled": "Geannuleerd",
+        "failed": "Mislukt"
+      },
+      "filter": "Herinneringsstatus",
+      "overdue": "Te laat",
+      "cancel": "Herinnering annuleren",
+      "cancelling": "Annuleren…",
+      "empty": {
+        "pending": "Geen geplande herinneringen.",
+        "delivered": "Geen bezorgde herinneringen.",
+        "cancelled": "Geen geannuleerde herinneringen.",
+        "failed": "Geen mislukte herinneringen."
+      },
+      "loading": "Herinneringen laden…",
+      "waitingForNetwork": "Wachten op verbinding om herinneringen te laden…",
+      "more": "Meer herinneringen tonen",
+      "retry": "Opnieuw proberen",
+      "tabWithCount_one": "Herinneringen, {{count, digits}} gepland",
+      "tabWithCount_other": "Herinneringen, {{count, digits}} gepland",
+      "editReminder": "Herinnering bewerken"
+    },
+    "agentAudit": {
+      "filters": "Filters voor agentactiviteit",
+      "server": "MindRoom-server",
+      "room": "Kamer",
+      "allRooms": "Alle kamers",
+      "agent": "Agentnaam",
+      "search": "Activiteit doorzoeken",
+      "category": "Categorie",
+      "allCategories": "Alle categorieën",
+      "status": "Status",
+      "allStatuses": "Alle statussen",
+      "since": "Vanaf",
+      "until": "Tot",
+      "invalidDate": "Voer een geldige datum en tijd in.",
+      "reversedDates": "De begintijd mag niet na de eindtijd liggen.",
+      "reset": "Filters terugzetten",
+      "refresh": "Activiteit vernieuwen",
+      "loadMore": "Meer laden",
+      "loadingMore": "Meer activiteit laden…",
+      "loading": "Agentactiviteit laden…",
+      "empty": "Geen agentactiviteit komt overeen met deze filters.",
+      "discovering": "Zoeken naar MindRoom-servers…",
+      "discoveryUnavailable": "De MindRoom-servers konden niet via je thuisserver worden geverifieerd.",
+      "noDirect": "Voor agentactiviteit is een direct bereikbare MindRoom-server nodig.",
+      "signInUnavailable": "Aanmelden bij deze MindRoom-server is niet gelukt.",
+      "invalidResponse": "De MindRoom-server gaf een ongeldig antwoord voor agentactiviteit.",
+      "unsupported": "Deze MindRoom-server ondersteunt nog geen agentactiviteit.",
+      "notFound": "Deze actie is niet meer beschikbaar of je hebt er geen toegang toe.",
+      "forbidden": "Je mag deze agentactiviteit niet lezen.",
+      "unavailable": "De dienst voor agentactiviteit is tijdelijk niet beschikbaar.",
+      "badCursor": "Deze activiteitspagina is verlopen. Vernieuw de activiteit om opnieuw te beginnen.",
+      "invalidQuery": "De MindRoom-server kon deze activiteitsfilters niet toepassen.",
+      "network": "Agentactiviteit kon niet van de MindRoom-server worden geladen.",
+      "detail": "Actiedetails",
+      "loadingDetail": "Actiedetails laden…",
+      "close": "Actiedetails sluiten",
+      "time": "Tijd",
+      "duration": "Duur",
+      "tool": "Tool",
+      "requester": "Aanvrager",
+      "source": "Bron",
+      "args": "Afgeschermde argumenten",
+      "result": "Afgeschermd resultaat",
+      "error": "Afgeschermde foutmelding",
+      "metadata": "Metagegevens",
+      "jump": "Naar ruimte of bericht gaan",
+      "categories": {
+        "tool_call": "Toolaanroep",
+        "approval": "Goedkeuring",
+        "delegation": "Delegatie",
+        "schedule": "Planning",
+        "external_write": "Schrijven naar extern systeem"
+      },
+      "statuses": {
+        "completed": "Voltooid",
+        "approved": "Goedgekeurd",
+        "denied": "Geweigerd",
+        "expired": "Verlopen",
+        "failed": "Mislukt",
+        "running": "Actief"
+      },
+      "milliseconds": "{{value, digits}} ms"
     }
   },
   "mindroomUi": {
@@ -1390,6 +1722,10 @@
       "forward": "Vooruit"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Eerste bijlage verwijderen",
+        "deleteFirstAttachmentDescription": "Alleen de eerste bijlage ({{filename}}) wordt verwijderd. De rest van het bericht blijft staan. Dit kan niet ongedaan worden gemaakt."
+      },
       "mindroomMessage": {
         "copySection": "Kopiëren",
         "copyAndForkSection": "Kopiëren & afsplitsen"
@@ -2406,6 +2742,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Agentacties"
+  },
   "commandPalette": {
     "state": {
       "on": "Aan",
@@ -2436,8 +2775,17 @@
     "actions": {
       "goActivity": "Naar Activiteit",
       "goActivityDescription": "Vermeldingen, antwoorden en wat op je wacht",
+      "goAgentActions": "Naar agentacties",
+      "goAgentActionsDescription": "Bekijk toolaanroepen en andere agentacties uit verschillende kamers",
+      "goAgentActionsKeywords": "audit, logboek, geschiedenis, toolaanroepen, agentactiviteit, wijzigingen in externe systemen",
       "openCurrentRoomMindroomSettings": "MindRoom-kamerinstellingen openen",
-      "openCurrentRoomMindroomSettingsDescription": "MindRoom-instellingen voor {{room}} openen"
+      "openCurrentRoomMindroomSettingsDescription": "MindRoom-instellingen voor {{room}} openen",
+      "goSaved": "Naar Opgeslagen",
+      "goSavedDescription": "Open opgeslagen berichten in Activiteit",
+      "goSavedKeywords": "opgeslagen berichten, bladwijzers, later lezen",
+      "goReminders": "Naar Herinneringen",
+      "goRemindersDescription": "Open berichtherinneringen in Activiteit",
+      "goRemindersKeywords": "herinneringen, herinner mij, gepland, in afwachting"
     },
     "recentVisits": {
       "recentlyOpened": "Recent geopend",
@@ -2914,23 +3262,22 @@
     "forMe": "Voor mij",
     "forMeHint": "Alleen threads waaraan je deelneemt, waarin een agent namens jou heeft gepost of die je hebt vastgezet",
     "roomForMeHint": "Alleen threads waaraan je deelneemt of waarin een agent namens jou heeft gepost",
-    "emptyForMe": "Nog geen threads voor jou",
     "group": "Groeperen",
-    "groupHint": "Groeperen op status",
     "columns": "Kolommen",
     "columnsHint": "Statuskolommen tonen",
     "collapseColumn": "{{section}} inklappen ({{count}})",
     "expandColumn": "{{section}} uitklappen ({{count}})",
     "foldColumn": "Inklappen",
     "showMoreInColumn": "Nog {{count}} tonen",
-    "sections": {
-      "working": "Bezig",
-      "later": "Later",
-      "idle": "Inactief",
-      "quiet": "Stil",
-      "resolved": "Opgelost"
-    },
     "live": {
+      "title": "Actieve threads",
+      "resize": "Grootte van actieve threads aanpassen",
+      "groupHint": "Actieve threads groeperen op status",
+      "empty": "Hier zijn geen actieve threads.",
+      "emptyForMe": "Hier zijn geen actieve threads voor jou.",
+      "outsideTitle": "Elders nodig",
+      "outsideSpace": "Buiten {{spaceName}}",
+      "outsideEmpty": "Elders heeft geen thread je nodig.",
       "tools": "Gereedschappen",
       "toolsRunning_one": "{{count}} actief",
       "toolsRunning_other": "{{count}} actief",

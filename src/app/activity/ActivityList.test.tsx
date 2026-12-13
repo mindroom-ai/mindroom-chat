@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useState, type ComponentProps } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent } from 'matrix-js-sdk';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   crossRoomThreadIndexAtom,
@@ -14,10 +16,15 @@ import type { ThreadSignals } from '../threads/cross-room/threadSignals';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import type { RegisteredPlugin } from '../plugins/registry';
+import { matrixRoute, reminder } from '../messages/reminders/__tests__/fixtures';
+import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { allInvitesAtom } from '../matrix/state/inviteList';
+import { getActivityPath } from '../routes/pathUtils';
 import { buildActivityRows, type ActivityRow, type ActivityRowsResult } from './activityRows';
 import { activityRowsAtom, activityShowAutomationsAtom } from './activityState';
+import { useOpenMessage } from './useOpenMessage';
 import { ActivityList } from './ActivityList';
+import { ActivityPopover } from './ActivityPopover';
 import { standInForListMotion } from '../ui/__tests__/listMotionStandIn';
 import * as css from './ActivityList.css';
 
@@ -32,6 +39,7 @@ const NAMES: Record<string, string> = {
 };
 
 const mocks = vi.hoisted(() => ({
+  auditAvailable: false,
   plugins: [] as RegisteredPlugin[],
   roots: new Map<string, unknown>(),
   answerApproval: vi.fn(),
@@ -53,6 +61,13 @@ const mocks = vi.hoisted(() => ({
   >(),
 }));
 
+vi.mock('../messages/reminders/useRemindersTransport', () => ({
+  useRemindersTransports: vi.fn().mockReturnValue({ candidates: [], discoveryPending: false }),
+}));
+
+vi.mock('../agent-audit/useAgentAudit', () => ({
+  useAgentAuditAvailable: () => mocks.auditAvailable,
+}));
 vi.mock('../plugins/registry', () => ({ registeredPlugins: mocks.plugins }));
 
 vi.mock('./activityActions', () => ({
@@ -65,6 +80,16 @@ const mx = {
   getUserId: () => '@alice:x',
   getSafeUserId: () => '@alice:x',
   getRoom: (roomId: string) => mocks.rooms.get(roomId) ?? null,
+  getAccountData: () =>
+    new MatrixEvent({
+      type: 'io.mindroom.saved_messages',
+      content: {
+        version: 1,
+        items: [{ room_id: '!left:x', event_id: '$saved', saved_at: 1 }],
+      },
+    }),
+  on: vi.fn(),
+  removeListener: vi.fn(),
 };
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({ useMediaAuthentication: () => false }));
@@ -187,17 +212,43 @@ const ROWS: ActivityRow[] = [
   ),
 ];
 
+function OpenSavedMessage() {
+  const open = useOpenMessage({ room_id: '!left:x', event_id: '$saved', thread_root_id: '$root' });
+  return (
+    <button type="button" onClick={open}>
+      Open saved message
+    </button>
+  );
+}
+
 function CurrentPath() {
-  const { pathname, search } = useLocation();
-  return <output aria-label="Current path">{`${pathname}${search}`}</output>;
+  const { pathname, search, key } = useLocation();
+  return (
+    <output aria-label="Current path" data-location-key={key}>
+      {`${pathname}${search}`}
+    </output>
+  );
+}
+
+function ActivityHistory() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <Link to={getActivityPath('saved')}>Go to Saved</Link>
+      <button type="button" onClick={() => void navigate(-1)}>
+        History back
+      </button>
+    </>
+  );
 }
 
 const renderList = (
   result: ActivityRowsResult,
   bootstrapped = true,
   config: ClientConfig = {},
-  variant: 'page' | 'sheet' = 'page',
-  initialPath = '/home/'
+  variant: ComponentProps<typeof ActivityList>['variant'] = 'page',
+  initialPath = '/home/',
+  callbacks?: Pick<ComponentProps<typeof ActivityList>, 'onClose' | 'onNavigate'>
 ) => {
   const store = createStore();
   // As `ActivityRowsFeature` publishes them: the rows say whether the index was still loading.
@@ -208,8 +259,10 @@ const renderList = (
       <ClientConfigProvider value={config}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
           <MemoryRouter initialEntries={[initialPath]}>
-            <ActivityList variant={variant} />
+            <ActivityList variant={variant} {...callbacks} />
             <CurrentPath />
+            <OpenSavedMessage />
+            <ActivityHistory />
           </MemoryRouter>
         </ScreenSizeProvider>
       </ClientConfigProvider>
@@ -224,6 +277,25 @@ const replies = (prefix: string, count: number): ActivityRow[] =>
   );
 
 const listItems = () => within(screen.getByRole('list')).getAllByRole('listitem');
+
+/** jsdom does not lay out the chips. Model how badges and scrolling affect their edges. */
+const standInForTabLayout = () =>
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (this.getAttribute('role') === 'tablist') return new DOMRect(0, 0, 200, 32);
+    const list = this.parentElement;
+    if (this.getAttribute('role') !== 'tab' || list?.getAttribute('role') !== 'tablist') {
+      return new DOMRect();
+    }
+    let left = -list.scrollLeft;
+    for (const chip of list.children) {
+      const width = 60 + (chip.querySelector('[aria-hidden="true"]') ? 16 : 0);
+      if (chip === this) return new DOMRect(left, 0, width, 32);
+      left += width;
+    }
+    return new DOMRect();
+  });
 
 /** An IntersectionObserver that reports only what the test delivers with `intersect`. */
 const standInForIntersectionObserver = () => {
@@ -262,6 +334,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  mocks.auditAvailable = false;
   mocks.plugins.splice(0);
   mocks.roots.clear();
 });
@@ -299,6 +372,46 @@ const greetingRow = (key: string, sender: string) =>
   });
 
 describe('ActivityList', () => {
+  it.each(['popover', 'page', 'sheet'] as const)(
+    'shows the available Agent actions link outside the tabs even when empty or on Saved (%s)',
+    (variant) => {
+      mocks.auditAvailable = true;
+      renderList({ rows: [], hiddenAutomations: 0 }, true, {}, variant);
+      const link = () => screen.getByRole('link', { name: 'Agent actions' });
+      expect(link().getAttribute('href')).toBe('/audit/');
+      expect(screen.getByRole('tablist').contains(link())).toBe(false);
+      fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+      expect(screen.getByText('This room is no longer available.')).toBeTruthy();
+      expect(link()).toBeTruthy();
+    }
+  );
+
+  it('hides Agent actions when the audit endpoint is unavailable', () => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 });
+    expect(screen.queryByRole('link', { name: 'Agent actions' })).toBeNull();
+  });
+
+  it('opens the audit page and only closes the popover, without marking Activity read', () => {
+    mocks.auditAvailable = true;
+    const onClose = vi.fn();
+    const onNavigate = vi.fn();
+    renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'popover', '/home/', {
+      onClose,
+      onNavigate,
+    });
+    const all = screen.getByRole('tab', { name: 'All' });
+    expect(all.textContent).toBe('All3');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Agent actions' }));
+    expect(screen.getByRole('status', { name: 'Current path' }).textContent).toBe('/audit/');
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(all.textContent).toBe('All3');
+    expect(mocks.markActivityRowsRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+    expect(mocks.markActivityRowsRead).toHaveBeenCalledExactlyOnceWith(mx, ROWS, false);
+  });
+
   it('fades a row that left where it stood while the rows under it close the gap', () => {
     const motion = standInForListMotion();
     try {
@@ -481,12 +594,71 @@ describe('ActivityList', () => {
     expect(store.get(activityShowAutomationsAtom)).toBe(true);
   });
 
-  it('opens a row in the Activity section', () => {
-    renderList({ rows: ROWS, hiddenAutomations: 0 });
+  it('keeps Mentions after replacing the Saved URL, opening a row, and going Back', () => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', '/activity/?tab=saved');
+    const current = screen.getByLabelText('Current path');
+    fireEvent.click(screen.getByRole('tab', { name: /^Mentions/ }));
+    expect(current.textContent).toBe('/activity/');
+    expect(screen.getByRole('tab', { name: /^Mentions/, selected: true })).toBeTruthy();
+    // The switch replaced the index entry, so Back cannot restore the Saved URL.
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }));
+    expect(current.textContent).toBe('/activity/');
+    expect(screen.getByRole('tab', { name: /^Mentions/, selected: true })).toBeTruthy();
+
+    const mentions = screen.getByRole('tab', { name: /^Mentions/ });
     fireEvent.click(screen.getByText('✉️ Launch email draft'));
-    expect(screen.getByRole('status', { name: 'Current path' }).textContent).toBe(
-      '/activity/!m%3Ax?threadId=%24m-root'
-    );
+    expect(current.textContent).toBe('/activity/!m%3Ax?threadId=%24m-root');
+    expect(mentions.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }));
+    expect(current.textContent).toBe('/activity/');
+    expect(mentions.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it.each([
+    ['/activity/', 'All'],
+    ['/activity/!m%3Ax?threadId=%24m-root', 'Saved'],
+  ])('opens Saved from %s and selects %s on Back', (path, backTab) => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', path);
+    const current = screen.getByLabelText('Current path');
+    expect(screen.getByRole('tab', { name: 'All', selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Go to Saved' }));
+    expect(current.textContent).toBe('/activity/?tab=saved');
+    expect(screen.getByRole('tab', { name: 'Saved', selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }));
+    expect(current.textContent).toBe(path);
+    expect(screen.getByRole('tab', { name: backTab, selected: true })).toBeTruthy();
+  });
+
+  it.each(['/activity/!room:example.org', '/activity/!room:example.org?tab=reminders'])(
+    'keeps selection local at %s without changing the router entry',
+    (path) => {
+      renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', path);
+      const current = screen.getByLabelText('Current path');
+      const key = current.getAttribute('data-location-key');
+      expect(screen.getByRole('tab', { name: 'All', selected: true })).toBeTruthy();
+      for (const name of ['Saved', 'All']) {
+        fireEvent.click(screen.getByRole('tab', { name }));
+        expect(screen.getByRole('tab', { name, selected: true })).toBeTruthy();
+        expect(current.textContent).toBe(path);
+        expect(current.getAttribute('data-location-key')).toBe(key);
+      }
+    }
+  );
+
+  it('keeps Saved when returning from a thread to the room beside Activity', () => {
+    const room = '/activity/!m%3Ax';
+    renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', room);
+    const current = screen.getByLabelText('Current path');
+    fireEvent.click(screen.getByText('✉️ Launch email draft'));
+    const thread = `${room}?threadId=%24m-root`;
+    expect(current.textContent).toBe(thread);
+    const key = current.getAttribute('data-location-key');
+    fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+    expect(current.textContent).toBe(thread);
+    expect(current.getAttribute('data-location-key')).toBe(key);
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }));
+    expect(current.textContent).toBe(room);
+    expect(screen.getByRole('tab', { name: 'Saved', selected: true })).toBeTruthy();
   });
 
   it('marks the row of the thread shown beside the list', () => {
@@ -497,6 +669,90 @@ describe('ActivityList', () => {
     expect(current()).toHaveLength(1);
     expect(rowByTitle('✉️ Launch email draft').contains(current()[0] ?? null)).toBe(true);
   });
+
+  it('keeps Saved separate from unread counts and Mark all read', () => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 });
+    const saved = screen.getByRole('tab', { name: 'Saved' });
+    const all = screen.getByRole('tab', { name: 'All' });
+    const badge = all.textContent;
+    expect(saved.textContent).toBe('Saved');
+    fireEvent.click(saved);
+    expect(screen.getByText('This room is no longer available.')).toBeTruthy();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+    fireEvent.click(all);
+    expect(all.textContent).toBe(badge);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+    expect(mocks.markActivityRowsRead).toHaveBeenCalledExactlyOnceWith(mx, ROWS, false);
+    fireEvent.click(saved);
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
+  });
+
+  it('preserves manual tab scrolling until a different tab is selected', () => {
+    const layout = standInForTabLayout();
+    try {
+      const store = renderList(
+        { rows: [], hiddenAutomations: 0 },
+        true,
+        {},
+        'page',
+        '/activity/?tab=saved'
+      );
+      const tablist = screen.getByRole('tablist');
+      const saved = screen.getByRole('tab', { name: 'Saved', selected: true });
+      expect(tablist.scrollLeft).toBe(100);
+      Object.defineProperties(tablist, {
+        clientWidth: { value: 200 },
+        scrollWidth: { value: 300 },
+      });
+
+      tablist.scrollLeft = 10;
+      fireEvent.scroll(tablist);
+      act(() => store.set(activityRowsAtom, { rows: replies('loaded', 1), hiddenAutomations: 0 }));
+      expect(saved.getBoundingClientRect().right).toBeGreaterThan(
+        tablist.getBoundingClientRect().right
+      );
+      expect(tablist.scrollLeft).toBe(10);
+      expect(tablist.hasAttribute('data-more-start')).toBe(true);
+      expect(tablist.hasAttribute('data-more-end')).toBe(true);
+
+      fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
+      expect(screen.getByRole('tab', { name: /^All/, selected: true })).toBeTruthy();
+      expect(tablist.scrollLeft).toBe(0);
+      fireEvent.scroll(tablist);
+      expect(tablist.hasAttribute('data-more-start')).toBe(false);
+      expect(tablist.hasAttribute('data-more-end')).toBe(true);
+    } finally {
+      layout.mockRestore();
+    }
+  });
+
+  it('keeps Saved active across a clean permalink jump and reopening it', async () => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, 'page', '/activity/?tab=saved');
+    const saved = screen.getByRole('tab', { name: 'Saved', selected: true });
+    const open = screen.getByRole('button', { name: 'Open saved message' });
+    const current = screen.getByLabelText('Current path');
+    const target = '/activity/!left%3Ax/%24saved?threadId=%24root';
+    fireEvent.click(open);
+    expect(current.textContent).toBe(target);
+    expect(saved.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(open);
+    expect(current.textContent).toBe('/activity/!left%3Ax');
+    expect(saved.getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(current.textContent).toBe(target));
+    expect(saved.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it.each(['popover', 'sheet'] as const)(
+    'keeps %s tab selection independent of the page URL',
+    (variant) => {
+      const path = '/activity/?tab=saved';
+      renderList({ rows: ROWS, hiddenAutomations: 0 }, true, {}, variant, path);
+      expect(screen.getByRole('tab', { name: /^All/, selected: true })).toBeTruthy();
+      fireEvent.click(screen.getByRole('tab', { name: /^Mentions/ }));
+      expect(screen.getByLabelText('Current path').textContent).toBe(path);
+    }
+  );
 
   it('marks the unread rows read', () => {
     renderList({ rows: ROWS, hiddenAutomations: 0 });
@@ -1460,6 +1716,274 @@ describe('ActivityList', () => {
       expect(motion.left()).toEqual([]);
     } finally {
       motion.restore();
+    }
+  });
+});
+
+describe('Activity reminders', () => {
+  function setup(origin?: string) {
+    const client = new QueryClient();
+    const { route, send } = matrixRoute(origin, origin);
+    vi.mocked(useRemindersTransports).mockReturnValue({
+      candidates: [route],
+      discoveryPending: false,
+    });
+    send.mockImplementation(async (path) =>
+      path.endsWith('?limit=1')
+        ? new Response(null, { status: 200 })
+        : Response.json({ items: [reminder], next_cursor: null })
+    );
+    return { client, route, send };
+  }
+
+  it('keeps deep-linked Reminders visible as badges load without moving focus', async () => {
+    const layout = standInForTabLayout();
+    try {
+      const { client, send } = setup();
+      let resolvePending!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        resolvePending = resolve;
+      });
+      send.mockImplementation((path) =>
+        path.endsWith('?limit=1') ? Promise.resolve(new Response(null, { status: 200 })) : pending
+      );
+      const store = createStore();
+      render(<button type="button">Existing focus</button>);
+      const focused = screen.getByRole('button', { name: 'Existing focus' });
+      focused.focus();
+      render(
+        <Provider store={store}>
+          <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={['/activity/?tab=reminders']}>
+              <ActivityList variant="page" />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </Provider>
+      );
+
+      const tablist = screen.getByRole('tablist');
+      const selected = screen.getByRole('tab', { name: 'Reminders', selected: true });
+      expect(tablist.scrollLeft).toBe(160);
+      expect(document.activeElement).toBe(focused);
+      fireEvent.scroll(tablist);
+
+      // Unread badges widen All and Replies without changing the selected tab.
+      act(() => store.set(activityRowsAtom, { rows: replies('loaded', 1), hiddenAutomations: 0 }));
+      expect(tablist.scrollLeft).toBe(192);
+      expect(document.activeElement).toBe(focused);
+      fireEvent.scroll(tablist);
+
+      // The pending badge then widens the selected chip itself.
+      resolvePending(Response.json({ items: [reminder], next_cursor: null }));
+      expect(
+        await screen.findByRole('tab', { name: 'Reminders, 1 pending reminder', selected: true })
+      ).toBe(selected);
+      expect(tablist.scrollLeft).toBe(208);
+      expect(selected.getBoundingClientRect().right).toBe(tablist.getBoundingClientRect().right);
+      expect(document.activeElement).toBe(focused);
+    } finally {
+      layout.mockRestore();
+    }
+  });
+
+  it.each([true, false])(
+    'waits for cold-link route discovery (supported: %s)',
+    async (supported) => {
+      const { client, route, send } = setup();
+      const discovery = vi.mocked(useRemindersTransports);
+      discovery.mockReturnValue({ candidates: [], discoveryPending: true });
+      const view = () => (
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={['/activity/?tab=reminders']}>
+            <ActivityList variant="page" />
+            <CurrentPath />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const { rerender } = render(view());
+      const current = screen.getByLabelText('Current path');
+      expect(screen.getByRole('tab', { name: 'Reminders', selected: true })).toBeTruthy();
+      expect(screen.getByText('Loading reminders…')).toBeTruthy();
+      expect(current.textContent).toBe('/activity/?tab=reminders');
+      expect(send).not.toHaveBeenCalled();
+
+      discovery.mockReturnValue({ candidates: supported ? [route] : [], discoveryPending: false });
+      rerender(view());
+      if (supported) {
+        expect(await screen.findByText('Follow up')).toBeTruthy();
+        expect(current.textContent).toBe('/activity/?tab=reminders');
+      } else {
+        expect(screen.getByRole('status', { name: '' }).textContent).toBe(
+          'Reminders are not supported on this server.'
+        );
+        expect(screen.getByRole('tab', { name: 'Reminders', selected: true })).toBeTruthy();
+        expect(current.textContent).toBe('/activity/?tab=reminders');
+      }
+    }
+  );
+
+  it.each([
+    [404, 'Reminders are not supported on this server.'],
+    [503, 'Reminders are temporarily unavailable. Try again later.'],
+  ])('keeps the Reminders deep link after an HTTP %s probe result', async (status, message) => {
+    const { client, send } = setup();
+    send.mockImplementation(async () => new Response(null, { status }));
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/activity/?tab=reminders']}>
+          <ActivityList variant="page" />
+          <CurrentPath />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(screen.getByRole('status', { name: '' }).textContent).toBe(message));
+    const current = screen.getByLabelText('Current path');
+    expect(screen.getByRole('tab', { name: 'Reminders', selected: true })).toBeTruthy();
+    expect(current.textContent).toBe('/activity/?tab=reminders');
+    fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+    expect(screen.getByRole('tab', { name: 'All', selected: true })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Reminders' })).toBeNull();
+    expect(current.textContent).toBe('/activity/');
+  });
+
+  it('does not override a switch to Saved while a deep-link probe is pending', async () => {
+    const { client, send } = setup();
+    let resolveProbe!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        resolveProbe = resolve;
+      })
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/activity/?tab=reminders&focusEvent=1']}>
+          <ActivityList variant="page" />
+          <CurrentPath />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(screen.getByText('Loading reminders…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+    await act(async () => resolveProbe(new Response(null, { status: 404 })));
+    expect(screen.getByRole('tab', { name: 'Saved', selected: true })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: /^Reminders/ })).toBeNull();
+    expect(screen.getByLabelText('Current path').textContent).toBe(
+      '/activity/?tab=saved&focusEvent=1'
+    );
+  });
+
+  it('shares Pending data with the badge, hides read controls, and stays on Reminders if support drops', async () => {
+    mocks.auditAvailable = true;
+    const { client, send } = setup();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ActivityList variant="page" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending reminder' }));
+    expect(await screen.findByText('Follow up')).toBeTruthy();
+    const auditLink = screen.getByRole('link', { name: 'Agent actions' });
+    expect(auditLink.getAttribute('href')).toBe('/audit/');
+    expect(screen.getByRole('tablist').contains(auditLink)).toBe(false);
+    expect(screen.queryByRole('switch', { name: 'Unread' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+    expect(send.mock.calls.map(([path]) => path)).toEqual([
+      '/api/reminders?limit=1',
+      '/api/reminders?status=pending&limit=100',
+    ]);
+    const probe = client
+      .getQueryCache()
+      .getAll()
+      .find(({ queryKey }) => queryKey.at(-1) === 'probe');
+    if (!probe) throw new Error('Expected the availability probe');
+    send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await act(() => client.invalidateQueries({ queryKey: probe.queryKey, exact: true }));
+    expect(await screen.findByText('Reminders are not supported on this server.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Reminders', selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+    expect(screen.queryByRole('tab', { name: /^Reminders/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark all read' })).toBeTruthy();
+  });
+
+  it('keeps the Reminders tab and status filter when the same origin gains a hybrid route', async () => {
+    const origin = 'https://api.example.org';
+    const { client, send } = setup(origin);
+    const hybrid = matrixRoute(`hybrid:${origin}|room:!room:example.org`, origin);
+    const view = () => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ActivityList variant="page" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view());
+    fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending reminder' }));
+    send.mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+    await screen.findByText('No delivered reminders.');
+
+    vi.mocked(useRemindersTransports).mockReturnValue({
+      candidates: [hybrid.route],
+      discoveryPending: false,
+    });
+    rerender(view());
+    expect(
+      screen.getByRole('tab', { name: 'Reminders, 1 pending reminder', selected: true })
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delivered', pressed: true })).toBeTruthy();
+    expect(screen.getByText('No delivered reminders.')).toBeTruthy();
+    expect(hybrid.send).not.toHaveBeenCalled();
+  });
+
+  it('opens a top-layer edit dialog over the popover and Escape only dismisses the edit', async () => {
+    const { client } = setup();
+    const anchor = document.createElement('button');
+    const onClose = vi.fn();
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getClientRects')
+      .mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    function Popover() {
+      const [open, setOpen] = useState(true);
+      return (
+        open && (
+          <ActivityPopover
+            anchor={anchor}
+            onClose={() => {
+              onClose();
+              setOpen(false);
+            }}
+            onExpand={vi.fn()}
+            onNavigate={vi.fn()}
+          />
+        )
+      );
+    }
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <Popover />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending reminder' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      const dialog = screen.getByRole('dialog', { name: 'Edit reminder' });
+      expect(dialog.closest('[data-react-aria-top-layer]')).toBeTruthy();
+      const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
+        name: 'Note (optional)',
+      });
+      note.focus();
+      expect(document.activeElement).toBe(note);
+      fireEvent.keyDown(note, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Edit reminder' })).toBeNull();
+      expect(screen.getByRole('dialog', { name: 'Activity' })).toBeTruthy();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      rects.mockRestore();
     }
   });
 });

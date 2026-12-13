@@ -10,7 +10,6 @@ import type { RegisteredPlugin } from '../plugins/registry';
 import type { ThreadDetailProps } from '../plugins/threadDetails';
 import { popOutPx } from '../../test/popOutPlacement';
 
-vi.mock('./ThreadContextBanner.css', () => ({ TagPickerInput: 'i', TagPickerInputContainer: 'c' }));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
   motion: { duration: { Normal: '0ms', Fast: '0ms' }, easing: { Standard: 'linear' } },
@@ -102,6 +101,7 @@ const pluginWith = (Component: ComponentType<ThreadDetailProps>): RegisteredPlug
   slashCommands: [],
   roomActions: [],
   messageLinks: [],
+  callTranscriptActions: [],
   threadCardBadges: [],
   threadDetails: [{ Component }],
 });

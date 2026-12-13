@@ -773,7 +773,7 @@ export const useRoomInputAttachments = ({
   const dismissLostPastes = useCallback(() => setLostPastes(false), []);
 
   const stageFiles = useCallback(
-    async (files: File[], asked?: { roomId: string; draftKey?: string }) => {
+    async (files: File[], asked?: { roomId: string; draftKey?: string; alwaysZip?: boolean }) => {
       if (files.length === 0) return;
       const targetRoomId = asked?.roomId ?? current.current.roomId;
       const targetKey = listKey(targetRoomId);
@@ -781,13 +781,16 @@ export const useRoomInputAttachments = ({
         (asked && typeof mx.getRoom === 'function' ? mx.getRoom(targetRoomId) : undefined) ??
         current.current.room;
       const { mediaCompression: preset, autoZipLargeFiles } = store.get(settingsAtom);
+      const alwaysZip = asked?.alwaysZip === true;
 
       const backgroundJobs: Array<{ index: number; job: PendingBackgroundCompression }> = [];
       const inlineFiles: Array<{ index: number; file: File }> = [];
       files.forEach((file, index) => {
         const job =
           createPendingVideo(file, preset, targetRoom, targetRoomId) ??
-          (autoZipLargeFiles ? createPendingAutoZip(file, targetRoom, targetRoomId) : undefined);
+          (alwaysZip || autoZipLargeFiles
+            ? createPendingAutoZip(file, targetRoom, targetRoomId, { ignoreMinSize: alwaysZip })
+            : undefined);
         if (job) backgroundJobs.push({ index, job });
         else inlineFiles.push({ index, file });
       });
@@ -951,6 +954,7 @@ export const useRoomInputAttachments = ({
         stageFiles([new File([blob], fileName, { type: 'application/json' })], {
           roomId,
           draftKey,
+          alwaysZip: true,
         })
       )
       .catch((error: unknown) => {

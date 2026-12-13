@@ -37,6 +37,7 @@ function MenuDialogItem({
   return (
     <>
       <ModalLayer
+        aria-label={dialogLabel}
         open={open}
         onClose={close}
         focus={{ initialFocus: false, returnFocusOnDeactivate: false }}
@@ -45,9 +46,11 @@ function MenuDialogItem({
           variant="Surface"
           size="500"
           appearance={modalAppearance}
-          role="dialog"
-          aria-modal="true"
-          aria-label={dialogLabel}
+          style={{
+            // Keep the Folds size caps, but size against the viewport, not the focus wrapper.
+            inlineSize: '100dvi',
+            blockSize: '100dvb',
+          }}
         >
           {open && renderDialog(close)}
         </Modal>
@@ -84,18 +87,18 @@ export function MessageSourceCodeItem({
   );
 }
 
-/** "Read receipts": who has read up to this event. */
+/** "Read by": who has read up to this event. */
 export function MessageReadReceiptItem({
   room,
   eventId,
   onClose,
 }: InspectionItemProps & { eventId: string }) {
   const { t } = useTranslation();
-  const readReceipts = t('mindroomUi.messages.messageInspectionActions.readReceipts');
+  const readBy = t('sharedUi.eventReaders.readBy');
   return (
     <MenuDialogItem
-      label={readReceipts}
-      dialogLabel={readReceipts}
+      label={readBy}
+      dialogLabel={readBy}
       icon={Icons.CheckTwice}
       onClose={onClose}
       renderDialog={(requestClose) => (

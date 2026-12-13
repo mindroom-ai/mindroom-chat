@@ -6,15 +6,38 @@ import { saveFile } from '../../native/nativeFileSave';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
-type AttachmentSource = {
+export type AttachmentSource = Readonly<{
   owner?: EventAttachmentOwner;
   url: string;
   mimeType: string;
   encInfo?: EncryptedAttachmentInfo;
-};
+}>;
 
-const sourceKey = ({ url, mimeType, encInfo }: AttachmentSource) =>
-  JSON.stringify([url, mimeType, encInfo?.iv ?? '', encInfo?.key?.k ?? '']);
+/** An in-memory identity only. Never expose this key as a DOM attribute. */
+export const sourceKey = ({ url, mimeType, encInfo, owner }: AttachmentSource): string =>
+  JSON.stringify([
+    url,
+    mimeType,
+    encInfo?.v,
+    encInfo?.iv,
+    encInfo?.key?.k,
+    encInfo?.hashes?.sha256,
+    owner?.roomId,
+    owner?.eventId,
+    owner?.revisionId,
+    owner?.revisionTs,
+  ]);
+
+export const cachedAttachmentSource = ({ owner, url, mimeType, encInfo }: AttachmentSource) => ({
+  owner,
+  mxcUri: url,
+  mimeType,
+  encryptedFile: encInfo && { ...encInfo, url },
+});
+
+// An object URL opened by the browser must not inherit a sender-declared type such as HTML.
+export const toPdfObjectUrl = async (blob: Blob): Promise<string> =>
+  URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
 
 export type AttachmentActionStatus = 'idle' | 'loading' | 'error';
 
@@ -48,13 +71,7 @@ export const useAttachmentAction = <T>(
     try {
       let blob = blobRef.current?.key === key ? blobRef.current.blob : undefined;
       if (!blob) {
-        const { owner, url, mimeType, encInfo } = sourceRef.current;
-        blob = await downloadCachedAttachment(mx, {
-          owner,
-          mxcUri: url,
-          mimeType,
-          encryptedFile: encInfo ? { ...encInfo, url } : undefined,
-        });
+        blob = await downloadCachedAttachment(mx, cachedAttachmentSource(sourceRef.current));
         blobRef.current = { key, blob };
       }
       // Status updates after an await are dropped once the component is gone.

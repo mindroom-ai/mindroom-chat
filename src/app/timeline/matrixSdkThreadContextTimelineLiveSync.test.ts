@@ -152,6 +152,31 @@ it.each([false, true])(
   }
 );
 
+it('batches cached arrivals without flagging them as live', async () => {
+  const { mx, room } = await setup();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const thread = room.createThread('$old1', room.findEventById('$old1'), [], false);
+  const appendReplay = vi.fn();
+  const arrivals: Array<{ id: string | undefined; live: boolean | undefined }> = [];
+  thread.on(RoomEvent.Timeline, (event, _room, _toStart, removed, data) => {
+    if (removed) return;
+    arrivals.push({ id: event.getId(), live: data.liveEvent });
+    const batch = thread.timelineReplay;
+    if (batch) batch.set(appendReplay, [...(batch.get(appendReplay) ?? []), event]);
+  });
+
+  const cached = [reply('$cached1', 3), reply('$cached2', 4)];
+  await room.addLiveEvents(cached, { addToState: false, fromCache: true });
+  await room.addLiveEvents([reply('$live', 5)], { addToState: false, fromCache: false });
+
+  expect(appendReplay).toHaveBeenCalledExactlyOnceWith(thread.id, cached);
+  expect(arrivals).toEqual([
+    { id: '$cached1', live: false },
+    { id: '$cached2', live: false },
+    { id: '$live', live: true },
+  ]);
+});
+
 it.each([
   { unsynced: false, nextBatch: 'older' },
   { unsynced: true, nextBatch: 'older' },

@@ -28,10 +28,10 @@ vi.mock('./commandPaletteSearch', async () => {
   };
 });
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   return {
-    toRem: (value: number) => `${value / 16}rem`,
+    ...(await importOriginal<typeof import('folds')>()),
     Box: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
       reactModule.createElement('div', props, children),
     Icon: ({ src, ...props }: React.HTMLAttributes<HTMLSpanElement> & { src?: string }) =>
@@ -39,12 +39,24 @@ vi.mock('folds', async () => {
     IconButton: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
       reactModule.createElement('button', props, children),
     Input: ({
-      value,
-      onChange,
-      onKeyDown,
+      before,
+      after,
+      size: _size,
+      radii: _radii,
       ...props
-    }: React.InputHTMLAttributes<HTMLInputElement>) =>
-      reactModule.createElement('input', { value, onChange, onKeyDown, ...props }),
+    }: Omit<React.ComponentPropsWithRef<'input'>, 'size'> & {
+      before?: React.ReactNode;
+      after?: React.ReactNode;
+      size?: string;
+      radii?: string;
+    }) =>
+      reactModule.createElement(
+        'div',
+        null,
+        before,
+        reactModule.createElement('input', props),
+        after
+      ),
     Scroll: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
       reactModule.createElement('div', { 'data-testid': 'scroll', ...props }, children),
     Text: ({ children }: { children: React.ReactNode }) =>
@@ -68,21 +80,6 @@ vi.mock('folds', async () => {
       Search: 'search',
       RecentClock: 'recent-clock',
     },
-    color: {
-      Warning: { Main: 'warning-main' },
-      Primary: { Main: 'primary-main' },
-      Success: { Main: 'success-main' },
-      Secondary: { Main: 'secondary-main' },
-      SurfaceVariant: {
-        OnContainer: 'surface-variant-on-container',
-        ContainerHover: 'surface-variant-container-hover',
-      },
-    },
-    config: {
-      space: {
-        S400: '16px',
-      },
-    },
   };
 });
 
@@ -94,12 +91,10 @@ vi.mock('./CommandPalette.css', () => ({
   Palette: 'Palette',
   Search: 'Search',
   Input: 'Input',
-  Close: 'Close',
   PageChip: 'PageChip',
   PageChipTitle: 'PageChipTitle',
   Tabs: 'Tabs',
   Tab: 'Tab',
-  ClearSearch: 'ClearSearch',
   Results: 'Results',
   Group: 'Group',
   GroupTitle: 'GroupTitle',
@@ -1489,17 +1484,14 @@ describe('CommandPalette pages and rows that keep it open', () => {
     expect(selectedTab(renderer)).toBe('actions');
   });
 
-  it('the close button shows a cross instead of esc in a page', async () => {
+  it('the close button dismisses the palette even on a page where Escape goes back', async () => {
     const requestClose = vi.fn();
     const renderer = renderPalette({ initialTab: 'actions', mobileSheet: false, requestClose });
     const close = () =>
       renderer.root.find(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Close command palette'
       );
-    expect(textOf(close())).toContain('esc');
     await openThemePage(renderer);
-    expect(close().findAllByProps({ 'data-icon-src': 'cross' })).toHaveLength(1);
-    expect(textOf(close())).not.toContain('esc');
     await act(async () => close().props.onClick());
     expect(requestClose).toHaveBeenCalledOnce();
   });

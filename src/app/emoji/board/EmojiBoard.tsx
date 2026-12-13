@@ -217,6 +217,8 @@ type EmojiBoardProps = EmojiPickHandlers & {
   /** Keep the board open after a pick (as reactions do with Shift or Alt held). */
   keepOpenOnSelect?: boolean;
   returnFocusOnDeactivate?: boolean;
+  /** Reaction pickers record only a confirmed addition, outside the board. */
+  recordUsage?: boolean;
   requestClose: () => void;
   /** The tallest the board may be, as a CSS length: the room its pop-out has. Its groups scroll. */
   maxHeight?: string;
@@ -234,6 +236,7 @@ export function EmojiBoard(props: EmojiBoardProps) {
     onTextReaction,
     keepOpenOnSelect,
     returnFocusOnDeactivate,
+    recordUsage = true,
     requestClose,
     maxHeight,
   } = props;
@@ -243,6 +246,7 @@ export function EmojiBoard(props: EmojiBoardProps) {
   const stickerTab = tab === EmojiBoardTab.Sticker;
   const usage = stickerTab ? ImageUsage.Sticker : ImageUsage.Emoticon;
   const packs: ImagePack[] = useRelevantImagePacks(usage, imagePackRooms);
+  // Three full rows at the board's full width.
   const recentEmoji = useRecentEmoji(client, 21, packs);
   const [query, setQuery] = useState('');
   const [hovered, setHovered] = useState<BoardItem>();
@@ -282,7 +286,7 @@ export function EmojiBoard(props: EmojiBoardProps) {
         ? [
             {
               id: 'recent',
-              label: t('sharedUi.emojiBoard.recent'),
+              label: t('sharedUi.emojiBoard.frequentlyUsed'),
               icon: Icons.RecentClock,
               items: recentItems,
             },
@@ -347,16 +351,24 @@ export function EmojiBoard(props: EmojiBoardProps) {
     (item: BoardItem, keepOpen: boolean) => {
       if (item.type === EmojiType.Emoji) {
         onEmojiSelect?.(item.data, item.shortcode);
-        void addRecentEmoji(client, item.data);
+        if (recordUsage) void addRecentEmoji(client, item.data);
       } else if (item.type === EmojiType.CustomEmoji) {
         onCustomEmojiSelect?.(item.data, item.shortcode);
-        void addRecentEmoji(client, item.data);
+        if (recordUsage) void addRecentEmoji(client, item.data);
       } else {
         onStickerSelect?.(item.data, item.shortcode, item.label);
       }
       if (!keepOpen && !keepOpenOnSelect) requestClose();
     },
-    [client, onEmojiSelect, onCustomEmojiSelect, onStickerSelect, keepOpenOnSelect, requestClose]
+    [
+      client,
+      onEmojiSelect,
+      onCustomEmojiSelect,
+      onStickerSelect,
+      keepOpenOnSelect,
+      recordUsage,
+      requestClose,
+    ]
   );
 
   const handleItemClick = (evt: ReactMouseEvent) => {
@@ -377,7 +389,7 @@ export function EmojiBoard(props: EmojiBoardProps) {
   const handleAdded = (mxc: string, shortcode: string) => {
     setAddFile(undefined);
     onCustomEmojiSelect?.(mxc, shortcode);
-    void addRecentEmoji(client, mxc);
+    if (recordUsage) void addRecentEmoji(client, mxc);
   };
 
   const noStickerPacks = stickerTab && groups.length === 0;

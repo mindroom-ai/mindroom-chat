@@ -1,140 +1,35 @@
 import { KeyboardEvent, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAtomValue } from 'jotai';
 import { matchesHotkey } from '../../shortcuts/shortcuts';
-import { type IContent, type MatrixEvent, RelationType, type Room } from 'matrix-js-sdk';
-import { type Descendant, Editor, Transforms } from 'slate';
+import { type MatrixEvent, RelationType, type Room } from 'matrix-js-sdk';
+import { Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
-import { Box, Button, Spinner, Text, color, config } from 'folds';
-import { createParagraphElement, getMentions, getPrevWorldRange } from '../../editor/utils';
-import {
-  customHtmlEqualsPlainText,
-  messageBody,
-  toMatrixCustomHTML,
-  toPlainText,
-  trimCustomHtml,
-} from '../../editor/output';
-import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
-import { renderComposerMarkdown } from '../../rich-text/markdown/composerMarkdown';
+import { Box, Spinner, Text, color, config } from 'folds';
 import { CustomEditor, useEditor } from '../../editor/Editor';
-import {
-  AutocompletePrefix,
-  type AutocompleteQuery,
-  getAutocompleteQuery,
-} from '../../editor/autocomplete/autocompleteQuery';
-import { EmoticonAutocomplete } from '../../editor/autocomplete/EmoticonAutocomplete';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
-import { useImagePackRooms } from '../../emoji/useImagePackRooms';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSettingValue } from '../../preferences/useSettingValue';
 import { settingsAtom } from '../../preferences/settings';
-import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
-import { trimReplyFromBody } from '../../matrix/room';
+import { EditorButtons } from './EditorButtons';
+import { getEditorDocument, getEditedContent, isUnchanged } from './editorContent';
+import { isEditableMediaContent } from './canEditMessageEvent';
+import { MediaMessageEditor } from './MediaMessageEditor';
 import { buildEditContent } from './longEdit';
+import { useEditEmoticons } from './useEditEmoticons';
 import { useEditableContent } from './useEditableContent';
+import type { MessageEditDraft, MessageEditStatus } from './useMessageEditDraft';
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { keepThreadForkRef } from '../../event-store/threads/threadFork';
 
-const CUSTOM_HTML = 'org.matrix.custom.html';
-
-/**
- * The lines the editor starts with: the message's HTML, as Markdown source when Markdown is on,
- * or one line per line of its body when it has no HTML. A reply fallback is not part of the text.
- */
-export const getEditorDocument = (
-  content: Record<string, unknown>,
-  markdown: boolean,
-  linkSchemes?: readonly string[]
-): Descendant[] => {
-  const html = content.format === CUSTOM_HTML ? content.formatted_body : undefined;
-  const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
-  if (typeof html === 'string' && html.trim() !== '') {
-    const matchesSource =
-      markdown &&
-      body &&
-      !htmlHasEditorAtoms(html) &&
-      renderComposerMarkdown(body, linkSchemes).trimEnd() === html.trimEnd();
-    if (!matchesSource) return htmlToEditorInput(html, markdown);
-  }
-  return body.split('\n').map((line) => createParagraphElement(line));
-};
-
-/**
- * The `m.new_content` of an edit: the plain body, HTML only when it says more than the body,
- * and the people the text mentions (MSC3952). Undefined when no text is left.
- */
-export const getEditedContent = (
-  editor: Editor,
-  markdown: boolean,
-  msgtype: string,
-  ownUserId?: string,
-  linkSchemes?: readonly string[]
-): IContent | undefined => {
-  const body = messageBody(toPlainText(editor.children), markdown);
-  if (body === '') return undefined;
-  const html = trimCustomHtml(toMatrixCustomHTML(editor.children, { markdown, linkSchemes }));
-  const mentioned = getMentions(editor, ownUserId);
-  const mentions: { user_ids?: string[]; room?: boolean } = {};
-  if (mentioned.users.size > 0) mentions.user_ids = [...mentioned.users];
-  if (mentioned.room) mentions.room = true;
-  const formatting = customHtmlEqualsPlainText(html, body)
-    ? {}
-    : { format: CUSTOM_HTML, formatted_body: html };
-  return { msgtype, body, ...formatting, 'm.mentions': mentions };
-};
-
-/** True when saving would send the text the message already has. */
-export const isUnchanged = (before: Record<string, unknown>, after: IContent): boolean =>
-  before.body === after.body &&
-  (before.format === CUSTOM_HTML && typeof before.formatted_body === 'string'
-    ? before.formatted_body.trimEnd()
-    : undefined) ===
-    (typeof after.formatted_body === 'string' ? after.formatted_body.trimEnd() : undefined);
-
 /** The message being edited, and what to do once the edit is saved or dropped. */
-type EditSession = { room: Room; mEvent: MatrixEvent; onDone: () => void };
-
-function EditorButtons({
-  busy,
-  onSave,
-  onCancel,
-}: {
-  busy: boolean;
-  onSave?: () => void;
-  onCancel: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Box gap="200" alignItems="Center">
-      {onSave && (
-        <Button
-          type="button"
-          size="300"
-          radii="300"
-          variant="Primary"
-          disabled={busy}
-          before={busy ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
-          onClick={onSave}
-        >
-          <Text size="B300">{t('featureUi.room.message.messageEditor.save')}</Text>
-        </Button>
-      )}
-      <Button
-        type="button"
-        size="300"
-        radii="300"
-        variant="Secondary"
-        fill="Soft"
-        disabled={busy}
-        onClick={onCancel}
-      >
-        <Text size="B300">{t('featureUi.room.message.messageEditor.cancel')}</Text>
-      </Button>
-    </Box>
-  );
-}
+export type EditSession = {
+  room: Room;
+  mEvent: MatrixEvent;
+  onDone: () => void;
+  draft?: MessageEditDraft;
+};
 
 /** The editor once the text it starts from is known. */
 function LoadedMessageEditor({
@@ -142,42 +37,46 @@ function LoadedMessageEditor({
   mEvent,
   content,
   onDone,
+  draft,
 }: EditSession & { content: Record<string, unknown> }) {
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
   const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   // Read once: later setting changes must not reset what is being typed.
-  const [startDocument] = useState(() => getEditorDocument(content, isMarkdown, linkSchemes));
-  const [status, setStatus] = useState<'editing' | 'saving' | 'failed'>('editing');
+  const document = draft?.document;
+  const [start] = useState(() => {
+    const saved = document?.current;
+    if (saved) {
+      // Slate maps DOM nodes by document node identity. Don't share them with the old editor.
+      return { original: saved.original, value: structuredClone(saved.value), resuming: true };
+    }
+    const original = getEditorDocument(content, isMarkdown, linkSchemes);
+    return { original, value: original, resuming: false };
+  });
+  const [localStatus, setLocalStatus] = useState<MessageEditStatus>('editing');
+  const status = draft?.status ?? localStatus;
+  const setStatus = draft?.setStatus ?? setLocalStatus;
   const saving = status === 'saving';
   const client = useMatrixClient();
   const composing = useComposingCheck();
   const { t } = useTranslation();
-  // `:shortcode` suggestions, as in the composer: the room's, its spaces' and the server's packs.
-  const packRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const [emoticonQuery, setEmoticonQuery] = useState<AutocompleteQuery<string>>();
-  const [emoticonsShown, setEmoticonsShown] = useState(false);
-  const closeEmoticons = useCallback(() => setEmoticonQuery(undefined), []);
-  const syncEmoticonQuery = useCallback(() => {
-    const range = getPrevWorldRange(editor);
-    setEmoticonQuery(
-      range ? getAutocompleteQuery(editor, range, [AutocompletePrefix.Emoticon]) : undefined
-    );
-  }, [editor]);
-  const emoticonMenuOpen = emoticonQuery !== undefined && emoticonsShown;
+  const emoticons = useEditEmoticons(editor, room.roomId);
 
   // Typing moves here when the editor opens, with the caret after the text.
   useEffect(() => {
+    // A remount while Find has focus must not steal it back.
+    if (start.resuming) return;
+    if (document) document.current ??= { original: start.original, value: start.value };
     Transforms.select(editor, Editor.end(editor, []));
     ReactEditor.focus(editor);
-  }, [editor]);
+  }, [document, editor, start]);
 
   const save = useCallback(async () => {
     const eventId = mEvent.getId();
     if (!eventId || saving) return;
     // Imported HTML can round-trip differently even when the document has not changed.
-    if (JSON.stringify(editor.children) === JSON.stringify(startDocument)) {
+    if (JSON.stringify(editor.children) === JSON.stringify(start.original)) {
       onDone();
       return;
     }
@@ -220,7 +119,8 @@ function LoadedMessageEditor({
     onDone,
     room,
     saving,
-    startDocument,
+    setStatus,
+    start.original,
   ]);
 
   const handleKeyDown = useCallback(
@@ -235,7 +135,7 @@ function LoadedMessageEditor({
         return;
       }
       // With suggestions open, Enter picks one (the menu listens for it) instead of saving.
-      if (emoticonMenuOpen && matchesHotkey('enter', evt.nativeEvent)) {
+      if (emoticons.open && matchesHotkey('enter', evt.nativeEvent)) {
         evt.preventDefault();
         return;
       }
@@ -245,23 +145,21 @@ function LoadedMessageEditor({
         void save();
       }
     },
-    [composing, emoticonMenuOpen, enterForNewline, onDone, save, saving]
+    [composing, emoticons.open, enterForNewline, onDone, save, saving]
   );
 
   return (
     <Box direction="Column" gap="200" style={{ paddingBlock: config.space.S100 }}>
-      {emoticonQuery && (
-        <EmoticonAutocomplete
-          editor={editor}
-          query={emoticonQuery}
-          packRooms={packRooms}
-          onSuggestionsChange={setEmoticonsShown}
-          requestClose={closeEmoticons}
-        />
-      )}
+      {emoticons.menu}
       <CustomEditor
         editor={editor}
-        initialValue={startDocument}
+        initialValue={start.value}
+        onChange={
+          document &&
+          ((value) => {
+            document.current = { original: start.original, value };
+          })
+        }
         editableName="MessageEditor"
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
@@ -270,7 +168,7 @@ function LoadedMessageEditor({
         readOnly={saving}
         maxHeight="40vh"
         onKeyDown={handleKeyDown}
-        onKeyUp={syncEmoticonQuery}
+        onKeyUp={emoticons.sync}
       />
       {status === 'failed' && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
@@ -283,16 +181,30 @@ function LoadedMessageEditor({
 }
 
 /**
- * Edits a text message in place, in the composer's rich text editor, and sends the edit as an
- * `m.replace` event. It starts from the latest text, whole for a message sent as a long text,
- * and an edit too large for one event is sent as a long text too.
+ * Edits a message in place and sends the edit as an `m.replace` event. Text edits start from the
+ * latest text, whole for a message sent as a long text. Standalone images and files can also
+ * replace their attachment.
  */
-export function MessageEditor({ room, mEvent, onDone }: EditSession) {
+export function MessageEditor({ room, mEvent, onDone, draft }: EditSession) {
   const { t } = useTranslation();
   const editable = useEditableContent(room, mEvent);
   if (editable.content) {
-    return (
-      <LoadedMessageEditor room={room} mEvent={mEvent} content={editable.content} onDone={onDone} />
+    return isEditableMediaContent(editable.content) ? (
+      <MediaMessageEditor
+        room={room}
+        mEvent={mEvent}
+        content={editable.content}
+        revision={editable.revision}
+        onDone={onDone}
+      />
+    ) : (
+      <LoadedMessageEditor
+        room={room}
+        mEvent={mEvent}
+        content={editable.content}
+        onDone={onDone}
+        draft={draft}
+      />
     );
   }
   return (

@@ -118,6 +118,20 @@
     "cryptoStoreMissing": "Penyimpanan enkripsi akun ini hilang, tetapi login perangkatnya masih ada. Melanjutkan akan mengganti identitas perangkat ini dan membuat pesan serta panggilan terenkripsi tidak dapat dibaca di perangkat lain. Hapus akun ini, lalu login lagi."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Tambahkan",
+      "apply": "Terapkan",
+      "calendar": "Kalender",
+      "choose": "Pilih opsi",
+      "clear": "Kosongkan",
+      "datePlaceholder": "Pilih tanggal",
+      "nextMonth": "Bulan berikutnya",
+      "noOptions": "Tidak ada opsi",
+      "previousMonth": "Bulan sebelumnya",
+      "remove": "Hapus {{label}}",
+      "search": "Cari opsi",
+      "today": "Hari ini"
+    },
     "pageScroll": {
       "scrollbar": "Gulir"
     },
@@ -160,6 +174,7 @@
       "next": "Pratinjau tautan lainnya"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Sering digunakan",
       "addCustomEmojiName": "Nama",
       "cancel": "Batal",
       "skinTone": "Warna kulit",
@@ -173,7 +188,10 @@
       }
     },
     "eventReaders": {
-      "close": "Tutup"
+      "close": "Tutup",
+      "readBy": "Dibaca oleh",
+      "empty": "Belum ada tanda dibaca yang terlihat.",
+      "privacyNote": "Hanya orang dengan tanda dibaca publik pada pesan ini atau pesan setelahnya yang ditampilkan. Orang yang merahasiakan atau menonaktifkan tanda dibaca tidak tercantum. Tanda ini tidak menjamin bahwa mereka telah membaca atau mengonfirmasi isi pesan."
     },
     "imagePackContent": {
       "uploadFailed": "Gambar tidak dapat diunggah. Coba lagi.",
@@ -243,7 +261,21 @@
     "textViewer": {
       "close": "Tutup"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Dokumen HTML"
+    },
+    "htmlViewer": {
+      "reload": "Muat ulang",
+      "escaped": "Pratinjau HTML mencoba keluar dari sandbox dan dihentikan."
+    },
+    "attachmentViewer": {
+      "attachments": "Lampiran",
+      "dock": "Buka di panel samping",
+      "popOut": "Buka dalam dialog",
+      "closeTab": "Tutup {{name}}",
+      "closeAll": "Tutup semua lampiran",
+      "resize": "Ubah ukuran panel lampiran",
+      "retryLoad": "Coba muat lagi",
       "viewMode": "Mode tampilan",
       "rendered": "Terformat",
       "raw": "Mentah",
@@ -503,6 +535,34 @@
     }
   },
   "featureUi": {
+    "desktopProfiles": {
+      "title": "Profil",
+      "close": "Tutup",
+      "description": "Setiap profil membuka aplikasi terpisah dengan ikon dan akunnya sendiri.",
+      "current": "Saat ini",
+      "open": "Buka",
+      "edit": "Edit",
+      "name": "Nama profil",
+      "icon": "Ikon aplikasi",
+      "chooseImage": "Pilih gambar…",
+      "openOnLaunch": "Buka saat mulai",
+      "delete": "Hapus",
+      "cancel": "Batal",
+      "save": "Simpan",
+      "create": "Profil baru",
+      "confirmDelete": "Hapus {{name}} beserta akun dan data lokalnya dari perangkat ini?",
+      "running": "Tutup profil ini sebelum menghapusnya.",
+      "invalidImage": "Pilih PNG atau JPEG hingga 10 MB dan 64 sampai 8192 piksel per sisi.",
+      "error": "Tindakan profil tidak dapat diselesaikan. Coba lagi.",
+      "presets": {
+        "teal": "Hijau kebiruan",
+        "cobalt": "Kobalt",
+        "emerald": "Zamrud",
+        "violet": "Ungu",
+        "crimson": "Merah tua",
+        "graphite": "Grafit"
+      }
+    },
     "commonSettings": {
       "emojisStickers": {
         "roomPacks": {
@@ -716,11 +776,17 @@
       "failed": "Obrolan tidak dapat dimulai. Coba lagi."
     },
     "homeNav": {
+      "outsideSpaces": "Di luar Space",
+      "dmsTab": "DM",
+      "lists": "Daftar Beranda",
+      "filterDms": "Filter pesan langsung",
+      "filterAgents": "Filter agen",
+      "noPeople": "Belum ada kontak.",
+      "chatBridges": "Jembatan obrolan",
       "options": "Opsi Beranda",
       "addRooms": "Tambah ruang",
       "directMessages": "Pesan langsung",
       "newDirectMessage": "Pesan langsung baru",
-      "showAllDirectMessages": "Tampilkan semua ({{count}})",
       "agents": "Agen",
       "agentActive": "Agen aktif"
     },
@@ -728,6 +794,10 @@
       "options": "Opsi pesan langsung"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
+      "allThreadsIn": "Semua utas di {{name}}",
+      "overview": "Ikhtisar",
+      "overviewOf": "Ikhtisar {{name}}",
       "options": "Opsi space",
       "subspaceUnread": "{{name}}, pesan belum dibaca",
       "backToParent": "Kembali ke {{name}}",
@@ -889,12 +959,11 @@
     "accountMenu": {
       "open": "Buka menu akun untuk {{name}}",
       "otherAccounts": "Akun lain",
-      "manage": "Kelola"
+      "manage": "Kelola",
+      "logOut": "Keluar"
     },
     "roomOrder": {
-      "sortRooms": "Urutkan ruang",
       "sortHeading": "Urutkan ruang",
-      "displayHeading": "Tampilan",
       "recentActivity": "Aktivitas terbaru",
       "aToZ": "A ke Z",
       "customOrder": "Urutan kustom",
@@ -1099,6 +1168,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Mac ini akan ditambahkan ke komputer yang sudah dipasangkan. Komputer tersebut tetap terhubung.",
+        "changedRetry": "Pemasangan telah berubah. Periksa daftar komputer yang dipasangkan dan coba lagi.",
+        "cleanupUnconfirmed": "Akses ke Mac ini telah dicabut, tetapi agen belum mengonfirmasi penghapusannya dari daftar komputer yang dipasangkan.",
+        "empty": "Tidak ada komputer yang dipasangkan dalam daftar.",
+        "forget": "Lupakan",
+        "forgetHint": "Melupakan komputer menghapusnya dari daftar pasangan agen ini tanpa mengubah pengaturan pada komputer tersebut.",
+        "invalidName": "Gunakan hanya karakter yang dapat dicetak (maksimal 128). Nama tidak boleh diawali dengan “pair:”.",
+        "loadFailed": "Tidak dapat memuat komputer yang dipasangkan.",
+        "missingThisMac": "Mac ini tidak lagi dipasangkan dengan agen ini. Memasangkan ulang atau memutuskan sambungan akan menghapus entri lama ini agar Anda dapat menyambungkan kembali.",
+        "missingThisMacLastController": "Mac ini tidak lagi dipasangkan dengan agen ini. Memasangkan ulang atau memutuskan sambungan akan menghapus entri lama ini serta pengaturan lokal yang tersimpan di Mac ini.",
+        "name": "Nama komputer",
+        "noResponse": "Belum ada tanggapan dari agen tentang komputer yang dipasangkan.",
+        "pairAnother": "Pasangkan Mac lain",
+        "pairAgain": "Pasangkan ulang Mac ini",
+        "rename": "Ubah nama",
+        "thisMac": "Mac ini",
+        "title": "Komputer yang dipasangkan"
+      },
       "actions": {
         "allowFullAccess": "Izinkan Akses Penuh",
         "cancel": "Batal",
@@ -1198,6 +1286,7 @@
         "statusRuntimeMissing": "Runtime tidak ditemukan"
       },
       "consent": {
+        "sharedDisclosure": "Agen bersama ini dijalankan oleh operator eksternal. Izinkan akses hanya jika Anda memercayai operator tersebut.",
         "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda tanpa bertanya, termasuk setelah restart. Hentikan kapan saja dari bilah menu.",
         "reconnectDescription": "Koneksi ini disiapkan dengan MindRoom versi lama. Sambungkan ulang {{agent}} sekali untuk mengaktifkan kembali Akses Penuh yang persisten.",
         "reconnectHeading": "Sambungkan ulang untuk mengaktifkan Akses Penuh",
@@ -1357,6 +1446,246 @@
         "draft": "Draf",
         "groupMemberCount_other": "{{count}} anggota"
       }
+    },
+    "polls": {
+      "createTitle": "Buat jajak pendapat",
+      "editTitle": "Edit jajak pendapat",
+      "editSubmit": "Simpan perubahan",
+      "poll": "Jajak pendapat",
+      "pollAnswers": "Pilihan jajak pendapat",
+      "unavailable": "Jajak pendapat ini tidak dapat ditampilkan.",
+      "question": "Pertanyaan",
+      "answers": "Pilihan",
+      "editorClose": "Tutup editor jajak pendapat",
+      "selection": "Pemilihan jawaban",
+      "visibility": "Visibilitas hasil",
+      "addAnswer": "Tambahkan pilihan",
+      "multipleChoice": "Pilihan ganda",
+      "maxSelections": "Jumlah maksimum pilihan",
+      "disclosed": "Terlihat",
+      "undisclosed": "Tersembunyi",
+      "hiddenResults": "Hasil disembunyikan hingga jajak pendapat berakhir.",
+      "ended": "Jajak pendapat ditutup",
+      "edited": "Diedit",
+      "removeVote": "Tarik suara",
+      "closePoll": "Tutup jajak pendapat",
+      "closePollTitle": "Tutup jajak pendapat ini?",
+      "closePollDescription": "Penutupan bersifat permanen. Peserta tidak dapat memberikan suara lagi.",
+      "cancel": "Batal",
+      "loading": "Memuat hasil jajak pendapat…",
+      "retry": "Coba muat ulang hasil",
+      "incomplete": "Beberapa peristiwa jajak pendapat gagal dimuat. Hasilnya mungkin tidak lengkap.",
+      "viewVoters": "Lihat pemilih",
+      "hideVoters": "Sembunyikan pemilih",
+      "voteError": "Suara Anda gagal dikirim. Coba lagi.",
+      "closeError": "Jajak pendapat gagal ditutup. Coba lagi.",
+      "editError": "Jajak pendapat gagal diperbarui. Coba lagi.",
+      "sendingVote": "Mengirim suara…",
+      "closing": "Menutup jajak pendapat…",
+      "noVoters": "Belum ada pemilih",
+      "cannotEdit": "Jajak pendapat ini tidak dapat diedit lagi.",
+      "createError": "Jajak pendapat gagal dibuat. Coba lagi.",
+      "validation": {
+        "question": "Masukkan pertanyaan.",
+        "answerCount": "Tambahkan 2 hingga 10 pilihan.",
+        "answerText": "Isi teks untuk setiap pilihan.",
+        "duplicateAnswers": "Setiap pilihan harus berbeda.",
+        "maxSelections": "Pilih jumlah maksimum jawaban yang valid.",
+        "size": "Jajak pendapat ini terlalu besar untuk dikirim."
+      },
+      "singleChoice": "Satu pilihan",
+      "commandDescription": "Buat jajak pendapat di ruang ini",
+      "commandKeywords": "suara, survei, kuesioner, pemungutan suara",
+      "answer": "Pilihan {{number, digits}}",
+      "removeAnswer": "Hapus pilihan {{number, digits}}",
+      "moveUp": "Pindahkan pilihan {{number, digits}} ke atas",
+      "moveDown": "Pindahkan pilihan {{number, digits}} ke bawah",
+      "visibilityNote": {
+        "disclosed": "Pemilih dan hasil terlihat selama jajak pendapat masih terbuka.",
+        "undisclosed": "Hasil disembunyikan hingga jajak pendapat berakhir. Suara tercatat sebagai peristiwa Matrix dan tidak anonim."
+      },
+      "upToChoices_other": "Maksimal {{count, digits}} pilihan",
+      "tally_other": "{{count, digits}} suara · {{percent, digits}}%",
+      "winner": "Pemenang"
+    },
+    "savedMessages": {
+      "save": "Simpan untuk nanti",
+      "unsave": "Hapus dari Tersimpan",
+      "saved": "Disimpan untuk nanti",
+      "capacity": "Daftar Tersimpan penuh. Hapus satu pesan tersimpan dan coba lagi.",
+      "unsupportedVersion": "Daftar Tersimpan hanya bisa dibaca. Perbarui aplikasi untuk mengubahnya.",
+      "invalid": "Pesan ini gagal disimpan.",
+      "network": "Daftar Tersimpan gagal diperbarui. Coba lagi.",
+      "tab": "Tersimpan",
+      "empty": "Belum ada pesan tersimpan.",
+      "showMore": "Tampilkan lebih banyak pesan tersimpan",
+      "remove": "Hapus",
+      "unavailableRoom": "Ruang ini tidak lagi tersedia.",
+      "redacted": "Pesan ini telah dihapus.",
+      "undecryptable": "Pesan ini gagal didekripsi.",
+      "loading": "Memuat pesan…",
+      "fetchError": "Pesan ini gagal dimuat.",
+      "message": "Pesan"
+    },
+    "forwardMessage": {
+      "action": "Teruskan",
+      "title": "Teruskan pesan",
+      "preview": "Pesan yang akan diteruskan",
+      "close": "Tutup",
+      "cancel": "Batalkan penerusan",
+      "search": "Cari ruang dan pesan langsung",
+      "rooms": "Ruang",
+      "directs": "Pesan langsung",
+      "room": "Ruang",
+      "dm": "Pesan langsung",
+      "encrypted": "Terenkripsi",
+      "empty": "Tidak ada tujuan yang cocok.",
+      "thread": "Kirim ke",
+      "timeline": "Linimasa ruang",
+      "untitledThread": "Utas tanpa judul",
+      "note": "Tambahkan catatan (opsional)",
+      "includeSourceLink": "Sertakan tautan sumber",
+      "sourceLinkDisclosure": "Menyertakan tautan akan membagikan ID ruang dan pesan sumber kepada semua orang di tujuan ini, termasuk mereka yang tidak memiliki akses ke sumber.",
+      "forwardedFrom": "Diteruskan dari ⁨{{room}}⁩",
+      "forwardedMessage": "Pesan diteruskan",
+      "agentDisclosure": "Agen AI di tujuan ini mungkin membalas pesan yang diteruskan secara otomatis.",
+      "allowAgentTrigger": "Izinkan agen di tujuan ini untuk menanggapi",
+      "agentConfirmationRequired": "Konfirmasi bahwa agen boleh menanggapi sebelum meneruskan ke tujuan ini.",
+      "send": "Kirim",
+      "sending": "Mengirim…",
+      "encrypted_to_plaintext": "Pesan dari ruang terenkripsi hanya dapat diteruskan ke ruang terenkripsi.",
+      "encryptedText": "Teks dari ruang terenkripsi tidak dapat diteruskan. Lampiran masih dapat diteruskan ke ruang terenkripsi lain.",
+      "longTextLoading": "Pesan lengkap masih dimuat.",
+      "longTextUnavailable": "Pesan lengkap gagal dimuat.",
+      "tooLarge": "Pesan ini terlalu besar untuk diteruskan sebagai satu peristiwa.",
+      "mediaTooLarge": "Lampiran ini melebihi batas ukuran untuk diteruskan.",
+      "invalidMedia": "Lampiran ini gagal diteruskan.",
+      "noShareableText": "Pesan ini tidak berisi teks yang dapat diteruskan.",
+      "unresolvedToolRows": "Pesan ini berisi detail alat yang tidak dapat dihapus dengan aman.",
+      "invalidSource": "Pesan ini tidak dapat diteruskan lagi.",
+      "invalidTarget": "Tujuan ini tidak lagi tersedia. Pilih tujuan lain.",
+      "inactive": "Akun aktif telah berubah. Buka kembali dialog Teruskan untuk melanjutkan.",
+      "busy": "Pesan ini sedang diteruskan.",
+      "failed": "Pesan ini gagal diteruskan. Coba lagi."
+    },
+    "reminders": {
+      "errors": {
+        "unsupported": "Server ini tidak mendukung pengingat.",
+        "not_found": "Pesan atau pengingat ini tidak lagi tersedia.",
+        "forbidden": "Anda tidak memiliki izin untuk melakukannya.",
+        "quota": "Anda telah mencapai batas pengingat. Batalkan satu pengingat yang tertunda dan coba lagi.",
+        "conflict": "Pengingat ini sedang dikirim atau tidak lagi tertunda.",
+        "invalid": "Periksa waktu dan catatan pengingat, lalu coba lagi.",
+        "unavailable": "Pengingat tidak tersedia untuk sementara. Coba lagi nanti.",
+        "network": "Layanan pengingat tidak dapat dihubungi. Periksa koneksi Anda dan coba lagi.",
+        "outcome_unknown": "Perubahan tidak dapat dikonfirmasi. Periksa Aktivitas → Pengingat sebelum mencoba lagi.",
+        "cancelled": "Permintaan dibatalkan."
+      },
+      "create": "Ingatkan saya",
+      "edit": "Edit",
+      "close": "Tutup",
+      "save": "Simpan pengingat",
+      "saving": "Menyimpan…",
+      "created": "Pengingat telah disetel.",
+      "updated": "Pengingat telah diperbarui.",
+      "time": "Waktu pengingat",
+      "timeInvalid": "Masukkan tanggal dan waktu yang valid.",
+      "tooSoon": "Pilih waktu setidaknya 30 detik dari sekarang.",
+      "note": "Catatan (opsional)",
+      "presetsLabel": "Pilihan waktu pengingat",
+      "presets": {
+        "inTwentyMinutes": "Dalam 20 mnt",
+        "inOneHour": "Dalam 1 jam",
+        "inThreeHours": "Dalam 3 jam",
+        "tomorrow": "Besok pukul 09.00",
+        "nextMonday": "Senin depan pukul 09.00"
+      },
+      "tab": "Pengingat",
+      "statuses": {
+        "pending": "Menunggu",
+        "delivered": "Terkirim",
+        "cancelled": "Dibatalkan",
+        "failed": "Gagal"
+      },
+      "filter": "Status pengingat",
+      "overdue": "Lewat waktu",
+      "cancel": "Batalkan pengingat",
+      "cancelling": "Membatalkan…",
+      "empty": {
+        "pending": "Tidak ada pengingat tertunda.",
+        "delivered": "Tidak ada pengingat yang terkirim.",
+        "cancelled": "Tidak ada pengingat yang dibatalkan.",
+        "failed": "Tidak ada pengingat yang gagal dikirim."
+      },
+      "loading": "Memuat pengingat…",
+      "waitingForNetwork": "Menunggu koneksi untuk memuat pengingat…",
+      "more": "Tampilkan lebih banyak pengingat",
+      "retry": "Coba lagi",
+      "tabWithCount_other": "Pengingat, {{count, digits}} tertunda",
+      "editReminder": "Edit pengingat"
+    },
+    "agentAudit": {
+      "filters": "Filter aktivitas agen",
+      "server": "Server MindRoom",
+      "room": "Ruang",
+      "allRooms": "Semua ruang",
+      "agent": "Nama agen",
+      "search": "Cari aktivitas",
+      "category": "Kategori",
+      "allCategories": "Semua kategori",
+      "status": "Status",
+      "allStatuses": "Semua status",
+      "since": "Sejak",
+      "until": "Hingga",
+      "invalidDate": "Masukkan tanggal dan waktu yang valid.",
+      "reversedDates": "Waktu mulai tidak boleh sesudah waktu akhir.",
+      "reset": "Atur ulang filter",
+      "refresh": "Muat ulang aktivitas",
+      "loadMore": "Muat lebih banyak",
+      "loadingMore": "Memuat aktivitas lainnya…",
+      "loading": "Memuat aktivitas agen…",
+      "empty": "Tidak ada aktivitas agen yang cocok dengan filter ini.",
+      "discovering": "Memeriksa server MindRoom…",
+      "discoveryUnavailable": "Server MindRoom tidak dapat diverifikasi melalui server asal Anda.",
+      "noDirect": "Aktivitas agen memerlukan server MindRoom yang dapat diakses langsung.",
+      "signInUnavailable": "Gagal masuk ke server MindRoom ini.",
+      "invalidResponse": "Server MindRoom mengembalikan respons aktivitas agen yang tidak valid.",
+      "unsupported": "Server MindRoom ini belum mendukung aktivitas agen.",
+      "notFound": "Tindakan ini tidak lagi tersedia atau Anda tidak memiliki akses.",
+      "forbidden": "Anda tidak memiliki izin untuk membaca aktivitas agen ini.",
+      "unavailable": "Layanan aktivitas agen tidak tersedia untuk sementara.",
+      "badCursor": "Halaman aktivitas ini telah kedaluwarsa. Muat ulang aktivitas untuk memulai lagi.",
+      "invalidQuery": "Server MindRoom tidak dapat menerapkan filter aktivitas ini.",
+      "network": "Aktivitas agen gagal dimuat dari server MindRoom.",
+      "detail": "Detail tindakan",
+      "loadingDetail": "Memuat detail tindakan…",
+      "close": "Tutup detail tindakan",
+      "time": "Waktu",
+      "duration": "Durasi",
+      "tool": "Alat",
+      "requester": "Pemohon",
+      "source": "Sumber",
+      "args": "Argumen yang disamarkan",
+      "result": "Hasil yang disamarkan",
+      "error": "Kesalahan yang disamarkan",
+      "metadata": "Metadata",
+      "jump": "Buka ruang atau pesan",
+      "categories": {
+        "tool_call": "Pemanggilan alat",
+        "approval": "Persetujuan",
+        "delegation": "Pendelegasian",
+        "schedule": "Jadwal",
+        "external_write": "Penulisan ke sistem eksternal"
+      },
+      "statuses": {
+        "completed": "Selesai",
+        "approved": "Disetujui",
+        "denied": "Ditolak",
+        "expired": "Kedaluwarsa",
+        "failed": "Gagal",
+        "running": "Berjalan"
+      },
+      "milliseconds": "{{value, digits}} md"
     }
   },
   "mindroomUi": {
@@ -1365,6 +1694,10 @@
       "forward": "Maju"
     },
     "messages": {
+      "messageModerationActions": {
+        "deleteFirstAttachment": "Hapus lampiran pertama",
+        "deleteFirstAttachmentDescription": "Hanya lampiran pertama ({{filename}}) yang akan dihapus. Bagian lain dari pesan akan tetap ada. Tindakan ini tidak dapat dibatalkan."
+      },
       "mindroomMessage": {
         "copySection": "Salin",
         "copyAndForkSection": "Salin & Cabangkan"
@@ -2316,6 +2649,9 @@
       }
     }
   },
+  "agentAudit": {
+    "title": "Tindakan agen"
+  },
   "commandPalette": {
     "state": {
       "on": "Aktif",
@@ -2346,8 +2682,17 @@
     "actions": {
       "goActivity": "Ke Aktivitas",
       "goActivityDescription": "Sebutan, balasan, dan hal yang menunggu Anda",
+      "goAgentActions": "Buka tindakan agen",
+      "goAgentActionsDescription": "Tinjau panggilan alat dan tindakan agen lainnya di berbagai ruang",
+      "goAgentActionsKeywords": "audit, log, riwayat, panggilan alat, aktivitas agen, perubahan pada sistem eksternal",
       "openCurrentRoomMindroomSettings": "Buka pengaturan MindRoom ruang",
-      "openCurrentRoomMindroomSettingsDescription": "Buka pengaturan MindRoom untuk {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Buka pengaturan MindRoom untuk {{room}}",
+      "goSaved": "Buka Tersimpan",
+      "goSavedDescription": "Buka pesan tersimpan di Aktivitas",
+      "goSavedKeywords": "pesan tersimpan, markah, baca nanti",
+      "goReminders": "Buka Pengingat",
+      "goRemindersDescription": "Buka pengingat pesan di Aktivitas",
+      "goRemindersKeywords": "pengingat, ingatkan saya, jatuh tempo, pengingat tertunda"
     },
     "recentVisits": {
       "recentlyOpened": "Baru dibuka",
@@ -2808,23 +3153,22 @@
     "forMe": "Untuk saya",
     "forMeHint": "Hanya utas yang Anda ikuti, yang berisi pesan dari agen atas nama Anda, atau yang Anda sematkan",
     "roomForMeHint": "Hanya utas yang Anda ikuti atau yang berisi pesan dari agen atas nama Anda",
-    "emptyForMe": "Belum ada utas untuk Anda",
     "group": "Kelompokkan",
-    "groupHint": "Kelompokkan menurut status",
     "columns": "Kolom",
     "columnsHint": "Tampilkan kolom status",
     "collapseColumn": "Ciutkan {{section}} ({{count}})",
     "expandColumn": "Luaskan {{section}} ({{count}})",
     "foldColumn": "Lipat",
     "showMoreInColumn": "Tampilkan {{count}} lainnya",
-    "sections": {
-      "working": "Sedang berjalan",
-      "later": "Nanti",
-      "idle": "Tidak aktif",
-      "quiet": "Tenang",
-      "resolved": "Selesai"
-    },
     "live": {
+      "title": "Utas aktif",
+      "resize": "Ubah ukuran panel utas aktif",
+      "groupHint": "Kelompokkan utas aktif menurut status",
+      "empty": "Tidak ada utas aktif di sini.",
+      "emptyForMe": "Tidak ada utas aktif untuk Anda di sini.",
+      "outsideTitle": "Membutuhkan Anda di tempat lain",
+      "outsideSpace": "Di luar {{spaceName}}",
+      "outsideEmpty": "Tidak ada utas yang membutuhkan Anda di tempat lain.",
       "tools": "Alat",
       "toolsRunning_other": "{{count}} berjalan",
       "toolsRunningNamed_other": "{{count}} berjalan: {{names}}",

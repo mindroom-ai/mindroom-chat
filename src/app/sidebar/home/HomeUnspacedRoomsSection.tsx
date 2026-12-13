@@ -1,5 +1,6 @@
-import type { MouseEventHandler } from 'react';
+import { type MouseEventHandler, useCallback, useEffect, useState } from 'react';
 import classNames from 'classnames';
+import type { RectCords } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -11,9 +12,11 @@ import { getHomeRoomPath } from '../../routes/pathUtils';
 import { NavCategory } from '../../ui/nav/NavItem';
 import type { useNavVirtualizer } from '../../ui/nav/navScrollMemory';
 import { VirtualTile } from '../../ui/VirtualTile';
+import { SectionMenuPopOut } from '../SectionMenuPopOut';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
 import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
 import { HOME_ROOM_LIST, type RoomOrder } from '../room-nav/roomOrder';
+import { RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
 import {
   SortableRoomList,
   SortableRoomRow,
@@ -21,7 +24,7 @@ import {
 } from '../room-nav/SortableRoomList';
 import { SubRoomRows, type SubRoomTree } from '../room-nav/SubRoomRows';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
-import { type HomeAddRoomsMenu, HomeAddRoomsRow, HomeSectionHeader } from './HomeSectionChrome';
+import { type HomeAddRoomsMenu, HomeSectionHeader } from './HomeSectionChrome';
 
 type HomeUnspacedRoomsSectionProps = {
   roomsCategoryId: string;
@@ -30,7 +33,7 @@ type HomeUnspacedRoomsSectionProps = {
   shownRoomIds: string[];
   selectedRoomId: string | undefined;
   tree: SubRoomTree;
-  roomOrder: Pick<RoomOrder, 'mode' | 'save' | 'showTimes'>;
+  roomOrder: Omit<RoomOrder, 'setShowTimes'>;
   virtualizer: ReturnType<typeof useNavVirtualizer<HTMLDivElement, Element>>;
   addRoomsMenu: HomeAddRoomsMenu;
   onCategoryClick: MouseEventHandler<HTMLElement>;
@@ -53,6 +56,14 @@ export function HomeUnspacedRoomsSection({
 }: HomeUnspacedRoomsSectionProps) {
   const client = useMatrixClient();
   const { t } = useTranslation();
+  const [sortMenu, setSortMenu] = useState<{ anchor: RectCords; opener: HTMLButtonElement }>();
+  const closeSortMenu = useCallback(() => setSortMenu(undefined), []);
+  const sectionLabel = t('featureUi.homeNav.outsideSpaces');
+  const optionsLabel = t('featureUi.spaceNav.subspaceOptions', { name: sectionLabel });
+  const hasRooms = shownRoomIds.length > 0;
+  useEffect(() => {
+    if (!hasRooms) setSortMenu(undefined);
+  }, [hasRooms]);
   const { className: sectionDropClassName, ...sectionDropProps } =
     useRoomSectionDrop(HOME_ROOM_LIST);
   const notificationPreferences = useRoomsNotificationPreferencesContext();
@@ -76,19 +87,50 @@ export function HomeUnspacedRoomsSection({
       data-expanded={!roomsClosed || listedRoomIds.length > 0 ? 'true' : undefined}
     >
       <HomeSectionHeader
-        label={t('nav.rooms')}
+        label={sectionLabel}
         categoryId={roomsCategoryId}
         closed={roomsClosed}
         roomIds={shownRoomIds}
         selectedRoomId={selectedRoomId}
         onCategoryClick={onCategoryClick}
         addAction={{
+          action: 'add',
           label: t('featureUi.homeNav.addRooms'),
-          hasMenu: true,
-          menuOpen: addRoomsMenu.source === 'header',
-          onClick: addRoomsMenu.openFromHeader,
+          menuOpen: addRoomsMenu.isOpen,
+          onClick: addRoomsMenu.open,
         }}
+        optionsAction={
+          hasRooms
+            ? {
+                label: optionsLabel,
+                menuOpen: Boolean(sortMenu),
+                onClick: ({ currentTarget }) =>
+                  setSortMenu({
+                    anchor: currentTarget.getBoundingClientRect(),
+                    opener: currentTarget,
+                  }),
+              }
+            : undefined
+        }
       />
+      {hasRooms && sortMenu && (
+        <SectionMenuPopOut
+          anchor={sortMenu.anchor}
+          align="End"
+          returnFocusTo={sortMenu.opener}
+          onClose={closeSortMenu}
+          menuRole="menu"
+          label={optionsLabel}
+        >
+          <RoomSortMenuContent
+            mode={roomOrder.mode}
+            hasSavedOrder={roomOrder.hasSavedOrder}
+            onModeChange={roomOrder.setMode}
+            onClose={closeSortMenu}
+            collapsible={false}
+          />
+        </SectionMenuPopOut>
+      )}
       <SortableRoomList
         listId={HOME_ROOM_LIST}
         roomIds={listedRoomIds}
@@ -121,17 +163,6 @@ export function HomeUnspacedRoomsSection({
           })}
         </div>
       </SortableRoomList>
-      {!roomsClosed && <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />}
     </NavCategory>
-  );
-}
-
-/** The existing Add rooms row doubles as the Rooms drop target when there are no unspaced rooms. */
-export function HomeEmptyRoomsDropZone({ addRoomsMenu }: { addRoomsMenu: HomeAddRoomsMenu }) {
-  const sectionDrop = useRoomSectionDrop(HOME_ROOM_LIST);
-  return (
-    <div {...sectionDrop}>
-      <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />
-    </div>
   );
 }

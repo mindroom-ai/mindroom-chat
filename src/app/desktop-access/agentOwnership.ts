@@ -4,6 +4,8 @@ import { getClientConfig } from '../config/useClientConfig';
 import { normalizeHomeserverUrl } from '../lib/desktopAccountKey';
 import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
+import { isRecord } from '../lib/isRecord';
+import { getMxIdLocalPart, getMxIdServer, isStrictMatrixUserId } from '../lib/matrixIds';
 import {
   BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
@@ -16,8 +18,7 @@ import {
   onLocalMindroomConnectionsChanged,
   resolveProvisioningRequest,
 } from '../local-mindroom/provisioning';
-import { getMxIdLocalPart } from '../matrix/matrix';
-import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
+import { AGENT_USERNAME_PREFIX, isMindroomAgentName } from '../matrix/protocol/agentIdentity';
 import {
   AGENT_NAMESPACE_RE,
   canCheckDesktopAgent,
@@ -42,6 +43,7 @@ type Policy =
       namespaces: Map<string, string>;
       hasExemptConnection: boolean;
       hostedOwnedAgents: ReadonlyMap<string, string>;
+      desktopPairingShares: ReadonlyMap<string, string | null>;
       unverifiedCrossOriginBrowser?: true;
     }
   | { kind: 'unmanaged'; unverifiedCrossOriginBrowser?: true };
@@ -52,12 +54,12 @@ type OwnedAgent = {
   installName?: string;
   unverifiedCrossOriginBrowser?: true;
 } & (
-  | { source: 'hosted'; agentName: string }
+  | { source: 'hosted' | 'shared'; agentName: string }
   | { source: 'namespace' | 'exempt' | 'unmanaged'; agentName?: never }
 );
 
 export const ownedAgentNameBinding = (ownership: OwnedAgent): AgentNameBinding =>
-  ownership.source === 'hosted'
+  ownership.agentName !== undefined
     ? { expectedAgentName: ownership.agentName }
     : {
         expectedNamespace:
@@ -131,6 +133,30 @@ const withDeadline = async <T>(work: (signal: AbortSignal) => Promise<T>, caller
   }
 };
 
+const readDesktopPairingShares = (rawShares: unknown, viewerUserId: string) => {
+  const shares = new Map<string, string | null>();
+  const server = getMxIdServer(viewerUserId);
+  if (!server || !Array.isArray(rawShares)) return shares;
+  for (const row of rawShares as unknown[]) {
+    if (!isRecord(row)) continue;
+    const { user_id: id, agent_name: name, namespace } = row;
+    if (
+      !isMindroomAgentName(name) ||
+      name !== name.toLowerCase() ||
+      name === 'router' ||
+      typeof namespace !== 'string' ||
+      (namespace !== '' && !AGENT_NAMESPACE_RE.test(namespace))
+    )
+      continue;
+    const expectedId = `@${AGENT_USERNAME_PREFIX}${name}${namespace ? `_${namespace}` : ''}:${server}`;
+    if (id !== expectedId || !isStrictMatrixUserId(id)) continue;
+    const previous = shares.get(id);
+    // A conflict stays blocked even if a later row repeats one of the names.
+    shares.set(id, previous === undefined || previous === name ? name : null);
+  }
+  return shares;
+};
+
 const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy> => {
   const token = await context.openId(signal);
   const [connections, hostedAgents] = await Promise.allSettled([
@@ -188,6 +214,10 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     namespaces,
     hasExemptConnection,
     hostedOwnedAgents: hostedOwnedAgents ?? new Map(),
+    // Shares require mandatory provisioning so they cannot fall back to unmanaged access.
+    desktopPairingShares: context.localOnly
+      ? readDesktopPairingShares(response.desktop_pairing_shares, context.userId)
+      : new Map(),
     unverifiedCrossOriginBrowser,
   };
 };
@@ -270,8 +300,12 @@ const resolveCandidateOwnership = async (
         matchedNamespace: tail,
         installName: installName || undefined,
       });
-    } else if (policy.hasExemptConnection) {
-      exemptCandidates.push({ userId, localpart });
+    } else {
+      const sharedName = policy.desktopPairingShares.get(userId);
+      if (sharedName != null)
+        owned.set(userId, { ...relayFlags, owned: true, source: 'shared', agentName: sharedName });
+      // Verified exempt ownership takes precedence over share eligibility.
+      if (policy.hasExemptConnection) exemptCandidates.push({ userId, localpart });
     }
   }
 
@@ -291,7 +325,7 @@ const resolveCandidateOwnership = async (
       );
     } catch (error) {
       signal.throwIfAborted();
-      // No exemptions are proved by a missing endpoint. Keep the grants we already verified.
+      // No exemptions are proved by a missing endpoint. Keep the eligibility we already verified.
       if (error instanceof LocalMindroomApiError && error.status === 404) return owned;
       throw error;
     }
@@ -335,7 +369,15 @@ const readOwnership = async (context: Context, userIds: readonly string[], signa
 export const requireOwnedAgent = async (
   mx: MatrixClient,
   agentUserId: string,
-  { forceRefresh, signal: caller }: { forceRefresh?: boolean; signal?: AbortSignal } = {}
+  {
+    forceRefresh,
+    signal: caller,
+    sharedDisclosed,
+  }: {
+    forceRefresh?: boolean;
+    signal?: AbortSignal;
+    sharedDisclosed?: boolean;
+  } = {}
 ): Promise<OwnedAgent> => {
   const context = requestContext(mx);
   if (!canCheckDesktopAgent(agentUserId, context.userId)) throw new Error(UNOWNED);
@@ -350,6 +392,11 @@ export const requireOwnedAgent = async (
       : (await readOwnership(context, [agentUserId], signal)).owned;
     const result = owned.get(agentUserId);
     if (!result) throw new Error(UNOWNED);
+    // A fresh check must not add or remove the shared status shown at consent.
+    if (sharedDisclosed !== undefined && (result.source === 'shared') !== sharedDisclosed) {
+      notifyLocalMindroomConnectionsChanged(context.userId);
+      throw new Error(UNOWNED);
+    }
     return result;
   }, caller);
 };
@@ -358,14 +405,27 @@ export const requireOwnedAgent = async (
 export const requireOwnedPairedController = async (
   mx: MatrixClient,
   snapshot: ScopedDesktopAccess | null,
-  controller: Pick<DesktopAccessControllerConfig, 'user_id' | 'controller_key'>
+  controller: Pick<DesktopAccessControllerConfig, 'user_id' | 'controller_key'>,
+  sharedDisclosed?: boolean
 ): Promise<void> => {
   const requesterId = mx.getUserId();
   const { user_id: agentUserId, controller_key: controllerKey } = controller;
-  if (!requesterId || !findPairedController(snapshot, agentUserId, requesterId, controllerKey)) {
+  const paired =
+    requesterId && findPairedController(snapshot, agentUserId, requesterId, controllerKey);
+  if (!paired) {
     throw new Error('This connection is not available to the signed-in account.');
   }
-  await requireOwnedAgent(mx, agentUserId, { forceRefresh: true });
+  const ownership = await requireOwnedAgent(mx, agentUserId, {
+    forceRefresh: true,
+    sharedDisclosed,
+  });
+  if (
+    ownership.source === 'shared' &&
+    (paired.allowed_agent_names.length !== 1 ||
+      paired.allowed_agent_names[0] !== ownership.agentName)
+  ) {
+    throw new Error('The pairing name does not match the verified agent name.');
+  }
   if (mx.getUserId() !== requesterId || !mx.getAccessToken()) {
     throw new Error('Account is no longer signed in.');
   }

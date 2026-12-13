@@ -130,7 +130,11 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId?: string, enabled
 const EMPTY_ROUTES: ReadonlyMap<string, MindroomTransport> = new Map();
 
 /** Route joined MindRoom rooms without loading their member lists; keep routes while paused. */
-export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => {
+export const useRoomMindroomServerMap = (
+  mx: MatrixClient,
+  enabled: boolean,
+  roomIds?: readonly string[]
+) => {
   const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled);
   const [version, refresh] = useForceUpdate();
   const ready = bindingState !== 'pending';
@@ -169,7 +173,7 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       mx.removeListener(RoomMemberEvent.Membership, onMember);
     };
   }, [mx, enabled, ready, refresh]);
-  return useMemo((): ReadonlyMap<string, MindroomTransport> => {
+  const routes = useMemo((): ReadonlyMap<string, MindroomTransport> => {
     void version;
     if (bindingState === 'pending') return EMPTY_ROUTES;
     const directs = deploymentUrl
@@ -180,8 +184,9 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
         isMindroomAgentUserIdForViewer(userId, mx.getUserId()) && Array.isArray(roomIds)
     );
     const routes = new Map<string, MindroomTransport>();
-    for (const room of mx.getRooms()) {
-      if (room.getMyMembership() !== 'join') continue;
+    const rooms = roomIds ? roomIds.map((id) => mx.getRoom(id)) : mx.getRooms();
+    for (const room of rooms) {
+      if (room?.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
       const publishedUrl = publishedServerUrl(published, bindingState, trusted);
       const useDeployment =
@@ -204,5 +209,6 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       if (transport) routes.set(room.roomId, transport);
     }
     return routes;
-  }, [mx, bindingState, trusted, deploymentUrl, version]);
+  }, [mx, bindingState, trusted, deploymentUrl, version, roomIds]);
+  return { routes, pending: enabled && !ready };
 };

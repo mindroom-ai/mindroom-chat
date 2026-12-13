@@ -13,7 +13,7 @@ import { INTERACTION_IDLE_POLL_MS, isNavigationMotionActive } from '../navigatio
 import { useOptionalSyncEngine, type SyncEngine } from '../event-store/engine';
 import { isCompleteFetchedThreadSnapshot } from '../event-store/cache/threadCacheSnapshot';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
-import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
 import {
   getFirstLinkedTimeline,
   getThreadTimelineEvents,

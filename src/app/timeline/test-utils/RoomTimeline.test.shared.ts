@@ -446,6 +446,7 @@ vi.mock('../useVirtualPaginator', async (importOriginal) => ({
           : [],
       scrollToItem: scrollToItemMock,
       scrollToElement: scrollToElementMock,
+      cancelScroll: vi.fn(),
       retryPagination: retryPaginationMock,
       observeBackAnchor: vi.fn(),
       observeFrontAnchor: vi.fn(),
@@ -698,6 +699,7 @@ vi.mock('../RoomTimeline.css', () => ({
   JumpToLatestFloat: 'JumpToLatestFloat',
   JumpToLatestLabel: 'JumpToLatestLabel',
   TimelineFloat: () => 'TimelineFloat',
+  VirtualGeometry: 'VirtualGeometry',
 }));
 
 vi.mock('../TimelineMinimap.css', () => ({
@@ -724,6 +726,8 @@ vi.mock('../../matrix/matrix', () => ({
 
 vi.mock('../../matrix/room', async (importOriginal) => ({
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
+  getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
+    .getReadableContent,
   splitUserIdSuffix: (await importOriginal<typeof import('../../matrix/room')>()).splitUserIdSuffix,
   getStateEvent: () => undefined,
   canEditEvent: () => false,
@@ -872,6 +876,9 @@ vi.mock('../../ui/media/Media', () => ({
 vi.mock('../../messages/viewers/ImageViewer', () => ({
   ImageViewer: passthrough,
 }));
+
+// The Node harness has no DOM for the fork dialog's focus listeners.
+vi.mock('../../threads/fork/ForkToRoomDialog', () => ({ ForkToRoomDialog: () => null }));
 
 vi.mock('../../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),
@@ -1187,6 +1194,7 @@ vi.mock('../useThreadRenderState', () => ({
   useThreadRenderState: () => ({
     ...threadRenderStateMock,
     ownThreadEvents: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
+    ownThreadRows: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEventIndexMapRef: threadRenderStateMock.ownThreadEvents
       ? {
           current: new Map(
@@ -1875,6 +1883,7 @@ const harnessSyncEngine: SyncEngine = {
   sessionId: HARNESS_TEST_SESSION_ID,
   start: () => undefined,
   stop: () => undefined,
+  isStarted: () => true,
   isLiveMode: () => true,
   persist: createEnginePersistFacade({ sessionId: HARNESS_TEST_SESSION_ID }),
   // ISSUE-207 P4.1: harness gets a real (empty) scheduler so consumers

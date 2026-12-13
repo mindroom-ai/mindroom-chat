@@ -47,6 +47,7 @@ vi.mock('./clientPages', () => ({
   Direct: () => <p>Direct navigation</p>,
   WelcomePage: () => <p>Welcome page</p>,
   ActivityEmpty: () => <p>Activity empty</p>,
+  AgentAuditPage: () => <p>Agent actions</p>,
   Invites: () => <p>Invites page</p>,
 }));
 
@@ -111,6 +112,15 @@ describe('the Activity routes', () => {
       '/activity/invites/'
     );
   });
+
+  it.each([ScreenSize.Desktop, ScreenSize.Mobile])(
+    'shows Agent actions in the main landmark without the Activity column (%s)',
+    async (size) => {
+      expect(await open('/audit/', size, 'Agent actions')).toBe('/audit/');
+      expect(screen.getByRole('main').textContent).toBe('Agent actions');
+      expect(screen.queryByText('Activity list')).toBeNull();
+    }
+  );
 
   it.each(['/inbox/', '/inbox/invites/', '/inbox/notifications/'])(
     'send the old Inbox address %s to Activity',

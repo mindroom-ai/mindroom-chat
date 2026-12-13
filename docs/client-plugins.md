@@ -118,6 +118,10 @@ The route can still change, as when an agent that just joined publishes its own 
 A check that could not reach the homeserver counts as an answer that it binds no tokens, and a member list that could not load as the members the client has.
 A room the client does not know has no member list to wait for: once the homeserver answered, it has no server, and once the client learns of the room, as by a join or an invite, it is `pending` again until the room's members are in.
 
+For account-level pages, `useMindroomDeploymentServer()` (since version 82) returns `{ server, pending: false }` without inspecting a room. It uses the validated `mindroom.computers.apiUrl` from `config.json`, if the platform can reach it. The active Matrix account's homeserver base URL must exactly match an entry in `homeserverList` after trailing slashes are removed from both validated URLs. The scheme, port, and the rest of the path still need to match. List full HTTP(S) URLs: bare names, credentials, query strings and fragments are not accepted. Without a valid explicit list and origin, `server` is `undefined`; there is no discovery or fallback.
+
+Sign-in happens on request and shares the session for that account and origin. Retained handles check the committed configuration and the active account before each operation. Leaving a plugin page does not revoke its handle. A configuration change can disable it until the same origin and homeserver are authorized again; account teardown disables the outgoing client's handles.
+
 #### `MindroomHttp`
 
 `http` has `request(path, init?)` and `send(path, init?)` like `server`, plus a stable `key` for keying work on the transport, not a URL.
@@ -158,6 +162,24 @@ a handshake it refused shows only as a socket that closes before it opens, so th
 `PopOut`, folds' pop-out placed in reading order, so on a right-to-left page its `position` `Left` and `Right` trade places, and so do its `align` `Start` and `End` along the anchor's top or bottom;
 and `IconTooltip`, an icon button's tooltip, placed so too.
 
+In SDK version 81, `MenuEntry`'s `icon` is optional and normally leads the label. Use `before` for custom leading content and omit `icon` if you want only that content.
+In `menuitemradio` rows or rows with custom `before` content, the icon still trails the label as a fallback. A non-nullish `after` takes precedence over `trailing` and replaces the icon.
+Use `trailing` to show a value, status or selection indicator after the shortcut without replacing a leading icon. Declare `apiVersion` 81 or higher to omit `icon` or use `trailing`.
+
+#### Saving files
+
+`saveFile(source: Blob | string, fileName: string, mimeType?: string): Promise<boolean>` (since version 82) saves a generated `Blob` or a file URL the client can read. Call it from a user action, such as a button click. It opens the native destination picker in the iOS and Android apps and uses the browser download elsewhere. It returns `false` if the native picker is canceled, `true` if the native save succeeded or the browser download was requested, and rejects on failure. The optional `mimeType` hint is used by Android; the browser and iOS use the file type and name.
+
+#### Quiet Glass forms and pickers (version 83)
+
+Use `ActionDialog` for quick actions and `FormSheet` for property editors. A `FormSheet` uses `BottomSheet` on phones and opens as a centered modal or a non-modal side inspector on desktop. `ModalLayer` supplies modal focus and dismissal for custom surfaces. Name the `ModalLayer` with `aria-label` or `aria-labelledby` and use `Dialog` or `Modal` for its styled surface, without placing another modal role on that surface. `focus.fallbackFocus` gives the trap a target when it needs one, for example when it activates with no tabbable controls. It defaults to the named dialog. It does not override `initialFocus: false` or automatically move focus when controls become disabled while the dialog is open. Menus opened inside these layers dismiss before their parent.
+
+`Button`, `TextField`, `TextAreaField`, `NativeSelect`, `Select`, `MultiSelect`, `MemberPicker`, `DateField`, and `InlineEditableText` cover the common controls. `PropertyList`, `PropertyRow`, `SectionLabel`, and `SheetActions` compose their layout. `Chip`, `Surface`, `MenuItem`, `MenuSwitchEntry`, and `ChoiceMenu` are also available, along with the kit's prop and option types. `MemberPicker` takes display data, not Matrix objects.
+
+For an anchored dialog popover, compose `PopOut` with `<Menu role="dialog" aria-label="...">` and the shared `FocusTrap` from `focus-trap-react`. For a custom floating card or panel, use `Surface`, whose default `level="overlay"` has an overridable 14px radius. See [anchored dialog popovers and floating surfaces](design/components.md#anchored-dialog-popovers-and-floating-surfaces) for focus and dismissal guidance.
+
+When migrating a plugin, replace raw `folds` surface and overlay imports and raw JSX `<input>`, `<select>`, `<textarea>`, and `<dialog>` elements with their SDK equivalents. `eslint.config.plugin.mjs` rejects these imports and elements, except `<input type="file">`. See the [component cookbook](design/components.md) for recipes.
+
 #### Text as the app shows it
 
 For text, such as an agent's, that a plugin shows as the app does, `ui` also has `useMarkdownHtml(markdown)`, the HTML of `markdown` as the app renders an agent's reply while it streams: sanitized, with the link schemes `messageRendering.additionalAllowedUriSchemes` in `config.json` adds;
@@ -180,6 +202,7 @@ and direction controls (such as U+202E, which reverses what follows) stay as the
 
 For a surface a plugin draws itself, such as a side panel with `frame: 'own'` or a page, `ui` also has `useThemeKind()`, `light` or `dark` as the app applies its theme, the person's choice or the system's, rendered again once another kind is on the page, for code that needs the kind, such as a chart's colors (styles take the app's CSS variables);
 `useThemeName(): ThemeName` (hook and type since version 78), the active theme's name, such as `silver` or `midnight`. It triggers a re-render on theme switches, including between themes of the same light or dark kind, and falls back to the value of `useThemeKind()` when no recognized theme name is marked on the root element;
+`useThemePalette(): ThemePalette` (hook and type since version 80), the same active theme's frozen palette for surfaces that cannot read the app's CSS variables directly, such as sandboxed iframes, canvases or charts. Its 12 resolved `#RRGGBB` fields are `background`, `surface`, `surfaceVariant`, `surfaceHover`, `surfaceActive`, `surfaceLine`, `onSurface`, `primary`, `primaryHover`, `onPrimary`, `primaryContainer` and `onPrimaryContainer`;
 `useScreenSize()`, `Mobile`, `Tablet` or `Desktop`, the size the app lays out by, rendered again when it changes, so a plugin and the app agree on what a phone is;
 and `pdfFrameUrl(objectUrl)`, the URL for a plugin's own `<iframe>` that shows a PDF it holds as a `blob:` object URL in the browser's viewer: the app's frame page under the app's base path, with the object URL after `#`, since the app's frame policy refuses `blob:` frames;
 the page shows the object URL's bytes as a PDF whatever type its blob carries.
@@ -219,7 +242,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 79), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 84), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -302,6 +325,11 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 77 `MessageRenderer.group` and the `MessageRendererGroup` type
 - version 78 `ui`'s `useThemeName` and `ThemeName`
 - version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
+- version 80 `ui`'s `useThemePalette` and `ThemePalette`
+- version 81 optional `icon` and `trailing` on `ui`'s `MenuEntry`
+- version 82 `callTranscriptActions`, `CallTranscriptActionProps` and `CallTranscript` in `core`, `saveFile` in `ui`, and `useMindroomDeploymentServer()` in `server`
+- version 83 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
+- version 84 `ClientPlugin.relatedAttachmentKeys`
 
 ## Page zoom
 
@@ -392,6 +420,12 @@ Automation prompts that start a turn stay separate, and even a hidden wake-up br
 `Component` receives `{ events: readonly PluginEvent[] }`, including the head, in chronological order. The row uses the head's identity, avatar, sender and timestamp under the normal author-collapse and layout rules. It has no single-message toolbar, context menu or reply details, and the host does not clip the group or add an originals toggle. Grouped human messages retain per-member mid-turn status chips. If the group component crashes, the host logs and reports the plugin failure and displays every member through its normal individual row, retrying the group when its component, members or content change.
 Individual message actions are available when a member is revealed by a permalink or jump.
 In Classic view, a group of thread replies quotes the thread root once, and the quote opens the thread.
+
+## Related attachments (API v84)
+
+Declare `relatedAttachmentKeys?: readonly string[]` for original Matrix message content fields such as `org.example.source_id`. The host validates and deduplicates the names: they must contain a dot and no whitespace, and cannot use `m.*` or `io.mindroom.submission`.
+
+The first enabled key with a non-blank string value identifies a send only among loaded events from the same room, sender, timestamp, and thread scope. An eligible group has exactly one original text anchor and at least one compatible media sibling. Native `io.mindroom.submission` markers always take precedence. Edits can change what is displayed but cannot add group membership. The host owns rendering, actions, and whether a sibling needs its own row; the plugin supplies no rendering callbacks for this capability.
 
 ## Message body formatters
 
@@ -626,6 +660,14 @@ The thread header slot (`threadHeaderSlot`, `src/app/threads/ThreadHeaderSlot.ts
 A component draws icon-sized controls that match the banner's own buttons (a folds `IconButton`, `SurfaceVariant` without a fill, `2rem` tall, in an `IconTooltip`), also on short screens, where the banner hides its own buttons but More.
 It renders inside the room's page, so `useRoomSidePanel` and `useShownThread` have the room's context, and it mounts afresh for each thread.
 A component that loads its code (a `lazy` component) shows nothing until the code has loaded; one that throws shows nothing, and the failure is logged and reported with `[plugin <id>@<version>]`.
+
+## Call transcript actions
+
+`ClientPlugin.callTranscriptActions` (since version 82) adds controls after the turns in the expanded call transcript card. Declare a list of `{ id, Component }`. Use a nonempty ID without surrounding whitespace, unique among the plugin's transcript actions. If an ID is repeated, only the first valid entry is used.
+
+`Component` gets `CallTranscriptActionProps` from `@mindroom/client-sdk/core`: `{ room, transcript, eventId? }`, the Matrix `Room`, the parsed `CallTranscript`, and the source message’s Matrix event ID (the original message ID for edits) when available. `eventId` is read-only and absent if there is no stable Matrix event ID; the action can still render. Treat the transcript as read-only. Its turns contain the speaker's Matrix user ID, text and, when known, an offset in seconds. The app only mounts actions when the card has a room and a complete, nonempty transcript from a trusted sender with validated speakers. Actions do not show in fallback content, unhydrated previews or transcripts truncated at the card's display limits.
+
+Actions render in build and declaration order for enabled plugins. They unmount on collapse or when the transcript changes. A lazy action shows nothing while loading; an action that throws is hidden and reported under its plugin's tag, without hiding the transcript or the other actions.
 
 ## Turning plugins off
 

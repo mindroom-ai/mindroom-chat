@@ -1,9 +1,10 @@
-import { useEffect, useReducer, useState, type ComponentPropsWithRef } from 'react';
+import { useState, type ComponentPropsWithRef } from 'react';
 import { Box, Text, Tooltip } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { RelationsEvent, type Relations } from 'matrix-js-sdk/lib/models/relations';
+import type { Relations } from 'matrix-js-sdk/lib/models/relations';
+import { useRelationsUpdates } from './useRelationsUpdates';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useLongPress } from '../../lib/hooks/useLongPress';
@@ -34,21 +35,6 @@ type ReactionsProps = {
     /** Stop sends a fresh stop, taking back one an earlier run left. */
     resend?: boolean
   ) => void | Promise<boolean>;
-};
-
-/** Follows reactions added, removed, or redacted on a message. */
-const useRelationsUpdates = (relations: Relations): void => {
-  const [, forceUpdate] = useReducer((count: number) => count + 1, 0);
-  useEffect(() => {
-    relations.on(RelationsEvent.Add, forceUpdate);
-    relations.on(RelationsEvent.Remove, forceUpdate);
-    relations.on(RelationsEvent.Redaction, forceUpdate);
-    return () => {
-      relations.removeListener(RelationsEvent.Add, forceUpdate);
-      relations.removeListener(RelationsEvent.Remove, forceUpdate);
-      relations.removeListener(RelationsEvent.Redaction, forceUpdate);
-    };
-  }, [relations]);
 };
 
 type ReactionChipProps = ComponentPropsWithRef<typeof Reaction<'button'>> & {

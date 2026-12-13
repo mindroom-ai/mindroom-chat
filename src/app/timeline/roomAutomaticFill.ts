@@ -4,11 +4,13 @@ export const createRoomAutomaticFill = ({
   readGeometry,
   schedule,
   onInitialGeometryReady,
+  settleInitialGeometry,
   isPaginationPending,
 }: {
   readGeometry: () => string | undefined;
   schedule: (check: () => void) => void;
   onInitialGeometryReady?: () => void;
+  settleInitialGeometry?: () => boolean;
   isPaginationPending?: () => boolean;
 }) => {
   let active = true;
@@ -19,6 +21,7 @@ export const createRoomAutomaticFill = ({
   let previousGeometry: string | undefined;
   let attemptedGeometry: string | undefined;
   let initialGeometryReady = false;
+  let initialSettleCount = 0;
   const queue = () => {
     if (queued || paused || !active || !retry) return;
     queued = true;
@@ -38,9 +41,14 @@ export const createRoomAutomaticFill = ({
     const geometry = readGeometry();
     if (geometry !== undefined && geometry === previousGeometry) {
       if (!initialGeometryReady && onInitialGeometryReady) {
-        initialGeometryReady = true;
-        onInitialGeometryReady();
+        if (initialSettleCount < 2 && settleInitialGeometry?.()) {
+          initialSettleCount += 1;
+        } else {
+          initialGeometryReady = true;
+          onInitialGeometryReady();
+        }
         previousGeometry = undefined;
+        // A scroll by itself may not produce another ResizeObserver notification.
         queue();
         return;
       }
@@ -103,6 +111,7 @@ export const useRoomAutomaticFill = ({
   contentKey,
   getScrollElement,
   isPaginating,
+  settleInitialGeometry,
 }: {
   viewKey: string;
   enabled: boolean;
@@ -110,18 +119,20 @@ export const useRoomAutomaticFill = ({
   contentKey: string;
   getScrollElement: () => HTMLElement | null;
   isPaginating: () => boolean;
+  settleInitialGeometry?: () => boolean;
 }) => {
   const geometryReader = useRef<() => string | undefined>(() => undefined);
   const view = useMemo(() => ({ viewKey }), [viewKey]);
   const [revealedView, setRevealedView] = useState<object>();
-  const context = useRef({ isPaginating, contentKey });
+  const context = useRef({ isPaginating, contentKey, settleInitialGeometry });
   useInsertionEffect(() => {
-    context.current = { isPaginating, contentKey };
-  }, [contentKey, isPaginating]);
+    context.current = { isPaginating, contentKey, settleInitialGeometry };
+  }, [contentKey, isPaginating, settleInitialGeometry]);
   const owner = useMemo(
     () =>
       createRoomAutomaticFill({
         onInitialGeometryReady: () => setRevealedView(view),
+        settleInitialGeometry: () => context.current.settleInitialGeometry?.() ?? false,
         isPaginationPending: () => context.current.isPaginating(),
         readGeometry: () => {
           const geometry = geometryReader.current();

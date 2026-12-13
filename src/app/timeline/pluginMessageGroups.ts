@@ -1,5 +1,5 @@
-import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import type { VirtualItem } from '@tanstack/react-virtual';
+import { useMemo } from 'react';
 import {
   EventStatus,
   type EventTimeline,
@@ -9,9 +9,8 @@ import {
 } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
-import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
-import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
@@ -106,13 +105,19 @@ type GroupRows = {
   secretRequestPlan?: Pick<InlineSecretRequestPlan, 'byReply'>;
 } & Pick<
   TimelineMessageData,
-  'voiceTranscripts' | 'pasteAttachments' | 'replyCards' | 'approvalTimeline' | 'workflowRunShelves'
+  | 'voiceTranscripts'
+  | 'pasteAttachments'
+  | 'attachmentSends'
+  | 'replyCards'
+  | 'approvalTimeline'
+  | 'workflowRunShelves'
 >;
 
 const hasOverlay = (rows: GroupRows, id: string): boolean =>
   rows.voiceTranscripts.byVoiceId.has(id) ||
   rows.voiceTranscripts.pendingVoiceIds.has(id) ||
   !!rows.pasteAttachments?.byCaption.has(id) ||
+  !!rows.attachmentSends?.byAnchor.has(id) ||
   !!rows.replyCards?.byReply.has(id) ||
   rows.approvalTimeline.historyByResponseId.has(id) ||
   rows.approvalTimeline.fallbackGroupsByEventId.has(id) ||
@@ -226,7 +231,8 @@ export const collectThreadSilentWakeBreaks = (
   visibleEvents: readonly MatrixEvent[],
   silentWakes: Iterable<MatrixEvent>,
   room: Room,
-  roomForPrefix: (event: MatrixEvent) => Room | undefined
+  roomForPrefix: (event: MatrixEvent) => Room | undefined,
+  threadId?: string
 ): ReadonlySet<string> | undefined => {
   const breaks = new Set<string>();
   // Prefix segments stay in their resolved order, even if their clocks disagree.
@@ -255,14 +261,14 @@ export const collectThreadSilentWakeBreaks = (
       if (id && event.status !== EventStatus.CANCELLED && isSilentScheduledWake(event, room))
         wakesById.set(id, event);
     }
-    const sortedWakes = [...wakesById.values()].sort(compareThreadRenderOrder);
+    const compare = (a: MatrixEvent, b: MatrixEvent) => compareThreadRenderOrder(a, b, threadId);
+    const sortedWakes = [...wakesById.values()].sort(compare);
     let w = 0;
-    // Own rows already use this order. Consume each wake just once, including ties by event ID.
+    // Match the own rows, including the root on ties, and consume each wake just once.
     for (let i = 0; i < ownEvents.length && w < sortedWakes.length; i += 1) {
       const event = ownEvents[i]!;
       const before = w;
-      while (w < sortedWakes.length && compareThreadRenderOrder(sortedWakes[w]!, event) <= 0)
-        w += 1;
+      while (w < sortedWakes.length && compare(sortedWakes[w]!, event) <= 0) w += 1;
       if (i > 0 && w > before) {
         const id = event.getId();
         if (id) breaks.add(id);
@@ -436,40 +442,6 @@ export const usePluginGroupPlan = (
     const plan = planPluginMessageGroups({ ...rows, breakBeforeEventIds }, config);
     return plan.byAnchor.size ? plan : undefined;
   }, [breakBeforeEventIds, config, grouping, rows]);
-};
-
-/** Reset stale offscreen anchor sizes when their group changes. Mounted rows measure themselves. */
-export const usePluginGroupAnchorMeasurements = (
-  virtualizer: Virtualizer<HTMLDivElement, Element>,
-  events: readonly MatrixEvent[],
-  plan: PluginMessageGroupPlan | undefined,
-  hiddenIds: ReadonlySet<string>,
-  estimate: (index: number) => number,
-  indexOffset = 0
-): void => {
-  const estimateRef = useRef(estimate);
-  estimateRef.current = estimate;
-  const previous = useRef<PluginMessageGroupPlan['byAnchor']>(NO_PLUGIN_GROUPS.byAnchor);
-  useLayoutEffect(() => {
-    const before = previous.current;
-    const current = plan?.byAnchor ?? NO_PLUGIN_GROUPS.byAnchor;
-    previous.current = current;
-    if (before.size === 0 && current.size === 0) return;
-    events.forEach((event, index) => {
-      const id = event.getId();
-      if (!id || hiddenIds.has(id)) return;
-      const previousGroup = before.get(id);
-      const currentGroup = current.get(id);
-      if (
-        (previousGroup?.contentKey !== currentGroup?.contentKey ||
-          previousGroup?.Component !== currentGroup?.Component) &&
-        !virtualizer.elementsCache.get(id)?.isConnected
-      ) {
-        const itemIndex = index + indexOffset;
-        virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
-      }
-    });
-  }, [virtualizer, events, plan, hiddenIds, indexOffset]);
 };
 
 /** Turn detection uses normalized plugin content, including that of absorbed tails. */

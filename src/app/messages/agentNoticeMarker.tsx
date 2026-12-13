@@ -1,10 +1,5 @@
 import type { ReactNode } from 'react';
-import { readSnoozeEndedNote } from '../matrix/protocol/threadSnooze';
-import { readSkillReviewNotice } from '../matrix/protocol/skillReview';
-import { readCompactionNotice } from '../matrix/protocol/compactions';
-import { getLongTextSource } from '../matrix/protocol/longText';
-import { readTriggerWake } from '../matrix/protocol/triggerWake';
-import { readTodoPoke } from '../matrix/protocol/todoPoke';
+import { readAgentNotice } from '../matrix/protocol/agentNotices';
 import { SnoozeEndedMarker } from './SnoozeEndedMarker';
 import { SkillReviewMarker } from './SkillReviewMarker';
 import { CompactionNoticeSeam } from './agent-run/CompactionSeam';
@@ -23,24 +18,26 @@ export const readAgentNoticeMarker = (
   senderDisplayName?: string,
   senderId?: string
 ): ReactNode | null => {
-  const snoozeEndedNote = readSnoozeEndedNote(content);
-  if (snoozeEndedNote !== null) return <SnoozeEndedMarker note={snoozeEndedNote} />;
-  const skillReview = readSkillReviewNotice(content);
-  if (skillReview) return <SkillReviewMarker review={skillReview} />;
-  const hasLongText = getLongTextSource(content) !== undefined;
-  const triggerWake = hasLongText ? null : readTriggerWake(content);
-  if (triggerWake) return <TriggerWakeMarker wake={triggerWake} ts={originTs} roomId={roomId} />;
-  const todoPoke = hasLongText ? null : readTodoPoke(content);
-  if (todoPoke) {
-    return (
-      <TodoPokeMarker
-        poke={todoPoke}
-        ts={originTs}
-        senderDisplayName={senderDisplayName}
-        senderId={senderId}
-      />
-    );
+  const notice = readAgentNotice(content, originTs);
+  switch (notice?.kind) {
+    case 'snooze-ended':
+      return <SnoozeEndedMarker note={notice.note} />;
+    case 'skill-review':
+      return <SkillReviewMarker review={notice.review} />;
+    case 'trigger-wake':
+      return <TriggerWakeMarker wake={notice.wake} ts={originTs} roomId={roomId} />;
+    case 'todo-poke':
+      return (
+        <TodoPokeMarker
+          poke={notice.poke}
+          ts={originTs}
+          senderDisplayName={senderDisplayName}
+          senderId={senderId}
+        />
+      );
+    case 'compaction':
+      return <CompactionNoticeSeam compaction={notice.compaction} />;
+    default:
+      return null;
   }
-  const compaction = readCompactionNotice(content, originTs);
-  return compaction ? <CompactionNoticeSeam compaction={compaction} /> : null;
 };

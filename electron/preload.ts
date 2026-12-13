@@ -68,11 +68,19 @@ const titlebarControlsLeft = /^\d+$/.test(titlebarControlsLeftArg ?? '')
 const hasDesktopAccess = process.argv.includes('--mindroom-desktop-access=1');
 const hasShellApproval = process.argv.includes('--mindroom-shell-approval=1');
 
+const hasProfiles = process.argv.includes('--mindroom-profiles=1');
+const currentProfileId =
+  process.argv
+    .find((arg) => arg.startsWith('--mindroom-profile-id='))
+    ?.slice('--mindroom-profile-id='.length) ?? 'default';
+
 const bridge = {
   onShellEvent: (listener: (event: DesktopShellEvent) => void): (() => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: DesktopShellEvent): void => {
       if (payload.type === 'desktop-access-status' && !hasDesktopAccess) return;
       if (payload.type === 'shell-approval-status' && !hasShellApproval) return;
+      if ((payload.type === 'profiles-changed' || payload.type === 'open-profiles') && !hasProfiles)
+        return;
       listener(payload);
     };
     ipcRenderer.on('desktop:shell-event', handle);
@@ -148,6 +156,18 @@ const bridge = {
                   ipcRenderer.invoke('desktop:quick-capture-screenshot', target),
               }
             : {}),
+        },
+      }
+    : {}),
+  ...(hasProfiles
+    ? {
+        profiles: {
+          currentId: currentProfileId,
+          list: () => ipcRenderer.invoke('desktop:profiles-list'),
+          open: (id) => ipcRenderer.invoke('desktop:profiles-open', id),
+          chooseImage: () => ipcRenderer.invoke('desktop:profiles-choose-image'),
+          save: (input) => ipcRenderer.invoke('desktop:profiles-save', input),
+          remove: (id) => ipcRenderer.invoke('desktop:profiles-remove', id),
         },
       }
     : {}),

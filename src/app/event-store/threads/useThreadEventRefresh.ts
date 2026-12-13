@@ -6,7 +6,7 @@ export const useThreadEventRefresh = (
   thread: Thread | undefined,
   trackedEvents: readonly (MatrixEvent | null | undefined)[],
   refresh: () => void,
-  onNewReply?: (event: MatrixEvent) => void,
+  onNewReply?: (event: MatrixEvent, inTimelineReplay?: boolean) => void,
   refreshOnMount = true
 ): void => {
   useEffect(() => {
@@ -16,8 +16,8 @@ export const useThreadEventRefresh = (
   useEffect(() => {
     if (!thread) return undefined;
 
-    const handleNewReply = (_thread: Thread, event: MatrixEvent) => {
-      onNewReply?.(event);
+    const handleNewReply = (_thread: Thread, event: MatrixEvent, inTimelineReplay?: boolean) => {
+      onNewReply?.(event, inTimelineReplay);
       refresh();
     };
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEditor, type Descendant, Editor, Transforms } from 'slate';
-import { Line } from 'folds';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { toPlainText } from '../../editor/output';
 import { getPrevWorldRange } from '../../editor/utils';
 import {
@@ -33,6 +33,7 @@ vi.mock('../../editor/autocomplete/AutocompleteMenu', () => ({
   ),
 }));
 vi.mock('../../ui/glass/GlassPrimitives', () => ({
+  Line: () => <hr />,
   MenuItem: ({
     children,
     after,

@@ -17,6 +17,16 @@ const makeReply = (eventId: string, ts: number): MatrixEvent =>
     },
   });
 
+const makeRoot = (): MatrixEvent =>
+  new MatrixEvent({
+    event_id: '$root',
+    room_id: '!room:example.org',
+    sender: '@alice:example.org',
+    type: 'm.room.message',
+    origin_server_ts: 1_000,
+    content: { msgtype: 'm.text', body: 'root' },
+  });
+
 class ThreadEnabledClient extends MatrixClient {
   constructor() {
     super({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
@@ -37,14 +47,7 @@ it('reports out-of-order history replies as non-live and out-of-order live repli
   Thread.hasServerSideSupport = FeatureSupport.Stable;
   const mx = new ThreadEnabledClient();
   const room = new Room('!room:example.org', mx, '@alice:example.org', { timelineSupport: true });
-  const root = new MatrixEvent({
-    event_id: '$root',
-    room_id: '!room:example.org',
-    sender: '@alice:example.org',
-    type: 'm.room.message',
-    origin_server_ts: 1_000,
-    content: { msgtype: 'm.text', body: 'root' },
-  });
+  const root = makeRoot();
   const thread = createInitializedThreadForRoot(room, root);
 
   // Seed a newer reply first so later replies with smaller timestamps take insertEventIntoTimeline.
@@ -68,5 +71,26 @@ it('reports out-of-order history replies as non-live and out-of-order live repli
     '$reply-history-ooo',
     '$reply-live-ooo',
     '$reply-newest',
+  ]);
+});
+
+it('replays aggregated replies separately from the live reply that creates a thread', () => {
+  Thread.hasServerSideSupport = FeatureSupport.None;
+  const mx = new ThreadEnabledClient();
+  const room = new Room('!room:example.org', mx, '@alice:example.org', { timelineSupport: true });
+  const cached = makeReply('$reply-cached', 2_000);
+  const live = makeReply('$reply-live', 3_000);
+  room.relations.aggregateChildEvent(cached);
+
+  const arrivals: Array<{ event: MatrixEvent; replay: boolean }> = [];
+  room.on(RoomEvent.Timeline, (event, _room, _toStart, removed, data) => {
+    if (removed || (event !== cached && event !== live)) return;
+    arrivals.push({ event, replay: !!data.timeline.getTimelineSet().thread?.timelineReplay });
+  });
+  room.createThread('$root', makeRoot(), [live], false);
+
+  expect(arrivals).toEqual([
+    { event: live, replay: false },
+    { event: cached, replay: true },
   ]);
 });

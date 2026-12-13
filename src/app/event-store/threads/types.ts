@@ -1,24 +1,14 @@
 import type { IEvent, MatrixEvent } from 'matrix-js-sdk';
-import type { ThreadForkRef } from './threadFork';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import type { ThreadPreviewLocalization } from './threadMessagePreview';
+import type { ThreadForkRef } from './threadFork';
+import type { ThreadPresentationSnapshot as ResolvedThreadPresentation } from './threadPresentation';
 
 export type ThreadId = {
   roomId: string;
   threadRootId: string;
 };
 
-export type ThreadPresentationSnapshot = {
-  summaryInfo: ThreadSummaryInfo | undefined;
-  summaryText: string | undefined;
-  rootPreviewText: string | undefined;
-  latestReplyPreviewText: string | undefined;
-  latestReplyTs?: number;
-  rootPreviewLocalization?: ThreadPreviewLocalization;
-  latestReplyPreviewLocalization?: ThreadPreviewLocalization;
-  lastSenderId: string | undefined;
-  lastSenderDisplayName: string | undefined;
-  messageCount: number;
+export type ThreadPresentationSnapshot = ResolvedThreadPresentation & {
   participantIds: string[];
   replyParticipantIds: string[];
   /** Everyone the client saw take part, for the People filter (`threadPeopleFilter.ts`). */
@@ -105,6 +95,8 @@ export type HydratedThreadCachePage = {
 
 export type ThreadRecord = ThreadId & {
   rootEventId?: string;
+  /** Presentation-only adjustment, not an SDK count or a cache coverage count. */
+  foldedAttachmentReplies?: number;
   presentation: ThreadPresentationSnapshot;
   status: ThreadStatusSnapshot;
   cache: ThreadCacheCoverage;

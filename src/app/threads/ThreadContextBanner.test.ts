@@ -98,7 +98,7 @@ vi.mock('folds', async (importOriginal) => {
   }) => React.createElement(as ?? 'div', props, children);
 
   return {
-    toRem: (await importOriginal<typeof import('folds')>()).toRem,
+    ...(await importOriginal<typeof import('folds')>()),
     Box: renderElement,
     Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
       React.createElement('button', props, children),

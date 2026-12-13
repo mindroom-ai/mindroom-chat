@@ -2,7 +2,6 @@ import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
 import {
-  ChangeEventHandler,
   KeyboardEventHandler,
   type RefObject,
   useEffect,
@@ -36,6 +35,7 @@ import {
 import * as css from './CommandPalette.css';
 import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
 import { InlineScrollFade } from '../ui/inlineScrollFade.css';
+import { TextField } from '../ui/kit/TextField';
 import { useInlineScrollFade } from '../ui/useInlineScrollFade';
 import {
   getCommandPaletteHighlightIndex,
@@ -207,12 +207,13 @@ const buildStartChatSection = (
 const getSectionRecentVisits = (
   section: CommandPaletteLocalSection,
   searchText: string,
+  tab: CommandPaletteTab,
   t: TFunction
 ): CommandPaletteListSection['recentVisits'] => {
   if (searchText.length > 0 || (section.id !== 'threads' && section.id !== 'rooms')) {
     return undefined;
   }
-  const count = countLeadingRecentVisits(section.items);
+  const count = countLeadingRecentVisits(section.items, tab !== 'all');
   if (count === 0) return undefined;
   return {
     count,
@@ -347,7 +348,7 @@ export function CommandPalette({
           const peopleSection = buildPeopleSection(section, people, source, tab, searchText, t);
           return peopleSection ? [peopleSection] : [];
         }
-        const recentVisits = getSectionRecentVisits(section, searchText, t);
+        const recentVisits = getSectionRecentVisits(section, searchText, tab, t);
         return [
           {
             ...section,
@@ -402,9 +403,9 @@ export function CommandPalette({
     startOver();
   };
 
-  const handleChange: ChangeEventHandler<HTMLInputElement> = (event) => {
+  const changeQuery = (next: string) => {
     setChatStart(undefined);
-    setQuery(event.currentTarget.value);
+    setQuery(next);
     navigatingRef.current = false;
     startOver();
   };
@@ -522,12 +523,11 @@ export function CommandPalette({
 
     const plainTab = event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey;
     if (plainTab && !event.shiftKey && (page || tab === COMMAND_PALETTE_TABS.at(-1))) {
-      // The glass Modal around the dialog holds its notice slot, beside the dialog itself.
-      const noticeButton = event.currentTarget
-        .closest('[role="dialog"]')
-        ?.parentElement?.querySelector<HTMLButtonElement>(
-          '[data-dialog-notice-slot] button:not(:disabled)'
-        );
+      const dialog = event.currentTarget.closest('[role="dialog"]');
+      const selector = '[data-dialog-notice-slot] button:not(:disabled)';
+      const noticeButton =
+        dialog?.querySelector<HTMLButtonElement>(selector) ??
+        dialog?.parentElement?.querySelector<HTMLButtonElement>(selector);
       if (noticeButton) {
         event.preventDefault();
         event.stopPropagation?.();
@@ -537,10 +537,10 @@ export function CommandPalette({
     }
 
     if (page && plainTab) {
-      // A page has no tabs. Tab does nothing there, so the field keeps the focus and Escape
-      // always goes back; the dialog's focus containment moves focus from a document listener.
+      // A page has no tabs. Keep focus in the field so Escape goes back.
       event.preventDefault();
       event.stopPropagation?.();
+      inputRef.current?.focus();
       return;
     }
 
@@ -563,8 +563,9 @@ export function CommandPalette({
         });
     if (tabStep !== 0) {
       event.preventDefault();
-      // The dialog's focus containment moves focus on Tab from a listener on the document.
       event.stopPropagation?.();
+      // focus-trap handles Tab in the capture phase, so restore input focus afterward.
+      if (plainTab) inputRef.current?.focus();
       chooseTab(getNextCommandPaletteTab(COMMAND_PALETTE_TABS, tab, tabStep));
       return;
     }
@@ -581,28 +582,36 @@ export function CommandPalette({
       style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom, 0px)' : undefined }}
     >
       <div className={css.Search}>
-        <Icon src={Icons.Search} size="300" />
-        {page && (
-          // The Back button, also on phones, whose keyboard has no Escape.
-          <button
-            type="button"
-            className={css.PageChip}
-            data-page-chip={page.id}
-            aria-label={`${t('thread.back')} ${pageTitle ?? ''}`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              goBack();
-              inputRef.current?.focus();
-            }}
-          >
-            <Icon src={Icons.ChevronLeft} size="100" aria-hidden data-directional />
-            <span className={css.PageChipTitle}>{pageTitle}</span>
-          </button>
-        )}
-        <input
+        <TextField
           ref={inputRef}
           dir={query ? 'auto' : undefined}
           className={css.Input}
+          before={
+            <>
+              <Icon src={Icons.Search} size="300" aria-hidden />
+              {page && (
+                <button
+                  type="button"
+                  className={css.PageChip}
+                  data-page-chip={page.id}
+                  aria-label={`${t('thread.back')} ${pageTitle ?? ''}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    goBack();
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <Icon src={Icons.ChevronLeft} size="100" aria-hidden data-directional />
+                  <span className={css.PageChipTitle}>{pageTitle}</span>
+                </button>
+              )}
+            </>
+          }
+          clear={
+            query
+              ? { label: t('commandPalette.clearSearch'), onClear: () => changeQuery('') }
+              : undefined
+          }
           autoComplete="off"
           spellCheck={false}
           role="combobox"
@@ -616,25 +625,13 @@ export function CommandPalette({
           placeholder={t(page ? 'commandPalette.filterLabel' : 'commandPalette.placeholder')}
           value={query}
           readOnly={chatStart?.state === 'starting'}
-          onChange={handleChange}
+          onChange={(event) => changeQuery(event.currentTarget.value)}
           onKeyDown={handleKeyDown}
           onPointerDown={() => {
             navigatingRef.current = false;
           }}
         />
-        {/* In a page Escape goes back, so the button does not name it. */}
-        {mobileSheet || page ? (
-          <DialogCloseButton label={t('commandPalette.closeAria')} onClick={requestClose} />
-        ) : (
-          <button
-            type="button"
-            className={css.Close}
-            aria-label={t('commandPalette.closeAria')}
-            onClick={requestClose}
-          >
-            <kbd className={css.Key}>esc</kbd>
-          </button>
-        )}
+        <DialogCloseButton label={t('commandPalette.closeAria')} onClick={requestClose} />
       </div>
       {!page && (
         <PaletteTabs
@@ -677,20 +674,6 @@ export function CommandPalette({
             {/* It says to choose another category, and a page has none. */}
             {!page && (
               <span className={css.EmptyDescription}>{t('commandPalette.emptyDescription')}</span>
-            )}
-            {query && (
-              <button
-                type="button"
-                className={css.ClearSearch}
-                aria-label={t('commandPalette.clearSearch')}
-                onClick={() => {
-                  setQuery('');
-                  startOver();
-                  inputRef.current?.focus();
-                }}
-              >
-                {t('commandPalette.clearSearch')}
-              </button>
             )}
           </div>
         )}
