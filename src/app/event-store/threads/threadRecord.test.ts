@@ -347,9 +347,13 @@ describe('buildThreadRecord', () => {
       })!;
       expect(update.nextReply?.eventId).toBe(event.getId());
       return withCachedReplies(
-        applyThreadOverviewCachedMetadataUpdates(createEmptyThreadOverviewCachedMetadata(), [update], {
-          includeCompactRootBody: false,
-        }).replyMap
+        applyThreadOverviewCachedMetadataUpdates(
+          createEmptyThreadOverviewCachedMetadata(),
+          [update],
+          {
+            includeCompactRootBody: false,
+          }
+        ).replyMap
       );
     };
     const ownerPreview = { latestReplyPreviewText: 'Edited reply', latestReplyTs: 4000 };

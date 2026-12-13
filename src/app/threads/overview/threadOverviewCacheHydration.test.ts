@@ -368,28 +368,31 @@ describe('resolveCachedOverviewUpdate', () => {
     ['streaming', { 'io.mindroom.stream_status': 'streaming' }, undefined, true],
     ['silent scheduled', { 'io.mindroom.silent_scheduled': true }, undefined, true],
     ['ordinary marked', { 'io.mindroom.silent_scheduled': true }, 200, false],
-  ] as const)('uses the correct activity for a cached %s edit', (_label, metadata, ts, rostered) => {
-    const originalEdit = cachedEditedRootPage.events[0]!;
-    const edit = {
-      ...originalEdit,
-      content: { ...originalEdit.content, ...metadata },
-    };
-    const currentRecord = makeRecord();
-    currentRecord.status.isStreaming = true;
-    const update = resolveCachedOverviewUpdate({
-      rootId: '$thread-root',
-      room: rostered ? makeRosteredRoom() : makeRoom(),
-      mapper: (event) => new MatrixEvent(event),
-      cachedPage: { ...cachedEditedRootPage, events: [edit] },
-      currentRecord,
-      showCompactRoomView: true,
-      compactCachedThreadRootBodyMap: new Map(),
-      compactThreadRootBodyMap: new Map(),
-    });
+  ] as const)(
+    'uses the correct activity for a cached %s edit',
+    (_label, metadata, ts, rostered) => {
+      const originalEdit = cachedEditedRootPage.events[0]!;
+      const edit = {
+        ...originalEdit,
+        content: { ...originalEdit.content, ...metadata },
+      };
+      const currentRecord = makeRecord();
+      currentRecord.status.isStreaming = true;
+      const update = resolveCachedOverviewUpdate({
+        rootId: '$thread-root',
+        room: rostered ? makeRosteredRoom() : makeRoom(),
+        mapper: (event) => new MatrixEvent(event),
+        cachedPage: { ...cachedEditedRootPage, events: [edit] },
+        currentRecord,
+        showCompactRoomView: true,
+        compactCachedThreadRootBodyMap: new Map(),
+        compactThreadRootBodyMap: new Map(),
+      });
 
-    expect(update).toMatchObject({ nextCacheCoverage: { newestTs: 200 } });
-    expect(update?.nextActivityTs).toBe(ts);
-  });
+      expect(update).toMatchObject({ nextCacheCoverage: { newestTs: 200 } });
+      expect(update?.nextActivityTs).toBe(ts);
+    }
+  );
 
   it('projects freshly fetched relation events directly into overview metadata', () => {
     const threadRootId = '$thread-root';
