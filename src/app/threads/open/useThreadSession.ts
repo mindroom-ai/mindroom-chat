@@ -349,6 +349,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (cacheComplete) firstPaint.ready();
           });
 
+        let releaseKnownTarget: (() => void) | undefined;
         const onThreadNotFound = async () => {
           const isCurrentTargetOpen = () =>
             isCurrentThreadOpen() && routeRef.current.eventId === eventId;
@@ -367,10 +368,20 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             });
             if (!isCurrentTargetOpen()) return;
             if (target && !hasOtherJoinedRoom()) {
-              appendOpenRows(threadId, [target]);
-              notifyEventsChanged();
-              targets.queue({ threadId, eventId, highlight: true });
-              return;
+              // Let sync redact this reply without putting it on a timeline or creating a thread.
+              const wasKnown = room.getKnownEvent(eventId);
+              const reply = room.addKnownEvent(target);
+              if (!wasKnown && room.getKnownEvent(eventId) === reply) {
+                releaseKnownTarget = () => {
+                  if (room.getKnownEvent(eventId) === reply) room.forgetKnownEvent(eventId);
+                };
+              }
+              if (!reply.isRedacted()) {
+                appendOpenRows(threadId, [reply]);
+                notifyEventsChanged();
+                targets.queue({ threadId, eventId, highlight: true });
+                return;
+              }
             }
           }
           if (isCurrentTargetOpen()) runtime.onThreadLoadError?.(threadId);
@@ -533,6 +544,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           warmup.cancel();
           firstPaint.cancel();
           threadOpenSeedSession.cleanup();
+          releaseKnownTarget?.();
         };
       },
     };

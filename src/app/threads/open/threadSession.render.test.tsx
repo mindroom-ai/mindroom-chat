@@ -1,10 +1,18 @@
 import { useEffect, useMemo } from 'react';
-import { createClient, Direction, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  Direction,
+  MatrixError,
+  MatrixEvent,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useThreadSession } from './useThreadSession';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
+import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
 import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -74,6 +82,27 @@ const mountThreadSession = async ({
       ]
     );
     useEffect(() => session.commands.startOpen(runtime), [session.commands, runtime, threadId]);
+    useRoomLiveRenderController({
+      mx,
+      room,
+      threadId,
+      atBottomRef: { current: false },
+      atLiveEndRef: { current: false },
+      timelineAtLiveEnd: false,
+      hideActivity: false,
+      hideMembershipEvents: false,
+      hideNickAvatarEvents: false,
+      ignoredUsersSet: new Set(),
+      markLiveExpansionCandidate: () => {},
+      onStoreThreadSummary: () => {},
+      scrollRef: { current: null },
+      scrollToBottomRef: { current: { count: 0, smooth: false } },
+      setTimeline: () => {},
+      setSupplementalThreadEvents: timeline.setSupplementalThreadEvents,
+      notifyThreadEventsChanged: session.commands.notifyEventsChanged,
+      threadEventIndexMapRef: timeline.ownThreadEventIndexMapRef,
+      showHiddenEvents: false,
+    });
     return (
       <div data-tail-loaded={session.snapshot.history.tailLoaded}>
         {timeline.threadEvents.map((event) => (
@@ -92,6 +121,57 @@ const mountThreadSession = async ({
     unmount: () => act(() => renderer.unmount()),
   };
 };
+
+it('removes the content of a detached permalink reply when sync redacts it', async () => {
+  const sender = '@alice:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+  const room = new Room('!room:example.org', mx, sender, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx, 'getEventTimeline').mockRejectedValue(
+    new MatrixError({ errcode: 'M_NOT_FOUND' }, 404)
+  );
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
+    event_id: '$reply',
+    room_id: room.roomId,
+    sender,
+    type: 'm.room.message',
+    origin_server_ts: 1,
+    content: {
+      body: 'Readable reply',
+      msgtype: 'm.text',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  });
+  const view = await mountThreadSession({ mx, room, eventId: '$reply' });
+  try {
+    expect(view.bodies()).toEqual(['Readable reply']);
+    expect(room.getTimelineForEvent('$reply')).toBeNull();
+    expect(view.tailLoaded()).toBe(false);
+
+    const redaction = mx.getEventMapper()({
+      event_id: '$redaction',
+      room_id: room.roomId,
+      sender,
+      type: 'm.room.redaction',
+      origin_server_ts: 2,
+      redacts: '$reply',
+      content: {},
+    });
+    await act(() => room.addLiveEvents([redaction], { addToState: false }));
+
+    expect(view.bodies()).not.toContain('Readable reply');
+    expect(room.getTimelineForEvent('$reply')).toBeNull();
+    expect(room.findEventById('$root')).toBeUndefined();
+    expect(room.getThread('$root')).toBeNull();
+    expect(view.tailLoaded()).toBe(false);
+  } finally {
+    view.unmount();
+  }
+  expect(room.getKnownEvent('$reply')).toBeUndefined();
+});
 
 it.each(['pending', 'missed'] as const)(
   "renders SDK-loaded replies while the open's history refresh stalls and storage is %s",
