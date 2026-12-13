@@ -1,0 +1,114 @@
+import { type ReactNode, useState } from 'react';
+import { Icon, Icons, Text } from 'folds';
+import { useTranslation } from 'react-i18next';
+import classNames from 'classnames';
+import { MenuItem } from '../glass/GlassPrimitives';
+import { moveMenuFocus } from '../glass/menuBehaviour';
+import { ScrollableMenuRows } from '../ScrollableMenu.css';
+import { TextField } from './TextField';
+import * as css from './Picker.css';
+
+export type SelectOption = {
+  value: string;
+  label: string;
+  icon?: ReactNode;
+  detail?: string;
+  badge?: ReactNode;
+  critical?: boolean;
+  disabled?: boolean;
+};
+
+export function PickerOptions({
+  options,
+  searchable,
+  selected,
+  onChoose,
+  multiple,
+  onClear,
+}: {
+  options: readonly SelectOption[];
+  searchable?: boolean;
+  selected: (value: string) => boolean;
+  onChoose: (value: string) => void;
+  multiple?: boolean;
+  onClear?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLocaleLowerCase();
+  const matches = options.filter(({ label, detail }) =>
+    `${label} ${detail ?? ''}`.toLocaleLowerCase().includes(needle)
+  );
+  return (
+    <>
+      {searchable && (
+        <div className={css.Search}>
+          <TextField
+            type="search"
+            ariaLabel={t('sharedUi.kit.search')}
+            placeholder={t('sharedUi.kit.search')}
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              const menu = event.currentTarget.closest<HTMLElement>('[role="menu"]');
+              if (
+                menu &&
+                !event.nativeEvent.isComposing &&
+                (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+              ) {
+                moveMenuFocus(
+                  { ...event, target: menu, preventDefault: () => event.preventDefault() },
+                  menu
+                );
+              }
+            }}
+          />
+        </div>
+      )}
+      <div className={classNames(ScrollableMenuRows, css.Rows)}>
+        {matches.map(({ value, label, icon, detail, badge, critical, disabled }) => {
+          const checked = selected(value);
+          return (
+            <MenuItem
+              key={value}
+              type="button"
+              role={multiple ? 'menuitemcheckbox' : 'menuitemradio'}
+              aria-checked={checked}
+              variant={critical ? 'Critical' : 'Surface'}
+              fill={checked ? 'Soft' : 'None'}
+              size="300"
+              radii="300"
+              className={css.Option}
+              before={icon}
+              after={checked ? <Icon src={Icons.Check} size="50" aria-hidden /> : undefined}
+              disabled={disabled}
+              onClick={() => onChoose(value)}
+            >
+              <span className={css.OptionText}>
+                <Text size="T300" as="span">
+                  {label}
+                </Text>
+                {detail && (
+                  <Text size="T200" as="span" priority="300">
+                    {detail}
+                  </Text>
+                )}
+              </span>
+              {badge}
+            </MenuItem>
+          );
+        })}
+        {matches.length === 0 && (
+          <Text role="status" size="T300" className={css.Search}>
+            {t('sharedUi.kit.noOptions')}
+          </Text>
+        )}
+        {onClear && (
+          <MenuItem type="button" size="300" radii="300" className={css.Option} onClick={onClear}>
+            {t('sharedUi.kit.clear')}
+          </MenuItem>
+        )}
+      </div>
+    </>
+  );
+}

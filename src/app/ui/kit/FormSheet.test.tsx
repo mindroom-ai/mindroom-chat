@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import '../__tests__/kitSetup';
+import { FormSheet } from './FormSheet';
+import { InlineEditableText } from './InlineEditableText';
+import { Select } from './Select';
+
+vi.unmock('../glass/GlassPrimitives');
+
+it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
+  'supports header, footer and a busy lock on %s',
+  (size) => {
+    const close = vi.fn();
+    const view = (busy: boolean) => (
+      <ScreenSizeProvider value={size}>
+        <FormSheet
+          title="Inspector"
+          closeLabel="Close"
+          onClose={close}
+          busy={busy}
+          headerContent={<strong>Custom heading</strong>}
+          footer={<button type="button">Save</button>}
+        >
+          <InlineEditableText label="Title" value="Original" onCommit={vi.fn()} />
+        </FormSheet>
+      </ScreenSizeProvider>
+    );
+    const { rerender } = render(view(true));
+    expect(
+      screen.getByRole('dialog', { name: 'Inspector' }).contains(screen.getByText('Custom heading'))
+    ).toBe(true);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });
+    expect(button.disabled).toBe(true);
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(close).not.toHaveBeenCalled();
+    rerender(view(false));
+    const input = screen.getByRole('textbox', { name: 'Title' });
+    act(() => input.focus());
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(close).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('opens a non-modal side inspector with focus and closes its nested menu first', () => {
+  const close = vi.fn();
+  render(
+    <FormSheet title="Inspector" closeLabel="Close" placement="side" onClose={close}>
+      <Select ariaLabel="Stage" options={[{ value: 'ready', label: 'Ready' }]} onChange={vi.fn()} />
+    </FormSheet>
+  );
+  const inspector = screen.getByRole('dialog');
+  expect(inspector.hasAttribute('aria-modal')).toBe(false);
+  expect(document.activeElement).toBe(inspector);
+  const trigger = screen.getByRole('button', { name: 'Stage' });
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(trigger, { key: 'Escape', isComposing: true });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(trigger, { key: 'Escape' });
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('lets Tab advance once and wrap inside a real BottomSheet FocusScope', () => {
+  render(
+    <ScreenSizeProvider value={ScreenSize.Mobile}>
+      <FormSheet title="Inspector" closeLabel="Close" onClose={vi.fn()}>
+        <Select
+          ariaLabel="Stage"
+          searchable
+          options={[
+            { value: 'ready', label: 'Ready' },
+            { value: 'done', label: 'Done' },
+          ]}
+          onChange={vi.fn()}
+        />
+      </FormSheet>
+    </ScreenSizeProvider>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Stage' }));
+  const popup = screen.getByRole('menu');
+  const controls = [screen.getByRole('searchbox'), ...screen.getAllByRole('menuitemradio')];
+  expect(document.activeElement).toBe(popup);
+  const tab = (from: HTMLElement, nativeNext: HTMLElement | undefined) => {
+    const allowed = fireEvent.keyDown(from, { key: 'Tab' });
+    // jsdom doesn't perform the browser's default Tab action. Only do that if neither trap did.
+    if (allowed && document.activeElement === from && nativeNext) act(() => nativeNext.focus());
+  };
+  tab(popup, controls[0]);
+  expect(document.activeElement).toBe(controls[0]);
+  tab(controls[0]!, controls[1]);
+  expect(document.activeElement).toBe(controls[1]);
+  tab(controls[1]!, controls[2]);
+  expect(document.activeElement).toBe(controls[2]);
+  tab(controls[2]!, undefined);
+  expect(document.activeElement).toBe(controls[0]);
+});

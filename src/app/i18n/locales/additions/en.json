@@ -122,6 +122,16 @@
     "cryptoStoreMissing": "This account's encryption storage is missing, but its device sign-in is still here. Continuing would replace this device's identity and make encrypted messages and calls unreadable on other devices. Remove this account, then sign in again."
   },
   "sharedUi": {
+    "kit": {
+      "add": "+ Add",
+      "apply": "Apply",
+      "choose": "Choose an option",
+      "clear": "Clear",
+      "datePlaceholder": "Choose a date",
+      "noOptions": "No options",
+      "remove": "Remove {{label}}",
+      "search": "Search options"
+    },
     "pageScroll": {
       "scrollbar": "Scroll"
     },

@@ -1,0 +1,74 @@
+import { useRef, useState } from 'react';
+import classNames from 'classnames';
+import * as css from './InlineEditableText.css';
+
+export type InlineEditableTextProps = {
+  value: string;
+  onCommit: (nextValue: string) => void;
+  label: string;
+  size?: 'title' | 'subtitle' | 'body';
+  placeholder?: string;
+  readOnly?: boolean;
+  disabled?: boolean;
+  maxLength?: number;
+  allowEmpty?: boolean;
+};
+
+export function InlineEditableText({
+  value,
+  onCommit,
+  label,
+  size = 'body',
+  placeholder,
+  readOnly,
+  disabled,
+  maxLength,
+  allowEmpty = false,
+}: InlineEditableTextProps) {
+  const [draft, setDraft] = useState<string>();
+  const canceled = useRef(false);
+  return (
+    <input
+      type="text"
+      aria-label={label}
+      className={classNames(css.Text, css.Size[size])}
+      readOnly={readOnly}
+      disabled={disabled}
+      maxLength={maxLength}
+      placeholder={placeholder}
+      value={readOnly || disabled ? value : (draft ?? value)}
+      onFocus={() => {
+        canceled.current = false;
+        if (!readOnly) setDraft(value);
+      }}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={() => {
+        setDraft(undefined);
+        const next = draft?.trim();
+        if (
+          !readOnly &&
+          !disabled &&
+          !canceled.current &&
+          next !== undefined &&
+          next !== value &&
+          (allowEmpty || next)
+        )
+          onCommit(next);
+      }}
+      onKeyDown={(event) => {
+        if (
+          readOnly ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.defaultPrevented
+        )
+          return;
+        if (event.key !== 'Escape' && event.key !== 'Enter') return;
+        event.preventDefault();
+        event.stopPropagation();
+        canceled.current = event.key === 'Escape';
+        event.currentTarget.blur();
+      }}
+    />
+  );
+}
