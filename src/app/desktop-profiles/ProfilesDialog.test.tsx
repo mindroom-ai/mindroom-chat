@@ -14,6 +14,7 @@ import { installOverlayFocus } from '../lib/overlayFocus';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { Modal500 } from '../ui/Modal500';
 import { desktopProfilesModalAtom, openDesktopProfiles } from './desktopProfilesModal';
+import { Sheet } from './ProfilesDialog.css';
 import profileStyles from './ProfilesDialog.css.ts?raw';
 import ProfilesHost from './ProfilesHost';
 
@@ -189,6 +190,20 @@ it('uses separate rings for a selected preset and keyboard focus', () => {
   expect(checked).not.toContain('outline:');
   expect(focused).toContain('outline:');
   expect(focused).toContain('outlineOffset:');
+});
+
+it('reserves the title bar and safe-area space for the profile sheet', async () => {
+  setup();
+  await openProfiles();
+  expect(screen.getByRole('dialog', { name: 'Profiles' }).querySelector(`.${Sheet}`)).toBeTruthy();
+  const sheet = profileStyles.split('export const Sheet = style(')[1]?.split('export const ')[0];
+  expect(sheet).toContain(
+    "marginBlockStart: 'var(--app-inset-top, env(safe-area-inset-top, 0px))'"
+  );
+  expect(sheet).toContain("marginBlockEnd: 'env(safe-area-inset-bottom, 0px)'");
+  expect(sheet).toContain(
+    'calc(100dvb - 2rem - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px))'
+  );
 });
 
 it('keeps Settings open when using Profiles in a narrow desktop window', async () => {

@@ -3,6 +3,18 @@ import { color, config, toRem } from 'folds';
 
 const rim = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 
+// Center within the usable viewport, clear of the macOS title bar and safe-area insets.
+export const Sheet = style({
+  selectors: {
+    '&&': {
+      maxBlockSize:
+        'calc(100dvb - 2rem - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px))',
+      marginBlockStart: 'var(--app-inset-top, env(safe-area-inset-top, 0px))',
+      marginBlockEnd: 'env(safe-area-inset-bottom, 0px)',
+    },
+  },
+});
+
 export const Content = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',

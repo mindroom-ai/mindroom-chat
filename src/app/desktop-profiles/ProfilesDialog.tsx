@@ -125,7 +125,7 @@ export default function ProfilesDialog({
       busy={busy}
       focus={opener ? { returnFocusOnDeactivate: false } : undefined}
     >
-      <Dialog className={classNames(sheetCss.Sheet, glassDenseOverBackdrop)}>
+      <Dialog className={classNames(sheetCss.Sheet, css.Sheet, glassDenseOverBackdrop)}>
         <Header size="500" className={classNames(sheetCss.Header, SheetTitleBar)}>
           <Box grow="Yes">
             <Text as="h2" size="H4">
