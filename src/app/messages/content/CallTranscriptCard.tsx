@@ -1,4 +1,3 @@
-import { ShareExcerptAction } from '../../calls/transcription/sharing/ShareExcerptAction';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -361,9 +360,6 @@ export function CallTranscriptCard({
         <Text as="p" size="T200" priority="300" data-call-transcript-more-turns="">
           {t('featureUi.calls.transcript.moreTurns', { count: moreTurns })}
         </Text>
-      )}
-      {open && room !== null && turns.length > 0 && (
-        <ShareExcerptAction room={room} transcript={transcript} />
       )}
     </div>
   );
