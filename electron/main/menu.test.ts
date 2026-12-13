@@ -439,7 +439,7 @@ it.each([
   expect(onManageProfiles).toHaveBeenCalledOnce();
 });
 
-it('keeps ordinary Paste native and routes both macOS Paste and Match Style menu items', () => {
+it('keeps the macOS Edit menu shortcuts and routes Paste and Match Style', () => {
   const onPasteAndMatchStyle = vi.fn();
   const edit = flattenItems(
     buildMenuTemplate(
@@ -450,11 +450,12 @@ it('keeps ordinary Paste native and routes both macOS Paste and Match Style menu
   );
   expect(edit.find(({ role }) => role === 'paste')).toEqual({ role: 'paste' });
   const match = edit.find(({ label }) => label === 'Paste and Match Style');
-  expect(match).toMatchObject({ accelerator: 'Shift+Command+V', click: expect.any(Function) });
-  expect(match?.role).toBeUndefined();
+  expect(match?.accelerator).toBe('Cmd+Option+Shift+V');
   invokeClick(match);
   expect(onPasteAndMatchStyle).toHaveBeenCalledOnce();
+});
 
+it('routes macOS Paste and Match Style in the context menu', () => {
   const pasteAndMatchStyle = vi.fn();
   const params = makeContextParams({ isEditable: true });
   params.editFlags.canPaste = true;

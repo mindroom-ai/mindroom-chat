@@ -74,8 +74,6 @@ import {
 import { settingsAtom } from '../preferences/settings';
 import { getMediaCompressionGeneration } from './mediaCompressionJobs';
 import { useMediaCompression, type PendingBackgroundCompression } from './useMediaCompression';
-import type { SlashCommand } from './commands/useCommands';
-import { isActingCommandArgument } from './slashCommandQuery';
 
 type CreateRoomInputUploadItems = (
   files: File[],
@@ -92,7 +90,6 @@ type UseRoomInputAttachmentsOptions = {
   draftKey?: string;
   editor: Editor;
   isMarkdown: boolean;
-  commands?: Record<string, SlashCommand>;
   fileDropContainerRef: RefObject<HTMLElement | null>;
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
@@ -176,7 +173,6 @@ export const useRoomInputAttachments = ({
   draftKey,
   editor,
   isMarkdown,
-  commands,
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
@@ -954,8 +950,7 @@ export const useRoomInputAttachments = ({
       if (stagedListKey || !bridge?.getPasteSource || !event.nativeEvent.isTrusted || !text.trim())
         return;
       const source = bridge.getPasteSource();
-      if (source === 'none' || (commands && isActingCommandArgument(activeEditor, commands)))
-        return;
+      if (source === 'none') return;
       const result = insertSmartPaste(
         activeEditor,
         text,
@@ -973,7 +968,7 @@ export const useRoomInputAttachments = ({
       if (result === 'attachment') attachText();
       else if (result === 'inserted') event.preventDefault();
     },
-    [commands, isMarkdown, pastePlainText, stageFiles, stagedListKey]
+    [isMarkdown, pastePlainText, stageFiles, stagedListKey]
   );
 
   const attachAppLogs = useCallback(() => {

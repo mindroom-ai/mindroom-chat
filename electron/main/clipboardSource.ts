@@ -61,30 +61,22 @@ export const stopClipboardSource = (): void => {
   addon = undefined;
 };
 
-export const setClipboardSourceForTest = (bundleId: string | null): void => {
-  addon?._setClipboardSourceForTest?.(bundleId);
-};
-
 type PasteContents = Pick<Electron.WebContents, 'isDestroyed' | 'pasteAndMatchStyle'>;
-const plainPasteBypass = new WeakMap<PasteContents, number>();
+const plainPasteBypass = new WeakSet<PasteContents>();
 
 export const notePasteInput = (wc: PasteContents, type: string): void => {
   if (type === 'mouseDown' || type === 'keyDown' || type === 'rawKeyDown')
     plainPasteBypass.delete(wc);
 };
 
-export const triggerPlainPaste = (wc: PasteContents | null): void => {
-  if (!wc || wc.isDestroyed()) return;
-  plainPasteBypass.set(wc, Date.now() + 250);
+export const triggerPlainPaste = (wc: PasteContents): void => {
+  if (wc.isDestroyed()) return;
+  plainPasteBypass.add(wc);
   wc.pasteAndMatchStyle();
 };
 
 export const getPasteSource = (wc: PasteContents): DesktopPasteSource => {
-  const bypass = plainPasteBypass.get(wc);
-  if (bypass !== undefined) {
-    plainPasteBypass.delete(wc);
-    if (Date.now() < bypass) return 'none';
-  }
+  if (plainPasteBypass.delete(wc)) return 'none';
   const bundleId = addon?.getClipboardSource?.();
   if (!bundleId) return 'none';
   if (vscodeApps.has(bundleId)) return 'vscode';

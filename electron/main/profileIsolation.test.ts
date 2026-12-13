@@ -114,6 +114,7 @@ function fixture(primary: boolean) {
   });
   const showMessageBox = vi.fn(async () => undefined);
   const buildFromTemplate = vi.fn();
+  const sendActionToFirstResponder = vi.fn();
   vi.stubEnv('MINDROOM_DESKTOP_TEST', '1');
   vi.stubEnv('MINDROOM_DESKTOP_USER_DATA', root);
   process.argv = primary ? argv : [...argv, '--profile=work'];
@@ -123,7 +124,8 @@ function fixture(primary: boolean) {
     autoUpdater: { on: spies.nativeUpdateEvent },
     powerMonitor: { on: spies.power },
     globalShortcut: { register: spies.shortcut, unregisterAll: vi.fn() },
-    Menu: { buildFromTemplate, setApplicationMenu: vi.fn() },
+    Menu: { buildFromTemplate, sendActionToFirstResponder, setApplicationMenu: vi.fn() },
+    webContents: { getFocusedWebContents: () => null },
     session: { defaultSession: { enableNetworkEmulation: vi.fn() } },
   }));
   const close = () => {
@@ -136,44 +138,30 @@ function fixture(primary: boolean) {
       fs.rmSync(root, { recursive: true, force: true });
     }
   };
-  return { registry, profileDir, app, lock, showMessageBox, buildFromTemplate, close };
+  return {
+    registry,
+    profileDir,
+    app,
+    lock,
+    showMessageBox,
+    buildFromTemplate,
+    sendActionToFirstResponder,
+    close,
+  };
 }
 
 it.runIf(process.platform === 'darwin')(
-  'routes legacy plain paste to each focused webContents',
+  'uses the native responder for Edit menu paste when no webContents has focus',
   async () => {
-    const { app, close } = fixture(true);
+    const { buildFromTemplate, sendActionToFirstResponder, close } = fixture(true);
     try {
       await import('./index');
-      const contents = () =>
-        Object.assign(new EventEmitter(), {
-          isDestroyed: () => false,
-          pasteAndMatchStyle: vi.fn(),
-        });
-      const main = contents();
-      const capture = contents();
-      app.emit('web-contents-created', {}, main);
-      app.emit('web-contents-created', {}, capture);
-
-      const event = { preventDefault: vi.fn() };
-      const shortcut = {
-        type: 'keyDown',
-        code: 'KeyV',
-        alt: true,
-        shift: true,
-        meta: true,
-        control: false,
-      };
-      capture.emit('before-input-event', event, { ...shortcut, alt: false });
-      expect(capture.pasteAndMatchStyle).not.toHaveBeenCalled();
-      expect(event.preventDefault).not.toHaveBeenCalled();
-      capture.emit('before-input-event', event, shortcut);
-      expect(event.preventDefault).toHaveBeenCalledOnce();
-      expect(capture.pasteAndMatchStyle).toHaveBeenCalledOnce();
-      expect(main.pasteAndMatchStyle).not.toHaveBeenCalled();
-      main.emit('before-input-event', event, shortcut);
-      expect(main.pasteAndMatchStyle).toHaveBeenCalledOnce();
-      expect(capture.pasteAndMatchStyle).toHaveBeenCalledOnce();
+      const menu = buildFromTemplate.mock.lastCall?.[0] as Electron.MenuItemConstructorOptions[];
+      const edit = menu.find((item) => item.label === 'Edit')
+        ?.submenu as Electron.MenuItemConstructorOptions[];
+      const paste = edit.find((item) => item.label === 'Paste and Match Style');
+      paste?.click?.({} as Electron.MenuItem, undefined, {});
+      expect(sendActionToFirstResponder).toHaveBeenCalledExactlyOnceWith('pasteAndMatchStyle:');
     } finally {
       close();
     }

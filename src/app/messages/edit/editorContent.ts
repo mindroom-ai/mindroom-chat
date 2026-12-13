@@ -7,7 +7,6 @@ import {
   customHtmlEqualsPlainText,
   messageBody,
   toMatrixCustomHTML,
-  toPlainText,
   trimCustomHtml,
 } from '../../editor/output';
 import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
@@ -61,7 +60,7 @@ export const getEditedContent = (
   ownUserId?: string,
   linkSchemes?: readonly string[]
 ): EditedContent | undefined => {
-  const body = messageBody(toPlainText(editor.children), markdown);
+  const body = messageBody(editor.children, markdown);
   if (body === '') return undefined;
   const html = trimCustomHtml(toMatrixCustomHTML(editor.children, { markdown, linkSchemes }));
   const mentioned = getMentions(editor, ownUserId);

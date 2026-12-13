@@ -125,7 +125,7 @@ export const buildMenuTemplate = (
       platform === 'darwin'
         ? {
             label: 'Paste and Match Style',
-            accelerator: 'Shift+Command+V',
+            accelerator: 'Cmd+Option+Shift+V',
             click: () => handlers?.onPasteAndMatchStyle?.(),
           }
         : { role: 'pasteAndMatchStyle' },

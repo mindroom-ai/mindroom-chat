@@ -128,7 +128,6 @@ const renderHarness = (
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
     isMarkdown?: boolean;
-    commands?: Record<string, SlashCommand>;
   }
 ) => {
   const store = createStore();
@@ -157,7 +156,6 @@ const renderHarness = (
     const transport = useRoomInputUploadTransport(mx as never, store, room);
     const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(options?.stagedListKey ?? '');
     feature = useRoomInputAttachments({
-      commands: options?.commands,
       mx: mx as never,
       userId: '@tester:example.org',
       room,
@@ -222,6 +220,7 @@ describe('smart paste routing', () => {
   const actingCommands = {
     join: { name: 'join', source: 'app', description: '', run: vi.fn() },
     kick: { name: 'kick', source: 'app', description: '', run: vi.fn() },
+    leave: { name: 'leave', source: 'app', description: '', runBare: vi.fn() },
   } satisfies Record<string, SlashCommand>;
 
   it.each([undefined, '$thread'])(
@@ -241,39 +240,56 @@ describe('smart paste routing', () => {
   );
 
   it.each([
-    { name: 'join', text: '#engineering:example.org', isMarkdown: true },
-    { name: 'kick', text: '@one:example.org\n@two:example.org', isMarkdown: false },
-  ])('leaves /$name arguments to ordinary paste', ({ name, text, isMarkdown }) => {
-    vi.stubGlobal('window', {
-      ...globalThis.window,
-      mindroomDesktop: { getPasteSource: () => 'code' },
-    });
-    const { editor, feature } = renderHarness(undefined, { isMarkdown, commands: actingCommands });
-    Transforms.select(editor, Editor.start(editor, []));
-    Editor.insertText(editor, `/${name} `);
-    const event = paste(text);
-    act(() => {
-      feature.onPaste(event as never);
-      if (!event.preventDefault.mock.calls.length) {
-        for (const [index, line] of text.split('\n').entries()) {
-          if (index) Editor.insertBreak(editor);
-          Editor.insertText(editor, line);
-        }
+    ['/join', ' #engineering:example.org', true, '#engineering:example.org', ''],
+    [
+      '/kick ',
+      '@one:example.org\n@two:example.org',
+      false,
+      '@one:example.org\n@two:example.org',
+      '',
+    ],
+    ['/leave', '/tmp/script\n', false, undefined, ''],
+    ['/leave', '/tmp/script\n', false, undefined, 'old'],
+    ['/notice', ' hello', true, undefined, ''],
+  ])(
+    'uses ordinary paste (%s, %j, markdown=%s, args=%s, replacing %s)',
+    (prefix, text, isMarkdown, args, suffix) => {
+      vi.stubGlobal('window', {
+        ...globalThis.window,
+        mindroomDesktop: { getPasteSource: () => 'code' },
+      });
+      const { editor, feature } = renderHarness(undefined, { isMarkdown });
+      Transforms.select(editor, Editor.start(editor, []));
+      Editor.insertText(editor, prefix + suffix);
+      if (suffix) {
+        const end = Editor.end(editor, []);
+        Transforms.select(editor, { anchor: end, focus: { ...end, offset: prefix.length } });
       }
-    });
-    expect(readActingCommand(editor.children, actingCommands)?.args).toBe(text);
-    expect(event.preventDefault).not.toHaveBeenCalled();
-  });
+      const event = paste(text);
+      act(() => {
+        feature.onPaste(event as never);
+        if (!event.preventDefault.mock.calls.length) {
+          for (const [index, line] of text.split('\n').entries()) {
+            if (index) Editor.insertBreak(editor);
+            Editor.insertText(editor, line);
+          }
+        }
+      });
+      expect(readActingCommand(editor.children, actingCommands)?.args).toBe(args);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(toPlainText(editor.children)).toBe(prefix + text);
+    }
+  );
 
   it('still smart-pastes when replacing the command word itself', () => {
     vi.stubGlobal('window', {
       ...globalThis.window,
       mindroomDesktop: { getPasteSource: () => 'code' },
     });
-    const { editor, feature } = renderHarness(undefined, { commands: actingCommands });
+    const { editor, feature } = renderHarness();
     Transforms.select(editor, Editor.start(editor, []));
     Editor.insertText(editor, '/join ');
-    Transforms.select(editor, Editor.range(editor, []));
+    Transforms.select(editor, { anchor: Editor.end(editor, []), focus: Editor.start(editor, []) });
     const event = paste('/kick @user:example.org');
     act(() => feature.onPaste(event as never));
     expect(event.preventDefault).toHaveBeenCalledOnce();

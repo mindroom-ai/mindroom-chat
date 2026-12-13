@@ -88,28 +88,7 @@ export type ActingCommand = {
   inThread?: true;
 };
 
-const ACTING_COMMAND_WORD = /^\/([a-z][a-z0-9_-]*)(\s|$)/;
-
-/** A typed acting command and separator already precede the whole paste selection. */
-export const isActingCommandArgument = (
-  editor: Editor,
-  commands: Record<string, SlashCommand>
-): boolean => {
-  if (!editor.selection) return false;
-  const prefix = Editor.fragment(editor, {
-    anchor: Editor.start(editor, []),
-    focus: Range.start(editor.selection),
-  });
-  const text = argumentText(prefix, true);
-  const last = prefix.at(-1);
-  // A fragment ending partway through a paragraph has no line break at the caret.
-  const before =
-    last && 'type' in last && last.type === BlockType.Paragraph ? text.slice(0, -1) : text;
-  const match = ACTING_COMMAND_WORD.exec(before.trimStart());
-  const name = match?.[2] ? match[1] : undefined;
-  const command = name === undefined ? undefined : commands[name];
-  return !!(command?.run || command?.runBare);
-};
+const ACTING_COMMAND_WORD = /^\/[a-z][a-z0-9_-]*(?:\s|$)/;
 
 /**
  * The command the composer holds when it is one that acts (`/invite`, `/join`, ...) instead of

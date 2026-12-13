@@ -36,7 +36,6 @@ type NativeTrackpadSwipeAddon = {
   startClipboardSource?: () => void;
   stopClipboardSource?: () => void;
   getClipboardSource?: () => string | null;
-  _setClipboardSourceForTest?: (bundleId: string | null) => void;
 };
 
 const addonCache = new Map<string, NativeTrackpadSwipeAddon>();

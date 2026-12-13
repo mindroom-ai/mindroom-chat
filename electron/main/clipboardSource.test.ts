@@ -63,7 +63,7 @@ it('fails closed without the addon or on Linux and stops attribution on teardown
   expect(getPasteSource(contents())).toBe('none');
 });
 
-it('scopes bypass to the target, consumes it once, and clears it on expiration or input', () => {
+it('keeps a delayed plain paste plain, scoped to its target and consumed once', () => {
   vi.useFakeTimers();
   startClipboardSource('darwin');
   native.getClipboardSource.mockReturnValue('com.apple.Terminal');
@@ -71,17 +71,20 @@ it('scopes bypass to the target, consumes it once, and clears it on expiration o
   triggerPlainPaste(target);
   expect(target.pasteAndMatchStyle).toHaveBeenCalledOnce();
   expect(getPasteSource(contents())).toBe('code');
-  expect(getPasteSource(target)).toBe('none');
-  expect(getPasteSource(target)).toBe('code');
-  triggerPlainPaste(target);
-  vi.advanceTimersByTime(250);
-  expect(getPasteSource(target)).toBe('code');
-  triggerPlainPaste(target);
   notePasteInput(target, 'keyUp');
+  vi.advanceTimersByTime(400);
   expect(getPasteSource(target)).toBe('none');
-  for (const input of ['mouseDown', 'keyDown', 'rawKeyDown']) {
+  expect(getPasteSource(target)).toBe('code');
+});
+
+it.each(['mouseDown', 'keyDown', 'rawKeyDown'])(
+  'clears an unconsumed plain paste on the next %s',
+  (input) => {
+    startClipboardSource('darwin');
+    native.getClipboardSource.mockReturnValue('com.apple.Terminal');
+    const target = contents();
     triggerPlainPaste(target);
     notePasteInput(target, input);
     expect(getPasteSource(target)).toBe('code');
   }
-});
+);

@@ -17,7 +17,6 @@ import { registerBundleScheme, serveBundle } from './bundleProtocol';
 import {
   getPasteSource,
   notePasteInput,
-  setClipboardSourceForTest,
   startClipboardSource,
   stopClipboardSource,
   triggerPlainPaste,
@@ -167,7 +166,6 @@ if (telemetry) {
   let emitTrackpadSwipeForTest: ((phase: TrackpadSwipePhase) => void) | undefined;
   Object.assign(globalThis, {
     __mindroomTestTelemetry: telemetry,
-    __mindroomTestClipboardSource: { set: setClipboardSourceForTest },
     __mindroomTestTrackpadSwipe: {
       emit: (phase: TrackpadSwipePhase): boolean => {
         if (!emitTrackpadSwipeForTest) return false;
@@ -399,7 +397,11 @@ const initializeApp = (): void => {
           });
         },
         onManageProfiles: () => openMainWindowSurface('open-profiles'),
-        onPasteAndMatchStyle: () => triggerPlainPaste(webContents.getFocusedWebContents()),
+        onPasteAndMatchStyle: () => {
+          const focused = webContents.getFocusedWebContents();
+          if (focused && focused === getMainWindow()?.webContents) triggerPlainPaste(focused);
+          else Menu.sendActionToFirstResponder('pasteAndMatchStyle:');
+        },
         onToggleDevTools: () => {
           if (!debugModeEnabled) return;
           toggleWindowDevTools(BrowserWindow.getFocusedWindow() ?? getMainWindow());
@@ -448,22 +450,6 @@ const initializeApp = (): void => {
     rebuildMenu();
   });
   app.on('web-contents-created', (_e, wc) => {
-    // The old Edit-menu role handled this shortcut in every window, not just the composer.
-    if (process.platform === 'darwin') {
-      wc.on('before-input-event', (event, input) => {
-        if (
-          input.type === 'keyDown' &&
-          input.code === 'KeyV' &&
-          input.alt &&
-          input.shift &&
-          input.meta &&
-          !input.control
-        ) {
-          event.preventDefault();
-          triggerPlainPaste(wc);
-        }
-      });
-    }
     const clearMainBadge = () => {
       if (wc === getMainWindow()?.webContents) setAppBadge(0);
     };

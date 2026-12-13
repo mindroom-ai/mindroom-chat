@@ -116,24 +116,6 @@ napi_value GetClipboardSource(napi_env env, napi_callback_info) {
   return result;
 }
 
-napi_value SetClipboardSourceForTest(napi_env env, napi_callback_info info) {
-  if (!IsDesktopTestMode() || !activateObserver) return nullptr;
-  size_t argc = 1;
-  napi_value arg = nullptr;
-  napi_valuetype type;
-  char bundleId[256];
-  if (napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr) != napi_ok || argc != 1 ||
-      napi_typeof(env, arg, &type) != napi_ok || (type != napi_null && type != napi_string)) {
-    return Throw(env, "_setClipboardSourceForTest requires (bundleId or null)", true);
-  }
-  size_t length = 0;
-  if (type == napi_string &&
-      napi_get_value_string_utf8(env, arg, bundleId, sizeof(bundleId), &length) != napi_ok) return nullptr;
-  attributedBundleId = type == napi_string ? [[NSString alloc] initWithBytes:bundleId length:length encoding:NSUTF8StringEncoding] : nil;
-  attributedChangeCount = baselineChangeCount = NSPasteboard.generalPasteboard.changeCount;
-  return nullptr;
-}
-
 void ReleaseNapi(MonitorState* s) {
   if (s->callback_ref) { napi_delete_reference(s->env, s->callback_ref); s->callback_ref = nullptr; }
   if (s->async_context) { napi_async_destroy(s->env, s->async_context); s->async_context = nullptr; }
@@ -324,10 +306,9 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
     {"startClipboardSource", nullptr, StartClipboardSource, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stopClipboardSource", nullptr, StopClipboardSourceCallback, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"getClipboardSource", nullptr, GetClipboardSource, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"_setClipboardSourceForTest", nullptr, SetClipboardSourceForTest, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   const size_t count = sizeof(methods) / sizeof(methods[0]);
-  if (napi_define_properties(env, exports, IsDesktopTestMode() ? count : count - 1, methods) != napi_ok ||
+  if (napi_define_properties(env, exports, count, methods) != napi_ok ||
       napi_add_env_cleanup_hook(env, StopClipboardSource, nullptr) != napi_ok) return nullptr;
   return exports;
 }

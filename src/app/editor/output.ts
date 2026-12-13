@@ -8,7 +8,7 @@ import {
   editorPasteMarkerElementToCustomHtml,
   editorPasteMarkerElementToPlainText,
 } from './editorExtensions';
-import { codeFence } from './input';
+import { codeFence, inlineCode } from './input';
 import { BlockType } from './types';
 import type { CustomElement, FormattedText, LinkElement, MentionElement } from './slate';
 
@@ -293,8 +293,37 @@ export const toPlainText = (node: Descendant | Descendant[]): string => {
   return text.endsWith('\n') ? text.slice(0, -1) : text;
 };
 
-/** Drop outer blank lines, not indentation or Markdown escapes from non-blank lines. */
-export const messageBody = (text: string, markdown: boolean): string => {
+/** Agents read the Matrix plain body for commands. Delimit code in the leading command word. */
+const protectCodeCommandBody = (document: Descendant[]): Descendant[] => {
+  for (const [index, block] of document.entries()) {
+    if (!('type' in block) || block.type !== BlockType.Paragraph) break;
+    let inName = false;
+    for (const [i, child] of block.children.entries()) {
+      if (!Text.isText(child)) {
+        if (!inName && child.type === BlockType.Mention) continue;
+        return document;
+      }
+      const candidate = inName ? child.text : child.text.trimStart();
+      if (!candidate) continue;
+      if (!inName && !/^[!/]/.test(candidate)) return document;
+      if (child.code && /^\S/.test(candidate)) {
+        const children = [...block.children];
+        children[i] = { text: inlineCode(child.text) };
+        const result = [...document];
+        result[index] = { ...block, children };
+        return result;
+      }
+      if (/\s/.test(candidate)) return document;
+      inName = true;
+    }
+    if (inName) break;
+  }
+  return document;
+};
+
+/** Serialize the Matrix body for sends and edits, preserving indentation in Markdown. */
+export const messageBody = (document: Descendant[], markdown: boolean, asTyped = false): string => {
+  const text = toPlainText(asTyped ? document : protectCodeCommandBody(document));
   if (!markdown || text.trim() === '') return text.trim();
   const lines = text.split('\n');
   const hasText = (line: string) => line.trim() !== '';

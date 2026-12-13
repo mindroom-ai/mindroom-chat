@@ -14,7 +14,6 @@ import type { DesktopPasteSource } from '../lib/desktopBridge';
 import { composerFenceRanges } from '../rich-text/markdown/composerMarkdown';
 import { sealUndoBatch } from './history';
 import { codeFence, inlineCode } from './input';
-import { findMessageCommand, sendsAsTyped } from './messageCommand';
 import type { CodeBlockElement } from './slate';
 import { BlockType } from './types';
 import { createParagraphElement, rangeTouchesCode } from './utils';
@@ -223,9 +222,18 @@ export const insertSmartPaste = (
   const { selection } = editor;
   if (
     !selection ||
-    sendsAsTyped(findMessageCommand(editor.children)?.command) ||
     (Range.isCollapsed(selection) && Editor.marks(editor)?.code === true) ||
     rangeTouchesCode(editor, selection)
+  )
+    return undefined;
+  // A code wrapper can introduce a separator or alter arguments after a leading command-like
+  // token. Leave these pastes alone unless the entire draft (including the prefix) is replaced.
+  if (
+    /^[!/]/.test(Node.string(editor).trimStart()) &&
+    !(
+      Editor.isStart(editor, Range.start(selection), []) &&
+      Editor.isEnd(editor, Range.end(selection), [])
+    )
   )
     return undefined;
   const text = rawText.replace(/\r\n?/g, '\n');

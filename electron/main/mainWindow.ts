@@ -158,6 +158,23 @@ export const showMainWindow = (): BrowserWindow => {
   });
   guardWebContents(win.webContents);
 
+  if (isDarwin) {
+    const wc = win.webContents;
+    wc.on('before-input-event', (event, input) => {
+      if (
+        input.type === 'keyDown' &&
+        input.key.toLowerCase() === 'v' &&
+        input.meta &&
+        input.shift &&
+        !input.alt &&
+        !input.control
+      ) {
+        event.preventDefault();
+        triggerPlainPaste(wc);
+      }
+    });
+  }
+
   let normalBounds: Electron.Rectangle = restored
     ? { x: restored.x, y: restored.y, width: restored.width, height: restored.height }
     : win.getBounds();
