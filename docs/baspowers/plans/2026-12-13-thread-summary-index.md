@@ -1,10 +1,6 @@
 # Shared thread summary index implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: implement this plan task-by-task with the skill named in **Execution**. Steps use checkbox (`- [ ]`) syntax.
-
-**Execution:** baspowers:subagent-driven-development for independent storage and presentation checks before integration.
-
-**Goal:** Populate Compact, Space and All threads from shared evidence before sync, without whole-room writes.
+**Goal:** Share discoveries without whole-room writes. Restore Space and All threads from shared evidence before sync. Keep Compact on its room event cache.
 
 **Architecture:** Keep history and titles in their existing stores. Resolve sources before rendering and update indexed rows by root. Restore eligible room pages and visible anchors without pruning other discoveries.
 
@@ -17,7 +13,7 @@
 - Keep the global cold selection at 5,000 distinct cards, visible anchors first. Do not trim room history.
 - No persisted decrypted presentation, trust decisions or filter results. Detached events stay local to a view.
 - Preserve version 2 offline data, current event loading, cache revocation, session isolation and failure fallback.
-- Target at most 150 additional formatted runtime lines net across the change. No new dependencies.
+- Limit the entire change to at most 150 additional formatted runtime lines net. No new dependencies.
 
 ## Review Focus
 
@@ -57,8 +53,9 @@
 
 **Interfaces:** Keep the event repository as the cache boundary. Read eligible room pages and anchors into room-keyed facts. Replace full-array saves with changes keyed by root carrying prior and next evidence, returning stored winners on conflict. Keep position outside the summary data and use Task 2's sources.
 
-- [ ] Reopen an old database with a deep saved anchor before sync. Visit each view as the only source of discoveries, including an offscreen root and a standalone message. Assert the others restore their eligible entries without fabricating SDK threads. Verify `expect(globalKeys.size).toBe(5000)` and that an older room key is still loadable. Cover stale subset writes, dependent redaction, leave, clear, encryption, quota failure and byte accounting.
+- [ ] Reopen an old database with a deep saved anchor before sync. Visit each view as the only source of discoveries, including an offscreen root and a standalone message. Assert that Space and All restore their eligible entries without fabricating SDK threads. Check the existing event-cache path back into Compact. Verify `expect(globalKeys.size).toBe(5000)` and that an older room key is still loadable. Cover stale subset writes, dependent redaction, leave, clear, encryption, quota failure and byte accounting.
 - [ ] Run `npx vitest run src/app/event-store/cache src/app/threads` and confirm missing cross-view facts and whole-room work on the old path.
 - [ ] Add room/activity and event-owner indexed access in the session database. Preserve the old location and convert old facts without a raw history scan. Replace whole-room comparison, pruning and rewrites with changed-root writes and scoped removal in the same transactions as their owners. Use existing storage accounting and range cleanup. Test the store before wiring views.
-- [ ] Share the reader and writer, not view state. Keep independent placement and hydration, current room eligibility, partial discovery, read receipts and actual loaded history. Update `docs/architecture.md` to reflect the final boundaries.
+- [ ] Use the shared reader only for Space and All. Keep Compact on its ordinary records, signals, filters and room-history paging. Publish server listings and standalone root discoveries without importing partial pages, replayed unsigned bundles or derived writers. Keep real sync, complete evidence and observed removals. Remove inferred reply exclusions.
+- [ ] Exercise real SDK listing and cache restore in both orders. Check against main for a bare root followed by a lower count, a finished answer before a newer title, a bundled root plus a newer download, writer backfill after a decrease and a survivor edit behind a stale extension. Compare each view with its own baseline, not an assumption that offline details must match across views. Reopen Space and All without a live thread and inspect stored evidence.
 - [ ] Verify both suites, `just strict`, `just typecheck`, `just lint`, `just test` and the live cold-reopen spec on a disposable server. Measure actual operations for 5,000 and 20,000 roots, 50 rooms of 100 and sparse eligibility. Check one updated root has constant row work, a child removal visits only owners, and returning to a saved anchor works. Commit tested changes in coherent steps, then review the combined formatted delta.

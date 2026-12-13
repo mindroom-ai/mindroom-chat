@@ -23,11 +23,13 @@ and the meaning of individual marks.
 
 ### Reopening thread lists
 
-Compact, Space Threads and All threads share evidence in the session event cache, not view state or SDK objects. Each list projects its live discoveries and saved rows before filtering. Room history and detached relations contribute versioned observations through the same revision resolver. Listings and standalone roots contribute even offscreen. The sidebar index stays independent. Only actual history loaders adopt SDK roots or establish downloaded coverage. Title notices retain their own store.
+Space Threads and All threads combine live discoveries with summaries from the session event cache before filtering. Compact contributes server listings, including offscreen threads, and standalone roots. It reads its own event cache and SDK list, not the summary index. Downloaded pages and writer backfill can improve the room view without changing a shared reply count, preview or participant. A merged SDK bundle is not a fresh listing. Share confirmed replies and observed removals, not guesses about which reply a lower count displaced.
+
+Event copies and detached relations use the same revision resolver. Only actual history loaders adopt SDK roots or establish downloaded coverage. The sidebar index stays independent. Title notices retain their own store.
 
 The event repository indexes one summary per room and root by activity and referenced event IDs. Views save changed keys under room leases and reproject conflicting stored winners. Plaintext rooms keep limited preview evidence; encrypted rooms keep pointers. Receipts, membership, visibility, trust, tags and workflow remain current. Removing an event scrubs its owners in the removal transaction. Summaries count toward the room cache budget.
 
-Global cold restore selects up to 5,000 distinct roots, eligible saved anchors first, without trimming the live list or deleting older history. Room and Space read scoped pages and request more near the end. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
+Global cold restore selects up to 5,000 distinct roots, eligible saved anchors first, without trimming the live list or deleting older history. Space reads scoped pages and requests more near the end. Compact pages through room history as usual. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
 
 ## Layout
 
